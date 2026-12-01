@@ -74,12 +74,12 @@ internal static class McpInstructions
 
         ## Analysis Rules
 
-        The analyzer runs 30 rules covering:
+        The analyzer runs 37 rules covering:
         - Memory: Large grants, grant vs used ratio, spills to TempDB (sort, hash, exchange)
         - Estimates: Row estimate mismatches (10x+), zero-row actuals, row goals
         - Indexes: Missing index suggestions, key lookups, RID lookups, scan with residual predicates
         - Parallelism: Serial plan reasons, thread skew, ineffective parallelism, DOP reporting
-        - Joins: Nested loop high executions, many-to-many merge join worktables
+        - Joins: Nested loop high executions, nested loop inner side estimated for a different number of executions than the outer side feeds it, many-to-many merge join worktables
         - Filters: Late filter operators, function-wrapped predicates
         - Functions: Scalar UDF detection (T-SQL and CLR)
         - Parameters: Compiled vs runtime values, sniffing issue detection, local variables
@@ -88,6 +88,8 @@ internal static class McpInstructions
         - Objects: Table variables, table-valued functions, CTE multiple references, spools
 
         Warnings have three severity levels: Critical, Warning, Info.
+
+        An operator with a `cost_note`, and any operator listed under `not_ranked_cost_unknown` by `get_expensive_operators`, has an own cost the plan cannot tell (its subtree cost was capped at the statement cost, or a child's was). Its cost_percent and estimated_cost are 0 there, not a measurement, and it is never ranked by cost.
 
         ## Data Characteristics
 
