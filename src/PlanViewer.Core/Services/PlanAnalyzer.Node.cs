@@ -1132,15 +1132,32 @@ public static partial class PlanAnalyzer
             return;
 
         var culture = CultureInfo.InvariantCulture;
+        var innerText = MetricFormatter.FormatEstimatedExecutions(innerExecutions, culture);
+        var joinText = MetricFormatter.FormatEstimatedExecutions(joinExecutions, culture);
         node.Warnings.Add(new PlanWarning
         {
             RuleNumber = 40,
             WarningType = "Nested Loops Inner Executions",
             Message = string.Create(culture,
-                $"Inner node {inner.NodeId} ({inner.PhysicalOp}) is estimated at {MetricFormatter.FormatEstimatedExecutions(innerExecutions, culture)} executions, but outer node {outer.NodeId} ({outer.PhysicalOp}) is estimated to hand it {MetricFormatter.FormatEstimatedRows(expectedInnerExecutions, culture)} rows ({MetricFormatter.FormatEstimatedRows(outer.EstimateRows, culture)} rows × {MetricFormatter.FormatEstimatedExecutions(joinExecutions, culture)} join executions): ratio {ratio:N2}. ")
+                $"Inner node {inner.NodeId} ({inner.PhysicalOp}) is estimated at {innerText} {ExecutionsWord(innerText)}, but outer node {outer.NodeId} ({outer.PhysicalOp}) is estimated to hand it {MetricFormatter.FormatEstimatedRows(expectedInnerExecutions, culture)} rows ({MetricFormatter.FormatEstimatedRows(outer.EstimateRows, culture)} rows × {joinText} join {ExecutionsWord(joinText)}): ratio {FormatRule40Ratio(ratio, culture)}. ")
                 + Rule40Explanation,
             Severity = PlanWarningSeverity.Info
         });
+    }
+
+    // "1 executions" reads wrong: the singular goes with a count that prints as "1".
+    private static string ExecutionsWord(string formattedCount) =>
+        formattedCount == "1" ? "execution" : "executions";
+
+    // N2 turns a ratio of 0.001 into "0.00", which reads as zero. Below 0.01 print two
+    // significant digits instead, so 0.001 reads "0.001" and 0.00012 reads "0.00012".
+    private static string FormatRule40Ratio(double ratio, CultureInfo culture)
+    {
+        if (ratio <= 0 || ratio >= 0.01)
+            return ratio.ToString("N2", culture);
+
+        var decimals = Math.Min(15, (int)Math.Ceiling(-Math.Log10(ratio)) + 1);
+        return ratio.ToString("0." + new string('#', decimals), culture);
     }
 
     private static bool IsRule40SkippedOperator(PlanNode node) =>
