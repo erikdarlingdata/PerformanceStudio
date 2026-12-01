@@ -13,15 +13,34 @@ namespace PlanViewer.Core.Tests;
 public sealed class McpPlanToolsContractTests
 {
     [Fact]
-    public void GetPlanWarnings_PreservesTheHistoricalStatementWarningScope()
+    public void GetPlanWarnings_ReturnsOperatorWarningsAndNamesTheirNode()
     {
+        // key_lookup_plan carries its findings on the operators (the Key Lookup), none on the
+        // statement. The tool used to leave operator warnings out and report a clean plan (#744).
         var manager = new PlanSessionManager();
-        var session = CreateEstimatedSession();
+        var session = CreateSession("key_lookup_plan.sqlplan");
         manager.Register(session);
 
-        var result = McpPlanTools.GetPlanWarnings(manager, new PlanOperations(manager), session.SessionId);
+        using var document = JsonDocument.Parse(
+            McpPlanTools.GetPlanWarnings(manager, new PlanOperations(manager), session.SessionId));
 
-        Assert.Equal("No warnings found in this plan.", result);
+        Assert.True(document.RootElement.GetProperty("warning_count").GetInt32() > 0);
+        var lookup = document.RootElement.GetProperty("warnings").EnumerateArray()
+            .First(w => w.GetProperty("type").GetString() == "Key Lookup");
+        Assert.NotEqual(JsonValueKind.Null, lookup.GetProperty("node_id").ValueKind);
+        Assert.Contains("Key Lookup", lookup.GetProperty("operator").GetString());
+        Assert.StartsWith("SQL Server found rows via a nonclustered index", lookup.GetProperty("message").GetString());
+
+        // The severity filter applies to operator warnings as well.
+        var severity = lookup.GetProperty("severity").GetString()!;
+        using var filtered = JsonDocument.Parse(
+            McpPlanTools.GetPlanWarnings(manager, new PlanOperations(manager), session.SessionId, severity));
+        Assert.All(
+            filtered.RootElement.GetProperty("warnings").EnumerateArray(),
+            w => Assert.Equal(severity, w.GetProperty("severity").GetString()));
+        Assert.Contains(
+            filtered.RootElement.GetProperty("warnings").EnumerateArray(),
+            w => w.GetProperty("type").GetString() == "Key Lookup");
     }
 
     [Fact]
