@@ -423,14 +423,16 @@ public static partial class PlanAnalyzer
     /// because without time nothing shows the lookup dominating. An estimated plan has neither, so the
     /// operator's share of the plan's estimated cost grades it with the viewer's own expensive-operator bar
     /// (<see cref="PlanNode.IsExpensive"/>, 25 percent): Warning at or past it, Info below, never Critical,
-    /// because cost is an estimate rather than a measurement. Returns the sentence that states the figure the
+    /// because cost is an estimate rather than a measurement. A lookup whose subtree cost was capped at the
+    /// statement cost (<see cref="PlanNode.CostCapped"/>) has no known share, but its real cost is larger than
+    /// the statement's, so it is Warning too (#741). Returns the sentence that states the figure the
     /// grade rests on, or null for an estimated plan, whose cost percentage is already shown on the operator.
     /// A severity override from the analyzer config is applied afterwards, as for every rule.
     /// </summary>
     internal static (PlanWarningSeverity Severity, string? CostLine) GradeKeyLookup(PlanNode node, PlanStatement stmt)
     {
         if (!node.HasActualStats)
-            return (node.IsExpensive ? PlanWarningSeverity.Warning : PlanWarningSeverity.Info, null);
+            return (node.CostCapped || node.IsExpensive ? PlanWarningSeverity.Warning : PlanWarningSeverity.Info, null);
 
         var stmtMs = stmt.QueryTimeStats?.ElapsedTimeMs ?? 0;
         if (stmtMs > 0)
@@ -651,7 +653,7 @@ public static partial class PlanAnalyzer
             else
             {
                 isSignificant = (!node.HasTableCardinality || node.TableCardinality >= ScanRuleMinRows)
-                    && node.CostPercent >= 20;
+                    && (node.CostCapped || node.CostPercent >= 20);
             }
 
             if (isSignificant)

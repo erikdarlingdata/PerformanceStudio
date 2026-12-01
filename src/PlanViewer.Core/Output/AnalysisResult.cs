@@ -433,6 +433,19 @@ public class OperatorResult
     [JsonPropertyName("cost_percent")]
     public int CostPercent { get; set; }
 
+    /// <summary>
+    /// Set when the operator's own cost cannot be told, and then <see cref="CostPercent"/> and
+    /// <see cref="EstimatedCost"/> are 0 rather than a measurement: its subtree cost was capped at
+    /// the statement cost, or a child's was (#741). Omitted when null.
+    /// </summary>
+    [JsonPropertyName("cost_note")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CostNote { get; set; }
+
+    /// <summary>Why the operator is listed apart from the cost ranking; null for an operator whose cost is known.</summary>
+    [JsonIgnore]
+    public string? CostNotRankedReason { get; set; }
+
     [JsonPropertyName("estimated_rows")]
     public double EstimatedRows { get; set; }
 

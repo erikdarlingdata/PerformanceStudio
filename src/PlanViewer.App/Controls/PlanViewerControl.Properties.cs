@@ -366,8 +366,9 @@ public partial class PlanViewerControl : UserControl
 
         // === Estimated Costs Section ===
         AddPropertySection("Estimated Costs");
-        AddPropertyRow("Operator Cost", $"{MetricFormatter.FormatCost(node.EstimatedOperatorCost)} ({node.CostPercent}%)");
-        AddPropertyRow("Subtree Cost", MetricFormatter.FormatCost(node.EstimatedTotalSubtreeCost));
+        AddPropertyRow("Operator Cost", OperatorCostNote.CostRowValue(node)
+            ?? $"{MetricFormatter.FormatCost(node.EstimatedOperatorCost)} ({node.CostPercent}%)");
+        AddPropertyRow("Subtree Cost", OperatorCostNote.WithSubtreeNote(MetricFormatter.FormatCost(node.EstimatedTotalSubtreeCost), node));
         AddPropertyRow("I/O Cost", MetricFormatter.FormatCost(node.EstimateIO));
         AddPropertyRow("CPU Cost", MetricFormatter.FormatCost(node.EstimateCPU));
 

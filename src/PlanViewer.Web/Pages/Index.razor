@@ -512,7 +512,7 @@ else
             : "";
         builder.OpenElement(19, "div");
         builder.AddAttribute(20, "class", $"node-cost{costColorClass}");
-        builder.AddContent(21, $"Cost: {node.CostPercent}%");
+        builder.AddContent(21, node.OperatorCostUnknown ? $"Cost: {OperatorCostNote.Unknown}" : $"Cost: {node.CostPercent}%");
         builder.CloseElement();
 
         // Actual plan stats

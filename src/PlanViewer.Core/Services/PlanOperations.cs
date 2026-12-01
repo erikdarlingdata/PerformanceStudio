@@ -417,6 +417,7 @@ public sealed class PlanOperations
         var analysis = GetAnalysisCancellable(session, cancellationToken);
         var topByActual = new List<RankedOperator>(top);
         var topByCost = new List<RankedOperator>(top);
+        var costUnknown = new List<RankedOperator>();
         var hasActuals = false;
         foreach (var statement in analysis.Statements)
         {
@@ -430,7 +431,12 @@ public sealed class PlanOperations
                 hasActuals |= node.ActualElapsedMs > 0;
                 if (IsEligibleForOwnTimeRanking(node))
                     AddRanked(topByActual, candidate, top, rankByActuals: true);
-                AddRanked(topByCost, candidate, top, rankByActuals: false);
+                // A capped subtree cost is the statement cost, not the operator's, and its parent
+                // subtracts it: neither has a cost to rank by. They are listed apart (#741).
+                if (node.CostNotRankedReason is not null)
+                    costUnknown.Add(candidate);
+                else
+                    AddRanked(topByCost, candidate, top, rankByActuals: false);
             });
         }
 
@@ -457,7 +463,18 @@ public sealed class PlanOperations
                 PhysicalReads = item.Node.ActualPhysicalReads ?? 0,
                 ObjectName = useBareObjectNames ? item.Node.BareObjectName : item.Node.ObjectName,
                 Statement = item.Statement
-            }).ToList()
+            }).ToList(),
+            NotRankedCostUnknown = hasActuals || costUnknown.Count == 0
+                ? null
+                : costUnknown.Select(item => new UnrankedOperatorItem
+                {
+                    NodeId = item.Node.NodeId,
+                    PhysicalOp = item.Node.PhysicalOp,
+                    LogicalOp = item.Node.LogicalOp,
+                    ObjectName = useBareObjectNames ? item.Node.BareObjectName : item.Node.ObjectName,
+                    Statement = item.Statement,
+                    Reason = item.Node.CostNotRankedReason!
+                }).ToList()
         };
     }
 
