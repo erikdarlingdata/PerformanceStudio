@@ -411,6 +411,50 @@ public class AdviceCardsTests
         });
     }
 
+    /// <summary>
+    /// #744: the mapper already ends a warning's operator text with "(Node N)", and the card
+    /// tag added the node again, printing "Key Lookup on ... (Node 7) (Node 7)". The tag shows
+    /// the node once, and still adds it when the operator text arrives without one.
+    /// </summary>
+    [Fact]
+    public void ACardTagShowsTheNodeOnce()
+    {
+        var result = Analyze(GoldenPlan);
+
+        HeadlessUi.Run(() =>
+        {
+            var tags = Show(AdviceContentBuilder.Build("", result)).GetLogicalDescendants()
+                .OfType<SelectableTextBlock>()
+                .Select(b => b.Text ?? "")
+                .Where(t => t.StartsWith("Key Lookup") && t.Contains("(Node"))
+                .ToList();
+
+            Assert.NotEmpty(tags);
+            Assert.All(tags, t =>
+                Assert.Single(System.Text.RegularExpressions.Regex.Matches(t, @"\(Node \d+\)")));
+        });
+
+        var bare = new StatementResult { StatementText = "SELECT 1;" };
+        bare.Warnings.Add(new WarningResult
+        {
+            Severity = "Warning",
+            Type = "Some finding",
+            Message = "something",
+            Operator = "Hash Match",
+            NodeId = 7
+        });
+        var bareResult = new AnalysisResult { Summary = new AnalysisSummary { TotalStatements = 1 } };
+        bareResult.Statements.Add(bare);
+
+        HeadlessUi.Run(() =>
+        {
+            var text = AllText(Show(AdviceContentBuilder.Build("", bareResult)));
+
+            Assert.Contains("Hash Match (Node 7)", text);
+            Assert.DoesNotContain("(Node 7) (Node 7)", text);
+        });
+    }
+
     // ---------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------

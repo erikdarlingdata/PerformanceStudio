@@ -204,7 +204,7 @@ internal partial class SettingsWindow : Window
 		var defaultMetric = CreateTagComboBox(MetricOptions, _settings.QueryStoreDefaultMetric);
 		defaultMetric.SelectionChanged += (_, _) =>
 			Commit(token, () => _settings.QueryStoreDefaultMetric = GetComboTag(defaultMetric));
-		panel.Children.Add(CreateRow("Default metric for top", defaultMetric));
+		panel.Children.Add(CreateRow("Default metric for top queries", defaultMetric));
 
 		var topLimit = CreateNumericUpDown(_settings.QueryStoreTopLimit, 1, 200);
 		topLimit.ValueChanged += (_, _) =>
