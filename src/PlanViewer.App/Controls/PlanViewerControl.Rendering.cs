@@ -251,13 +251,14 @@ public partial class PlanViewerControl : UserControl
         });
 
         // Cost percentage — only highlight in estimated plans; actual plans use duration/CPU colors
+        // A node whose own cost is unknown (#741) reads "Cost: unknown" and is never highlighted.
         IBrush costColor = !node.HasActualStats && node.CostPercent >= 50 ? OrangeRedBrush
             : !node.HasActualStats && node.CostPercent >= 25 ? OrangeBrush
             : fgBrush;
 
         stack.Children.Add(new TextBlock
         {
-            Text = $"Cost: {node.CostPercent}%",
+            Text = node.OperatorCostUnknown ? $"Cost: {OperatorCostNote.Unknown}" : $"Cost: {node.CostPercent}%",
             FontSize = 10,
             Foreground = costColor,
             TextAlignment = TextAlignment.Center,

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using PlanViewer.Core.Models;
 using PlanViewer.Core.Output;
+using PlanViewer.Core.Services;
 
 namespace PlanViewer.Web;
 
@@ -102,8 +103,8 @@ public static class PlanViewFormat
             parts.Add($"Estimated rows: {MetricFormatter.FormatEstimatedRows(node.EstimateRows)}");
         }
 
-        parts.Add($"Estimated cost: {MetricFormatter.FormatCost(node.EstimatedOperatorCost)}");
-        parts.Add($"Subtree cost: {MetricFormatter.FormatCost(node.EstimatedTotalSubtreeCost)}");
+        parts.Add($"Estimated cost: {OperatorCostNote.CostRowValue(node) ?? MetricFormatter.FormatCost(node.EstimatedOperatorCost)}");
+        parts.Add($"Subtree cost: {OperatorCostNote.WithSubtreeNote(MetricFormatter.FormatCost(node.EstimatedTotalSubtreeCost), node)}");
 
         if (!string.IsNullOrEmpty(node.ObjectName)) parts.Add($"Object: {node.FullObjectName ?? node.ObjectName}");
         if (!string.IsNullOrEmpty(node.IndexName)) parts.Add($"Index: {node.IndexName}");

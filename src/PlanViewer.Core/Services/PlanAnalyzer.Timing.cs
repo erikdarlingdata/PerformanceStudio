@@ -634,7 +634,9 @@ public static partial class PlanAnalyzer
         if (stmt.StatementSubTreeCost > 0 && node.EstimatedTotalSubtreeCost > 0)
         {
             costPct = node.EstimatedTotalSubtreeCost / stmt.StatementSubTreeCost * 100;
-            if (costPct >= 50)
+            if (node.CostCapped)
+                parts.Add("This scan's subtree cost is capped at the statement cost, so its real share of the plan is unknown and larger.");
+            else if (costPct >= 50)
                 parts.Add(string.Create(CultureInfo.InvariantCulture, $"This scan is {costPct:N0}% of the plan cost."));
         }
 

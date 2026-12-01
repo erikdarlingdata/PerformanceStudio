@@ -299,12 +299,11 @@ else
             PlanAnalyzer.Analyze(parsedPlan);
             BenefitScorer.Score(parsedPlan);
 
-            foreach (var batch in parsedPlan.Batches)
+            // Procedure and UDF body statements too: they hang off a statement, not a batch, and
+            // keep every node at (0,0) if they are not laid out here.
+            foreach (var stmt in PlanStatements.EnumerateAll(parsedPlan))
             {
-                foreach (var stmt in batch.Statements)
-                {
-                    PlanLayoutEngine.Layout(stmt);
-                }
+                PlanLayoutEngine.Layout(stmt);
             }
 
             result = ResultMapper.Map(parsedPlan, source);
@@ -512,7 +511,7 @@ else
             : "";
         builder.OpenElement(19, "div");
         builder.AddAttribute(20, "class", $"node-cost{costColorClass}");
-        builder.AddContent(21, $"Cost: {node.CostPercent}%");
+        builder.AddContent(21, node.OperatorCostUnknown ? $"Cost: {OperatorCostNote.Unknown}" : $"Cost: {node.CostPercent}%");
         builder.CloseElement();
 
         // Actual plan stats

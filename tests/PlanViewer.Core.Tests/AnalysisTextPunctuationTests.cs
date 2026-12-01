@@ -43,11 +43,33 @@ public class AnalysisTextPunctuationTests
         Assert.Empty(offenders);
     }
 
+    [Fact]
+    public void EveryFixture_WarningMessageDoesNotRepeatItsOwnWarningType()
+    {
+        // Surfaces print "{WarningType}: {Message}", so a message that opens with its own type
+        // reads "Key Lookup: Key Lookup: ..." (#744).
+        var plansDir = Path.Combine(AppContext.BaseDirectory, "Plans");
+        var offenders = new List<string>();
+        foreach (var file in Directory.GetFiles(plansDir, "*.sqlplan").OrderBy(Path.GetFileName, StringComparer.Ordinal))
+        {
+            var name = Path.GetFileName(file);
+            var plan = PlanTestHelper.LoadAndAnalyze(name);
+            foreach (var w in PlanTestHelper.AllWarnings(plan))
+            {
+                if (!string.IsNullOrEmpty(w.WarningType)
+                    && (w.Message ?? string.Empty).StartsWith(w.WarningType + ":", StringComparison.OrdinalIgnoreCase))
+                    offenders.Add($"{name}: {w.WarningType}: {w.Message}");
+            }
+        }
+
+        Assert.Empty(offenders);
+    }
+
     [Theory]
-    [InlineData("key_lookup_plan.sqlplan", "Key Lookup", "Key Lookup: SQL Server found rows via a nonclustered index")]
+    [InlineData("key_lookup_plan.sqlplan", "Key Lookup", "SQL Server found rows via a nonclustered index")]
     [InlineData("spill_plan.sqlplan", "Sort Spill", "threads. Granted:")]
     [InlineData("row-count-spool-slow.sqlplan", "Hash Spill", "threads. Granted:")]
-    [InlineData("exchange_spill_plan.sqlplan", "Exchange Spill", "Exchange spill: ")]
+    [InlineData("exchange_spill_plan.sqlplan", "Exchange Spill", "writes to TempDB. The parallel exchange")]
     public void WarningText_ReadsWithPlainPunctuation(string fixture, string warningType, string expected)
     {
         var warnings = PlanTestHelper.WarningsOfType(PlanTestHelper.LoadAndAnalyze(fixture), warningType);
@@ -95,7 +117,7 @@ public class AnalysisTextPunctuationTests
     public void HtmlExport_WarningTextAndLegacyBadge_ReadWithPlainPunctuation()
     {
         var keyLookup = Export("key_lookup_plan.sqlplan");
-        Assert.Contains("Key Lookup: SQL Server found rows via a nonclustered index", keyLookup, StringComparison.Ordinal);
+        Assert.Contains("SQL Server found rows via a nonclustered index", keyLookup, StringComparison.Ordinal);
 
         // local_variable_plan carries a legacy-rule warning, so the export renders the legacy badge.
         var localVariables = Export("local_variable_plan.sqlplan");

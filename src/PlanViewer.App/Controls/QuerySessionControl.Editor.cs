@@ -353,20 +353,34 @@ public partial class QuerySessionControl : UserControl
         ZoomBox.SelectionChanged += Zoom_SelectionChanged;
     }
 
-    private void OnTextEntering(object? sender, TextInputEventArgs e)
+    /// <summary>True while the keyword completion list is open.</summary>
+    internal bool IsCompletionOpen => _completionWindow != null;
+
+    internal void OnTextEntering(object? sender, TextInputEventArgs e)
     {
         if (_completionWindow == null || string.IsNullOrEmpty(e.Text)) return;
 
-        // If the user types a non-identifier character, let the completion window
-        // decide whether to commit (it handles Tab/Enter/Space automatically)
         var ch = e.Text[0];
+
+        // A "." starts a qualifier (sys.objects, dbo.Orders), never a pick from the keyword
+        // list: close the list and let the typed text stand. Committing here turned
+        // "sys." into "SYSDATETIME." with SYSDATETIME on top of the list (#744).
+        if (ch == '.')
+        {
+            _completionWindow.Close();
+            _completionWindow = null;
+            return;
+        }
+
+        // If the user types any other non-identifier character, let the completion window
+        // decide whether to commit (it handles Tab/Enter/Space automatically)
         if (!char.IsLetterOrDigit(ch) && ch != '_')
         {
             _completionWindow.CompletionList.RequestInsertion(e);
         }
     }
 
-    private void OnTextEntered(object? sender, TextInputEventArgs e)
+    internal void OnTextEntered(object? sender, TextInputEventArgs e)
     {
         if (_completionWindow != null) return;
         if (string.IsNullOrEmpty(e.Text) || !char.IsLetter(e.Text[0])) return;

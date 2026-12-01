@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using ModelContextProtocol.Server;
@@ -131,7 +132,8 @@ public sealed class McpPlanTools
     }
 
     [McpServerTool(Name = "get_plan_warnings")]
-    [Description("Returns only the warnings and analysis findings for a loaded plan. " +
+    [Description("Returns only the warnings and analysis findings for a loaded plan: the statement-level ones " +
+        "and the ones on individual operators. An operator warning carries the node_id and operator it came from. " +
         "Optionally filter by severity (Critical, Warning, or Info).")]
     public static string GetPlanWarnings(
         PlanSessionManager sessionManager,
@@ -148,7 +150,7 @@ public sealed class McpPlanTools
             var result = operations.GetWarnings(
                 session,
                 severity,
-                includeOperatorWarnings: false,
+                includeOperatorWarnings: true,
                 validateSeverity: false);
             if (result.WarningCount == 0)
             {
@@ -242,7 +244,9 @@ public sealed class McpPlanTools
         "estimated_rows is the optimizer's estimate for one execution and actual_rows is the total across every " +
         "execution, so set actual_rows beside expected_rows, the estimate times actual_executions on the inner side " +
         "of a Nested Loops join and the estimate itself everywhere else; expected_rows and actual_executions are null " +
-        "without runtime statistics. Useful for quickly finding bottleneck operators.")]
+        "without runtime statistics. On an estimated plan, an operator whose own cost cannot be told (its subtree cost is " +
+        "capped at the statement cost, or a child's is) is never ranked; not_ranked_cost_unknown lists it with the reason. " +
+        "Useful for quickly finding bottleneck operators.")]
     public static string GetExpensiveOperators(
         PlanSessionManager sessionManager,
         PlanOperations operations,
@@ -258,9 +262,20 @@ public sealed class McpPlanTools
 
         var result = operations.GetExpensiveOperators(session, top, useBareObjectNames: true);
         return JsonSerializer.Serialize(
-            new { ranked_by = result.RankedBy, operators = result.Operators },
+            new ExpensiveOperatorsPayload(result.RankedBy, result.Operators, result.NotRankedCostUnknown),
             McpHelpers.JsonOptions);
     }
+
+    /// <summary>
+    /// The get_expensive_operators JSON. not_ranked_cost_unknown lists the operators of an estimated
+    /// plan whose own cost cannot be told (#741); it is omitted when there are none.
+    /// </summary>
+    private sealed record ExpensiveOperatorsPayload(
+        [property: JsonPropertyName("ranked_by")] string RankedBy,
+        [property: JsonPropertyName("operators")] IReadOnlyList<ExpensiveOperatorItem> Operators,
+        [property: JsonPropertyName("not_ranked_cost_unknown")]
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        IReadOnlyList<UnrankedOperatorItem>? NotRankedCostUnknown);
 
     [McpServerTool(Name = "get_plan_xml")]
     [Description("Returns the raw showplan XML for a loaded plan. Useful when you need to examine " +

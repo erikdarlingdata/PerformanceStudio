@@ -4,7 +4,7 @@
                     <img src="icons/@(Node.IconName).png" class="prop-header-icon" alt="" />
                     <div>
                         <div class="prop-header-op">@GetOperatorLabel(Node)</div>
-                        <div class="prop-header-sub">Node @Node.NodeId · Cost: @(Node.CostPercent)%</div>
+                        <div class="prop-header-sub">Node @Node.NodeId · Cost: @(Node.OperatorCostUnknown ? OperatorCostNote.Unknown : $"{Node.CostPercent}%")</div>
                     </div>
                 </div>
                 <button class="prop-close" @onclick="OnClose" title="Close">&times;</button>
@@ -114,8 +114,8 @@
                 <details class="prop-section" open>
                     <summary>Costs</summary>
                     <div class="prop-grid">
-                        <div class="prop-row"><span class="prop-label">Operator Cost</span><span class="prop-value">@MetricFormatter.FormatCost(Node.EstimatedOperatorCost) (@(Node.CostPercent)%)</span></div>
-                        <div class="prop-row"><span class="prop-label">Subtree Cost</span><span class="prop-value">@MetricFormatter.FormatCost(Node.EstimatedTotalSubtreeCost)</span></div>
+                        <div class="prop-row"><span class="prop-label">Operator Cost</span><span class="prop-value">@(OperatorCostNote.CostRowValue(Node) ?? $"{MetricFormatter.FormatCost(Node.EstimatedOperatorCost)} ({Node.CostPercent}%)")</span></div>
+                        <div class="prop-row"><span class="prop-label">Subtree Cost</span><span class="prop-value">@OperatorCostNote.WithSubtreeNote(MetricFormatter.FormatCost(Node.EstimatedTotalSubtreeCost), Node)</span></div>
                         <div class="prop-row"><span class="prop-label">I/O Cost</span><span class="prop-value">@MetricFormatter.FormatCost(Node.EstimateIO)</span></div>
                         <div class="prop-row"><span class="prop-label">CPU Cost</span><span class="prop-value">@MetricFormatter.FormatCost(Node.EstimateCPU)</span></div>
                     </div>

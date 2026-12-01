@@ -7,6 +7,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using PlanViewer.Core.Models;
 using PlanViewer.Core.Output;
+using PlanViewer.Core.Services;
 
 namespace PlanViewer.App.Controls;
 
@@ -41,8 +42,9 @@ public partial class PlanViewerControl : UserControl
 
         // Cost
         AddTooltipSection(stack, "Costs");
-        AddTooltipRow(stack, "Cost", $"{node.CostPercent}% of statement ({MetricFormatter.FormatCost(node.EstimatedOperatorCost)})");
-        AddTooltipRow(stack, "Subtree Cost", MetricFormatter.FormatCost(node.EstimatedTotalSubtreeCost));
+        AddTooltipRow(stack, "Cost", OperatorCostNote.CostRowValue(node)
+            ?? $"{node.CostPercent}% of statement ({MetricFormatter.FormatCost(node.EstimatedOperatorCost)})");
+        AddTooltipRow(stack, "Subtree Cost", OperatorCostNote.WithSubtreeNote(MetricFormatter.FormatCost(node.EstimatedTotalSubtreeCost), node));
 
         // Rows
         AddTooltipSection(stack, "Rows");

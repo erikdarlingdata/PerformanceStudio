@@ -570,7 +570,10 @@ pre.query-text, pre.text-output {
             opLabel = $"Parallelism ({node.LogicalOp})";
 
         sb.Append($"<span class=\"op-name\">{Encode(opLabel)}</span>");
-        sb.Append($" <span class=\"op-cost\">Cost: {node.CostPercent}%</span>");
+        if (node.CostNote is { } costNote)
+            sb.Append($" <span class=\"op-cost\" title=\"{Encode(costNote)}\">Cost: {OperatorCostNote.Unknown}</span>");
+        else
+            sb.Append($" <span class=\"op-cost\">Cost: {node.CostPercent}%</span>");
 
         if (node.Warnings.Count > 0)
             sb.Append($" <span class=\"op-warn-icon\">&#x26A0;</span>");

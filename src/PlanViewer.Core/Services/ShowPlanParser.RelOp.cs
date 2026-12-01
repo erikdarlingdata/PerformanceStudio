@@ -29,6 +29,7 @@ public static partial class ShowPlanParser
             EstimateCPU = ParseDouble(relOpEl.Attribute("EstimateCPU")?.Value),
             EstimateRebinds = ParseDouble(relOpEl.Attribute("EstimateRebinds")?.Value),
             EstimateRewinds = ParseDouble(relOpEl.Attribute("EstimateRewinds")?.Value),
+            EstimateExecutions = ParseDouble(relOpEl.Attribute("EstimateExecutions")?.Value),
             EstimatedRowSize = (int)ParseDouble(relOpEl.Attribute("AvgRowSize")?.Value),
             Parallel = relOpEl.Attribute("Parallel")?.Value is "true" or "1",
             Partitioned = relOpEl.Attribute("Partitioned")?.Value is "true" or "1",

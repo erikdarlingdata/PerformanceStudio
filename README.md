@@ -476,7 +476,7 @@ The MCP server binds to `localhost` only and does not accept remote connections.
 ```
 PerformanceStudio/
 ├── src/
-│   ├── PlanViewer.Core/       # Analysis engine (parser, 30 rules, layout)
+│   ├── PlanViewer.Core/       # Analysis engine (parser, 37 rules, layout)
 │   ├── PlanViewer.App/        # Avalonia desktop GUI
 │   ├── PlanViewer.Cli/        # CLI tool (planview command)
 │   ├── PlanViewer.Ssms/       # SSMS extension (.vsix, .NET Framework 4.7.2)
@@ -625,7 +625,7 @@ Always use `--trust-cert` with local Docker instances.
 
 ## Analysis Rules
 
-The analyzer runs 30 rules against each plan, covering:
+The analyzer runs 37 rules against each plan, covering:
 
 | Category | Rules |
 |----------|-------|
@@ -633,13 +633,13 @@ The analyzer runs 30 rules against each plan, covering:
 | Estimates | Row estimate mismatches (10x+), zero-row actuals, row goals |
 | Indexes | Missing index suggestions, key lookups, RID lookups, scan with residual predicates |
 | Parallelism | Serial plan reasons, thread skew, ineffective parallelism, DOP reporting |
-| Joins | Nested loop high executions, many-to-many merge join worktables |
+| Joins | Nested loop high executions, nested loop inner side estimated for a different number of executions than the outer side feeds it, many-to-many merge join worktables |
 | Filters | Late filter operators with impact quantification, function-wrapped predicates |
 | Functions | Scalar UDF detection (T-SQL and CLR), UDF timing |
 | Parameters | Compiled vs runtime values, sniffing issue detection |
 | Patterns | Leading wildcards, implicit conversions (with seek plan severity upgrade), OPTIMIZE FOR UNKNOWN, NOT IN with nullable columns, OR expansion, CASE in predicates |
 | Compilation | High compile CPU, compile memory exceeded, early abort |
-| Objects | Table variables, table-valued functions, CTE multiple references, eager index spools, lazy spools, row count spools |
+| Objects | Table variables, table-valued functions, eager index spools, lazy spools, row count spools |
 | Operators | Operator self-time calculation with per-thread awareness for parallel plans |
 
 Rules can be disabled, have their severity overridden, or have single findings suppressed per statement via a `.planview.json` config file. See [Configuration file](#configuration-file-planviewjson).
