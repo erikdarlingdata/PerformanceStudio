@@ -476,7 +476,7 @@ The MCP server binds to `localhost` only and does not accept remote connections.
 ```
 PerformanceStudio/
 ├── src/
-│   ├── PlanViewer.Core/       # Analysis engine (parser, 30 rules, layout)
+│   ├── PlanViewer.Core/       # Analysis engine (parser, 37 rules, layout)
 │   ├── PlanViewer.App/        # Avalonia desktop GUI
 │   ├── PlanViewer.Cli/        # CLI tool (planview command)
 │   ├── PlanViewer.Ssms/       # SSMS extension (.vsix, .NET Framework 4.7.2)

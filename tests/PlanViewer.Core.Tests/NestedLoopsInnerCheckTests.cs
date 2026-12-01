@@ -55,6 +55,42 @@ public sealed class NestedLoopsInnerCheckTests
         Assert.Contains("ratio 2.00", warning.Message);
     }
 
+    private static readonly (string Old, string New) Join3NoRebinds = (
+        "EstimateRebinds=\"99\" EstimateRewinds=\"0\" EstimatedExecutionMode=\"Row\"><NestedLoops Optimized=\"false\">",
+        "EstimateRebinds=\"0\" EstimateRewinds=\"0\" EstimatedExecutionMode=\"Row\"><NestedLoops Optimized=\"false\">");
+
+    [Fact]
+    public void SingularExecutionWordForACountOfOne()
+    {
+        // Join runs once (node 3 has no rebinds) and the inner is estimated at one run: 2 rows
+        // expected, ratio 0.50. "1 executions" and "1 join executions" read wrong.
+        var plan = Variant(Join3NoRebinds, (Rebinds398, "EstimateRebinds=\"0\""));
+
+        var message = Assert.Single(Rule40(plan)).Message;
+        Assert.Contains("estimated at 1 execution,", message);
+        Assert.Contains("(2.0 rows × 1 join execution)", message);
+        Assert.Contains("ratio 0.50", message);
+        Assert.DoesNotContain("1 executions", message);
+        Assert.DoesNotContain("1 join executions", message);
+    }
+
+    [Fact]
+    public void RatioBelowOneHundredthIsNotPrintedAsZero()
+    {
+        // 1 inner execution against 200 expected: ratio 0.005, which N2 prints as "0.01"/"0.00".
+        var small = Variant((Rebinds398, "EstimateRebinds=\"0\""));
+        Assert.Contains("ratio 0.005.", Assert.Single(Rule40(small)).Message);
+
+        // 12 inner executions against 1000 rows x 100 join executions: ratio 0.00012.
+        var tiny = Variant(
+            (Outer5 + " EstimateRows=\"2\"", Outer5 + " EstimateRows=\"1000\""),
+            (Rebinds398, "EstimateRebinds=\"11\""));
+        Assert.Contains("ratio 0.00012.", Assert.Single(Rule40(tiny)).Message);
+
+        // Ratios at or above 0.01 keep two decimals.
+        Assert.Contains("ratio 2.00.", Assert.Single(Rule40(Variant())).Message);
+    }
+
     [Fact]
     public void DoesNotFlagTheOuterLoopAtARatioOfOne()
     {

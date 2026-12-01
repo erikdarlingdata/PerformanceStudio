@@ -132,7 +132,8 @@ public sealed class McpPlanTools
     }
 
     [McpServerTool(Name = "get_plan_warnings")]
-    [Description("Returns only the warnings and analysis findings for a loaded plan. " +
+    [Description("Returns only the warnings and analysis findings for a loaded plan: the statement-level ones " +
+        "and the ones on individual operators. An operator warning carries the node_id and operator it came from. " +
         "Optionally filter by severity (Critical, Warning, or Info).")]
     public static string GetPlanWarnings(
         PlanSessionManager sessionManager,
@@ -149,7 +150,7 @@ public sealed class McpPlanTools
             var result = operations.GetWarnings(
                 session,
                 severity,
-                includeOperatorWarnings: false,
+                includeOperatorWarnings: true,
                 validateSeverity: false);
             if (result.WarningCount == 0)
             {

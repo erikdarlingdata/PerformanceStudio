@@ -200,7 +200,9 @@ internal static partial class AdviceContentBuilder
 
         var tags = new List<string>();
         if (finding.Operator != null)
-            tags.Add(w.NodeId.HasValue ? $"{finding.Operator} (Node {w.NodeId})" : finding.Operator);
+            tags.Add(w.NodeId.HasValue && !finding.Operator.Contains($"(Node {w.NodeId})", StringComparison.Ordinal)
+                ? $"{finding.Operator} (Node {w.NodeId})"
+                : finding.Operator);
         if (w.Source == nameof(PlanViewer.Core.Models.PlanWarningSource.SqlServer))
             tags.Add("SQL Server");
         if (w.IsLegacy)

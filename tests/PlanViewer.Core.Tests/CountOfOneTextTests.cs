@@ -57,7 +57,7 @@ public class CountOfOneTextTests
         var warnings = PlanTestHelper.WarningsOfType(ShowPlanParser.Parse(xml), "Exchange Spill");
 
         Assert.NotEmpty(warnings);
-        Assert.All(warnings, w => Assert.StartsWith("Exchange spill: 1 write to TempDB.", w.Message, StringComparison.Ordinal));
+        Assert.All(warnings, w => Assert.StartsWith("1 write to TempDB.", w.Message, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -66,7 +66,7 @@ public class CountOfOneTextTests
         var warnings = PlanTestHelper.WarningsOfType(ShowPlanParser.Parse(ExchangeSpillPlanXml()), "Exchange Spill");
 
         Assert.NotEmpty(warnings);
-        Assert.Contains(warnings, w => w.Message.StartsWith("Exchange spill: 5,000,000 writes to TempDB.", StringComparison.Ordinal));
+        Assert.Contains(warnings, w => w.Message.StartsWith("5,000,000 writes to TempDB.", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -75,7 +75,7 @@ public class CountOfOneTextTests
         var warnings = OnAGermanDesktop(() => PlanTestHelper.WarningsOfType(ShowPlanParser.Parse(ExchangeSpillPlanXml()), "Exchange Spill"));
 
         Assert.NotEmpty(warnings);
-        Assert.Contains(warnings, w => w.Message.StartsWith("Exchange spill: 5,000,000 writes to TempDB.", StringComparison.Ordinal));
+        Assert.Contains(warnings, w => w.Message.StartsWith("5,000,000 writes to TempDB.", StringComparison.Ordinal));
     }
 
     [Fact]

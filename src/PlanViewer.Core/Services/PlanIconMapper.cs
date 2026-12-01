@@ -60,6 +60,9 @@ public static class PlanIconMapper
         ["Key Lookup"] = "bookmark_lookup",
         ["RID Lookup"] = "rid_lookup",
         ["Bookmark Lookup"] = "bookmark_lookup",
+        // The parser relabels a Lookup="1" seek to these names before the icon lookup (#744).
+        ["Key Lookup (Clustered)"] = "bookmark_lookup",
+        ["RID Lookup (Heap)"] = "rid_lookup",
 
         // Aggregation
         ["Stream Aggregate"] = "stream_aggregate",

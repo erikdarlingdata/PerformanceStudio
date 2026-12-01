@@ -5,7 +5,7 @@ Scan With Predicate | Critical | Scan with residual predicate: SQL Server read 8
 
 ### capped-key-lookup-cost.sqlplan
 Nested Loops Inner Executions | Info | Inner node 7 (Key Lookup (Clustered)) is estimated at 399 executions, but outer node 5 (Index Seek) is estimated to hand it 200.0 rows (2.0 rows × 100 join executions): ratio 2.00. A ratio far from 1 means the optimizer costed the inner side for a different number of executions than the outer side feeds it.
-Key Lookup | Warning | Key Lookup: SQL Server found rows via a nonclustered index but had to go back to the clustered index for additional columns.\nTo eliminate the lookup, consider adding the needed columns as INCLUDE columns on the nonclustered index. This widens the index, so weigh the read benefit against write and storage overhead.
+Key Lookup | Warning | SQL Server found rows via a nonclustered index but had to go back to the clustered index for additional columns.\nTo eliminate the lookup, consider adding the needed columns as INCLUDE columns on the nonclustered index. This widens the index, so weigh the read benefit against write and storage overhead.
 
 ### case_predicate_plan.sqlplan
 Wait: CXSYNC_PORT | Info | CXSYNC_PORT Observed 2 ms across 9 waits.
@@ -29,7 +29,7 @@ Local Variables | Warning | Local variables detected: @d. SQL Server cannot snif
 Row Estimate Mismatch | Critical | Estimated 1,570 vs Actual 1: 1570x overestimated. The overestimate may have caused the optimizer to make poor choices.
 Non-SARGable Predicate | Warning | Implicit conversion (CONVERT_IMPLICIT) prevents an index seek. Match the parameter or variable data type to the column data type.\nPredicate: CONVERT_IMPLICIT(nvarchar(40),[StackOverflow2013].[dbo].[UsersBad].[DisplayName] as [ub].[DisplayName],0)=[@d]
 Scan Cardinality Misestimate | Critical | Estimated 1,570 rows but only 1 returned (0.000% of 2,465,713 rows read). The 1,570x overestimate likely caused the optimizer to choose a scan instead of a seek. An index on the predicate columns could dramatically reduce I/O.
-Key Lookup | Info | Key Lookup: SQL Server found rows via a nonclustered index but had to go back to the clustered index for additional columns.\nColumns fetched: UsersBad.AboutMe, UsersBad.Age, UsersBad.CreationDate, UsersBad.DownVotes, UsersBad.EmailHash, UsersBad.LastAccessDate, UsersBad.Location, UsersBad.Reputation, UsersBad.UpVotes, UsersBad.Views, UsersB...\nOperator time: 0ms (0% of statement) over 1 lookup.\nTo eliminate the lookup, consider adding the needed columns as INCLUDE columns on the nonclustered index. This widens the index, so weigh the read benefit against write and storage overhead.
+Key Lookup | Info | SQL Server found rows via a nonclustered index but had to go back to the clustered index for additional columns.\nColumns fetched: UsersBad.AboutMe, UsersBad.Age, UsersBad.CreationDate, UsersBad.DownVotes, UsersBad.EmailHash, UsersBad.LastAccessDate, UsersBad.Location, UsersBad.Reputation, UsersBad.UpVotes, UsersBad.Views, UsersB...\nOperator time: 0ms (0% of statement) over 1 lookup.\nTo eliminate the lookup, consider adding the needed columns as INCLUDE columns on the nonclustered index. This widens the index, so weigh the read benefit against write and storage overhead.
 
 ### cte_multi_ref_plan.sqlplan
 Serial Plan | Warning | Query running serially: MAXDOP is set to 1 using a query hint.
@@ -64,17 +64,17 @@ Wait: MEMORY_ALLOCATION_EXT | Info | MEMORY_ALLOCATION_EXT Observed 871 ms acros
 Wait: PAGEIOLATCH_EX | Warning | PAGEIOLATCH_EX Observed 40,801 ms across 347,915 waits. Effective latency: 117 µs per wait.
 Wait: CXPACKET | Critical | CXPACKET Observed 2,238,553 ms across 14,203 waits.
 Spill to TempDb | Warning | Spill level 0, 1 thread
-Exchange Spill | Warning | Exchange spill: 4 writes to TempDB. The parallel exchange operator ran out of memory buffers and spilled rows to disk. This typically means the memory grant was too small for the data volume flowing through this exchange. Operator time: 95,717ms (42% of statement).
+Exchange Spill | Warning | 4 writes to TempDB. The parallel exchange operator ran out of memory buffers and spilled rows to disk. This typically means the memory grant was too small for the data volume flowing through this exchange. Operator time: 95,717ms (42% of statement).
 Expensive Operator | Critical | Merge Join took 127,479ms (56.4% of statement elapsed) but no specific rule identified a fix. Worth investigating: is the row volume necessary? Are upstream estimates driving this operator harder than it should be?
 Spill to TempDb | Warning | Spill level 0, 4 threads
-Exchange Spill | Critical | Exchange spill: 5,786,565 writes to TempDB. The parallel exchange operator ran out of memory buffers and spilled rows to disk. This typically means the memory grant was too small for the data volume flowing through this exchange. Operator time: 114,331ms (51% of statement).
+Exchange Spill | Critical | 5,786,565 writes to TempDB. The parallel exchange operator ran out of memory buffers and spilled rows to disk. This typically means the memory grant was too small for the data volume flowing through this exchange. Operator time: 114,331ms (51% of statement).
 Spill to TempDb | Warning | Spill level 0, 1 thread
-Exchange Spill | Warning | Exchange spill: 8,890 writes to TempDB. The parallel exchange operator ran out of memory buffers and spilled rows to disk. This typically means the memory grant was too small for the data volume flowing through this exchange. Operator time: 12,939ms (6% of statement).
+Exchange Spill | Warning | 8,890 writes to TempDB. The parallel exchange operator ran out of memory buffers and spilled rows to disk. This typically means the memory grant was too small for the data volume flowing through this exchange. Operator time: 12,939ms (6% of statement).
 Parallel Skew | Warning | Thread 1 processed 100% of rows (1,531,307/1,531,307). Work is heavily skewed to one thread, so parallelism isn't helping much. Common causes: uneven data distribution across partitions or hash buckets, or a scan/seek whose predicate sends most rows to one range. Reducing DOP or rewriting the query to avoid the skewed operation may help.
 Parallel Skew | Warning | Thread 1 processed 100% of rows (1,531,307/1,531,307). Work is heavily skewed to one thread, so parallelism isn't helping much. Common causes: uneven data distribution across partitions or hash buckets, or a scan/seek whose predicate sends most rows to one range. Reducing DOP or rewriting the query to avoid the skewed operation may help.
 
 ### exchange_spill_plan.sqlplan
-Exchange Spill | Critical | Exchange spill: 5,000,000 writes to TempDB. The parallel exchange operator ran out of memory buffers and spilled rows to disk. This typically means the memory grant was too small for the data volume flowing through this exchange. Operator time: 10,000ms (12% of statement).
+Exchange Spill | Critical | 5,000,000 writes to TempDB. The parallel exchange operator ran out of memory buffers and spilled rows to disk. This typically means the memory grant was too small for the data volume flowing through this exchange. Operator time: 10,000ms (12% of statement).
 Expensive Operator | Critical | Sort took 65,000ms (81.2% of statement elapsed) but no specific rule identified a fix. Worth investigating: is the row volume necessary? Are upstream estimates driving this operator harder than it should be?
 
 ### exec_stored_procedure_plan.sqlplan
@@ -125,7 +125,7 @@ Join OR Clause | Warning | OR in a join predicate. SQL Server rewrote the OR as 
 Join OR Clause | Warning | OR in a join predicate. SQL Server rewrote the OR as 2 separate lookups, each evaluated independently: this multiplies the work on the inner side. Rewrite as separate queries joined with UNION ALL. For example, change "FROM a JOIN b ON a.x = b.x OR a.y = b.y" to "FROM a JOIN b ON a.x = b.x UNION ALL FROM a JOIN b ON a.y = b.y".
 
 ### key_lookup_plan.sqlplan
-Key Lookup | Info | Key Lookup: SQL Server found rows via a nonclustered index but had to go back to the clustered index for additional columns.\nColumns fetched: Users.AboutMe, Users.Age, Users.CreationDate, Users.DisplayName, Users.DownVotes, Users.EmailHash, Users.LastAccessDate, Users.Location, Users.UpVotes, Users.Views, Users.WebsiteUrl, Users.AccountId\nResidual predicate (filtered 116 rows): [StackOverflow2013].[dbo].[Users].[DisplayName] as [u].[DisplayName]=N'Eggs McLaren'\nLookups performed: 117. The plan recorded no statement time to grade them against.\nTo eliminate the lookup, consider adding the needed columns as INCLUDE columns on the nonclustered index. This widens the index, so weigh the read benefit against write and storage overhead.
+Key Lookup | Info | SQL Server found rows via a nonclustered index but had to go back to the clustered index for additional columns.\nColumns fetched: Users.AboutMe, Users.Age, Users.CreationDate, Users.DisplayName, Users.DownVotes, Users.EmailHash, Users.LastAccessDate, Users.Location, Users.UpVotes, Users.Views, Users.WebsiteUrl, Users.AccountId\nResidual predicate (filtered 116 rows): [StackOverflow2013].[dbo].[Users].[DisplayName] as [u].[DisplayName]=N'Eggs McLaren'\nLookups performed: 117. The plan recorded no statement time to grade them against.\nTo eliminate the lookup, consider adding the needed columns as INCLUDE columns on the nonclustered index. This widens the index, so weigh the read benefit against write and storage overhead.
 
 ### lazy_spool_plan.sqlplan
 Serial Plan | Warning | Query running serially: MAXDOP is set to 1 using a query hint.
@@ -159,7 +159,7 @@ Large Memory Grant | Critical | Query granted 5161 MB of memory. Largest consume
 Wait: RESERVED_MEMORY_ALLOCATION_EXT | Info | RESERVED_MEMORY_ALLOCATION_EXT Observed 426 ms across 438,692 waits.
 Wait: SOS_SCHEDULER_YIELD | Info | SOS_SCHEDULER_YIELD Observed 268 ms across 10,144 waits.
 Wait: MEMORY_ALLOCATION_EXT | Info | MEMORY_ALLOCATION_EXT Observed 4 ms across 6,295 waits.
-Many-to-Many Merge Join | Warning | Many-to-many Merge Join: SQL Server created a worktable in TempDB (11,174,351 logical reads) because both sides have duplicate values in the join columns.
+Many-to-Many Merge Join | Warning | SQL Server created a worktable in TempDB (11,174,351 logical reads) because both sides have duplicate values in the join columns.
 Expensive Operator | Critical | Sort took 22,727ms (53.6% of statement elapsed) but no specific rule identified a fix. Worth investigating: is the row volume necessary? Are upstream estimates driving this operator harder than it should be?
 Bare Scan | Warning | Clustered index scan reads the full table with no predicate, outputting 2 columns: Votes.Id, Votes.VoteTypeId. Consider a nonclustered index on the output columns (as key or INCLUDE) so SQL Server can read a narrower structure. For analytical workloads, a columnstore index may be a better fit.
 
@@ -291,10 +291,10 @@ Wait: ASYNC_NETWORK_IO | Warning | ASYNC_NETWORK_IO Observed 187 ms across 19 wa
 Wait: PAGEIOLATCH_SH | Warning | PAGEIOLATCH_SH Observed 75 ms across 233 waits. Effective latency: 322 µs per wait.
 Wait: RESERVED_MEMORY_ALLOCATION_EXT | Info | RESERVED_MEMORY_ALLOCATION_EXT Observed 8 ms across 7,435 waits.
 Wait: MEMORY_ALLOCATION_EXT | Info | MEMORY_ALLOCATION_EXT Observed 4 ms across 2,959 waits.
-Key Lookup | Warning | Key Lookup: SQL Server found rows via a nonclustered index but had to go back to the clustered index for additional columns.\nColumns fetched: Posts.AcceptedAnswerId, Posts.AnswerCount, Posts.Body, Posts.ClosedDate, Posts.CommentCount, Posts.CommunityOwnedDate, Posts.CreationDate, Posts.FavoriteCount, Posts.LastActivityDate, Posts.LastEditDa...\nOperator time: 143ms (25% of statement) over 27,901 lookups.\nTo eliminate the lookup, consider adding the needed columns as INCLUDE columns on the nonclustered index. This widens the index, so weigh the read benefit against write and storage overhead.
+Key Lookup | Warning | SQL Server found rows via a nonclustered index but had to go back to the clustered index for additional columns.\nColumns fetched: Posts.AcceptedAnswerId, Posts.AnswerCount, Posts.Body, Posts.ClosedDate, Posts.CommentCount, Posts.CommunityOwnedDate, Posts.CreationDate, Posts.FavoriteCount, Posts.LastActivityDate, Posts.LastEditDa...\nOperator time: 143ms (25% of statement) over 27,901 lookups.\nTo eliminate the lookup, consider adding the needed columns as INCLUDE columns on the nonclustered index. This widens the index, so weigh the read benefit against write and storage overhead.
 
 ### rid_lookup_plan.sqlplan
-RID Lookup | Warning | RID Lookup: this table is a heap (no clustered index). SQL Server found rows via a nonclustered index but had to follow row identifiers back to unordered heap pages. Heap lookups are more expensive than key lookups because pages are not sorted and may have forwarding pointers. Add a clustered index to the table. Predicate: [TestDB].[dbo].[HeapTable].[col2] > (10)
+RID Lookup | Warning | This table is a heap (no clustered index). SQL Server found rows via a nonclustered index but had to follow row identifiers back to unordered heap pages. Heap lookups are more expensive than key lookups because pages are not sorted and may have forwarding pointers. Add a clustered index to the table. Predicate: [TestDB].[dbo].[HeapTable].[col2] > (10)
 
 ### row-count-spool-slow.sqlplan
 Wait: LATCH_EX | Info | LATCH_EX Observed 1 ms across 10 waits.
@@ -328,7 +328,7 @@ Nested Loops High Executions | Critical | Nested Loops inner side executed 10,81
 Parallel Skew | Warning | Thread 1 processed 100% of rows (10,810,787/10,810,787). Work is heavily skewed to one thread, so parallelism isn't helping much. Common causes: uneven data distribution across partitions or hash buckets, or a scan/seek whose predicate sends most rows to one range. Reducing DOP or rewriting the query to avoid the skewed operation may help.
 Parallel Skew | Warning | Thread 1 processed 100% of rows (10,810,787/10,810,787). Work is heavily skewed to one thread, so parallelism isn't helping much. Common causes: uneven data distribution across partitions or hash buckets, or a scan/seek whose predicate sends most rows to one range. Reducing DOP or rewriting the query to avoid the skewed operation may help.
 Parallel Skew | Warning | Thread 1 processed 100% of rows (27,026/27,026). Work is heavily skewed to one thread, so parallelism isn't helping much. Common causes: uneven data distribution across partitions or hash buckets, or a scan/seek whose predicate sends most rows to one range. Reducing DOP or rewriting the query to avoid the skewed operation may help.
-Key Lookup | Critical | Key Lookup: SQL Server found rows via a nonclustered index but had to go back to the clustered index for additional columns.\nResidual predicate (filtered 10,783,761 rows): [StackOverflow2013].[dbo].[Posts].[OwnerUserId] as [q].[OwnerUserId]=(22656)\nOperator time: 10,156ms (59% of statement) over 10,810,787 lookups.\nTo eliminate the lookup, consider adding the needed columns as INCLUDE columns on the nonclustered index. This widens the index, so weigh the read benefit against write and storage overhead.
+Key Lookup | Critical | SQL Server found rows via a nonclustered index but had to go back to the clustered index for additional columns.\nResidual predicate (filtered 10,783,761 rows): [StackOverflow2013].[dbo].[Posts].[OwnerUserId] as [q].[OwnerUserId]=(22656)\nOperator time: 10,156ms (59% of statement) over 10,810,787 lookups.\nTo eliminate the lookup, consider adding the needed columns as INCLUDE columns on the nonclustered index. This widens the index, so weigh the read benefit against write and storage overhead.
 Row Estimate Mismatch | Critical | Estimated 1 vs Actual 21 (0 rows x 27,026 executions): 1287x overestimated. The overestimate may have caused the optimizer to make poor choices.
 
 ### slow-multi-seek.sqlplan
@@ -357,7 +357,7 @@ Row Estimate Mismatch | Warning | Estimated 8,820,150 vs Actual 569,368: 15x ove
 Sort Spill | Critical | Sort spill level 1, 8 threads. Granted: 10,815,552 KB, Used: 10,220,984 KB, Writes: 1,512,936, Reads: 1,512,936 Operator time: 24,938ms (93% of statement).
 
 ### stats_usage_plan.sqlplan
-Nested Loops Inner Executions | Info | Inner node 2 (Table Scan) is estimated at 1 executions, but outer node 1 (Table Scan) is estimated to hand it 1,000.0 rows (1,000.0 rows × 1 join executions): ratio 0.00. A ratio far from 1 means the optimizer costed the inner side for a different number of executions than the outer side feeds it.
+Nested Loops Inner Executions | Info | Inner node 2 (Table Scan) is estimated at 1 execution, but outer node 1 (Table Scan) is estimated to hand it 1,000.0 rows (1,000.0 rows × 1 join execution): ratio 0.001. A ratio far from 1 means the optimizer costed the inner side for a different number of executions than the outer side feeds it.
 
 ### table_variable_aliased_function_plan.sqlplan
 Table Variable | Warning | Table variable detected. Table variables lack column-level statistics, which causes bad row estimates, join choices, and memory grant decisions. Replace with a #temp table.
@@ -376,14 +376,14 @@ Non-SARGable Predicate | Warning | Function call (ABS) on column prevents an ind
 
 ### top_above_scan_plan.sqlplan
 Wait: SOS_SCHEDULER_YIELD | Info | SOS_SCHEDULER_YIELD Observed 3 ms across 1,269 waits.
-Nested Loops Inner Executions | Info | Inner node 4 (Top) is estimated at 3 executions, but outer node 2 (Clustered Index Scan) is estimated to hand it 1.1 rows (1.1 rows × 1 join executions): ratio 2.81. A ratio far from 1 means the optimizer costed the inner side for a different number of executions than the outer side feeds it.
+Nested Loops Inner Executions | Info | Inner node 4 (Top) is estimated at 3 executions, but outer node 2 (Clustered Index Scan) is estimated to hand it 1.1 rows (1.1 rows × 1 join execution): ratio 2.81. A ratio far from 1 means the optimizer costed the inner side for a different number of executions than the outer side feeds it.
 Top Above Scan | Critical | Top reads from Clustered Index Scan on StackOverflow2013.dbo.Votes (Node 5). This is on the inner side of Nested Loops (Node 1), so the scan repeats for every outer row. The scan has a residual predicate, so it may read many rows before the Top is satisfied. An index on the ORDER BY columns could eliminate the scan and sort entirely.
 Scan With Predicate | Critical | Scan with residual predicate: SQL Server read 52,928,720 rows to return 0, filtering after the fact. This scan is 100% of the plan cost. This scan took 100% of elapsed time. Only 0.000% of rows survived filtering (0 of 52,928,720). Check that you have appropriate indexes.\nPredicate: [StackOverflow2013].[dbo].[Votes].[PostId] as [v].[PostId]=[StackOverflow2013].[dbo].[Posts].[Id] as [p].[Id]
 
 ### top_ordered_scan_plan.sqlplan
 
 ### tvf_plan.sqlplan
-Table-Valued Function | Warning | Table-valued function: dbo.GetTopPosts. Multi-statement TVFs have no statistics: SQL Server guesses 1 row (before SQL Server 2014) or 100 rows (SQL Server 2014 and later) regardless of actual size, unless interleaved execution (SQL Server 2017 and later) runs the function first and uses its real row count. Rewrite as an inline table-valued function if possible, or dump the function results into a #temp table and join to that instead.
+Table-Valued Function | Warning | dbo.GetTopPosts. Multi-statement TVFs have no statistics: SQL Server guesses 1 row (before SQL Server 2014) or 100 rows (SQL Server 2014 and later) regardless of actual size, unless interleaved execution (SQL Server 2017 and later) runs the function first and uses its real row count. Rewrite as an inline table-valued function if possible, or dump the function results into a #temp table and join to that instead.
 
 ### udf_plan.sqlplan
 Serial Plan | Warning | Query running serially: T-SQL scalar UDF prevents parallelism. Rewrite as an inline table-valued function, or on SQL Server 2019+ check if the UDF is eligible for automatic inlining.
