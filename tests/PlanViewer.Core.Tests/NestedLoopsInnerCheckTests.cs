@@ -99,8 +99,8 @@ public sealed class NestedLoopsInnerCheckTests
         var plan = PlanTestHelper.LoadAndAnalyze(Fixture);
         var statement = PlanTestHelper.FirstStatement(plan);
 
-        Assert.Empty(PlanTestHelper.FindNode(statement.RootNode!, 0)!.Warnings.Where(w => w.WarningType == WarningType));
-        Assert.Single(PlanTestHelper.FindNode(statement.RootNode!, 3)!.Warnings.Where(w => w.WarningType == WarningType));
+        Assert.DoesNotContain(PlanTestHelper.FindNode(statement.RootNode!, 0)!.Warnings, w => w.WarningType == WarningType);
+        Assert.Single(PlanTestHelper.FindNode(statement.RootNode!, 3)!.Warnings, w => w.WarningType == WarningType);
         Assert.Single(Rule40(plan));
     }
 
