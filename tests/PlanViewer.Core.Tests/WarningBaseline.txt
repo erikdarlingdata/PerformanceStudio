@@ -3,6 +3,10 @@ Wait: CXSYNC_PORT | Info | CXSYNC_PORT Observed 114 ms across 9 waits.
 Wait: HTREPARTITION | Warning | HTREPARTITION Observed 52 ms across 14 waits.
 Scan With Predicate | Critical | Scan with residual predicate: SQL Server read 8,042,005 rows to return 3,264, filtering after the fact. This scan is 52% of the plan cost. This scan took 97% of elapsed time. Only 0.041% of rows survived filtering (3,264 of 8,042,005). Check that you have appropriate indexes.\nPredicate: [StackOverflow2013].[dbo].[Badges].[Date] as [b].[Date]>='2013-12-25 00:00:00.000' AND [StackOverflow2013].[dbo].[Badges].[Name] as [b].[Name] like N'Student'
 
+### capped-key-lookup-cost.sqlplan
+Nested Loops Inner Executions | Info | Inner node 7 (Key Lookup (Clustered)) is estimated at 399 executions, but outer node 5 (Index Seek) is estimated to hand it 200.0 rows (2.0 rows × 100 join executions): ratio 2.00. A ratio far from 1 means the optimizer costed the inner side for a different number of executions than the outer side feeds it.
+Key Lookup | Warning | Key Lookup: SQL Server found rows via a nonclustered index but had to go back to the clustered index for additional columns.\nTo eliminate the lookup, consider adding the needed columns as INCLUDE columns on the nonclustered index. This widens the index, so weigh the read benefit against write and storage overhead.
+
 ### case_predicate_plan.sqlplan
 Wait: CXSYNC_PORT | Info | CXSYNC_PORT Observed 2 ms across 9 waits.
 Wait: SOS_SCHEDULER_YIELD | Info | SOS_SCHEDULER_YIELD Observed 1 ms across 151 waits.
@@ -78,6 +82,7 @@ Non-SARGable Predicate | Warning | Implicit conversion (CONVERT_IMPLICIT) preven
 Filter Operator | Warning | Filter operator discarding rows late in the plan.\nPredicate: [ps455].[dbo].[Orders].[Amount]>(0.5)
 Table Variable | Critical | This query modifies a table variable, which forces the entire plan to run single-threaded. SQL Server cannot use parallelism for modifications to table variables. Replace with a #temp table to allow parallel execution.
 Top Above Scan | Warning | Top reads from Clustered Index Scan on ps455.dbo.Orders (Node 2). An index on the ORDER BY columns could eliminate the scan and sort entirely.
+Bare Scan | Warning | Clustered index scan reads the full table with no predicate, outputting 1 column: Orders.Id. Consider a nonclustered index on the output columns (as key or INCLUDE) so SQL Server can read a narrower structure. For analytical workloads, a columnstore index may be a better fit.
 Row Goal | Info | Row goal active: estimate reduced from 20,000 to 100 (200x reduction) due to TOP. The optimizer chose this plan shape expecting to stop reading early. If the query reads all rows anyway, the plan choice may be suboptimal.
 Table Variable | Warning | Table variable detected. Table variables lack column-level statistics, which causes bad row estimates, join choices, and memory grant decisions. Replace with a #temp table.
 Scan With Predicate | Warning | Scan with residual predicate: SQL Server is reading every row and filtering after the fact. Check that you have appropriate indexes.\nPredicate: @t.[Id] as [t].[Id] IS NOT NULL
@@ -352,6 +357,7 @@ Row Estimate Mismatch | Warning | Estimated 8,820,150 vs Actual 569,368: 15x ove
 Sort Spill | Critical | Sort spill level 1, 8 threads. Granted: 10,815,552 KB, Used: 10,220,984 KB, Writes: 1,512,936, Reads: 1,512,936 Operator time: 24,938ms (93% of statement).
 
 ### stats_usage_plan.sqlplan
+Nested Loops Inner Executions | Info | Inner node 2 (Table Scan) is estimated at 1 executions, but outer node 1 (Table Scan) is estimated to hand it 1,000.0 rows (1,000.0 rows × 1 join executions): ratio 0.00. A ratio far from 1 means the optimizer costed the inner side for a different number of executions than the outer side feeds it.
 
 ### table_variable_aliased_function_plan.sqlplan
 Table Variable | Warning | Table variable detected. Table variables lack column-level statistics, which causes bad row estimates, join choices, and memory grant decisions. Replace with a #temp table.
@@ -370,6 +376,7 @@ Non-SARGable Predicate | Warning | Function call (ABS) on column prevents an ind
 
 ### top_above_scan_plan.sqlplan
 Wait: SOS_SCHEDULER_YIELD | Info | SOS_SCHEDULER_YIELD Observed 3 ms across 1,269 waits.
+Nested Loops Inner Executions | Info | Inner node 4 (Top) is estimated at 3 executions, but outer node 2 (Clustered Index Scan) is estimated to hand it 1.1 rows (1.1 rows × 1 join executions): ratio 2.81. A ratio far from 1 means the optimizer costed the inner side for a different number of executions than the outer side feeds it.
 Top Above Scan | Critical | Top reads from Clustered Index Scan on StackOverflow2013.dbo.Votes (Node 5). This is on the inner side of Nested Loops (Node 1), so the scan repeats for every outer row. The scan has a residual predicate, so it may read many rows before the Top is satisfied. An index on the ORDER BY columns could eliminate the scan and sort entirely.
 Scan With Predicate | Critical | Scan with residual predicate: SQL Server read 52,928,720 rows to return 0, filtering after the fact. This scan is 100% of the plan cost. This scan took 100% of elapsed time. Only 0.000% of rows survived filtering (0 of 52,928,720). Check that you have appropriate indexes.\nPredicate: [StackOverflow2013].[dbo].[Votes].[PostId] as [v].[PostId]=[StackOverflow2013].[dbo].[Posts].[Id] as [p].[Id]
 

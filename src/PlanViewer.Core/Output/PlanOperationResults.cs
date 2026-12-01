@@ -108,6 +108,36 @@ public sealed class ExpensiveOperatorsResult
 
     [JsonPropertyName("operators")]
     public IReadOnlyList<ExpensiveOperatorItem> Operators { get; init; } = [];
+
+    /// <summary>
+    /// Operators of an estimated plan whose own cost cannot be told, so they are never ranked by
+    /// cost: their subtree cost was capped at the statement cost, or a child's was (#741). Null,
+    /// and omitted from the JSON, when there are none or the ranking is by own time.
+    /// </summary>
+    [JsonPropertyName("not_ranked_cost_unknown")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<UnrankedOperatorItem>? NotRankedCostUnknown { get; init; }
+}
+
+public sealed class UnrankedOperatorItem
+{
+    [JsonPropertyName("node_id")]
+    public int NodeId { get; init; }
+
+    [JsonPropertyName("physical_op")]
+    public string PhysicalOp { get; init; } = "";
+
+    [JsonPropertyName("logical_op")]
+    public string LogicalOp { get; init; } = "";
+
+    [JsonPropertyName("object_name")]
+    public string? ObjectName { get; init; }
+
+    [JsonPropertyName("statement")]
+    public string Statement { get; init; } = "";
+
+    [JsonPropertyName("reason")]
+    public string Reason { get; init; } = "";
 }
 
 public sealed class ExpensiveOperatorItem

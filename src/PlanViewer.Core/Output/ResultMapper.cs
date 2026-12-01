@@ -443,6 +443,8 @@ public static class ResultMapper
             PhysicalOp = node.PhysicalOp,
             LogicalOp = node.LogicalOp,
             CostPercent = node.CostPercent,
+            CostNote = OperatorCostNote.For(node),
+            CostNotRankedReason = OperatorCostNote.NotRankedReason(node),
             EstimatedRows = node.EstimateRows,
             EstimatedExecutions = RowEstimateHelper.GetEstimatedExecutions(node),
             EstimatedCost = node.EstimatedOperatorCost,

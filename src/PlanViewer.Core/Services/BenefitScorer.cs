@@ -221,7 +221,8 @@ public static class BenefitScorer
             // Table Variable (Rule 22), Table-Valued Function (Rule 23),
             // Top Above Scan (Rule 24), Row Goal (Rule 26),
             // NOT IN with Nullable Column (Rule 28), Implicit Conversion (Rule 29),
-            // Wide Index Suggestion (Rule 30), Estimated Plan CE Guess (Rule 33)
+            // Wide Index Suggestion (Rule 30), Estimated Plan CE Guess (Rule 33),
+            // Nested Loops Inner Executions (Rule 40, estimates only, nothing measures a cost)
         }
     }
 
@@ -251,9 +252,11 @@ public static class BenefitScorer
             var benefit = (double)childElapsed / stmtMs * 100;
             warning.MaxBenefitPercent = Math.Round(Math.Min(100, benefit), 1);
         }
-        else if (!node.HasActualStats && stmt.StatementSubTreeCost > 0 && node.Children.Count > 0)
+        else if (!node.HasActualStats && stmt.StatementSubTreeCost > 0 && node.Children.Count > 0
+            && !node.Children.Any(c => c.CostCapped))
         {
-            // Estimated plan fallback: child subtree cost / statement cost
+            // Estimated plan fallback: child subtree cost / statement cost. A capped child's
+            // subtree cost is the statement cost, not its own, so that figure is no benefit (#741).
             var childCost = node.Children.Sum(c => c.EstimatedTotalSubtreeCost);
             var benefit = childCost / stmt.StatementSubTreeCost * 100;
             warning.MaxBenefitPercent = Math.Round(Math.Min(100, benefit), 1);
@@ -276,7 +279,7 @@ public static class BenefitScorer
                 var benefit = (double)innerChild.ActualElapsedMs / stmtMs * 100;
                 warning.MaxBenefitPercent = Math.Round(Math.Min(100, benefit), 1);
             }
-            else if (!innerChild.HasActualStats && stmt.StatementSubTreeCost > 0)
+            else if (!innerChild.HasActualStats && stmt.StatementSubTreeCost > 0 && !innerChild.CostCapped)
             {
                 var benefit = innerChild.EstimatedTotalSubtreeCost / stmt.StatementSubTreeCost * 100;
                 warning.MaxBenefitPercent = Math.Round(Math.Min(100, benefit), 1);
@@ -330,9 +333,10 @@ public static class BenefitScorer
                 warning.MaxBenefitPercent = 0;
             }
         }
-        else if (!node.HasActualStats && stmt.StatementSubTreeCost > 0)
+        else if (!node.HasActualStats && stmt.StatementSubTreeCost > 0 && !node.OperatorCostUnknown)
         {
-            // Estimated plan fallback: use operator cost percentage
+            // Estimated plan fallback: use operator cost percentage. An operator whose own cost
+            // is unknown has no percentage to use, so no benefit is claimed (#741).
             var benefit = (double)node.CostPercent;
             warning.MaxBenefitPercent = Math.Round(Math.Min(100, benefit), 1);
         }
@@ -376,7 +380,7 @@ public static class BenefitScorer
                 warning.MaxBenefitPercent = 0;
             }
         }
-        else if (!node.HasActualStats && stmt.StatementSubTreeCost > 0)
+        else if (!node.HasActualStats && stmt.StatementSubTreeCost > 0 && !node.OperatorCostUnknown)
         {
             var benefit = (double)node.CostPercent;
             // Same parent-NL logic for estimated plans
@@ -387,6 +391,8 @@ public static class BenefitScorer
                 && parent.Children[1] == node
                 && parent.Children[0].Children.Count == 0)
             {
+                // A parent whose own cost is unknown adds nothing real: claim no benefit (#741).
+                if (parent.OperatorCostUnknown) return;
                 benefit += parent.CostPercent;
             }
             warning.MaxBenefitPercent = Math.Round(Math.Min(100, benefit), 1);
