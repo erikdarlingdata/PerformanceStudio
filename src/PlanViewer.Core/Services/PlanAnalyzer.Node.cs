@@ -1009,7 +1009,7 @@ public static partial class PlanAnalyzer
                     {
                         RuleNumber = 26,
                         WarningType = "Row Goal",
-                        Message = string.Create(CultureInfo.InvariantCulture, $"Estimate reduced from {node.EstimateRowsWithoutRowGoal:N0} to {node.EstimateRows:N0} ({reduction:N0}x reduction) due to {cause}. The optimizer chose this plan shape expecting to stop reading early. If the query reads all rows anyway, the plan choice may be suboptimal."),
+                        Message = string.Create(CultureInfo.InvariantCulture, $"Row goal active: estimate reduced from {node.EstimateRowsWithoutRowGoal:N0} to {node.EstimateRows:N0} ({reduction:N0}x reduction) due to {cause}. The optimizer chose this plan shape expecting to stop reading early. If the query reads all rows anyway, the plan choice may be suboptimal."),
                         Severity = PlanWarningSeverity.Info
                     });
                 }

@@ -319,7 +319,7 @@ public static partial class ShowPlanParser
             result.Add(new PlanWarning
             {
                 WarningType = "Stale Statistics",
-                Message = $"Columns: {string.Join(", ", cols)}",
+                Message = $"Stale statistics on: {string.Join(", ", cols)}",
                 Severity = PlanWarningSeverity.Warning
             });
         }

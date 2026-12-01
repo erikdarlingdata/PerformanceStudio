@@ -25,7 +25,7 @@ Scan With Predicate | Critical | Scan with residual predicate: SQL Server read 5
 ### convert_implicit_plan.sqlplan
 Implicit Conversion | Critical | Seek Plan: CONVERT_IMPLICIT(nvarchar(40),[ub].[DisplayName],0)=[@d]
 High Compile CPU | Warning | Query took 1,000ms of CPU just to compile a plan (before any data was read). Simplify the query by breaking it into smaller steps using #temp tables.
-Local Variables | Warning | @d. SQL Server cannot sniff local variable values at compile time, so it uses average density estimates instead of your actual values. Test with OPTION (RECOMPILE) to see if the plan improves. For a permanent fix, use dynamic SQL or a stored procedure to pass the values as parameters instead of local variables.
+Local Variables | Warning | Local variables detected: @d. SQL Server cannot sniff local variable values at compile time, so it uses average density estimates instead of your actual values. Test with OPTION (RECOMPILE) to see if the plan improves. For a permanent fix, use dynamic SQL or a stored procedure to pass the values as parameters instead of local variables.
 Row Estimate Mismatch | Critical | Estimated 1,570 vs Actual 1: 1570x overestimated. The overestimate may have caused the optimizer to make poor choices.
 Non-SARGable Predicate | Warning | Implicit conversion (CONVERT_IMPLICIT) prevents an index seek. Match the parameter or variable data type to the column data type.\nPredicate: CONVERT_IMPLICIT(nvarchar(40),[StackOverflow2013].[dbo].[UsersBad].[DisplayName] as [ub].[DisplayName],0)=[@d]
 Scan Cardinality Misestimate | Critical | Estimated 1,570 rows but only 1 returned (0.000% of 2,465,713 rows read). The 1,570x overestimate likely caused the optimizer to choose a scan instead of a seek. An index on the predicate columns could dramatically reduce I/O.
@@ -83,7 +83,7 @@ Filter Operator | Warning | Filter operator discarding rows late in the plan.\nP
 Table Variable | Critical | This query modifies a table variable, which forces the entire plan to run single-threaded. SQL Server cannot use parallelism for modifications to table variables. Replace with a #temp table to allow parallel execution.
 Top Above Scan | Warning | Top reads from Clustered Index Scan on ps455.dbo.Orders (Node 2). An index on the ORDER BY columns could eliminate the scan and sort entirely.
 Bare Scan | Warning | Clustered index scan reads the full table with no predicate, outputting 1 column: Orders.Id. Consider a nonclustered index on the output columns (as key or INCLUDE) so SQL Server can read a narrower structure. For analytical workloads, a columnstore index may be a better fit.
-Row Goal | Info | Estimate reduced from 20,000 to 100 (200x reduction) due to TOP. The optimizer chose this plan shape expecting to stop reading early. If the query reads all rows anyway, the plan choice may be suboptimal.
+Row Goal | Info | Row goal active: estimate reduced from 20,000 to 100 (200x reduction) due to TOP. The optimizer chose this plan shape expecting to stop reading early. If the query reads all rows anyway, the plan choice may be suboptimal.
 Table Variable | Warning | Table variable detected. Table variables lack column-level statistics, which causes bad row estimates, join choices, and memory grant decisions. Replace with a #temp table.
 Scan With Predicate | Warning | Scan with residual predicate: SQL Server is reading every row and filtering after the fact. Check that you have appropriate indexes.\nPredicate: @t.[Id] as [t].[Id] IS NOT NULL
 
@@ -145,7 +145,7 @@ Non-SARGable Predicate | Warning | Leading wildcard LIKE prevents an index seek:
 Scan Cardinality Misestimate | Critical | Estimated 103 rows but only 0 returned (0.000% of 2,465,713 rows read). The 103x overestimate likely caused the optimizer to choose a scan instead of a seek. An index on the predicate columns could dramatically reduce I/O.
 
 ### local_variable_plan.sqlplan
-Local Variables | Warning | @date. SQL Server cannot sniff local variable values at compile time, so it uses average density estimates instead of your actual values. Test with OPTION (RECOMPILE) to see if the plan improves. For a permanent fix, use dynamic SQL or a stored procedure to pass the values as parameters instead of local variables.
+Local Variables | Warning | Local variables detected: @date. SQL Server cannot sniff local variable values at compile time, so it uses average density estimates instead of your actual values. Test with OPTION (RECOMPILE) to see if the plan improves. For a permanent fix, use dynamic SQL or a stored procedure to pass the values as parameters instead of local variables.
 Wait: LATCH_EX | Info | LATCH_EX Observed 15 ms across 106 waits.
 Wait: SOS_SCHEDULER_YIELD | Info | SOS_SCHEDULER_YIELD Observed 4 ms across 1,329 waits.
 Wait: HTBUILD | Info | HTBUILD Observed 4 ms across 14 waits.
@@ -313,7 +313,7 @@ NOT IN with Nullable Column | Critical | Row Count Spool with 24,198,650 rewinds
 
 ### row_goal_plan.sqlplan
 Top Above Scan | Warning | Top reads from Index Scan on TestDB.dbo.Users (Node 1). An index on the ORDER BY columns could eliminate the scan and sort entirely.
-Row Goal | Info | Estimate reduced from 2,500,000 to 1 (2,500,000x reduction) due to TOP. The optimizer chose this plan shape expecting to stop reading early. If the query reads all rows anyway, the plan choice may be suboptimal.
+Row Goal | Info | Row goal active: estimate reduced from 2,500,000 to 1 (2,500,000x reduction) due to TOP. The optimizer chose this plan shape expecting to stop reading early. If the query reads all rows anyway, the plan choice may be suboptimal.
 
 ### scan_gate_plan.sqlplan
 
