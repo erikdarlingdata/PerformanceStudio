@@ -221,7 +221,8 @@ public static class BenefitScorer
             // Table Variable (Rule 22), Table-Valued Function (Rule 23),
             // Top Above Scan (Rule 24), Row Goal (Rule 26),
             // NOT IN with Nullable Column (Rule 28), Implicit Conversion (Rule 29),
-            // Wide Index Suggestion (Rule 30), Estimated Plan CE Guess (Rule 33)
+            // Wide Index Suggestion (Rule 30), Estimated Plan CE Guess (Rule 33),
+            // Nested Loops Inner Executions (Rule 40, estimates only, nothing measures a cost)
         }
     }
 

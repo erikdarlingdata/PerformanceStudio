@@ -41,6 +41,31 @@ public class StoredProcedurePlanTests
     }
 
     /// <summary>
+    /// #741: operator costs were computed for the batch's own statements only, so every operator in
+    /// a procedure body read 0% and carried no capped marking. The body is walked like everywhere else.
+    /// </summary>
+    [Fact]
+    public void AProcedureBodyStatementsOperatorsGetACostPercent()
+    {
+        var plan = PlanTestHelper.LoadAndAnalyze("exec_stored_procedure_plan.sqlplan");
+        var topLevel = plan.Batches.SelectMany(b => b.Statements).ToHashSet();
+        var bodyStatements = PlanStatements.EnumerateAll(plan)
+            .Where(s => !topLevel.Contains(s) && s.RootNode != null && s.StatementSubTreeCost > 0)
+            .ToList();
+        Assert.NotEmpty(bodyStatements);
+
+        foreach (var statement in bodyStatements)
+        {
+            var nodes = new List<PlanNode>();
+            void Collect(PlanNode n) { nodes.Add(n); n.Children.ForEach(Collect); }
+            Collect(statement.RootNode!);
+
+            Assert.Contains(nodes, n => n.CostPercent > 0);
+            Assert.Contains(nodes, n => n.EstimatedOperatorCost > 0);
+        }
+    }
+
+    /// <summary>
     /// The specific cause, pinned so a future edit cannot reintroduce it by moving sub-plan parsing
     /// back below the early return: the EXEC statement itself has no QueryPlan, and must still
     /// carry its body.

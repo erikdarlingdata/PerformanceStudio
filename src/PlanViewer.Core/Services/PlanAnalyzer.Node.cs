@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
 using PlanViewer.Core.Models;
+using PlanViewer.Core.Output;
 
 namespace PlanViewer.Core.Services;
 
@@ -50,6 +51,7 @@ public static partial class PlanAnalyzer
         Rule28_RowCountSpool(node, stmt, cfg);
         Rule29_ImplicitConversionSeek(node, stmt, cfg);
         Rule35_ExpensiveOperator(node, stmt, cfg);
+        Rule40_NestedLoopsInnerExecutions(node, stmt, cfg);
 
         /* #440: an operator warning's origin is the operator it is hanging off, so it is stamped
            here rather than at each of the 26 places above that add one. Same reasoning as the
@@ -1093,4 +1095,54 @@ public static partial class PlanAnalyzer
             }
         }
     }
+
+    // Rule 40: the inner input of a Nested Loops runs once per outer row, so its estimated
+    // executions should be about the outer input's EstimateRows times the join's own executions.
+    // The join's executions, not the outer input's: a Constant Scan or Compute Scalar under a
+    // repeated loop carries 0 rebinds, so its own count is 1 while the join runs many times.
+    // A ratio well away from 1 means the optimizer costed the inner side for a different number of
+    // rows than the outer side hands it (#741). Same predicate as the claude-plugins
+    // sqlserver-query-plans nested_loops_inner_checks. An Adaptive Join has another PhysicalOp
+    // and is not checked. Constant Scan and Merge Interval are skipped on either side: a Constant
+    // Scan is a list of values, and a Merge Interval's EstimateRows is not the row count that
+    // drives the seek beneath it, which gave ratios in the millions. Estimates only, so it fires
+    // on estimated and actual plans alike. Info, and no benefit figure: nothing here measures a cost.
+    private const double Rule40MinRatio = 0.67;
+    private const double Rule40MaxRatio = 1.5;
+    private const string Rule40Explanation = "A ratio far from 1 means the optimizer costed the inner side for a different number of executions than the outer side feeds it.";
+
+    private static void Rule40_NestedLoopsInnerExecutions(PlanNode node, PlanStatement stmt, AnalyzerConfig cfg)
+    {
+        if (cfg.IsRuleDisabled(40) || node.PhysicalOp != "Nested Loops" || node.Children.Count < 2)
+            return;
+
+        var outer = node.Children[0];
+        var inner = node.Children[1];
+        if (IsRule40SkippedOperator(outer) || IsRule40SkippedOperator(inner))
+            return;
+
+        var joinExecutions = RowEstimateHelper.GetEstimatedExecutions(node);
+        var expectedInnerExecutions = outer.EstimateRows * joinExecutions;
+        if (expectedInnerExecutions < 1)
+            return;
+
+        var innerExecutions = RowEstimateHelper.GetEstimatedExecutions(inner);
+        var ratio = innerExecutions / expectedInnerExecutions;
+        if (ratio >= Rule40MinRatio && ratio <= Rule40MaxRatio)
+            return;
+
+        var culture = CultureInfo.InvariantCulture;
+        node.Warnings.Add(new PlanWarning
+        {
+            RuleNumber = 40,
+            WarningType = "Nested Loops Inner Executions",
+            Message = string.Create(culture,
+                $"Inner node {inner.NodeId} ({inner.PhysicalOp}) is estimated at {MetricFormatter.FormatEstimatedExecutions(innerExecutions, culture)} executions, but outer node {outer.NodeId} ({outer.PhysicalOp}) is estimated to hand it {MetricFormatter.FormatEstimatedRows(expectedInnerExecutions, culture)} rows ({MetricFormatter.FormatEstimatedRows(outer.EstimateRows, culture)} rows × {MetricFormatter.FormatEstimatedExecutions(joinExecutions, culture)} join executions): ratio {ratio:N2}. ")
+                + Rule40Explanation,
+            Severity = PlanWarningSeverity.Info
+        });
+    }
+
+    private static bool IsRule40SkippedOperator(PlanNode node) =>
+        node.PhysicalOp is "Constant Scan" or "Merge Interval";
 }

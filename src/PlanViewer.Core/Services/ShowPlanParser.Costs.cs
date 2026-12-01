@@ -13,20 +13,19 @@ public static partial class ShowPlanParser
         ParsedPlan plan,
         CancellationToken cancellationToken)
     {
-        foreach (var batch in plan.Batches)
+        // EnumerateAll, not batch.Statements: the statements inside a stored procedure's or a
+        // function's body are the plan's too, and without this their operators kept a cost of 0
+        // and read 0% everywhere (#741).
+        foreach (var stmt in PlanStatements.EnumerateAll(plan))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            foreach (var stmt in batch.Statements)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (stmt.RootNode == null) continue;
-                var totalCost = stmt.StatementSubTreeCost > 0
-                    ? stmt.StatementSubTreeCost
-                    : stmt.RootNode.EstimatedTotalSubtreeCost;
-                if (totalCost <= 0) totalCost = 1;
-                MarkCappedCosts(stmt.RootNode, stmt.StatementSubTreeCost, cancellationToken);
-                ComputeNodeCosts(stmt.RootNode, totalCost, cancellationToken);
-            }
+            if (stmt.RootNode == null) continue;
+            var totalCost = stmt.StatementSubTreeCost > 0
+                ? stmt.StatementSubTreeCost
+                : stmt.RootNode.EstimatedTotalSubtreeCost;
+            if (totalCost <= 0) totalCost = 1;
+            MarkCappedCosts(stmt.RootNode, stmt.StatementSubTreeCost, cancellationToken);
+            ComputeNodeCosts(stmt.RootNode, totalCost, cancellationToken);
         }
     }
 
