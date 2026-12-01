@@ -364,7 +364,7 @@ public static partial class PlanAnalyzer
         // Check RID Lookup first — it's more specific (PhysicalOp) and also has Lookup=true
         if (!cfg.IsRuleDisabled(10) && node.PhysicalOp.StartsWith("RID Lookup", StringComparison.OrdinalIgnoreCase))
         {
-            var message = "RID Lookup: this table is a heap (no clustered index). SQL Server found rows via a nonclustered index but had to follow row identifiers back to unordered heap pages. Heap lookups are more expensive than key lookups because pages are not sorted and may have forwarding pointers. Add a clustered index to the table.";
+            var message = "This table is a heap (no clustered index). SQL Server found rows via a nonclustered index but had to follow row identifiers back to unordered heap pages. Heap lookups are more expensive than key lookups because pages are not sorted and may have forwarding pointers. Add a clustered index to the table.";
             if (!string.IsNullOrEmpty(node.Predicate))
                 message += $" Predicate: {Truncate(node.Predicate, 200)}";
 
@@ -378,7 +378,7 @@ public static partial class PlanAnalyzer
         }
         else if (!cfg.IsRuleDisabled(10) && node.Lookup)
         {
-            var lookupMsg = "Key Lookup: SQL Server found rows via a nonclustered index but had to go back to the clustered index for additional columns.";
+            var lookupMsg = "SQL Server found rows via a nonclustered index but had to go back to the clustered index for additional columns.";
 
             // Show what columns the lookup is fetching
             if (!string.IsNullOrEmpty(node.OutputColumns))
@@ -892,8 +892,8 @@ public static partial class PlanAnalyzer
                 RuleNumber = 17,
                 WarningType = "Many-to-Many Merge Join",
                 Message = node.HasActualStats
-                    ? string.Create(CultureInfo.InvariantCulture, $"Many-to-many Merge Join: SQL Server created a worktable in TempDB ({node.ActualLogicalReads:N0} {(node.ActualLogicalReads == 1 ? "logical read" : "logical reads")}) because both sides have duplicate values in the join columns.")
-                    : "Many-to-many Merge Join: SQL Server will create a worktable in TempDB because both sides have duplicate values in the join columns.",
+                    ? string.Create(CultureInfo.InvariantCulture, $"SQL Server created a worktable in TempDB ({node.ActualLogicalReads:N0} {(node.ActualLogicalReads == 1 ? "logical read" : "logical reads")}) because both sides have duplicate values in the join columns.")
+                    : "SQL Server will create a worktable in TempDB because both sides have duplicate values in the join columns.",
                 Severity = PlanWarningSeverity.Warning
             });
         }
@@ -916,7 +916,7 @@ public static partial class PlanAnalyzer
             {
                 RuleNumber = 23,
                 WarningType = "Table-Valued Function",
-                Message = $"Table-valued function: {funcName}. Multi-statement TVFs have no statistics: SQL Server guesses 1 row (before SQL Server 2014) or 100 rows (SQL Server 2014 and later) regardless of actual size, unless interleaved execution (SQL Server 2017 and later) runs the function first and uses its real row count. Rewrite as an inline table-valued function if possible, or dump the function results into a #temp table and join to that instead.",
+                Message = $"{funcName}. Multi-statement TVFs have no statistics: SQL Server guesses 1 row (before SQL Server 2014) or 100 rows (SQL Server 2014 and later) regardless of actual size, unless interleaved execution (SQL Server 2017 and later) runs the function first and uses its real row count. Rewrite as an inline table-valued function if possible, or dump the function results into a #temp table and join to that instead.",
                 Severity = PlanWarningSeverity.Warning
             });
         }
@@ -1009,7 +1009,7 @@ public static partial class PlanAnalyzer
                     {
                         RuleNumber = 26,
                         WarningType = "Row Goal",
-                        Message = string.Create(CultureInfo.InvariantCulture, $"Row goal active: estimate reduced from {node.EstimateRowsWithoutRowGoal:N0} to {node.EstimateRows:N0} ({reduction:N0}x reduction) due to {cause}. The optimizer chose this plan shape expecting to stop reading early. If the query reads all rows anyway, the plan choice may be suboptimal."),
+                        Message = string.Create(CultureInfo.InvariantCulture, $"Estimate reduced from {node.EstimateRowsWithoutRowGoal:N0} to {node.EstimateRows:N0} ({reduction:N0}x reduction) due to {cause}. The optimizer chose this plan shape expecting to stop reading early. If the query reads all rows anyway, the plan choice may be suboptimal."),
                         Severity = PlanWarningSeverity.Info
                     });
                 }
