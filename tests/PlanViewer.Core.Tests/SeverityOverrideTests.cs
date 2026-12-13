@@ -106,7 +106,7 @@ public class SeverityOverrideTests
     [Theory]
     [InlineData("rid_lookup_plan.sqlplan", "RID Lookup", 10)]
     [InlineData("cte_multi_ref_plan.sqlplan", "Bare Scan", 34)]
-    [InlineData("excellent-parallel-spill.sqlplan", "Expensive Operator", 35)]
+    [InlineData("slow-multi-seek.sqlplan", "Expensive Operator", 35)]
     public void OperatorFindingTakesItsRulesOverride(string fixture, string warningType, int rule) =>
         AssertOverrideReaches(config => AnalyzeFixture(fixture, config), warningType, rule);
 
