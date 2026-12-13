@@ -190,28 +190,31 @@ public class OperatorSelfTimeTests
         Assert.Contains("3,059ms elapsed", lines[at + 1]);
     }
 
-    // ---- #680: self time across an exchange ------------------------------------------------------
+    // ---- #680, #757: self time across an exchange -----------------------------------------------
     //
     // A parallel row-mode operator's own time is its time on each worker thread minus its children's
-    // time on the same thread, maxed over threads. An exchange moves rows between threads, so thread t
-    // above it is not doing thread t's work below it. Every consumer thread waits on all the producers
-    // and none finishes before the slowest does, so the slowest producer thread below the exchange
-    // comes off every thread above it: the per-thread form of the serial path's max child.
+    // time on the same thread, maxed over threads. Above an exchange the child is the exchange's own
+    // per-thread counter, on the same thread: CPU always, and elapsed unless the parent has a spill
+    // warning. A spilling parent keeps the slowest producer thread below the exchange, taken off every
+    // thread (#680), because the exchange's own elapsed soaks up the time the spill costs. An exchange
+    // with no per-thread counters subtracts nothing.
 
     /// <summary>
-    /// The issue's own case. The Sort (node 2) is 17,111 ms on threads 1 to 8. Below its Repartition
-    /// Streams the Nested Loops (node 4) is 17,110 ms on thread 1 and 0 ms on threads 2 to 8. The
-    /// slowest producer thread comes off every Sort thread: 17,111 - 17,110 = 1 ms. Pairing by thread
-    /// number gave threads 2 to 8 the whole 17,111 ms as the Sort's own.
+    /// The #680 case. The Sort (node 2) is 17,111 ms on threads 1 to 8, and so is the Repartition Streams
+    /// (node 3) below it: the exchange's own elapsed is the wait for its one busy producer (node 4,
+    /// 17,110 ms on thread 1 and 0 ms on threads 2 to 8). The Sort did not spill, so the exchange's own
+    /// elapsed comes off the same thread: 17,111 - 17,111 = 0 ms. Pairing the producer by thread number
+    /// gave threads 2 to 8 the whole 17,111 ms as the Sort's own, and the slowest producer off every
+    /// thread gave 1 ms.
     /// </summary>
     [Fact]
-    public void SortAboveASkewedRepartition_OwnsOneMillisecond()
+    public void SortAboveASkewedRepartition_OwnsNothing()
     {
         var sort = TryFindNode(RootOf("serially-parallel.sqlplan"), 2)!;
         Assert.Equal("Sort", sort.PhysicalOp);
         Assert.True(sort.PerThreadStats.Count > 1, "the Sort must take the per-thread path for this test to mean anything");
 
-        Assert.Equal(1, PlanAnalyzer.GetOperatorOwnElapsedMs(sort));
+        Assert.Equal(0, PlanAnalyzer.GetOperatorOwnElapsedMs(sort));
     }
 
     /// <summary>
@@ -266,9 +269,30 @@ public class OperatorSelfTimeTests
         LogicalOp = "Repartition Streams",
         HasActualStats = true,
         ActualElapsedMs = threads.Max(t => t.ActualElapsedMs),
+        ActualCPUMs = threads.Sum(t => t.ActualCPUMs),
         PerThreadStats = [.. threads],
         Children = [child],
     };
+
+    /// <summary>An exchange that reports no per-thread counters.</summary>
+    private static PlanNode RepartitionWithoutCounters(PlanNode child) => new()
+    {
+        PhysicalOp = "Parallelism",
+        LogicalOp = "Repartition Streams",
+        Children = [child],
+    };
+
+    private static PlanNode Spilled(PlanNode node)
+    {
+        node.Warnings.Add(new PlanWarning
+        {
+            WarningType = "Sort Spill",
+            Message = "Sort spill level 1",
+            Severity = PlanWarningSeverity.Warning,
+            SpillDetails = new SpillDetail { SpillType = "Sort" },
+        });
+        return node;
+    }
 
     private static PlanNode SortOver(PerThreadRuntimeInfo[] threads, PlanNode child) => new()
     {
@@ -281,15 +305,16 @@ public class OperatorSelfTimeTests
     };
 
     /// <summary>
-    /// The issue's shape in miniature: the Sort is 100 ms on both threads, the producer below the
-    /// exchange did all its work on thread 1 (99 ms). Own time = 100 - 99 = 1 ms. Pairing by thread
+    /// The #680 shape in miniature, for a SPILLING Sort: the Sort is 100 ms on both threads, the
+    /// producer below the exchange did all its work on thread 1 (99 ms). The exchange's own elapsed
+    /// is not subtracted (it soaks up the spill). Own time = 100 - 99 = 1 ms. Pairing by thread
     /// number gave 100 ms (thread 2: 100 - 0).
     /// </summary>
     [Fact]
-    public void SkewedProducer_IsNotPairedByThreadNumber()
+    public void SpillingSort_SkewedProducer_IsNotPairedByThreadNumber()
     {
         PerThreadRuntimeInfo[] sortThreads = [Thread(0, 0), Thread(1, 100), Thread(2, 100)];
-        var sort = SortOver(sortThreads, Repartition(sortThreads, Producer([Thread(0, 0), Thread(1, 99), Thread(2, 0)])));
+        var sort = Spilled(SortOver(sortThreads, Repartition(sortThreads, Producer([Thread(0, 0), Thread(1, 99), Thread(2, 0)]))));
 
         Assert.Equal(1, PlanAnalyzer.GetOperatorOwnElapsedMs(sort));
     }
@@ -297,43 +322,43 @@ public class OperatorSelfTimeTests
     /// <summary>
     /// No skew: the producer is 80 ms on both threads, the Sort is 100 and 95 ms. Pairing by thread
     /// gives max(100 - 80, 95 - 80) = 20 ms, and so does taking the slowest producer thread off each
-    /// Sort thread. The fix leaves this result alone.
+    /// Sort thread. A spilling Sort keeps this result.
     /// </summary>
     [Fact]
-    public void EvenProducer_SelfTimeIsUnchanged()
+    public void SpillingSort_EvenProducer_SelfTimeIsUnchanged()
     {
         PerThreadRuntimeInfo[] sortThreads = [Thread(0, 0), Thread(1, 100), Thread(2, 95)];
-        var sort = SortOver(sortThreads, Repartition(sortThreads, Producer([Thread(0, 0), Thread(1, 80), Thread(2, 80)])));
+        var sort = Spilled(SortOver(sortThreads, Repartition(sortThreads, Producer([Thread(0, 0), Thread(1, 80), Thread(2, 80)]))));
 
         Assert.Equal(20, PlanAnalyzer.GetOperatorOwnElapsedMs(sort));
     }
 
     /// <summary>
-    /// A pass-through (Compute Scalar, no runtime stats) between two exchanges. The Sort is 100 ms
+    /// A pass-through (Compute Scalar, no runtime stats) between two exchanges. The spilling Sort is 100 ms
     /// on both threads. The slowest producer under the inner exchange is thread 1 of the Nested
     /// Loops, 90 ms, and it comes off every Sort thread: 100 - 90 = 10 ms. The every-thread time must
     /// ride up through the pass-through, or the Sort keeps all 100 ms.
     /// </summary>
     [Fact]
-    public void ExchangeBehindAPassThrough_TakesItsSlowestProducerOffEveryThread()
+    public void SpillingSort_ExchangeBehindAPassThrough_TakesItsSlowestProducerOffEveryThread()
     {
         PerThreadRuntimeInfo[] sortThreads = [Thread(0, 0), Thread(1, 100), Thread(2, 100)];
         var inner = Repartition(sortThreads, Producer([Thread(0, 0), Thread(1, 90), Thread(2, 0)]));
         var passThrough = new PlanNode { PhysicalOp = "Compute Scalar", HasActualStats = false, Children = [inner] };
-        var sort = SortOver(sortThreads, Repartition(sortThreads, passThrough));
+        var sort = Spilled(SortOver(sortThreads, Repartition(sortThreads, passThrough)));
 
         Assert.Equal(10, PlanAnalyzer.GetOperatorOwnElapsedMs(sort));
     }
 
     /// <summary>
-    /// A batch-mode zone between two exchanges. The row-mode Sort is 100 ms on both threads. Below the
+    /// A batch-mode zone between two exchanges. The row-mode spilling Sort is 100 ms on both threads. Below the
     /// outer exchange the batch Hash Match is 30 ms on each thread (a batch operator's time is its own)
     /// and, through a row-mode Compute Scalar with no runtime stats, an inner exchange's slowest
     /// producer is 50 ms. The slowest thread below the outer exchange is 30 + 50 = 80 ms, so the Sort
     /// owns 100 - 80 = 20 ms. Losing the zone's every-thread time would give it 70 ms.
     /// </summary>
     [Fact]
-    public void ExchangeUnderABatchZone_TakesItsSlowestProducerOffEveryThread()
+    public void SpillingSort_ExchangeUnderABatchZone_TakesItsSlowestProducerOffEveryThread()
     {
         PerThreadRuntimeInfo[] sortThreads = [Thread(0, 0), Thread(1, 100), Thread(2, 100)];
         var inner = Repartition(sortThreads, Producer([Thread(0, 0), Thread(1, 50), Thread(2, 0)]));
@@ -355,7 +380,7 @@ public class OperatorSelfTimeTests
             PerThreadStats = [Thread(0, 0), Thread(1, 30), Thread(2, 30)],
             Children = [passThrough],
         };
-        var sort = SortOver(sortThreads, Repartition(sortThreads, hashMatch));
+        var sort = Spilled(SortOver(sortThreads, Repartition(sortThreads, hashMatch)));
         sort.ExecutionMode = "Row";
         sort.ActualExecutionMode = "Row";
 
@@ -363,21 +388,136 @@ public class OperatorSelfTimeTests
     }
 
     /// <summary>
-    /// CPU does not take the every-thread subtraction. A consumer thread never burns a producer
-    /// thread's CPU, so taking the slowest producer's CPU off every consumer thread would subtract CPU
-    /// the thread never held and zero the Sort here (10 - 99 on both threads). Own CPU keeps the
-    /// same-thread pairing: thread 1 is 10 - 99, clamped to 0, thread 2 is 10 - 0 = 10. The busiest
-    /// thread is 10 ms and the sum across threads is 10 ms, as before.
+    /// CPU subtracts the exchange's own CPU on the same thread, with no carve-out. The Sort burned 100
+    /// ms on each thread. The exchange burned 30 ms on thread 1 and 10 ms on thread 2, and its producer
+    /// burned 99 ms on thread 1 only. Own CPU is 100 - 30 = 70 ms and 100 - 10 = 90 ms. The busiest
+    /// thread is 90 ms and the sum is 160 ms. Pairing the dominant producer by thread number gave
+    /// 100 - 99 = 1 ms and 100 - 0 = 100 ms, a busiest thread of 100 ms and a sum of 101 ms.
     /// </summary>
     [Fact]
-    public void SkewedProducer_CpuKeepsTheSameThreadPairing()
+    public void ExchangeCpu_ComesOffTheSameThread()
     {
-        PerThreadRuntimeInfo[] sortThreads = [Thread(0, 0, 0), Thread(1, 100, 10), Thread(2, 100, 10)];
+        PerThreadRuntimeInfo[] sortThreads = [Thread(0, 0, 0), Thread(1, 100, 100), Thread(2, 100, 100)];
+        PerThreadRuntimeInfo[] exchangeThreads = [Thread(0, 0, 0), Thread(1, 100, 30), Thread(2, 100, 10)];
         var producer = Producer([Thread(0, 0, 0), Thread(1, 99, 99), Thread(2, 0, 0)]);
-        var sort = SortOver(sortThreads, Repartition(sortThreads, producer));
+        var sort = SortOver(sortThreads, Repartition(exchangeThreads, producer));
+
+        Assert.Equal(90, PlanAnalyzer.GetOperatorMaxThreadOwnCpuMs(sort));
+        Assert.Equal(160, PlanAnalyzer.GetOperatorOwnCpuMs(sort));
+    }
+
+    /// <summary>
+    /// A spilling parent still takes the exchange's CPU off the same thread. Only elapsed has the
+    /// carve-out. The same Sort as above, with a spill warning, keeps 90 ms and 160 ms of CPU.
+    /// </summary>
+    [Fact]
+    public void ExchangeCpu_ComesOffTheSameThreadForASpillingParent()
+    {
+        PerThreadRuntimeInfo[] sortThreads = [Thread(0, 0, 0), Thread(1, 100, 100), Thread(2, 100, 100)];
+        PerThreadRuntimeInfo[] exchangeThreads = [Thread(0, 0, 0), Thread(1, 100, 30), Thread(2, 100, 10)];
+        var producer = Producer([Thread(0, 0, 0), Thread(1, 99, 99), Thread(2, 0, 0)]);
+        var sort = Spilled(SortOver(sortThreads, Repartition(exchangeThreads, producer)));
+
+        Assert.Equal(90, PlanAnalyzer.GetOperatorMaxThreadOwnCpuMs(sort));
+        Assert.Equal(160, PlanAnalyzer.GetOperatorOwnCpuMs(sort));
+    }
+
+    /// <summary>
+    /// A Sort that did not spill subtracts the exchange's own elapsed on the same thread. The Sort is
+    /// 100 ms on both threads and the exchange is 60 ms on thread 1 and 40 ms on thread 2, over a
+    /// producer that did all its work on thread 1 (99 ms). Own elapsed is max(100 - 60, 100 - 40) = 60
+    /// ms. Taking the slowest producer off every thread gave 100 - 99 = 1 ms.
+    /// </summary>
+    [Fact]
+    public void ExchangeElapsed_ComesOffTheSameThread()
+    {
+        PerThreadRuntimeInfo[] sortThreads = [Thread(0, 0), Thread(1, 100), Thread(2, 100)];
+        PerThreadRuntimeInfo[] exchangeThreads = [Thread(0, 0), Thread(1, 60), Thread(2, 40)];
+        var sort = SortOver(sortThreads, Repartition(exchangeThreads, Producer([Thread(0, 0), Thread(1, 99), Thread(2, 0)])));
+
+        Assert.Equal(60, PlanAnalyzer.GetOperatorOwnElapsedMs(sort));
+    }
+
+    /// <summary>
+    /// The reporter's DOP 16 shape in miniature. A Hash Match is 564 ms on every thread. The exchange
+    /// below it is 365 ms on every thread and the scan below the exchange peaks at 56 ms. The same
+    /// thread leaves 564 - 365 = 199 ms. The slowest producer off every thread left 564 - 56 = 508 ms,
+    /// nearly the whole statement.
+    /// </summary>
+    [Fact]
+    public void ExchangeElapsed_QuickProducerStillLeavesTheExchangeItsWait()
+    {
+        PerThreadRuntimeInfo[] hashThreads = [Thread(0, 0), Thread(1, 564), Thread(2, 564)];
+        PerThreadRuntimeInfo[] exchangeThreads = [Thread(0, 0), Thread(1, 365), Thread(2, 365)];
+        var hash = SortOver(hashThreads, Repartition(exchangeThreads, Producer([Thread(0, 0), Thread(1, 56), Thread(2, 40)])));
+        hash.PhysicalOp = "Hash Match";
+
+        Assert.Equal(199, PlanAnalyzer.GetOperatorOwnElapsedMs(hash));
+    }
+
+    /// <summary>
+    /// A spilling parent keeps today's elapsed rule: the slowest producer thread comes off every thread.
+    /// Same plan as above with a spill warning on the Sort: 100 - 99 = 1 ms, not the 60 ms the same
+    /// thread would leave.
+    /// </summary>
+    [Fact]
+    public void ExchangeElapsed_ASpillingParentKeepsTheSlowestProducerRule()
+    {
+        PerThreadRuntimeInfo[] sortThreads = [Thread(0, 0), Thread(1, 100), Thread(2, 100)];
+        PerThreadRuntimeInfo[] exchangeThreads = [Thread(0, 0), Thread(1, 60), Thread(2, 40)];
+        var sort = Spilled(SortOver(sortThreads, Repartition(exchangeThreads, Producer([Thread(0, 0), Thread(1, 99), Thread(2, 0)]))));
 
         Assert.Equal(1, PlanAnalyzer.GetOperatorOwnElapsedMs(sort));
-        Assert.Equal(10, PlanAnalyzer.GetOperatorMaxThreadOwnCpuMs(sort));
-        Assert.Equal(10, PlanAnalyzer.GetOperatorOwnCpuMs(sort));
+    }
+
+    /// <summary>
+    /// The spill carve-out holds when a pass-through Compute Scalar sits between the spilling parent
+    /// and the exchange. Without it the pass-through would look like a plain child and the exchange
+    /// would come off the same thread (60 ms).
+    /// </summary>
+    [Fact]
+    public void ExchangeElapsed_SpillCarveOutHoldsThroughAPassThrough()
+    {
+        PerThreadRuntimeInfo[] sortThreads = [Thread(0, 0), Thread(1, 100), Thread(2, 100)];
+        PerThreadRuntimeInfo[] exchangeThreads = [Thread(0, 0), Thread(1, 60), Thread(2, 40)];
+        var exchange = Repartition(exchangeThreads, Producer([Thread(0, 0), Thread(1, 99), Thread(2, 0)]));
+        var passThrough = new PlanNode { PhysicalOp = "Compute Scalar", HasActualStats = false, Children = [exchange] };
+        var sort = Spilled(SortOver(sortThreads, passThrough));
+
+        Assert.Equal(1, PlanAnalyzer.GetOperatorOwnElapsedMs(sort));
+    }
+
+    /// <summary>
+    /// An exchange with no per-thread counters subtracts nothing, for CPU or elapsed. The Sort keeps
+    /// its 100 ms and its 100 ms of CPU on each thread.
+    /// </summary>
+    [Fact]
+    public void ExchangeWithoutCounters_SubtractsNothing()
+    {
+        PerThreadRuntimeInfo[] sortThreads = [Thread(0, 0, 0), Thread(1, 100, 100), Thread(2, 100, 100)];
+        var sort = SortOver(sortThreads, RepartitionWithoutCounters(Producer([Thread(0, 0, 0), Thread(1, 99, 99), Thread(2, 0, 0)])));
+
+        Assert.Equal(100, PlanAnalyzer.GetOperatorOwnElapsedMs(sort));
+        Assert.Equal(100, PlanAnalyzer.GetOperatorMaxThreadOwnCpuMs(sort));
+        Assert.Equal(200, PlanAnalyzer.GetOperatorOwnCpuMs(sort));
+    }
+
+    /// <summary>
+    /// Self CPU summed over every node stays at or under the statement's CpuTime, on the committed
+    /// plans that have parallel exchanges and a CpuTime.
+    /// </summary>
+    [Theory]
+    [InlineData("spill_plan.sqlplan")]
+    [InlineData("serially-parallel.sqlplan")]
+    [InlineData("join_or_clause_plan.sqlplan")]
+    public void SelfCpuSummedOverTheNodes_StaysUnderTheStatementCpuTime(string planFile)
+    {
+        var plan = PlanTestHelper.LoadAndAnalyze(planFile);
+        var statement = plan.Batches[0].Statements[0];
+        var cpuTime = statement.QueryTimeStats!.CpuTimeMs;
+
+        long Sum(PlanNode n) => PlanAnalyzer.GetOperatorOwnCpuMs(n) + n.Children.Sum(Sum);
+
+        Assert.True(Sum(statement.RootNode!) <= cpuTime, $"self CPU {Sum(statement.RootNode!)} ms is over CpuTime {cpuTime} ms");
     }
 }

@@ -65,7 +65,6 @@ Wait: PAGEIOLATCH_EX | Warning | PAGEIOLATCH_EX Observed 40,801 ms across 347,91
 Wait: CXPACKET | Critical | CXPACKET Observed 2,238,553 ms across 14,203 waits.
 Spill to TempDb | Warning | Spill level 0, 1 thread
 Exchange Spill | Warning | 4 writes to TempDB. The parallel exchange operator ran out of memory buffers and spilled rows to disk. This typically means the memory grant was too small for the data volume flowing through this exchange. Operator time: 95,717ms (42% of statement).
-Expensive Operator | Critical | Merge Join took 127,479ms (56.4% of statement elapsed) but no specific rule identified a fix. Worth investigating: is the row volume necessary? Are upstream estimates driving this operator harder than it should be?
 Spill to TempDb | Warning | Spill level 0, 4 threads
 Exchange Spill | Critical | 5,786,565 writes to TempDB. The parallel exchange operator ran out of memory buffers and spilled rows to disk. This typically means the memory grant was too small for the data volume flowing through this exchange. Operator time: 114,331ms (51% of statement).
 Spill to TempDb | Warning | Spill level 0, 1 thread

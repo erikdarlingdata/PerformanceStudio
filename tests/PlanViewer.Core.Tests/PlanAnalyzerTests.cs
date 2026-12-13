@@ -1914,15 +1914,15 @@ public class PlanAnalyzerTests
     public void Rule35_ExpensiveOperator_OperatorAboveASkewedExchange_IsNotNamed()
     {
         // serially-parallel: the Sort (node 2) is 17,111 ms on every worker thread, but the branch
-        // below its Repartition Streams ran on thread 1 alone. Across an exchange the slowest producer
-        // thread comes off every thread above it (#680), so the Sort owns 1 ms of a 17,112 ms
-        // statement and Rule 35 has nothing to say about it. Pairing threads by number gave it all
-        // 17,111 ms and named it the plan's most expensive operator.
+        // below its Repartition Streams ran on thread 1 alone. The Sort did not spill, so the exchange's
+        // own elapsed (also 17,111 ms per thread) comes off the same thread (#757), and the Sort owns
+        // 0 ms of a 17,112 ms statement. Rule 35 has nothing to say about it. Pairing threads by number
+        // gave it all 17,111 ms and named it the plan's most expensive operator.
         var plan = PlanTestHelper.LoadAndAnalyze("serially-parallel.sqlplan");
         var sort = PlanTestHelper.FindNode(PlanTestHelper.FirstStatement(plan).RootNode!, 2)!;
 
         Assert.Equal("Sort", sort.PhysicalOp);
-        Assert.Equal(1, PlanAnalyzer.GetOperatorOwnElapsedMs(sort));
+        Assert.Equal(0, PlanAnalyzer.GetOperatorOwnElapsedMs(sort));
         Assert.DoesNotContain(PlanTestHelper.WarningsOfType(plan, "Expensive Operator"),
             w => w.Message.StartsWith("Sort took"));
     }
