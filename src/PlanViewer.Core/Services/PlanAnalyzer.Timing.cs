@@ -121,7 +121,7 @@ public static partial class PlanAnalyzer
     /// HashSpillDetails or SpillOccurred. An exchange's own spill (ExchangeSpillDetails) is
     /// not one, because it is the exchange's warning and not its parent's.
     /// </summary>
-    private static bool HasSpillWarning(PlanNode node) =>
+    private static bool HasOperatorSpill(PlanNode node) =>
         node.SpillOccurredDetail
         || node.Warnings.Any(w =>
             w.WarningType is "Spill to TempDb" or "Spill Occurred"
@@ -149,7 +149,7 @@ public static partial class PlanAnalyzer
     private static Dictionary<int, long> GetPerThreadOwnByThread(PlanNode node, ThreadMetric metric)
     {
         // A spilling parent keeps the slowest-producer rule for elapsed.
-        if (metric.IsElapsed && HasSpillWarning(node))
+        if (metric.IsElapsed && HasOperatorSpill(node))
             metric = ThreadMetric.ElapsedSlowestProducer;
 
         var childSumByThread = new Dictionary<int, long>();
