@@ -81,36 +81,58 @@ public static partial class PlanAnalyzer
 
     /// <summary>
     /// Which per-thread counter the own-time helpers attribute, and how a child on the
-    /// producer side of an exchange comes off the parent's threads.
+    /// producer side of an exchange comes off the parent's threads (#680, #757).
     ///
-    /// Elapsed takes the slowest producer thread below the exchange off every thread
-    /// above it. An exchange moves rows between threads, so thread t above it is not
-    /// doing thread t's work below it; every consumer thread waits on all the producers
-    /// and none finishes before the slowest does. This is the per-thread form of the
-    /// serial path's max child (#680).
+    /// An operator above an exchange subtracts the exchange's own per-thread counter on the
+    /// same thread. That holds for CPU always, and for elapsed unless the parent spilled.
+    /// An exchange with no per-thread counters subtracts nothing.
     ///
-    /// CPU keeps the same-thread pairing. A consumer thread never burns a producer
-    /// thread's CPU, so taking the slowest producer's CPU off every consumer thread would
-    /// subtract CPU the thread never held. The pairing can only run low, never high, so
-    /// it cannot crown the wrong operator the way the elapsed pairing did.
+    /// The exception is elapsed for a parent with a spill warning. A spilling parent keeps
+    /// the slowest thread below the exchange, taken off every thread. The exchange's own
+    /// elapsed is not just an input wait there: it soaks up the time the spilling parent
+    /// spends (sql.kiwi/2021/03), so subtracting it would hand the spill to the exchange.
+    /// CPU needs no exception, because CPU only accumulates while a thread is on a
+    /// scheduler and a parent's wait on tempdb never lands in the exchange's CPU.
+    ///
+    /// Why not the slowest-producer rule everywhere: a parent that did not spill has about
+    /// the same elapsed on every thread, so taking the slowest producer thread off every
+    /// one of them leaves nearly all of it (#757).
     /// </summary>
     private sealed record ThreadMetric(
         Func<PerThreadRuntimeInfo, long> Pick,
-        Func<PlanNode, long> NodeTotal,
+        bool IsElapsed,
         bool SlowestProducerOffEveryThread)
     {
         public static readonly ThreadMetric Elapsed =
-            new(t => t.ActualElapsedMs, n => n.ActualElapsedMs, SlowestProducerOffEveryThread: true);
+            new(t => t.ActualElapsedMs, IsElapsed: true, SlowestProducerOffEveryThread: false);
+
+        /// <summary>The elapsed rule for a spilling parent, and for an exchange's own time.</summary>
+        public static readonly ThreadMetric ElapsedSlowestProducer =
+            new(t => t.ActualElapsedMs, IsElapsed: true, SlowestProducerOffEveryThread: true);
 
         public static readonly ThreadMetric Cpu =
-            new(t => t.ActualCPUMs, n => n.ActualCPUMs, SlowestProducerOffEveryThread: false);
+            new(t => t.ActualCPUMs, IsElapsed: false, SlowestProducerOffEveryThread: false);
+
+        public long NodeTotal(PlanNode n) => IsElapsed ? n.ActualElapsedMs : n.ActualCPUMs;
     }
 
     /// <summary>
+    /// True when the node carries a spill warning: SpillToTempDb, SortSpillDetails,
+    /// HashSpillDetails or SpillOccurred. An exchange's own spill (ExchangeSpillDetails) is
+    /// not one, because it is the exchange's warning and not its parent's.
+    /// </summary>
+    private static bool HasSpillWarning(PlanNode node) =>
+        node.SpillOccurredDetail
+        || node.Warnings.Any(w =>
+            w.WarningType is "Spill to TempDb" or "Spill Occurred"
+            || w.SpillDetails is { SpillType: "Sort" or "Hash" });
+
+    /// <summary>
     /// Per-thread self-time calculation for parallel row mode operators.
-    /// For each worker thread: self = parent[t] - sum(effective children[t]), less the
-    /// slowest producer thread below any exchange among the children, which comes off
-    /// every thread alike. Returns max across worker threads.
+    /// For each worker thread: self = parent[t] - sum(effective children[t]). An exchange
+    /// child counts as its own counter on thread t, except a spilling parent's elapsed,
+    /// which takes the slowest producer thread below the exchange off every thread alike.
+    /// Returns max across worker threads.
     /// </summary>
     private static long GetPerThreadOwnElapsed(PlanNode node) =>
         GetPerThreadOwn(node, ThreadMetric.Elapsed);
@@ -121,17 +143,22 @@ public static partial class PlanAnalyzer
     /// <summary>
     /// Self time on each worker thread: the thread's time minus the same thread's time
     /// in the children, minus the time that comes off every thread alike (the slowest
-    /// producer below an exchange). Elapsed takes the max of these; total CPU takes the sum.
+    /// producer below an exchange, for a spilling parent's elapsed). Elapsed takes the
+    /// max of these; total CPU takes the sum.
     /// </summary>
     private static Dictionary<int, long> GetPerThreadOwnByThread(PlanNode node, ThreadMetric metric)
     {
+        // A spilling parent keeps the slowest-producer rule for elapsed.
+        if (metric.IsElapsed && HasSpillWarning(node))
+            metric = ThreadMetric.ElapsedSlowestProducer;
+
         var childSumByThread = new Dictionary<int, long>();
         var everyThreadMs = 0L;
         foreach (var child in node.Children)
         {
             // An exchange's own children run on the other side of it, on other threads.
-            if (node.PhysicalOp == "Parallelism" && metric.SlowestProducerOffEveryThread)
-                everyThreadMs += SlowestThread(child, metric);
+            if (node.PhysicalOp == "Parallelism" && metric.IsElapsed)
+                everyThreadMs += SlowestThread(child, ThreadMetric.ElapsedSlowestProducer);
             else
                 AddEffectiveChildByThread(child, metric, childSumByThread, ref everyThreadMs);
         }
@@ -172,9 +199,10 @@ public static partial class PlanAnalyzer
     /// Together these crowned a row-mode Nested Loops above a batch Hash Aggregate
     /// as the hottest operator in its plan, with the aggregate's time counted twice.
     ///
-    /// An exchange child whose metric takes the slowest producer off every thread adds
-    /// to <paramref name="everyThreadMs"/> instead of <paramref name="acc"/>: what is
-    /// below it ran on other threads (#680).
+    /// An exchange child adds its own per-thread counter to <paramref name="acc"/>, on the
+    /// same thread (#757). Under the spilling-parent elapsed rule it adds the slowest
+    /// producer below it to <paramref name="everyThreadMs"/> instead (#680). The carve-out
+    /// rides through a pass-through child, because the metric is passed down.
     /// </summary>
     private static void AddEffectiveChildByThread(
         PlanNode child,
@@ -184,18 +212,18 @@ public static partial class PlanAnalyzer
     {
         if (child.PhysicalOp == "Parallelism" && child.Children.Count > 0)
         {
-            // The exchange's own time is not used. It soaks up time a spilling parent
-            // spends (sql.kiwi/2021/03), and subtracting it would hand that time to the
-            // exchange instead of the parent. Elapsed takes the slowest producer thread
-            // below it off every thread above; CPU pairs the dominant producer by thread.
             if (metric.SlowestProducerOffEveryThread)
             {
                 everyThreadMs += child.Children.Max(c => SlowestThread(c, metric));
             }
             else
             {
-                var dominant = child.Children.OrderByDescending(metric.NodeTotal).First();
-                AddEffectiveChildByThread(dominant, metric, acc, ref everyThreadMs);
+                // The exchange's own counters on the same threads. No counters, nothing off.
+                foreach (var ts in WorkThreads(child))
+                {
+                    acc.TryGetValue(ts.ThreadId, out var existing);
+                    acc[ts.ThreadId] = existing + metric.Pick(ts);
+                }
             }
             return;
         }
