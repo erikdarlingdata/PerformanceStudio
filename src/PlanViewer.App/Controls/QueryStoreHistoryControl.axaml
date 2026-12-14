@@ -6,15 +6,17 @@
 			 Background="{DynamicResource BackgroundBrush}">
 
 	<!-- The chart and the table share what the fixed rows leave, 3:2, and each keeps a floor: the
-	     chart 200 (its 8 px bottom margin included), the table its header, four rows and the
+	     chart 180 (its 8 px bottom margin included), the table its header, four rows and the
 	     horizontal scrollbar. A fixed 300 for the chart used to leave the table one row in a
-	     1280x800 window. Rows 3 and 4 are star-sized so a tall window grows both. -->
+	     1280x800 window. Rows 3 and 4 are star-sized so a tall window grows both. The query text
+	     above stops at 96 and scrolls: at 160 a long query pushed the table 44 px past the
+	     bottom of a 1280x800 window, and its fourth row and scrollbar with it. -->
 	<Grid Margin="12">
 		<Grid.RowDefinitions>
 			<RowDefinition Height="Auto"/>
 			<RowDefinition Height="Auto"/>
 			<RowDefinition Height="Auto"/>
-			<RowDefinition Height="3*" MinHeight="200"/>
+			<RowDefinition Height="3*" MinHeight="180"/>
 			<RowDefinition Height="2*" MinHeight="190"/>
 			<RowDefinition Height="Auto"/>
 		</Grid.RowDefinitions>
@@ -28,7 +30,7 @@
 		<!-- Row 1: Query preview area -->
 		<Border Grid.Row="1" Background="{DynamicResource BackgroundDarkBrush}"
 				BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="3"
-				Margin="0,0,0,8" MaxHeight="160" MinHeight="40">
+				Margin="0,0,0,8" MaxHeight="96" MinHeight="40">
 			<Grid ColumnDefinitions="*,Auto">
 				<ScrollViewer Grid.Column="0" HorizontalScrollBarVisibility="Auto"
 							  VerticalScrollBarVisibility="Auto">
@@ -144,7 +146,7 @@
 						</DataTemplate>
 					</DataGridTemplateColumn.CellTemplate>
 				</DataGridTemplateColumn>
-				<DataGridTextColumn Header="Plan Hash" Binding="{ReflectionBinding QueryPlanHash}" Width="190"/>
+				<DataGridTextColumn Header="Plan Hash" Binding="{ReflectionBinding QueryPlanHash}" Width="205"/>
 				<DataGridTextColumn Header="Interval Start (Local)" Binding="{ReflectionBinding IntervalStartLocal}" Width="205"/>
 				<DataGridTextColumn Header="Executions" Binding="{ReflectionBinding CountExecutions}" Width="120"/>
 				<DataGridTextColumn Header="Avg Duration (ms)" Binding="{ReflectionBinding AvgDurationMs, StringFormat='{}{0:N2}'}" Width="165"/>

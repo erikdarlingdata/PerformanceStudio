@@ -319,8 +319,8 @@
                 </DataGridTemplateColumn>
                 <DataGridTextColumn Header="QueryId" Binding="{ReflectionBinding QueryIdDisplay}" SortMemberPath="QueryId" Width="90"/>
                 <DataGridTextColumn Header="PlanId" Binding="{ReflectionBinding PlanIdDisplay}" SortMemberPath="PlanId" Width="80"/>
-                <DataGridTextColumn Header="Query Hash" Binding="{ReflectionBinding QueryHash}" SortMemberPath="QueryHash" Width="185"/>
-                <DataGridTextColumn Header="Plan Hash" Binding="{ReflectionBinding QueryPlanHash}" SortMemberPath="QueryPlanHash" Width="185"/>
+                <DataGridTextColumn Header="Query Hash" Binding="{ReflectionBinding QueryHash}" SortMemberPath="QueryHash" Width="205"/>
+                <DataGridTextColumn Header="Plan Hash" Binding="{ReflectionBinding QueryPlanHash}" SortMemberPath="QueryPlanHash" Width="205"/>
                 <DataGridTextColumn Header="Module" Binding="{ReflectionBinding ModuleName}" SortMemberPath="ModuleName" Width="140"/>
                 <DataGridTemplateColumn SortMemberPath="WaitGrandTotalSort" Width="160">
                     <DataGridTemplateColumn.Header>
