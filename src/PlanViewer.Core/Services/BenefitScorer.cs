@@ -248,7 +248,7 @@ public static class BenefitScorer
 
         if (node.HasActualStats && stmtMs > 0 && node.Children.Count > 0)
         {
-            var childElapsed = node.Children.Max(c => c.ActualElapsedMs);
+            var childElapsed = node.Children.Max(PlanAnalyzer.GetEffectiveChildElapsedMs);
             var benefit = (double)childElapsed / stmtMs * 100;
             warning.MaxBenefitPercent = Math.Round(Math.Min(100, benefit), 1);
         }
@@ -274,9 +274,10 @@ public static class BenefitScorer
         {
             var innerChild = node.Children[1];
 
-            if (innerChild.HasActualStats && stmtMs > 0 && innerChild.ActualElapsedMs > 0)
+            var innerElapsed = PlanAnalyzer.GetEffectiveChildElapsedMs(innerChild);
+            if (PlanAnalyzer.FindFirstNodeWithStats(innerChild) != null && stmtMs > 0 && innerElapsed > 0)
             {
-                var benefit = (double)innerChild.ActualElapsedMs / stmtMs * 100;
+                var benefit = (double)innerElapsed / stmtMs * 100;
                 warning.MaxBenefitPercent = Math.Round(Math.Min(100, benefit), 1);
             }
             else if (!innerChild.HasActualStats && stmt.StatementSubTreeCost > 0 && !innerChild.CostCapped)
