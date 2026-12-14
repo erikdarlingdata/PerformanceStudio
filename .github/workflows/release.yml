@@ -391,6 +391,15 @@ jobs:
               if ($LASTEXITCODE -ne 0) {
                 throw "the installer's --verify-only check failed with exit code $LASTEXITCODE (the signed VSIX was rejected, or the installer itself came back unsigned: the reason is in the log above)"
               }
+              # --verify-only only reads the installer's certificate. Windows must
+              # also accept the installer's signature, from SignPath Foundation, or
+              # the signature step before packaging fails the whole release. A bad
+              # one takes the fallback below instead, like every other SSMS failure.
+              $installerSig = Get-AuthenticodeSignature -LiteralPath releases/InstallSsmsExtension.exe
+              $installerSubject = if ($null -ne $installerSig.SignerCertificate) { $installerSig.SignerCertificate.Subject } else { '' }
+              if (($installerSig.Status -ne 'Valid') -or ($installerSubject -notmatch '(^|,\s*)CN=SignPath Foundation(,|$)')) {
+                throw "the signed installer is not validly signed by SignPath Foundation (status $($installerSig.Status), signer '$installerSubject')"
+              }
               Write-Host 'Replaced the SSMS extension and installer with the signed files.'
               'SIGNED=true' >> $env:GITHUB_OUTPUT
             } catch {
