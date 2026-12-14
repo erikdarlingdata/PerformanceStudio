@@ -126,8 +126,8 @@ public class QueryStoreHistoryLayoutTests
             /* A long query, so the text box takes the most height it can (160), in a window short
                enough that the app's own chrome (tab strip, toolbars) leaves the control what a
                1280x800 main window does. */
-            var history = NewHistory(queryText: new string('x', 4000));
-            var window = Host(history, 1280, 640, detached);
+            var history = NewHistory(queryText: string.Join(" ", Enumerable.Repeat("select", 800)));
+            var window = Host(history, 1280, 600, detached);
             try
             {
                 Settle(window);
