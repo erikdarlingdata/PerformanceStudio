@@ -163,7 +163,7 @@ public partial class QuerySessionControl : UserControl
 
         QueryEditor.CaretOffset = Math.Min(caretOffset, QueryEditor.Document.TextLength);
         if (commentCount > 0)
-            SetErrorStatus($"Formatted: {commentCount} {(commentCount == 1 ? "comment" : "comments")} removed. Ctrl+Z puts them back.");
+            ShowSaveNotice($"Formatted: {commentCount} {(commentCount == 1 ? "comment removed. Ctrl+Z puts it back." : "comments removed. Ctrl+Z puts them back.")}");
         else
             SetStatus("Formatted");
         return true;

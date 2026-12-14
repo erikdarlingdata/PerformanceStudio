@@ -108,7 +108,7 @@ public class SqlFormattingTests
 
             Assert.True(session.ApplyFormattedText("select 1 -- x", "SELECT 1;", 1));
 
-            Assert.Equal("Formatted: 1 comment removed. Ctrl+Z puts them back.", Status(session));
+            Assert.Equal("Formatted: 1 comment removed. Ctrl+Z puts it back.", Status(session));
         });
     }
 
