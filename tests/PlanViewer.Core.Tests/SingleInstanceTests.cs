@@ -105,6 +105,28 @@ public class SingleInstanceTests
         }
     }
 
+    /* ---- ResolveFileArgument: the path a running instance is sent ------------------- */
+
+    [Fact]
+    public void ResolveFileArgument_MakesARelativePathFullAgainstTheCurrentDirectory()
+    {
+        var relative = Path.Combine("plans", "plan.sqlplan");
+
+        var resolved = SingleInstance.ResolveFileArgument(relative);
+
+        Assert.Equal(Path.GetFullPath(relative), resolved);
+        Assert.True(Path.IsPathFullyQualified(resolved));
+    }
+
+    [Fact]
+    public void ResolveFileArgument_LeavesTheSentinelEmptyAndMalformedArgumentsAlone()
+    {
+        Assert.Equal(SingleInstance.ActivateSentinel, SingleInstance.ResolveFileArgument(SingleInstance.ActivateSentinel));
+        Assert.Equal("", SingleInstance.ResolveFileArgument(""));
+        Assert.Equal("  ", SingleInstance.ResolveFileArgument("  "));
+        Assert.Equal("bad\0path", SingleInstance.ResolveFileArgument("bad\0path"));
+    }
+
     /* ---- StripNewInstanceFlag: argv scrubbing -------------------------------------- */
 
     /// <summary>

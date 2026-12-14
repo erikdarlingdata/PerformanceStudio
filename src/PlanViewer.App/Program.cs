@@ -78,7 +78,12 @@ class Program
                and runs fully: the pre-#489 status quo, for one transient upgrade window
                that ends when the old instance exits. Documented rather than solved; a
                real fix needs an acknowledged (duplex) surfacing protocol. */
-            if (effectiveArgs.Length > 0 && TrySendToRunningInstance(effectiveArgs[0], maxAttempts: 1))
+            // Resolved here, once: the running instance checks the path against its own working directory.
+            var fileArgument = effectiveArgs.Length > 0
+                ? SingleInstance.ResolveFileArgument(effectiveArgs[0])
+                : null;
+
+            if (fileArgument != null && TrySendToRunningInstance(fileArgument, maxAttempts: 1))
                 return;
 
             if (!TryBecomeSingleInstanceOwner())
@@ -88,9 +93,7 @@ class Program
                    owner's boot (the pipe server starts in the MainWindow constructor,
                    which on a cold start is seconds after its Main). Retry for ~2s before
                    giving up on delivery. */
-                var message = effectiveArgs.Length > 0
-                    ? effectiveArgs[0]
-                    : SingleInstance.ActivateSentinel;
+                var message = fileArgument ?? SingleInstance.ActivateSentinel;
                 if (TrySendToRunningInstance(message, maxAttempts: 4))
                     return;
 
