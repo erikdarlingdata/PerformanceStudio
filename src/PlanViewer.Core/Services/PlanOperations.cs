@@ -549,6 +549,13 @@ public sealed class PlanOperations
         };
     }
 
+    /// <summary>The warning severities a severity filter accepts.</summary>
+    public static readonly IReadOnlyList<string> SeverityValues = new[] { "Critical", "Warning", "Info" };
+
+    /// <summary>True when <paramref name="severity"/> is one of <see cref="SeverityValues"/>, in any letter case.</summary>
+    public static bool IsKnownSeverity(string? severity) =>
+        severity is not null && SeverityValues.Contains(severity, StringComparer.OrdinalIgnoreCase);
+
     public PlanWarningsResult GetWarnings(string sessionId, string? severity = null) =>
         GetWarnings(sessionId, severity, CancellationToken.None);
 
@@ -579,8 +586,7 @@ public sealed class PlanOperations
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
-        if (validateSeverity && severity is not null &&
-            !new[] { "Critical", "Warning", "Info" }.Contains(severity, StringComparer.OrdinalIgnoreCase))
+        if (validateSeverity && severity is not null && !IsKnownSeverity(severity))
         {
             throw new ArgumentException("Severity must be Critical, Warning, or Info.", nameof(severity));
         }

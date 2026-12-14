@@ -130,7 +130,8 @@ public static class DdlScripter
             sb.AppendLine();
         }
 
-        return sb.ToString();
+        // Every index ends with a blank line to set it apart from the next; the last one has no next.
+        return sb.ToString().TrimEnd();
     }
 
     private static bool IsColumnstore(IndexInfo ix) =>

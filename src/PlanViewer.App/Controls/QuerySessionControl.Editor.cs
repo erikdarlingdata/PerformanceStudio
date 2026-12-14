@@ -30,11 +30,20 @@ namespace PlanViewer.App.Controls;
 
 public partial class QuerySessionControl : UserControl
 {
+    // GO is a client-tool command the TextMate SQL grammar knows nothing about.
+    private readonly BatchSeparatorColorizer _batchSeparatorColorizer = new();
+
     private void SetupSyntaxHighlighting()
     {
         var registryOptions = new RegistryOptions(ThemeName.DarkPlus);
         _textMateInstallation = QueryEditor.InstallTextMate(registryOptions);
         _textMateInstallation.SetGrammar(registryOptions.GetScopeByLanguageId("sql"));
+
+        // Last in the list, so the GO colour lands on top of whatever TextMate gave those
+        // characters. TextMate is re-installed on every tab switch, so take it out first.
+        var transformers = QueryEditor.TextArea.TextView.LineTransformers;
+        transformers.Remove(_batchSeparatorColorizer);
+        transformers.Add(_batchSeparatorColorizer);
     }
 
     private void SetupEditorContextMenu()
@@ -389,6 +398,33 @@ public partial class QuerySessionControl : UserControl
         }
     }
 
+    /// <summary>
+    /// Enter with the keyword list open. The list takes Enter as "accept the highlighted item",
+    /// which for a word that is already complete (GO, with GO on top of the list) replaces it with
+    /// itself and swallows the key: "GO", Enter, "SELECT" came out as "GOSELECT" on one line. When
+    /// nothing is highlighted, or the highlighted item is what is typed (any letter case), the
+    /// list has nothing to add, so this closes it and leaves the key unhandled for the editor to
+    /// break the line. An item that differs from the typed prefix is still accepted by Enter.
+    ///
+    /// Tunnelled on the editor: the list's own key handling hangs off the text area's preview
+    /// key, and the editor is the text area's ancestor, so this runs first.
+    /// </summary>
+    internal void OnEditorEnterPreview(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || _completionWindow is not { } window) return;
+
+        var start = window.StartOffset;
+        var length = Math.Max(0, Math.Min(QueryEditor.CaretOffset, QueryEditor.Document.TextLength) - start);
+        var typed = length == 0 ? "" : QueryEditor.Document.GetText(start, length);
+
+        var selected = window.CompletionList.SelectedItem;
+        if (selected != null && !string.Equals(selected.Text, typed, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        window.Close();
+        _completionWindow = null;
+    }
+
     internal void OnTextEntered(object? sender, TextInputEventArgs e)
     {
         if (_completionWindow != null) return;
@@ -402,6 +438,12 @@ public partial class QuerySessionControl : UserControl
             .ToArray();
 
         if (matches.Length == 0) return;
+
+        // Words in a comment or a string are prose and data, not keywords being typed. Checked
+        // last so the scan over the text before the caret only runs when a list would open.
+        var caret = QueryEditor.CaretOffset;
+        if (SqlEditorText.ContextAt(QueryEditor.Document.GetText(0, caret), caret) != SqlCaretContext.Code)
+            return;
 
         _completionWindow = new CompletionWindow(QueryEditor.TextArea);
         _completionWindow.StartOffset = wordStart;

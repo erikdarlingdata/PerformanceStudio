@@ -24,6 +24,27 @@ public class ReproScriptBuilderTests
         """;
 
     [Fact]
+    public void BuildReproScript_PlanWithoutParameters_SaysNothingAboutThePlanCache()
+    {
+        /* A Query Store plan comes from Query Store, not the plan cache, so the comment must
+           be true for any source. */
+        const string noParameterPlan = """
+            <ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan">
+              <BatchSequence><Batch><Statements>
+                <StmtSimple><QueryPlan></QueryPlan></StmtSimple>
+              </Statements></Batch></BatchSequence>
+            </ShowPlanXML>
+            """;
+
+        var sql = ReproScriptBuilder.BuildReproScript(
+            "SELECT * FROM dbo.T", "db", noParameterPlan, null, source: "Query Store");
+
+        Assert.Contains("Source: Query Store", sql);
+        Assert.Contains("/* No parameter values found in the plan */", sql);
+        Assert.DoesNotContain("plan cache", sql);
+    }
+
+    [Fact]
     public void BuildReproScript_DeclarationList_IsLeftOutOfTheQueryText()
     {
         var sql = ReproScriptBuilder.BuildReproScript(

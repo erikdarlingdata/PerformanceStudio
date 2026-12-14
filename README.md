@@ -527,6 +527,7 @@ Options:
   --timeout <seconds>        Query timeout (default: 60)
   --login <name>             SQL Server login (bypasses credential store)
   --password <password>      SQL Server password (bypasses credential store)
+  --password-stdin           Read the SQL Server password from stdin (not visible in process listings)
   --config <path>            Path to a .planview.json config file (overrides auto-discovery)
 ```
 

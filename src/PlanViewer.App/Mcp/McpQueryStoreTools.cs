@@ -199,7 +199,7 @@ public sealed class McpQueryStoreTools
                 cancellationToken).ConfigureAwait(false);
 
             if (plans.Count == 0)
-                return $"No Query Store data found in [{database}] for the last {hours_back} hours.";
+                return NoPlansMessage(database, hours_back, filter);
 
             // Fetch server metadata for Rule 38 (Standard Edition DOP limitation)
             ServerMetadata? serverMetadata = null;
@@ -357,6 +357,48 @@ public sealed class McpQueryStoreTools
         "the oldest plans an earlier Query Store call loaded (the ids in evicted_session_ids). " +
         "Fetch such a plan again with get_query_store_top to analyze it. Plans opened in the " +
         "application's own tabs are never closed this way.";
+
+    /// <summary>
+    /// The tool arguments of <paramref name="filter"/> that narrow the fetch, named as the tool names
+    /// them. A value the query ignores (blank text, a threshold of 0 or less, an empty list, an
+    /// execution type of "any") is not listed.
+    /// </summary>
+    internal static List<string> ActiveFilterNames(QueryStoreFilter? filter)
+    {
+        var names = new List<string>();
+        if (filter == null)
+            return names;
+        if (filter.QueryId != null) names.Add("query_id");
+        if (filter.PlanId != null) names.Add("plan_id");
+        if (!string.IsNullOrWhiteSpace(filter.QueryHash)) names.Add("query_hash");
+        if (!string.IsNullOrWhiteSpace(filter.QueryPlanHash)) names.Add("plan_hash");
+        if (!string.IsNullOrWhiteSpace(filter.ModuleName)) names.Add("module");
+        if (!string.IsNullOrWhiteSpace(filter.QueryTextSearch)) names.Add("query_text_search");
+        if (!string.IsNullOrWhiteSpace(filter.QueryTextSearchNot)) names.Add("query_text_search_not");
+        if (filter.ExecutionTypeDescs is { Length: > 0 }) names.Add("execution_type");
+        if (filter.MinExecutions > 0) names.Add("min_executions");
+        if (filter.MinDurationMs > 0) names.Add("min_duration_ms");
+        if (filter.MinCpuMs > 0) names.Add("min_cpu_ms");
+        if (filter.IncludeQueryIds is { Length: > 0 }) names.Add("include_query_ids");
+        if (filter.IgnoreQueryIds is { Length: > 0 }) names.Add("ignore_query_ids");
+        if (filter.IncludePlanIds is { Length: > 0 }) names.Add("include_plan_ids");
+        if (filter.IgnorePlanIds is { Length: > 0 }) names.Add("ignore_plan_ids");
+        return names;
+    }
+
+    /// <summary>
+    /// The answer for a fetch that returned no plans. With a filter in play the window may well hold
+    /// data that the filter excludes, so the message says that no query matched and names the filters,
+    /// instead of claiming the database has no Query Store data.
+    /// </summary>
+    internal static string NoPlansMessage(string database, int hoursBack, QueryStoreFilter? filter)
+    {
+        var names = ActiveFilterNames(filter);
+        return names.Count == 0
+            ? $"No Query Store data found in [{database}] for the last {hoursBack} hours."
+            : $"No query in [{database}] matched the filters ({string.Join(", ", names)}) " +
+              $"in the last {hoursBack} hours.";
+    }
 
     internal const string NoRoomMessage =
         "No room to open this plan: the open plans in the application (its own tabs and " +

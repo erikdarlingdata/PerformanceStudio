@@ -304,8 +304,14 @@
                             <Border x:Name="WaitStatsAccent" DockPanel.Dock="Left"
                                     Classes="insightAccent waits"/>
                             <!-- Horizontal scrolling off: the row grid below ellipsizes its flexible
-                                 column instead, so a full wait list never grows a sideways scrollbar. -->
+                                 column instead, so a full wait list never grows a sideways scrollbar.
+                                 Auto-hide is off here, unlike the app's other scrollers: this card's
+                                 right column ("up to N%") sits at the content's right edge, and an
+                                 overlay bar drew over it. Without auto-hide the scroll viewer gives
+                                 the bar its own column while it shows, so the content ends where the
+                                 bar begins. -->
                             <ScrollViewer Margin="10,4,10,8"
+                                          AllowAutoHide="False"
                                           VerticalScrollBarVisibility="Auto"
                                           HorizontalScrollBarVisibility="Disabled">
                                 <StackPanel>

@@ -636,11 +636,13 @@ internal partial class SettingsWindow : Window
 
 	// ── Script Options Section ───────────────────────────────────────
 
+	// IncludeSemicolons is not listed: the script generator writes the semicolon whatever the
+	// option says, so a row for it would be a switch that does nothing.
 	private static readonly string[] FormatPropertyOrder =
 	[
 		"KeywordCasing", "SqlVersion", "IndentationSize",
 		"AlignClauseBodies", "AlignColumnDefinitionFields", "AlignSetClauseItem",
-		"AsKeywordOnOwnLine", "IncludeSemicolons",
+		"AsKeywordOnOwnLine",
 		"IndentSetClause", "IndentViewBody",
 		"MultilineInsertSourcesList", "MultilineInsertTargetsList",
 		"MultilineSelectElementsList", "MultilineSetClauseItems",
@@ -713,19 +715,39 @@ internal partial class SettingsWindow : Window
 		Helpers.DataGridBehaviors.AttachCopyGuard(formatGrid,
 			item => item is FormatOptionRow row ? $"{row.Name}\t{row.CurrentValue}" : null);
 
-		formatGrid.Columns.Add(new DataGridTextColumn
+		/* The Setting column sizes to its longest label. As a 2-star column it took about half of the
+		   grid, and the two "New Line Before ... Parenthesis In Multiline List" names ran past it
+		   and were cut mid-word with no ellipsis. A template cell, so the label can carry an
+		   ellipsis and a tooltip with the full name for a window narrowed below the longest one. */
+		var settingColumn = new DataGridTemplateColumn
 		{
 			Header = "Setting",
-			Binding = new Binding("Name"),
-			Width = new DataGridLength(2, DataGridLengthUnitType.Star),
-			IsReadOnly = true
-		});
+			Width = DataGridLength.Auto,
+			IsReadOnly = true,
+		};
+		settingColumn.CellTemplate = new FuncDataTemplate<FormatOptionRow>((row, _) =>
+		{
+			if (row == null) return new Panel();
+			var label = new TextBlock
+			{
+				Text = row.Name,
+				VerticalAlignment = VerticalAlignment.Center,
+				Margin = new Thickness(8, 0),
+				// A template cell does not take the grid's font size the way a text column did.
+				FontSize = formatGrid.FontSize,
+				TextTrimming = TextTrimming.CharacterEllipsis,
+			};
+			ToolTip.SetTip(label, row.Name);
+			return label;
+		}, supportsRecycling: false);
+		formatGrid.Columns.Add(settingColumn);
 
 		// Value column: ToggleSwitch for bools, ComboBox for choices, TextBox for text
 		var valueColumn = new DataGridTemplateColumn
 		{
 			Header = "Value",
 			Width = new DataGridLength(1, DataGridLengthUnitType.Star),
+			MinWidth = 110,
 		};
 		valueColumn.CellTemplate = new FuncDataTemplate<FormatOptionRow>((row, _) =>
 		{
@@ -774,6 +796,7 @@ internal partial class SettingsWindow : Window
 		{
 			Header = "Default",
 			Width = new DataGridLength(1, DataGridLengthUnitType.Star),
+			MinWidth = 90,
 			IsReadOnly = true,
 		};
 		defaultColumn.CellTemplate = new FuncDataTemplate<FormatOptionRow>((row, _) =>
