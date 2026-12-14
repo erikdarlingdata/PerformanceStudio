@@ -92,7 +92,7 @@ public class SqlFormattingTests
             Assert.Equal(formatted, session.QueryEditor.Text);
             Assert.Equal("2 comments removed. Ctrl+Z undoes it.", Status(session));
             // The status strip is capped at 240 px: about 40 characters at its font size.
-            Assert.True(Status(session).Length <= 40);
+            Assert.True(Status(session)!.Length <= 40);
 
             // The replace is one undo step: a single undo restores the text with its comments.
             session.QueryEditor.Document.UndoStack.Undo();
