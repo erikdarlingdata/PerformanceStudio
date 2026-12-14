@@ -273,6 +273,12 @@ textarea::placeholder {
     font-size: 0.85rem;
 }
 
+.shared-note {
+    margin: 0.5rem 0;
+    color: var(--text-muted);
+    font-size: 0.85rem;
+}
+
 /* === Toolbar === */
 .toolbar {
     display: flex;
