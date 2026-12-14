@@ -22,6 +22,13 @@ public enum SqlCaretContext
     QuotedName,
 }
 
+/// <summary>Where a scan of SQL text stands: what it is inside of, how deep the block comments nest, and the closing character of an open quoted name.</summary>
+internal readonly record struct SqlScanState(SqlCaretContext Mode, int BlockDepth, char NameClose)
+{
+    /// <summary>The state at the top of a text.</summary>
+    public static SqlScanState Start { get; } = new(SqlCaretContext.Code, 0, ']');
+}
+
 /// <summary>
 /// Small, editor-independent text rules for the query editor: where the caret is (code, comment
 /// or string) and what a GO batch-separator line looks like.
@@ -39,17 +46,28 @@ public static class SqlEditorText
     {
         if (string.IsNullOrEmpty(text)) return SqlCaretContext.Code;
         var end = Math.Clamp(offset, 0, text.Length);
+        return Scan(SqlScanState.Start, text.AsSpan(0, end)).Mode;
+    }
 
-        var mode = SqlCaretContext.Code;
-        var blockDepth = 0;
-        var nameClose = ']';
+    /// <summary>
+    /// Scans <paramref name="segment"/> from <paramref name="state"/> and returns the state at its
+    /// end. A segment that starts at a line start, resumed from the state at that line start,
+    /// gives the same result as a scan from the top of the text: no state at a line start is a
+    /// line comment, and no two-character token spans a line break.
+    /// </summary>
+    internal static SqlScanState Scan(SqlScanState state, ReadOnlySpan<char> segment)
+    {
+        var mode = state.Mode;
+        var blockDepth = state.BlockDepth;
+        var nameClose = state.NameClose;
+        var end = segment.Length;
         var i = 0;
         while (i < end)
         {
-            var c = text[i];
+            var c = segment[i];
             // The second character may sit at or past the caret: a "--" or "/*" is only a
             // comment once both characters are before the caret.
-            var peek = i + 1 < end ? text[i + 1] : '\0';
+            var peek = i + 1 < end ? segment[i + 1] : '\0';
 
             switch (mode)
             {
@@ -97,7 +115,7 @@ public static class SqlEditorText
             i++;
         }
 
-        return mode;
+        return new SqlScanState(mode, blockDepth, nameClose);
     }
 
     // GO, an optional count, an optional trailing line comment: the line SqlBatchSplitter cuts at.

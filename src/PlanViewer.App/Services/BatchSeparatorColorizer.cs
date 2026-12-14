@@ -15,6 +15,9 @@ public sealed class BatchSeparatorColorizer : DocumentColorizingTransformer
     // The blue the Dark+ theme gives SQL keywords such as SELECT and FROM.
     internal static readonly IBrush KeywordBrush = new SolidColorBrush(Color.FromRgb(0x56, 0x9C, 0xD6));
 
+    /// <summary>What each line starts inside of, kept between redraws so a redraw does not rescan the script from the top.</summary>
+    internal SqlLineStartContextCache LineStartContexts { get; } = new();
+
     protected override void ColorizeLine(DocumentLine line)
     {
         if (line.Length < 2) return;
@@ -24,7 +27,7 @@ public sealed class BatchSeparatorColorizer : DocumentColorizingTransformer
         if (!SqlEditorText.TryFindBatchSeparator(text, out var start, out var length)) return;
 
         // A GO line inside a block comment or a string is text, not a separator.
-        if (SqlEditorText.ContextAt(document.GetText(0, line.Offset), line.Offset) != SqlCaretContext.Code) return;
+        if (LineStartContexts.ContextAtLineStart(document, line.Offset) != SqlCaretContext.Code) return;
 
         ChangeLinePart(line.Offset + start, line.Offset + start + length,
             element => element.TextRunProperties.SetForegroundBrush(KeywordBrush));
