@@ -221,14 +221,14 @@ public class PlanAnalyzerTests
     }
 
     /// <summary>
-    /// The showplan records MemoryGrantInfo's GrantWaitTime in seconds. The parser stores
-    /// milliseconds, so a 7 second wait reads 7,000ms in the warning and clears the 5,000ms
-    /// Critical cut.
+    /// The showplan records MemoryGrantInfo's GrantWaitTime in milliseconds (see
+    /// MemoryGrantWaitUnitTests for the capture that shows it), so the parser keeps it as read: a
+    /// 7,000 value is a 7,000ms wait in the warning and clears the 5,000ms Critical cut.
     /// </summary>
     [Fact]
-    public void Rule09b_MemoryGrantWait_ReadsShowplanSecondsAsMilliseconds()
+    public void Rule09b_MemoryGrantWait_ReadsShowplanMillisecondsAsRecorded()
     {
-        var plan = PlanTestHelper.LoadAndAnalyzeWithGrantWaitSeconds("memory_grant_wait_plan.sqlplan", 7);
+        var plan = PlanTestHelper.LoadAndAnalyzeWithGrantWaitMs("memory_grant_wait_plan.sqlplan", 7_000);
         var stmt = PlanTestHelper.FirstStatement(plan);
         var warning = Assert.Single(stmt.PlanWarnings, w => w.WarningType == "Memory Grant Wait");
 
@@ -238,11 +238,11 @@ public class PlanAnalyzerTests
     }
 
     [Theory]
-    [InlineData(5, PlanWarningSeverity.Critical)]
-    [InlineData(4, PlanWarningSeverity.Warning)]
-    public void Rule09b_MemoryGrantWait_FiveSecondsIsTheCriticalCut(int seconds, PlanWarningSeverity expected)
+    [InlineData(5_000, PlanWarningSeverity.Critical)]
+    [InlineData(4_999, PlanWarningSeverity.Warning)]
+    public void Rule09b_MemoryGrantWait_FiveSecondsIsTheCriticalCut(int milliseconds, PlanWarningSeverity expected)
     {
-        var plan = PlanTestHelper.LoadAndAnalyzeWithGrantWaitSeconds("memory_grant_wait_plan.sqlplan", seconds);
+        var plan = PlanTestHelper.LoadAndAnalyzeWithGrantWaitMs("memory_grant_wait_plan.sqlplan", milliseconds);
         var warning = Assert.Single(PlanTestHelper.FirstStatement(plan).PlanWarnings,
             w => w.WarningType == "Memory Grant Wait");
 
@@ -256,7 +256,7 @@ public class PlanAnalyzerTests
     [Fact]
     public void Rule09b_MemoryGrantWait_CarriesBenefitOfWaitOverElapsed()
     {
-        var plan = PlanTestHelper.LoadAndAnalyzeWithGrantWaitSeconds("memory_grant_wait_plan.sqlplan", 7);
+        var plan = PlanTestHelper.LoadAndAnalyzeWithGrantWaitMs("memory_grant_wait_plan.sqlplan", 7_000);
         var stmt = PlanTestHelper.FirstStatement(plan);
         var warning = Assert.Single(stmt.PlanWarnings, w => w.WarningType == "Memory Grant Wait");
 

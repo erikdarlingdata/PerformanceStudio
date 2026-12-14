@@ -718,8 +718,11 @@ public static partial class ShowPlanParser
                 MaxUsedMemoryKB = ParseLong(memEl.Attribute("MaxUsedMemory")?.Value),
                 HasMaxUsedMemory = long.TryParse(memEl.Attribute("MaxUsedMemory")?.Value,
                     System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out _),
-                // The showplan records GrantWaitTime in seconds; every consumer reads milliseconds.
-                GrantWaitTimeMs = ParseLong(memEl.Attribute("GrantWaitTime")?.Value) * 1000,
+                // GrantWaitTime is in milliseconds. Measured on SQL Server 2022 (16.0.4255): an actual plan
+                // with a 26 second grant wait wrote GrantWaitTime="26003" beside Warnings/Wait
+                // WaitTime="26" (that one is seconds), with a 3.7 second statement elapsed time. The
+                // showplan schema's note on this attribute reads as seconds; do not follow it.
+                GrantWaitTimeMs = ParseLong(memEl.Attribute("GrantWaitTime")?.Value),
                 LastRequestedMemoryKB = ParseLong(memEl.Attribute("LastRequestedMemory")?.Value),
                 IsMemoryGrantFeedbackAdjusted = memEl.Attribute("IsMemoryGrantFeedbackAdjusted")?.Value
             };

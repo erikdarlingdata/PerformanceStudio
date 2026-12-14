@@ -163,7 +163,7 @@ Expensive Operator | Critical | Sort took 22,727ms (53.6% of statement elapsed) 
 Bare Scan | Warning | Clustered index scan reads the full table with no predicate, outputting 2 columns: Votes.Id, Votes.VoteTypeId. Consider a nonclustered index on the output columns (as key or INCLUDE) so SQL Server can read a narrower structure. For analytical workloads, a columnstore index may be a better fit.
 
 ### memory_grant_wait_plan.sqlplan
-Memory Grant Wait | Critical | Query waited 1,000,000ms for a memory grant before it could start running. Other queries were using all available workspace memory.
+Memory Grant Wait | Warning | Query waited 1,000ms for a memory grant before it could start running. Other queries were using all available workspace memory.
 Large Memory Grant | Critical | Query granted 10597 MB of memory. Largest consumers: Sort (Node 11, 7,385,957 actual rows), Sort (Node 1, 5,829 actual rows), Hash Match (Node 2, 5,829 actual rows).
 Low Impact Index | Info | Missing index suggestion for Posts has only 10% estimated impact. Low-impact indexes add maintenance overhead (insert/update/delete cost) that may not justify the modest query improvement.
 Wait: CXSYNC_PORT | Critical | CXSYNC_PORT Observed 202,414 ms across 57 waits.

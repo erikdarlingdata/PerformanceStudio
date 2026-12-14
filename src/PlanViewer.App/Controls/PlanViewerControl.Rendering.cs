@@ -585,7 +585,9 @@ public partial class PlanViewerControl : UserControl
     private static bool HasSpillInPlanTree(PlanNode node)
     {
         foreach (var w in node.Warnings)
-            if (w.WarningType.EndsWith(" Spill", StringComparison.Ordinal)) return true;
+            // "Sort Spill", "Hash Spill", "Exchange Spill", "Spill to TempDb" and "Spill Occurred";
+            // the same test the HTML export uses.
+            if (w.WarningType.Contains("Spill", StringComparison.Ordinal)) return true;
         foreach (var child in node.Children)
             if (HasSpillInPlanTree(child)) return true;
         return false;
