@@ -161,8 +161,12 @@ public static class AnalyzeCommand
                 return;
             }
 
-            // Load .env file if present (CLI args take precedence)
-            var env = ConnectionHelper.LoadEnvFile();
+            // Load .env file if present (CLI args take precedence). A saved plan or plan XML on stdin needs no
+            // server, so a .env file is not read for it unless --server was given on the command line.
+            var env = server == null &&
+                      ConnectionHelper.PlanInputNeedsNoServer(file, stdin, query, passwordStdin, Console.IsInputRedirected)
+                ? EnvFile.None
+                : ConnectionHelper.LoadEnvFile();
             if (env.Error is { } envError)
             {
                 Console.Error.WriteLine(envError);

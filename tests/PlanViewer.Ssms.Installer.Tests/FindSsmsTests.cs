@@ -57,4 +57,15 @@ public class FindSsmsTests
     {
         Assert.Empty(Find());
     }
+
+    [Fact]
+    public void TheNotFoundMessageNamesEachPathAndTheVsixRoute()
+    {
+        var text = string.Join("\n", InstallerProgram.NotFoundMessage());
+
+        Assert.Contains(Ssms22, text);
+        Assert.Contains(Ssms21, text);
+        Assert.Contains(Ssms21WithoutRelease, text);
+        Assert.Contains("double-click PlanViewer.Ssms.vsix", text, StringComparison.OrdinalIgnoreCase);
+    }
 }

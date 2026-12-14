@@ -1007,6 +1007,15 @@ internal partial class SettingsWindow : Window
 		if (Enum.TryParse<TimeDisplayMode>(_settings.QueryStoreDefaultTimeDisplay, true, out var tdm))
 			TimeDisplayHelper.Current = tdm;
 
+		/* The recent plans and the open tabs are not edited here, but this window holds a copy
+		   from when it opened, and the app keeps changing them while the dialog is up (a plan
+		   handed over by a second launch or by SSMS, a detached window that closes). Writing
+		   the copy would put the old lists back on disk and drop those changes for good, so
+		   take the current lists from the live settings just before the write. */
+		var live = AppSettingsService.Load();
+		_settings.RecentPlans = [.. live.RecentPlans];
+		_settings.OpenTabs = [.. live.OpenTabs];
+
 		AppSettingsService.Save(_settings);
 
 		/* Save skips the write, quietly, once the settings file could not be read earlier in

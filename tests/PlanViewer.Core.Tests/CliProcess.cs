@@ -15,8 +15,13 @@ internal static class CliProcess
 {
     public sealed record Outcome(int ExitCode, string StandardOutput, string StandardError);
 
-    public static async Task<Outcome> RunAsync(
-        string workingDirectory, CancellationToken cancellationToken, params string[] args)
+    public static Task<Outcome> RunAsync(
+        string workingDirectory, CancellationToken cancellationToken, params string[] args) =>
+        RunWithInputAsync(workingDirectory, "", cancellationToken, args);
+
+    /// <summary>Same as <see cref="RunAsync"/>, with text piped to the command's stdin.</summary>
+    public static async Task<Outcome> RunWithInputAsync(
+        string workingDirectory, string standardInput, CancellationToken cancellationToken, params string[] args)
     {
         var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent?.Name ?? "Release";
         var cliAssembly = Path.Combine(
@@ -41,7 +46,8 @@ internal static class CliProcess
         Assert.NotNull(process);
         try
         {
-            // Nothing for the command to read: close stdin so it cannot wait on a pipe it inherited.
+            // Write what the command should read, then close stdin so it cannot wait on a pipe it inherited.
+            await process.StandardInput.WriteAsync(standardInput);
             process.StandardInput.Close();
             var readOutput = process.StandardOutput.ReadToEndAsync(timeout.Token);
             var readError = process.StandardError.ReadToEndAsync(timeout.Token);
