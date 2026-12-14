@@ -40,6 +40,18 @@ public sealed class PlanShareService : IPlanShareService
 {
     public const string ApiBase = "https://stats.erikdarling.com";
 
+    /// <summary>
+    /// The largest request body the share server takes: 10 MiB. It mirrors the server's own body
+    /// limit (Kestrel in server/PlanShare/Program.cs) and the proxy in front of it. The proxy
+    /// refuses a larger body before the app sees it, and its refusal carries no cross-origin
+    /// header, so the browser hides it and shows only a network error. The client therefore
+    /// measures the payload itself and sends nothing when it is over this size.
+    /// </summary>
+    public const int MaxShareBytes = 10 * 1024 * 1024;
+
+    public const string TooLargeMessage = "This plan is too large to share. The limit is 10 MB.";
+    public const string UnreachableMessage = "The share service could not be reached. Try again later.";
+
     private readonly HttpClient _http;
 
     public PlanShareService(HttpClient http) => _http = http;
@@ -67,8 +79,23 @@ public sealed class PlanShareService : IPlanShareService
                throws JsonException below, and that has nothing to do with depth. */
             throw new PlanShareException($"Share failed. {AnalysisJson.TooDeepMessage}");
         }
+        if (Encoding.UTF8.GetByteCount(payload) > MaxShareBytes)
+            throw new PlanShareException(TooLargeMessage);
+
         var content = new StringContent(payload, Encoding.UTF8, "application/json");
-        var response = await _http.PostAsync($"{ApiBase}/api/share", content);
+        HttpResponseMessage response;
+        try
+        {
+            response = await _http.PostAsync($"{ApiBase}/api/share", content);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode is null)
+        {
+            /* No status means no reply reached the page: the server is down, the network is out,
+               or the browser blocked the reply (a proxy error page has no cross-origin header).
+               The exception text is the browser's own ("TypeError: Failed to fetch"), which tells
+               a user nothing. */
+            throw new PlanShareException(UnreachableMessage);
+        }
 
         if (!response.IsSuccessStatusCode)
             throw new PlanShareException(await ShareFailureMessageAsync(response));
@@ -83,8 +110,8 @@ public sealed class PlanShareService : IPlanShareService
     /* The server explains a refusal (store full, daily limit, bad request) as {"error": "..."} in
        a message meant for the user, so show that text. A reply without it, such as an HTML error
        page from the proxy in front of the server, gets the generic message with the status code.
-       A 413 is the exception: nginx and Kestrel both refuse an upload over 10 MB without JSON (see
-       the limit in server/PlanShare/Program.cs), and "server returned 413" explains nothing. */
+       A 413 is the exception: a reply that reaches the page can still be a 413 without JSON (the
+       limit is in server/PlanShare/Program.cs), and "server returned 413" explains nothing. */
     private static async Task<string> ShareFailureMessageAsync(HttpResponseMessage response)
     {
         try
@@ -104,7 +131,7 @@ public sealed class PlanShareService : IPlanShareService
             // Not JSON, so there is no server text to show
         }
         if (response.StatusCode == HttpStatusCode.RequestEntityTooLarge)
-            return "This plan is too large to share. The limit is 10 MB.";
+            return TooLargeMessage;
         return $"Share failed: server returned {(int)response.StatusCode}";
     }
 

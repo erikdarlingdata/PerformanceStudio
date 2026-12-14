@@ -39,29 +39,24 @@ public static class EstimatedPlanExecutor
             await enableCmd.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        // Execute the query — with SHOWPLAN XML ON, this returns one result set
-        // per statement, each containing a ShowPlanXML document.
+        // Execute the query one GO-separated batch at a time, in order, on this connection.
+        // With SHOWPLAN XML ON each batch returns one result set per statement, each
+        // containing a ShowPlanXML document. Nothing runs, so a GO count (GO 5) has nothing
+        // to repeat: each batch is planned once.
         var planXmls = new List<string>();
-        using (var queryCmd = new SqlCommand(queryText, connection))
+        var batches = SqlBatchSplitter.Split(queryText);
+        if (batches.Count == 0) return null; /* nothing but blanks and GO lines: nothing to run */
+
+        for (int b = 0; b < batches.Count; b++)
         {
-            queryCmd.CommandTimeout = timeoutSeconds;
-
-            await using var registration = cancellationToken.Register(() =>
+            try
             {
-                try { queryCmd.Cancel(); } catch { /* best effort */ }
-            });
-
-            using var reader = await queryCmd.ExecuteReaderAsync(cancellationToken);
-            do
-            {
-                if (await reader.ReadAsync(cancellationToken))
-                {
-                    var value = reader.GetValue(0)?.ToString();
-                    if (value != null && value.TrimStart().StartsWith("<ShowPlanXML", StringComparison.Ordinal))
-                        planXmls.Add(value);
-                }
+                await ReadBatchPlansAsync(connection, batches[b].Text, timeoutSeconds, planXmls, cancellationToken);
             }
-            while (await reader.NextResultAsync(cancellationToken));
+            catch (SqlException ex) when (batches.Count > 1 && !cancellationToken.IsCancellationRequested)
+            {
+                throw new BatchExecutionException(b + 1, batches.Count, batches[b], ex);
+            }
         }
 
         // Disable SHOWPLAN XML (best effort — connection is about to close)
@@ -76,6 +71,31 @@ public static class EstimatedPlanExecutor
         if (planXmls.Count == 0) return null;
         if (planXmls.Count == 1) return planXmls[0];
         return MergeShowPlanXmls(planXmls);
+    }
+
+    private static async Task ReadBatchPlansAsync(
+        SqlConnection connection, string batchText, int timeoutSeconds,
+        List<string> planXmls, CancellationToken cancellationToken)
+    {
+        using var queryCmd = new SqlCommand(batchText, connection);
+        queryCmd.CommandTimeout = timeoutSeconds;
+
+        await using var registration = cancellationToken.Register(() =>
+        {
+            try { queryCmd.Cancel(); } catch { /* best effort */ }
+        });
+
+        using var reader = await queryCmd.ExecuteReaderAsync(cancellationToken);
+        do
+        {
+            if (await reader.ReadAsync(cancellationToken))
+            {
+                var value = reader.GetValue(0)?.ToString();
+                if (value != null && value.TrimStart().StartsWith("<ShowPlanXML", StringComparison.Ordinal))
+                    planXmls.Add(value);
+            }
+        }
+        while (await reader.NextResultAsync(cancellationToken));
     }
 
     /// <summary>

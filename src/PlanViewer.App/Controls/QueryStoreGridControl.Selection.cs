@@ -47,8 +47,27 @@ public partial class QueryStoreGridControl : UserControl
         {
             selected = _filteredRows.Where(r => r.IsSelected).Select(r => r.Plan).ToList();
         }
+        selected = DistinctByPlanId(selected);
         if (selected.Count > 0)
             PlansSelected?.Invoke(this, selected);
+    }
+
+    /// <summary>
+    /// One entry per plan id. A ticked parent expands to its leaf plans, and a ticked child under it
+    /// (Select All ticks both) adds the same plan again, so the same plan was opened in several tabs.
+    /// Plans with no id (0) are not collapsed into each other.
+    /// </summary>
+    private static List<QueryStorePlan> DistinctByPlanId(List<QueryStorePlan> plans)
+    {
+        var seen = new HashSet<long>();
+        var distinct = new List<QueryStorePlan>(plans.Count);
+        foreach (var plan in plans)
+        {
+            if (plan.PlanId > 0 && !seen.Add(plan.PlanId))
+                continue;
+            distinct.Add(plan);
+        }
+        return distinct;
     }
 
     private void LoadHighlightedPlan_Click(object? sender, RoutedEventArgs e)

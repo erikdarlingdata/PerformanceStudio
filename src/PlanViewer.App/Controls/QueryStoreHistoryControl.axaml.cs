@@ -32,6 +32,22 @@ public partial class QueryStoreHistoryControl : UserControl
 	private readonly int _maxHoursBack;
 	private bool _useFullHistory;
 	private CancellationTokenSource? _fetchCts;
+	/// <summary>
+	/// The load that has started and not yet finished, so a detach can tell a load it is about to
+	/// cancel from one that already completed. <see cref="_fetchCts"/> cannot say: it stays set
+	/// after a load ends.
+	/// </summary>
+	private CancellationTokenSource? _runningLoad;
+	/// <summary>
+	/// Set when a detach cancels a load that was still running, so the next attach reloads rather
+	/// than leaving the old rows under a range button the user has already switched.
+	/// </summary>
+	private bool _reloadOnAttach;
+	/// <summary>
+	/// Test seam: stands in for the plan-by-hash lookup (plan hash, oldest) so a test can see which
+	/// hash the menu asked for without a server.
+	/// </summary>
+	internal Func<string, bool, System.Threading.Tasks.Task<QueryStorePlan?>>? PlanFetcher { get; set; }
 	private List<QueryStoreHistoryRow> _historyData = new();
 	private readonly List<(ScottPlot.Plottables.Scatter Scatter, string Label, string PlanHash)> _scatters = new();
 
@@ -44,12 +60,30 @@ public partial class QueryStoreHistoryControl : UserControl
 	private Point _dragStartPoint;
 	private ScottPlot.Plottables.Rectangle? _selectionRect;
 	private readonly HashSet<int> _selectedRowIndices = new();
+	/// <summary>
+	/// The same selection as <see cref="_selectedRowIndices"/>, as the row objects. The indices are
+	/// positions in <see cref="_historyData"/>; a sorted grid shows its rows in another order, so
+	/// anything that decides what a grid row looks like asks this set about the row's own data item.
+	/// </summary>
+	private readonly HashSet<QueryStoreHistoryRow> _selectedRows = new(ReferenceEqualityComparer.Instance);
 
 	// Highlight markers for selected dots
 	private readonly List<ScottPlot.Plottables.Scatter> _highlightMarkers = new();
 
 	// Color mapping: plan hash -> color
 	private readonly Dictionary<string, ScottPlot.Color> _planHashColorMap = new();
+
+	/// <summary>
+	/// The colour of every plan that did not get a palette colour: one shared grey, so a plan is
+	/// never drawn in another plan's colour.
+	/// </summary>
+	internal static readonly ScottPlot.Color OthersColor = ScottPlot.Color.FromHex("#7F8794");
+
+	/// <summary>The most plans that can have a colour of their own: the size of the palette.</summary>
+	internal static int MaxColoredPlans => PlanColors.Length;
+
+	internal ScottPlot.Color ColorForPlan(string planHash) =>
+		_planHashColorMap.GetValueOrDefault(planHash, OthersColor);
 
 	// Legend state
 	private bool _legendExpanded;
@@ -198,13 +232,22 @@ public partial class QueryStoreHistoryControl : UserControl
 
 		BuildContextMenu();
 
+		/* A load cancelled by a detach is remembered, so coming back reloads it: the rows on screen
+		   may belong to the other range button, and "no data yet" alone would not catch that. */
 		AttachedToVisualTree += async (_, _) =>
 		{
-			if (_historyData.Count == 0)
+			var reload = _reloadOnAttach;
+			_reloadOnAttach = false;
+			if (reload || _historyData.Count == 0)
 				await LoadHistoryAsync();
 		};
 
-		DetachedFromVisualTree += (_, _) => CancelFetch();
+		DetachedFromVisualTree += (_, _) =>
+		{
+			_reloadOnAttach = _runningLoad != null;
+			_runningLoad = null;
+			CancelFetch();
+		};
 	}
 
 	/// <summary>

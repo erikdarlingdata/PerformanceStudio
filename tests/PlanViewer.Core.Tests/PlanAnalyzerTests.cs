@@ -221,14 +221,14 @@ public class PlanAnalyzerTests
     }
 
     /// <summary>
-    /// The showplan records MemoryGrantInfo's GrantWaitTime in seconds. The parser stores
-    /// milliseconds, so a 7 second wait reads 7,000ms in the warning and clears the 5,000ms
-    /// Critical cut.
+    /// The showplan records MemoryGrantInfo's GrantWaitTime in milliseconds (see
+    /// MemoryGrantWaitUnitTests for the capture that shows it), so the parser keeps it as read: a
+    /// 7,000 value is a 7,000ms wait in the warning and clears the 5,000ms Critical cut.
     /// </summary>
     [Fact]
-    public void Rule09b_MemoryGrantWait_ReadsShowplanSecondsAsMilliseconds()
+    public void Rule09b_MemoryGrantWait_ReadsShowplanMillisecondsAsRecorded()
     {
-        var plan = PlanTestHelper.LoadAndAnalyzeWithGrantWaitSeconds("memory_grant_wait_plan.sqlplan", 7);
+        var plan = PlanTestHelper.LoadAndAnalyzeWithGrantWaitMs("memory_grant_wait_plan.sqlplan", 7_000);
         var stmt = PlanTestHelper.FirstStatement(plan);
         var warning = Assert.Single(stmt.PlanWarnings, w => w.WarningType == "Memory Grant Wait");
 
@@ -238,11 +238,11 @@ public class PlanAnalyzerTests
     }
 
     [Theory]
-    [InlineData(5, PlanWarningSeverity.Critical)]
-    [InlineData(4, PlanWarningSeverity.Warning)]
-    public void Rule09b_MemoryGrantWait_FiveSecondsIsTheCriticalCut(int seconds, PlanWarningSeverity expected)
+    [InlineData(5_000, PlanWarningSeverity.Critical)]
+    [InlineData(4_999, PlanWarningSeverity.Warning)]
+    public void Rule09b_MemoryGrantWait_FiveSecondsIsTheCriticalCut(int milliseconds, PlanWarningSeverity expected)
     {
-        var plan = PlanTestHelper.LoadAndAnalyzeWithGrantWaitSeconds("memory_grant_wait_plan.sqlplan", seconds);
+        var plan = PlanTestHelper.LoadAndAnalyzeWithGrantWaitMs("memory_grant_wait_plan.sqlplan", milliseconds);
         var warning = Assert.Single(PlanTestHelper.FirstStatement(plan).PlanWarnings,
             w => w.WarningType == "Memory Grant Wait");
 
@@ -256,7 +256,7 @@ public class PlanAnalyzerTests
     [Fact]
     public void Rule09b_MemoryGrantWait_CarriesBenefitOfWaitOverElapsed()
     {
-        var plan = PlanTestHelper.LoadAndAnalyzeWithGrantWaitSeconds("memory_grant_wait_plan.sqlplan", 7);
+        var plan = PlanTestHelper.LoadAndAnalyzeWithGrantWaitMs("memory_grant_wait_plan.sqlplan", 7_000);
         var stmt = PlanTestHelper.FirstStatement(plan);
         var warning = Assert.Single(stmt.PlanWarnings, w => w.WarningType == "Memory Grant Wait");
 
@@ -1971,6 +1971,45 @@ public class PlanAnalyzerTests
         Assert.Single(warnings);
         Assert.Equal(PlanWarningSeverity.Warning, warnings[0].Severity);
         Assert.Contains("MAXDOP is set to 8", warnings[0].Message);
+    }
+
+    [Fact]
+    public void Rule38_StandardEdition_Dop2_BatchMode_MaxDop0_ManyCpus_EmitsWarningWithoutCallingZeroTheProblem()
+    {
+        // MAXDOP 0 means no limit, so on 8 CPUs the Standard Edition cap is what holds DOP at 2.
+        var stmt = BuildBatchModeDop2Statement();
+        var plan = BuildSyntheticPlan(stmt);
+        var metadata = new ServerMetadata
+        {
+            Edition = "Standard Edition (64-bit)",
+            MaxDop = 0,
+            CpuCount = 8
+        };
+        PlanAnalyzer.Analyze(plan, serverMetadata: metadata);
+
+        var warnings = stmt.PlanWarnings
+            .Where(w => w.WarningType == "Standard Edition DOP Limitation").ToList();
+        Assert.Single(warnings);
+        Assert.Contains("MAXDOP is 0 (no limit) on this server with 8 CPUs", warnings[0].Message);
+        Assert.DoesNotContain("MAXDOP is set to 0", warnings[0].Message);
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(0)]
+    public void Rule38_StandardEdition_Dop2_BatchMode_MaxDop0_TwoOrUnknownCpus_NoWarning(int cpuCount)
+    {
+        var stmt = BuildBatchModeDop2Statement();
+        var plan = BuildSyntheticPlan(stmt);
+        var metadata = new ServerMetadata
+        {
+            Edition = "Standard Edition (64-bit)",
+            MaxDop = 0,
+            CpuCount = cpuCount
+        };
+        PlanAnalyzer.Analyze(plan, serverMetadata: metadata);
+
+        Assert.DoesNotContain(stmt.PlanWarnings, w => w.WarningType == "Standard Edition DOP Limitation");
     }
 
     [Fact]

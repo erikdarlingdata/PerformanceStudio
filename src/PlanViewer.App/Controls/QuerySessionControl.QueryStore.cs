@@ -326,11 +326,19 @@ public partial class QuerySessionControl : UserControl
         SelectDocument(tab);
     }
 
-    private void OnHistoryPlanLoadRequested(object? sender, HistoryPlanLoadEventArgs e)
+    /// <summary>
+    /// Opens a plan picked in a History control. The History control was built with the Query
+    /// Store grid's own database, which the grid's picker can move away from the toolbar's, so
+    /// the plan is opened against that database, the same way a plan picked in the grid is
+    /// (<see cref="OnQueryStorePlansSelected"/>). Internal so a test can raise it.
+    /// </summary>
+    internal void OnHistoryPlanLoadRequested(object? sender, HistoryPlanLoadEventArgs e)
     {
         var plan = e.Plan;
         var tabLabel = $"QS {plan.QueryId} / {plan.PlanId}";
-        AddPlanTab(plan.PlanXml, plan.QueryText, estimated: true, labelOverride: tabLabel);
+        var sourceDatabase = (sender as QueryStoreHistoryControl)?.Database;
+        AddPlanTab(plan.PlanXml, plan.QueryText, estimated: true, labelOverride: tabLabel,
+            sourceDatabase: sourceDatabase, out _);
     }
 
     /// <summary>

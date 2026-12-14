@@ -50,28 +50,43 @@ public partial class PlanViewerControl : UserControl
             return;
 
         var objectName = node.ObjectName;
+        /* The lookups read catalog views, which belong to the connection's database: an object
+           the operator read from another database is looked up on a connection to that database,
+           with a quoted schema.table name and no database part. */
+        var lookupName = SchemaQueryService.LookupNameFromPlan(node.SchemaName, objectName);
+        var lookupDatabase = node.DatabaseName;
 
         menu.Items.Add(new Separator());
 
         var showIndexes = new MenuItem { Header = $"Show Indexes — {objectName}" };
         showIndexes.Click += async (_, _) => await FetchAndShowSchemaAsync("Indexes", objectName,
-            async cs => DdlScripter.FormatIndexes(objectName, await SchemaQueryService.FetchIndexesAsync(cs, objectName)));
+            async cs => DdlScripter.FormatIndexes(objectName,
+                await SchemaQueryService.FetchIndexesAsync(cs, lookupName, lookupDatabase)));
         menu.Items.Add(showIndexes);
 
         var showTableDef = new MenuItem { Header = $"Show Table Definition — {objectName}" };
         showTableDef.Click += async (_, _) => await FetchAndShowSchemaAsync("Table", objectName,
             async cs =>
             {
-                var columns = await SchemaQueryService.FetchColumnsAsync(cs, objectName);
-                var indexes = await SchemaQueryService.FetchIndexesAsync(cs, objectName);
+                var columns = await SchemaQueryService.FetchColumnsAsync(cs, lookupName, lookupDatabase);
+                var indexes = await SchemaQueryService.FetchIndexesAsync(cs, lookupName, lookupDatabase);
                 return DdlScripter.FormatColumns(objectName, columns, indexes);
             });
         menu.Items.Add(showTableDef);
 
-        // Disable schema items when no connection
+        /* Disable the schema items when there is no connection, and when the object is on a linked
+           server: the lookups run on the connected server, where a database of the same name is a
+           different database or none. They stay in the menu so the reason shows in the tooltip. */
+        var onLinkedServer = SchemaQueryService.IsLinkedServerObject(node.ServerName);
+        if (onLinkedServer)
+        {
+            ToolTip.SetTip(showIndexes, SchemaQueryService.LinkedServerLookupMessage);
+            ToolTip.SetTip(showTableDef, SchemaQueryService.LinkedServerLookupMessage);
+        }
+
         menu.Opening += (_, _) =>
         {
-            var enabled = ConnectionString != null;
+            var enabled = ConnectionString != null && !onLinkedServer;
             showIndexes.IsEnabled = enabled;
             showTableDef.IsEnabled = enabled;
         };

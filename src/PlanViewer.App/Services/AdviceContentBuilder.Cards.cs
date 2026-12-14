@@ -36,18 +36,23 @@ internal static partial class AdviceContentBuilder
     /// </summary>
     private const int ExpandedByDefaultCeiling = 3;
 
-    internal static StackPanel BuildCards(AnalysisResult analysis, Action<int>? onNodeClick)
+    internal static StackPanel BuildCards(AnalysisResult analysis, Action<AdviceNodeLink>? onNodeClick)
     {
         var panel = new StackPanel { Margin = new Avalonia.Thickness(4, 0) };
 
         panel.Children.Add(BuildHeaderStrip(analysis));
 
+        /* Operator ids restart in every statement, so each card wires its own links and hands the
+           statement's position along with the number. The header strip holds no node references,
+           so it is left out rather than wired with a statement it cannot name. */
         var expanded = analysis.Statements.Count <= ExpandedByDefaultCeiling;
         for (int i = 0; i < analysis.Statements.Count; i++)
-            panel.Children.Add(BuildStatementCard(analysis, analysis.Statements[i], i + 1, expanded));
-
-        if (onNodeClick != null)
-            MakeNodeRefsClickable(panel, onNodeClick);
+        {
+            var card = BuildStatementCard(analysis, analysis.Statements[i], i + 1, expanded);
+            if (onNodeClick != null)
+                MakeNodeRefsClickable(card, i, onNodeClick);
+            panel.Children.Add(card);
+        }
 
         MakeTextBlocksHitTestable(panel);
 

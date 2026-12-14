@@ -44,18 +44,10 @@ public static class ActualPlanExecutor
         int timeoutSeconds,
         CancellationToken cancellationToken)
     {
-        /* Build the repro script (includes SET options from plan XML via #233) */
-        var reproScript = ReproScriptBuilder.BuildReproScript(
-            queryText, databaseName, planXml, isolationLevel,
-            source: "Actual Plan Capture", isAzureSqlDb: isAzureSqlDb);
+        /* The text is cut into batches at GO lines, because the server does not know GO. */
+        var batches = BuildBatchScripts(queryText, databaseName, planXml, isolationLevel, isAzureSqlDb);
+        if (batches.Count == 0) return null; /* nothing but blanks and GO lines: nothing to run */
 
-        /* Wrap with SET STATISTICS XML ON/OFF */
-        var sb = new StringBuilder();
-        sb.AppendLine("SET STATISTICS XML ON;");
-        sb.AppendLine(reproScript);
-        sb.AppendLine("SET STATISTICS XML OFF;");
-
-        var fullScript = sb.ToString();
         var capturedPlanXmls = new List<string>();
 
         /* Override database in connection string */
@@ -68,7 +60,72 @@ public static class ActualPlanExecutor
         await using var connection = new SqlConnection(builder.ConnectionString);
         await connection.OpenAsync(cancellationToken);
 
-        using var command = new SqlCommand(fullScript, connection);
+        /* SET STATISTICS XML is session state: on for every batch below, and off again at the
+           end so the pooled connection does not keep it. */
+        using (var enableCmd = new SqlCommand("SET STATISTICS XML ON;", connection))
+        {
+            enableCmd.CommandTimeout = timeoutSeconds;
+            await enableCmd.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        for (int b = 0; b < batches.Count; b++)
+        {
+            try
+            {
+                for (int run = 0; run < batches[b].Batch.Repeat; run++)
+                {
+                    /* A repeated batch (GO 5) runs every time, but only the first run's plan is
+                       kept: five copies of the same plan are noise. */
+                    await RunBatchAsync(connection, batches[b].Script, timeoutSeconds,
+                        run == 0 ? capturedPlanXmls : null, cancellationToken);
+                }
+            }
+            catch (SqlException ex) when (batches.Count > 1 && !cancellationToken.IsCancellationRequested)
+            {
+                throw new BatchExecutionException(b + 1, batches.Count, batches[b].Batch, ex);
+            }
+        }
+
+        try
+        {
+            using var disableCmd = new SqlCommand("SET STATISTICS XML OFF;", connection);
+            disableCmd.CommandTimeout = 5;
+            await disableCmd.ExecuteNonQueryAsync(cancellationToken);
+        }
+        catch { /* connection cleanup */ }
+
+        if (capturedPlanXmls.Count == 0) return null;
+        if (capturedPlanXmls.Count == 1) return capturedPlanXmls[0];
+        return EstimatedPlanExecutor.MergeShowPlanXmls(capturedPlanXmls);
+    }
+
+    /// <summary>
+    /// Cuts the text into GO-separated batches and builds the script each one runs. The first
+    /// gets the repro header (USE, SET options, parameters). The rest run as written, on the same
+    /// connection, so SET options, temp tables and USE carry over from the batches before.
+    /// Every capture path, in the app and in the CLI, goes through here.
+    /// </summary>
+    internal static List<(SqlBatch Batch, string Script)> BuildBatchScripts(
+        string queryText, string? databaseName, string? planXml, string? isolationLevel, bool isAzureSqlDb)
+    {
+        var result = new List<(SqlBatch, string)>();
+        foreach (var batch in SqlBatchSplitter.Split(queryText))
+        {
+            var script = result.Count == 0
+                ? ReproScriptBuilder.BuildReproScript(
+                    batch.Text, databaseName, planXml, isolationLevel,
+                    source: "Actual Plan Capture", isAzureSqlDb: isAzureSqlDb)
+                : batch.Text;
+            result.Add((batch, script));
+        }
+        return result;
+    }
+
+    private static async Task RunBatchAsync(
+        SqlConnection connection, string script, int timeoutSeconds,
+        List<string>? capturedPlanXmls, CancellationToken cancellationToken)
+    {
+        using var command = new SqlCommand(script, connection);
         command.CommandTimeout = timeoutSeconds;
 
         /* Wire cancellation token to SqlCommand.Cancel() for clean abort */
@@ -90,7 +147,7 @@ public static class ActualPlanExecutor
                 if (value != null && value.TrimStart().StartsWith("<ShowPlanXML", StringComparison.Ordinal))
                 {
                     /* This is a plan XML result set — capture it */
-                    capturedPlanXmls.Add(value);
+                    capturedPlanXmls?.Add(value);
                 }
                 else
                 {
@@ -105,9 +162,5 @@ public static class ActualPlanExecutor
             }
         }
         while (await reader.NextResultAsync(cancellationToken));
-
-        if (capturedPlanXmls.Count == 0) return null;
-        if (capturedPlanXmls.Count == 1) return capturedPlanXmls[0];
-        return EstimatedPlanExecutor.MergeShowPlanXmls(capturedPlanXmls);
     }
 }

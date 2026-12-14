@@ -187,8 +187,8 @@ public partial class QuerySessionControl : UserControl
         var viewer = new PlanViewerControl();
         // Sub-tab of this session: the session's toolbar above it owns the connection (#U5).
         viewer.HostedInSession = true;
-        viewer.Metadata = _serverMetadata;
         ConnectViewer(viewer, sourceDatabase);
+        AttachPlanMetadata(viewer, sourceDatabase);
         viewer.OpenInEditorRequested += OnOpenInEditorRequested;
         viewer.LoadPlan(planXml, tabLabel, queryText);
         planTab.Content = viewer;
@@ -208,9 +208,10 @@ public partial class QuerySessionControl : UserControl
     /// Resolves which database and connection string Get Actual Plan should run
     /// <paramref name="viewer"/>'s query against: the viewer's own <see
     /// cref="PlanViewerControl.SourceDatabase"/> when it has one — a plan pulled from a Query
-    /// Store grid's own database picker, which can differ from the toolbar's (E1) — or the
-    /// toolbar's <c>_selectedDatabase</c>/<c>_connectionString</c> when it does not, which is
-    /// every other plan tab (executed, pasted, or opened from History).
+    /// Store grid's own database picker, or a History control opened from it, either of which
+    /// can differ from the toolbar's (E1) — or the toolbar's
+    /// <c>_selectedDatabase</c>/<c>_connectionString</c> when it does not, which is every other
+    /// plan tab (executed or pasted).
     ///
     /// <para>Internal so a test can pin the choice directly — through <see
     /// cref="PlanViewerControl.SourceDatabase"/> and this method — rather than by executing a

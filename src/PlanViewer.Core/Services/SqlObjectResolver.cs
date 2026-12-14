@@ -23,16 +23,39 @@ public enum SqlObjectKind
 /// </summary>
 public sealed class ResolvedSqlObject
 {
+    /// <summary>
+    /// The server part of a four-part name as written, or empty when the name has none. A name
+    /// with a server part is on a linked server, so the schema lookups must not run for it.
+    /// </summary>
+    public string ServerName { get; init; } = "";
+
+    /// <summary>
+    /// The database part of the name as written, or empty when the name has none. The name's own
+    /// text, unquoted, as ScriptDom reads it.
+    /// </summary>
+    public string DatabaseName { get; init; } = "";
     public required string SchemaName { get; init; }
     public required string ObjectName { get; init; }
     public required SqlObjectKind Kind { get; init; }
 
     /// <summary>
-    /// Fully qualified [schema].[object] name.
+    /// The name as written, with each part bracketed: [server].[database].[schema].[object], leaving
+    /// out the parts the text left out. For display. A part that has a dot, a space or a bracket in
+    /// it stays one part.
     /// </summary>
-    public string FullName => string.IsNullOrEmpty(SchemaName)
-        ? ObjectName
-        : $"{SchemaName}.{ObjectName}";
+    public string FullName => string.Join(".",
+        new[] { ServerName, DatabaseName, SchemaName, ObjectName }
+            .Where(part => !string.IsNullOrEmpty(part))
+            .Select(SchemaQueryService.QuoteName));
+
+    /// <summary>True when the name has a server part, which makes it an object on a linked server.</summary>
+    public bool IsLinkedServerObject => SchemaQueryService.IsLinkedServerObject(ServerName);
+
+    /// <summary>
+    /// [schema].[object] with no database part: the name to hand to the SchemaQueryService
+    /// lookups, together with <see cref="DatabaseName"/> as their database argument.
+    /// </summary>
+    public string LookupName => SchemaQueryService.LookupName(SchemaName, ObjectName);
 }
 
 /// <summary>
@@ -189,6 +212,8 @@ public static class SqlObjectResolver
     {
         return new ResolvedSqlObject
         {
+            ServerName = name.ServerIdentifier?.Value ?? "",
+            DatabaseName = name.DatabaseIdentifier?.Value ?? "",
             SchemaName = name.SchemaIdentifier?.Value ?? "",
             ObjectName = name.BaseIdentifier?.Value ?? "",
             Kind = kind
@@ -198,12 +223,18 @@ public static class SqlObjectResolver
     private static ResolvedSqlObject FromFunctionCall(
         MultiPartIdentifier identifier, string functionName, SqlObjectKind kind)
     {
-        // e.g., dbo.MyFunction() → schema = "dbo", object = "MyFunction"
+        // e.g., dbo.MyFunction() → schema = "dbo", object = "MyFunction";
+        // OtherDb.dbo.MyFunction() → database = "OtherDb" as well;
+        // Srv.OtherDb.dbo.MyFunction() → server = "Srv" as well
         var parts = identifier.Identifiers;
         var schema = parts.Count > 0 ? parts[parts.Count - 1].Value : "";
+        var database = parts.Count > 1 ? parts[parts.Count - 2].Value : "";
+        var server = parts.Count > 2 ? parts[parts.Count - 3].Value : "";
 
         return new ResolvedSqlObject
         {
+            ServerName = server,
+            DatabaseName = database,
             SchemaName = schema,
             ObjectName = functionName,
             Kind = kind

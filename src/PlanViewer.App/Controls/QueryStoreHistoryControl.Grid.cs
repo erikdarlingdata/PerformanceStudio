@@ -17,19 +17,26 @@ namespace PlanViewer.App.Controls;
 
 public partial class QueryStoreHistoryControl : UserControl
 {
-	private void BuildColorMap()
+	private void BuildColorMap() =>
+		BuildColorMap(Services.AppSettingsService.Load().QueryHistoryMaxPlans);
+
+	/// <summary>
+	/// Gives the busiest plans a palette colour each, one colour per plan: at most
+	/// <paramref name="maxPlans"/>, and never more than the palette holds. Every other plan stays
+	/// out of the map and is drawn in <see cref="OthersColor"/>.
+	/// </summary>
+	internal void BuildColorMap(int maxPlans)
 	{
 		_planHashColorMap.Clear();
-		var maxPlans = Services.AppSettingsService.Load().QueryHistoryMaxPlans;
 		var hashes = _historyData
 			.GroupBy(r => r.QueryPlanHash)
 			.OrderByDescending(g => g.Sum(r => r.CountExecutions))
-			.Take(maxPlans)
+			.Take(Math.Min(maxPlans, PlanColors.Length))
 			.Select(g => g.Key)
 			.OrderBy(h => h)
 			.ToList();
 		for (int i = 0; i < hashes.Count; i++)
-			_planHashColorMap[hashes[i]] = PlanColors[i % PlanColors.Length];
+			_planHashColorMap[hashes[i]] = PlanColors[i];
 	}
 
 	private void ApplyColorIndicators()
@@ -40,15 +47,22 @@ public partial class QueryStoreHistoryControl : UserControl
 
 	private void OnDataGridLoadingRow(object? sender, DataGridRowEventArgs e)
 	{
-		if (e.Row.DataContext is QueryStoreHistoryRow row &&
-			_planHashColorMap.TryGetValue(row.QueryPlanHash, out var color))
+		/* Always written, mapped or not: rows are recycled, and a row that last showed a coloured
+		   plan would otherwise keep that colour bar for a plan that has none. A plan outside the
+		   colour map gets the shared grey, the same one the chart draws it in. */
+		if (e.Row.DataContext is QueryStoreHistoryRow row)
 		{
+			var color = ColorForPlan(row.QueryPlanHash);
 			var avColor = Avalonia.Media.Color.FromRgb(color.R, color.G, color.B);
 			var brush = new SolidColorBrush(avColor);
 			e.Row.Tag = brush;
 
 			if (TryApplyColorIndicator(e.Row, brush))
 				return;
+		}
+		else
+		{
+			e.Row.Tag = null;
 		}
 
 		e.Row.Loaded -= OnRowLoaded;
@@ -100,13 +114,8 @@ public partial class QueryStoreHistoryControl : UserControl
 	{
 		// Update row backgrounds directly without resetting ItemsSource
 		// (which would wipe sort state and scroll position)
-		foreach (var row in HistoryDataGrid.GetVisualDescendants().OfType<DataGridRow>())
-		{
-			var idx = row.Index;
-			row.Background = _selectedRowIndices.Contains(idx)
-				? new SolidColorBrush(Avalonia.Media.Color.FromArgb(60, 79, 195, 247))
-				: Brushes.Transparent;
-		}
+		SyncSelectedRows();
+		RepaintGridRows();
 
 		// Also keep the LoadingRow handler for rows that get virtualized in/out
 		HistoryDataGrid.LoadingRow -= OnHighlightLoadingRow;
@@ -121,17 +130,35 @@ public partial class QueryStoreHistoryControl : UserControl
 		}
 	}
 
+	/// <summary>Paints every grid row that is on screen from <see cref="_selectedRows"/>, the one current selection.</summary>
+	private void RepaintGridRows()
+	{
+		foreach (var row in HistoryDataGrid.GetVisualDescendants().OfType<DataGridRow>())
+			row.Background = RowBackground(row);
+	}
+
 	private void OnHighlightLoadingRow(object? sender, DataGridRowEventArgs e)
 	{
-		var idx = e.Row.Index;
-		if (_selectedRowIndices.Contains(idx))
-		{
-			e.Row.Background = new SolidColorBrush(Avalonia.Media.Color.FromArgb(60, 79, 195, 247));
-		}
-		else
-		{
-			e.Row.Background = Brushes.Transparent;
-		}
+		e.Row.Background = RowBackground(e.Row);
+	}
+
+	/// <summary>
+	/// The background of one grid row. Decided from the row's own data item, never DataGridRow.Index:
+	/// that is the row's position in the sorted view, while the selection holds positions in the
+	/// unsorted list, so after a header click the two disagree.
+	/// </summary>
+	private IBrush RowBackground(DataGridRow row) =>
+		row.DataContext is QueryStoreHistoryRow item && _selectedRows.Contains(item)
+			? new SolidColorBrush(Avalonia.Media.Color.FromArgb(60, 79, 195, 247))
+			: Brushes.Transparent;
+
+	/// <summary>Rebuilds <see cref="_selectedRows"/> from <see cref="_selectedRowIndices"/>.</summary>
+	private void SyncSelectedRows()
+	{
+		_selectedRows.Clear();
+		foreach (var idx in _selectedRowIndices)
+			if (idx >= 0 && idx < _historyData.Count)
+				_selectedRows.Add(_historyData[idx]);
 	}
 
 	// ── Grid row click → chart highlight ─────────────────────────────────
@@ -152,6 +179,10 @@ public partial class QueryStoreHistoryControl : UserControl
 			}
 		}
 
+		SyncSelectedRows();
+		/* Rows an earlier chart selection painted are not in the new selection, and nothing else
+		   repaints them: they stayed blue beside the row just clicked. */
+		RepaintGridRows();
 		HighlightDotsOnChart(_selectedRowIndices);
 	}
 

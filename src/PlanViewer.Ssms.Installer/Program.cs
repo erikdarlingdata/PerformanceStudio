@@ -32,6 +32,17 @@ namespace PlanViewer.Ssms.Installer
                 .Select(g => g.First())
                 .ToArray();
 
+        // The lines to print when no supported SSMS is found: where the installer looked, and what to do instead.
+        internal static string[] NotFoundMessage() =>
+            new[] { "ERROR: No supported SSMS installation found.", "Supported: SSMS 21, SSMS 22", "The installer looked for these files:" }
+                .Concat(SsmsVersions.Select(v => "  " + v.VsixInstallerPath))
+                .Concat(new[]
+                {
+                    "If SSMS is installed in another folder, this installer cannot find it.",
+                    "Double-click PlanViewer.Ssms.vsix to install the extension without this installer."
+                })
+                .ToArray();
+
         // Relationship types and content type of the OPC package signature.
         const string SignatureRelationshipPrefix = "http://schemas.openxmlformats.org/package/2006/relationships/digital-signature/";
         const string OriginRelationship = SignatureRelationshipPrefix + "origin";
@@ -69,8 +80,8 @@ namespace PlanViewer.Ssms.Installer
             var installed = FindSsms(File.Exists);
             if (installed.Length == 0)
             {
-                Console.WriteLine("ERROR: No supported SSMS installation found.");
-                Console.WriteLine("Supported: SSMS 21, SSMS 22");
+                foreach (var line in NotFoundMessage())
+                    Console.WriteLine(line);
                 WaitForKey();
                 return 1;
             }

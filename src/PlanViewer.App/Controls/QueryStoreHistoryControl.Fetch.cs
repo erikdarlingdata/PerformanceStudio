@@ -22,8 +22,10 @@ public partial class QueryStoreHistoryControl : UserControl
 	{
 		_fetchCts?.Cancel();
 		_fetchCts?.Dispose();
-		_fetchCts = new CancellationTokenSource();
-		var ct = _fetchCts.Token;
+		var thisLoad = new CancellationTokenSource();
+		_fetchCts = thisLoad;
+		_runningLoad = thisLoad;
+		var ct = thisLoad.Token;
 
 		StatusText.Text = "Loading...";
 		LoadingPanel.IsVisible = true;
@@ -47,39 +49,18 @@ public partial class QueryStoreHistoryControl : UserControl
 					_connectionString, _queryHash, _maxHoursBack, ct);
 			}
 
-			/* The rows come back from Core, which knows nothing about connections. Each one is given
-			   this control's holder here, before anything binds them, so its own time columns read
-			   the server it was fetched from (E5). */
-			foreach (var row in _historyData)
-				row.ServerOffset = _serverOffset;
-
-			BuildColorMap();
-			HistoryDataGrid.ItemsSource = _historyData;
-			ApplyColorIndicators();
-
-			if (_historyData.Count > 0)
-			{
-				var planCount = _historyData.Select(r => r.QueryPlanHash).Distinct().Count();
-				var totalExec = _historyData.Sum(r => r.CountExecutions);
-				var first = TimeDisplayHelper.ConvertForDisplay(_historyData.Min(r => r.IntervalStartUtc), _serverOffset.Minutes);
-				var last = TimeDisplayHelper.ConvertForDisplay(_historyData.Max(r => r.IntervalStartUtc), _serverOffset.Minutes);
-				StatusText.Text = FormatHistoryStatus(_historyData.Count, planCount, totalExec, first, last);
-					_dataSummaryText = StatusText.Text;
-			}
-			else
-			{
-				StatusText.Text = "No history data found for this query.";
-			}
-
-			UpdateChart();
-			PopulateLegendPanel();
+			ShowLoadedHistory();
 		}
 		catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct))
 		{
 			/* The token decides, not the exception type: SqlClient reports a cancel that lands while
 			   the server is still running the query as a SqlException, which used to fall through to
 			   the failure below and put "Operation cancelled by user" in the strip as an error (#628). */
-			StatusText.Text = "Cancelled.";
+			/* A load that a newer one replaced was cancelled by that load, which has its own status
+			   to show: writing "Cancelled." here would cover it. A cancel with nothing newer behind
+			   it (the Cancel button, a detach) leaves no other load, so it is still reported. */
+			if (!IsSupersededLoad(thisLoad))
+				StatusText.Text = "Cancelled.";
 		}
 		catch (Exception ex)
 		{
@@ -87,9 +68,57 @@ public partial class QueryStoreHistoryControl : UserControl
 		}
 		finally
 		{
-			LoadingPanel.IsVisible = false;
+			if (ReferenceEquals(_runningLoad, thisLoad))
+				_runningLoad = null;
+			// The newer load owns the panel until it ends.
+			if (!IsSupersededLoad(thisLoad))
+				LoadingPanel.IsVisible = false;
 		}
 	}
+
+	/// <summary>
+	/// Puts the freshly fetched <see cref="_historyData"/> on screen. The chart selection goes first:
+	/// its indices are positions in the series that was just replaced, so keeping them pointed the
+	/// highlight, and the chart menu's plan, at whatever row now sits at that position.
+	/// </summary>
+	private void ShowLoadedHistory()
+	{
+		/* The rows come back from Core, which knows nothing about connections. Each one is given
+		   this control's holder here, before anything binds them, so its own time columns read
+		   the server it was fetched from (E5). */
+		foreach (var row in _historyData)
+			row.ServerOffset = _serverOffset;
+
+		ClearChartSelection();
+
+		BuildColorMap();
+		HistoryDataGrid.ItemsSource = _historyData;
+		ApplyColorIndicators();
+
+		if (_historyData.Count > 0)
+		{
+			var planCount = _historyData.Select(r => r.QueryPlanHash).Distinct().Count();
+			var totalExec = _historyData.Sum(r => r.CountExecutions);
+			var first = TimeDisplayHelper.ConvertForDisplay(_historyData.Min(r => r.IntervalStartUtc), _serverOffset.Minutes);
+			var last = TimeDisplayHelper.ConvertForDisplay(_historyData.Max(r => r.IntervalStartUtc), _serverOffset.Minutes);
+			StatusText.Text = FormatHistoryStatus(_historyData.Count, planCount, totalExec, first, last);
+				_dataSummaryText = StatusText.Text;
+		}
+		else
+		{
+			StatusText.Text = "No history data found for this query.";
+		}
+
+		UpdateChart();
+		PopulateLegendPanel();
+	}
+
+	/// <summary>
+	/// True when another load has taken this one's place. CancelFetch leaves the field null, so a
+	/// plain cancel is not "superseded" and still hides the panel.
+	/// </summary>
+	private bool IsSupersededLoad(CancellationTokenSource load) =>
+		_fetchCts != null && !ReferenceEquals(_fetchCts, load);
 
 	/// <summary>
 	/// The status strip's summary of a fetched history: each count agrees with its noun, so one

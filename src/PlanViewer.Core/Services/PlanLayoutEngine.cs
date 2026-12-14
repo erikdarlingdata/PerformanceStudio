@@ -91,6 +91,10 @@ public static class PlanLayoutEngine
 
         // SSMS-style: parent aligns with first child (creates horizontal spine)
         node.Y = node.Children[0].Y;
+
+        // A parent can be taller than the leaves beside its first child (an object name wraps to more
+        // lines, say). Nothing below it in its column may start inside it.
+        nextY = Math.Max(nextY, node.Y + GetNodeHeight(node) + VerticalSpacing);
     }
 
     private static void CollectExtents(PlanNode node, ref double maxX, ref double maxBottom)

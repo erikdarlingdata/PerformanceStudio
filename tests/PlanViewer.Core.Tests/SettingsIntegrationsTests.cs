@@ -48,14 +48,13 @@ public class SettingsIntegrationsTests
            section, and Save read the values back off whatever controls happened to exist. Query
            History was read unguarded, so a null combo came back as "" and a null spinner as its
            hardcoded 10 — meaning the ordinary act of changing a Query Store option and pressing
-           Save silently reset both Query History settings. Format Options was already guarded
+           Save silently reset the Query History setting. Format Options was already guarded
            against exactly this; Query History was not. */
         HeadlessUi.Run(() =>
         {
             var settings = new AppSettings
             {
-                QueryHistoryDefaultMetric = "TotalCpuMs",
-                QueryHistoryMaxPlans = 50
+                QueryHistoryMaxPlans = 5
             };
 
             var window = new SettingsWindow(settings);
@@ -71,9 +70,46 @@ public class SettingsIntegrationsTests
             Dispatcher.UIThread.RunJobs();
 
             Assert.NotNull(saved);
-            Assert.Equal("TotalCpuMs", saved!.QueryHistoryDefaultMetric);
-            Assert.Equal(50, saved.QueryHistoryMaxPlans);
+            Assert.Equal(5, saved!.QueryHistoryMaxPlans);
         });
+    }
+
+    [Fact]
+    public void TheQueryHistorySectionOffersOnlyThePlanColourCap()
+    {
+        /* The old "Default chart metric" box did nothing, because every way of opening History
+           passes the metric, so it is gone. The other setting's label said "fetched" for what only
+           decides how many plans get a colour; it now says that. */
+        HeadlessUi.Run(() =>
+        {
+            var window = new SettingsWindow(new AppSettings());
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+
+            window.FindControl<ListBox>("SectionList")!.SelectedIndex = 1;
+            Dispatcher.UIThread.RunJobs();
+
+            var detail = (Control)window.FindControl<ContentControl>("DetailPanel")!.Content!;
+            var labels = detail.GetLogicalDescendants().OfType<TextBlock>()
+                               .Select(t => t.Text).ToList();
+
+            Assert.DoesNotContain("Default chart metric", labels);
+            Assert.DoesNotContain(labels, t => t != null && t.Contains("fetched"));
+            Assert.Contains(labels, t => t != null && t.StartsWith("Max plans shown in colour"));
+
+            window.Close();
+        });
+    }
+
+    [Fact]
+    public void ASettingsFileThatStillHasTheRemovedMetricKeyLoadsAndKeepsTheRest()
+    {
+        var json = """{ "query_history_default_metric": "TotalCpuMs", "query_history_max_plans": 6 }""";
+
+        var settings = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(json);
+
+        Assert.NotNull(settings);
+        Assert.Equal(6, settings!.QueryHistoryMaxPlans);
     }
 
     [Fact]

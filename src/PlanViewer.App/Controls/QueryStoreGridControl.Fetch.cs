@@ -106,7 +106,11 @@ public partial class QueryStoreGridControl : UserControl
         }
         finally
         {
-            FetchButton.IsEnabled = true;
+            /* A fetch a newer one replaced leaves the button to that one: the plans query it
+               started is still running, and re-enabling Fetch here let a second click restart it.
+               Still ours when the slicer load found no data or failed, since nothing replaced it. */
+            if (ReferenceEquals(_fetchCts, thisFetch))
+                FetchButton.IsEnabled = true;
         }
     }
 
@@ -161,10 +165,24 @@ public partial class QueryStoreGridControl : UserControl
         }
         finally
         {
-            GridLoadingOverlay.IsVisible = false;
-            FetchButton.IsEnabled = true;
+            /* The overlay, the Fetch button and the wait panel belong to the newest fetch. A fetch
+               that a newer one replaced wakes up after the newer one has shown them for itself,
+               and hiding them here made the grid look idle while the newer query still ran. */
+            if (ReferenceEquals(_fetchCts, thisFetch))
+            {
+                GridLoadingOverlay.IsVisible = false;
+                FetchButton.IsEnabled = true;
+            }
         }
     }
+
+    /// <summary>
+    /// Whether <paramref name="ct"/> belongs to the fetch the grid is running now. A cancelled
+    /// token that no newer fetch replaced is still the current one, so a cancel with no successor
+    /// (a closed tab, a reverted database pick) still lets its fetch clean up after itself.
+    /// </summary>
+    private bool IsCurrentFetch(CancellationToken ct) =>
+        _fetchCts is not { } current || current.Token == ct;
 
     private async System.Threading.Tasks.Task FetchFlatPlansAsync(
         int topN, string orderBy, QueryStoreFilter? filter, CancellationToken ct)
@@ -192,12 +210,29 @@ public partial class QueryStoreGridControl : UserControl
             _rows.Add(new QueryStoreRow(plan, _serverOffset));
 
         ApplyFilters();
+        ReapplyTopNSelection();
         LoadButton.IsEnabled = true;
         SelectToggleButton.Content = "Select All";
 
         // Fetch per-plan wait stats after grid is populated (needs plan IDs)
         if (_waitStatsSupported && _waitStatsEnabled && _slicerStartUtc.HasValue && _slicerEndUtc.HasValue)
             _ = FetchPerPlanWaitStatsAsync(_slicerStartUtc.Value, _slicerEndUtc.Value, ct);
+    }
+
+    /// <summary>What a grouped fetch that found nothing shows: the Module view has its own empty-grid
+    /// message, and both views say so in the strip, which still read "Fetching plans..." before.</summary>
+    private void ShowEmptyGroupedResult()
+    {
+        if (_groupByMode == QueryStoreGroupBy.Module)
+        {
+            GridEmptyMessageText.Text = "No module found in the selected period";
+            GridEmptyMessage.IsVisible = true;
+            StatusText.Text = "No module found in the selected period.";
+        }
+        else
+        {
+            StatusText.Text = "No Query Store data found for the selected range.";
+        }
     }
 
     private async System.Threading.Tasks.Task FetchGroupedPlansAsync(
@@ -224,15 +259,7 @@ public partial class QueryStoreGridControl : UserControl
 
         if (grouped.IntermediateRows.Count == 0)
         {
-            if (_groupByMode == QueryStoreGroupBy.Module)
-            {
-                GridEmptyMessageText.Text = "No module found in the selected period";
-                GridEmptyMessage.IsVisible = true;
-            }
-            else
-            {
-                StatusText.Text = "No Query Store data found for the selected range.";
-            }
+            ShowEmptyGroupedResult();
             return;
         }
 
@@ -259,6 +286,9 @@ public partial class QueryStoreGridControl : UserControl
         _filteredRows.Clear();
         foreach (var root in rootRows)
             _filteredRows.Add(root);
+        // Column filters typed before the fetch (or promoted to a server search) still apply.
+        if (_activeFilters.Count > 0)
+            ApplySortAndFiltersGrouped();
 
         LoadButton.IsEnabled = true;
         SelectToggleButton.Content = "Select All";

@@ -358,6 +358,71 @@ public class EnvFileTests : IDisposable
         Assert.DoesNotContain(broken.Error!, c => char.IsControl(c));
     }
 
+    [Fact]
+    public void ALineThatStartsWithExport_IsReadAsTheSettingAfterIt()
+    {
+        var env = Load("""
+            export PLANVIEW_SERVER=srv-in-file
+            export   PLANVIEW_DATABASE='db-in-file'
+            exported_key=not-a-setting
+            """);
+
+        var settings = env.Fill(EmptyCommandLine);
+
+        Assert.Equal("srv-in-file", settings.Server);
+        Assert.Equal("db-in-file", settings.Database);
+    }
+
+    [Fact]
+    public void ACommentAfterAValue_IsNotPartOfTheValue()
+    {
+        var env = Load("""
+            PLANVIEW_SERVER=srv-in-file # dev box
+            PLANVIEW_DATABASE="db-in-file" # quoted, then a comment
+            PLANVIEW_LOGIN='login-in-file'#no space before the hash
+            PLANVIEW_TRUST_CERT=true # self-signed
+            PLANVIEW_PASSWORD=pw # old
+            """);
+
+        var settings = env.Fill(EmptyCommandLine);
+
+        Assert.Equal(new ConnectionSettings("srv-in-file", "db-in-file", "login-in-file", true), settings);
+        Assert.Equal("pw", env.PasswordFor(settings));
+    }
+
+    [Fact]
+    public void AHashInsideAValue_StaysInTheValue()
+    {
+        // Passwords hold "#". Only a "#" after a space or tab, outside quotes, starts a comment.
+        var env = Load("""
+            PLANVIEW_SERVER=srv-in-file
+            PLANVIEW_LOGIN=sa
+            PLANVIEW_PASSWORD=pa#ss#1
+            """);
+
+        var settings = env.Fill(EmptyCommandLine);
+
+        Assert.Equal("pa#ss#1", env.PasswordFor(settings));
+    }
+
+    [Fact]
+    public void AQuotedValue_KeepsSpacesHashesAndInnerQuotes()
+    {
+        var env = Load("""
+            PLANVIEW_SERVER=srv-in-file
+            PLANVIEW_LOGIN=sa
+            PLANVIEW_PASSWORD="a #b" # the comment
+            """);
+        var inner = Load("""
+            PLANVIEW_SERVER=srv-in-file
+            PLANVIEW_LOGIN=sa
+            PLANVIEW_PASSWORD="pa"ss"
+            """);
+
+        Assert.Equal("a #b", env.PasswordFor(env.Fill(EmptyCommandLine)));
+        Assert.Equal("pa\"ss", inner.PasswordFor(inner.Fill(EmptyCommandLine)));
+    }
+
     private EnvFile Load(string contents)
     {
         var directory = NewDirectory();

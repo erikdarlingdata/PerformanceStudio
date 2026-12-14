@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using PlanViewer.Core.Models;
 using PlanViewer.Core.Output;
@@ -16,6 +17,19 @@ namespace PlanViewer.Web;
 /// </summary>
 public static class PlanViewFormat
 {
+    /* Numbers that go into an SVG or style attribute are CSS and SVG syntax, not display text. The
+       browser's language sets the culture in Blazor WASM, and a decimal comma ("12,5") is not a
+       valid length, so these always use the invariant culture. */
+
+    /// <summary>An SVG coordinate with one decimal place, always with a decimal point.</summary>
+    public static string SvgCoordinate(double value) => value.ToString("F1", CultureInfo.InvariantCulture);
+
+    /// <summary>A CSS pixel length without the unit, whole numbers without a decimal part.</summary>
+    public static string CssPixels(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
+
+    /// <summary>The inline style for a connector line.</summary>
+    public static string ConnectorStyle(double thickness) => "stroke-width: " + SvgCoordinate(thickness);
+
     public static string FormatKB(long kb)
     {
         if (kb < 1024) return $"{kb:N0} KB";
@@ -55,7 +69,9 @@ public static class PlanViewFormat
     {
         if (node == null) return false;
         foreach (var w in node.Warnings)
-            if (w.Type.EndsWith(" Spill", StringComparison.Ordinal)) return true;
+            // "Sort Spill", "Hash Spill", "Exchange Spill", "Spill to TempDb" and "Spill Occurred";
+            // the same test the HTML export uses.
+            if (w.Type.Contains("Spill", StringComparison.Ordinal)) return true;
         foreach (var child in node.Children)
             if (HasSpillInTree(child)) return true;
         return false;

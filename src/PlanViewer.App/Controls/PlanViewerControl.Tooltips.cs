@@ -172,8 +172,9 @@ public partial class PlanViewerControl : UserControl
         }
 
         // Warnings — use allWarnings (all nodes) for root, node.Warnings for others
-        var warnings = allWarnings ?? (node.HasWarnings ? node.Warnings : null);
-        if (warnings != null && warnings.Count > 0)
+        // Suppressed findings (#651) are not listed or counted here; the Properties panel is where they stay visible, tagged.
+        var warnings = (allWarnings ?? node.Warnings).Where(w => !w.IsSuppressed).ToList();
+        if (warnings.Count > 0)
         {
             stack.Children.Add(new Separator { Margin = new Thickness(0, 6, 0, 6) });
 

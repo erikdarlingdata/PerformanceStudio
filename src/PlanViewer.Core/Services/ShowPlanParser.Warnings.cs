@@ -327,10 +327,14 @@ public static partial class ShowPlanParser
         // Wait warnings
         foreach (var waitEl in warningsEl.Elements(Ns + "Wait"))
         {
+            // WaitTime is in seconds (an actual plan with a 26 second grant wait writes
+            // WaitTime="26" beside GrantWaitTime="26003"), and the attribute is optional.
+            var waitType = waitEl.Attribute("WaitType")?.Value;
+            var waitSeconds = waitEl.Attribute("WaitTime")?.Value;
             result.Add(new PlanWarning
             {
                 WarningType = "Wait",
-                Message = $"{waitEl.Attribute("WaitType")?.Value}: {waitEl.Attribute("WaitTime")?.Value}ms",
+                Message = string.IsNullOrEmpty(waitSeconds) ? $"{waitType}" : $"{waitType}: {waitSeconds}s",
                 Severity = PlanWarningSeverity.Info
             });
         }

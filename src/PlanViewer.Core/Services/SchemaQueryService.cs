@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -62,16 +63,16 @@ SELECT
         JOIN sys.columns AS c ON c.object_id = ic2.object_id AND c.column_id = ic2.column_id
         WHERE ic2.object_id = i.object_id AND ic2.index_id = i.index_id AND ic2.is_included_column = 0
         ORDER BY ic2.key_ordinal
-        FOR XML PATH('')
-    ), 1, 2, '') AS key_columns,
+        FOR XML PATH(''), TYPE
+    ).value('.', 'nvarchar(max)'), 1, 2, '') AS key_columns,
     ISNULL(STUFF((
         SELECT ', ' + QUOTENAME(c.name)
         FROM sys.index_columns AS ic2
         JOIN sys.columns AS c ON c.object_id = ic2.object_id AND c.column_id = ic2.column_id
         WHERE ic2.object_id = i.object_id AND ic2.index_id = i.index_id AND ic2.is_included_column = 1
         ORDER BY c.name
-        FOR XML PATH('')
-    ), 1, 2, ''), '') AS include_columns,
+        FOR XML PATH(''), TYPE
+    ).value('.', 'nvarchar(max)'), 1, 2, ''), '') AS include_columns,
     i.filter_definition,
     p.row_count,
     CAST(ROUND(p.reserved_page_count * 8.0 / 1024, 2) AS float) AS size_mb,
@@ -89,8 +90,8 @@ SELECT
     pc.name AS partition_column
 FROM sys.indexes AS i
 CROSS APPLY (
-    SELECT SUM(ps.row_count) AS row_count,
-           SUM(ps.reserved_page_count) AS reserved_page_count,
+    SELECT ISNULL(SUM(ps.row_count), 0) AS row_count,
+           ISNULL(SUM(ps.reserved_page_count), 0) AS reserved_page_count,
            MAX(pt.data_compression_desc) AS data_compression_desc
     FROM sys.dm_db_partition_stats AS ps
     JOIN sys.partitions AS pt ON pt.partition_id = ps.partition_id
@@ -106,6 +107,7 @@ LEFT JOIN sys.columns AS pc
     ON pc.object_id = pic.object_id AND pc.column_id = pic.column_id
 WHERE i.object_id = OBJECT_ID(@objectName)
     AND i.type > 0
+    AND i.is_hypothetical = 0
 ORDER BY i.index_id;";
 
     private const string ColumnQuery = @"
@@ -113,7 +115,10 @@ SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 SELECT
     c.column_id AS ordinal_position,
     c.name AS column_name,
-    tp.name +
+    CASE
+        WHEN tp.is_user_defined = 1
+            THEN QUOTENAME(SCHEMA_NAME(tp.schema_id)) + '.' + QUOTENAME(tp.name)
+        ELSE tp.name +
         CASE
             WHEN tp.name IN ('varchar','nvarchar','char','nchar','binary','varbinary')
                 THEN '(' + CASE WHEN c.max_length = -1 THEN 'max' ELSE CAST(
@@ -124,7 +129,8 @@ SELECT
             WHEN tp.name IN ('datetime2','datetimeoffset','time')
                 THEN '(' + CAST(c.scale AS varchar) + ')'
             ELSE ''
-        END AS data_type,
+        END
+    END AS data_type,
     c.is_nullable,
     c.is_identity,
     c.is_computed,
@@ -145,11 +151,11 @@ SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 SELECT OBJECT_DEFINITION(OBJECT_ID(@objectName));";
 
     public static async Task<IReadOnlyList<IndexInfo>> FetchIndexesAsync(
-        string connectionString, string objectName, CancellationToken ct = default)
+        string connectionString, string objectName, string? database = null, CancellationToken ct = default)
     {
         var results = new List<IndexInfo>();
 
-        await using var conn = new SqlConnection(connectionString);
+        await using var conn = new SqlConnection(ConnectionStringFor(connectionString, database));
         await conn.OpenAsync(ct);
 
         await using var cmd = new SqlCommand(IndexQuery, conn);
@@ -190,11 +196,11 @@ SELECT OBJECT_DEFINITION(OBJECT_ID(@objectName));";
     }
 
     public static async Task<IReadOnlyList<ColumnInfo>> FetchColumnsAsync(
-        string connectionString, string objectName, CancellationToken ct = default)
+        string connectionString, string objectName, string? database = null, CancellationToken ct = default)
     {
         var results = new List<ColumnInfo>();
 
-        await using var conn = new SqlConnection(connectionString);
+        await using var conn = new SqlConnection(ConnectionStringFor(connectionString, database));
         await conn.OpenAsync(ct);
 
         await using var cmd = new SqlCommand(ColumnQuery, conn);
@@ -224,9 +230,9 @@ SELECT OBJECT_DEFINITION(OBJECT_ID(@objectName));";
     }
 
     public static async Task<string?> FetchObjectDefinitionAsync(
-        string connectionString, string objectName, CancellationToken ct = default)
+        string connectionString, string objectName, string? database = null, CancellationToken ct = default)
     {
-        await using var conn = new SqlConnection(connectionString);
+        await using var conn = new SqlConnection(ConnectionStringFor(connectionString, database));
         await conn.OpenAsync(ct);
 
         await using var cmd = new SqlCommand(ObjectDefinitionQuery, conn);
@@ -236,5 +242,75 @@ SELECT OBJECT_DEFINITION(OBJECT_ID(@objectName));";
         var result = await cmd.ExecuteScalarAsync(ct);
 
         return result as string;
+    }
+
+    /// <summary>
+    /// <paramref name="name"/> as one bracketed name part, with each <c>]</c> doubled, the way
+    /// QUOTENAME does. A part with a dot or a space in it stays one part when OBJECT_ID reads it.
+    /// </summary>
+    public static string QuoteName(string name) => "[" + name.Replace("]", "]]") + "]";
+
+    /// <summary>
+    /// The name to hand to the lookups: <c>[schema].[object]</c>, each part quoted. No database
+    /// part: the catalog views the lookups read are per database, so a three-part OBJECT_ID would
+    /// still match nothing there. Pass the database separately, as the <c>database</c> argument.
+    /// </summary>
+    public static string LookupName(string? schemaName, string objectName) =>
+        string.IsNullOrEmpty(schemaName)
+            ? QuoteName(objectName)
+            : QuoteName(schemaName) + "." + QuoteName(objectName);
+
+    /// <summary>
+    /// The lookup name for an operator's object, from the two values the plan parser keeps:
+    /// the schema and the <c>schema.table</c> text. The schema is cut off the front by length, not
+    /// by splitting on a dot, because either part can contain one.
+    /// </summary>
+    public static string LookupNameFromPlan(string? schemaName, string planObjectName)
+    {
+        var table = planObjectName;
+        if (!string.IsNullOrEmpty(schemaName)
+            && planObjectName.Length > schemaName.Length + 1
+            && planObjectName.StartsWith(schemaName + ".", StringComparison.Ordinal))
+        {
+            table = planObjectName.Substring(schemaName.Length + 1);
+        }
+
+        return LookupName(schemaName, table);
+    }
+
+    /// <summary>
+    /// Why the schema lookups are off for an object on a linked server. They run on a connection to
+    /// the monitored server and read its catalog views, so they cannot see the remote object, and
+    /// a same-named local database would give the wrong answer.
+    /// </summary>
+    public const string LinkedServerLookupMessage =
+        "The object is on a linked server. The lookup runs on the connected server and cannot read it.";
+
+    /// <summary>
+    /// Whether an object name carries a server part, which is true only for an object on a linked
+    /// server: a plan's <c>Object</c> element or a four-part name in the editor. A lookup for it
+    /// must not run, because its database name would be read on the connected server.
+    /// </summary>
+    public static bool IsLinkedServerObject(string? serverName) =>
+        !string.IsNullOrWhiteSpace(serverName);
+
+    /// <summary>
+    /// The connection string a lookup for an object in <paramref name="database"/> opens: the
+    /// given one with its initial database replaced. The lookups read catalog views, which belong
+    /// to the database the connection is in, so the connection has to be in the object's own
+    /// database. Returned unchanged when no database is named or it already is that database.
+    /// Each lookup opens and disposes its own connection, so there is nothing to switch back.
+    /// </summary>
+    public static string ConnectionStringFor(string connectionString, string? database)
+    {
+        if (string.IsNullOrEmpty(database))
+            return connectionString;
+
+        var builder = new SqlConnectionStringBuilder(connectionString);
+        if (string.Equals(builder.InitialCatalog, database, StringComparison.OrdinalIgnoreCase))
+            return connectionString;
+
+        builder.InitialCatalog = database;
+        return builder.ConnectionString;
     }
 }

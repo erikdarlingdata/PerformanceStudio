@@ -55,6 +55,75 @@ internal static class PlanXml
     /// <summary>What ends a step through a start tag: an attribute's "=", a quote, or the tag's end.</summary>
     private static readonly SearchValues<char> StartTagStops = SearchValues.Create("=\"'>");
 
+    /// <summary>
+    /// The largest plan file that is read at all, in bytes: three bytes for each of
+    /// <see cref="MaxCharacters"/>, which is the most a character takes in UTF-8, and more than the
+    /// two a character takes in UTF-16, the encoding SSMS saves plans in (16 MiB of characters is
+    /// 32 MiB on disk), plus room for a byte order mark. Taking the MCP path's 16 MiB would refuse
+    /// a plan SSMS wrote and this app opens today. The count of characters read is checked as well.
+    /// </summary>
+    internal const long MaxFileBytes = 3L * MaxCharacters + 4;
+
+    private static XmlException TooLarge() => new(
+        $"Plan XML exceeds the supported size limit of {MaxCharacters.ToString("N0", CultureInfo.InvariantCulture)} characters.");
+
+    /// <summary>
+    /// Reads a plan file as text, the way File.ReadAllText does (UTF-8 unless a byte order mark
+    /// says otherwise), but refuses a file that is too large before it reads any of it, and stops
+    /// reading at <see cref="MaxCharacters"/> characters. Throws the same <see cref="XmlException"/>
+    /// as <see cref="Parse"/> for a plan that is too large.
+    /// </summary>
+    internal static string ReadFile(string path)
+    {
+        if (new FileInfo(path).Length > MaxFileBytes)
+            throw TooLarge();
+        using var reader = new StreamReader(path, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return ReadLimited(reader);
+    }
+
+    /// <summary>The async form of <see cref="ReadFile"/>.</summary>
+    internal static async Task<string> ReadFileAsync(string path, CancellationToken cancellationToken = default)
+    {
+        if (new FileInfo(path).Length > MaxFileBytes)
+            throw TooLarge();
+        using var reader = new StreamReader(path, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return await ReadLimitedAsync(reader, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Reads <paramref name="reader"/> to its end, and throws the "too large" <see cref="XmlException"/>
+    /// as soon as it has more than <see cref="MaxCharacters"/> characters, without reading the rest.
+    /// For standard input, which has no length to check first.
+    /// </summary>
+    internal static string ReadLimited(TextReader reader)
+    {
+        var text = new System.Text.StringBuilder();
+        var buffer = new char[8192];
+        int read;
+        while ((read = reader.Read(buffer, 0, buffer.Length)) > 0)
+        {
+            if (text.Length + read > MaxCharacters)
+                throw TooLarge();
+            text.Append(buffer, 0, read);
+        }
+        return text.ToString();
+    }
+
+    /// <summary>The async form of <see cref="ReadLimited"/>.</summary>
+    internal static async Task<string> ReadLimitedAsync(TextReader reader, CancellationToken cancellationToken = default)
+    {
+        var text = new System.Text.StringBuilder();
+        var buffer = new char[8192];
+        int read;
+        while ((read = await reader.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            if (text.Length + read > MaxCharacters)
+                throw TooLarge();
+            text.Append(buffer, 0, read);
+        }
+        return text.ToString();
+    }
+
     internal static XDocument Parse(string xml)
     {
         CheckLimits(xml);
@@ -79,8 +148,7 @@ internal static class PlanXml
         ArgumentNullException.ThrowIfNull(xml);
 
         if (xml.Length > MaxCharacters)
-            throw new XmlException(
-                $"Plan XML exceeds the supported size limit of {MaxCharacters.ToString("N0", CultureInfo.InvariantCulture)} characters.");
+            throw TooLarge();
 
         CheckAttributeCounts(xml);
 

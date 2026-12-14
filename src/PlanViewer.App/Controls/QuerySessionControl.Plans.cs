@@ -56,6 +56,62 @@ public partial class QuerySessionControl : UserControl
             viewer.SetConnectionStatus(_serverConnection.ServerName, sourceDatabase ?? _selectedDatabase);
     }
 
+    /// <summary>
+    /// Gives a plan tab the server and database facts of the database its plan came from. The
+    /// session keeps one <see cref="ServerMetadata"/> whose <c>Database</c> follows the toolbar,
+    /// so a tab that read it live would describe whatever the toolbar shows now. The tab gets a
+    /// copy instead: the toolbar's database facts when the plan came from the toolbar's
+    /// database, or, for a plan from another database (a Query Store grid or History opened on
+    /// one), that database's own facts, fetched here on the viewer's connection. Until that
+    /// fetch lands the tab has no database facts rather than the toolbar's. Advice, Compare and
+    /// the text output read the tab's copy through <see cref="MetadataFor"/>.
+    /// </summary>
+    private void AttachPlanMetadata(PlanViewerControl viewer, string? sourceDatabase)
+    {
+        var snapshot = _serverMetadata?.Clone();
+
+        var otherDatabase = snapshot != null
+            && sourceDatabase != null
+            && !string.Equals(sourceDatabase, _selectedDatabase, StringComparison.OrdinalIgnoreCase);
+        if (otherDatabase)
+            snapshot!.Database = null;
+
+        viewer.Metadata = snapshot;
+
+        if (otherDatabase && viewer.ConnectionString != null)
+            _ = LoadPlanDatabaseMetadataAsync(viewer, snapshot!, viewer.ConnectionString);
+    }
+
+    private async Task LoadPlanDatabaseMetadataAsync(PlanViewerControl viewer, ServerMetadata snapshot,
+        string connectionString)
+    {
+        try
+        {
+            snapshot.Database = await DatabaseMetadataFetcher(
+                connectionString, snapshot.SupportsScopedConfigs, CancellationToken.None);
+            // Same object, set again: the setter redraws the Server Context card.
+            viewer.Metadata = snapshot;
+        }
+        catch
+        {
+            // Non-fatal: the tab just shows no database facts, same as a failed toolbar fetch.
+        }
+    }
+
+    /// <summary>
+    /// How a plan tab fetches the facts of its own database. A seam for tests, which have no
+    /// server to ask.
+    /// </summary>
+    internal Func<string, bool, CancellationToken, Task<DatabaseMetadata>> DatabaseMetadataFetcher { get; set; }
+        = ServerMetadataService.FetchDatabaseMetadataAsync;
+
+    /// <summary>
+    /// The metadata to describe <paramref name="viewer"/>'s plan with: the copy the tab was
+    /// given when it opened (<see cref="AttachPlanMetadata"/>), and only when the tab has none the
+    /// session's own.
+    /// </summary>
+    internal ServerMetadata? MetadataFor(PlanViewerControl viewer) => viewer.Metadata ?? _serverMetadata;
+
     /// <param name="sourceDatabase">
     /// The database this plan came from, when that is a Query Store grid's own picker rather
     /// than the toolbar's — null for every other path. See <see cref="ConnectViewer"/> and
@@ -71,8 +127,8 @@ public partial class QuerySessionControl : UserControl
         var viewer = new PlanViewerControl();
         // Sub-tab of this session: the session's toolbar above it owns the connection (#U5).
         viewer.HostedInSession = true;
-        viewer.Metadata = _serverMetadata;
         ConnectViewer(viewer, sourceDatabase);
+        AttachPlanMetadata(viewer, sourceDatabase);
         viewer.OpenInEditorRequested += OnOpenInEditorRequested;
 
         if (!viewer.LoadPlan(planXml, label, queryText))
@@ -546,8 +602,8 @@ public partial class QuerySessionControl : UserControl
             var (labelA, viewerA) = planTabs[idxA];
             var (labelB, viewerB) = planTabs[idxB];
 
-            var analysisA = ResultMapper.Map(viewerA.CurrentPlan!, "query editor", _serverMetadata, viewerA.QueryText);
-            var analysisB = ResultMapper.Map(viewerB.CurrentPlan!, "query editor", _serverMetadata, viewerB.QueryText);
+            var analysisA = ResultMapper.Map(viewerA.CurrentPlan!, "query editor", MetadataFor(viewerA), viewerA.QueryText);
+            var analysisB = ResultMapper.Map(viewerB.CurrentPlan!, "query editor", MetadataFor(viewerB), viewerB.QueryText);
 
             dialog.Close();
             ComparisonWindow.Show(GetParentWindow(), analysisA, analysisB, labelA, labelB);

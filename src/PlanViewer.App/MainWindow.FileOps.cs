@@ -190,7 +190,26 @@ public partial class MainWindow : Window
                transcode of the user's only copy — reading honored the BOM, saving discarded
                it. A scratch session (and a BOM-less file) has null here and keeps the default
                UTF-8-without-BOM this always wrote. */
-            AtomicFile.WriteAllText(path, session.QueryEditor.Text, session.SourceFileEncoding);
+            var text = session.QueryEditor.Text;
+            var encoding = session.SourceFileEncoding;
+            string? encodingNotice = null;
+            /* A file opened as ANSI keeps that code page, but text typed since may hold a
+               character the code page has no byte for (an emoji, CJK). Writing a question mark
+               there would lose it for good, so the file moves to UTF-8 with a BOM — which
+               every reader can tell from ANSI — and the status line says so. */
+            if (encoding != null && !CanEncode(encoding, text))
+            {
+                encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
+                encodingNotice = "Saved as UTF-8: the text has characters the file's ANSI code page cannot hold.";
+            }
+
+            AtomicFile.WriteAllText(path, text, encoding);
+            if (encodingNotice != null)
+            {
+                // From here on the file is UTF-8 with a BOM, and later saves write it that way.
+                session.SourceFileEncoding = encoding;
+                session.ShowSaveNotice(encodingNotice);
+            }
             session.SourceFilePath = path;
             /* #496: a successful save is the user CHOOSING where this content lives — the
                real file just written — so the scratch buffer that was protecting it retires
@@ -286,6 +305,14 @@ public partial class MainWindow : Window
             Dispatcher.UIThread.Post(OpenAll);
     }
 
+    /// <summary>
+    /// The path a tab stores for its file. A terminal launch can pass a relative path, and the tab keeps
+    /// that path for saving and for the next start, when the working directory can differ, so it stores
+    /// the full path. An empty path is returned as it is, because Path.GetFullPath throws on one.
+    /// </summary>
+    internal static string FullSourcePath(string filePath) =>
+        string.IsNullOrWhiteSpace(filePath) ? filePath : Path.GetFullPath(filePath);
+
     private void OpenFileByExtension(string filePath)
     {
         if (filePath.EndsWith(".sql", StringComparison.OrdinalIgnoreCase))
@@ -298,15 +325,29 @@ public partial class MainWindow : Window
     {
         try
         {
-            var text = File.ReadAllText(filePath);
+            /* Reopening a query that is already open (docked or in its own window) shows that
+               one instead of stacking a second editor on the same file: two tabs on one path
+               each hold their own buffer, and whichever saves last silently overwrites the
+               other's save. Session restore comes through here too, so a restore list that
+               accumulated duplicates heals down to one tab per file. */
+            if (FindOpenQuerySession(filePath) is { } open)
+            {
+                if (open.Tab != null)
+                    MainTabControl.SelectedItem = open.Tab;
+                else
+                    open.Window?.Activate();
+                return;
+            }
+
+            var text = ReadSqlText(filePath, out var sourceEncoding);
             var fileName = Path.GetFileName(filePath);
 
             _queryCounter++;
             var session = new QuerySessionControl(_credentialService, _connectionStore);
             session.QueryEditor.Text = text;
-            session.SourceFilePath = filePath;
+            session.SourceFilePath = FullSourcePath(filePath);
             // What the file declared is what a save must write back — see SourceFileEncoding.
-            session.SourceFileEncoding = DetectBomEncoding(filePath);
+            session.SourceFileEncoding = sourceEncoding;
             // What was just loaded is what is on disk — the baseline every later edit is measured against.
             session.MarkClean();
 
@@ -321,6 +362,149 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>The UTF-8 reader that refuses bad bytes instead of turning them into U+FFFD.</summary>
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    /// <summary>
+    /// Reads a .sql file and works out the encoding a save must write it back in.
+    ///
+    /// <para>A byte order mark decides it, as before (null for none). A file with no mark is
+    /// UTF-8 when its bytes are valid UTF-8, and then the encoding stays null so a save writes
+    /// UTF-8 without a mark, as it always did. When the bytes are not valid UTF-8 the file is
+    /// an ANSI file (older SSMS and other Windows tools write them): it is read with the
+    /// system ANSI code page and that encoding is returned, so the save writes the same bytes
+    /// back. Reading it as UTF-8 turned every accented letter and curly quote into U+FFFD, and
+    /// the save then wrote the replacement characters over the user's only copy.</para>
+    /// </summary>
+    internal static string ReadSqlText(string filePath, out Encoding? encoding)
+    {
+        var bytes = File.ReadAllBytes(filePath);
+
+        encoding = DetectBomEncoding(bytes);
+        if (encoding != null)
+        {
+            using var reader = new StreamReader(new MemoryStream(bytes), detectEncodingFromByteOrderMarks: true);
+            return reader.ReadToEnd();
+        }
+
+        try
+        {
+            return StrictUtf8.GetString(bytes);
+        }
+        catch (DecoderFallbackException)
+        {
+            // Not UTF-8: fall through to the ANSI reading below.
+        }
+
+        var ansi = AnsiFileEncoding();
+        try
+        {
+            var text = ansi.GetString(bytes);
+            encoding = ansi;
+            return text;
+        }
+        catch (DecoderFallbackException)
+        {
+            // A byte the code page leaves undefined. Latin-1 maps every byte to a character,
+            // so the file still round-trips exactly.
+            var latin1 = Encoding.GetEncoding(28591, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+            encoding = latin1;
+            return latin1.GetString(bytes);
+        }
+    }
+
+    /// <summary>
+    /// The system ANSI code page as an encoding that throws on a character it cannot hold,
+    /// both ways, so a save never writes a question mark in a character's place and a read
+    /// never swaps a byte for U+FFFD.
+    ///
+    /// <para>Code pages other than the Unicode ones and the few built in come from
+    /// <see cref="CodePagesEncodingProvider"/>, part of the shared framework, which has to be
+    /// registered once. The ANSI code page is a Windows setting, read with GetACP; macOS and
+    /// Linux have none, so the culture's code page is used there, and Windows-1252 when
+    /// nothing usable comes back.</para>
+    /// </summary>
+    internal static Encoding AnsiFileEncoding()
+    {
+        // Registering the same provider again is harmless.
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+
+        var codePage = SystemAnsiCodePage();
+        // 0 is "none"; 65001 is a system set to UTF-8 (and the file is not valid UTF-8);
+        // the 12xx/20127 pages cannot hold the bytes of an ANSI file either.
+        if (codePage <= 0 || codePage >= 65000 || codePage is 1200 or 1201 or 12000 or 12001 or 20127)
+            codePage = 1252;
+
+        try
+        {
+            return Encoding.GetEncoding(codePage, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+        {
+            return Encoding.GetEncoding(1252, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern uint GetACP();
+
+    private static int SystemAnsiCodePage()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            try { return (int)GetACP(); }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { }
+        }
+
+        try { return System.Globalization.CultureInfo.CurrentCulture.TextInfo.ANSICodePage; }
+        catch (Exception) { return 1252; }
+    }
+
+    /// <summary>True when <paramref name="encoding"/> can write every character of <paramref name="text"/>.</summary>
+    private static bool CanEncode(Encoding encoding, string text)
+    {
+        try
+        {
+            encoding.GetByteCount(text);
+            return true;
+        }
+        catch (EncoderFallbackException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The query session already open on <paramref name="filePath"/>, in a docked tab (Tab set)
+    /// or a detached window (Window set), or null. Full paths, compared ignoring case where the
+    /// file system does (Windows and macOS).
+    /// </summary>
+    internal (TabItem? Tab, Window? Window, QuerySessionControl Session)? FindOpenQuerySession(string filePath)
+    {
+        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        var fullPath = Path.GetFullPath(filePath);
+
+        bool Same(QuerySessionControl session) =>
+            session.SourceFilePath is { } openPath
+            && string.Equals(Path.GetFullPath(openPath), fullPath, comparison);
+
+        foreach (var item in MainTabControl.Items)
+        {
+            if (item is TabItem tab && tab.Content is QuerySessionControl docked && Same(docked))
+                return (tab, null, docked);
+        }
+
+        foreach (var (window, detached) in _detachedQuerySessions)
+        {
+            if (Same(detached))
+                return (null, window, detached);
+        }
+
+        return null;
+    }
+
     /// <summary>
     /// The encoding a file's byte order mark declares, or null when it has none.
     ///
@@ -331,12 +515,10 @@ public partial class MainWindow : Window
     /// one, a silent change in the opposite direction from the one being fixed. The mark is
     /// the fact being preserved, so the mark is what gets read.</para>
     /// </summary>
-    private static Encoding? DetectBomEncoding(string filePath)
+    private static Encoding? DetectBomEncoding(ReadOnlySpan<byte> bytes)
     {
-        Span<byte> mark = stackalloc byte[4];
-        int read;
-        using (var stream = File.OpenRead(filePath))
-            read = stream.Read(mark);
+        var mark = bytes.Length > 4 ? bytes[..4] : bytes;
+        var read = mark.Length;
 
         // UTF-32 LE opens with UTF-16 LE's mark plus two zero bytes, so it is checked first.
         if (read >= 4 && mark[0] == 0xFF && mark[1] == 0xFE && mark[2] == 0x00 && mark[3] == 0x00)
@@ -420,7 +602,9 @@ public partial class MainWindow : Window
                 }
             }
 
-            var xml = File.ReadAllText(filePath);
+            /* The length is checked before any of the file is read, and the read stops at the
+               plan size limit, so a huge file is refused with the size message and not read whole. */
+            var xml = PlanXml.ReadFile(filePath);
 
             /* A plan sent from SSMS arrives as a temp file that the extension wrote for this one
                handoff. It holds the query text and any parameter values, so once the plan has
@@ -444,7 +628,7 @@ public partial class MainWindow : Window
             viewer.SetConnectionServices(_credentialService, _connectionStore);
             var loaded = viewer.LoadPlan(xml, fileName);
             if (!ssmsHandoff)
-                viewer.SourceFilePath = filePath;
+                viewer.SourceFilePath = FullSourcePath(filePath);
             else if (loaded)
             {
                 try { File.Delete(fullPath); }
