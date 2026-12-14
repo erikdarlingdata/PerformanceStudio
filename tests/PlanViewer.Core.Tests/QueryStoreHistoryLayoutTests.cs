@@ -27,6 +27,9 @@ public class QueryStoreHistoryLayoutTests
     private const double HeaderChromePx = 44;
     private const double CellChromePx = 24;
 
+    /// <summary>The margin of the control's outer grid: the table ends above it.</summary>
+    private const double OuterMargin = 12;
+
     /// <summary>Header, widest ordinary value in characters, and the pixels one such character takes.</summary>
     private static readonly (string Header, int ValueChars, double CharPx)[] ValueMinimums =
     {
@@ -140,7 +143,7 @@ public class QueryStoreHistoryLayoutTests
                 /* Both floors are no use if the rows above push the table off the bottom: the
                    table ends inside the control, so its last row and scrollbar can be reached. */
                 var tableBottom = Avalonia.VisualExtensions.TranslatePoint(Grid(history), new Avalonia.Point(0, table), history)!.Value.Y;
-                Assert.True(tableBottom <= history.Bounds.Height + 0.5,
+                Assert.True(tableBottom <= history.Bounds.Height - OuterMargin + 0.5,
                     $"the table ends at {tableBottom} in a control {history.Bounds.Height} high");
             }
             finally
