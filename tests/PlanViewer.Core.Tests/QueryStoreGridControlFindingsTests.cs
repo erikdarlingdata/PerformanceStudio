@@ -166,6 +166,122 @@ public class QueryStoreGridControlFindingsTests
         });
     }
 
+    // ---- a replaced fetch and the shared busy state -------------------------------------------
+
+    private static Control Overlay(QueryStoreGridControl grid) => grid.FindControl<Control>("GridLoadingOverlay")!;
+
+    private static Button FetchButtonOf(QueryStoreGridControl grid) => grid.FindControl<Button>("FetchButton")!;
+
+    private static Control WaitOverlay(QueryStoreGridControl grid) =>
+        grid.FindControl<WaitStatsProfileControl>("WaitStatsProfile")!.FindControl<Control>("WaitLoadingOverlay")!;
+
+    /// <summary>
+    /// Makes a newer fetch take over the moment the running one announces itself: cancels its token,
+    /// swaps in a new one and shows the busy state a newer fetch would, then lets the older one run
+    /// to its end. Returns the newer fetch's source, which stays running.
+    /// </summary>
+    private static CancellationTokenSource ReplaceWhenStatusSays(QueryStoreGridControl grid, string text)
+    {
+        var newer = new CancellationTokenSource();
+        var done = false;
+        grid.FindControl<TextBlock>("StatusText")!.PropertyChanged += (_, e) =>
+        {
+            if (!done && e.Property == TextBlock.TextProperty && (e.NewValue as string) == text)
+            {
+                done = true;
+                ((CancellationTokenSource)GetField(grid, "_fetchCts")!).Cancel();
+                SetField(grid, "_fetchCts", newer);
+                Overlay(grid).IsVisible = true;
+                FetchButtonOf(grid).IsEnabled = false;
+            }
+        };
+        return newer;
+    }
+
+    [Fact]
+    public void AReplacedRangeFetchLeavesTheOverlayAndTheFetchButtonToTheNewerOne()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = NewGrid();
+            var newer = ReplaceWhenStatusSays(grid, "Fetching plans...");
+            try
+            {
+                var older = (Task)Invoke(grid, "FetchPlansForRangeAsync")!;
+
+                Assert.True(older.IsCompleted);
+                Assert.True(Overlay(grid).IsVisible, "the older fetch hid the overlay of the fetch that replaced it");
+                Assert.False(FetchButtonOf(grid).IsEnabled, "the older fetch re-enabled Fetch under the newer one");
+            }
+            finally
+            {
+                newer.Cancel();
+                grid.CancelFetch();
+            }
+        });
+    }
+
+    [Fact]
+    public void AFetchNothingReplacedStillClearsItsOwnBusyState()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = NewGrid();
+            try
+            {
+                var fetch = (Task)Invoke(grid, "FetchPlansForRangeAsync")!;
+
+                Assert.True(fetch.IsCompleted);
+                Assert.False(Overlay(grid).IsVisible);
+                Assert.True(FetchButtonOf(grid).IsEnabled);
+            }
+            finally
+            {
+                grid.CancelFetch();
+            }
+        });
+    }
+
+    [Fact]
+    public void AReplacedFetchLeavesTheWaitPanelSpinningForTheNewerOne()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = NewGrid();
+            var older = new CancellationTokenSource();
+            var newer = new CancellationTokenSource();
+            SetField(grid, "_fetchCts", older);
+            WaitOverlay(grid).IsVisible = true;
+            older.Cancel();
+            SetField(grid, "_fetchCts", newer);
+
+            var run = (Task)Invoke(grid, "FetchGlobalWaitStatsOnlyAsync",
+                DateTime.UtcNow.AddHours(-1), DateTime.UtcNow, older.Token)!;
+
+            Assert.True(run.IsCompleted);
+            Assert.True(WaitOverlay(grid).IsVisible, "the older fetch's wait stats cleared the newer one's spinner");
+        });
+    }
+
+    [Fact]
+    public void ACancelNothingFollowedStillClearsTheWaitPanel()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = NewGrid();
+            var only = new CancellationTokenSource();
+            SetField(grid, "_fetchCts", only);
+            WaitOverlay(grid).IsVisible = true;
+            only.Cancel();
+
+            var run = (Task)Invoke(grid, "FetchGlobalWaitStatsOnlyAsync",
+                DateTime.UtcNow.AddHours(-1), DateTime.UtcNow, only.Token)!;
+
+            Assert.True(run.IsCompleted);
+            Assert.False(WaitOverlay(grid).IsVisible, "a cancel with no newer fetch left the spinner on");
+        });
+    }
+
     // ---- helpers ------------------------------------------------------------------------
 
     private static object? Invoke(object target, string method, params object?[] args) =>

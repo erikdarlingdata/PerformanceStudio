@@ -81,7 +81,9 @@ public partial class QueryStoreGridControl : UserControl
         catch (Exception) { }
         finally
         {
-            WaitStatsProfile.SetLoading(false);
+            // The loading state belongs to the newest fetch (see FetchPlansForRangeAsync).
+            if (IsCurrentFetch(ct))
+                WaitStatsProfile.SetLoading(false);
         }
     }
 
