@@ -278,7 +278,9 @@
                     </Border>
 
                     <!-- Parameters -->
-                    <Border Grid.Column="3" Classes="insightCard" MaxWidth="360">
+                    <!-- The code-behind raises this card's cap, and its column's minimum and cap, to what the
+                         parameters on show need (SizeParametersCard), so its columns keep their words. -->
+                    <Border x:Name="ParametersCard" Grid.Column="3" Classes="insightCard" MaxWidth="360">
                         <DockPanel>
                             <Border x:Name="ParametersAccent" DockPanel.Dock="Left"
                                     Classes="insightAccent parameters"/>

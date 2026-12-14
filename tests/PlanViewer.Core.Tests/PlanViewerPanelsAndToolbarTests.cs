@@ -171,6 +171,75 @@ public class PlanViewerPanelsAndToolbarTests
         });
     }
 
+    /// <summary>A plan with two short parameter names, in a 1280 px window: the name column keeps its width and lies inside
+    /// the card, and no header word is cut. The same plan without its runtime values (an estimated plan) shows no Runtime
+    /// column and the same name column. Headless text is one em a character, far wider than the real font, so the test
+    /// reads relations only: a width above zero, inside the card, no narrower than one line of the same text.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheParametersCard_KeepsItsNameColumn_AndShowsItsHeadersWhole(bool withRuntimeValues)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var problems = new List<string>();
+
+            var xml = KeyLookupPlanXml();
+            if (!withRuntimeValues)
+                xml = System.Text.RegularExpressions.Regex.Replace(xml, "\\s+ParameterRuntimeValue=\"[^\"]*\"", "");
+            var viewer = LoadPlan(xml);
+            var window = new Window { Content = viewer, Width = 1280, Height = 800 };
+            window.Show();
+            SettleLayout(window);
+            Named<Expander>(viewer, "InsightsExpander").IsExpanded = true;
+            SettleLayout(window);
+
+            var card = Named<Border>(viewer, "ParametersCard");
+            var grid = Named<StackPanel>(viewer, "ParametersContent").Children.OfType<Grid>().Single();
+            var cells = grid.Children.OfType<TextBlock>().ToList();
+            Assert.True(card.Bounds.Width > 0, "the Parameters card is not laid out");
+
+            foreach (var name in new[] { "@1", "@2" })
+            {
+                var cell = cells.SingleOrDefault(c => c.Text == name);
+                if (cell is null)
+                {
+                    problems.Add($"the Parameters card has no cell for {name}");
+                    continue;
+                }
+
+                var left = cell.TranslatePoint(new Point(0, 0), card)?.X ?? double.NaN;
+                var right = cell.TranslatePoint(new Point(cell.Bounds.Width, 0), card)?.X ?? double.NaN;
+                if (!(cell.Bounds.Width > 0))
+                    problems.Add($"the name cell for {name} is {cell.Bounds.Width:F0} px wide in a {card.Bounds.Width:F0} px card");
+                if (!(left >= -0.5 && right <= card.Bounds.Width + 0.5))
+                    problems.Add($"the name cell for {name} spans {left:F0} to {right:F0} px in a card that is {card.Bounds.Width:F0} px wide");
+            }
+
+            var headers = cells.Where(c => Grid.GetRow(c) == 0).ToList();
+            var headerWords = headers.Select(h => h.Text).ToList();
+            var expected = withRuntimeValues
+                ? new[] { "Parameter", "Data Type", "Compiled", "Runtime" }
+                : new[] { "Parameter", "Data Type", "Compiled" };
+            if (!expected.SequenceEqual(headerWords))
+                problems.Add($"the Parameters card headers are [{string.Join(", ", headerWords)}], not [{string.Join(", ", expected)}]");
+
+            foreach (var header in headers)
+            {
+                var oneLine = new TextBlock { Text = header.Text, FontFamily = header.FontFamily, FontSize = header.FontSize, FontWeight = header.FontWeight };
+                oneLine.Measure(Size.Infinity);
+                if (header.Bounds.Width < oneLine.DesiredSize.Width - 0.5)
+                    problems.Add($"the \"{header.Text}\" header is {header.Bounds.Width:F0} px wide; its text needs {oneLine.DesiredSize.Width:F0} px");
+                var right = header.TranslatePoint(new Point(header.Bounds.Width, 0), card)?.X ?? double.NaN;
+                if (!(right <= card.Bounds.Width + 0.5))
+                    problems.Add($"the \"{header.Text}\" header ends at {right:F0} px in a card that is {card.Bounds.Width:F0} px wide");
+            }
+            window.Close();
+
+            Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
+        });
+    }
+
     [Fact]
     public void NarrowingAWideViewerTo900_WithBothPanelsOpen_FitsThePanelsAgain()
     {
@@ -661,6 +730,15 @@ public class PlanViewerPanelsAndToolbarTests
         var match = root.GetLogicalDescendants().OfType<T>().FirstOrDefault(c => c.Name == name);
         Assert.True(match is not null, $"{typeof(T).Name} '{name}' is not in the plan viewer");
         return match!;
+    }
+
+    /// <summary>The key lookup fixture: two parameters, @1 (smallint) and @2 (nvarchar(4000)), each with a compiled and a
+    /// runtime value.</summary>
+    private static string KeyLookupPlanXml()
+    {
+        var path = Path.Combine("Plans", "key_lookup_plan.sqlplan");
+        Assert.True(File.Exists(path), $"Test plan not found: {path}");
+        return File.ReadAllText(path).Replace("encoding=\"utf-16\"", "encoding=\"utf-8\"");
     }
 
     private static PlanViewerControl LoadPlan(string xml)
