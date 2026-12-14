@@ -150,7 +150,7 @@ public class DdlScripterTests
     [Fact]
     public void FormatIndexes_ObjectNameWithLineBreak_CannotEscapeTheCommentLine()
     {
-        var name = "dbo.T\r\nDROP TABLE dbo.X; DROP TABLE dbo.Y;";
+        var name = "dbo.T\r\nDROP TABLE dbo.X;\u2028DROP TABLE dbo.Y;";
         var sql = DdlScripter.FormatIndexes(name, new[] { Index("IX_T", "NONCLUSTERED", "A") });
 
         // The comment line holds the whole name on one line; the name in the statement is bracketed.
