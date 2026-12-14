@@ -113,10 +113,68 @@ public static class PlanStatements
     {
         if (string.IsNullOrEmpty(procName))
             return outerPath;
-        return outerPath is null ? procName : outerPath + " > " + procName;
+
+        var separatorLength = outerPath is null ? 0 : Separator.Length;
+        var fullLength = (outerPath?.Length ?? 0) + separatorLength + procName.Length;
+        if (fullLength <= MaxContainerPathLength)
+            return outerPath is null ? procName : outerPath + Separator + procName;
+
+        /* Each statement carries its path, and the desktop grid copies it into every row it shows,
+           so memory grows with statements x nesting depth x name length when a path keeps every
+           name above it. A path over the cap keeps its tail - the innermost modules, the ones that
+           say where the statement is - behind an ellipsis, and every path stays a fixed size. */
+        var keep = MaxContainerPathLength - Ellipsis.Length;
+        if (procName.Length >= keep)
+            return Ellipsis + procName[^keep..];
+
+        var outerKeep = keep - procName.Length - separatorLength;
+        if (outerPath is null || outerKeep <= 0)
+            return Ellipsis + procName;
+        return Ellipsis + outerPath[^outerKeep..] + Separator + procName;
     }
 
+    /// <summary>The longest a statement's module path can be, in characters.</summary>
+    internal const int MaxContainerPathLength = 256;
+
+    private const string Separator = " > ";
+    private const string Ellipsis = "...";
+
     private const string NoStatements = "Could not parse any statements from the plan XML";
+
+    /// <summary>
+    /// Whether <paramref name="statement"/> carries runtime figures: a QueryTimeStats element, or
+    /// at least one operator with RunTimeInformation. The operator test is by presence, not by a
+    /// value above zero, because an actual plan from before SQL Server 2016, or a last-actual plan
+    /// from sys.dm_exec_query_plan_stats, has per-operator figures and no QueryTimeStats, and an
+    /// actual plan whose operators all read zero rows is still an actual plan.
+    ///
+    /// <para>This is the one definition of "actual plan": the analysis summary's flag and the
+    /// desktop session's flag both come from it, so they cannot disagree about a plan shape.</para>
+    /// </summary>
+    public static bool HasActualStats(PlanStatement statement)
+    {
+        if (statement.QueryTimeStats != null)
+            return true;
+
+        // An explicit stack: plan trees can be deep (#430).
+        var pending = new Stack<PlanNode>();
+        if (statement.RootNode != null)
+            pending.Push(statement.RootNode);
+
+        while (pending.TryPop(out var node))
+        {
+            if (node.HasActualStats)
+                return true;
+            foreach (var child in node.Children)
+                pending.Push(child);
+        }
+
+        return false;
+    }
+
+    /// <summary>True when any of <paramref name="statements"/> carries runtime figures.</summary>
+    public static bool HasActualStats(IEnumerable<PlanStatement> statements) =>
+        statements.Any(s => HasActualStats(s));
 
     /// <summary>
     /// The message to show when <paramref name="plan"/> has no statement to analyze, or null when it

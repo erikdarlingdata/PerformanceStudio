@@ -1443,8 +1443,8 @@ SELECT c = COUNT_BIG(*), r = MAX(u.Reputation)  FROM dbo.Badges AS b  JOIN dbo.U
   Estimated rows:     1 -> 200  (9,999% more)
   Runtime:            114ms -> N/A
   CPU time:           859ms -> N/A
-  Logical reads:      60,169 -> 0  (eliminated)
-  Memory grant:       12.7 MB -> 0.0 MB  (eliminated)
+  Logical reads:      60,169 -> N/A
+  Memory grant:       12.7 MB -> N/A
   DOP:                8 -> 1
   Warnings:           2 -> 0  (2 resolved)
   Missing indexes:    1 -> 0  (1 resolved)
@@ -1469,8 +1469,8 @@ SELECT E.EmployeeID, O.OrderID, O.OrderDate, O.CustomerID FROM dbo.Employees AS 
   Estimated rows:     200 -> 7  (96.5% fewer)
   Runtime:            N/A -> 80ms
   CPU time:           N/A -> 629ms
-  Logical reads:      0 -> 89,696  (new)
-  Memory grant:       0.0 MB -> 0.3 MB  (new)
+  Logical reads:      N/A -> 89,696
+  Memory grant:       N/A -> 0.3 MB
   DOP:                1 -> 8
   Warnings:           0 -> 3  (3 new)
   Missing indexes:    0 -> 1  (1 new)
@@ -1496,8 +1496,8 @@ SELECT [u].* FROM [dbo].[Users] [u] WHERE [u].[DisplayName]=case when getdate()<
   Estimated rows:     7 -> 2  (71.4% fewer)
   Runtime:            80ms -> N/A
   CPU time:           629ms -> N/A
-  Logical reads:      89,696 -> 0  (eliminated)
-  Memory grant:       0.3 MB -> 0.0 MB  (eliminated)
+  Logical reads:      89,696 -> N/A
+  Memory grant:       0.3 MB -> N/A
   DOP:                8 -> 0
   Warnings:           3 -> 1  (2 resolved)
   Missing indexes:    1 -> 0  (1 resolved)
@@ -1536,7 +1536,7 @@ select * from dbo . Orders where @0 = year ( OrderDate )
   Estimated rows:     1,000 -> 50  (95.0% fewer)
   Runtime:            N/A -> 2ms
   CPU time:           N/A -> 2ms
-  Logical reads:      0 -> 481  (new)
+  Logical reads:      N/A -> 481
   DOP:                0 -> 1
 
 
@@ -1624,8 +1624,8 @@ SELECT --TOP (40)      u.Id,      u.DisplayName,      b.*  FROM dbo.Users AS u  
   Estimated rows:     2,983 -> 0  (eliminated)
   Runtime:            17.6s -> N/A
   CPU time:           17.1s -> N/A
-  Logical reads:      139,250 -> 0  (eliminated)
-  Memory grant:       5.4 MB -> 0.0 MB  (eliminated)
+  Logical reads:      139,250 -> N/A
+  Memory grant:       5.4 MB -> N/A
   DOP:                8 -> 0
   Warnings:           5 -> 0  (5 resolved)
   Missing indexes:    1 -> 0  (1 resolved)
@@ -1680,8 +1680,8 @@ DECLARE @hkey BIGINT = -1 ,      @bmax BIGINT,   @cur VARCHAR(20)
   Estimated rows:     0 -> 1,881,930  (new)
   Runtime:            N/A -> 3m 45s
   CPU time:           N/A -> 2m 52s
-  Logical reads:      0 -> 107,117  (new)
-  Memory grant:       0.0 MB -> 7.2 MB  (new)
+  Logical reads:      N/A -> 107,117
+  Memory grant:       N/A -> 7.2 MB
   DOP:                0 -> 4
   Warnings:           0 -> 8  (8 new)
 
@@ -1768,7 +1768,7 @@ SELECT * FROM dbo.Test ORDER BY Col1
   Estimated rows:     1,000,000 -> 0  (eliminated)
   Runtime:            1m 20s -> N/A
   CPU time:           50.0s -> N/A
-  Memory grant:       4.0 MB -> 0.0 MB  (eliminated)
+  Memory grant:       4.0 MB -> N/A
   DOP:                8 -> 0
 
 --- Statement 2 (only in Plan B) ---
@@ -1797,12 +1797,14 @@ SELECT COUNT_BIG(*) FROM dbo.Orders WHERE Code = N'123'
 Plan A: exec_stored_procedure_plan.sqlplan
 Plan B: forced_parameterization_plan.sqlplan
 
+Note: Plan A is an estimated plan. Runtime metrics only available for the actual plan.
+
 --- Statement 1 ---
 EXEC dbo.ReproProc @code = N'123'
 
   Estimated cost:     0 -> 0.0135  (new)
   Estimated rows:     0 -> 1  (new)
-  Logical reads:      0 -> 9  (new)
+  Logical reads:      N/A -> 9
 
 --- Statement 2 (only in Plan A) ---
 /* A procedure whose body carries several statements, including shapes the analyzer    would normally have plenty to say about. */ CREATE   PROCEDURE dbo.ReproProc     @code nvarchar(20) AS BEGIN     SET NOCOUNT ON;      /* nvarchar parameter against a varchar column: conversion lands on the COLUMN */
@@ -1830,12 +1832,14 @@ SELECT COUNT_BIG(*) FROM dbo.Orders WHERE Code = N'123'
 Plan A: forced_parameterization_plan.sqlplan
 Plan B: implicit_convert_seek_plan.sqlplan
 
+Note: Plan B is an estimated plan. Runtime metrics only available for the actual plan.
+
 --- Statement 1 ---
 select COUNT(*) from [TimeCard].[Cards] as [t] where exists (select 1 from [TimeCard].[Perms] as [t0] where [t].[TimeCardId]=[t0].[TimeCardId] and [t0].[AuthUserId]='123456') and [t].[StatusId] in (5,6,7,8,9) and [t].[FirstName] like 'kexin%' and [t].[FromDateTime]>='2026-05-28 10:28:07.3132561'
 
   Estimated cost:     0.0135 -> 5  (9,999% costlier)
   Estimated rows:     1 -> 1,000  (9,999% more)
-  Logical reads:      9 -> 0  (eliminated)
+  Logical reads:      9 -> N/A
 
 
 ##### implicit_convert_seek_plan.sqlplan vs in_list_dynamic_seek_plan.sqlplan
@@ -1852,7 +1856,7 @@ SELECT * FROM dbo.Users WHERE DisplayName = @d
   Estimated rows:     1,000 -> 2  (99.8% fewer)
   Runtime:            N/A -> 7ms
   CPU time:           N/A -> 6ms
-  Memory grant:       0.0 MB -> 1.0 MB  (new)
+  Memory grant:       N/A -> 1.0 MB
   DOP:                0 -> 1
 
 
@@ -2300,8 +2304,8 @@ SELECT COUNT(*) FROM dbo.Posts WHERE YEAR(CreationDate) = 2013
   Estimated rows:     1 -> 1,000  (9,999% more)
   Runtime:            725ms -> N/A
   CPU time:           5.8s -> N/A
-  Logical reads:      4,226,624 -> 0  (eliminated)
-  Memory grant:       24.2 MB -> 0.0 MB  (eliminated)
+  Logical reads:      4,226,624 -> N/A
+  Memory grant:       24.2 MB -> N/A
   DOP:                8 -> 0
   Warnings:           5 -> 1  (4 resolved)
 
@@ -2328,7 +2332,7 @@ SELECT * FROM dbo.Users WHERE Reputation > @rep OPTION (OPTIMIZE FOR UNKNOWN)
   Estimated rows:     1,000 -> 3  (99.7% fewer)
   Runtime:            N/A -> 0ms
   CPU time:           N/A -> 0ms
-  Logical reads:      0 -> 4  (new)
+  Logical reads:      N/A -> 4
   DOP:                0 -> 1
   Warnings:           1 -> 0  (1 resolved)
 
@@ -2610,9 +2614,9 @@ SELECT      p.*  FROM dbo.Posts AS p  WHERE p.OwnerUserId = 22656      ORDER BY 
   Estimated rows:     27,901 -> 100  (99.6% fewer)
   Runtime:            563ms -> N/A
   CPU time:           302ms -> N/A
-  Logical reads:      93,797 -> 0  (eliminated)
-  Physical reads:     181 -> 0  (eliminated)
-  Memory grant:       172.1 MB -> 0.0 MB  (eliminated)
+  Logical reads:      93,797 -> N/A
+  Physical reads:     181 -> N/A
+  Memory grant:       172.1 MB -> N/A
   DOP:                1 -> 0
   Warnings:           4 -> 0  (4 resolved)
 
@@ -2638,9 +2642,9 @@ SELECT * FROM dbo.HeapTable WHERE col1 = 42
   Estimated rows:     100 -> 1  (99.0% fewer)
   Runtime:            N/A -> 26m 10s
   CPU time:           N/A -> 156m 17s
-  Logical reads:      0 -> 24,767,239  (new)
-  Physical reads:     0 -> 18  (new)
-  Memory grant:       0.0 MB -> 257.0 MB  (new)
+  Logical reads:      N/A -> 24,767,239
+  Physical reads:     N/A -> 18
+  Memory grant:       N/A -> 257.0 MB
   DOP:                0 -> 6
   Warnings:           0 -> 7  (7 new)
   Missing indexes:    0 -> 1  (1 new)
@@ -2670,9 +2674,9 @@ SELECT COUNT(*)  FROM #NewUsers AS nu  WHERE nu.UserId NOT IN (SELECT ou.UserId 
   Estimated rows:     1 -> 1  (0.0% more)
   Runtime:            26m 10s -> N/A
   CPU time:           156m 17s -> N/A
-  Logical reads:      24,767,239 -> 0  (eliminated)
-  Physical reads:     18 -> 0  (eliminated)
-  Memory grant:       257.0 MB -> 0.0 MB  (eliminated)
+  Logical reads:      24,767,239 -> N/A
+  Physical reads:     18 -> N/A
+  Memory grant:       257.0 MB -> N/A
   DOP:                6 -> 0
   Warnings:           7 -> 0  (7 resolved)
   Missing indexes:    1 -> 0  (1 resolved)
@@ -2702,7 +2706,7 @@ SELECT TOP (1) * FROM dbo.Users u JOIN dbo.Posts p ON p.OwnerUserId = u.Id
   Estimated rows:     1 -> 200  (9,999% more)
   Runtime:            N/A -> 500ms
   CPU time:           N/A -> 498ms
-  Logical reads:      0 -> 4  (new)
+  Logical reads:      N/A -> 4
   DOP:                0 -> 1
 
 --- Statement 2 (only in Plan B) ---
@@ -2818,8 +2822,8 @@ SELECT      u.DisplayName,      p.Score      , p.Title      , p.Tags      , p.Bo
   Estimated rows:     482,677 -> 0  (eliminated)
   Runtime:            26.8s -> N/A
   CPU time:           1m 16s -> N/A
-  Logical reads:      4,229,245 -> 0  (eliminated)
-  Memory grant:       10,597.0 MB -> 0.0 MB  (eliminated)
+  Logical reads:      4,229,245 -> N/A
+  Memory grant:       10,597.0 MB -> N/A
   DOP:                8 -> 0
   Warnings:           12 -> 0  (12 resolved)
   Missing indexes:    1 -> 0  (1 resolved)
@@ -2860,7 +2864,7 @@ DECLARE @i int
   Estimated rows:     0 -> 1  (new)
   Runtime:            N/A -> 0ms
   CPU time:           N/A -> 0ms
-  Logical reads:      0 -> 1  (new)
+  Logical reads:      N/A -> 1
   DOP:                0 -> 1
   Warnings:           0 -> 1  (1 new)
 

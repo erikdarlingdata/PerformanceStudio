@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Runtime.Versioning;
@@ -18,6 +19,51 @@ public static partial class ShowPlanParser
     // Internal so tests can pin behavior just past each limit without hardcoding the values.
     internal const int MaxParseDepth = 1000;
     internal const int MaxParseCharacters = PlanXml.MaxCharacters;
+
+    /* The XML limits bound the text, not the objects built from it: the same element can be read
+       more than once, and a small file can name a lot of nodes. The walk counts the statements
+       and operators it builds and stops at these, so the work and the memory end where the count
+       does, not after the objects exist. Both sit far above any real plan (the largest measured
+       has a few thousand operators) and above the MCP limits of 10,000 statements and 100,000
+       operators. A statement's synthetic root node is counted with the statement. */
+    internal const int MaxParsedStatements = 20_000;
+    internal const int MaxParsedOperators = 100_000;
+
+    /* Statement text is shared, not counted by the two limits above: a cursor builds one statement
+       for each of its Operation elements, and each one is given the cursor's whole statement text,
+       which later code copies or scans once per statement. So the lengths of the statement texts
+       that statements are given are added up, and the sum has its own limit: twice the characters
+       a plan can have, which no plan that reads each text once comes near. */
+    internal const long MaxParsedStatementTextCharacters = 2L * PlanXml.MaxCharacters;
+
+    /* The walk for one plan runs start to finish on one thread (RunOnParseThread, or the caller's
+       thread in the browser), so a per-thread count needs no argument on every parse method.
+       ParseDocument resets both before it starts. */
+    [ThreadStatic] private static int _statementsParsed;
+    [ThreadStatic] private static int _operatorsParsed;
+    [ThreadStatic] private static long _statementTextParsed;
+
+    private static void CountStatement()
+    {
+        if (++_statementsParsed > MaxParsedStatements)
+            throw new InvalidOperationException(
+                $"Plan has more than {MaxParsedStatements.ToString("N0", CultureInfo.InvariantCulture)} statements, which is more than can be parsed.");
+    }
+
+    private static void CountStatementText(string? statementText)
+    {
+        _statementTextParsed += statementText?.Length ?? 0;
+        if (_statementTextParsed > MaxParsedStatementTextCharacters)
+            throw new InvalidOperationException(
+                $"Plan has more than {MaxParsedStatementTextCharacters.ToString("N0", CultureInfo.InvariantCulture)} characters of statement text across its statements, which is more than can be parsed.");
+    }
+
+    private static void CountOperator()
+    {
+        if (++_operatorsParsed > MaxParsedOperators)
+            throw new InvalidOperationException(
+                $"Plan has more than {MaxParsedOperators.ToString("N0", CultureInfo.InvariantCulture)} operators, which is more than can be parsed.");
+    }
 
     /* #589: the tree walk recurses once per nested operator, and its frames are large. On a 1 MB
        caller thread (the UI thread, the CLI's main thread) the process died with an uncatchable
@@ -130,6 +176,9 @@ public static partial class ShowPlanParser
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
+            _statementsParsed = 0;
+            _operatorsParsed = 0;
+            _statementTextParsed = 0;
             var root = document.Root;
             if (root is null)
                 return plan;
@@ -165,7 +214,7 @@ public static partial class ShowPlanParser
             if (plan.Batches.Count == 0)
             {
                 var batch = new PlanBatch();
-                foreach (var statementElement in root.Descendants(Ns + "StmtSimple"))
+                foreach (var statementElement in OutermostStatements(root))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var statement = ParseStatement(statementElement, depth: 0, cancellationToken);
@@ -190,6 +239,43 @@ public static partial class ShowPlanParser
             plan.ParseError = exception.Message;
         }
         return plan;
+    }
+
+    /// <summary>
+    /// Every StmtSimple under <paramref name="root"/> that has no StmtSimple above it, in document
+    /// order. The walk does not go into a statement it yields: ParseStatement reads the
+    /// StoredProc and UDF bodies below it, so the statements nested there are already parsed once,
+    /// as part of their ancestor. Taking every StmtSimple at any depth parsed a statement k levels
+    /// down k + 1 times and kept every copy, and it listed a procedure body's statements twice.
+    /// Steps along the node links, so the cost is one visit per node, however deep the XML is.
+    /// </summary>
+    private static IEnumerable<XElement> OutermostStatements(XElement root)
+    {
+        var stmtSimple = Ns + "StmtSimple";
+        XNode? node = root.FirstNode;
+        while (node != null)
+        {
+            if (node is XElement element)
+            {
+                if (element.Name == stmtSimple)
+                {
+                    yield return element;
+                }
+                else if (element.FirstNode != null)
+                {
+                    node = element.FirstNode;
+                    continue;
+                }
+            }
+
+            // On to the next node that is not inside this one: the next sibling, or the next sibling of the nearest ancestor that has one.
+            while (node != null && node.NextNode == null)
+            {
+                var parent = node.Parent;
+                node = parent == root ? null : parent;
+            }
+            node = node?.NextNode;
+        }
     }
 
     /// <summary>
@@ -319,9 +405,12 @@ public static partial class ShowPlanParser
         XElement? planContainerEl = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        CountStatement();
+        var statementText = stmtEl.Attribute("StatementText")?.Value ?? "";
+        CountStatementText(statementText);
         var stmt = new PlanStatement
         {
-            StatementText = stmtEl.Attribute("StatementText")?.Value ?? "",
+            StatementText = statementText,
             StatementType = stmtEl.Attribute("StatementType")?.Value ?? "",
             StatementSubTreeCost = ParseDouble(stmtEl.Attribute("StatementSubTreeCost")?.Value),
             StatementEstRows = ParseDouble(stmtEl.Attribute("StatementEstRows")?.Value)
@@ -512,9 +601,12 @@ public static partial class ShowPlanParser
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        CountStatement();
+        var statementText = stmtEl.Attribute("StatementText")?.Value ?? "";
+        CountStatementText(statementText);
         var stmt = new PlanStatement
         {
-            StatementText = stmtEl.Attribute("StatementText")?.Value ?? "",
+            StatementText = statementText,
             StatementType = stmtEl.Attribute("StatementType")?.Value ?? "SELECT",
             StatementSubTreeCost = ParseDouble(stmtEl.Attribute("StatementSubTreeCost")?.Value)
         };
