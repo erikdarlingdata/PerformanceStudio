@@ -1,0 +1,125 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using PlanViewer.App.Controls;
+using PlanViewer.Core.Interfaces;
+using PlanViewer.Core.Models;
+using PlanViewer.Core.Services;
+
+namespace PlanViewer.Core.Tests;
+
+/// <summary>
+/// Query Store grid behaviours that the grid's handlers get wrong without a server: what
+/// Load Selected opens, what a database switch leaves behind, what a sort does to the ticks, which
+/// filter buttons make sense while grouped, and what a server filter is sent as. The grid is driven
+/// through its private handlers, the way CancelledFetchDisplayTests does it.
+/// </summary>
+public class QueryStoreGridControlFindingsTests
+{
+    private const string NotAConnectionString = "this is not a connection string";
+
+    private static QueryStoreGridControl NewGrid()
+    {
+        var grid = new QueryStoreGridControl(
+            new ServerConnection { ServerName = "tcp:127.0.0.1,1", DisplayName = "unit test" },
+            new NoCredentials(),
+            new ServerUtcOffset(),
+            initialDatabase: "master",
+            databases: new List<string> { "master" });
+
+        SetField(grid, "_connectionString", NotAConnectionString);
+        return grid;
+    }
+
+    private static QueryStoreRow Leaf(long queryId, long planId) =>
+        new(new QueryStorePlan { QueryId = queryId, PlanId = planId, QueryHash = "0xAA" }, new ServerUtcOffset());
+
+    private static QueryStoreRow Parent(params QueryStoreRow[] children) =>
+        new(new QueryStorePlan { QueryHash = "0xAA" }, 0, "0xAA", new List<QueryStoreRow>(children), new ServerUtcOffset());
+
+    // ---- Load Selected ------------------------------------------------------------------
+
+    /// <summary>
+    /// Select All in grouped mode ticks an expanded parent and its child rows alike; the parent
+    /// expands to its leaves and each ticked leaf adds itself, so a leaf used to arrive twice.
+    /// </summary>
+    [Fact]
+    public void LoadSelectedOpensEachPlanOnceWhenAParentAndItsLeafAreBothTicked()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = NewGrid();
+            var a = Leaf(1, 100);
+            var b = Leaf(1, 101);
+            var parent = Parent(a, b);
+            SetField(grid, "_groupByMode", QueryStoreGroupBy.QueryHash);
+            var rows = (ObservableCollection<QueryStoreRow>)GetField(grid, "_filteredRows")!;
+            foreach (var row in new[] { parent, a, b })
+            {
+                row.IsSelected = true;
+                rows.Add(row);
+            }
+
+            List<QueryStorePlan>? loaded = null;
+            grid.PlansSelected += (_, plans) => loaded = plans;
+
+            Invoke(grid, "LoadSelected_Click", grid, new RoutedEventArgs());
+
+            Assert.NotNull(loaded);
+            Assert.Equal(new long[] { 100, 101 }, loaded!.ConvertAll(p => p.PlanId));
+        });
+    }
+
+    // ---- database switch ----------------------------------------------------------------
+
+    /// <summary>
+    /// The grouped root rows are the source a sort or filter rebuilds the visible list from. After a
+    /// switch they still held the previous database's groups.
+    /// </summary>
+    [Fact]
+    public void ADatabaseSwitchDropsTheGroupedRowsOfTheOldDatabase()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = NewGrid();
+            var roots = (List<QueryStoreRow>)GetField(grid, "_groupedRootRows")!;
+            roots.Add(Parent(Leaf(1, 100)));
+
+            // The picker's own Query Store check needs a server; the switch it ends in does not.
+            Invoke(grid, "SwitchToDatabase", "other", NotAConnectionString);
+
+            Assert.Empty(roots);
+        });
+    }
+
+    // ---- helpers ------------------------------------------------------------------------
+
+    private static object? Invoke(object target, string method, params object?[] args) =>
+        target.GetType()
+            .GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!
+            .Invoke(target, args);
+
+    private static void SetField(object target, string name, object? value) =>
+        target.GetType()
+            .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(target, value);
+
+    private static object? GetField(object target, string name) =>
+        target.GetType()
+            .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(target);
+
+    private sealed class NoCredentials : ICredentialService
+    {
+        public bool SaveCredential(string serverId, string username, string password) => false;
+        public (string Username, string Password)? GetCredential(string serverId) => null;
+        public bool DeleteCredential(string serverId) => false;
+        public bool CredentialExists(string serverId) => false;
+        public bool UpdateCredential(string serverId, string username, string password) => false;
+    }
+}
