@@ -6,7 +6,11 @@ name: Claude
 # an outside user cannot trigger it. This job holds a token that can write
 # repository contents, so it also only runs when the issue or pull request being
 # discussed was opened by an OWNER, MEMBER or COLLABORATOR: a maintainer's
-# mention on text an outsider wrote does not start it. The action itself skips
+# mention on text an outsider wrote does not start it, and outsiders' comments
+# in a maintainer's thread are filtered out of the prompt (see
+# include_comments_by_actor below). A Dependabot PR does not start it either:
+# its author is not one of the three, and its body quotes upstream release
+# notes. The action itself skips
 # fork PRs by default (allow_fork_prs is not set here), and review events on a
 # fork PR get no secrets from GitHub.
 on:
@@ -45,5 +49,13 @@ jobs:
       - uses: anthropics/claude-code-action@8691f69327002595490e21392d8cf8d0308763df # v1.0.294
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Anyone with a GitHub account can comment on a maintainer's issue or
+          # PR. Only comments from the accounts listed here reach the agent's
+          # prompt: the repository owner, and the two bot accounts that post
+          # this agent's replies and the automatic reviews. With the author
+          # test above, the prompt then holds no text an outsider wrote. Add a
+          # login here when someone else gets write access. This does not cover
+          # what the agent reads with its own tools during the run.
+          include_comments_by_actor: "erikdarlingdata,claude[bot],github-actions[bot]"
           claude_args: |
             --max-turns 20

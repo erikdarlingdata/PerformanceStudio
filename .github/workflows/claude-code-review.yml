@@ -108,11 +108,18 @@ jobs:
             `confirmed: true`) to flag specific lines.
             Only post GitHub comments - do not return review text as a message.
 
-          # --allowedTools REPLACES the default tool set rather than adding to it,
-          # so anything omitted here is denied at runtime. A denied call still
-          # consumes a turn, so a too-narrow list burns the budget and the review
-          # fails having posted nothing — that is how #399 (10 denials) and the
-          # v1.19.0 release PR (20 denials) both died.
+          # --allowedTools lists the calls that run without a check. At this action
+          # version the session starts in auto mode (no settings input and no
+          # --permission-mode here), so a call outside the list is not denied
+          # outright: the CLI's safety check decides it. The list is therefore
+          # the pre-approved set, not a hard boundary. The hard boundary is the
+          # job token's permissions above, and that fork PRs never reach this job.
+          #
+          # Under the earlier strict behaviour a denied call still consumed a
+          # turn, so a too-narrow list burned the budget and the review failed
+          # having posted nothing: that is how #399 (10 denials) and the v1.19.0
+          # release PR (20 denials) both died. Do not add --permission-mode
+          # default without widening the list and testing a large PR.
           #
           # Everything here is read-only except the two comment-posting tools.
           # Three broad commands are left out on purpose: `gh api` takes any
