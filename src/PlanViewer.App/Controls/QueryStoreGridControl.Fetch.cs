@@ -77,6 +77,7 @@ public partial class QueryStoreGridControl : UserControl
         FetchButton.IsEnabled = false;
         LoadButton.IsEnabled = false;
         StatusText.Text = "Loading time slicer...";
+        GridEmptyMessage.IsVisible = false;
         _rows.Clear();
         _filteredRows.Clear();
 
@@ -202,7 +203,7 @@ public partial class QueryStoreGridControl : UserControl
 
         if (plans.Count == 0)
         {
-            StatusText.Text = "No Query Store data found for the selected range.";
+            ShowEmptyResult("No Query Store data found for the selected range.");
             return;
         }
 
@@ -231,8 +232,22 @@ public partial class QueryStoreGridControl : UserControl
         }
         else
         {
-            StatusText.Text = "No Query Store data found for the selected range.";
+            ShowEmptyResult("No Query Store data found for the selected range.");
         }
+    }
+
+    /// <summary>
+    /// A fetch that found nothing says so in the grid area as well as in the toolbar strip: the strip
+    /// is one line of small text, and a blank grid with only that read as nothing having happened.
+    /// When server filters are active the grid names them as the likely reason.
+    /// </summary>
+    private void ShowEmptyResult(string message)
+    {
+        StatusText.Text = message;
+        GridEmptyMessageText.Text = _serverFilterState.IsEmpty
+            ? message
+            : message + "\nA server filter is active: remove a chip above to widen the search.";
+        GridEmptyMessage.IsVisible = true;
     }
 
     private async System.Threading.Tasks.Task FetchGroupedPlansAsync(

@@ -255,6 +255,7 @@ public partial class QueryStoreGridControl : UserControl
         _groupedRootRows.Clear();
         LoadButton.IsEnabled = false;
         StatusText.Text = "";
+        GridEmptyMessage.IsVisible = false;
         DatabaseChanged?.Invoke(this, db);
     }
 

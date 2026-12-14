@@ -37,9 +37,19 @@ public partial class QueryStoreGridControl : UserControl
             return;
         }
 
-        _serverFilterState.SetMinExecutions((long?)MinExecBox.Value);
-        _serverFilterState.SetMinCpuMs((long?)MinCpuBox.Value);
-        _serverFilterState.SetMinDurationMs((long?)MinDurBox.Value);
+        /* The three boxes show whole numbers ("0" format) but hold what was typed: 2.5 showed "3" while
+           a cast sent 2, and 0.5 showed "1" while the cast sent 0, which is no filter at all. The
+           whole number the box shows is what is filtered on, and it goes back into the box so the
+           box, the chip and the query read the same. */
+        var minExecutions = QueryStoreServerFilterState.WholeThreshold(MinExecBox.Value);
+        var minCpuMs = QueryStoreServerFilterState.WholeThreshold(MinCpuBox.Value);
+        var minDurationMs = QueryStoreServerFilterState.WholeThreshold(MinDurBox.Value);
+        MinExecBox.Value = minExecutions;
+        MinCpuBox.Value = minCpuMs;
+        MinDurBox.Value = minDurationMs;
+        _serverFilterState.SetMinExecutions(minExecutions);
+        _serverFilterState.SetMinCpuMs(minCpuMs);
+        _serverFilterState.SetMinDurationMs(minDurationMs);
         _serverFilterState.SetQueryTextSearch(TextSearchBox.Text);
         _serverFilterState.SetQueryTextSearchNot(TextExcludeBox.Text);
         _serverFilterState.SetEscapeBrackets(EscapeBracketsBox.IsChecked == true);
@@ -210,12 +220,14 @@ public partial class QueryStoreGridControl : UserControl
                 }
                 if (!double.TryParse(state.Value, out var value))
                     return;
-                var threshold = (long)Math.Floor(value);
+                var threshold = QueryStoreServerFilterState.FloorThreshold(value);
+                /* The panel box carries the same whole number as the chip. Left as it was, an
+                   "Apply & Fetch" afterwards read the stale box and dropped the promoted threshold. */
                 switch (kind)
                 {
-                    case ServerFilterKind.MinExecutions: _serverFilterState.SetMinExecutions(threshold); break;
-                    case ServerFilterKind.MinCpuMs: _serverFilterState.SetMinCpuMs(threshold); break;
-                    case ServerFilterKind.MinDurationMs: _serverFilterState.SetMinDurationMs(threshold); break;
+                    case ServerFilterKind.MinExecutions: _serverFilterState.SetMinExecutions(threshold); MinExecBox.Value = threshold; break;
+                    case ServerFilterKind.MinCpuMs: _serverFilterState.SetMinCpuMs(threshold); MinCpuBox.Value = threshold; break;
+                    case ServerFilterKind.MinDurationMs: _serverFilterState.SetMinDurationMs(threshold); MinDurBox.Value = threshold; break;
                 }
                 /* The server only takes a whole-number ">=" threshold, so what was typed ("> 0.5",
                    "> 5") is wider than what it sends: "> 0.5" floors to 0, which clears the
