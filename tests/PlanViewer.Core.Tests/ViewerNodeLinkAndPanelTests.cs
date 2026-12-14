@@ -31,12 +31,12 @@ public class ViewerNodeLinkAndPanelTests
         {
             var viewer = Show(Load(MultiStatementPlan));
             var statements = PlanStatements.EnumerateAll(viewer.CurrentPlan!).ToList();
-            var second = statements.FindIndex(s => s.StatementId == 2);
+            var third = statements.FindIndex(s => s.StatementId == 3);
             var fourth = statements.FindIndex(s => s.StatementId == 4);
 
-            // Statements 2 and 4 both have a Node 3, and they are different operators.
-            SelectStatement(viewer, 2);
-            Assert.Equal("Assert", NodeById(statements[second], 3).PhysicalOp);
+            // Statements 3 (a WHILE condition) and 4 both have a Node 3, and they are different operators.
+            SelectStatement(viewer, 3);
+            Assert.Equal("Assert", NodeById(statements[third], 3).PhysicalOp);
             Assert.Equal("Compute Scalar", NodeById(statements[fourth], 3).PhysicalOp);
 
             viewer.NavigateToNode(fourth, 3);
@@ -45,9 +45,9 @@ public class ViewerNodeLinkAndPanelTests
             Assert.Equal("Node ID: 3", Named<TextBlock>(viewer, "PropertiesSubHeader").Text);
             Assert.StartsWith("Compute Scalar", Named<TextBlock>(viewer, "PropertiesHeader").Text);
 
-            viewer.NavigateToNode(second, 3);
+            viewer.NavigateToNode(third, 3);
 
-            Assert.Equal(2, ShownStatementId(viewer));
+            Assert.Equal(3, ShownStatementId(viewer));
             Assert.Equal("Node ID: 3", Named<TextBlock>(viewer, "PropertiesSubHeader").Text);
             Assert.StartsWith("Assert", Named<TextBlock>(viewer, "PropertiesHeader").Text);
         });
@@ -99,10 +99,10 @@ public class ViewerNodeLinkAndPanelTests
             window.Show();
             window.UpdateLayout();
 
-            // Statement 2 is on screen; click the links of the card for any other statement.
-            SelectStatement(viewer, 2);
+            // Statement 3 is on screen; click the links of the card for any other statement.
+            SelectStatement(viewer, 3);
             var other = Enumerable.Range(0, analysis.Statements.Count)
-                .First(i => statements[i].StatementId != 2 && statements[i].RootNode != null
+                .First(i => statements[i].StatementId != 3 && statements[i].RootNode != null
                     && CardHasLink(panel.Children[i + 1]));
             foreach (var block in panel.Children[other + 1].GetLogicalDescendants().OfType<SelectableTextBlock>())
             {
@@ -126,7 +126,7 @@ public class ViewerNodeLinkAndPanelTests
             var statements = PlanStatements.EnumerateAll(viewer.CurrentPlan!).ToList();
             var panel = Named<Border>(viewer, "PropertiesPanel");
 
-            SelectStatement(viewer, 2);
+            SelectStatement(viewer, 3);
             viewer.NavigateToNode(3);
             Assert.True(panel.IsVisible);
 
@@ -145,8 +145,9 @@ public class ViewerNodeLinkAndPanelTests
         HeadlessUi.Run(() =>
         {
             var viewer = Show(Load(MultiStatementPlan));
-            SelectStatement(viewer, 2);
-            var statement = PlanStatements.EnumerateAll(viewer.CurrentPlan!).First(s => s.StatementId == 2);
+            var statement = PlanStatements.EnumerateAll(viewer.CurrentPlan!)
+                .First(s => s.RootNode != null && AllNodes(s.RootNode).Any(n => n.Warnings.Count > 0));
+            SelectStatement(viewer, statement.StatementId);
             var warned = AllNodes(statement.RootNode!).Where(n => n.Warnings.Count > 0).ToList();
             Assert.NotEmpty(warned);
 
