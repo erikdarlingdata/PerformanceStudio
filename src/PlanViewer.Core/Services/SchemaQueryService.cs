@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -150,11 +151,11 @@ SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 SELECT OBJECT_DEFINITION(OBJECT_ID(@objectName));";
 
     public static async Task<IReadOnlyList<IndexInfo>> FetchIndexesAsync(
-        string connectionString, string objectName, CancellationToken ct = default)
+        string connectionString, string objectName, string? database = null, CancellationToken ct = default)
     {
         var results = new List<IndexInfo>();
 
-        await using var conn = new SqlConnection(connectionString);
+        await using var conn = new SqlConnection(ConnectionStringFor(connectionString, database));
         await conn.OpenAsync(ct);
 
         await using var cmd = new SqlCommand(IndexQuery, conn);
@@ -195,11 +196,11 @@ SELECT OBJECT_DEFINITION(OBJECT_ID(@objectName));";
     }
 
     public static async Task<IReadOnlyList<ColumnInfo>> FetchColumnsAsync(
-        string connectionString, string objectName, CancellationToken ct = default)
+        string connectionString, string objectName, string? database = null, CancellationToken ct = default)
     {
         var results = new List<ColumnInfo>();
 
-        await using var conn = new SqlConnection(connectionString);
+        await using var conn = new SqlConnection(ConnectionStringFor(connectionString, database));
         await conn.OpenAsync(ct);
 
         await using var cmd = new SqlCommand(ColumnQuery, conn);
@@ -229,9 +230,9 @@ SELECT OBJECT_DEFINITION(OBJECT_ID(@objectName));";
     }
 
     public static async Task<string?> FetchObjectDefinitionAsync(
-        string connectionString, string objectName, CancellationToken ct = default)
+        string connectionString, string objectName, string? database = null, CancellationToken ct = default)
     {
-        await using var conn = new SqlConnection(connectionString);
+        await using var conn = new SqlConnection(ConnectionStringFor(connectionString, database));
         await conn.OpenAsync(ct);
 
         await using var cmd = new SqlCommand(ObjectDefinitionQuery, conn);
@@ -241,5 +242,59 @@ SELECT OBJECT_DEFINITION(OBJECT_ID(@objectName));";
         var result = await cmd.ExecuteScalarAsync(ct);
 
         return result as string;
+    }
+
+    /// <summary>
+    /// <paramref name="name"/> as one bracketed name part, with each <c>]</c> doubled, the way
+    /// QUOTENAME does. A part with a dot or a space in it stays one part when OBJECT_ID reads it.
+    /// </summary>
+    public static string QuoteName(string name) => "[" + name.Replace("]", "]]") + "]";
+
+    /// <summary>
+    /// The name to hand to the lookups: <c>[schema].[object]</c>, each part quoted. No database
+    /// part: the catalog views the lookups read are per database, so a three-part OBJECT_ID would
+    /// still match nothing there. Pass the database separately, as the <c>database</c> argument.
+    /// </summary>
+    public static string LookupName(string? schemaName, string objectName) =>
+        string.IsNullOrEmpty(schemaName)
+            ? QuoteName(objectName)
+            : QuoteName(schemaName) + "." + QuoteName(objectName);
+
+    /// <summary>
+    /// The lookup name for an operator's object, from the two values the plan parser keeps:
+    /// the schema and the <c>schema.table</c> text. The schema is cut off the front by length, not
+    /// by splitting on a dot, because either part can contain one.
+    /// </summary>
+    public static string LookupNameFromPlan(string? schemaName, string planObjectName)
+    {
+        var table = planObjectName;
+        if (!string.IsNullOrEmpty(schemaName)
+            && planObjectName.Length > schemaName.Length + 1
+            && planObjectName.StartsWith(schemaName + ".", StringComparison.Ordinal))
+        {
+            table = planObjectName.Substring(schemaName.Length + 1);
+        }
+
+        return LookupName(schemaName, table);
+    }
+
+    /// <summary>
+    /// The connection string a lookup for an object in <paramref name="database"/> opens: the
+    /// given one with its initial database replaced. The lookups read catalog views, which belong
+    /// to the database the connection is in, so the connection has to be in the object's own
+    /// database. Returned unchanged when no database is named or it already is that database.
+    /// Each lookup opens and disposes its own connection, so there is nothing to switch back.
+    /// </summary>
+    public static string ConnectionStringFor(string connectionString, string? database)
+    {
+        if (string.IsNullOrEmpty(database))
+            return connectionString;
+
+        var builder = new SqlConnectionStringBuilder(connectionString);
+        if (string.Equals(builder.InitialCatalog, database, StringComparison.OrdinalIgnoreCase))
+            return connectionString;
+
+        builder.InitialCatalog = database;
+        return builder.ConnectionString;
     }
 }

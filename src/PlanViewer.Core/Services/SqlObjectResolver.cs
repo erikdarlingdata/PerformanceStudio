@@ -23,16 +23,30 @@ public enum SqlObjectKind
 /// </summary>
 public sealed class ResolvedSqlObject
 {
+    /// <summary>
+    /// The database part of the name as written, or empty when the name has none. The name's own
+    /// text, unquoted, as ScriptDom reads it.
+    /// </summary>
+    public string DatabaseName { get; init; } = "";
     public required string SchemaName { get; init; }
     public required string ObjectName { get; init; }
     public required SqlObjectKind Kind { get; init; }
 
     /// <summary>
-    /// Fully qualified [schema].[object] name.
+    /// The name as written, with each part bracketed: [database].[schema].[object], leaving out
+    /// the parts the text left out. For display. A part that has a dot, a space or a bracket in
+    /// it stays one part.
     /// </summary>
-    public string FullName => string.IsNullOrEmpty(SchemaName)
-        ? ObjectName
-        : $"{SchemaName}.{ObjectName}";
+    public string FullName => string.Join(".",
+        new[] { DatabaseName, SchemaName, ObjectName }
+            .Where(part => !string.IsNullOrEmpty(part))
+            .Select(SchemaQueryService.QuoteName));
+
+    /// <summary>
+    /// [schema].[object] with no database part: the name to hand to the SchemaQueryService
+    /// lookups, together with <see cref="DatabaseName"/> as their database argument.
+    /// </summary>
+    public string LookupName => SchemaQueryService.LookupName(SchemaName, ObjectName);
 }
 
 /// <summary>
@@ -189,6 +203,7 @@ public static class SqlObjectResolver
     {
         return new ResolvedSqlObject
         {
+            DatabaseName = name.DatabaseIdentifier?.Value ?? "",
             SchemaName = name.SchemaIdentifier?.Value ?? "",
             ObjectName = name.BaseIdentifier?.Value ?? "",
             Kind = kind
@@ -198,12 +213,15 @@ public static class SqlObjectResolver
     private static ResolvedSqlObject FromFunctionCall(
         MultiPartIdentifier identifier, string functionName, SqlObjectKind kind)
     {
-        // e.g., dbo.MyFunction() → schema = "dbo", object = "MyFunction"
+        // e.g., dbo.MyFunction() → schema = "dbo", object = "MyFunction";
+        // OtherDb.dbo.MyFunction() → database = "OtherDb" as well
         var parts = identifier.Identifiers;
         var schema = parts.Count > 0 ? parts[parts.Count - 1].Value : "";
+        var database = parts.Count > 1 ? parts[parts.Count - 2].Value : "";
 
         return new ResolvedSqlObject
         {
+            DatabaseName = database,
             SchemaName = schema,
             ObjectName = functionName,
             Kind = kind
