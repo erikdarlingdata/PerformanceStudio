@@ -156,7 +156,7 @@ public static class AnalyzeCommand
             }
             catch (Exception ex) when (ex is System.IO.FileNotFoundException or System.IO.InvalidDataException)
             {
-                Console.Error.WriteLine(ex.Message);
+                Console.Error.WriteLine(TerminalText.Safe(ex.Message));
                 Environment.ExitCode = 1;
                 return;
             }
@@ -246,7 +246,7 @@ public static class AnalyzeCommand
         catch (System.Xml.XmlException ex)
         {
             // The plan is over the size limit: the same message the parser gives for it.
-            Console.Error.WriteLine($"Could not parse the plan XML: {ex.Message}");
+            Console.Error.WriteLine($"Could not parse the plan XML: {TerminalText.Safe(ex.Message)}");
             Environment.ExitCode = 1;
             return;
         }
@@ -290,7 +290,7 @@ public static class AnalyzeCommand
             }
             catch (InvalidOperationException exception)
             {
-                Console.Error.WriteLine(exception.Message);
+                Console.Error.WriteLine(TerminalText.Safe(exception.Message));
                 Environment.ExitCode = 1;
                 return;
             }
@@ -339,7 +339,7 @@ public static class AnalyzeCommand
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine(ex.Message);
+                Console.Error.WriteLine(TerminalText.Safe(ex.Message));
                 Environment.ExitCode = 1;
                 return;
             }

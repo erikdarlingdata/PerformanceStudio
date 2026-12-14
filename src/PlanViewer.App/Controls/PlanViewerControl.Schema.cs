@@ -74,10 +74,19 @@ public partial class PlanViewerControl : UserControl
             });
         menu.Items.Add(showTableDef);
 
-        // Disable schema items when no connection
+        /* Disable the schema items when there is no connection, and when the object is on a linked
+           server: the lookups run on the connected server, where a database of the same name is a
+           different database or none. They stay in the menu so the reason shows in the tooltip. */
+        var onLinkedServer = SchemaQueryService.IsLinkedServerObject(node.ServerName);
+        if (onLinkedServer)
+        {
+            ToolTip.SetTip(showIndexes, SchemaQueryService.LinkedServerLookupMessage);
+            ToolTip.SetTip(showTableDef, SchemaQueryService.LinkedServerLookupMessage);
+        }
+
         menu.Opening += (_, _) =>
         {
-            var enabled = ConnectionString != null;
+            var enabled = ConnectionString != null && !onLinkedServer;
             showIndexes.IsEnabled = enabled;
             showTableDef.IsEnabled = enabled;
         };

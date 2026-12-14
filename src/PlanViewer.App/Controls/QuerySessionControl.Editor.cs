@@ -153,6 +153,16 @@ public partial class QuerySessionControl : UserControl
             _showIndexesItem.Header = $"Show Indexes — {name}";
             _showTableDefItem.Header = $"Show Table Definition — {name}";
             _showObjectDefItem.Header = $"Show Object Definition — {name}";
+
+            /* A four-part name is on a linked server. The lookups run on this connection, where
+               its database part would name a local database, so they are off for it. */
+            var onLinkedServer = _contextMenuObject.IsLinkedServerObject;
+            var tip = onLinkedServer ? SchemaQueryService.LinkedServerLookupMessage : null;
+            foreach (var item in new MenuItem[] { _showIndexesItem, _showTableDefItem, _showObjectDefItem })
+            {
+                item.IsEnabled = !onLinkedServer;
+                ToolTip.SetTip(item, tip);
+            }
         }
     }
 
