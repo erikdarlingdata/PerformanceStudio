@@ -119,10 +119,11 @@ public static class ParameterSubstitution
                 if (values.TryGetValue(token, out var value)
                     && !IsAssignmentTarget(text, i, end, assignsThroughEquals))
                 {
-                    /* A minus sign in front of a negative value would make "--", which starts a
-                       comment and takes the rest of the line with it ("b-@p1" with -5). The
-                       parentheses are valid anywhere a number is. */
-                    if (value.StartsWith('-'))
+                    /* A minus sign directly in front of a negative value would make "--", which
+                       starts a comment and takes the rest of the line with it ("b-@p1" with -5).
+                       Only that case gets parentheses: an EXEC argument must be a constant, and
+                       "(-5)" is not one. */
+                    if (value.StartsWith('-') && i > 0 && text[i - 1] == '-')
                         sb.Append('(').Append(value).Append(')');
                     else
                         sb.Append(value);

@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace PlanViewer.Cli;
 
 /// <summary>
@@ -40,5 +42,50 @@ internal static class TerminalText
         return new string(chars);
     }
 
+    /// <summary>
+    /// The writer to hand to a report that carries plan or server text. On a terminal it is a
+    /// filtering wrapper; when the output is redirected or piped it is <paramref name="writer"/>
+    /// itself, so files and scripts get the text byte for byte.
+    /// </summary>
+    internal static TextWriter ForTerminal(TextWriter writer, bool outputRedirected) =>
+        outputRedirected ? writer : new SafeTextWriter(writer);
+
     private static bool IsUnsafe(char c) => char.IsControl(c) && c != '\t' && c != '\n';
+}
+
+/// <summary>
+/// Passes everything to the inner writer through <see cref="TerminalText.Safe"/>. A CR LF pair is
+/// written as LF first, because a plan's statement text often has Windows line ends and the pair
+/// does nothing a terminal would act on. Line ends the formatter writes itself go straight to the
+/// inner writer, so they are not touched.
+/// </summary>
+internal sealed class SafeTextWriter : TextWriter
+{
+    private readonly TextWriter _inner;
+
+    internal SafeTextWriter(TextWriter inner) => _inner = inner;
+
+    public override Encoding Encoding => _inner.Encoding;
+
+    public override IFormatProvider FormatProvider => _inner.FormatProvider;
+
+    public override void Write(char value) => _inner.Write(Clean(value.ToString()));
+
+    public override void Write(char[] buffer, int index, int count) =>
+        _inner.Write(Clean(new string(buffer, index, count)));
+
+    public override void Write(string? value) => _inner.Write(Clean(value));
+
+    public override void Write(ReadOnlySpan<char> buffer) => _inner.Write(Clean(new string(buffer)));
+
+    public override void WriteLine() => _inner.WriteLine();
+
+    public override void WriteLine(string? value) => _inner.WriteLine(Clean(value));
+
+    public override void WriteLine(ReadOnlySpan<char> buffer) => _inner.WriteLine(Clean(new string(buffer)));
+
+    public override void Flush() => _inner.Flush();
+
+    private static string Clean(string? text) =>
+        TerminalText.Safe(text?.Replace("\r\n", "\n"));
 }

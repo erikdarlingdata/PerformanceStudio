@@ -414,7 +414,7 @@ public static class QueryStoreCommand
             Environment.ExitCode = 1;
             return;
         }
-        Console.Error.WriteLine($"OK ({state})");
+        Console.Error.WriteLine($"OK ({TerminalText.Safe(state)})");
 
         // Fetch plans
         Console.Error.Write($"Fetching top {top} queries by {orderBy} (last {hoursBack}h)... ");

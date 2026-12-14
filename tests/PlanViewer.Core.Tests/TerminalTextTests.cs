@@ -31,4 +31,28 @@ public class TerminalTextTests
         Assert.Equal("", TerminalText.Safe(null));
         Assert.Equal("", TerminalText.Safe(""));
     }
+
+    [Fact]
+    public void ForTerminal_Redirected_ReturnsTheWriterItself()
+    {
+        var inner = new StringWriter();
+
+        Assert.Same(inner, TerminalText.ForTerminal(inner, outputRedirected: true));
+    }
+
+    [Fact]
+    public void ForTerminal_Terminal_ReplacesControlCharactersAndKeepsTabAndNewline()
+    {
+        var inner = new StringWriter();
+        var writer = TerminalText.ForTerminal(inner, outputRedirected: false);
+
+        writer.Write("a\u001bb\u009bc\td");
+        writer.Write('\r');
+        writer.WriteLine("e\rf");
+        writer.WriteLine();
+        writer.Write("g\nh");
+        writer.Write("i\r\nj");
+
+        Assert.Equal("a?b?c\td?e?f" + inner.NewLine + inner.NewLine + "g\nhi\nj", inner.ToString());
+    }
 }

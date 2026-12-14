@@ -419,9 +419,7 @@ public class ParameterSubstitutionTests
     [Theory]
     [InlineData("WHERE b-@p1 > 0", "WHERE b-(-5) > 0")]
     [InlineData("SELECT DATEADD(DAY, -@p1, @d)", "SELECT DATEADD(DAY, -(-5), @d)")]
-    [InlineData("WHERE b = @p1", "WHERE b = (-5)")]
-    [InlineData("WHERE b IN (@p1, 3)", "WHERE b IN ((-5), 3)")]
-    public void NegativeValue_KeepsParenthesesSoMinusMinusCannotStartAComment(string text, string expected)
+    public void NegativeValue_DirectlyAfterMinus_KeepsParenthesesSoItIsNotAComment(string text, string expected)
     {
         var result = ParameterSubstitution.Apply(
             text,
@@ -429,6 +427,22 @@ public class ParameterSubstitutionTests
 
         Assert.Equal(expected, result.Text);
         Assert.DoesNotContain("--", result.Text);
+    }
+
+    [Theory]
+    [InlineData("WHERE b - @p1 > 0", "WHERE b - -5 > 0")]
+    [InlineData("WHERE b = @p1", "WHERE b = -5")]
+    [InlineData("WHERE b IN (@p1, 3)", "WHERE b IN (-5, 3)")]
+    [InlineData("EXEC dbo.p @a = @p1", "EXEC dbo.p @a = -5")]
+    [InlineData("EXEC dbo.p @p1", "EXEC dbo.p -5")]
+    public void NegativeValue_Elsewhere_IsWrittenBare(string text, string expected)
+    {
+        /* "EXEC dbo.p @a = (-5)" is a syntax error: an EXEC argument must be a constant. */
+        var result = ParameterSubstitution.Apply(
+            text,
+            new List<PlanParameter> { Param("@p1", "(-5)") });
+
+        Assert.Equal(expected, result.Text);
     }
 
     [Fact]
