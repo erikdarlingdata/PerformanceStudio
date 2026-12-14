@@ -508,7 +508,7 @@ public class PlanShareEndpointTests
     [Fact]
     public async Task Share_WhenTheDeclaredLengthIsOverTheBudget_IsRefusedBeforeTheBodyIsParsed()
     {
-        using var app = new PlanShareApp(dailyUploadBytes: 10);
+        using var app = new PlanShareApp(dailyUploadBytes: 10, longDailyUploadBytes: 10);
 
         // Not JSON: a 400 would mean the body was parsed before the budget check
         var (status, reply) = await Send(app.CreateClient(), Post, "/api/share", Caller, "not json at all");
@@ -655,7 +655,8 @@ public class PlanShareEndpointTests
     [Fact]
     public async Task Share_StoresTheBodyWithoutAByteOrderMark_AndChargesItsUtf8Length()
     {
-        var raw = Encoding.UTF8.GetBytes("{\"text\":\"café 😀\"}");
+        // Longer than the floor a small share is charged, so the charge is the length
+        var raw = Encoding.UTF8.GetBytes("{\"text\":\"café 😀" + new string('x', 5000) + "\"}");
         var withBom = Encoding.UTF8.GetPreamble().Concat(raw).ToArray();
         // The budget allows exactly the body without its mark
         using var app = new PlanShareApp(dailyUploadBytes: raw.Length, dropContentLength: true);
