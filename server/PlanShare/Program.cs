@@ -80,8 +80,9 @@ var readRateLimiter = new RateLimiter(maxRequests: 120, windowSeconds: 60);
 // for the sums: the 40 GB disk also holds 14 nightly dumps of the database and the deploy copies).
 // Two budgets cap the plan data stored per UTC day: 12 MiB a day for each client key, and 36 MiB a day
 // for all clients together (values in ShareLimits). Every share is charged to both, whatever expiry
-// its sender chose. The web page offers 1, 7, 30 and 90 days, and any of them must work for any plan the
-// 10 MiB body limit accepts, so the budgets do not look at how long a share lives.
+// its sender chose. The web page offers 1, 7, 30 and 90 days, 6 months and 1 year (Index.razor), and
+// any of them must work for any plan the 10 MiB body limit accepts, so the budgets do not look at how
+// long a share lives. ShareLimits.MaxTtlDays is the page's longest choice.
 // A client key past its own budget gets 429, and a spent global budget gives 503. A client's allowance
 // is a small part of the global one, so one client cannot use up everyone's sharing for the day. A
 // share is charged at least ShareLimits.MinShareCharge bytes, because a stored row costs about 150 bytes

@@ -21,7 +21,8 @@ internal sealed class StorageCheck
     /// So a full store costs people the ability to share for a time. It does not cost them shares they
     /// already made. Page views are not stored while the store is full either (the event endpoint
     /// answers 200 and drops them), so the dashboard shows none for that time. Reading shares, the
-    /// cleanup and deletes need no room and keep working. This was chosen so that every expiry the web page offers works for any plan the
+    /// cleanup and deletes need no room and keep working. This was chosen so that every expiry the web
+    /// page offers (1 day to 1 year) works for any plan the
     /// 10 MiB body limit accepts. Page views alone are kept 90 days, 2,000 a day, at most 1,300 bytes a
     /// row with multi-byte text: 180,000 x 1,300 = 223 MiB, well under the limit.
     /// (b) The 40 GB disk (38 GB, 28 GiB set aside here) also holds a nightly job's 14 compressed dumps

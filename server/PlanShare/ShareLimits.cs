@@ -15,7 +15,10 @@ internal static class ShareLimits
     /// </summary>
     public const long MinShareCharge = 4096;
 
-    /// <summary>Longest a share can live. A longer request is shortened to this.</summary>
+    /// <summary>
+    /// Longest a share can live: the web page's longest choice (1 year). A longer request is shortened
+    /// to this.
+    /// </summary>
     public const int MaxTtlDays = 365;
 
     // Plan data stored per UTC day, whatever expiry a share asks for. A client's allowance is a small part

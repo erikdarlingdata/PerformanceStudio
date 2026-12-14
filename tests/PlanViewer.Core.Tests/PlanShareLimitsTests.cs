@@ -257,6 +257,8 @@ public class PlanShareLimitsTests
     [InlineData(7)]
     [InlineData(30)]
     [InlineData(90)]
+    [InlineData(180)]
+    [InlineData(365)]
     public async Task Share_OverOneMiB_IsAcceptedForEveryExpiryTheWebPageOffers(int ttlDays)
     {
         using var app = new PlanShareApp();
@@ -309,6 +311,8 @@ public class PlanShareLimitsTests
     [Theory]
     [InlineData(30)]
     [InlineData(90)]
+    [InlineData(180)]
+    [InlineData(365)]
     public async Task Share_ABigShare_IsStoredWithTheExpiryItAskedFor(int ttlDays)
     {
         using var app = new PlanShareApp();
