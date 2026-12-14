@@ -199,7 +199,8 @@
                 </Expander.Header>
                 <!-- The cards' minimum widths sum to 860 px and the Server Context card sizes to its
                      text, so a narrow window cannot hold the strip: it scrolls sideways to the rest,
-                     and each of the first four cards stops growing at 360 px (the cap sits on the card
+                     and each of the first four cards stops growing at 360 px, or for Parameters at what
+                     its columns need when that is more (the cap sits on the card
                      itself, which is what makes its text wrap inside it). The code-behind bounds the grid
                      to the strip's width, or to the two content-sized columns plus the other columns'
                      minimums when the strip is narrower than that, so in a wide window the Wait Stats
