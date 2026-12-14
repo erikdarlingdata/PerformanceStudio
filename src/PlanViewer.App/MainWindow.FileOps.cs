@@ -305,6 +305,14 @@ public partial class MainWindow : Window
             Dispatcher.UIThread.Post(OpenAll);
     }
 
+    /// <summary>
+    /// The path a tab stores for its file. A terminal launch can pass a relative path, and the tab keeps
+    /// that path for saving and for the next start, when the working directory can differ, so it stores
+    /// the full path. An empty path is returned as it is, because Path.GetFullPath throws on one.
+    /// </summary>
+    internal static string FullSourcePath(string filePath) =>
+        string.IsNullOrWhiteSpace(filePath) ? filePath : Path.GetFullPath(filePath);
+
     private void OpenFileByExtension(string filePath)
     {
         if (filePath.EndsWith(".sql", StringComparison.OrdinalIgnoreCase))
@@ -337,7 +345,7 @@ public partial class MainWindow : Window
             _queryCounter++;
             var session = new QuerySessionControl(_credentialService, _connectionStore);
             session.QueryEditor.Text = text;
-            session.SourceFilePath = filePath;
+            session.SourceFilePath = FullSourcePath(filePath);
             // What the file declared is what a save must write back — see SourceFileEncoding.
             session.SourceFileEncoding = sourceEncoding;
             // What was just loaded is what is on disk — the baseline every later edit is measured against.
@@ -618,7 +626,7 @@ public partial class MainWindow : Window
             viewer.SetConnectionServices(_credentialService, _connectionStore);
             var loaded = viewer.LoadPlan(xml, fileName);
             if (!ssmsHandoff)
-                viewer.SourceFilePath = filePath;
+                viewer.SourceFilePath = FullSourcePath(filePath);
             else if (loaded)
             {
                 try { File.Delete(fullPath); }

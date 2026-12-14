@@ -250,6 +250,13 @@ planview analyze ./queries/ --output-dir ./results/
 
 CLI arguments override `.env` values when both are provided.
 
+The `.env` file has one `KEY=value` setting on each line. These rules apply:
+
+- A line that starts with `#` is a comment. A blank line is ignored.
+- A line can start with `export`, as in `export PLANVIEW_SERVER=sql2022`.
+- A value can be in single or double quotes. The value ends at the closing quote.
+- A `#` after a space ends an unquoted value, as in `PLANVIEW_SERVER=sql2022 # dev`. A `#` with no space before it stays in the value, so `pa#ss` is a valid password. If a value needs a space and a `#`, put the value in quotes.
+
 When the `.env` file supplies a setting, the CLI prints one line to stderr. The line names the file and those settings, and it never shows their values:
 
 ```text
@@ -259,6 +266,7 @@ Using settings from /work/.env: PLANVIEW_SERVER, PLANVIEW_TRUST_CERT
 The CLI takes a setting from the file only when the setting has an effect:
 
 - With no server from either place, `analyze` reads the plan file offline and takes nothing from the `.env` file.
+- A `.sqlplan` file, or plan XML on stdin, never needs a server. For these inputs `analyze` does not read the `.env` file. Give `--server` on the command line if you want a connection.
 - `PLANVIEW_PASSWORD` is used only with a login.
 - `PLANVIEW_TRUST_CERT` in the file turns off certificate validation only for a server that the file names. For a server that you give with `--server`, the CLI ignores it and prints a line to stderr. Pass `--trust-cert` to turn validation off for that server.
 
@@ -401,7 +409,7 @@ dotnet run --project src/PlanViewer.App
 
 ## SSMS Extension
 
-A VSIX extension that adds **"Open in Performance Studio"** to the execution plan right-click context menu in SSMS 18-22.
+A VSIX extension that adds **"Open in Performance Studio"** to the execution plan right-click context menu in SSMS 21 and SSMS 22. Earlier versions of SSMS are not supported.
 
 ### How it works
 
@@ -415,7 +423,7 @@ A VSIX extension that adds **"Open in Performance Studio"** to the execution pla
 1. Download `PlanViewer.Ssms.vsix` and `InstallSsmsExtension.exe` from the [latest release](https://github.com/erikdarlingdata/PerformanceStudio/releases/latest)
 2. Place them in the same folder
 3. Double-click `InstallSsmsExtension.exe`. Windows asks for permission once, to run Microsoft's VSIX installer
-4. The installer auto-detects SSMS 21 and/or SSMS 22 and installs into both
+4. The installer auto-detects SSMS 21 and/or SSMS 22 and installs into both. It looks only in the default folders under `C:\Program Files`. If SSMS is installed in another folder, double-click `PlanViewer.Ssms.vsix` instead
 5. Restart SSMS to activate the extension
 
 Release builds are signed. A signed installer installs only a `PlanViewer.Ssms.vsix` that has the same signature, so use the two files from the same release. You can also double-click `PlanViewer.Ssms.vsix` to install the extension without the installer.
