@@ -62,9 +62,7 @@ jobs:
       # references, and a matching SDK makes that resolution accurate.
       - name: Setup .NET
         if: matrix.language == 'csharp'
-        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: 10.0.x
+        uses: ./.github/actions/setup-dotnet
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6

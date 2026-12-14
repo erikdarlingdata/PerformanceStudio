@@ -1,0 +1,40 @@
+name: Set up the .NET 10 SDK
+description: >-
+  Installs the newest .NET 10.0 SDK into its own folder and fails the job unless `dotnet --version` from the repo root
+  reports a 10.0 SDK. Run it after actions/checkout, because a local action needs the checkout.
+
+runs:
+  using: composite
+  steps:
+    # A fresh folder, put first on PATH by setup-dotnet. Without it the SDK lands in the runner image's own dotnet folder,
+    # beside the SDKs the image ships (both images ship an 11.0 SDK), and the host then picks the highest SDK there.
+    - name: Choose a fresh install folder
+      shell: pwsh
+      run: |
+        "DOTNET_INSTALL_DIR=$(Join-Path $env:RUNNER_TEMP 'dotnet-10')" >> $env:GITHUB_ENV
+
+    # Studio floats on 10.0.x on purpose, to get the newest servicing release as soon as it ships.
+    - name: Install the SDK
+      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      with:
+        dotnet-version: 10.0.x
+
+    # A self-contained publish bundles the newest 10.0 runtime that the SDK doing the build knows. Before this action the
+    # builds ran on the image's SDK 11.0.100, which knows 10.0.15, so releases shipped 10.0.15 while the SDK the
+    # workflow had just installed (10.0.405) bundles 10.0.16. A job that would build on another SDK fails here.
+    - name: Check that a 10.0 SDK is the one building
+      shell: pwsh
+      run: |
+        Push-Location $env:GITHUB_WORKSPACE
+        try {
+          $actual = (& dotnet --version | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0) { throw "dotnet --version failed with exit code $LASTEXITCODE" }
+          $runtimes = @(& dotnet --list-runtimes) | Where-Object { $_ -match '^Microsoft\.NETCore\.App 10\.0\.' }
+        }
+        finally { Pop-Location }
+        if (-not $actual.StartsWith('10.0.')) {
+          Write-Host "::error title=Wrong SDK::dotnet --version reports $actual from the repo root, not a 10.0 SDK. Another SDK on the runner won, so this job would build and publish on it."
+          exit 1
+        }
+        $newest = $runtimes | Sort-Object { [version]($_ -replace '^\S+ (\d+\.\d+\.\d+).*$', '$1') } | Select-Object -Last 1
+        Write-Host "dotnet --version reports SDK $actual; newest 10.0 runtime: $newest"

@@ -55,29 +55,12 @@ jobs:
               - '**/.editorconfig'
               - '**/.globalconfig'
               - '.github/workflows/ci.yml'
+              - '.github/actions/**'
               - '.github/scripts/run-core-tests-parallel.sh'
 
       - name: Setup .NET 10.0
         if: steps.filter.outputs.code == 'true'
-        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: 10.0.x
-
-      - name: Check that a 10.0 SDK is the one building
-        if: steps.filter.outputs.code == 'true'
-        shell: pwsh
-        run: |
-          Push-Location $env:GITHUB_WORKSPACE
-          try {
-            $actual = (& dotnet --version | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0) { throw "dotnet --version failed with exit code $LASTEXITCODE" }
-          }
-          finally { Pop-Location }
-          if (-not $actual.StartsWith('10.0.')) {
-            Write-Host "::error title=Wrong SDK::dotnet --version reports $actual from the repo root, not a 10.0 SDK."
-            exit 1
-          }
-          Write-Host "dotnet --version reports SDK $actual"
+        uses: ./.github/actions/setup-dotnet
 
       - name: Restore solution
         if: steps.filter.outputs.code == 'true'

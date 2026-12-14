@@ -60,9 +60,7 @@ jobs:
       # window lapsed. Nothing before the signing step publishes anything now.
 
       - name: Setup .NET 10.0
-        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: 10.0.x
+        uses: ./.github/actions/setup-dotnet
 
       # pwsh (the Windows default) reports only the last command's exit code,
       # so each command checks its own.
@@ -618,6 +616,8 @@ jobs:
           name: release-assets
           path: releases
 
+      # Plain setup-dotnet on purpose: this job builds nothing (it only installs vpk),
+      # and it has no checkout, so it cannot use the local ./.github/actions/setup-dotnet.
       - name: Setup .NET 10.0
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
