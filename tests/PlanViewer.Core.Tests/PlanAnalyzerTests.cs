@@ -1974,6 +1974,45 @@ public class PlanAnalyzerTests
     }
 
     [Fact]
+    public void Rule38_StandardEdition_Dop2_BatchMode_MaxDop0_ManyCpus_EmitsWarningWithoutCallingZeroTheProblem()
+    {
+        // MAXDOP 0 means no limit, so on 8 CPUs the Standard Edition cap is what holds DOP at 2.
+        var stmt = BuildBatchModeDop2Statement();
+        var plan = BuildSyntheticPlan(stmt);
+        var metadata = new ServerMetadata
+        {
+            Edition = "Standard Edition (64-bit)",
+            MaxDop = 0,
+            CpuCount = 8
+        };
+        PlanAnalyzer.Analyze(plan, serverMetadata: metadata);
+
+        var warnings = stmt.PlanWarnings
+            .Where(w => w.WarningType == "Standard Edition DOP Limitation").ToList();
+        Assert.Single(warnings);
+        Assert.Contains("MAXDOP is 0 (no limit) on this server with 8 CPUs", warnings[0].Message);
+        Assert.DoesNotContain("MAXDOP is set to 0", warnings[0].Message);
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(0)]
+    public void Rule38_StandardEdition_Dop2_BatchMode_MaxDop0_TwoOrUnknownCpus_NoWarning(int cpuCount)
+    {
+        var stmt = BuildBatchModeDop2Statement();
+        var plan = BuildSyntheticPlan(stmt);
+        var metadata = new ServerMetadata
+        {
+            Edition = "Standard Edition (64-bit)",
+            MaxDop = 0,
+            CpuCount = cpuCount
+        };
+        PlanAnalyzer.Analyze(plan, serverMetadata: metadata);
+
+        Assert.DoesNotContain(stmt.PlanWarnings, w => w.WarningType == "Standard Edition DOP Limitation");
+    }
+
+    [Fact]
     public void Rule38_StandardEdition_Dop2_BatchMode_MaxDop2_NoWarning()
     {
         // MAXDOP=2 means the limitation isn't biting — DOP matches MAXDOP
