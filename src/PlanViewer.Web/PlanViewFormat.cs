@@ -69,7 +69,9 @@ public static class PlanViewFormat
     {
         if (node == null) return false;
         foreach (var w in node.Warnings)
-            if (w.Type.EndsWith(" Spill", StringComparison.Ordinal)) return true;
+            // "Sort Spill", "Hash Spill", "Exchange Spill", "Spill to TempDb" and "Spill Occurred";
+            // the same test the HTML export uses.
+            if (w.Type.Contains("Spill", StringComparison.Ordinal)) return true;
         foreach (var child in node.Children)
             if (HasSpillInTree(child)) return true;
         return false;

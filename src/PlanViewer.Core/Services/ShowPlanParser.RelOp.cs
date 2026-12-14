@@ -699,7 +699,7 @@ public static partial class ShowPlanParser
             long totalLobLogicalReads = 0, totalLobPhysicalReads = 0, totalLobReadAheads = 0;
             long totalSegmentReads = 0, totalSegmentSkips = 0;
             long totalUdfCpu = 0, maxUdfElapsed = 0;
-            long maxInputMemoryGrant = 0, maxOutputMemoryGrant = 0, maxUsedMemoryGrant = 0;
+            long totalInputMemoryGrant = 0, totalOutputMemoryGrant = 0, totalUsedMemoryGrant = 0;
             string? actualExecMode = null;
             // Whether any thread carries ActualRowsRead: older builds write none, and a sum of 0 cannot
             // say whether the scan read nothing or the plan never recorded it.
@@ -732,13 +732,13 @@ public static partial class ShowPlanParser
                 var udfElapsed = ParseLong(thread.Attribute("UdfElapsedTime")?.Value);
                 if (udfElapsed > maxUdfElapsed) maxUdfElapsed = udfElapsed;
 
-                // Per-operator memory grant (same value on all threads, take max)
+                // Per-operator memory grant: each thread reports its own share, so the operator figure is the sum
                 var inputMem = ParseLong(thread.Attribute("InputMemoryGrant")?.Value);
                 var outputMem = ParseLong(thread.Attribute("OutputMemoryGrant")?.Value);
                 var usedMem = ParseLong(thread.Attribute("UsedMemoryGrant")?.Value);
-                if (inputMem > maxInputMemoryGrant) maxInputMemoryGrant = inputMem;
-                if (outputMem > maxOutputMemoryGrant) maxOutputMemoryGrant = outputMem;
-                if (usedMem > maxUsedMemoryGrant) maxUsedMemoryGrant = usedMem;
+                totalInputMemoryGrant += inputMem;
+                totalOutputMemoryGrant += outputMem;
+                totalUsedMemoryGrant += usedMem;
 
                 actualExecMode ??= thread.Attribute("ActualExecutionMode")?.Value;
 
@@ -773,9 +773,9 @@ public static partial class ShowPlanParser
             node.ActualSegmentSkips = totalSegmentSkips;
             node.UdfCpuTimeMs = totalUdfCpu;
             node.UdfElapsedTimeMs = maxUdfElapsed;
-            node.InputMemoryGrantKB = maxInputMemoryGrant;
-            node.OutputMemoryGrantKB = maxOutputMemoryGrant;
-            node.UsedMemoryGrantKB = maxUsedMemoryGrant;
+            node.InputMemoryGrantKB = totalInputMemoryGrant;
+            node.OutputMemoryGrantKB = totalOutputMemoryGrant;
+            node.UsedMemoryGrantKB = totalUsedMemoryGrant;
 
             // Store per-thread data for parallel skew analysis
             foreach (var thread in runtimeEl.Elements(Ns + "RunTimeCountersPerThread"))
