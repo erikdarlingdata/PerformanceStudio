@@ -13,11 +13,18 @@ internal sealed class StorageCheck
     /// <summary>
     /// The production limit: 1,800 MiB of pages in use. Two sums set it, using the limits in
     /// <see cref="ShareLimits"/>.
-    /// (a) It must hold everything the daily budgets let in, with 10 percent to spare. Short shares (up
-    /// to 7 days) from 8 UTC days can be alive at once: 36 MiB x 8 = 288 MiB. Long shares (up to 365
-    /// days) from 366 days: 3 MiB x 366 = 1,098 MiB. Page views are kept 90 days, 2,000 a day, at most
-    /// 1,300 bytes a row with multi-byte text: 180,000 x 1,300 = 223 MiB. Together 1,609 MiB; with 10
-    /// percent to spare (x 1.1), 1,770 MiB, under the limit.
+    /// (a) It is the bound on the store. The daily budgets do not keep the store under it: a share can
+    /// live up to 365 days whatever its size, so 36 MiB a day (the global budget) could add up to far more
+    /// than 1,800 MiB. At the global budget used in full every day, the store reaches the limit in about
+    /// 50 days (1,800 / 36). That is accepted. At the limit, new shares are refused (507) until the
+    /// cleanup deletes expired plans. No accepted share is removed before the expiry its sender chose.
+    /// So a full store costs people the ability to share for a time. It does not cost them shares they
+    /// already made. Page views are not stored while the store is full either (the event endpoint
+    /// answers 200 and drops them), so the dashboard shows none for that time. Reading shares, the
+    /// cleanup and deletes need no room and keep working. This was chosen so that every expiry the web
+    /// page offers (1 day to 1 year) works for any plan the
+    /// 10 MiB body limit accepts. Page views alone are kept 90 days, 2,000 a day, at most 1,300 bytes a
+    /// row with multi-byte text: 180,000 x 1,300 = 223 MiB, well under the limit.
     /// (b) The 40 GB disk (38 GB, 28 GiB set aside here) also holds a nightly job's 14 compressed dumps
     /// of the database and up to 3 uncompressed copies made at deploy time. Random printable text
     /// compresses only to about 82 percent. So the disk holds the store x (1 + 14 x 0.82 + 3) = 15.48

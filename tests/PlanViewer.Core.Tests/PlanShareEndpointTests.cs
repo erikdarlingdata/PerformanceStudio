@@ -225,7 +225,7 @@ public class PlanShareEndpointTests
     [Fact]
     public async Task Share_WhenTheDeclaredLengthIsOverTheGlobalBudget_IsRefusedBeforeTheBodyIsParsed()
     {
-        using var app = new PlanShareApp(globalDailyUploadBytes: 10, globalLongDailyUploadBytes: 10);
+        using var app = new PlanShareApp(globalDailyUploadBytes: 10);
 
         // Not JSON: a 400 would mean the body was parsed before the budget check
         var (status, reply) = await Send(app.CreateClient(), Post, "/api/share", Caller, "not json at all");
@@ -508,7 +508,7 @@ public class PlanShareEndpointTests
     [Fact]
     public async Task Share_WhenTheDeclaredLengthIsOverTheBudget_IsRefusedBeforeTheBodyIsParsed()
     {
-        using var app = new PlanShareApp(dailyUploadBytes: 10, longDailyUploadBytes: 10);
+        using var app = new PlanShareApp(dailyUploadBytes: 10);
 
         // Not JSON: a 400 would mean the body was parsed before the budget check
         var (status, reply) = await Send(app.CreateClient(), Post, "/api/share", Caller, "not json at all");
