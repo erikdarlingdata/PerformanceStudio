@@ -212,26 +212,37 @@ public static class AnalyzeCommand
         string planXml;
         string source;
 
-        if (stdin || (file == null && Console.IsInputRedirected))
+        try
         {
-            planXml = await Console.In.ReadToEndAsync();
-            source = "stdin";
-        }
-        else if (file != null)
-        {
-            if (!file.Exists)
+            if (stdin || (file == null && Console.IsInputRedirected))
             {
-                Console.Error.WriteLine($"File not found: {file.FullName}");
+                planXml = await PlanXml.ReadLimitedAsync(Console.In);
+                source = "stdin";
+            }
+            else if (file != null)
+            {
+                if (!file.Exists)
+                {
+                    Console.Error.WriteLine($"File not found: {file.FullName}");
+                    Environment.ExitCode = 1;
+                    return;
+                }
+
+                // Refused by length before it is read, and the read stops at the plan size limit.
+                planXml = await PlanXml.ReadFileAsync(file.FullName);
+                source = file.Name;
+            }
+            else
+            {
+                Console.Error.WriteLine("Provide a .sqlplan file path or use --stdin");
                 Environment.ExitCode = 1;
                 return;
             }
-
-            planXml = await File.ReadAllTextAsync(file.FullName);
-            source = file.Name;
         }
-        else
+        catch (System.Xml.XmlException ex)
         {
-            Console.Error.WriteLine("Provide a .sqlplan file path or use --stdin");
+            // The plan is over the size limit: the same message the parser gives for it.
+            Console.Error.WriteLine($"Could not parse the plan XML: {ex.Message}");
             Environment.ExitCode = 1;
             return;
         }
