@@ -76,29 +76,26 @@ var analyticsRateLimiter = new RateLimiter(maxRequests: 30, windowSeconds: 60);
 var readRateLimiter = new RateLimiter(maxRequests: 120, windowSeconds: 60);
 
 // --- Storage limit and daily upload budget ---
-// Shares are refused (507) once the database uses 2 GiB of pages (see StorageCheck.DefaultMaxBytes
-// for why it is not larger: the 40 GB disk also holds 14 nightly dumps of the database).
-// Three budgets cap the plan data stored per UTC day. The per-client one is 100 MB per client key
-// (429 after that). The two global ones cap all clients together (503 after that), split by how long
-// a share lives, because a share can live for 365 days and one flood of long-lived shares would
-// otherwise fill the store and refuse every new share until they expire:
-//   - shares of up to 7 days: 80 MB a day. At most 7 days of these are alive, 560 MB.
-//   - shares over 7 days: 3 MB a day. At most 365 days of these are alive, about 1.1 GB.
-// The two together stay under the 2 GiB limit with room left for page views, so a flood of
-// long-lived shares can never use the room short-lived shares need. Real use is about 14 live plans.
-// All are in memory and start again at zero on a restart.
-// PlanShare:MaxDatabaseBytes, PlanShare:DailyUploadBytes, PlanShare:GlobalDailyUploadBytes (the
-// up-to-7-days one) and PlanShare:GlobalLongDailyUploadBytes override the limits, which lets the
-// endpoint tests use small values. PlanShare:MaxConcurrentShares and PlanShare:DailyEventLimit
-// override the two limits below.
-const long DailyUploadBytes = 100L * 1024 * 1024;
-const long GlobalDailyUploadBytes = 80L * 1024 * 1024;
-const long GlobalLongDailyUploadBytes = 3L * 1024 * 1024;
-// A share that lives longer than this many days counts against the long-lived budget
-const int ShortLivedMaxDays = 7;
+// Shares are refused (507) once the database uses 1,600 MiB of pages (see StorageCheck.DefaultMaxBytes
+// for the sums: the 40 GB disk also holds 14 nightly dumps of the database and the deploy copies).
+// Four budgets cap the plan data stored per UTC day, split by how long a share lives, because a share
+// can live for 90 days and a flood of long-lived shares would otherwise fill the store and refuse every
+// new share until they expire. The values are in ShareLimits:
+//   - shares of up to 7 days: 16 MiB a day for each client key, 80 MiB a day for all clients together.
+//   - shares over 7 days: 2 MiB a day for each client key, 6 MiB a day for all clients together.
+// A client key past its own budget gets 429, and a spent global budget gives 503. A client's allowance
+// is a small part of the global one, so one client cannot use up everyone's sharing for the day. A
+// share is charged at least ShareLimits.MinShareCharge bytes, because a stored row costs about 150 bytes
+// whatever the body length. All are in memory and start again at zero on a restart.
+// PlanShare:MaxDatabaseBytes, PlanShare:DailyUploadBytes (per client, up to 7 days),
+// PlanShare:LongDailyUploadBytes (per client, over 7 days), PlanShare:GlobalDailyUploadBytes (up to 7
+// days) and PlanShare:GlobalLongDailyUploadBytes override the limits, which lets the endpoint tests use
+// small values. PlanShare:MaxConcurrentShares, PlanShare:DailyEventLimit and PlanShare:ClientDailyEventLimit
+// override the limits below.
 const string GlobalBudgetKey = "all";
 const string GlobalLongBudgetKey = "all-long";
 const string ClientBudgetMessage = "Daily sharing limit reached for your network. Please try again tomorrow.";
+const string ClientLongBudgetMessage = "Daily limit for sharing more than 7 days reached for your network. Please choose a shorter expiry or try again tomorrow.";
 const string GlobalBudgetMessage = "Plan sharing has reached today's overall limit. Please try again tomorrow.";
 const string GlobalLongBudgetMessage = "Sharing for more than 7 days has reached today's overall limit. Please choose a shorter expiry or try again tomorrow.";
 const string BusyMessage = "Plan sharing is busy right now. Please try again in a moment.";
@@ -107,29 +104,32 @@ const string BusyMessage = "Plan sharing is busy right now. Please try again in 
 // 2 GB: four bound the worst case near 240 MB.
 const int MaxConcurrentShares = 4;
 
-// Page views stored per UTC day, for all clients together. Real traffic is about 2,800 views over the
-// whole history of the site; the rest are dropped. The in-memory count starts again at zero on a restart.
-const long DailyEventLimit = 5000;
+// Page views stored per UTC day, per client key and for all clients together; the rest are dropped.
+// The in-memory counts start again at zero on a restart.
 const string EventBudgetKey = "events";
 
 var storageCheck = new StorageCheck(
     connectionString,
     builder.Configuration.GetValue<long?>("PlanShare:MaxDatabaseBytes") ?? StorageCheck.DefaultMaxBytes);
 var uploadBudget = new UploadBudget(
-    builder.Configuration.GetValue<long?>("PlanShare:DailyUploadBytes") ?? DailyUploadBytes);
+    builder.Configuration.GetValue<long?>("PlanShare:DailyUploadBytes") ?? ShareLimits.ClientDailyBytes);
+var clientLongUploadBudget = new UploadBudget(
+    builder.Configuration.GetValue<long?>("PlanShare:LongDailyUploadBytes") ?? ShareLimits.ClientLongDailyBytes);
 var globalUploadBudget = new UploadBudget(
-    builder.Configuration.GetValue<long?>("PlanShare:GlobalDailyUploadBytes") ?? GlobalDailyUploadBytes);
+    builder.Configuration.GetValue<long?>("PlanShare:GlobalDailyUploadBytes") ?? ShareLimits.GlobalDailyBytes);
 var globalLongUploadBudget = new UploadBudget(
-    builder.Configuration.GetValue<long?>("PlanShare:GlobalLongDailyUploadBytes") ?? GlobalLongDailyUploadBytes);
+    builder.Configuration.GetValue<long?>("PlanShare:GlobalLongDailyUploadBytes") ?? ShareLimits.GlobalLongDailyBytes);
 var eventBudget = new UploadBudget(
-    builder.Configuration.GetValue<long?>("PlanShare:DailyEventLimit") ?? DailyEventLimit);
+    builder.Configuration.GetValue<long?>("PlanShare:DailyEventLimit") ?? ShareLimits.GlobalDailyEvents);
+var clientEventBudget = new UploadBudget(
+    builder.Configuration.GetValue<long?>("PlanShare:ClientDailyEventLimit") ?? ShareLimits.ClientDailyEvents);
 var shareGate = new ShareGate(
     builder.Configuration.GetValue<int?>("PlanShare:MaxConcurrentShares") ?? MaxConcurrentShares);
 
 // Register the cleanup background service
 builder.Services.AddSingleton(new PlanDbConfig(connectionString));
 builder.Services.AddSingleton(new RateLimiters(rateLimiter, analyticsRateLimiter, readRateLimiter));
-builder.Services.AddSingleton(new UploadBudgets(uploadBudget, globalUploadBudget, globalLongUploadBudget, eventBudget));
+builder.Services.AddSingleton(new UploadBudgets(uploadBudget, clientLongUploadBudget, globalUploadBudget, globalLongUploadBudget, eventBudget, clientEventBudget));
 builder.Services.AddHostedService<CleanupService>();
 
 // Request size limit (10 MB). nginx on the server sets the same limit for /api/
@@ -163,7 +163,6 @@ app.UseForwardedHeaders(forwardedOptions);
 
 app.UseCors();
 
-const int MaxTtlDays = 365;
 
 // Longest page path an analytics event may carry. Real paths are a few characters.
 // Real paths are a few characters; the longest of 2,827 production page views was 85.
@@ -210,12 +209,14 @@ app.MapPost("/api/share", async (HttpContext ctx) =>
 
     if (ctx.Request.ContentLength is { } declared)
     {
-        if (!uploadBudget.CanCharge(client, declared))
+        // The lifetime is in the body, so only a length that fits neither budget of a kind can be
+        // refused here. A body is charged at least the floor, so a declared length is too.
+        var declaredCharge = Math.Max(declared, ShareLimits.MinShareCharge);
+        if (!uploadBudget.CanCharge(client, declaredCharge)
+            && !clientLongUploadBudget.CanCharge(client, declaredCharge))
             return Error(429, ClientBudgetMessage);
-        // The lifetime is in the body, so a length that fits neither global budget is the only one
-        // that can be refused here
-        if (!globalUploadBudget.CanCharge(GlobalBudgetKey, declared)
-            && !globalLongUploadBudget.CanCharge(GlobalLongBudgetKey, declared))
+        if (!globalUploadBudget.CanCharge(GlobalBudgetKey, declaredCharge)
+            && !globalLongUploadBudget.CanCharge(GlobalLongBudgetKey, declaredCharge))
             return Error(503, GlobalBudgetMessage);
     }
 
@@ -262,27 +263,30 @@ app.MapPost("/api/share", async (HttpContext ctx) =>
         if (scan.TtlWrongType)
             return Error(400, "ttl_days must be a number.");
         if (scan.Ttl is { } t)
-            ttlDays = Math.Clamp(t, 1, MaxTtlDays);
+            ttlDays = Math.Clamp(t, 1, ShareLimits.MaxTtlDays);
     }
     catch (JsonException)
     {
         return Error(400, "Invalid JSON");
     }
 
-    // The stored size is the UTF-8 length of the body (the same count as the string's)
-    // A share must fit both budgets. One refused by the global budget gives the client's charge
-    // back, so a spent global limit does not also eat each client's own allowance.
-    if (!uploadBudget.TryCharge(client, bytes.Length))
+    // A share is charged its UTF-8 length, or the floor if that is smaller (a row costs about 150 bytes
+    // whatever the body length). It must fit both its client's and the global budget for its lifetime:
+    // shares over 7 days draw on separate, smaller budgets, because they stay in the store much longer.
+    // One refused by the global budget gives the client's charge back, so a spent global limit does not
+    // also eat each client's own allowance.
+    var charge = Math.Max(bytes.Length, ShareLimits.MinShareCharge);
+    var longLived = ttlDays > ShareLimits.ShortLivedMaxDays;
+    var clientBudget = longLived ? clientLongUploadBudget : uploadBudget;
+    if (!clientBudget.TryCharge(client, charge))
     {
-        return Error(429, ClientBudgetMessage);
+        return Error(429, longLived ? ClientLongBudgetMessage : ClientBudgetMessage);
     }
 
-    // Shares over 7 days draw on a separate, smaller global budget: they stay in the store much longer
-    var longLived = ttlDays > ShortLivedMaxDays;
     var globalBudget = longLived ? globalLongUploadBudget : globalUploadBudget;
-    if (!globalBudget.TryCharge(longLived ? GlobalLongBudgetKey : GlobalBudgetKey, bytes.Length))
+    if (!globalBudget.TryCharge(longLived ? GlobalLongBudgetKey : GlobalBudgetKey, charge))
     {
-        uploadBudget.Refund(client, bytes.Length);
+        clientBudget.Refund(client, charge);
         return Error(503, longLived ? GlobalLongBudgetMessage : GlobalBudgetMessage);
     }
 
@@ -406,9 +410,10 @@ app.MapPost("/api/event", async (HttpContext ctx) =>
     if (storageCheck.IsFull())
         return Results.Ok();
 
-    // Past the day's limit the event is dropped the same way. Without a limit, events from a few
-    // clients can fill the store, and then sharing stops.
-    if (!eventBudget.TryCharge(EventBudgetKey, 1))
+    // Past a day's limit, for this client or for all clients together, the event is dropped the same way.
+    // Without limits, events from a few clients can fill the store, and then sharing stops.
+    if (!clientEventBudget.TryCharge(ClientKey.From(ctx.Connection.RemoteIpAddress), 1)
+        || !eventBudget.TryCharge(EventBudgetKey, 1))
         return Results.Ok();
 
     using var conn = new SqliteConnection(connectionString);
@@ -716,7 +721,7 @@ static IResult Error(int statusCode, string message)
 
 record PlanDbConfig(string ConnectionString);
 
-record UploadBudgets(UploadBudget Client, UploadBudget Global, UploadBudget GlobalLong, UploadBudget Events);
+record UploadBudgets(UploadBudget Client, UploadBudget ClientLong, UploadBudget Global, UploadBudget GlobalLong, UploadBudget Events, UploadBudget ClientEvents);
 
 record RateLimiters(RateLimiter Share, RateLimiter Analytics, RateLimiter Read);
 
@@ -768,7 +773,7 @@ sealed class CleanupService : BackgroundService
             using (var cmd = conn.CreateCommand())
             {
                 cmd.CommandText = "DELETE FROM page_views WHERE created_at < @cutoff";
-                cmd.Parameters.AddWithValue("@cutoff", DateTime.UtcNow.AddDays(-90).ToString("o"));
+                cmd.Parameters.AddWithValue("@cutoff", DateTime.UtcNow.AddDays(-ShareLimits.EventRetentionDays).ToString("o"));
                 var deleted = cmd.ExecuteNonQuery();
                 if (deleted > 0)
                     _logger.LogInformation("Cleaned up {Count} old page views", deleted);
@@ -782,7 +787,8 @@ sealed class CleanupService : BackgroundService
             var analyticsEvicted = _rateLimiters.Analytics.Sweep();
             var readEvicted = _rateLimiters.Read.Sweep();
             var budgetEvicted = _uploadBudgets.Client.Sweep() + _uploadBudgets.Global.Sweep()
-                + _uploadBudgets.GlobalLong.Sweep() + _uploadBudgets.Events.Sweep();
+                + _uploadBudgets.ClientLong.Sweep() + _uploadBudgets.GlobalLong.Sweep()
+                + _uploadBudgets.Events.Sweep() + _uploadBudgets.ClientEvents.Sweep();
             if (shareEvicted + analyticsEvicted + readEvicted + budgetEvicted > 0)
                 _logger.LogInformation(
                     "Evicted {Share} share + {Analytics} analytics + {Read} read rate-limit keys and {Budget} upload-budget keys",

@@ -11,14 +11,21 @@ namespace PlanShare;
 internal sealed class StorageCheck
 {
     /// <summary>
-    /// The production limit: 2 GiB of pages in use. The production disk is 40 GB, and a nightly job
-    /// keeps 14 compressed dumps of this database on the same disk. Text that cannot be compressed
-    /// stays near 75 percent of its size, so a full store costs about 1 + 14 x 0.75 = 11.5 times its
-    /// size on disk, and with one copy made at deploy time, 12.5 times. At 2 GiB that is about 25 GiB:
-    /// it leaves room for the operating system and the logs. The old limit of 10 GiB could not be
-    /// reached before the disk was full.
+    /// The production limit: 1,600 MiB of pages in use. Two sums set it, using the limits in
+    /// <see cref="ShareLimits"/>.
+    /// (a) It must hold everything the daily budgets let in, with about 10 percent to spare.
+    /// Short shares (up to 7 days) from 8 UTC days can be alive at once: 80 MiB x 8 = 640 MiB. Long
+    /// shares (up to 90 days) from 91 days: 6 MiB x 91 = 546 MiB. Page views are kept 90 days, 2,000 a
+    /// day, at most 1,300 bytes a row with multi-byte text: 180,000 x 1,300 = 223 MiB. Together 1,409
+    /// MiB; with 10 percent to spare, 1,550 MiB.
+    /// (b) The 40 GB disk (38 GB, 28 GiB set aside here) also holds a nightly job's 14 compressed dumps
+    /// of the database and up to 3 uncompressed copies made at deploy time. Random printable text
+    /// compresses only to about 82 percent. So the disk holds the store x (1 + 14 x 0.82 + 3) = 15.48
+    /// times its size: at 1,600 MiB that is 24,768 MiB, 24.2 GiB, which fits in 28 GiB. 1,809 MiB is the
+    /// most that fits.
+    /// The old limit of 10 GiB could not be reached before the disk was full.
     /// </summary>
-    public const long DefaultMaxBytes = 2L * 1024 * 1024 * 1024;
+    public const long DefaultMaxBytes = 1600L * 1024 * 1024;
 
     private readonly string _connectionString;
     private readonly long _maxBytes;

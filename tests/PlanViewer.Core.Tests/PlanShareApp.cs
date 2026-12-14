@@ -22,6 +22,8 @@ internal sealed class PlanShareApp : WebApplicationFactory<UploadBudget>
     private readonly long? _globalLongDailyUploadBytes;
     private readonly int? _maxConcurrentShares;
     private readonly long? _dailyEventLimit;
+    private readonly long? _longDailyUploadBytes;
+    private readonly long? _clientDailyEventLimit;
     private readonly bool _dropContentLength;
 
     /// <param name="dropContentLength">
@@ -29,8 +31,11 @@ internal sealed class PlanShareApp : WebApplicationFactory<UploadBudget>
     /// works out a length for every body it sends, so this is the only way to send one without.
     /// </param>
     public PlanShareApp(long? maxDatabaseBytes = null, long? dailyUploadBytes = null, bool dropContentLength = false, long? globalDailyUploadBytes = null,
-        long? globalLongDailyUploadBytes = null, int? maxConcurrentShares = null, long? dailyEventLimit = null)
+        long? globalLongDailyUploadBytes = null, int? maxConcurrentShares = null, long? dailyEventLimit = null,
+        long? longDailyUploadBytes = null, long? clientDailyEventLimit = null)
     {
+        _longDailyUploadBytes = longDailyUploadBytes;
+        _clientDailyEventLimit = clientDailyEventLimit;
         _globalLongDailyUploadBytes = globalLongDailyUploadBytes;
         _maxConcurrentShares = maxConcurrentShares;
         _dailyEventLimit = dailyEventLimit;
@@ -65,6 +70,10 @@ internal sealed class PlanShareApp : WebApplicationFactory<UploadBudget>
             builder.UseSetting("PlanShare:GlobalDailyUploadBytes", global.ToString());
         if (_globalLongDailyUploadBytes is { } globalLong)
             builder.UseSetting("PlanShare:GlobalLongDailyUploadBytes", globalLong.ToString());
+        if (_longDailyUploadBytes is { } clientLong)
+            builder.UseSetting("PlanShare:LongDailyUploadBytes", clientLong.ToString());
+        if (_clientDailyEventLimit is { } clientEvents)
+            builder.UseSetting("PlanShare:ClientDailyEventLimit", clientEvents.ToString());
         if (_maxConcurrentShares is { } slots)
             builder.UseSetting("PlanShare:MaxConcurrentShares", slots.ToString());
         if (_dailyEventLimit is { } events)

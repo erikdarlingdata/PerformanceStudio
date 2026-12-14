@@ -97,6 +97,22 @@ public class PlanShareLimitsTests
         Assert.Equal(3, app.Count("page_views"));
     }
 
+    [Fact]
+    public async Task Event_OneClientPastItsDailyLimit_IsDropped_WhileAnotherClientIsStillCounted()
+    {
+        using var app = new PlanShareApp(clientDailyEventLimit: 2);
+        var http = app.CreateClient();
+
+        for (var i = 0; i < 4; i++)
+        {
+            var (status, _) = await Send(http, "/api/event", "203.0.113.1", """{"path":"/"}""");
+            Assert.Equal(HttpStatusCode.OK, status);
+        }
+        await Send(http, "/api/event", "203.0.113.2", """{"path":"/"}""");
+
+        Assert.Equal(3, app.Count("page_views"));
+    }
+
     // --- Share bodies read at once ---
 
     [Fact]
@@ -151,12 +167,28 @@ public class PlanShareLimitsTests
     // --- Store size ---
 
     [Fact]
-    public void StoreLimit_LeavesRoomForTheNightlyDumpsOnTheSameDisk()
+    public void StoreLimit_HoldsEverythingTheBudgetsLetIn_WithTenPercentToSpare()
     {
-        // 14 dumps at about 75 percent of the database, the live database and one copy made at
-        // deploy time, on a 40 GB disk: the limit must be well under 3 GiB
-        Assert.True(StorageCheck.DefaultMaxBytes <= 2L * 1024 * 1024 * 1024);
-        Assert.True(StorageCheck.DefaultMaxBytes * (2 + 14 * 0.75) < 30d * 1024 * 1024 * 1024);
+        // The worst case: every daily budget used every day, for as long as each kind of row is kept
+        Assert.True(ShareLimits.WorstCaseStoreBytes * 1.1 <= StorageCheck.DefaultMaxBytes,
+            $"worst case {ShareLimits.WorstCaseStoreBytes} bytes, limit {StorageCheck.DefaultMaxBytes}");
+    }
+
+    [Fact]
+    public void StoreLimit_LeavesRoomForTheNightlyDumpsAndDeployCopiesOnTheSameDisk()
+    {
+        // The store, 14 nightly dumps at 82 percent of its size each (random printable text compresses no
+        // better) and 3 uncompressed deploy copies must fit in 28 GiB
+        var onDisk = StorageCheck.DefaultMaxBytes * (1 + 14 * 0.82 + 3);
+        Assert.True(onDisk <= 28d * 1024 * 1024 * 1024, $"{onDisk / (1024d * 1024 * 1024):F1} GiB");
+    }
+
+    [Fact]
+    public void Budgets_AGlobalBudgetIsSeveralClientsWorth_SoOneClientCannotSpendItAlone()
+    {
+        Assert.True(ShareLimits.ClientDailyBytes * 4 <= ShareLimits.GlobalDailyBytes);
+        Assert.True(ShareLimits.ClientLongDailyBytes * 3 <= ShareLimits.GlobalLongDailyBytes);
+        Assert.True(ShareLimits.ClientDailyEvents * 10 <= ShareLimits.GlobalDailyEvents);
     }
 
     // --- Daily budget by lifetime ---
@@ -183,22 +215,143 @@ public class PlanShareLimitsTests
     }
 
     [Fact]
-    public async Task Share_LongLivedBudgetSpent_StillAcceptsShortSharesAndDoesNotSpendTheClientAllowance()
+    public async Task Share_LongLivedBudgetSpent_StillAcceptsShortShares_AndARefusedLongShareGivesTheClientChargeBack()
     {
-        var longShare = """{"result":{},"ttl_days":30}""";
-        var size = Encoding.UTF8.GetByteCount(longShare);
-        using var app = new PlanShareApp(dailyUploadBytes: size + Encoding.UTF8.GetByteCount(SmallShare), globalLongDailyUploadBytes: size);
+        var charge = ShareLimits.MinShareCharge;
+        const string longShare = """{"result":{},"ttl_days":30}""";
+        // Each client may send one long share, and all clients together one
+        using var app = new PlanShareApp(longDailyUploadBytes: charge, globalLongDailyUploadBytes: charge);
         var http = app.CreateClient();
 
-        var (first, _) = await Send(http, "/api/share", Caller, longShare);
-        var (refused, _) = await Send(http, "/api/share", Caller, longShare);
-        // The refused long share gave its client charge back, so the same client can still send a short one
-        var (shortShare, _) = await Send(http, "/api/share", Caller, SmallShare);
+        var (first, _) = await Send(http, "/api/share", "203.0.113.1", longShare);
+        var (refused, _) = await Send(http, "/api/share", "203.0.113.2", longShare);
+        // Had the refusal kept its client charge, this would be a client 429
+        var (refusedAgain, _) = await Send(http, "/api/share", "203.0.113.2", longShare);
+        var (shortShare, _) = await Send(http, "/api/share", "203.0.113.2", SmallShare);
 
         Assert.Equal(HttpStatusCode.OK, first);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, refused);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, refusedAgain);
         Assert.Equal(HttpStatusCode.OK, shortShare);
         Assert.Equal(2, app.Count("plans"));
+    }
+
+    [Fact]
+    public async Task Share_OneClient_CannotSpendTheGlobalShortBudget()
+    {
+        var charge = ShareLimits.MinShareCharge;
+        // A client may send two, all clients together five
+        using var app = new PlanShareApp(dailyUploadBytes: charge * 2, globalDailyUploadBytes: charge * 5);
+        var http = app.CreateClient();
+
+        var (a1, _) = await Send(http, "/api/share", "203.0.113.1", SmallShare);
+        var (a2, _) = await Send(http, "/api/share", "203.0.113.1", SmallShare);
+        var (a3, reply) = await Send(http, "/api/share", "203.0.113.1", SmallShare);
+
+        Assert.Equal(HttpStatusCode.OK, a1);
+        Assert.Equal(HttpStatusCode.OK, a2);
+        Assert.Equal(HttpStatusCode.TooManyRequests, a3);
+        Assert.Equal("Daily sharing limit reached for your network. Please try again tomorrow.", ErrorText(reply));
+        // Other clients still share: the first client left three of the five
+        for (var i = 2; i <= 4; i++)
+        {
+            var (other, _) = await Send(http, "/api/share", $"203.0.113.{i}", SmallShare);
+            Assert.Equal(HttpStatusCode.OK, other);
+        }
+    }
+
+    [Fact]
+    public async Task Share_OneClient_CannotSpendTheGlobalLongLivedBudget()
+    {
+        var charge = ShareLimits.MinShareCharge;
+        const string longShare = """{"result":{},"ttl_days":30}""";
+        // A client may send one long share, all clients together three
+        using var app = new PlanShareApp(longDailyUploadBytes: charge, globalLongDailyUploadBytes: charge * 3);
+        var http = app.CreateClient();
+
+        var (a1, _) = await Send(http, "/api/share", "203.0.113.1", longShare);
+        var (a2, reply) = await Send(http, "/api/share", "203.0.113.1", longShare);
+
+        Assert.Equal(HttpStatusCode.OK, a1);
+        Assert.Equal(HttpStatusCode.TooManyRequests, a2);
+        Assert.Equal(
+            "Daily limit for sharing more than 7 days reached for your network. Please choose a shorter expiry or try again tomorrow.",
+            ErrorText(reply));
+        for (var i = 2; i <= 3; i++)
+        {
+            var (other, _) = await Send(http, "/api/share", $"203.0.113.{i}", longShare);
+            Assert.Equal(HttpStatusCode.OK, other);
+        }
+    }
+
+    // --- The charge for a small share ---
+
+    [Fact]
+    public async Task Share_ASmallBody_IsChargedTheFloor()
+    {
+        // The body is under 100 bytes. Charged by length, two would fit in the client's budget.
+        using var app = new PlanShareApp(dailyUploadBytes: ShareLimits.MinShareCharge);
+        var http = app.CreateClient();
+
+        var (first, _) = await Send(http, "/api/share", Caller, SmallShare);
+        var (second, _) = await Send(http, "/api/share", Caller, SmallShare);
+
+        Assert.Equal(HttpStatusCode.OK, first);
+        Assert.Equal(HttpStatusCode.TooManyRequests, second);
+    }
+
+    [Fact]
+    public async Task Share_ASmallBodyRefusedByTheGlobalBudget_GivesBackTheFloorToTheClient()
+    {
+        var charge = ShareLimits.MinShareCharge;
+        // The client may send two, all clients together one
+        using var app = new PlanShareApp(dailyUploadBytes: charge * 2, globalDailyUploadBytes: charge);
+        var http = app.CreateClient();
+
+        var (first, _) = await Send(http, "/api/share", Caller, SmallShare);
+        var (second, _) = await Send(http, "/api/share", Caller, SmallShare);
+        // Had the refund been the body length only, the client's budget would be gone: 429
+        var (third, _) = await Send(http, "/api/share", Caller, SmallShare);
+
+        Assert.Equal(HttpStatusCode.OK, first);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, second);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, third);
+    }
+
+    [Fact]
+    public async Task Share_ASmallDeclaredLength_IsChecked_AsTheFloor_BeforeTheBodyIsParsed()
+    {
+        // Budgets just under the floor, and a body of a few bytes that is not JSON: a 400 would mean the
+        // length was checked as its own
+        using var app = new PlanShareApp(
+            globalDailyUploadBytes: ShareLimits.MinShareCharge - 1,
+            globalLongDailyUploadBytes: ShareLimits.MinShareCharge - 1);
+
+        var (status, _) = await Send(app.CreateClient(), "/api/share", Caller, "not json at all");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, status);
+    }
+
+    // --- The lifetime ---
+
+    [Theory]
+    [InlineData(365)]
+    [InlineData(91)]
+    public async Task Share_ALifetimeOver90Days_IsShortenedTo90(int ttlDays)
+    {
+        using var app = new PlanShareApp();
+        var before = DateTime.UtcNow;
+
+        var (status, reply) = await Send(app.CreateClient(), "/api/share", Caller, $$"""{"result":{},"ttl_days":{{ttlDays}}}""");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        using var doc = JsonDocument.Parse(reply);
+        var expires = doc.RootElement.GetProperty("expires_at").GetString();
+        Assert.Contains(expires, new[]
+        {
+            before.AddDays(90).ToString("yyyy-MM-dd"),
+            DateTime.UtcNow.AddDays(90).ToString("yyyy-MM-dd")
+        });
     }
 
     // --- The stats page ---
