@@ -18,18 +18,19 @@ namespace PlanViewer.App.Controls;
 public partial class QueryStoreHistoryControl : UserControl
 {
 	/// <summary>
-	/// Returns the plan hash of the currently selected row(s), or null if none.
+	/// Returns the plan hash of the selection on one surface, or null if that surface has none.
+	/// History has two selections, the grid's and the chart's, and they are not kept in step: a chart
+	/// click highlights grid rows but leaves the grid's own selected row alone. The menu therefore
+	/// reads only the surface it was opened on, so the plan loaded is the one the user is pointing at.
 	/// </summary>
-	private string? GetSelectedPlanHash()
+	internal string? GetSelectedPlanHash(bool fromChart)
 	{
-		// From grid selection
-		if (HistoryDataGrid.SelectedItem is QueryStoreHistoryRow row)
-			return row.QueryPlanHash;
+		if (!fromChart)
+			return (HistoryDataGrid.SelectedItem as QueryStoreHistoryRow)?.QueryPlanHash;
 
-		// From chart selection
 		if (_selectedRowIndices.Count > 0)
 		{
-			var idx = _selectedRowIndices.First();
+			var idx = _selectedRowIndices.Min();
 			if (idx >= 0 && idx < _historyData.Count)
 				return _historyData[idx].QueryPlanHash;
 		}
@@ -37,13 +38,13 @@ public partial class QueryStoreHistoryControl : UserControl
 		return null;
 	}
 
-	private ContextMenu CreatePlanContextMenu()
+	private ContextMenu CreatePlanContextMenu(bool fromChart)
 	{
 		var loadFirstItem = new MenuItem { Header = "Load Oldest Plan for This Hash" };
 		var loadLastItem = new MenuItem { Header = "Load Newest Plan for This Hash" };
 
-		loadFirstItem.Click += (_, _) => LoadPlanFromSelection(oldest: true);
-		loadLastItem.Click += (_, _) => LoadPlanFromSelection(oldest: false);
+		loadFirstItem.Click += (_, _) => LoadPlanFromSelection(oldest: true, fromChart);
+		loadLastItem.Click += (_, _) => LoadPlanFromSelection(oldest: false, fromChart);
 
 		var menu = new ContextMenu
 		{
@@ -52,7 +53,7 @@ public partial class QueryStoreHistoryControl : UserControl
 
 		menu.Opening += (_, _) =>
 		{
-			var hasSelection = GetSelectedPlanHash() != null;
+			var hasSelection = GetSelectedPlanHash(fromChart) != null;
 			foreach (var item in menu.Items.OfType<MenuItem>())
 				item.IsEnabled = hasSelection;
 		};
@@ -62,22 +63,24 @@ public partial class QueryStoreHistoryControl : UserControl
 
 	private void BuildContextMenu()
 	{
-		HistoryDataGrid.ContextMenu = CreatePlanContextMenu();
-		HistoryChart.ContextMenu = CreatePlanContextMenu();
+		HistoryDataGrid.ContextMenu = CreatePlanContextMenu(fromChart: false);
+		HistoryChart.ContextMenu = CreatePlanContextMenu(fromChart: true);
 	}
 
-	private async void LoadPlanFromSelection(bool oldest)
+	private async void LoadPlanFromSelection(bool oldest, bool fromChart)
 	{
 		if (_isLoadingPlan) return;
-		var planHash = GetSelectedPlanHash();
+		var planHash = GetSelectedPlanHash(fromChart);
 		if (string.IsNullOrEmpty(planHash)) return;
 
 		_isLoadingPlan = true;
 		StatusText.Text = "Loading plan…";
 		try
 		{
-			var plan = await QueryStoreService.FetchPlanByHashAsync(
-				_connectionString, planHash, oldest, queryHash: _queryHash);
+			var plan = PlanFetcher != null
+				? await PlanFetcher(planHash, oldest)
+				: await QueryStoreService.FetchPlanByHashAsync(
+					_connectionString, planHash, oldest, queryHash: _queryHash);
 
 			if (plan == null || string.IsNullOrEmpty(plan.PlanXml))
 			{
