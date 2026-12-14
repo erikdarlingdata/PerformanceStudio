@@ -54,6 +54,19 @@ public partial class TimeRangeSlicerControl : UserControl
     private double _selectRectCurrentX;  // canvas-x of current pointer during drag-select
 
     private string _activeFilterTag; // tag from user settings
+
+    /// <summary>
+    /// True while the current selection is the one a preset button (or the default from settings)
+    /// produced and nothing has moved it since. <see cref="_activeFilterTag"/> alone cannot say
+    /// this: it holds the settings default from construction, before any selection exists, so a
+    /// grid opened on a range handed in from outside (the Overview drill-down) has a preset tag
+    /// and a custom range at the same time.
+    /// </summary>
+    private bool _selectionIsPreset;
+
+    /// <summary>The preset tag whose button is lit ("0" for a custom range). Internal for tests.</summary>
+    internal string ActiveFilterTag => _activeFilterTag;
+
     private DispatcherTimer? _rangeChangedDebounce;
 
     public event EventHandler<TimeRangeChangedEventArgs>? RangeChanged;
@@ -81,28 +94,37 @@ public partial class TimeRangeSlicerControl : UserControl
         _data = data;
         _metric = metric;
 
-        if (selectionStart.HasValue && selectionEnd.HasValue && _data.Count >= 2)
+        /* A selection that came from a preset (24h, 7d, ...) is not a range to keep: it is a window
+           that ends "now", and a refresh that maps the old instants into the new buckets leaves its
+           end on the old edge, so the newest bucket never shows while the preset button stays lit.
+           Re-apply the preset instead. A range handed in from outside is the other case: the
+           Overview drill-down sets the grid's starting range while the settings default is still
+           the active tag, and nothing has been selected yet, so _selectionIsPreset is false and the
+           range is restored. */
+        if (selectionStart.HasValue && selectionEnd.HasValue && _data.Count >= 2 && !_selectionIsPreset)
         {
             // Restore a previous selection
             _rangeStart = GetNormFromDateTime(selectionStart.Value);
             _rangeEnd = GetNormFromDateTime(selectionEnd.Value);
 
-            /* Same floor SetRangeFromDateTimes enforces: each end clamps into [0,1] on its own,
+            /* Same floor the custom-range popup enforces: each end clamps into [0,1] on its own,
                so a preserved range lying entirely outside the new data window maps BOTH ends to
-               the same value — a zero-width selection with collapsed handles, refreshing over an
+               the same value, a zero-width selection with collapsed handles, refreshing over an
                empty window. Reachable since the Overview re-applies its remembered range on every
                reselect: leave a session open long enough and the old range ages off the FRONT of
-               the window (both ends at 0). The second line covers the other edge — both ends at
-               1.0, where pushing the end out can do nothing — which normal aging never produces
-               (Query Store ages data off the front, so the window's end only moves forward) but a
-               server-side Query Store purge or reset between reselects does. The sibling floor in
-               SetRangeFromDateTimes needs no second half only because DescribeRangeProblem
-               rejects out-of-data ranges upstream of it; this branch has no such guard. */
-            if (_rangeEnd - _rangeStart < MinNormInterval)
-            {
-                _rangeEnd = Math.Min(1, _rangeStart + MinNormInterval);
-                _rangeStart = Math.Max(0, _rangeEnd - MinNormInterval);
-            }
+               the window (both ends at 0). The floor is two-sided because the other edge, both ends
+               at 1.0, is one where pushing the end out can do nothing. Normal aging never produces
+               it (Query Store ages data off the front, so the window's end only moves forward) but
+               a server-side Query Store purge or reset between reselects does, and so does a range
+               typed in the custom popup that lies after the last bucket. Nothing upstream rejects an
+               out-of-data range: DescribeRangeProblem only checks that both ends exist and are in
+               order. */
+            (_rangeStart, _rangeEnd) = EnforceMinimumInterval(_rangeStart, _rangeEnd, MinNormInterval);
+
+            // A restored range is a custom one, whatever tag the settings default left lit.
+            _activeFilterTag = "0";
+            _selectionIsPreset = false;
+            HighlightActiveFilter();
         }
         else
         {
@@ -119,6 +141,7 @@ public partial class TimeRangeSlicerControl : UserControl
             {
                 _rangeStart = 0;
             }
+            _selectionIsPreset = _activeFilterTag != "0";
             HighlightActiveFilter();
         }
 
@@ -172,6 +195,33 @@ public partial class TimeRangeSlicerControl : UserControl
         return Math.Clamp((idx + Math.Clamp(frac, 0, 1)) / n, 0, 1);
     }
 
+    /// <summary>
+    /// Widens a range narrower than <paramref name="minInterval"/> (one bucket) to exactly that
+    /// width, inside [0, 1]. Two-sided: pushing the end out does nothing when the start is already
+    /// at 1.0, so the start is pulled back from the end afterwards. Static and internal so the rule
+    /// can be pinned without a popup.
+    /// </summary>
+    internal static (double Start, double End) EnforceMinimumInterval(double start, double end, double minInterval)
+    {
+        if (end - start < minInterval)
+        {
+            end = Math.Min(1, start + minInterval);
+            start = Math.Max(0, end - minInterval);
+        }
+        return (start, end);
+    }
+
+    /// <summary>
+    /// The selection no longer comes from a preset: a drag, a wheel zoom, a nudge or a typed range
+    /// has moved it. Lights the Custom button and stops a refresh from snapping it back to a preset.
+    /// </summary>
+    private void MarkSelectionCustom()
+    {
+        _activeFilterTag = "0";
+        _selectionIsPreset = false;
+        HighlightActiveFilter();
+    }
+
     private double MinNormInterval
     {
         get
@@ -220,12 +270,10 @@ public partial class TimeRangeSlicerControl : UserControl
         _rangeStart = GetNormFromDateTime(startUtc!.Value);
         _rangeEnd = GetNormFromDateTime(endUtc!.Value);
 
-        // Enforce minimum interval
-        if (_rangeEnd - _rangeStart < MinNormInterval)
-            _rangeEnd = Math.Min(1, _rangeStart + MinNormInterval);
+        // Enforce minimum interval, on both sides: a range after the last bucket maps both ends to 1.0
+        (_rangeStart, _rangeEnd) = EnforceMinimumInterval(_rangeStart, _rangeEnd, MinNormInterval);
 
-        _activeFilterTag = "0";
-        HighlightActiveFilter();
+        MarkSelectionCustom();
 
         DateTimePopup.IsOpen = false;
         UpdateRangeLabel();
@@ -255,6 +303,7 @@ public partial class TimeRangeSlicerControl : UserControl
         var start = last.AddHours(-hours);
         _rangeStart = GetNormFromDateTime(start);
         _rangeEnd = 1.0;
+        _selectionIsPreset = true;
         UpdateRangeLabel();
         Redraw();
         FireRangeChanged();
@@ -936,20 +985,35 @@ public partial class TimeRangeSlicerControl : UserControl
                     _rangeStart = Math.Clamp(rx1 / w, 0, 1);
                     _rangeEnd   = Math.Clamp(rx2 / w, 0, 1);
                     // Enforce minimum interval
-                    if (_rangeEnd - _rangeStart < MinNormInterval)
-                        _rangeEnd = Math.Min(1, _rangeStart + MinNormInterval);
+                    (_rangeStart, _rangeEnd) = EnforceMinimumInterval(_rangeStart, _rangeEnd, MinNormInterval);
                 }
             }
         }
 
+        /* Every press sets a drag mode, the select rectangle included, and the origin values are
+           captured on every press. A release that left the selection where it started (a click to
+           give the slicer keyboard focus, a handle grabbed and let go, a rectangle of a few pixels)
+           changed nothing, so it must not clear the preset or fire RangeChanged, which reruns the
+           Query Store query and rebuilds the grid. The redraw still happens: it erases the
+           rectangle. Nothing but the move handler writes these fields during a drag, so exact
+           equality is enough. */
+        var moved = _rangeStart != _dragOriginRangeStart || _rangeEnd != _dragOriginRangeEnd;
+
         _dragMode = DragMode.None;
         e.Pointer.Capture(null);
-        _activeFilterTag = "0";
-        HighlightActiveFilter();
+        e.Handled = true;
+
+        if (!moved)
+        {
+            UpdateRangeLabel();
+            Redraw();
+            return;
+        }
+
+        MarkSelectionCustom();
         UpdateRangeLabel();
         Redraw();
         FireRangeChanged();
-        e.Handled = true;
     }
 
     private void Canvas_PointerWheelChanged(object? sender, PointerWheelEventArgs e)
@@ -981,8 +1045,7 @@ public partial class TimeRangeSlicerControl : UserControl
         _rangeStart = Math.Max(0, newStart);
         _rangeEnd = Math.Min(1, newEnd);
 
-        _activeFilterTag = "0";
-        HighlightActiveFilter();
+        MarkSelectionCustom();
         UpdateRangeLabel();
         Redraw();
         FireRangeChanged();
@@ -1007,9 +1070,16 @@ public partial class TimeRangeSlicerControl : UserControl
         var newStart = _rangeStart + delta;
         if (newStart < 0) newStart = 0;
         if (newStart + span > 1) newStart = 1 - span;
+        // A nudge against the edge moves nothing: keep the preset and skip the refetch.
+        if (Math.Abs(newStart - _rangeStart) <= 1e-9)
+        {
+            e.Handled = true;
+            return;
+        }
         _rangeStart = newStart;
         _rangeEnd = newStart + span;
 
+        MarkSelectionCustom();
         UpdateRangeLabel();
         Redraw();
         DebouncedFireRangeChanged();

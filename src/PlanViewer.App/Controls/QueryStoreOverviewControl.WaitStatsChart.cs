@@ -151,32 +151,29 @@ public partial class QueryStoreOverviewControl : UserControl
             }
         }
 
-        // X-axis labels at day boundaries
+        // X-axis labels at day boundaries (midnight in the display mode)
         var labelBrush = new SolidColorBrush(Color.Parse("#E4E6EB"));
-        for (int i = 0; i < n; i++)
+        foreach (var i in DayBoundaries.Indices(allHours, _serverOffset.Minutes))
         {
-            if (allHours[i].Hour == 0)
+            var xDay = i * stepX;
+            WaitStatsCanvas.Children.Add(new Line
             {
-                var xDay = i * stepX;
-                WaitStatsCanvas.Children.Add(new Line
-                {
-                    StartPoint = new Point(xDay, paddingTop),
-                    EndPoint = new Point(xDay, paddingTop + chartH),
-                    Stroke = labelBrush,
-                    StrokeThickness = 1,
-                    StrokeDashArray = [4, 4],
-                    Opacity = 0.3,
-                });
-                var tb = new TextBlock
-                {
-                    Text = TimeDisplayHelper.FormatForDisplay(allHours[i], _serverOffset.Minutes, "MM/dd"),
-                    FontSize = 8,
-                    Foreground = labelBrush,
-                };
-                Canvas.SetLeft(tb, xDay + 2);
-                Canvas.SetTop(tb, h - paddingBottom + 1);
-                WaitStatsCanvas.Children.Add(tb);
-            }
+                StartPoint = new Point(xDay, paddingTop),
+                EndPoint = new Point(xDay, paddingTop + chartH),
+                Stroke = labelBrush,
+                StrokeThickness = 1,
+                StrokeDashArray = [4, 4],
+                Opacity = 0.3,
+            });
+            var tb = new TextBlock
+            {
+                Text = TimeDisplayHelper.FormatForDisplay(allHours[i], _serverOffset.Minutes, "MM/dd"),
+                FontSize = 8,
+                Foreground = labelBrush,
+            };
+            Canvas.SetLeft(tb, xDay + 2);
+            Canvas.SetTop(tb, h - paddingBottom + 1);
+            WaitStatsCanvas.Children.Add(tb);
         }
 
         // ── Horizontal dashed average line ─────────────────────────────────

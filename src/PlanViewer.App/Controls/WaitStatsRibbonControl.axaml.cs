@@ -101,24 +101,23 @@ public partial class WaitStatsRibbonControl : UserControl
             .ToList();
         orderedCats.Add("Others");
 
-        // ── Vertical dashed lines at day boundaries (00:00) ────────────────
+        // ── Vertical dashed lines at day boundaries (midnight in the display mode) ──
+        // Collected once and shared with the labels below, so a line and its date cannot disagree.
+        var dayIndices = DayBoundaries.Indices(allHours, ServerOffset.Minutes);
         var dashBrush = TryFindBrush("SlicerLabelBrush", new SolidColorBrush(Color.Parse("#E4E6EB")));
-        for (int i = 0; i < n; i++)
+        foreach (var i in dayIndices)
         {
-            if (allHours[i].Hour == 0)
+            var lineX = i * stepX;
+            var line = new Line
             {
-                var lineX = i * stepX;
-                var line = new Line
-                {
-                    StartPoint = new Point(lineX, PaddingTop),
-                    EndPoint = new Point(lineX, PaddingTop + chartH),
-                    Stroke = dashBrush,
-                    StrokeThickness = 1,
-                    StrokeDashArray = [4, 4],
-                    Opacity = 0.5,
-                };
-                RibbonCanvas.Children.Add(line);
-            }
+                StartPoint = new Point(lineX, PaddingTop),
+                EndPoint = new Point(lineX, PaddingTop + chartH),
+                Stroke = dashBrush,
+                StrokeThickness = 1,
+                StrokeDashArray = [4, 4],
+                Opacity = 0.5,
+            };
+            RibbonCanvas.Children.Add(line);
         }
 
         // ── Stacked bars ───────────────────────────────────────────────────
@@ -240,16 +239,8 @@ public partial class WaitStatsRibbonControl : UserControl
             }
         }
 
-        // ── X-axis labels aligned to day boundaries (00:00) ────────────────
+        // ── X-axis labels aligned to day boundaries (midnight in the display mode) ──
         var labelBrush = dashBrush;
-
-        // Collect day-boundary indices
-        var dayIndices = new List<int>();
-        for (int i = 0; i < n; i++)
-        {
-            if (allHours[i].Hour == 0)
-                dayIndices.Add(i);
-        }
 
         if (dayIndices.Count > 0)
         {
