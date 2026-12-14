@@ -119,13 +119,15 @@ public class QueryStoreHistoryLayoutTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void ASmallWindowKeepsTheTableItsFloorWhileTheChartKeepsItsOwn(bool detached)
+    public void AShortWindowKeepsTheTableItsFloorWhileTheChartKeepsItsOwn(bool detached)
     {
         HeadlessUi.Run(() =>
         {
-            // A long query, so the text box takes the most height it can (160).
+            /* A long query, so the text box takes the most height it can (160), in a window short
+               enough that the app's own chrome (tab strip, toolbars) leaves the control what a
+               1280x800 main window does. */
             var history = NewHistory(queryText: new string('x', 4000));
-            var window = Host(history, 1280, 800, detached);
+            var window = Host(history, 1280, 640, detached);
             try
             {
                 Settle(window);
