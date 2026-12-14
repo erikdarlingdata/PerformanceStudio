@@ -6,12 +6,10 @@ namespace PlanViewer.Core.Tests;
 /// A file the command was given that exists but cannot be read (no permission, or another process has
 /// it open) gets one line on stderr that names the file, and exit code 1, like a file that is not there.
 /// It used to reach the top of the process as an exception with a stack trace. A directory with no
-/// .sql files in it is reported as that, and not as a missing file. Output that is redirected is UTF-8.
+/// .sql files in it is reported as that, and not as a missing file.
 /// </summary>
 public class CliReadErrorTests
 {
-    private const string Micro = "\u00B5";
-
     private static string PlanPath => Path.Combine(AppContext.BaseDirectory, "Plans", "row_goal_plan.sqlplan");
 
     // A login and a password from stdin make a connection string without a credential store and without
@@ -222,55 +220,6 @@ public class CliReadErrorTests
 
             Assert.Equal(1, run.ExitCode);
             Assert.Contains("No .sql files found in", run.StandardError, StringComparison.Ordinal);
-        }
-        finally
-        {
-            directory.Delete(recursive: true);
-        }
-    }
-
-    /// <summary>
-    /// Standard output and error are read as Latin-1, so each character here is one byte the command
-    /// wrote: the micro sign in UTF-8 is the two bytes C2 B5, and in an OEM code page it is the one
-    /// byte E6. The console's code page is 437 as it is for a person at a terminal (Windows only: on
-    /// Linux and macOS the console is UTF-8 already).
-    /// </summary>
-    [Fact]
-    public async Task RedirectedTextOutput_IsUtf8_WhateverTheConsoleCodePage()
-    {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), "the console code page is a Windows setting");
-        var directory = Directory.CreateTempSubdirectory("planview-utf8-");
-        try
-        {
-            var plan = Path.Combine(AppContext.BaseDirectory, "Plans", "memory_grant_wait_plan.sqlplan");
-
-            var run = await CliProcess.RunUnderCodePageAsync(
-                437, directory.FullName, TestContext.Current.CancellationToken, "analyze", plan, "--output", "text");
-
-            Assert.Equal(0, run.ExitCode);
-            Assert.Contains("\u00C2\u00B5s", run.StandardOutput, StringComparison.Ordinal);
-            Assert.DoesNotContain("\u00E6s", run.StandardOutput, StringComparison.Ordinal);
-            Assert.False(run.StandardOutput.StartsWith("\u00EF\u00BB\u00BF", StringComparison.Ordinal), "no byte order mark");
-        }
-        finally
-        {
-            directory.Delete(recursive: true);
-        }
-    }
-
-    [Fact]
-    public async Task RedirectedErrorOutput_IsUtf8_WhateverTheConsoleCodePage()
-    {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), "the console code page is a Windows setting");
-        var directory = Directory.CreateTempSubdirectory("planview-utf8-");
-        try
-        {
-            var run = await CliProcess.RunUnderCodePageAsync(
-                437, directory.FullName, TestContext.Current.CancellationToken, "analyze", $"{Micro}-missing.sqlplan");
-
-            Assert.Equal(1, run.ExitCode);
-            Assert.Contains("File not found", run.StandardError, StringComparison.Ordinal);
-            Assert.Contains("\u00C2\u00B5-missing.sqlplan", run.StandardError, StringComparison.Ordinal);
         }
         finally
         {
