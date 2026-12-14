@@ -259,7 +259,7 @@ public static class AnalyzeCommand
         // Covers a plan that failed to parse and a plan with no statements, with the same messages as before.
         if (PlanAnalysisRunner.ParseFailure(plan) is { } parseFailure)
         {
-            Console.Error.WriteLine(parseFailure);
+            Console.Error.WriteLine(TerminalText.Safe(parseFailure));
             Environment.ExitCode = 1;
             return;
         }
@@ -274,7 +274,7 @@ public static class AnalyzeCommand
 
         if (output == "text")
         {
-            TextFormatter.WriteText(result, Console.Out);
+            TextFormatter.WriteText(result, TerminalText.ForTerminal(Console.Out, Console.IsOutputRedirected));
         }
         else
         {
@@ -476,12 +476,12 @@ public static class AnalyzeCommand
             }
             catch (SqlException ex)
             {
-                Console.Error.WriteLine($"SQL ERROR: {ex.Message}");
+                Console.Error.WriteLine($"SQL ERROR: {TerminalText.Safe(ex.Message)}");
                 errors++;
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"ERROR: {ex.Message}");
+                Console.Error.WriteLine($"ERROR: {TerminalText.Safe(ex.Message)}");
                 errors++;
             }
         }
