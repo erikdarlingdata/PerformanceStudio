@@ -42,6 +42,11 @@ public partial class QueryStoreGridControl : UserControl
     private ObservableCollection<QueryStoreRow> _rows = new();
     private ObservableCollection<QueryStoreRow> _filteredRows = new();
     private readonly Dictionary<string, ColumnFilterState> _activeFilters = new();
+    /// <summary>
+    /// Column id → the filter a "Search server" promotion kept on the grid beside the server criterion.
+    /// Closing that criterion's chip removes it again, if it is still the one in <see cref="_activeFilters"/>.
+    /// </summary>
+    private readonly Dictionary<string, ColumnFilterState> _promotedColumnFilters = new();
     /// <summary>Column id → the header text shown in the grid, for user-facing filter labels.</summary>
     private readonly Dictionary<string, string> _columnLabels = new();
     private Popup? _filterPopup;
@@ -128,6 +133,7 @@ public partial class QueryStoreGridControl : UserControl
             item => item is QueryStoreRow row ? FormatRowForClipboard(row) : null);
         EnsureFilterPopup();
         SetupColumnHeaders();
+        UpdateFilterButtonStyles();
         PopulateDatabaseBox(databases, initialDatabase);
         TimeRangeSlicer.RangeChanged += OnTimeRangeChanged;
 
@@ -232,12 +238,33 @@ public partial class QueryStoreGridControl : UserControl
             return;
         }
 
+        SwitchToDatabase(db, newConnStr);
+    }
+
+    /// <summary>
+    /// Points the grid at another database and drops everything it showed for the old one. The
+    /// grouped root rows are the source a sort or filter rebuilds the visible list from, so they go
+    /// too: left behind, a header click brought the old database's groups back under the new one.
+    /// </summary>
+    private void SwitchToDatabase(string db, string newConnStr)
+    {
         _database = db;
         _connectionString = newConnStr;
         _rows.Clear();
         _filteredRows.Clear();
+        _groupedRootRows.Clear();
         LoadButton.IsEnabled = false;
+        /* Query and plan ids (the Search by chips and the panel's id lists) belong to one database:
+           the same number names another query, or none, in the next. Left on, the next fetch
+           searched the new database for ids from the old one and found nothing, under a chip that
+           still looked current. Hashes, module, text and the thresholds mean the same in every
+           database and stay. */
+        _serverFilterState.ClearDatabaseScoped();
+        foreach (var kind in QueryStoreServerFilterState.DatabaseScopedKinds)
+            ResetPanelInputForKind(kind);
+        RebuildChips();
         StatusText.Text = "";
+        GridEmptyMessage.IsVisible = false;
         DatabaseChanged?.Invoke(this, db);
     }
 

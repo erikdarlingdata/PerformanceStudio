@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using PlanShare;
 
 namespace PlanViewer.Core.Tests;
 
@@ -130,7 +131,7 @@ public class PlanShareEndpointTests
     [Fact]
     public async Task Share_OverTheDailyBudget_Returns429_ForThatCallerOnly()
     {
-        var size = Encoding.UTF8.GetByteCount(SmallShare);
+        var size = ShareLimits.MinShareCharge; // a small share is charged the floor
         using var app = new PlanShareApp(dailyUploadBytes: size * 2);
         var http = app.CreateClient();
         await ShareOne(http);
@@ -150,7 +151,7 @@ public class PlanShareEndpointTests
     [Fact]
     public async Task Share_OverTheGlobalBudget_Returns503WithTheOverallMessage_EvenForAFreshKey()
     {
-        var size = Encoding.UTF8.GetByteCount(SmallShare);
+        var size = ShareLimits.MinShareCharge; // a small share is charged the floor
         using var app = new PlanShareApp(globalDailyUploadBytes: size * 2);
         var http = app.CreateClient();
         await ShareOne(http, caller: "203.0.113.1");
@@ -166,7 +167,7 @@ public class PlanShareEndpointTests
     [Fact]
     public async Task Share_RefusedByThePerKeyBudget_DoesNotSpendGlobalAllowance()
     {
-        var size = Encoding.UTF8.GetByteCount(SmallShare);
+        var size = ShareLimits.MinShareCharge; // a small share is charged the floor
         using var app = new PlanShareApp(dailyUploadBytes: size, globalDailyUploadBytes: size * 2);
         var http = app.CreateClient();
         await ShareOne(http, caller: "203.0.113.1");
@@ -187,7 +188,7 @@ public class PlanShareEndpointTests
     [Fact]
     public async Task Share_RefusedByTheGlobalBudget_DoesNotSpendThePerKeyAllowance()
     {
-        var size = Encoding.UTF8.GetByteCount(SmallShare);
+        var size = ShareLimits.MinShareCharge; // a small share is charged the floor
         using var app = new PlanShareApp(dailyUploadBytes: size, globalDailyUploadBytes: size);
         var http = app.CreateClient();
         await ShareOne(http, caller: "203.0.113.1");
@@ -205,7 +206,7 @@ public class PlanShareEndpointTests
     [Fact]
     public async Task Share_BodyRefusedByTheGlobalBudgetAfterTheRead_DoesNotSpendThePerKeyAllowance()
     {
-        var size = Encoding.UTF8.GetByteCount(SmallShare);
+        var size = ShareLimits.MinShareCharge; // a small share is charged the floor
         // No declared length, so only the charge after the read can refuse and refund
         using var app = new PlanShareApp(dailyUploadBytes: size, globalDailyUploadBytes: size, dropContentLength: true);
         var http = app.CreateClient();
@@ -236,7 +237,7 @@ public class PlanShareEndpointTests
     [Fact]
     public async Task Share_BudgetIsCountedPerClientKey_SoAnIPv4AndItsMappedFormShareOne()
     {
-        var size = Encoding.UTF8.GetByteCount(SmallShare);
+        var size = ShareLimits.MinShareCharge; // a small share is charged the floor
         using var app = new PlanShareApp(dailyUploadBytes: size);
         var http = app.CreateClient();
         await ShareOne(http, caller: "203.0.113.10");
@@ -249,7 +250,7 @@ public class PlanShareEndpointTests
     [Fact]
     public async Task Share_BudgetIsCountedPerSlash64_SoAddressesInOneShareItAndOtherPrefixesDoNot()
     {
-        var size = Encoding.UTF8.GetByteCount(SmallShare);
+        var size = ShareLimits.MinShareCharge; // a small share is charged the floor
         using var app = new PlanShareApp(dailyUploadBytes: size);
         var http = app.CreateClient();
         await ShareOne(http, caller: "2001:db8:1:2::1");
@@ -558,6 +559,10 @@ public class PlanShareEndpointTests
     [InlineData("""{"ttl_days":0}""", 1)]
     [InlineData("""{"ttl_days":-5}""", 1)]
     [InlineData("""{"ttl_days":1000}""", 365)]
+    [InlineData("""{"ttl_days":366}""", 365)]
+    [InlineData("""{"ttl_days":365}""", 365)]
+    [InlineData("""{"ttl_days":180}""", 180)]
+    [InlineData("""{"ttl_days":90}""", 90)]
     [InlineData("""{"ttl_days":99999999999}""", 7)]
     [InlineData("""{"ttl_days":2.0}""", 7)]
     [InlineData("""{"ttl_days":1e1}""", 7)]
@@ -651,7 +656,8 @@ public class PlanShareEndpointTests
     [Fact]
     public async Task Share_StoresTheBodyWithoutAByteOrderMark_AndChargesItsUtf8Length()
     {
-        var raw = Encoding.UTF8.GetBytes("{\"text\":\"café 😀\"}");
+        // Longer than the floor a small share is charged, so the charge is the length
+        var raw = Encoding.UTF8.GetBytes("{\"text\":\"café 😀" + new string('x', 5000) + "\"}");
         var withBom = Encoding.UTF8.GetPreamble().Concat(raw).ToArray();
         // The budget allows exactly the body without its mark
         using var app = new PlanShareApp(dailyUploadBytes: raw.Length, dropContentLength: true);

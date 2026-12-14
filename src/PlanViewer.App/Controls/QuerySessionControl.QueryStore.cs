@@ -188,10 +188,14 @@ public partial class QuerySessionControl : UserControl
 
     private async void QueryStore_Click(object? sender, RoutedEventArgs e)
     {
-        // If a QS tab already exists, always show connection dialog for a fresh tab
+        /* If a QS tab already exists, always show connection dialog for a fresh tab. Cancel means
+           no tab: the session still holds its old connection after a cancel, so checking only
+           for a connection opened another Query Store tab on it every time the dialog was
+           cancelled. */
         if (HasQueryStoreTab() || _connectionString == null || _selectedDatabase == null)
         {
-            await ShowConnectionDialogAsync();
+            if (!await ShowConnectionDialogAsync())
+                return;
             if (_connectionString == null || _selectedDatabase == null)
                 return;
         }
@@ -326,21 +330,29 @@ public partial class QuerySessionControl : UserControl
         SelectDocument(tab);
     }
 
-    private void OnHistoryPlanLoadRequested(object? sender, HistoryPlanLoadEventArgs e)
+    /// <summary>
+    /// Opens a plan picked in a History control. The History control was built with the Query
+    /// Store grid's own database, which the grid's picker can move away from the toolbar's, so
+    /// the plan is opened against that database, the same way a plan picked in the grid is
+    /// (<see cref="OnQueryStorePlansSelected"/>). Internal so a test can raise it.
+    /// </summary>
+    internal void OnHistoryPlanLoadRequested(object? sender, HistoryPlanLoadEventArgs e)
     {
         var plan = e.Plan;
         var tabLabel = $"QS {plan.QueryId} / {plan.PlanId}";
-        AddPlanTab(plan.PlanXml, plan.QueryText, estimated: true, labelOverride: tabLabel);
+        var sourceDatabase = (sender as QueryStoreHistoryControl)?.Database;
+        AddPlanTab(plan.PlanXml, plan.QueryText, estimated: true, labelOverride: tabLabel,
+            sourceDatabase: sourceDatabase, out _);
     }
 
     /// <summary>
     /// Detaches a history sub-tab into a standalone free-floating window.
     /// Close = destroy. A Re-dock button allows explicit return to sub-tabs.
     /// </summary>
-    private void DetachHistorySubTabToWindow(TabItem tab)
+    internal Window? DetachHistorySubTabToWindow(TabItem tab)
     {
         var content = tab.Content as QueryStoreHistoryControl;
-        if (content == null) return;
+        if (content == null) return null;
 
         var tabLabel = GetSubTabHeaderText(tab)?.Text ?? "History";
 
@@ -352,9 +364,12 @@ public partial class QuerySessionControl : UserControl
 
         content.ShowCloseButton(false);
 
-        DetachedWindowHelper.ShowDetached(
+        /* The window's title is the control's own heading, with the full hash. The tab header's
+           label is shortened to fit a tab strip and cut the hash in a title bar; it is kept for
+           the redock below, where it is a tab header again. */
+        return DetachedWindowHelper.ShowDetached(
             content,
-            title: tabLabel,
+            title: content.HeadingText,
             icon: mainWindow?.Icon,
             backgroundBrush: (Avalonia.Media.IBrush?)this.FindResource("BackgroundBrush"),
             onRedock: c =>

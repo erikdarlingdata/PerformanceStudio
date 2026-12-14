@@ -1,3 +1,8 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+
 namespace PlanViewer.Core.Models;
 
 /// <summary>
@@ -61,6 +66,78 @@ public sealed class QueryStoreServerFilterState
     private string? _module;
     private string[]? _executionType;
     private bool _escapeBrackets;
+
+    /// <summary>
+    /// The whole number a threshold box (a numeric box shown with no decimals) displays for the value
+    /// it holds, so the box, the chip and the query agree. The box rounds half away from zero (2.5
+    /// shows "3", 0.5 shows "1"); a cast truncated instead (2.5 sent 2, 0.5 sent nothing at all).
+    /// Null stays null, a negative reads as 0, and a value past the range of a long reads as the
+    /// largest long, where the cast threw.
+    /// </summary>
+    public static long? WholeThreshold(decimal? boxValue)
+    {
+        if (boxValue is not { } v)
+            return null;
+        if (v <= 0m)
+            return 0;
+        if (v >= long.MaxValue)
+            return long.MaxValue;
+        return (long)Math.Round(v, MidpointRounding.AwayFromZero);
+    }
+
+    /// <summary>
+    /// The whole number a typed column threshold ("&gt;= 2.5") is sent as: rounded down, so every row
+    /// the typed filter keeps also passes the server's threshold. Never below 0, never past the range
+    /// of a long, and a value that is not a number reads as 0 (an out-of-range cast gave an
+    /// unspecified value, which cleared the criterion).
+    /// </summary>
+    public static long FloorThreshold(double typed)
+    {
+        if (double.IsNaN(typed) || typed <= 0d)
+            return 0;
+        if (typed >= long.MaxValue)
+            return long.MaxValue;
+        return (long)Math.Floor(typed);
+    }
+
+    /// <summary>A whole Query Store hash: 0x and 16 hex digits (binary(8)).</summary>
+    public static bool IsFullHash(string value) =>
+        value.Length == 18 && value.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+        && value.Skip(2).All(Uri.IsHexDigit);
+
+    /// <summary>
+    /// Checks a value typed in the toolbar "Search by" box. Returns null when the value can be
+    /// applied for that kind, otherwise the message the grid shows in its status text. A value that
+    /// does not parse used to be dropped with nothing said ("31,121" in Query ID: no list support,
+    /// and no word on why the search had not been applied). Ids take one whole number; a hash is
+    /// compared for equality on the server, so only a whole hash (0x and 16 hex digits) can match.
+    /// The other kinds take any text. <paramref name="searchType"/> is the Search by item's tag.
+    /// </summary>
+    public static string? CheckSearchValue(string? searchType, string? value)
+    {
+        var text = value?.Trim() ?? "";
+        switch (searchType)
+        {
+            case "query-id":
+                return long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)
+                    ? null
+                    : $"Query ID must be a whole number: \"{text}\" was not applied.";
+            case "plan-id":
+                return long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)
+                    ? null
+                    : $"Plan ID must be a whole number: \"{text}\" was not applied.";
+            case "query-hash":
+                return IsFullHash(text)
+                    ? null
+                    : $"Query Hash must be 0x followed by 16 hex digits: \"{text}\" was not applied.";
+            case "plan-hash":
+                return IsFullHash(text)
+                    ? null
+                    : $"Plan Hash must be 0x followed by 16 hex digits: \"{text}\" was not applied.";
+            default:
+                return null;
+        }
+    }
 
     // Typed setters. Each normalizes its input and clears the criterion on an "empty" value.
 
@@ -141,6 +218,29 @@ public sealed class QueryStoreServerFilterState
             case ServerFilterKind.Module: _module = null; break;
             case ServerFilterKind.ExecutionType: _executionType = null; break;
         }
+    }
+
+    /// <summary>
+    /// The criteria whose values are ids of one database: query id and plan id, single and listed.
+    /// Query Store numbers its queries and plans per database, so the same number names another
+    /// query, or none, in the next one. Hashes, module, text and the thresholds mean the same
+    /// everywhere and are not in this list.
+    /// </summary>
+    public static readonly IReadOnlyList<ServerFilterKind> DatabaseScopedKinds = new[]
+    {
+        ServerFilterKind.IncludeQueryIds,
+        ServerFilterKind.IgnoreQueryIds,
+        ServerFilterKind.IncludePlanIds,
+        ServerFilterKind.IgnorePlanIds,
+        ServerFilterKind.QueryId,
+        ServerFilterKind.PlanId,
+    };
+
+    /// <summary>Clears every <see cref="DatabaseScopedKinds"/> criterion and nothing else.</summary>
+    public void ClearDatabaseScoped()
+    {
+        foreach (var kind in DatabaseScopedKinds)
+            Remove(kind);
     }
 
     /// <summary>Resets every criterion, including the EscapeBrackets modifier.</summary>

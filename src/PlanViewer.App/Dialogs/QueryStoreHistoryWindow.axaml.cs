@@ -27,7 +27,7 @@ public partial class QueryStoreHistoryWindow : Window
 		InitializeComponent();
 
 		var settings = AppSettingsService.Load();
-		var metricTag = initialMetricTag ?? settings.QueryHistoryDefaultMetric;
+		var metricTag = initialMetricTag ?? "AvgCpuMs";
 		var daysBack = slicerDaysBack ?? settings.QueryStoreSlicerDays;
 
 		var control = new QueryStoreHistoryControl(
@@ -37,7 +37,7 @@ public partial class QueryStoreHistoryWindow : Window
 		Content = control;
 		HistoryControlInstance = control;
 
-		Title = $"Query Store History: {queryHash} in [{database}]";
+		Title = control.HeadingText;
 	}
 
 	/// <summary>

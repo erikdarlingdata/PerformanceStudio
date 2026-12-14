@@ -81,7 +81,9 @@ public partial class QueryStoreGridControl : UserControl
         catch (Exception) { }
         finally
         {
-            WaitStatsProfile.SetLoading(false);
+            // The loading state belongs to the newest fetch (see FetchPlansForRangeAsync).
+            if (IsCurrentFetch(ct))
+                WaitStatsProfile.SetLoading(false);
         }
     }
 
@@ -144,24 +146,35 @@ public partial class QueryStoreGridControl : UserControl
         _waitHighlightCategory = category;
         ApplyWaitHighlight();
 
+        // Clear column sort indicators since we're using custom sort
+        _sortedColumnTag = null;
+        UpdateSortIndicators(null);
+
+        if (_groupByMode != QueryStoreGroupBy.None)
+        {
+            /* A flat re-sort of the visible list would pull child rows away from their parents.
+               The grouped path sorts the root rows and puts each expanded root's children back under it. */
+            ApplySortAndFiltersGrouped(category);
+            return;
+        }
+
         // Sort grid by this category's wait ratio (descending)
         var sorted = _filteredRows
-            .OrderByDescending(r =>
-                r.WaitProfile?.Segments
-                    .Where(s => s.Category == category)
-                    .Sum(s => s.WaitRatio) ?? 0)
+            .OrderByDescending(r => WaitRatioOf(r, category))
             .ToList();
 
         _filteredRows.Clear();
         foreach (var row in sorted)
             _filteredRows.Add(row);
 
-        // Clear column sort indicators since we're using custom sort
-        _sortedColumnTag = null;
-        UpdateSortIndicators(null);
-        ReapplyTopNSelection();
         UpdateBarRatios();
     }
+
+    /// <summary>How much of a row's wait time is in one wait category (0 when it has no wait profile).</summary>
+    private static double WaitRatioOf(QueryStoreRow row, string category) =>
+        row.WaitProfile?.Segments
+            .Where(s => s.Category == category)
+            .Sum(s => s.WaitRatio) ?? 0;
 
     private void ApplyWaitHighlight()
     {

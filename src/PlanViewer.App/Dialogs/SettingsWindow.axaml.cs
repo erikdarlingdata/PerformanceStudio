@@ -335,33 +335,18 @@ internal partial class SettingsWindow : Window
 
 	// ── Query History Section ────────────────────────────────────────
 
-	private static readonly (string Content, string Tag)[] HistoryMetricOptions =
-	{
-		("Avg CPU (ms)", "AvgCpuMs"), ("Avg Duration (ms)", "AvgDurationMs"),
-		("Avg Logical Reads", "AvgLogicalReads"), ("Avg Logical Writes", "AvgLogicalWrites"),
-		("Avg Physical Reads", "AvgPhysicalReads"), ("Avg Memory (MB)", "AvgMemoryMb"),
-		("Avg Rows", "AvgRowcount"),
-		("Total CPU (ms)", "TotalCpuMs"), ("Total Duration (ms)", "TotalDurationMs"),
-		("Total Reads", "TotalLogicalReads"), ("Total Writes", "TotalLogicalWrites"),
-		("Total Physical Reads", "TotalPhysicalReads"), ("Total Memory (MB)", "TotalMemoryMb"),
-		("Executions", "CountExecutions"),
-	};
-
 	private Control BuildQueryHistorySection()
 	{
 		var token = _buildToken;
 		var panel = new StackPanel { Spacing = 16 };
 		panel.Children.Add(CreateChapterHeader("Query History"));
 
-		var metric = CreateTagComboBox(HistoryMetricOptions, _settings.QueryHistoryDefaultMetric);
-		metric.SelectionChanged += (_, _) =>
-			Commit(token, () => _settings.QueryHistoryDefaultMetric = GetComboTag(metric));
-		panel.Children.Add(CreateRow("Default chart metric", metric));
-
-		var maxPlans = CreateNumericUpDown(_settings.QueryHistoryMaxPlans, 1, 100);
+		/* Every plan is fetched and drawn. This only decides how many get their own colour and
+		   legend entry; the palette is the ceiling, and the rest are drawn grey. */
+		var maxPlans = CreateNumericUpDown(_settings.QueryHistoryMaxPlans, 1, PlanViewer.App.Controls.QueryStoreHistoryControl.MaxColoredPlans);
 		maxPlans.ValueChanged += (_, _) =>
-			Commit(token, () => _settings.QueryHistoryMaxPlans = (int)(maxPlans.Value ?? 10));
-		panel.Children.Add(CreateRow("Max plans fetched per query", maxPlans));
+			Commit(token, () => _settings.QueryHistoryMaxPlans = (int)(maxPlans.Value ?? PlanViewer.App.Controls.QueryStoreHistoryControl.MaxColoredPlans));
+		panel.Children.Add(CreateRow("Max plans shown in colour (the rest are grey)", maxPlans));
 
 		return panel;
 	}
@@ -651,11 +636,13 @@ internal partial class SettingsWindow : Window
 
 	// ── Script Options Section ───────────────────────────────────────
 
+	// IncludeSemicolons is not listed: the script generator writes the semicolon whatever the
+	// option says, so a row for it would be a switch that does nothing.
 	private static readonly string[] FormatPropertyOrder =
 	[
 		"KeywordCasing", "SqlVersion", "IndentationSize",
 		"AlignClauseBodies", "AlignColumnDefinitionFields", "AlignSetClauseItem",
-		"AsKeywordOnOwnLine", "IncludeSemicolons",
+		"AsKeywordOnOwnLine",
 		"IndentSetClause", "IndentViewBody",
 		"MultilineInsertSourcesList", "MultilineInsertTargetsList",
 		"MultilineSelectElementsList", "MultilineSetClauseItems",
@@ -728,19 +715,39 @@ internal partial class SettingsWindow : Window
 		Helpers.DataGridBehaviors.AttachCopyGuard(formatGrid,
 			item => item is FormatOptionRow row ? $"{row.Name}\t{row.CurrentValue}" : null);
 
-		formatGrid.Columns.Add(new DataGridTextColumn
+		/* The Setting column sizes to its longest label. As a 2-star column it took about half of the
+		   grid, and the two "New Line Before ... Parenthesis In Multiline List" names ran past it
+		   and were cut mid-word with no ellipsis. A template cell, so the label can carry an
+		   ellipsis and a tooltip with the full name for a window narrowed below the longest one. */
+		var settingColumn = new DataGridTemplateColumn
 		{
 			Header = "Setting",
-			Binding = new Binding("Name"),
-			Width = new DataGridLength(2, DataGridLengthUnitType.Star),
-			IsReadOnly = true
-		});
+			Width = DataGridLength.Auto,
+			IsReadOnly = true,
+		};
+		settingColumn.CellTemplate = new FuncDataTemplate<FormatOptionRow>((row, _) =>
+		{
+			if (row == null) return new Panel();
+			var label = new TextBlock
+			{
+				Text = row.Name,
+				VerticalAlignment = VerticalAlignment.Center,
+				Margin = new Thickness(8, 0),
+				// A template cell does not take the grid's font size the way a text column did.
+				FontSize = formatGrid.FontSize,
+				TextTrimming = TextTrimming.CharacterEllipsis,
+			};
+			ToolTip.SetTip(label, row.Name);
+			return label;
+		}, supportsRecycling: false);
+		formatGrid.Columns.Add(settingColumn);
 
 		// Value column: ToggleSwitch for bools, ComboBox for choices, TextBox for text
 		var valueColumn = new DataGridTemplateColumn
 		{
 			Header = "Value",
 			Width = new DataGridLength(1, DataGridLengthUnitType.Star),
+			MinWidth = 110,
 		};
 		valueColumn.CellTemplate = new FuncDataTemplate<FormatOptionRow>((row, _) =>
 		{
@@ -789,6 +796,7 @@ internal partial class SettingsWindow : Window
 		{
 			Header = "Default",
 			Width = new DataGridLength(1, DataGridLengthUnitType.Star),
+			MinWidth = 90,
 			IsReadOnly = true,
 		};
 		defaultColumn.CellTemplate = new FuncDataTemplate<FormatOptionRow>((row, _) =>
@@ -1022,6 +1030,15 @@ internal partial class SettingsWindow : Window
 		if (Enum.TryParse<TimeDisplayMode>(_settings.QueryStoreDefaultTimeDisplay, true, out var tdm))
 			TimeDisplayHelper.Current = tdm;
 
+		/* The recent plans and the open tabs are not edited here, but this window holds a copy
+		   from when it opened, and the app keeps changing them while the dialog is up (a plan
+		   handed over by a second launch or by SSMS, a detached window that closes). Writing
+		   the copy would put the old lists back on disk and drop those changes for good, so
+		   take the current lists from the live settings just before the write. */
+		var live = AppSettingsService.Load();
+		_settings.RecentPlans = [.. live.RecentPlans];
+		_settings.OpenTabs = [.. live.OpenTabs];
+
 		AppSettingsService.Save(_settings);
 
 		/* Save skips the write, quietly, once the settings file could not be read earlier in
@@ -1078,7 +1095,6 @@ internal partial class SettingsWindow : Window
 				_settings.MultiQsTopDbColors = [.. AppSettingsService.DefaultTopDbColors];
 				break;
 			case 1: // Query History
-				_settings.QueryHistoryDefaultMetric = fresh.QueryHistoryDefaultMetric;
 				_settings.QueryHistoryMaxPlans = fresh.QueryHistoryMaxPlans;
 				break;
 			case 2: // Script Options

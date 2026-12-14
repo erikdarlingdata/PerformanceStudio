@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using PlanViewer.App.Services;
@@ -36,9 +37,19 @@ public partial class QueryStoreGridControl : UserControl
             return;
         }
 
-        _serverFilterState.SetMinExecutions((long?)MinExecBox.Value);
-        _serverFilterState.SetMinCpuMs((long?)MinCpuBox.Value);
-        _serverFilterState.SetMinDurationMs((long?)MinDurBox.Value);
+        /* The three boxes show whole numbers ("0" format) but hold what was typed: 2.5 showed "3" while
+           a cast sent 2, and 0.5 showed "1" while the cast sent 0, which is no filter at all. The
+           whole number the box shows is what is filtered on, and it goes back into the box so the
+           box, the chip and the query read the same. */
+        var minExecutions = QueryStoreServerFilterState.WholeThreshold(MinExecBox.Value);
+        var minCpuMs = QueryStoreServerFilterState.WholeThreshold(MinCpuBox.Value);
+        var minDurationMs = QueryStoreServerFilterState.WholeThreshold(MinDurBox.Value);
+        MinExecBox.Value = minExecutions;
+        MinCpuBox.Value = minCpuMs;
+        MinDurBox.Value = minDurationMs;
+        _serverFilterState.SetMinExecutions(minExecutions);
+        _serverFilterState.SetMinCpuMs(minCpuMs);
+        _serverFilterState.SetMinDurationMs(minDurationMs);
         _serverFilterState.SetQueryTextSearch(TextSearchBox.Text);
         _serverFilterState.SetQueryTextSearchNot(TextExcludeBox.Text);
         _serverFilterState.SetEscapeBrackets(EscapeBracketsBox.IsChecked == true);
@@ -56,6 +67,8 @@ public partial class QueryStoreGridControl : UserControl
     {
         _serverFilterState.Clear();
         ResetServerFilterPanelInputs();
+        foreach (var columnId in _promotedColumnFilters.Keys.ToList())
+            DropPromotedColumnFilter(columnId);
         RebuildChips();
         await FetchPlansForRangeAsync();
     }
@@ -67,8 +80,38 @@ public partial class QueryStoreGridControl : UserControl
         {
             _serverFilterState.Remove(kind);
             ResetPanelInputForKind(kind);
+            if (ColumnForPromotedKind(kind) is { } columnId)
+                DropPromotedColumnFilter(columnId);
             RebuildChips();
             await FetchPlansForRangeAsync();
+        }
+    }
+
+    /// <summary>
+    /// The column whose typed filter a promotion to this criterion keeps on the grid (the inverse of
+    /// <see cref="MapColumnToServerKind"/>, for the numeric thresholds only).
+    /// </summary>
+    private static string? ColumnForPromotedKind(ServerFilterKind kind) => kind switch
+    {
+        ServerFilterKind.MinExecutions => "Executions",
+        ServerFilterKind.MinCpuMs => "AvgCpu",
+        ServerFilterKind.MinDurationMs => "AvgDuration",
+        _ => null,
+    };
+
+    /// <summary>
+    /// Removes the column filter a promotion kept, so closing the chip does not leave rows hidden with
+    /// nothing to explain it. Only the very filter the promotion kept goes: one the user has since set
+    /// by hand on that column, or on any other column, stays.
+    /// </summary>
+    private void DropPromotedColumnFilter(string columnId)
+    {
+        if (!_promotedColumnFilters.Remove(columnId, out var promoted))
+            return;
+        if (_activeFilters.TryGetValue(columnId, out var current) && ReferenceEquals(current, promoted))
+        {
+            _activeFilters.Remove(columnId);
+            UpdateFilterButtonStyles();
         }
     }
 
@@ -177,13 +220,22 @@ public partial class QueryStoreGridControl : UserControl
                 }
                 if (!double.TryParse(state.Value, out var value))
                     return;
-                var threshold = (long)Math.Floor(value);
+                var threshold = QueryStoreServerFilterState.FloorThreshold(value);
+                /* The panel box carries the same whole number as the chip. Left as it was, an
+                   "Apply & Fetch" afterwards read the stale box and dropped the promoted threshold. */
                 switch (kind)
                 {
-                    case ServerFilterKind.MinExecutions: _serverFilterState.SetMinExecutions(threshold); break;
-                    case ServerFilterKind.MinCpuMs: _serverFilterState.SetMinCpuMs(threshold); break;
-                    case ServerFilterKind.MinDurationMs: _serverFilterState.SetMinDurationMs(threshold); break;
+                    case ServerFilterKind.MinExecutions: _serverFilterState.SetMinExecutions(threshold); MinExecBox.Value = threshold; break;
+                    case ServerFilterKind.MinCpuMs: _serverFilterState.SetMinCpuMs(threshold); MinCpuBox.Value = threshold; break;
+                    case ServerFilterKind.MinDurationMs: _serverFilterState.SetMinDurationMs(threshold); MinDurBox.Value = threshold; break;
                 }
+                /* The server only takes a whole-number ">=" threshold, so what was typed ("> 0.5",
+                   "> 5") is wider than what it sends: "> 0.5" floors to 0, which clears the
+                   criterion and fetched everything with no chip. Keep the typed filter on the grid as
+                   well: the fetch below applies it to the rows the server sends back. */
+                _activeFilters[columnId] = state;
+                _promotedColumnFilters[columnId] = state;
+                UpdateFilterButtonStyles();
                 break;
 
             // Ids: only equality.
@@ -200,7 +252,7 @@ public partial class QueryStoreGridControl : UserControl
                 else _serverFilterState.SetPlanId(id);
                 break;
 
-            // Hashes, module, and query text: equality or contains, on the raw value.
+            // Hashes, module, and query text: equality or contains.
             case ServerFilterKind.QueryHash:
             case ServerFilterKind.QueryPlanHash:
             case ServerFilterKind.Module:
@@ -212,11 +264,22 @@ public partial class QueryStoreGridControl : UserControl
                 }
                 switch (kind)
                 {
-                    case ServerFilterKind.QueryHash: _serverFilterState.SetQueryHash(state.Value); break;
-                    case ServerFilterKind.QueryPlanHash: _serverFilterState.SetQueryPlanHash(state.Value); break;
+                    /* The server compares a hash for equality (CONVERT to binary(8)), so a partial
+                       hash returned nothing or a conversion error. Only a whole hash is sent, and
+                       "Contains" a whole hash is the same thing as "Equals". */
+                    case ServerFilterKind.QueryHash:
+                    case ServerFilterKind.QueryPlanHash:
+                        var hash = state.Value.Trim();
+                        if (!QueryStoreServerFilterState.IsFullHash(hash))
+                        {
+                            StatusText.Text = "A hash search needs the whole hash: 0x followed by 16 hex digits";
+                            return;
+                        }
+                        if (kind == ServerFilterKind.QueryHash) _serverFilterState.SetQueryHash(hash);
+                        else _serverFilterState.SetQueryPlanHash(hash);
+                        break;
                     case ServerFilterKind.Module:
-                        // Default to the dbo schema when none is given, matching the toolbar search.
-                        _serverFilterState.SetModule(state.Value.Contains('.') ? state.Value : $"dbo.{state.Value}");
+                        _serverFilterState.SetModule(ModuleSearchValue(state));
                         break;
                     case ServerFilterKind.QueryTextSearch: _serverFilterState.SetQueryTextSearch(state.Value); break;
                 }
@@ -228,6 +291,29 @@ public partial class QueryStoreGridControl : UserControl
 
         RebuildChips();
         await FetchPlansForRangeAsync();
+    }
+
+    /// <summary>
+    /// What the server gets for a module search. The server matches a module name exactly unless the
+    /// value holds a %, so "Contains" has to send the value wrapped in % (and no schema default: a
+    /// "dbo." in front turned a contains into a match on one schema). "Equals" keeps the dbo default
+    /// the toolbar search uses.
+    ///
+    /// <para>The server matches with LIKE (no ESCAPE clause) once the value holds a %, and in LIKE an
+    /// underscore stands for any one character and an opening square bracket starts a character set,
+    /// so "my_proc" also found "myXproc". In the Contains path both are wrapped in square brackets,
+    /// which makes each one match only itself. The bracket goes first: the underscore's own brackets
+    /// must not be escaped again. A % the user typed stays a wildcard.</para>
+    /// </summary>
+    internal static string ModuleSearchValue(ColumnFilterState state)
+    {
+        var value = state.Value.Trim();
+        if (state.Operator == FilterOperator.Contains)
+        {
+            value = value.Replace("[", "[[]").Replace("_", "[_]");
+            return value.Contains('%') ? value : $"%{value}%";
+        }
+        return value.Contains('.') ? value : $"dbo.{value}";
     }
 
     /// <summary>Closes the column-filter popup and promotes its filter to a server criterion.</summary>

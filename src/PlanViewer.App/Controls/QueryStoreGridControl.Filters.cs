@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -37,43 +38,46 @@ public partial class QueryStoreGridControl : UserControl
 
     /// <summary>
     /// Commits the toolbar "Search by" selection into <see cref="_serverFilterState"/>.
-    /// No-ops when no search type is chosen or the value is empty; sets StatusText and does
-    /// not commit on a malformed query-id/plan-id. On a successful commit the toolbar inputs
-    /// are reset (the criterion now lives as a chip).
+    /// No-ops when no search type is chosen or the value is empty. A value that does not parse
+    /// (an id that is not a whole number, a hash that is not 0x and 16 hex digits) is not committed:
+    /// StatusText says what is accepted and the method returns false, so the caller does not fetch
+    /// (the fetch would write its own status over the message, and show unfiltered rows besides).
+    /// The value stays in the box to be corrected. On a successful commit the toolbar inputs are
+    /// reset (the criterion now lives as a chip). Returns true when the fetch may go on.
     /// </summary>
-    private void CommitSearchByCriterion()
+    private bool CommitSearchByCriterion()
     {
         var searchType = (SearchTypeBox.SelectedItem as ComboBoxItem)?.Tag?.ToString();
 
         if (string.IsNullOrEmpty(searchType))
-            return;
+            return true;
 
         if (searchType == "execution-type")
         {
             var tag = (ExecutionTypeBox.SelectedItem as ComboBoxItem)?.Tag?.ToString();
             _serverFilterState.SetExecutionType(QueryStoreFilter.ParseExecutionType(tag));
             ResetSearchInputs();
-            return;
+            return true;
         }
 
         var searchValue = SearchValueBox.Text?.Trim();
         if (string.IsNullOrEmpty(searchValue))
-            return;
+            return true;
+
+        if (QueryStoreServerFilterState.CheckSearchValue(searchType, searchValue) is { } refusal)
+        {
+            StatusText.Text = refusal;
+            return false;
+        }
 
         switch (searchType)
         {
-            case "query-id" when long.TryParse(searchValue, out var qid):
-                _serverFilterState.SetQueryId(qid);
-                break;
             case "query-id":
-                StatusText.Text = "Invalid Query ID";
-                return;
-            case "plan-id" when long.TryParse(searchValue, out var pid):
-                _serverFilterState.SetPlanId(pid);
+                _serverFilterState.SetQueryId(long.Parse(searchValue, NumberStyles.Integer, CultureInfo.InvariantCulture));
                 break;
             case "plan-id":
-                StatusText.Text = "Invalid Plan ID";
-                return;
+                _serverFilterState.SetPlanId(long.Parse(searchValue, NumberStyles.Integer, CultureInfo.InvariantCulture));
+                break;
             case "query-hash":
                 _serverFilterState.SetQueryHash(searchValue);
                 break;
@@ -88,10 +92,11 @@ public partial class QueryStoreGridControl : UserControl
                 _serverFilterState.SetQueryTextSearch(searchValue);
                 break;
             default:
-                return;
+                return true;
         }
 
         ResetSearchInputs();
+        return true;
     }
 
     /// <summary>Resets the toolbar search inputs after a criterion is committed.</summary>
@@ -134,7 +139,7 @@ public partial class QueryStoreGridControl : UserControl
         SetColumnFilterButton(cols[5],  "PlanHash",       "Plan Hash");
         SetColumnFilterButton(cols[6],  "ModuleName",     "Module");
         // cols[7] = WaitProfile (no filter button)
-        SetColumnFilterButton(cols[8],  "LastExecuted",   "Last Executed (Local)");
+        SetColumnFilterButton(cols[LastExecutedColumnIndex], "LastExecuted", LastExecutedLabel());
         SetColumnFilterButton(cols[9],  "Executions",     "Executions");
         SetColumnFilterButton(cols[10], "TotalCpu",       "Total CPU (ms)");
         SetColumnFilterButton(cols[11], "AvgCpu",         "Avg CPU (ms)");
@@ -149,6 +154,25 @@ public partial class QueryStoreGridControl : UserControl
         SetColumnFilterButton(cols[20], "TotalMemory",    "Total Memory (MB)");
         SetColumnFilterButton(cols[21], "AvgMemory",      "Avg Memory (MB)");
         SetColumnFilterButton(cols[22], "QueryText",      "Query Text");
+    }
+
+    private const int LastExecutedColumnIndex = 8;
+
+    /// <summary>The Last Executed header names the zone its cells are shown in: Local, UTC or Server.</summary>
+    private static string LastExecutedLabel() =>
+        $"Last Executed ({QueryStoreHistoryControl.TimeZoneWord(TimeDisplayHelper.Current)})";
+
+    /// <summary>
+    /// Rewrites the Last Executed header after the Time Display box changes. The header said
+    /// "(Local)" over UTC or server times.
+    /// </summary>
+    private void RefreshLastExecutedHeader()
+    {
+        var label = LastExecutedLabel();
+        _columnLabels["LastExecuted"] = label;
+        if (ResultsGrid.Columns[LastExecutedColumnIndex].Header is StackPanel header
+            && header.Children.OfType<TextBlock>().LastOrDefault() is { } text)
+            text.Text = label;
     }
 
     private void SetColumnFilterButton(DataGridColumn col, string columnId, string label)
@@ -256,6 +280,21 @@ public partial class QueryStoreGridControl : UserControl
             if (btn?.Tag is not string colId) continue;
             if (btn.Content is not TextBlock tb) continue;
 
+            /* A group row stands for many plans and carries no value in some columns (Query ID, Plan
+               ID, Plan Hash; Query Hash when grouping by module). A client filter there compares
+               against that blank and hides every group, so the button is off while grouped. The
+               server search does filter before grouping: it is reached through "Search by". */
+            var blankOnGroups = IsBlankOnGroupRows(colId);
+            btn.IsEnabled = !blankOnGroups;
+            if (blankOnGroups)
+            {
+                var name = _columnLabels.TryGetValue(colId, out var columnLabel) ? columnLabel : colId;
+                tb.Text = "▽";
+                tb.ClearValue(TextBlock.ForegroundProperty);
+                ToolTip.SetTip(btn, $"Group rows have no {name} to filter on. Use \"Search by\" above to filter on it on the server.");
+                continue;
+            }
+
             bool hasFilter = _activeFilters.TryGetValue(colId, out var f) && f.IsActive;
             tb.Text = hasFilter ? "▼" : "▽";
             if (hasFilter)
@@ -268,6 +307,18 @@ public partial class QueryStoreGridControl : UserControl
                 : "Click to filter");
         }
     }
+
+    /// <summary>
+    /// Whether the group rows of the current grouping carry no value for this column. The synthetic
+    /// plan behind a group row never gets a query id, plan id or plan hash; the query hash is
+    /// missing when the groups are modules (see AggregateGroupedRows).
+    /// </summary>
+    private bool IsBlankOnGroupRows(string columnId) => _groupByMode != QueryStoreGroupBy.None && columnId switch
+    {
+        "QueryId" or "PlanId" or "PlanHash" => true,
+        "QueryHash" => _groupByMode == QueryStoreGroupBy.Module,
+        _ => false,
+    };
 
     private void ApplyFilters()
     {

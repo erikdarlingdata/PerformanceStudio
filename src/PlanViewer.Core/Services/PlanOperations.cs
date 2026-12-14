@@ -183,6 +183,30 @@ public sealed class PlanOperations
         long sourceBytes,
         CancellationToken cancellationToken)
     {
+        var result = TryAdmitSnapshot(session, sourceBytes, cancellationToken, out var summary);
+        return result switch
+        {
+            PlanAdmissionResult.Admitted => summary!,
+            PlanAdmissionResult.SessionLimit => throw new InvalidOperationException(
+                $"The plan session limit of {DefaultMaxSessions} has been reached. Close a session before opening another plan."),
+            _ => throw new InvalidOperationException(
+                $"Opening this plan would exceed the aggregate {PlanResourceBudget.DefaultMaxEstimatedRetainedBytes / (1024 * 1024)} MiB retained-analysis estimate budget. Close a session before opening another plan.")
+        };
+    }
+
+    /// <summary>
+    /// Admits a detached analysis snapshot, or says which limit refused it. Closing other sessions can cure
+    /// <see cref="PlanAdmissionResult.SessionLimit"/> and <see cref="PlanAdmissionResult.RetainedBytesBudget"/>,
+    /// but not <see cref="PlanAdmissionResult.TooLargeForBudget"/>: that plan alone is over the whole budget.
+    /// Any other failure (a duplicate session id, a bad argument, the operator limit) still throws.
+    /// </summary>
+    internal PlanAdmissionResult TryAdmitSnapshot(
+        PlanSession session,
+        long sourceBytes,
+        CancellationToken cancellationToken,
+        out PlanSessionSummary? summary)
+    {
+        summary = null;
         ArgumentNullException.ThrowIfNull(session);
         if (sourceBytes is < 0 or > DefaultMaxPlanFileBytes)
         {
@@ -197,15 +221,62 @@ public sealed class PlanOperations
             throw new ArgumentException("The parser graph must be released before snapshot admission.", nameof(session));
 
         cancellationToken.ThrowIfCancellationRequested();
+        var estimate = EstimateSnapshotBytes(session, sourceBytes, cancellationToken);
+        if (estimate > PlanResourceBudget.DefaultMaxEstimatedRetainedBytes)
+            return PlanAdmissionResult.TooLargeForBudget;
+        using var reservation = _budget.TryReserveRetainedEstimate(estimate);
+        if (reservation is null)
+            return PlanAdmissionResult.RetainedBytesBudget;
+        switch (_budget.TryRegisterOutcome(session, DefaultMaxSessions, reservation))
+        {
+            case PlanResourceBudget.RegisterOutcome.SessionLimit:
+                return PlanAdmissionResult.SessionLimit;
+            case PlanResourceBudget.RegisterOutcome.Duplicate:
+                throw new InvalidOperationException($"A plan session with ID '{session.SessionId}' is already registered.");
+        }
+
+        summary = ToSummary(session);
+        return PlanAdmissionResult.Admitted;
+    }
+
+    /// <summary>
+    /// The retained-bytes estimate charged for a detached snapshot: its source, its statements and
+    /// operators, and the query text the session keeps (two bytes a character). The budget returns the
+    /// same number when the session closes.
+    /// </summary>
+    internal static long EstimateSnapshotBytes(
+        PlanSession session,
+        long sourceBytes,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        if (session.Analysis is null)
+            throw new ArgumentException("A detached analysis snapshot is required.", nameof(session));
+
         var operatorCount = CountSnapshotOperators(session.Analysis, cancellationToken);
-        var estimate = checked(
+        return checked(
             (sourceBytes * 2) +
             ((long)session.Analysis.Statements.Count * 2 * 1024) +
-            (operatorCount * 4 * 1024));
-        using var reservation = _budget.ReserveRetainedEstimate(estimate);
-        if (!_budget.TryRegister(session, DefaultMaxSessions, reservation))
-            throw new InvalidOperationException($"A plan session with ID '{session.SessionId}' is already registered.");
-        return ToSummary(session);
+            (operatorCount * 4 * 1024) +
+            ((long)(session.QueryText?.Length ?? 0) * 2));
+    }
+
+    /// <summary>
+    /// True when closing all of <paramref name="sessionIds"/> would leave room for a plan with this
+    /// estimate under both the session limit and the retained-bytes budget.
+    /// </summary>
+    internal bool CanMakeRoomByClosing(IEnumerable<string> sessionIds, long estimate) =>
+        _budget.CanMakeRoomByClosing(sessionIds, estimate, DefaultMaxSessions);
+
+    /// <summary>Bytes now reserved or retained against the budget.</summary>
+    internal long RetainedEstimateBytes => _budget.ReservedAndRetainedEstimate;
+
+    internal enum PlanAdmissionResult
+    {
+        Admitted,
+        SessionLimit,
+        RetainedBytesBudget,
+        TooLargeForBudget
     }
 
     private static long CountSnapshotOperators(
@@ -478,6 +549,13 @@ public sealed class PlanOperations
         };
     }
 
+    /// <summary>The warning severities a severity filter accepts.</summary>
+    public static readonly IReadOnlyList<string> SeverityValues = new[] { "Critical", "Warning", "Info" };
+
+    /// <summary>True when <paramref name="severity"/> is one of <see cref="SeverityValues"/>, in any letter case.</summary>
+    public static bool IsKnownSeverity(string? severity) =>
+        severity is not null && SeverityValues.Contains(severity, StringComparer.OrdinalIgnoreCase);
+
     public PlanWarningsResult GetWarnings(string sessionId, string? severity = null) =>
         GetWarnings(sessionId, severity, CancellationToken.None);
 
@@ -508,8 +586,7 @@ public sealed class PlanOperations
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(session);
-        if (validateSeverity && severity is not null &&
-            !new[] { "Critical", "Warning", "Info" }.Contains(severity, StringComparer.OrdinalIgnoreCase))
+        if (validateSeverity && severity is not null && !IsKnownSeverity(severity))
         {
             throw new ArgumentException("Severity must be Critical, Warning, or Info.", nameof(severity));
         }

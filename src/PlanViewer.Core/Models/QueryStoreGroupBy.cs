@@ -5,7 +5,7 @@ namespace PlanViewer.Core.Models;
 /// </summary>
 public enum QueryStoreGroupBy
 {
-    /// <summary>No grouping — one row per plan (existing behaviour).</summary>
+    /// <summary>No grouping: one row per query, its top plan by the chosen order. A query id or plan id filter lifts that and shows every plan of the queries or plans it names.</summary>
     None,
     /// <summary>Group by query_hash → plan_hash → query_id/plan_id.</summary>
     QueryHash,

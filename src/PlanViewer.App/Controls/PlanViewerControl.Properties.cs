@@ -75,6 +75,16 @@ public partial class PlanViewerControl : UserControl
     private readonly List<PropertyPanelSection> _propertySections = new();
     private PropertyPanelSection? _currentSection;
 
+    /// <summary>
+    /// Whether the node has an id in the plan XML. The statement node (SELECT, INSERT, ...) that wraps the
+    /// operators has none; the parser gives it -1 as a placeholder, and that is not shown as an id.
+    /// </summary>
+    internal static bool HasPlanNodeId(PlanNode node) => node.NodeId >= 0;
+
+    /// <summary>The line under the panel's header: the node id, or "Statement" for the statement node, which has none.</summary>
+    internal static string PropertiesSubHeaderText(PlanNode node) =>
+        HasPlanNodeId(node) ? $"Node ID: {node.NodeId}" : "Statement";
+
     private void ShowPropertiesPanel(PlanNode node)
     {
         EnsurePropertiesChrome();
@@ -91,13 +101,14 @@ public partial class PlanViewerControl : UserControl
             && !node.PhysicalOp.Contains(node.LogicalOp, StringComparison.OrdinalIgnoreCase))
             headerText += $" ({node.LogicalOp})";
         PropertiesHeader.Text = headerText;
-        PropertiesSubHeader.Text = $"Node ID: {node.NodeId}";
+        PropertiesSubHeader.Text = PropertiesSubHeaderText(node);
 
         // === General Section ===
         AddPropertySection("General");
         AddPropertyRow("Physical Operation", node.PhysicalOp);
         AddPropertyRow("Logical Operation", node.LogicalOp);
-        AddPropertyRow("Node ID", $"{node.NodeId}");
+        if (HasPlanNodeId(node))
+            AddPropertyRow("Node ID", $"{node.NodeId}");
         if (!string.IsNullOrEmpty(node.ExecutionMode))
             AddPropertyRow("Execution Mode", node.ExecutionMode);
         if (!string.IsNullOrEmpty(node.ActualExecutionMode) && node.ActualExecutionMode != node.ExecutionMode)
@@ -153,132 +164,121 @@ public partial class PlanViewerControl : UserControl
         }
 
         // === Operator Details Section ===
-        var hasOperatorDetails = !string.IsNullOrEmpty(node.OrderBy)
-            || !string.IsNullOrEmpty(node.TopExpression)
-            || !string.IsNullOrEmpty(node.GroupBy)
-            || !string.IsNullOrEmpty(node.PartitionColumns)
-            || !string.IsNullOrEmpty(node.HashKeys)
-            || !string.IsNullOrEmpty(node.SegmentColumn)
-            || !string.IsNullOrEmpty(node.DefinedValues)
-            || !string.IsNullOrEmpty(node.OuterReferences)
-            || !string.IsNullOrEmpty(node.InnerSideJoinColumns)
-            || !string.IsNullOrEmpty(node.OuterSideJoinColumns)
-            || !string.IsNullOrEmpty(node.ActionColumn)
-            || node.ManyToMany || node.PhysicalOp == "Merge Join" || node.BitmapCreator
-            || node.SortDistinct || node.StartupExpression
-            || node.NLOptimized || node.WithOrderedPrefetch || node.WithUnorderedPrefetch
-            || node.WithTies || node.Remoting || node.LocalParallelism
-            || node.SpoolStack || node.DMLRequestSort || node.NonClusteredIndexCount > 0
-            || !string.IsNullOrEmpty(node.OffsetExpression) || node.TopRows > 0
-            || !string.IsNullOrEmpty(node.ConstantScanValues)
-            || !string.IsNullOrEmpty(node.UdxUsedColumns);
+        /* The rows come first and the header follows only if there is one. A separate gate over the same
+           fields had drifted from the rows below it (nineteen fields were left out, so e.g. a table-valued
+           function's parameters were never shown), and could not be kept in step by hand. */
+        var operatorRows = new List<(string Label, string Value, bool IsCode)>();
+        void Row(string label, string value, bool isCode = false) => operatorRows.Add((label, value, isCode));
 
-        if (hasOperatorDetails)
+        if (!string.IsNullOrEmpty(node.OrderBy))
+            Row("Order By", node.OrderBy, isCode: true);
+        if (!string.IsNullOrEmpty(node.TopExpression))
+        {
+            var topText = node.TopExpression;
+            if (node.IsPercent) topText += " PERCENT";
+            if (node.WithTies) topText += " WITH TIES";
+            Row("Top", topText);
+        }
+        if (node.SortDistinct)
+            Row("Distinct Sort", "True");
+        if (node.StartupExpression)
+            Row("Startup Expression", "True");
+        if (node.NLOptimized)
+            Row("Optimized", "True");
+        if (node.WithOrderedPrefetch)
+            Row("Ordered Prefetch", "True");
+        if (node.WithUnorderedPrefetch)
+            Row("Unordered Prefetch", "True");
+        if (node.BitmapCreator)
+            Row("Bitmap Creator", "True");
+        if (node.Remoting)
+            Row("Remoting", "True");
+        if (node.LocalParallelism)
+            Row("Local Parallelism", "True");
+        if (!string.IsNullOrEmpty(node.GroupBy))
+            Row("Group By", node.GroupBy, isCode: true);
+        if (!string.IsNullOrEmpty(node.PartitionColumns))
+            Row("Partition Columns", node.PartitionColumns, isCode: true);
+        if (!string.IsNullOrEmpty(node.HashKeys))
+            Row("Hash Keys", node.HashKeys, isCode: true);
+        if (!string.IsNullOrEmpty(node.OffsetExpression))
+            Row("Offset", node.OffsetExpression);
+        if (node.TopRows > 0)
+            Row("Rows", $"{node.TopRows}");
+        if (node.SpoolStack)
+            Row("Stack Spool", "True");
+        if (node.PrimaryNodeId > 0)
+            Row("Primary Node Id", $"{node.PrimaryNodeId}");
+        if (node.DMLRequestSort)
+            Row("DML Request Sort", "True");
+        if (node.NonClusteredIndexCount > 0)
+        {
+            Row("NC Indexes Maintained", $"{node.NonClusteredIndexCount}");
+            foreach (var ixName in node.NonClusteredIndexNames)
+                Row("", ixName, isCode: true);
+        }
+        if (!string.IsNullOrEmpty(node.ActionColumn))
+            Row("Action Column", node.ActionColumn, isCode: true);
+        if (!string.IsNullOrEmpty(node.SegmentColumn))
+            Row("Segment Column", node.SegmentColumn, isCode: true);
+        if (!string.IsNullOrEmpty(node.DefinedValues))
+            Row("Defined Values", node.DefinedValues, isCode: true);
+        if (!string.IsNullOrEmpty(node.OuterReferences))
+            Row("Outer References", node.OuterReferences, isCode: true);
+        if (!string.IsNullOrEmpty(node.InnerSideJoinColumns))
+            Row("Inner Join Cols", node.InnerSideJoinColumns, isCode: true);
+        if (!string.IsNullOrEmpty(node.OuterSideJoinColumns))
+            Row("Outer Join Cols", node.OuterSideJoinColumns, isCode: true);
+        if (node.PhysicalOp == "Merge Join")
+            Row("Many to Many", node.ManyToMany ? "Yes" : "No");
+        else if (node.ManyToMany)
+            Row("Many to Many", "Yes");
+        if (!string.IsNullOrEmpty(node.ConstantScanValues))
+            Row("Values", node.ConstantScanValues, isCode: true);
+        if (!string.IsNullOrEmpty(node.UdxUsedColumns))
+            Row("UDX Columns", node.UdxUsedColumns, isCode: true);
+        if (node.RowCount)
+            Row("Row Count", "True");
+        if (node.ForceSeekColumnCount > 0)
+            Row("ForceSeek Columns", $"{node.ForceSeekColumnCount}");
+        if (!string.IsNullOrEmpty(node.PartitionId))
+            Row("Partition Id", node.PartitionId, isCode: true);
+        if (node.IsStarJoin)
+            Row("Star Join Root", "True");
+        if (!string.IsNullOrEmpty(node.StarJoinOperationType))
+            Row("Star Join Type", node.StarJoinOperationType);
+        if (!string.IsNullOrEmpty(node.ProbeColumn))
+            Row("Probe Column", node.ProbeColumn, isCode: true);
+        if (node.InRow)
+            Row("In-Row", "True");
+        if (node.ComputeSequence)
+            Row("Compute Sequence", "True");
+        if (node.RollupHighestLevel > 0)
+            Row("Rollup Highest Level", $"{node.RollupHighestLevel}");
+        if (node.RollupLevels.Count > 0)
+            Row("Rollup Levels", string.Join(", ", node.RollupLevels));
+        if (!string.IsNullOrEmpty(node.TvfParameters))
+            Row("TVF Parameters", node.TvfParameters, isCode: true);
+        if (!string.IsNullOrEmpty(node.OriginalActionColumn))
+            Row("Original Action Col", node.OriginalActionColumn, isCode: true);
+        if (!string.IsNullOrEmpty(node.TieColumns))
+            Row("WITH TIES Columns", node.TieColumns, isCode: true);
+        if (!string.IsNullOrEmpty(node.UdxName))
+            Row("UDX Name", node.UdxName);
+        if (node.GroupExecuted)
+            Row("Group Executed", "True");
+        if (node.RemoteDataAccess)
+            Row("Remote Data Access", "True");
+        if (node.OptimizedHalloweenProtectionUsed)
+            Row("Halloween Protection", "True");
+        if (node.StatsCollectionId > 0)
+            Row("Stats Collection Id", $"{node.StatsCollectionId}");
+
+        if (operatorRows.Count > 0)
         {
             AddPropertySection("Operator Details");
-            if (!string.IsNullOrEmpty(node.OrderBy))
-                AddPropertyRow("Order By", node.OrderBy, isCode: true);
-            if (!string.IsNullOrEmpty(node.TopExpression))
-            {
-                var topText = node.TopExpression;
-                if (node.IsPercent) topText += " PERCENT";
-                if (node.WithTies) topText += " WITH TIES";
-                AddPropertyRow("Top", topText);
-            }
-            if (node.SortDistinct)
-                AddPropertyRow("Distinct Sort", "True");
-            if (node.StartupExpression)
-                AddPropertyRow("Startup Expression", "True");
-            if (node.NLOptimized)
-                AddPropertyRow("Optimized", "True");
-            if (node.WithOrderedPrefetch)
-                AddPropertyRow("Ordered Prefetch", "True");
-            if (node.WithUnorderedPrefetch)
-                AddPropertyRow("Unordered Prefetch", "True");
-            if (node.BitmapCreator)
-                AddPropertyRow("Bitmap Creator", "True");
-            if (node.Remoting)
-                AddPropertyRow("Remoting", "True");
-            if (node.LocalParallelism)
-                AddPropertyRow("Local Parallelism", "True");
-            if (!string.IsNullOrEmpty(node.GroupBy))
-                AddPropertyRow("Group By", node.GroupBy, isCode: true);
-            if (!string.IsNullOrEmpty(node.PartitionColumns))
-                AddPropertyRow("Partition Columns", node.PartitionColumns, isCode: true);
-            if (!string.IsNullOrEmpty(node.HashKeys))
-                AddPropertyRow("Hash Keys", node.HashKeys, isCode: true);
-            if (!string.IsNullOrEmpty(node.OffsetExpression))
-                AddPropertyRow("Offset", node.OffsetExpression);
-            if (node.TopRows > 0)
-                AddPropertyRow("Rows", $"{node.TopRows}");
-            if (node.SpoolStack)
-                AddPropertyRow("Stack Spool", "True");
-            if (node.PrimaryNodeId > 0)
-                AddPropertyRow("Primary Node Id", $"{node.PrimaryNodeId}");
-            if (node.DMLRequestSort)
-                AddPropertyRow("DML Request Sort", "True");
-            if (node.NonClusteredIndexCount > 0)
-            {
-                AddPropertyRow("NC Indexes Maintained", $"{node.NonClusteredIndexCount}");
-                foreach (var ixName in node.NonClusteredIndexNames)
-                    AddPropertyRow("", ixName, isCode: true);
-            }
-            if (!string.IsNullOrEmpty(node.ActionColumn))
-                AddPropertyRow("Action Column", node.ActionColumn, isCode: true);
-            if (!string.IsNullOrEmpty(node.SegmentColumn))
-                AddPropertyRow("Segment Column", node.SegmentColumn, isCode: true);
-            if (!string.IsNullOrEmpty(node.DefinedValues))
-                AddPropertyRow("Defined Values", node.DefinedValues, isCode: true);
-            if (!string.IsNullOrEmpty(node.OuterReferences))
-                AddPropertyRow("Outer References", node.OuterReferences, isCode: true);
-            if (!string.IsNullOrEmpty(node.InnerSideJoinColumns))
-                AddPropertyRow("Inner Join Cols", node.InnerSideJoinColumns, isCode: true);
-            if (!string.IsNullOrEmpty(node.OuterSideJoinColumns))
-                AddPropertyRow("Outer Join Cols", node.OuterSideJoinColumns, isCode: true);
-            if (node.PhysicalOp == "Merge Join")
-                AddPropertyRow("Many to Many", node.ManyToMany ? "Yes" : "No");
-            else if (node.ManyToMany)
-                AddPropertyRow("Many to Many", "Yes");
-            if (!string.IsNullOrEmpty(node.ConstantScanValues))
-                AddPropertyRow("Values", node.ConstantScanValues, isCode: true);
-            if (!string.IsNullOrEmpty(node.UdxUsedColumns))
-                AddPropertyRow("UDX Columns", node.UdxUsedColumns, isCode: true);
-            if (node.RowCount)
-                AddPropertyRow("Row Count", "True");
-            if (node.ForceSeekColumnCount > 0)
-                AddPropertyRow("ForceSeek Columns", $"{node.ForceSeekColumnCount}");
-            if (!string.IsNullOrEmpty(node.PartitionId))
-                AddPropertyRow("Partition Id", node.PartitionId, isCode: true);
-            if (node.IsStarJoin)
-                AddPropertyRow("Star Join Root", "True");
-            if (!string.IsNullOrEmpty(node.StarJoinOperationType))
-                AddPropertyRow("Star Join Type", node.StarJoinOperationType);
-            if (!string.IsNullOrEmpty(node.ProbeColumn))
-                AddPropertyRow("Probe Column", node.ProbeColumn, isCode: true);
-            if (node.InRow)
-                AddPropertyRow("In-Row", "True");
-            if (node.ComputeSequence)
-                AddPropertyRow("Compute Sequence", "True");
-            if (node.RollupHighestLevel > 0)
-                AddPropertyRow("Rollup Highest Level", $"{node.RollupHighestLevel}");
-            if (node.RollupLevels.Count > 0)
-                AddPropertyRow("Rollup Levels", string.Join(", ", node.RollupLevels));
-            if (!string.IsNullOrEmpty(node.TvfParameters))
-                AddPropertyRow("TVF Parameters", node.TvfParameters, isCode: true);
-            if (!string.IsNullOrEmpty(node.OriginalActionColumn))
-                AddPropertyRow("Original Action Col", node.OriginalActionColumn, isCode: true);
-            if (!string.IsNullOrEmpty(node.TieColumns))
-                AddPropertyRow("WITH TIES Columns", node.TieColumns, isCode: true);
-            if (!string.IsNullOrEmpty(node.UdxName))
-                AddPropertyRow("UDX Name", node.UdxName);
-            if (node.GroupExecuted)
-                AddPropertyRow("Group Executed", "True");
-            if (node.RemoteDataAccess)
-                AddPropertyRow("Remote Data Access", "True");
-            if (node.OptimizedHalloweenProtectionUsed)
-                AddPropertyRow("Halloween Protection", "True");
-            if (node.StatsCollectionId > 0)
-                AddPropertyRow("Stats Collection Id", $"{node.StatsCollectionId}");
+            foreach (var (label, value, isCode) in operatorRows)
+                AddPropertyRow(label, value, isCode);
         }
 
         // === Scalar UDFs ===

@@ -138,12 +138,22 @@ public static class BenefitScorer
                     break;
 
                 case "Memory Grant Wait": // Rule 9
-                    // Grant wait is the only part that affects this query's elapsed time. The
-                    // parser's separate "Memory Grant" warning is the engine's own grant note and
-                    // says nothing about time waited, so it gets no benefit.
-                    if (elapsedMs > 0 && stmt.MemoryGrant?.GrantWaitTimeMs > 0)
+                    // The plan's QueryTimeStats ElapsedTime does NOT include the memory grant wait:
+                    // measured on SQL Server 2016, 2019, 2022 and 2025, grant wait plus elapsed
+                    // equals the wall clock to within about 20 ms. So the time the user waited is
+                    // elapsed + wait, and the wait's share of it is wait / (elapsed + wait). Dividing
+                    // by elapsed alone overstated every wait and pinned at 100% whenever the wait
+                    // was longer than the run. The parser's separate "Memory Grant" warning is the
+                    // engine's own grant note and says nothing about time waited, so it gets no
+                    // benefit.
+                    // Needs QueryTimeStats (an actual plan with runtime data): without it the
+                    // elapsed time is unknown, and a zero default would score every wait 100%. With
+                    // QueryTimeStats present, an elapsed of 0 is a real measurement (the statement
+                    // ran for under a millisecond after waiting), so the score is a valid 100%.
+                    if (stmt.QueryTimeStats != null && stmt.MemoryGrant?.GrantWaitTimeMs > 0)
                     {
-                        var benefit = (double)stmt.MemoryGrant.GrantWaitTimeMs / elapsedMs * 100;
+                        var wait = (double)stmt.MemoryGrant.GrantWaitTimeMs;
+                        var benefit = wait / (elapsedMs + wait) * 100;
                         warning.MaxBenefitPercent = Math.Round(Math.Min(100, benefit), 1);
                     }
                     break;
@@ -248,7 +258,7 @@ public static class BenefitScorer
 
         if (node.HasActualStats && stmtMs > 0 && node.Children.Count > 0)
         {
-            var childElapsed = node.Children.Max(c => c.ActualElapsedMs);
+            var childElapsed = node.Children.Max(PlanAnalyzer.GetEffectiveChildElapsedMs);
             var benefit = (double)childElapsed / stmtMs * 100;
             warning.MaxBenefitPercent = Math.Round(Math.Min(100, benefit), 1);
         }
@@ -274,9 +284,10 @@ public static class BenefitScorer
         {
             var innerChild = node.Children[1];
 
-            if (innerChild.HasActualStats && stmtMs > 0 && innerChild.ActualElapsedMs > 0)
+            var innerElapsed = PlanAnalyzer.GetEffectiveChildElapsedMs(innerChild);
+            if (PlanAnalyzer.FindFirstNodeWithStats(innerChild) != null && stmtMs > 0 && innerElapsed > 0)
             {
-                var benefit = (double)innerChild.ActualElapsedMs / stmtMs * 100;
+                var benefit = (double)innerElapsed / stmtMs * 100;
                 warning.MaxBenefitPercent = Math.Round(Math.Min(100, benefit), 1);
             }
             else if (!innerChild.HasActualStats && stmt.StatementSubTreeCost > 0 && !innerChild.CostCapped)

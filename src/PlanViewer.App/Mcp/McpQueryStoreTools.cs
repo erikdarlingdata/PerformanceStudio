@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.Text;
@@ -73,6 +74,8 @@ public sealed class McpQueryStoreTools
         "Uses the application's built-in Query Store query: no arbitrary SQL is executed. " +
         "Each fetched plan is automatically loaded into the application for further analysis " +
         "with analyze_plan, get_plan_warnings, etc. Returns summary stats and session IDs. " +
+        "When the application is full, the oldest plans an earlier call loaded are closed to make room " +
+        "and their ids are listed in evicted_session_ids; plans opened in the application's tabs are never closed. " +
         "Optional filters narrow results server-side by query_id, plan_id, query_hash, " +
         "plan_hash, module name (schema.name, supports % wildcards), query text (query_text_search / query_text_search_not), " +
         "minimum execution count or average duration/CPU thresholds, execution type, and query-id / plan-id include/ignore lists.")]
@@ -89,7 +92,7 @@ public sealed class McpQueryStoreTools
             "writes, avg-writes, physical-reads, avg-physical-reads, memory, avg-memory, executions. " +
             "Default: cpu.")] string order_by = "cpu",
         [Description("Hours of history to include. Default 24, max 168.")] int hours_back = 24,
-        [Description("Filter by Query Store query ID.")] long? query_id = null,
+        [Description("Filter by Query Store query ID. Returns every plan of that query in the time window, not only its top plan.")] long? query_id = null,
         [Description("Filter by Query Store plan ID.")] long? plan_id = null,
         [Description("Filter by query hash (hex, e.g. 0x1AB2C3D4).")] string? query_hash = null,
         [Description("Filter by query plan hash (hex, e.g. 0x1AB2C3D4).")] string? plan_hash = null,
@@ -101,23 +104,33 @@ public sealed class McpQueryStoreTools
         [Description("Only include plans executed at least this many times (the plan's total execution count over the selected time window). Values <= 0 mean no filter.")] long? min_executions = null,
         [Description("Only include plans whose average duration per execution over the selected time window is at least this many milliseconds. Values <= 0 mean no filter.")] long? min_duration_ms = null,
         [Description("Only include plans whose average CPU time per execution over the selected time window is at least this many milliseconds. Values <= 0 mean no filter.")] long? min_cpu_ms = null,
-        [Description("Comma-separated Query Store query IDs to include, e.g. \"123,456\". Only these query IDs are returned.")] string? include_query_ids = null,
+        [Description("Comma-separated Query Store query IDs to include, e.g. \"123,456\". Only these query IDs are returned, with every plan of each in the time window.")] string? include_query_ids = null,
         [Description("Comma-separated Query Store query IDs to exclude, e.g. \"123,456\".")] string? ignore_query_ids = null,
         [Description("Comma-separated Query Store plan IDs to include, e.g. \"12,34\".")] string? include_plan_ids = null,
         [Description("Comma-separated Query Store plan IDs to exclude, e.g. \"12,34\".")] string? ignore_plan_ids = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
+
+        /* Taken before the plans are fetched: this call may close only the MCP sessions that exist
+           now. A session opened later, by this call or by one running beside it, is out of reach. */
+        var evictCeiling = sessionManager.BeginMcpCall();
         try
         {
-            var conn = FindConnection(connectionStore, connection_name);
-            if (conn == null)
-                return ConnectionNotFound(connectionStore, connection_name);
-
             // Validate parameters
             if (top < 1 || top > 50)
                 return "Invalid top value. Must be between 1 and 50.";
             if (hours_back < 1 || hours_back > 168)
                 return "Invalid hours_back value. Must be between 1 and 168.";
+            /* The query lowercases order_by and ranks by CPU for a value it does not know, so a
+               misspelled metric would come back labelled with the misspelling (the CLI refuses it
+               too). */
+            if (!QueryStoreService.IsKnownOrderBy(order_by))
+                return $"Invalid order_by value '{McpHelpers.Truncate(order_by, 64)}'. " +
+                    $"Must be one of: {string.Join(", ", QueryStoreService.OrderByValues)}.";
+
+            var conn = FindConnection(connectionStore, connection_name);
+            if (conn == null)
+                return ConnectionNotFound(connectionStore, connection_name);
 
             string[]? executionTypes;
             long[]? includeQueryIds;
@@ -186,7 +199,7 @@ public sealed class McpQueryStoreTools
                 cancellationToken).ConfigureAwait(false);
 
             if (plans.Count == 0)
-                return $"No Query Store data found in [{database}] for the last {hours_back} hours.";
+                return NoPlansMessage(database, hours_back, filter);
 
             // Fetch server metadata for Rule 38 (Standard Edition DOP limitation)
             ServerMetadata? serverMetadata = null;
@@ -207,6 +220,12 @@ public sealed class McpQueryStoreTools
                 // Non-fatal: analysis continues without server context
             }
 
+            /* Sessions this call opens belong to MCP. When the catalog is full, the oldest MCP-owned
+               sessions from before this call began are closed to make room; sessions opened since
+               (by this call or a parallel one) and the ones the desktop opened for its tabs are never
+               closed. */
+            var evictedSessionIds = new List<string>();
+
             // Parse and register each plan with PlanSessionManager
             var results = plans.Select(qsPlan =>
             {
@@ -217,6 +236,9 @@ public sealed class McpQueryStoreTools
                 {
                     var xml = qsPlan.PlanXml
                         .Replace("encoding=\"utf-16\"", "encoding=\"utf-8\"");
+                    /* Refuse a plan over the admission size limit before the parse and analysis
+                       spend time on it. */
+                    var sourceBytes = MeasurePlanXml(xml);
                     cancellationToken.ThrowIfCancellationRequested();
                     var parsed = PlanAnalysisPipeline.Analyze(
                         xml,
@@ -234,9 +256,13 @@ public sealed class McpQueryStoreTools
                         parsed,
                         qsPlan.QueryText,
                         conn.ServerName);
-                    operations.AdmitSnapshot(
+                    AdmitMcpSession(
+                        sessionManager,
+                        operations,
                         session,
-                        Encoding.UTF8.GetByteCount(xml),
+                        sourceBytes,
+                        evictCeiling,
+                        evictedSessionIds,
                         cancellationToken);
 
                     return new
@@ -303,6 +329,8 @@ public sealed class McpQueryStoreTools
                 order_by,
                 hours_back,
                 plan_count = results.Count,
+                evicted_session_ids = evictedSessionIds,
+                evicted_note = evictedSessionIds.Count == 0 ? null : EvictedNote,
                 plans = results
             }, McpHelpers.JsonOptions);
         }
@@ -321,6 +349,131 @@ public sealed class McpQueryStoreTools
         catch (Exception ex)
         {
             return McpHelpers.FormatError("get_query_store_top", ex);
+        }
+    }
+
+    internal const string EvictedNote =
+        "The application keeps a limited number of plans open. To make room for these plans it closed " +
+        "the oldest plans an earlier Query Store call loaded (the ids in evicted_session_ids). " +
+        "Fetch such a plan again with get_query_store_top to analyze it. Plans opened in the " +
+        "application's own tabs are never closed this way.";
+
+    /// <summary>
+    /// The tool arguments of <paramref name="filter"/> that narrow the fetch, named as the tool names
+    /// them. A value the query ignores (blank text, a threshold of 0 or less, an empty list, an
+    /// execution type of "any") is not listed.
+    /// </summary>
+    internal static List<string> ActiveFilterNames(QueryStoreFilter? filter)
+    {
+        var names = new List<string>();
+        if (filter == null)
+            return names;
+        if (filter.QueryId != null) names.Add("query_id");
+        if (filter.PlanId != null) names.Add("plan_id");
+        if (!string.IsNullOrWhiteSpace(filter.QueryHash)) names.Add("query_hash");
+        if (!string.IsNullOrWhiteSpace(filter.QueryPlanHash)) names.Add("plan_hash");
+        if (!string.IsNullOrWhiteSpace(filter.ModuleName)) names.Add("module");
+        if (!string.IsNullOrWhiteSpace(filter.QueryTextSearch)) names.Add("query_text_search");
+        if (!string.IsNullOrWhiteSpace(filter.QueryTextSearchNot)) names.Add("query_text_search_not");
+        if (filter.ExecutionTypeDescs is { Length: > 0 }) names.Add("execution_type");
+        if (filter.MinExecutions > 0) names.Add("min_executions");
+        if (filter.MinDurationMs > 0) names.Add("min_duration_ms");
+        if (filter.MinCpuMs > 0) names.Add("min_cpu_ms");
+        if (filter.IncludeQueryIds is { Length: > 0 }) names.Add("include_query_ids");
+        if (filter.IgnoreQueryIds is { Length: > 0 }) names.Add("ignore_query_ids");
+        if (filter.IncludePlanIds is { Length: > 0 }) names.Add("include_plan_ids");
+        if (filter.IgnorePlanIds is { Length: > 0 }) names.Add("ignore_plan_ids");
+        return names;
+    }
+
+    /// <summary>
+    /// The answer for a fetch that returned no plans. With a filter in play the window may well hold
+    /// data that the filter excludes, so the message says that no query matched and names the filters,
+    /// instead of claiming the database has no Query Store data.
+    /// </summary>
+    internal static string NoPlansMessage(string database, int hoursBack, QueryStoreFilter? filter)
+    {
+        var names = ActiveFilterNames(filter);
+        return names.Count == 0
+            ? $"No Query Store data found in [{database}] for the last {hoursBack} hours."
+            : $"No query in [{database}] matched the filters ({string.Join(", ", names)}) " +
+              $"in the last {hoursBack} hours.";
+    }
+
+    internal const string NoRoomMessage =
+        "No room to open this plan: the open plans in the application (its own tabs and " +
+        "the plans from this call) fill the session limit or the memory budget. " +
+        "Close plans in the application, or ask for fewer plans.";
+
+    internal const string PlanTooLargeMessage =
+        "This plan is too large to open: its XML is over the size limit for a plan.";
+
+    /// <summary>
+    /// The size of a plan's XML in UTF-8 bytes, the figure the budget charges for its source. Throws a
+    /// fixed message, without touching the plan text, when that is over the limit a plan may have, so
+    /// the parse and analysis never start on it. The parser itself refuses a plan over
+    /// <c>PlanXml.MaxCharacters</c> characters, but a plan of mostly multi-byte characters can be under
+    /// that count and still over this byte limit.
+    /// </summary>
+    internal static long MeasurePlanXml(string planXml)
+    {
+        ArgumentNullException.ThrowIfNull(planXml);
+        var bytes = Encoding.UTF8.GetByteCount(planXml);
+        if (bytes > PlanOperations.DefaultMaxPlanFileBytes)
+            throw new InvalidOperationException(PlanTooLargeMessage);
+        return bytes;
+    }
+
+    /// <summary>
+    /// Admits a Query Store plan as an MCP-owned session. When the session count or the retained-bytes
+    /// budget has no room, closes the oldest MCP-owned session numbered at or below
+    /// <paramref name="evictCeiling"/> (see <see cref="PlanSessionManager.BeginMcpCall"/>) and tries
+    /// again, recording each closed id in <paramref name="evicted"/>. Only those two refusals lead to a
+    /// close. A plan that alone is over the whole budget closes nothing, and neither does a plan for
+    /// which closing every session in reach could not make room: it fails with a message that says why,
+    /// and the earlier plans stay open. Sessions opened after the ceiling was taken and desktop-owned
+    /// sessions are never closed. Any other failure, such as a duplicate session id, propagates with its
+    /// own message and closes nothing.
+    /// </summary>
+    internal static void AdmitMcpSession(
+        PlanSessionManager sessionManager,
+        PlanOperations operations,
+        PlanSession session,
+        long sourceBytes,
+        long evictCeiling,
+        IList<string> evicted,
+        CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            var result = operations.TryAdmitSnapshot(session, sourceBytes, cancellationToken, out _);
+            switch (result)
+            {
+                case PlanOperations.PlanAdmissionResult.Admitted:
+                    sessionManager.MarkMcpOwned(session.SessionId);
+                    return;
+
+                case PlanOperations.PlanAdmissionResult.TooLargeForBudget:
+                    throw new InvalidOperationException(
+                        "This plan is too large to open: its estimated memory use is over the whole " +
+                        "retained-analysis budget, so closing other plans would not make room for it.");
+
+                default:
+                    /* Closing a plan nobody can get back is only right when it can cure the refusal.
+                       The desktop's own tabs fill the catalog without a cap, and the plans this call
+                       opened fill the budget, so closing every earlier plan can still leave no room. */
+                    var evictable = sessionManager.GetEvictableMcpSessions(evictCeiling);
+                    var estimate = PlanOperations.EstimateSnapshotBytes(session, sourceBytes, cancellationToken);
+                    if (evictable.Count == 0 || !operations.CanMakeRoomByClosing(evictable, estimate))
+                        throw new InvalidOperationException(NoRoomMessage);
+
+                    var closed = sessionManager.EvictOldestMcpOwned(operations, evictCeiling);
+                    if (closed is null)
+                        throw new InvalidOperationException(NoRoomMessage);
+
+                    evicted.Add(closed);
+                    break;
+            }
         }
     }
 

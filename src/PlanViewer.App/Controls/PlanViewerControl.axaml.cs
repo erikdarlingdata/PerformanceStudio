@@ -493,8 +493,8 @@ public partial class PlanViewerControl : UserControl
 
     /// <summary>
     /// The database this plan came from, when that is a Query Store grid's own database picker
-    /// rather than the session's toolbar — null for every other plan tab (executed, pasted, or
-    /// opened from History), which all keep using the toolbar's database. A grid's picker is
+    /// (or a History control opened from one) rather than the session's toolbar — null for every
+    /// other plan tab (executed or pasted), which keep using the toolbar's database. A grid's picker is
     /// independent of the toolbar's, so a plan pulled from one can be sitting on a different
     /// database than DatabaseBox shows; Get Actual Plan (QuerySessionControl.Execution.cs) reads
     /// this back to re-run such a plan against the database it actually came from, instead of
@@ -590,8 +590,48 @@ public partial class PlanViewerControl : UserControl
     public event EventHandler<string>? OpenInEditorRequested;
 
     /// <summary>
-    /// Navigates to a specific plan node by ID: selects it, zooms to show it,
-    /// and scrolls to center it in the viewport.
+    /// Navigates to operator <paramref name="nodeId"/> of one statement of the plan. Operator ids
+    /// restart at 0 in every statement, so a bare number names a different operator in each; this
+    /// switches the viewer to the statement first when it is not the one on screen, then selects
+    /// the operator there.
+    /// </summary>
+    /// <param name="statementIndex">Zero-based position of the statement in the plan's
+    /// <see cref="PlanStatements.EnumerateAll(ParsedPlan)"/> order, which is also the order of the
+    /// analysis' statements. A negative value means "the statement on screen".</param>
+    /// <param name="nodeId">The operator id within that statement.</param>
+    public void NavigateToNode(int statementIndex, int nodeId)
+    {
+        if (statementIndex >= 0)
+        {
+            if (_currentPlan == null)
+                return;
+
+            var target = PlanStatements.EnumerateAll(_currentPlan).ElementAtOrDefault(statementIndex);
+            if (target == null)
+                return;
+
+            if (!ReferenceEquals(target, _currentStatement))
+            {
+                // A statement with no operators is not in the grid and cannot be shown.
+                var row = (StatementsGrid.ItemsSource as IEnumerable<StatementRow>)
+                    ?.FirstOrDefault(r => ReferenceEquals(r.Statement, target));
+                if (row == null)
+                    return;
+
+                StatementsGrid.SelectedItem = row;
+
+                // The grid renders on selection; render directly if it did not (it would not for a selection that did not change).
+                if (!ReferenceEquals(target, _currentStatement))
+                    RenderStatement(target);
+            }
+        }
+
+        NavigateToNode(nodeId);
+    }
+
+    /// <summary>
+    /// Navigates to a specific plan node by ID in the statement on screen: selects it, zooms to
+    /// show it, and scrolls to center it in the viewport.
     /// </summary>
     public void NavigateToNode(int nodeId)
     {
@@ -756,7 +796,7 @@ public partial class PlanViewerControl : UserControl
             Plan = _currentPlan,
             QueryText = queryText,
             StatementCount = everyStatement.Count,
-            HasActualStats = everyStatement.Any(e => e.Statement.QueryTimeStats != null),
+            HasActualStats = PlanStatements.HasActualStats(everyStatement.Select(e => e.Statement)),
             WarningCount = warningCount,
             CriticalWarningCount = criticalCount,
             MissingIndexCount = _currentPlan.AllMissingIndexes.Count

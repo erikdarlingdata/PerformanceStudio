@@ -102,6 +102,72 @@ public class PlanShareServiceTests
         Assert.Equal("This plan is too large to share. The limit is 10 MB.", ex.Message);
     }
 
+    private static Task<PlanShareResult> ShareText(StubHandler handler, string text)
+    {
+        var service = new PlanShareService(new HttpClient(handler));
+        return service.ShareAsync(new AnalysisResult(), text, ttlDays: 7);
+    }
+
+    // The proxy in front of the server refuses a body over the limit with a reply the browser hides,
+    // so the client measures first and sends nothing
+    [Fact]
+    public async Task Share_SendsNothing_WhenThePayloadIsOverTheLimit()
+    {
+        var calls = 0;
+        var handler = new StubHandler(() => { calls++; return Reply(HttpStatusCode.OK, """{"id":"abc12345","delete_token":"0123abcd"}"""); });
+
+        var ex = await Assert.ThrowsAsync<PlanShareException>(() => ShareText(handler, new string('a', PlanShareService.MaxShareBytes + 1)));
+
+        Assert.Equal("This plan is too large to share. The limit is 10 MB.", ex.Message);
+        Assert.Equal(0, calls);
+    }
+
+    // 6 million two-byte characters are fewer than 10 million characters but over 10 MiB as UTF-8
+    [Fact]
+    public async Task Share_MeasuresTheLimitInUtf8Bytes_NotCharacters()
+    {
+        var calls = 0;
+        var handler = new StubHandler(() => { calls++; return Reply(HttpStatusCode.OK, """{"id":"abc12345","delete_token":"0123abcd"}"""); });
+
+        var ex = await Assert.ThrowsAsync<PlanShareException>(() => ShareText(handler, new string('\u00e9', 6_000_000)));
+
+        Assert.Equal(PlanShareService.TooLargeMessage, ex.Message);
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public async Task Share_SendsAPayloadUnderTheLimit()
+    {
+        var handler = new StubHandler(() => Reply(HttpStatusCode.OK, """{"id":"abc12345","delete_token":"0123abcd"}"""));
+
+        var result = await ShareText(handler, new string('a', PlanShareService.MaxShareBytes - 65536));
+
+        Assert.Equal("abc12345", result.Id);
+    }
+
+    private sealed class ThrowingHandler : HttpMessageHandler
+    {
+        private readonly Exception _exception;
+
+        public ThrowingHandler(Exception exception) => _exception = exception;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => throw _exception;
+    }
+
+    // A browser fetch that gets no usable reply throws with no status, and its text is the browser's own
+    [Fact]
+    public async Task Share_ShowsAPlainMessage_WhenTheServiceCannotBeReached()
+    {
+        var handler = new ThrowingHandler(new HttpRequestException("TypeError: Failed to fetch"));
+        var service = new PlanShareService(new HttpClient(handler));
+
+        var ex = await Assert.ThrowsAsync<PlanShareException>(() => service.ShareAsync(new AnalysisResult(), "text report", ttlDays: 7));
+
+        Assert.Equal("The share service could not be reached. Try again later.", ex.Message);
+        Assert.DoesNotContain("Failed to fetch", ex.Message);
+    }
+
     [Fact]
     public async Task Delete_SendsTheTokenInAHeader_NotInTheUrl()
     {

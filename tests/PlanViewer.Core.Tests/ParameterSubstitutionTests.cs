@@ -356,15 +356,93 @@ public class ParameterSubstitutionTests
     }
 
     [Fact]
-    public void ValueWhoseParenthesesAreNotAWrapper_KeepsThem()
+    public void ValueWhoseParenthesesAreNotAWrapper_IsNotOneLiteral_NameStays()
     {
-        /* "(a)+(b)" starts and ends with a parenthesis but is not wrapped in one pair; slicing the
-           ends off produces text that no longer parses. */
+        /* "(5)+(6)" starts and ends with a parenthesis but is not wrapped in one pair, so the
+           wrapper is not stripped, and what is left is not one literal. The text keeps the name
+           instead of carrying the value. (This test used to expect "(a)+(b)" to be substituted;
+           values are now checked as literals first.) */
         var result = ParameterSubstitution.Apply(
             "WHERE a = @p",
-            new List<PlanParameter> { Param("@p", "(a)+(b)") });
+            new List<PlanParameter> { Param("@p", "(5)+(6)") });
 
-        Assert.Equal("WHERE a = (a)+(b)", result.Text);
+        Assert.Equal("WHERE a = @p", result.Text);
+        Assert.Equal(0, result.SubstitutionCount);
+    }
+
+    [Theory]
+    [InlineData("5, 6")]
+    [InlineData("1 + 2")]
+    [InlineData("'a' + 'b'")]
+    [InlineData("'it's'")]
+    [InlineData("'abc' -- tail")]
+    [InlineData("(SELECT 1)")]
+    public void ValueThatIsNotOneLiteral_LeavesTheParameterName(string value)
+    {
+        var result = ParameterSubstitution.Apply(
+            "WHERE a = @p AND b = @q",
+            new List<PlanParameter> { Param("@p", value), Param("@q", "(7)") });
+
+        Assert.Equal("WHERE a = @p AND b = 7", result.Text);
+        Assert.Equal(1, result.SubstitutionCount);
+    }
+
+    [Fact]
+    public void RuntimeValueThatIsNotOneLiteral_DoesNotFallBackToCompiledValue()
+    {
+        /* The runtime value wins, and when it cannot be used the name stays: quietly substituting
+           the compiled value would show a different execution than the one being looked at. */
+        var result = ParameterSubstitution.Apply(
+            "WHERE a = @p",
+            new List<PlanParameter> { Param("@p", "(1)", "1 + 2") });
+
+        Assert.Equal("WHERE a = @p", result.Text);
+    }
+
+    [Theory]
+    [InlineData("(5)", "5")]
+    [InlineData("NULL", "NULL")]
+    [InlineData("'it''s'", "'it''s'")]
+    [InlineData("N'abc'", "N'abc'")]
+    [InlineData("0x1F", "0x1F")]
+    [InlineData("(1.5000000000000000e+000)", "1.5000000000000000e+000")]
+    [InlineData("{guid'6F9619FF-8B86-D011-B42D-00C04FC964FF'}", "'6F9619FF-8B86-D011-B42D-00C04FC964FF'")]
+    public void ValueThatIsOneLiteral_IsStillSubstituted(string value, string expected)
+    {
+        var result = ParameterSubstitution.Apply(
+            "WHERE a = @p",
+            new List<PlanParameter> { Param("@p", value) });
+
+        Assert.Equal("WHERE a = " + expected, result.Text);
+    }
+
+    [Theory]
+    [InlineData("WHERE b-@p1 > 0", "WHERE b-(-5) > 0")]
+    [InlineData("SELECT DATEADD(DAY, -@p1, @d)", "SELECT DATEADD(DAY, -(-5), @d)")]
+    public void NegativeValue_DirectlyAfterMinus_KeepsParenthesesSoItIsNotAComment(string text, string expected)
+    {
+        var result = ParameterSubstitution.Apply(
+            text,
+            new List<PlanParameter> { Param("@p1", "(-5)") });
+
+        Assert.Equal(expected, result.Text);
+        Assert.DoesNotContain("--", result.Text);
+    }
+
+    [Theory]
+    [InlineData("WHERE b - @p1 > 0", "WHERE b - -5 > 0")]
+    [InlineData("WHERE b = @p1", "WHERE b = -5")]
+    [InlineData("WHERE b IN (@p1, 3)", "WHERE b IN (-5, 3)")]
+    [InlineData("EXEC dbo.p @a = @p1", "EXEC dbo.p @a = -5")]
+    [InlineData("EXEC dbo.p @p1", "EXEC dbo.p -5")]
+    public void NegativeValue_Elsewhere_IsWrittenBare(string text, string expected)
+    {
+        /* "EXEC dbo.p @a = (-5)" is a syntax error: an EXEC argument must be a constant. */
+        var result = ParameterSubstitution.Apply(
+            text,
+            new List<PlanParameter> { Param("@p1", "(-5)") });
+
+        Assert.Equal(expected, result.Text);
     }
 
     [Fact]

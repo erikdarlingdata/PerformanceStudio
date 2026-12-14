@@ -94,6 +94,7 @@ public partial class QueryStoreGridControl : UserControl
             "Server" => TimeDisplayMode.Server,
             _ => TimeDisplayMode.Local
         };
+        RefreshLastExecutedHeader();
         // Refresh grid display
         if (_filteredRows.Count > 0)
         {
@@ -116,16 +117,20 @@ public partial class QueryStoreGridControl : UserControl
             var rootCount = _groupedRootRows.Count;
             var visibleRoots = _filteredRows.Count(r => r.IndentLevel == 0);
             StatusText.Text = visibleRoots == rootCount
-                ? $"{rootCount} groups ({_rows.Count} total rows)"
-                : $"{visibleRoots} / {rootCount} groups (filtered)";
+                ? $"{CountOf(rootCount, "group")} ({CountOf(_rows.Count, "total row")})"
+                : $"{visibleRoots} / {CountOf(rootCount, "group")} (filtered)";
         }
         else
         {
             StatusText.Text = _filteredRows.Count == _rows.Count
-                ? $"{_rows.Count} plans"
-                : $"{_filteredRows.Count} / {_rows.Count} plans (filtered)";
+                ? CountOf(_rows.Count, "plan")
+                : $"{_filteredRows.Count} / {CountOf(_rows.Count, "plan")} (filtered)";
         }
     }
+
+    /// <summary>A count with its noun in agreement: "1 group", "2 groups", "1 total row".</summary>
+    internal static string CountOf(int count, string noun) =>
+        count == 1 ? $"1 {noun}" : $"{count} {noun}s";
 
     private void ResultsGrid_Sorting(object? sender, DataGridColumnEventArgs e)
     {
@@ -183,6 +188,7 @@ public partial class QueryStoreGridControl : UserControl
         return tb.Text?.TrimEnd(' ', '▲', '▼') ?? string.Empty;
     }
 
+    /// <summary>Ticks the top rows of a fresh fetch (and only those). Not for sorts or filters.</summary>
     private void ReapplyTopNSelection()
     {
         if (_filteredRows.Count == 0) return;
@@ -211,17 +217,26 @@ public partial class QueryStoreGridControl : UserControl
         foreach (var row in source)
             _filteredRows.Add(row);
 
-        ReapplyTopNSelection();
+        /* No top-row tick here: a sort or a column filter only reorders rows the user may already
+           have ticked. The top row is ticked once, when a fetch brings new rows in. */
         UpdateStatusText();
         UpdateBarRatios();
     }
 
-    private void ApplySortAndFiltersGrouped()
+    /// <summary>
+    /// <paramref name="waitCategory"/>: sort the roots by their share of that wait category, highest
+    /// first, instead of by the sorted column (the wait ribbon's double-click).
+    /// </summary>
+    private void ApplySortAndFiltersGrouped(string? waitCategory = null)
     {
         // In grouped mode, sort/filter only root rows and rebuild the visible list
         IEnumerable<QueryStoreRow> source = _groupedRootRows.Where(RowMatchesAllFilters);
 
-        if (_sortedColumnTag != null)
+        if (waitCategory != null)
+        {
+            source = source.OrderByDescending(r => WaitRatioOf(r, waitCategory));
+        }
+        else if (_sortedColumnTag != null)
         {
             source = _sortAscending
                 ? source.OrderBy(r => GetSortKey(_sortedColumnTag, r))

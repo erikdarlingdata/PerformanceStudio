@@ -30,7 +30,12 @@
         <!-- Toolbar -->
         <Border Grid.Row="1" Background="{DynamicResource BackgroundDarkBrush}" Padding="8,6"
                 BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
-            <StackPanel Orientation="Horizontal" Spacing="12">
+            <!-- A WrapPanel, not a StackPanel: the fixed-width controls add up to about 1290 px, so
+                 in a 1280 px window the status text (counts, "No Query Store data found...", errors)
+                 sat past the right edge where nobody could read it. Now it wraps to a second line
+                 and stays in view. MinWidth keeps it on that line even while empty, so the toolbar
+                 does not change height each time the text appears and goes. -->
+            <WrapPanel Orientation="Horizontal" ItemSpacing="12" LineSpacing="6">
                 <StackPanel Spacing="4">
                     <TextBlock Text="Database" Foreground="{DynamicResource ForegroundBrush}" FontSize="11"/>
                     <ComboBox x:Name="QsDatabaseBox" Width="200" Height="36" FontSize="13"
@@ -128,9 +133,10 @@
                             Height="28" Padding="10,0" FontSize="12"
                             Theme="{StaticResource AppButton}"/>
                 </StackPanel>
-                <TextBlock x:Name="StatusText" VerticalAlignment="Center"
+                <TextBlock x:Name="StatusText" VerticalAlignment="Center" MinWidth="140"
+                           TextTrimming="CharacterEllipsis"
                            FontSize="12" Foreground="{DynamicResource ForegroundBrush}"/>
-            </StackPanel>
+            </WrapPanel>
         </Border>
 
         <!-- Server Filters panel (collapsible) -->
@@ -313,8 +319,8 @@
                 </DataGridTemplateColumn>
                 <DataGridTextColumn Header="QueryId" Binding="{ReflectionBinding QueryIdDisplay}" SortMemberPath="QueryId" Width="90"/>
                 <DataGridTextColumn Header="PlanId" Binding="{ReflectionBinding PlanIdDisplay}" SortMemberPath="PlanId" Width="80"/>
-                <DataGridTextColumn Header="Query Hash" Binding="{ReflectionBinding QueryHash}" SortMemberPath="QueryHash" Width="150"/>
-                <DataGridTextColumn Header="Plan Hash" Binding="{ReflectionBinding QueryPlanHash}" SortMemberPath="QueryPlanHash" Width="150"/>
+                <DataGridTextColumn Header="Query Hash" Binding="{ReflectionBinding QueryHash}" SortMemberPath="QueryHash" Width="205"/>
+                <DataGridTextColumn Header="Plan Hash" Binding="{ReflectionBinding QueryPlanHash}" SortMemberPath="QueryPlanHash" Width="205"/>
                 <DataGridTextColumn Header="Module" Binding="{ReflectionBinding ModuleName}" SortMemberPath="ModuleName" Width="140"/>
                 <DataGridTemplateColumn SortMemberPath="WaitGrandTotalSort" Width="160">
                     <DataGridTemplateColumn.Header>
@@ -339,7 +345,7 @@
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
-                <DataGridTextColumn Header="Last Executed" Binding="{ReflectionBinding LastExecutedLocal}" SortMemberPath="LastExecutedLocal" Width="160"/>
+                <DataGridTextColumn Header="Last Executed" Binding="{ReflectionBinding LastExecutedLocal}" SortMemberPath="LastExecutedLocal" Width="200"/>
                 <DataGridTemplateColumn Header="Executions" SortMemberPath="ExecsSort" Width="105">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate x:DataType="local:QueryStoreRow">
@@ -410,7 +416,7 @@
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
-                <DataGridTemplateColumn Header="Total Writes" SortMemberPath="TotalWritesSort" Width="100">
+                <DataGridTemplateColumn Header="Total Writes" SortMemberPath="TotalWritesSort" Width="120">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate x:DataType="local:QueryStoreRow">
                             <local:BarChartCell DisplayText="{Binding TotalWritesDisplay}"
@@ -430,7 +436,7 @@
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
-                <DataGridTemplateColumn Header="Total Phys Reads" SortMemberPath="TotalPhysReadsSort" Width="140">
+                <DataGridTemplateColumn Header="Total Phys Reads" SortMemberPath="TotalPhysReadsSort" Width="195">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate x:DataType="local:QueryStoreRow">
                             <local:BarChartCell DisplayText="{Binding TotalPhysReadsDisplay}"
@@ -440,7 +446,7 @@
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
-                <DataGridTemplateColumn Header="Avg Phys Reads" SortMemberPath="AvgPhysReadsSort" Width="130">
+                <DataGridTemplateColumn Header="Avg Phys Reads" SortMemberPath="AvgPhysReadsSort" Width="180">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate x:DataType="local:QueryStoreRow">
                             <local:BarChartCell DisplayText="{Binding AvgPhysReadsDisplay}"
@@ -480,7 +486,7 @@
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
-                <DataGridTextColumn Header="Execution Type" Binding="{ReflectionBinding ExecutionTypeDesc}" SortMemberPath="ExecutionTypeDesc" Width="110"/>
+                <DataGridTextColumn Header="Execution Type" Binding="{ReflectionBinding ExecutionTypeDesc}" SortMemberPath="ExecutionTypeDesc" Width="145"/>
             </DataGrid.Columns>
         </DataGrid>
         <!-- Loading overlay -->
@@ -495,12 +501,13 @@
                            Foreground="{DynamicResource ForegroundBrush}"/>
             </StackPanel>
         </Border>
-        <!-- Empty-state overlay (Module groupby with no module data) -->
+        <!-- Empty-state overlay: any fetch that finds no rows says so here, not only in the toolbar strip -->
         <Border x:Name="GridEmptyMessage" IsVisible="False"
                 HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                 IsHitTestVisible="False">
             <TextBlock x:Name="GridEmptyMessageText"
                        HorizontalAlignment="Center" VerticalAlignment="Center"
+                       Margin="24" TextWrapping="Wrap"
                        FontSize="20" FontWeight="SemiBold"
                        Foreground="{DynamicResource ForegroundMutedBrush}"
                        TextAlignment="Center"/>

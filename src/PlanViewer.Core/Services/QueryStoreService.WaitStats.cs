@@ -85,7 +85,7 @@ ORDER BY wait_ratio DESC;";
 
     /// <summary>
     /// Per-plan wait stats aggregated for a time range, grouped by plan_id + category.
-    /// WaitRatio = SUM(total_query_wait_time_ms) / SUM(avg_duration * count_executions).
+    /// WaitRatio = SUM(total_query_wait_time_ms) / (SUM(avg_duration * count_executions) / 1000.0), both in milliseconds.
     /// This differs from the global/hourly WTR (which divides by wall-clock interval) because
     /// at plan level we measure what fraction of actual execution time was spent waiting.
     /// When <paramref name="planIds"/> is provided, only those plan IDs are queried (via temp table).
@@ -100,7 +100,6 @@ ORDER BY wait_ratio DESC;";
         await conn.OpenAsync(ct);
 
         // When plan IDs are supplied, load them into a temp table for an efficient JOIN filter.
-        var planIdFilter = "";
         if (planIds != null)
         {
             var ids = planIds.Distinct().ToList();
@@ -121,27 +120,9 @@ CREATE TABLE #plan_ids (plan_id bigint NOT NULL PRIMARY KEY);";
                 await using var insertCmd = new SqlCommand(valuesSql, conn);
                 await insertCmd.ExecuteNonQueryAsync(ct);
             }
-
-            planIdFilter = "\nAND   EXISTS (SELECT 1 FROM #plan_ids pid WHERE pid.plan_id = ws.plan_id)";
         }
 
-        var sql = @"
-SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
-SELECT
-    ws.plan_id,
-    ws.wait_category,
-    ws.wait_category_desc,
-    1.0 * SUM(ws.total_query_wait_time_ms)
-        / NULLIF(SUM(rs.avg_duration*rs.count_executions),0) AS wait_ratio
-FROM sys.query_store_wait_stats ws
-JOIN sys.query_store_runtime_stats_interval rsi
-    ON ws.runtime_stats_interval_id = rsi.runtime_stats_interval_id
-JOIN sys.query_store_runtime_stats rs ON rs.runtime_stats_interval_id = rsi.runtime_stats_interval_id and rs.plan_id=ws.plan_id
-WHERE rsi.start_time >= @start AND rsi.start_time < @end
-AND   ws.execution_type = 0
-" + WaitCategoryExclusion + planIdFilter + @"
-GROUP BY ws.plan_id, ws.wait_category, ws.wait_category_desc
-ORDER BY ws.plan_id, wait_ratio DESC;";
+        var sql = BuildPlanWaitStatsSql(planIds != null);
 
         await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 120 };
         cmd.Parameters.Add(new SqlParameter("@start", startUtc));
@@ -157,6 +138,55 @@ ORDER BY ws.plan_id, wait_ratio DESC;";
             }));
         }
         return rows;
+    }
+
+    /// <summary>
+    /// Builds the per-plan wait ratio query. The duration denominator is computed once per plan
+    /// (a derived table over the regular-execution runtime stats in the range, in milliseconds)
+    /// and each category's wait sum is divided by that same figure, so the per-category ratios
+    /// add up to the plan's real wait fraction. Wait rows are regular executions only, and the
+    /// derived table filters runtime stats the same way, so aborted rows are neither joined to
+    /// the wait rows (no double count) nor added to the denominator.
+    /// </summary>
+    internal static string BuildPlanWaitStatsSql(bool filterByPlanIds)
+    {
+        var wsPlanFilter = filterByPlanIds
+            ? "\nAND   EXISTS (SELECT 1 FROM #plan_ids pid WHERE pid.plan_id = ws.plan_id)"
+            : "";
+        var rsPlanFilter = filterByPlanIds
+            ? "\n    AND   EXISTS (SELECT 1 FROM #plan_ids pid WHERE pid.plan_id = rs.plan_id)"
+            : "";
+
+        return @"
+SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+SELECT
+    ws.plan_id,
+    ws.wait_category,
+    ws.wait_category_desc,
+    1.0 * SUM(ws.total_query_wait_time_ms) / d.total_duration_ms AS wait_ratio
+FROM sys.query_store_wait_stats ws
+JOIN sys.query_store_runtime_stats_interval rsi
+    ON ws.runtime_stats_interval_id = rsi.runtime_stats_interval_id
+JOIN
+(
+    -- avg_duration is in microseconds; wait time is in milliseconds, so divide by 1000.0.
+    SELECT
+        rs.plan_id,
+        total_duration_ms = SUM(rs.avg_duration * rs.count_executions) / 1000.0
+    FROM sys.query_store_runtime_stats rs
+    JOIN sys.query_store_runtime_stats_interval rsi2
+        ON rs.runtime_stats_interval_id = rsi2.runtime_stats_interval_id
+    WHERE rsi2.start_time >= @start AND rsi2.start_time < @end
+    AND   rs.execution_type = 0" + rsPlanFilter + @"
+    GROUP BY rs.plan_id
+) d
+    ON  d.plan_id = ws.plan_id
+    AND d.total_duration_ms > 0
+WHERE rsi.start_time >= @start AND rsi.start_time < @end
+AND   ws.execution_type = 0
+" + WaitCategoryExclusion + wsPlanFilter + @"
+GROUP BY ws.plan_id, ws.wait_category, ws.wait_category_desc, d.total_duration_ms
+ORDER BY ws.plan_id, wait_ratio DESC;";
     }
 
     /// <summary>

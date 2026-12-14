@@ -66,8 +66,41 @@ FROM sys.database_query_store_options;";
         return (enabled, state, readOnlyReplica);
     }
 
+    /// <summary>The ranking metrics <see cref="FetchTopPlansAsync"/> accepts, shared by the CLI and the MCP tool.</summary>
+    public static readonly IReadOnlyList<string> OrderByValues = new[]
+    {
+        "cpu", "avg-cpu", "duration", "avg-duration", "reads", "avg-reads", "writes", "avg-writes",
+        "physical-reads", "avg-physical-reads", "memory", "avg-memory", "executions"
+    };
+
+    /// <summary>
+    /// True when <paramref name="orderBy"/> is one of <see cref="OrderByValues"/>. Any letter case is
+    /// accepted, because <see cref="FetchTopPlansAsync"/> lowercases the value. The query falls back to CPU
+    /// order for a value it does not know, so a caller should refuse one instead of reporting it as the
+    /// ranking.
+    /// </summary>
+    public static bool IsKnownOrderBy(string? orderBy) =>
+        orderBy is not null && OrderByValues.Contains(orderBy.ToLowerInvariant());
+
+    /// <summary>
+    /// True when <paramref name="filter"/> names its queries or its plans by id, so
+    /// <see cref="FetchTopPlansAsync"/> keeps every plan of them. With no such filter the fetch
+    /// keeps one plan per query, the top one by the chosen order, because a list of the heaviest
+    /// queries reads best with one row each. Someone who asks for query 42 wants to see all of
+    /// its plans, a regressed one beside the one it replaced. The exclude lists do not count:
+    /// they narrow the list, they do not name what to show.
+    /// </summary>
+    internal static bool KeepsEveryPlan(QueryStoreFilter? filter) =>
+        filter is not null
+        && (filter.QueryId != null
+            || filter.PlanId != null
+            || filter.IncludeQueryIds is { Length: > 0 }
+            || filter.IncludePlanIds is { Length: > 0 });
+
     /// <summary>
     /// Fetches the top N query plans from Query Store, ranked by the specified metric.
+    /// One plan per query, unless the filter names queries or plans by id
+    /// (<see cref="KeepsEveryPlan"/>): then every plan of those, still capped at the top N.
     /// Plans are estimated plans from the plan cache — Query Store does not store actual execution plans.
     /// Supported orderBy values: cpu, avg-cpu, duration, avg-duration, reads, avg-reads,
     /// writes, avg-writes, physical-reads, avg-physical-reads, memory, avg-memory, executions.
@@ -241,9 +274,7 @@ FROM sys.database_query_store_options;";
                 parameters.Add(new SqlParameter($"@ignorePlanId{i}", filter.IgnorePlanIds[i]));
         }
 
-        var rnClause = (filter?.PlanId != null || filter?.IncludePlanIds?.Length > 0)
-            ? ""
-            : "AND r.rn = 1";
+        var rnClause = KeepsEveryPlan(filter) ? "" : "AND r.rn = 1";
         var filterSql = filterClauses.Count > 0
             ? "\n        " + string.Join("\n        ", filterClauses)
             : "";
@@ -513,55 +544,7 @@ ORDER BY {outerOrder} DESC;";
             parameters.Add(new SqlParameter("@hoursBack", hoursBack));
         }
 
-        var sql = $@"
-SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
-
-SELECT
-    CONVERT(varchar(18), p.query_plan_hash, 1),
-    rsi.start_time,
-    SUM(rs.count_executions),
-    CASE WHEN SUM(rs.count_executions) > 0
-         THEN SUM(rs.avg_duration * rs.count_executions) / SUM(rs.count_executions) / 1000.0
-         ELSE 0 END,
-    CASE WHEN SUM(rs.count_executions) > 0
-         THEN SUM(rs.avg_cpu_time * rs.count_executions) / SUM(rs.count_executions) / 1000.0
-         ELSE 0 END,
-    CASE WHEN SUM(rs.count_executions) > 0
-         THEN SUM(rs.avg_logical_io_reads * rs.count_executions) / SUM(rs.count_executions)
-         ELSE 0 END,
-    CASE WHEN SUM(rs.count_executions) > 0
-         THEN SUM(rs.avg_logical_io_writes * rs.count_executions) / SUM(rs.count_executions)
-         ELSE 0 END,
-    CASE WHEN SUM(rs.count_executions) > 0
-         THEN SUM(rs.avg_physical_io_reads * rs.count_executions) / SUM(rs.count_executions)
-         ELSE 0 END,
-    CASE WHEN SUM(rs.count_executions) > 0
-         THEN SUM(rs.avg_query_max_used_memory * rs.count_executions) / SUM(rs.count_executions) * 8.0 / 1024.0
-         ELSE 0 END,
-    CASE WHEN SUM(rs.count_executions) > 0
-         THEN SUM(rs.avg_rowcount * rs.count_executions) / SUM(rs.count_executions)
-         ELSE 0 END,
-    SUM(rs.avg_duration * rs.count_executions) / 1000.0,
-    SUM(rs.avg_cpu_time * rs.count_executions) / 1000.0,
-    SUM(rs.avg_logical_io_reads * rs.count_executions),
-    SUM(rs.avg_logical_io_writes * rs.count_executions),
-    SUM(rs.avg_physical_io_reads * rs.count_executions),
-    MIN(rs.min_dop),
-    MAX(rs.max_dop),
-    MAX(rs.last_execution_time),
-    SUM(rs.avg_query_max_used_memory * rs.count_executions),
-    MAX(rs.execution_type_desc)
-FROM sys.query_store_runtime_stats rs
-JOIN sys.query_store_runtime_stats_interval rsi
-    ON rs.runtime_stats_interval_id = rsi.runtime_stats_interval_id
-JOIN sys.query_store_plan p
-    ON rs.plan_id = p.plan_id
-JOIN sys.query_store_query q
-    ON p.query_id = q.query_id
-WHERE q.query_hash = CONVERT(binary(8), @queryHash, 1)
-{timeFilter}
-GROUP BY p.query_plan_hash, rsi.start_time
-ORDER BY rsi.start_time, p.query_plan_hash;";
+        var sql = BuildAggregateHistorySql(timeFilter);
 
         var rows = new List<QueryStoreHistoryRow>();
 
@@ -601,6 +584,64 @@ ORDER BY rsi.start_time, p.query_plan_hash;";
 
         return rows;
     }
+
+    /// <summary>
+    /// Builds the per-plan-hash, per-interval history query for one query hash.
+    /// </summary>
+    internal static string BuildAggregateHistorySql(string timeFilter) => $@"
+SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+
+SELECT
+    CONVERT(varchar(18), p.query_plan_hash, 1),
+    rsi.start_time,
+    SUM(rs.count_executions),
+    CASE WHEN SUM(rs.count_executions) > 0
+         THEN SUM(rs.avg_duration * rs.count_executions) / SUM(rs.count_executions) / 1000.0
+         ELSE 0 END,
+    CASE WHEN SUM(rs.count_executions) > 0
+         THEN SUM(rs.avg_cpu_time * rs.count_executions) / SUM(rs.count_executions) / 1000.0
+         ELSE 0 END,
+    CASE WHEN SUM(rs.count_executions) > 0
+         THEN SUM(rs.avg_logical_io_reads * rs.count_executions) / SUM(rs.count_executions)
+         ELSE 0 END,
+    CASE WHEN SUM(rs.count_executions) > 0
+         THEN SUM(rs.avg_logical_io_writes * rs.count_executions) / SUM(rs.count_executions)
+         ELSE 0 END,
+    CASE WHEN SUM(rs.count_executions) > 0
+         THEN SUM(rs.avg_physical_io_reads * rs.count_executions) / SUM(rs.count_executions)
+         ELSE 0 END,
+    CASE WHEN SUM(rs.count_executions) > 0
+         THEN SUM(rs.avg_query_max_used_memory * rs.count_executions) / SUM(rs.count_executions) * 8.0 / 1024.0
+         ELSE 0 END,
+    CASE WHEN SUM(rs.count_executions) > 0
+         THEN SUM(rs.avg_rowcount * rs.count_executions) / SUM(rs.count_executions)
+         ELSE 0 END,
+    SUM(rs.avg_duration * rs.count_executions) / 1000.0,
+    SUM(rs.avg_cpu_time * rs.count_executions) / 1000.0,
+    SUM(rs.avg_logical_io_reads * rs.count_executions),
+    SUM(rs.avg_logical_io_writes * rs.count_executions),
+    SUM(rs.avg_physical_io_reads * rs.count_executions),
+    MIN(rs.min_dop),
+    MAX(rs.max_dop),
+    MAX(rs.last_execution_time),
+    SUM(rs.avg_query_max_used_memory * rs.count_executions) * 8.0 / 1024.0,
+    -- Pick execution_type_desc from the most-recently-executed row: MAX would
+    -- choose 'Regular' over 'Aborted' alphabetically.
+    RTRIM(CAST(SUBSTRING(MAX(
+        CONVERT(char(27), CAST(rs.last_execution_time AS datetime2(7)), 121)
+        + CAST(ISNULL(rs.execution_type_desc, '') AS char(60))
+    ), 28, 60) AS nvarchar(60)))
+FROM sys.query_store_runtime_stats rs
+JOIN sys.query_store_runtime_stats_interval rsi
+    ON rs.runtime_stats_interval_id = rsi.runtime_stats_interval_id
+JOIN sys.query_store_plan p
+    ON rs.plan_id = p.plan_id
+JOIN sys.query_store_query q
+    ON p.query_id = q.query_id
+WHERE q.query_hash = CONVERT(binary(8), @queryHash, 1)
+{timeFilter}
+GROUP BY p.query_plan_hash, rsi.start_time
+ORDER BY rsi.start_time, p.query_plan_hash;";
 
     /// <summary>
     /// Fetches hourly-aggregated metric data for the time-range slicer.
@@ -665,8 +706,9 @@ ORDER BY bucket_hour DESC;";
     // ── Wait stats ─────────────────────────────────────────────────────────
 
 
-    // Excluded: 11 = Idle, 18 = User Wait
-    private const string WaitCategoryExclusion = "AND ws.wait_category NOT IN (11, 18)";
+    // Excluded: 11 = Idle, 18 = User Wait. Shared with QueryStoreOverviewService so the overview
+    // totals and the per-database ribbon count the same waits.
+    internal const string WaitCategoryExclusion = "AND ws.wait_category NOT IN (11, 18)";
 
 
     // ── Grouped fetches ──────────────────────────────────────────────────
@@ -697,33 +739,23 @@ ORDER BY bucket_hour DESC;";
     /// Fetches the plan XML for a given query_plan_hash.
     /// When <paramref name="oldest"/> is true, returns the plan with the smallest plan_id (first created);
     /// otherwise returns the one with the largest plan_id (most recent).
-    /// Returns null if no matching plan is found.
+    /// When <paramref name="queryHash"/> is given the lookup is limited to that query's plans: two
+    /// queries can share a plan shape (the same query_plan_hash), and without it the plan found
+    /// may belong to the other query. Returns null if no matching plan is found.
     /// </summary>
     public static async Task<QueryStorePlan?> FetchPlanByHashAsync(
         string connectionString, string queryPlanHash, bool oldest,
-        CancellationToken ct = default)
+        CancellationToken ct = default, string? queryHash = null)
     {
-        var orderDir = oldest ? "ASC" : "DESC";
-        var sql = $@"
-SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
-
-SELECT TOP 1
-    p.plan_id,
-    q.query_id,
-    CONVERT(varchar(18), q.query_hash, 1),
-    CONVERT(varchar(18), p.query_plan_hash, 1),
-    TRY_CAST(p.query_plan AS nvarchar(max)),
-    qt.query_sql_text
-FROM sys.query_store_plan p
-JOIN sys.query_store_query q ON p.query_id = q.query_id
-JOIN sys.query_store_query_text qt ON q.query_text_id = qt.query_text_id
-WHERE p.query_plan_hash = CONVERT(binary(8), @planHash, 1)
-ORDER BY p.plan_id {orderDir};";
+        var filterByQueryHash = !string.IsNullOrWhiteSpace(queryHash);
+        var sql = BuildPlanByHashSql(oldest, filterByQueryHash);
 
         await using var conn = new SqlConnection(connectionString);
         await conn.OpenAsync(ct);
         await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 60 };
         cmd.Parameters.Add(new SqlParameter("@planHash", queryPlanHash.Trim()));
+        if (filterByQueryHash)
+            cmd.Parameters.Add(new SqlParameter("@queryHash", queryHash!.Trim()));
 
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct))
@@ -740,5 +772,31 @@ ORDER BY p.plan_id {orderDir};";
         };
     }
 
+    /// <summary>
+    /// Builds the plan-by-hash lookup. With <paramref name="filterByQueryHash"/> the WHERE also
+    /// pins q.query_hash to @queryHash, so a plan shared by two queries is read from the right one.
+    /// </summary>
+    internal static string BuildPlanByHashSql(bool oldest, bool filterByQueryHash)
+    {
+        var orderDir = oldest ? "ASC" : "DESC";
+        var queryHashFilter = filterByQueryHash
+            ? "\nAND   q.query_hash = CONVERT(binary(8), @queryHash, 1)"
+            : "";
 
+        return @"
+SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+
+SELECT TOP 1
+    p.plan_id,
+    q.query_id,
+    CONVERT(varchar(18), q.query_hash, 1),
+    CONVERT(varchar(18), p.query_plan_hash, 1),
+    TRY_CAST(p.query_plan AS nvarchar(max)),
+    qt.query_sql_text
+FROM sys.query_store_plan p
+JOIN sys.query_store_query q ON p.query_id = q.query_id
+JOIN sys.query_store_query_text qt ON q.query_text_id = qt.query_text_id
+WHERE p.query_plan_hash = CONVERT(binary(8), @planHash, 1)" + queryHashFilter + @"
+ORDER BY p.plan_id " + orderDir + ";";
+    }
 }

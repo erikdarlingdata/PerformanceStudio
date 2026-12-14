@@ -11,11 +11,7 @@ namespace PlanViewer.Cli.Commands;
 public static class QueryStoreCommand
 {
     /// <summary>The --order-by values the Query Store query ranks by.</summary>
-    internal static readonly IReadOnlyList<string> OrderByValues = new[]
-    {
-        "cpu", "avg-cpu", "duration", "avg-duration", "reads", "avg-reads", "writes", "avg-writes",
-        "physical-reads", "avg-physical-reads", "memory", "avg-memory", "executions"
-    };
+    internal static readonly IReadOnlyList<string> OrderByValues = QueryStoreService.OrderByValues;
 
     /* #430: these two were built inline and never got the depth ceiling, so `querystore` still
        failed on a plan deeper than ~30 operators long after the crash was "fixed" — one ERROR row
@@ -121,7 +117,7 @@ public static class QueryStoreCommand
 
         var queryIdOption = new Option<long?>("--query-id")
         {
-            Description = "Filter by Query Store query ID"
+            Description = "Filter by Query Store query ID (returns every plan of that query, not only its top plan)"
         };
 
         var planIdOption = new Option<long?>("--plan-id")
@@ -181,7 +177,7 @@ public static class QueryStoreCommand
 
         var includeQueryIdsOption = new Option<string?>("--include-query-ids")
         {
-            Description = "Comma-separated Query Store query IDs to include (e.g. 123,456)"
+            Description = "Comma-separated Query Store query IDs to include (e.g. 123,456); returns every plan of each"
         };
 
         var ignoreQueryIdsOption = new Option<string?>("--ignore-query-ids")
@@ -303,7 +299,7 @@ public static class QueryStoreCommand
             }
             catch (ArgumentException ex)
             {
-                Console.Error.WriteLine(ex.Message);
+                Console.Error.WriteLine(TerminalText.Safe(ex.Message));
                 Environment.ExitCode = 1;
                 return;
             }
@@ -343,7 +339,7 @@ public static class QueryStoreCommand
             }
             catch (Exception ex) when (ex is System.IO.FileNotFoundException or System.IO.InvalidDataException)
             {
-                Console.Error.WriteLine(ex.Message);
+                Console.Error.WriteLine(TerminalText.Safe(ex.Message));
                 Environment.ExitCode = 1;
                 return;
             }
@@ -363,7 +359,7 @@ public static class QueryStoreCommand
                 }
                 catch (Exception ex)
                 {
-                    Console.Error.WriteLine(ex.Message);
+                    Console.Error.WriteLine(TerminalText.Safe(ex.Message));
                     Environment.ExitCode = 1;
                     return;
                 }
@@ -382,12 +378,12 @@ public static class QueryStoreCommand
             }
             catch (SqlException ex)
             {
-                Console.Error.WriteLine($"SQL Error: {ex.Message}");
+                Console.Error.WriteLine($"SQL Error: {TerminalText.Safe(ex.Message)}");
                 Environment.ExitCode = 1;
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"Error: {ex.Message}");
+                Console.Error.WriteLine($"Error: {TerminalText.Safe(ex.Message)}");
                 Environment.ExitCode = 1;
             }
         });
@@ -406,7 +402,7 @@ public static class QueryStoreCommand
         var (enabled, state, readOnlyReplica) = await QueryStoreService.CheckEnabledAsync(connectionString);
         if (!enabled)
         {
-            Console.Error.WriteLine($"NOT ENABLED (state: {state ?? "unknown"})");
+            Console.Error.WriteLine($"NOT ENABLED (state: {TerminalText.Safe(state ?? "unknown")})");
             if (readOnlyReplica)
                 Console.Error.WriteLine("This is a read-only replica with no Query Store data to read. Enable Query Store on the primary replica — it cannot be enabled here.");
             else
@@ -414,7 +410,7 @@ public static class QueryStoreCommand
             Environment.ExitCode = 1;
             return;
         }
-        Console.Error.WriteLine($"OK ({state})");
+        Console.Error.WriteLine($"OK ({TerminalText.Safe(state)})");
 
         // Fetch plans
         Console.Error.Write($"Fetching top {top} queries by {orderBy} (last {hoursBack}h)... ");
@@ -517,9 +513,10 @@ public static class QueryStoreCommand
             catch (Exception ex)
             {
                 failed++;
-                log.WriteLine($"ERROR: {ex.Message}");
+                var errorText = TerminalText.Safe(ex.Message);
+                log.WriteLine($"ERROR: {errorText}");
                 summaryLines.Add(string.Format(" {0,-4} {1,-10} {2,-10} {3,-20} {4,-20} ERROR: {5}",
-                    i + 1, qsPlan.QueryId, qsPlan.PlanId, qsPlan.QueryHash, "", ex.Message));
+                    i + 1, qsPlan.QueryId, qsPlan.PlanId, qsPlan.QueryHash, "", errorText));
             }
         }
 

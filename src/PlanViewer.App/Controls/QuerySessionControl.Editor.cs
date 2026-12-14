@@ -4,7 +4,6 @@ using System.Diagnostics;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
@@ -31,11 +30,35 @@ namespace PlanViewer.App.Controls;
 
 public partial class QuerySessionControl : UserControl
 {
+    // GO is a client-tool command the TextMate SQL grammar knows nothing about.
+    private readonly BatchSeparatorColorizer _batchSeparatorColorizer = new();
+
     private void SetupSyntaxHighlighting()
     {
         var registryOptions = new RegistryOptions(ThemeName.DarkPlus);
         _textMateInstallation = QueryEditor.InstallTextMate(registryOptions);
         _textMateInstallation.SetGrammar(registryOptions.GetScopeByLanguageId("sql"));
+
+        // Last in the list, so the GO colour lands on top of whatever TextMate gave those
+        // characters. TextMate is re-installed on every tab switch, so take it out first.
+        var transformers = QueryEditor.TextArea.TextView.LineTransformers;
+        transformers.Remove(_batchSeparatorColorizer);
+        transformers.Add(_batchSeparatorColorizer);
+    }
+
+    /// <summary>
+    /// Colours the whole document again from its first line. After Format replaced all the text,
+    /// the last line of the new text stayed comment green when the old text had held a block
+    /// comment: the highlighter kept a line state from the text that was gone. A new installation
+    /// starts with no line states. Does nothing while the control has no installation (detached).
+    /// </summary>
+    private void RefreshSyntaxHighlighting()
+    {
+        if (_textMateInstallation == null)
+            return;
+
+        _textMateInstallation.Dispose();
+        SetupSyntaxHighlighting();
     }
 
     private void SetupEditorContextMenu()
@@ -154,6 +177,16 @@ public partial class QuerySessionControl : UserControl
             _showIndexesItem.Header = $"Show Indexes — {name}";
             _showTableDefItem.Header = $"Show Table Definition — {name}";
             _showObjectDefItem.Header = $"Show Object Definition — {name}";
+
+            /* A four-part name is on a linked server. The lookups run on this connection, where
+               its database part would name a local database, so they are off for it. */
+            var onLinkedServer = _contextMenuObject.IsLinkedServerObject;
+            var tip = onLinkedServer ? SchemaQueryService.LinkedServerLookupMessage : null;
+            foreach (var item in new MenuItem[] { _showIndexesItem, _showTableDefItem, _showObjectDefItem })
+            {
+                item.IsEnabled = !onLinkedServer;
+                ToolTip.SetTip(item, tip);
+            }
         }
     }
 
@@ -380,6 +413,33 @@ public partial class QuerySessionControl : UserControl
         }
     }
 
+    /// <summary>
+    /// Enter with the keyword list open. The list takes Enter as "accept the highlighted item",
+    /// which for a word that is already complete (GO, with GO on top of the list) replaces it with
+    /// itself and swallows the key: "GO", Enter, "SELECT" came out as "GOSELECT" on one line. When
+    /// nothing is highlighted, or the highlighted item is what is typed (any letter case), the
+    /// list has nothing to add, so this closes it and leaves the key unhandled for the editor to
+    /// break the line. An item that differs from the typed prefix is still accepted by Enter.
+    ///
+    /// Tunnelled on the editor: the list's own key handling hangs off the text area's preview
+    /// key, and the editor is the text area's ancestor, so this runs first.
+    /// </summary>
+    internal void OnEditorEnterPreview(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || _completionWindow is not { } window) return;
+
+        var start = window.StartOffset;
+        var length = Math.Max(0, Math.Min(QueryEditor.CaretOffset, QueryEditor.Document.TextLength) - start);
+        var typed = length == 0 ? "" : QueryEditor.Document.GetText(start, length);
+
+        var selected = window.CompletionList.SelectedItem;
+        if (selected != null && !string.Equals(selected.Text, typed, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        window.Close();
+        _completionWindow = null;
+    }
+
     internal void OnTextEntered(object? sender, TextInputEventArgs e)
     {
         if (_completionWindow != null) return;
@@ -393,6 +453,12 @@ public partial class QuerySessionControl : UserControl
             .ToArray();
 
         if (matches.Length == 0) return;
+
+        // Words in a comment or a string are prose and data, not keywords being typed. Checked
+        // last so the scan over the text before the caret only runs when a list would open.
+        var caret = QueryEditor.CaretOffset;
+        if (SqlEditorText.ContextAt(QueryEditor.Document.GetText(0, caret), caret) != SqlCaretContext.Code)
+            return;
 
         _completionWindow = new CompletionWindow(QueryEditor.TextArea);
         _completionWindow.StartOffset = wordStart;
@@ -418,31 +484,26 @@ public partial class QuerySessionControl : UserControl
         return doc.GetText(offset, doc.TextLength - offset);
     }
 
-    private string? GetCurrentBatch()
+    private string? GetCurrentBatch() =>
+        CurrentBatchAt(QueryEditor.Document.Text, QueryEditor.CaretOffset);
+
+    /// <summary>
+    /// The batch the caret is in, cut by the same splitter the executors use, so a GO inside a
+    /// comment or a string is not a boundary and "GO 5" is one. A caret on a batch's GO line, or
+    /// in blank space after it, belongs to that batch; one past the last batch gets the last.
+    /// </summary>
+    internal static string? CurrentBatchAt(string text, int caretOffset)
     {
-        var doc = QueryEditor.Document;
-        var caretOffset = QueryEditor.CaretOffset;
-        var text = doc.Text;
-        var goPattern = new Regex(@"^\s*GO\s*$", RegexOptions.IgnoreCase | RegexOptions.Multiline);
-        var matches = goPattern.Matches(text);
+        var batches = SqlBatchSplitter.Split(text);
+        if (batches.Count == 0) return null;
 
-        int batchStart = 0;
-        int batchEnd = text.Length;
-
-        foreach (Match m in matches)
+        foreach (var batch in batches)
         {
-            if (m.Index + m.Length <= caretOffset)
-            {
-                batchStart = m.Index + m.Length;
-            }
-            else if (m.Index >= caretOffset)
-            {
-                batchEnd = m.Index;
-                break;
-            }
+            if (caretOffset <= batch.SeparatorEndOffset)
+                return batch.Text;
         }
 
-        return text[batchStart..batchEnd].Trim();
+        return batches[^1].Text;
     }
 
     /// <summary>How long an ordinary message — progress, or something that worked — stays up.</summary>
@@ -457,6 +518,10 @@ public partial class QuerySessionControl : UserControl
 
     private void SetStatus(string text, bool autoClear = true) =>
         ShowStatus(text, isError: false, autoClear ? StatusClearDelay : null);
+
+    /// <summary>A note about a save that did something the user should know about (an encoding change). Stays up as long as an error would.</summary>
+    internal void ShowSaveNotice(string text) =>
+        ShowStatus(text, isError: false, ErrorStatusClearDelay);
 
     /// <summary>
     /// Reports something the session could not do. Red, and gone on its own before long.

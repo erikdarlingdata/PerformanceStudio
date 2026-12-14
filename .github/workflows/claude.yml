@@ -2,10 +2,17 @@ name: Claude
 
 # On-demand: mention @claude in an issue, a PR comment, or a review comment.
 #
-# Unlike claude-code-review.yml this DOES work on fork PRs: issue_comment and
-# review-comment events run in the base-repo context, so secrets are available
-# and the token can post. The action verifies the commenter has write access
-# before doing anything, so an outside user cannot trigger it.
+# The action verifies the commenter has write access before doing anything, so
+# an outside user cannot trigger it. This job holds a token that can write
+# repository contents, so it also only runs when the issue or pull request being
+# discussed was opened by an OWNER, MEMBER or COLLABORATOR: a maintainer's
+# mention on text an outsider wrote does not start it, and outsiders' comments
+# in a maintainer's thread are filtered out of the prompt (see
+# include_comments_by_actor below). A Dependabot PR does not start it either:
+# its author is not one of the three, and its body quotes upstream release
+# notes. The action itself skips
+# fork PRs by default (allow_fork_prs is not set here), and review events on a
+# fork PR get no secrets from GitHub.
 on:
   issue_comment:
     types: [created]
@@ -14,7 +21,7 @@ on:
   pull_request_review:
     types: [submitted]
   issues:
-    types: [opened, assigned]
+    types: [opened]
 
 permissions:
   contents: write
@@ -24,11 +31,14 @@ permissions:
 
 jobs:
   claude:
+    # The author test reads the issue or PR author: github.event.issue for
+    # issue_comment and issues (an issue_comment on a PR carries the PR author
+    # there), github.event.pull_request for the two review events.
     if: |
-      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
-      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
-      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||
-      (github.event_name == 'issues' && contains(github.event.issue.body, '@claude'))
+      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude') && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association)) ||
+      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude') && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)) ||
+      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude') && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)) ||
+      (github.event_name == 'issues' && contains(github.event.issue.body, '@claude') && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association))
     runs-on: ubuntu-latest
 
     steps:
@@ -36,8 +46,16 @@ jobs:
         with:
           fetch-depth: 1
 
-      - uses: anthropics/claude-code-action@8691f69327002595490e21392d8cf8d0308763df # v1.0.294
+      - uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Anyone with a GitHub account can comment on a maintainer's issue or
+          # PR. Only comments from the accounts listed here reach the agent's
+          # prompt: the repository owner, and the two bot accounts that post
+          # this agent's replies and the automatic reviews. With the author
+          # test above, the prompt then holds no text an outsider wrote. Add a
+          # login here when someone else gets write access. This does not cover
+          # what the agent reads with its own tools during the run.
+          include_comments_by_actor: "erikdarlingdata,claude[bot],github-actions[bot]"
           claude_args: |
             --max-turns 20

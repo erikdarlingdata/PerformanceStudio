@@ -226,6 +226,8 @@ public partial class QuerySessionControl : UserControl
         // Code completion
         QueryEditor.TextArea.TextEntering += OnTextEntering;
         QueryEditor.TextArea.TextEntered += OnTextEntered;
+        QueryEditor.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, OnEditorEnterPreview,
+            Avalonia.Interactivity.RoutingStrategies.Tunnel);
 
         // #462: every edit is a chance for the tab's modified marker to change, in both
         // directions — an undo back to the saved text clears it again.
@@ -346,12 +348,12 @@ public partial class QuerySessionControl : UserControl
          _serverConnection.ServerName.Contains(".database.azure.com", StringComparison.OrdinalIgnoreCase));
 
 
-    private (AnalysisResult? Analysis, PlanViewerControl? Viewer) GetCurrentAnalysisWithViewer()
+    internal (AnalysisResult? Analysis, PlanViewerControl? Viewer) GetCurrentAnalysisWithViewer()
     {
         // Find the currently selected plan tab's PlanViewerControl
         if (SelectedDocument is { Content: PlanViewerControl viewer } && viewer.CurrentPlan != null)
         {
-            return (ResultMapper.Map(viewer.CurrentPlan, "query editor", _serverMetadata, viewer.QueryText), viewer);
+            return (ResultMapper.Map(viewer.CurrentPlan, "query editor", MetadataFor(viewer), viewer.QueryText), viewer);
         }
 
         // Fallback: find the most recent plan tab
@@ -359,9 +361,9 @@ public partial class QuerySessionControl : UserControl
         {
             if (planTab.Content is PlanViewerControl v && v.CurrentPlan != null)
             {
-                /* Same session, same server: the fallback tab's advice gets the Server Context
-                   section the selected-tab path above already had. */
-                return (ResultMapper.Map(v.CurrentPlan, "query editor", _serverMetadata, v.QueryText), v);
+                /* The fallback tab's advice gets the Server Context section the selected-tab
+                   path above already had, from the tab's own metadata, not the toolbar's. */
+                return (ResultMapper.Map(v.CurrentPlan, "query editor", MetadataFor(v), v.QueryText), v);
             }
         }
 

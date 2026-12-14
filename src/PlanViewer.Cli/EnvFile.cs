@@ -30,11 +30,18 @@ public sealed class EnvFile
             Error = $"The value of {Printable(badKey)} in {Printable(filePath ?? ".env")} has a control character. Fix the value or delete the file.";
     }
 
+    /// <summary>No file and no settings, for a command that needs no server and so reads no .env file.</summary>
+    public static EnvFile None => new(null, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
+
     /// <summary>The full path of the file, or null when the directory has no .env file.</summary>
     public string? FilePath { get; }
 
     /// <summary>A line for stderr when the file must not be used, or null. The command stops.</summary>
-    public string? Error { get; }
+    public string? Error { get; private set; }
+
+    /// <summary>A .env file that exists but could not be read (no permission, or another process has it open). The command stops.</summary>
+    internal static EnvFile Unreadable(string filePath, string error) =>
+        new(filePath, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)) { Error = error };
 
     /// <summary>
     /// Fills the settings that the command line left out. With no server there is nothing to

@@ -26,9 +26,10 @@ namespace PlanViewer.Core.Tests;
 /// mismatched statement counts, only-in-Plan-A/B blocks, the estimated-versus-actual note, and the
 /// (new) / (eliminated) zero-side deltas. 84 comparisons in all.</para>
 ///
-/// <para><b>Culture is pinned.</b> The report's numbers go through "N0", "N1" and "#,##0.####"
-/// against <see cref="CultureInfo.CurrentCulture"/>, so a machine on a comma-decimal locale would
-/// otherwise record — or fail against — a different baseline than CI.</para>
+/// <para><b>Culture is pinned, and no longer has to be.</b> The report's numbers go through
+/// "N0", "N1" and "#,##0.####" against the invariant culture unless a caller passes one (the
+/// comparison window does, for what is on screen), so the text is the same on every machine;
+/// <c>ReportCultureTests</c> pins that. The pin below stays as a second guard.</para>
 /// </summary>
 public class ComparisonTextCharacterizationTests
 {

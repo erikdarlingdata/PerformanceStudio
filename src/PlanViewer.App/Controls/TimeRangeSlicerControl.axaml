@@ -86,7 +86,7 @@
                                         Margin="0,4,0,0">
                                 <Button Content="Cancel" Width="70" Height="28"
                                         Click="PopupCancel_Click"/>
-                                <Button Content="Apply" Width="70" Height="28"
+                                <Button x:Name="PopupApplyButton" Content="Apply" Width="70" Height="28"
                                         Click="PopupApply_Click"/>
                             </StackPanel>
                         </StackPanel>

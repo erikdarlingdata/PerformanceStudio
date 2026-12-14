@@ -71,6 +71,11 @@ else
         }
     </div>
 
+    @if (isSharedView)
+    {
+        <p class="shared-note">Shared plan. Its contents come from the person who shared the link.</p>
+    }
+
     @if (sharePhase == 1)
     {
         <div class="modal-overlay" @onclick="HideShareDialog">
@@ -170,8 +175,8 @@ else
     {
         var extents = PlanLayoutEngine.GetExtents(ActiveStmtPlan!.RootNode);
         <div class="plan-tree-container">
-            <div class="plan-tree" style="width: @(extents.width)px; height: @(extents.height)px; position: relative;">
-                <svg class="plan-connectors" style="width: @(extents.width)px; height: @(extents.height)px;">
+            <div class="plan-tree" style="width: @(CssPixels(extents.width))px; height: @(CssPixels(extents.height))px; position: relative;">
+                <svg class="plan-connectors" style="width: @(CssPixels(extents.width))px; height: @(CssPixels(extents.height))px;">
                     @RenderConnectors(ActiveStmtPlan!.RootNode)
                 </svg>
                 @RenderPlanNodes(ActiveStmtPlan!.RootNode, true)
@@ -212,6 +217,7 @@ else
     private ParsedPlan? parsedPlan;
     private string? textOutput;
     private string? sourceLabel;
+    private bool isSharedView;
     private int activeStatement = 0;
     private int sharePhase; // 0=hidden, 1=consent, 2=confirm
     private bool isSharing;
@@ -307,8 +313,9 @@ else
             }
 
             result = ResultMapper.Map(parsedPlan, source);
-            textOutput = TextFormatter.Format(result);
+            textOutput = TextFormatter.Format(result, System.Globalization.CultureInfo.CurrentCulture);
             sourceLabel = source;
+            isSharedView = false;
         }
         catch (System.Xml.XmlException ex)
         {
@@ -327,6 +334,7 @@ else
     private void Reset()
     {
         result = null;
+        isSharedView = false;
         parsedPlan = null;
         textOutput = null;
         errorMessage = null;
@@ -437,6 +445,7 @@ else
             result = shared.Result;
             textOutput = shared.Text;
             sourceLabel = "shared plan";
+            isSharedView = true;
         }
         catch (Exception ex)
         {
@@ -459,7 +468,7 @@ else
         var selectedClass = node == selectedNode ? " selected" : "";
         builder.AddAttribute(1, "class", $"plan-node{costClass}{warningClass}{parallelClass}{selectedClass}");
         builder.AddAttribute(2, "style",
-            $"left: {node.X}px; top: {node.Y}px; width: {PlanLayoutEngine.NodeWidth}px; height: {height}px;");
+            $"left: {CssPixels(node.X)}px; top: {CssPixels(node.Y)}px; width: {CssPixels(PlanLayoutEngine.NodeWidth)}px; height: {CssPixels(height)}px;");
 
         var tooltip = BuildTooltip(node);
         builder.AddAttribute(3, "title", tooltip);
@@ -581,12 +590,12 @@ else
             var y2 = child.Y + PlanLayoutEngine.GetNodeHeight(child) / 2;
 
             builder.OpenElement(0, "line");
-            builder.AddAttribute(1, "x1", x1.ToString("F1"));
-            builder.AddAttribute(2, "y1", y1.ToString("F1"));
-            builder.AddAttribute(3, "x2", x2.ToString("F1"));
-            builder.AddAttribute(4, "y2", y2.ToString("F1"));
+            builder.AddAttribute(1, "x1", SvgCoordinate(x1));
+            builder.AddAttribute(2, "y1", SvgCoordinate(y1));
+            builder.AddAttribute(3, "x2", SvgCoordinate(x2));
+            builder.AddAttribute(4, "y2", SvgCoordinate(y2));
             builder.AddAttribute(5, "class", "connector");
-            builder.AddAttribute(6, "style", $"stroke-width: {thickness:F1}");
+            builder.AddAttribute(6, "style", ConnectorStyle(thickness));
             builder.CloseElement();
 
             builder.AddContent(7, RenderConnectors(child));
@@ -618,7 +627,9 @@ else
         {
             if (result == null) return Enumerable.Empty<int>();
             var indexes = Enumerable.Range(0, result.Statements.Count);
-            if (result.Summary.HasActualStats)
+            // Keyed on whether any statement has an elapsed time, not on the plan being actual: an
+            // actual plan with no QueryTimeStats would otherwise sort every tab by 0, i.e. not at all.
+            if (result.Statements.Any(s => s.QueryTime != null))
                 return indexes.OrderByDescending(i => result.Statements[i].QueryTime?.ElapsedTimeMs ?? 0);
             return indexes.OrderByDescending(i => result.Statements[i].EstimatedCost);
         }

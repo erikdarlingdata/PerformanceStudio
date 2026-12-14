@@ -136,6 +136,103 @@ public class AtomicFileTests
         }
     }
 
+    /// <summary>
+    /// A move that fails must not leave the staged copy of the text beside the user's file. A
+    /// directory at the target path makes the move fail on every platform.
+    /// </summary>
+    [Fact]
+    public void AFailedMoveRemovesTheTempItCreatedAndRethrows()
+    {
+        var path = TempPath();
+        Directory.CreateDirectory(path);
+        try
+        {
+            // IOException or UnauthorizedAccessException, depending on the platform.
+            Assert.ThrowsAny<Exception>(() => AtomicFile.WriteAllText(path, Contents));
+            Assert.False(File.Exists(path + ".tmp"), "the staged .tmp must be removed after a failed move");
+            Assert.True(Directory.Exists(path), "the target must be untouched");
+        }
+        finally
+        {
+            Directory.Delete(path);
+            File.Delete(path + ".tmp");
+        }
+    }
+
+    /// <summary>
+    /// A read-only target (a source-control file that is not checked out) fails the move on
+    /// Windows. The original bytes stay and no .tmp is left in the folder.
+    /// </summary>
+    [Fact]
+    public void AReadOnlyTargetKeepsItsBytesAndLeavesNoTemp()
+    {
+        if (!OperatingSystem.IsWindows())
+            return; // rename(2) replaces a read-only file on Unix, so there is no failure to test
+
+        var path = TempPath();
+        File.WriteAllText(path, "original");
+        File.SetAttributes(path, FileAttributes.ReadOnly);
+        try
+        {
+            Assert.ThrowsAny<Exception>(() => AtomicFile.WriteAllText(path, Contents));
+            Assert.False(File.Exists(path + ".tmp"), "the staged .tmp must be removed after a failed move");
+            Assert.Equal("original", File.ReadAllText(path));
+        }
+        finally
+        {
+            File.SetAttributes(path, FileAttributes.Normal);
+            File.Delete(path);
+            File.Delete(path + ".tmp");
+        }
+    }
+
+    /// <summary>
+    /// The cleanup removes only a temp this call created. A writer that holds the .tmp open
+    /// makes this call's open fail, and that writer's file is not this call's to delete.
+    /// </summary>
+    [Fact]
+    public void ATempHeldByAnotherWriterIsNotDeleted()
+    {
+        var path = TempPath();
+        var tmp = path + ".tmp";
+        try
+        {
+            using (var other = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                other.WriteByte(1);
+                other.Flush();
+
+                Assert.ThrowsAny<IOException>(() => AtomicFile.WriteAllText(path, Contents));
+                Assert.True(File.Exists(tmp), "a temp this call did not create must be left alone");
+            }
+        }
+        finally
+        {
+            File.Delete(tmp);
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>Text the encoding refuses fails before any temp file is created.</summary>
+    [Fact]
+    public void TextTheEncodingRefusesCreatesNoTemp()
+    {
+        var path = TempPath();
+        var strict = Encoding.GetEncoding(
+            "us-ascii", EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+        try
+        {
+            Assert.Throws<EncoderFallbackException>(() => AtomicFile.WriteAllText(path, Contents, strict));
+            Assert.False(File.Exists(path + ".tmp"));
+            Assert.False(File.Exists(path));
+        }
+        finally
+        {
+            File.Delete(path + ".tmp");
+            File.Delete(path);
+        }
+    }
+
     private static string TempPath() =>
         Path.Combine(Path.GetTempPath(), $"{Path.GetRandomFileName()}.atomicfiletest");
 }

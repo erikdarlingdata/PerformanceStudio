@@ -166,6 +166,29 @@ internal static class SingleInstance
         args.Where(a => !IsNewInstanceFlag(a)).ToArray();
 
     /// <summary>
+    /// The file argument as a full path, for sending to a running instance. That instance has its
+    /// own working directory, so a relative path from a terminal would be checked against the wrong
+    /// folder there. The <see cref="ActivateSentinel"/>, an empty argument (Path.GetFullPath throws
+    /// on one) and a malformed path come back unchanged. The message stays one path string, so an
+    /// older running instance still accepts it.
+    /// </summary>
+    internal static string ResolveFileArgument(string argument)
+    {
+        if (string.IsNullOrWhiteSpace(argument) ||
+            string.Equals(argument, ActivateSentinel, StringComparison.Ordinal))
+            return argument;
+
+        try
+        {
+            return Path.GetFullPath(argument);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return argument;
+        }
+    }
+
+    /// <summary>
     /// Case-insensitive, because Windows users type flags in whatever case survived their
     /// muscle memory and there is no second flag for this one to collide with.
     /// </summary>

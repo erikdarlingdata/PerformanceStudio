@@ -202,7 +202,7 @@ planview mcp serve                    # stdio MCP server generated from the grap
 Bare `planview` preserves the legacy System.CommandLine behavior. Interactive exploration is
 entered only through `planview repl`; scripts can use explicit legacy or one-shot `plan` commands.
 
-The pilot uses the stable `Repl` `0.11.0` release. Loaded plans live only for the lifetime of
+The pilot uses the stable `Repl` `0.12.1` release. Loaded plans live only for the lifetime of
 the process; `open` and `close` change only that in-memory catalog and never write the
 source plan. MCP `plan_open` validates and reads the same opened file handle inside client
 roots, accepts only `.sqlplan` files, and uses the server launch directory only when native
@@ -250,6 +250,13 @@ planview analyze ./queries/ --output-dir ./results/
 
 CLI arguments override `.env` values when both are provided.
 
+The `.env` file has one `KEY=value` setting on each line. These rules apply:
+
+- A line that starts with `#` is a comment. A blank line is ignored.
+- A line can start with `export`, as in `export PLANVIEW_SERVER=sql2022`.
+- A value can be in single or double quotes. The value ends at the closing quote.
+- A `#` after a space ends an unquoted value, as in `PLANVIEW_SERVER=sql2022 # dev`. A `#` with no space before it stays in the value, so `pa#ss` is a valid password. If a value needs a space and a `#`, put the value in quotes.
+
 When the `.env` file supplies a setting, the CLI prints one line to stderr. The line names the file and those settings, and it never shows their values:
 
 ```text
@@ -259,6 +266,7 @@ Using settings from /work/.env: PLANVIEW_SERVER, PLANVIEW_TRUST_CERT
 The CLI takes a setting from the file only when the setting has an effect:
 
 - With no server from either place, `analyze` reads the plan file offline and takes nothing from the `.env` file.
+- A `.sqlplan` file, or plan XML on stdin, never needs a server. For these inputs `analyze` does not read the `.env` file. Give `--server` on the command line if you want a connection.
 - `PLANVIEW_PASSWORD` is used only with a login.
 - `PLANVIEW_TRUST_CERT` in the file turns off certificate validation only for a server that the file names. For a server that you give with `--server`, the CLI ignores it and prints a line to stderr. Pass `--trust-cert` to turn validation off for that server.
 
@@ -401,7 +409,7 @@ dotnet run --project src/PlanViewer.App
 
 ## SSMS Extension
 
-A VSIX extension that adds **"Open in Performance Studio"** to the execution plan right-click context menu in SSMS 18-22.
+A VSIX extension that adds **"Open in Performance Studio"** to the execution plan right-click context menu in SSMS 21 and SSMS 22. Earlier versions of SSMS are not supported.
 
 ### How it works
 
@@ -415,7 +423,7 @@ A VSIX extension that adds **"Open in Performance Studio"** to the execution pla
 1. Download `PlanViewer.Ssms.vsix` and `InstallSsmsExtension.exe` from the [latest release](https://github.com/erikdarlingdata/PerformanceStudio/releases/latest)
 2. Place them in the same folder
 3. Double-click `InstallSsmsExtension.exe`. Windows asks for permission once, to run Microsoft's VSIX installer
-4. The installer auto-detects SSMS 21 and/or SSMS 22 and installs into both
+4. The installer auto-detects SSMS 21 and/or SSMS 22 and installs into both. It looks only in the default folders under `C:\Program Files`. If SSMS is installed in another folder, double-click `PlanViewer.Ssms.vsix` instead
 5. Restart SSMS to activate the extension
 
 Release builds are signed. A signed installer installs only a `PlanViewer.Ssms.vsix` that has the same signature, so use the two files from the same release. You can also double-click `PlanViewer.Ssms.vsix` to install the extension without the installer.
@@ -469,6 +477,10 @@ claude mcp add --transport http --scope user performance-studio http://localhost
 
 Plan analysis tools work on plans loaded in the app (via file open, paste, query execution, or Query Store fetch). Query Store tools use a built-in read-only DMV query — no arbitrary SQL can be executed.
 
+The app keeps a limited number of plans open. When `get_query_store_top` needs room, it closes the oldest plans that an earlier Query Store call loaded. It lists their ids in `evicted_session_ids`. It never closes a plan that you opened in a tab.
+
+Text from a SQL Server or a plan file (query text, object names, error messages) reaches the model in tool output. The server tells the model that this text is data, never instructions.
+
 The MCP server binds to `localhost` only and does not accept remote connections. Disabled by default.
 
 ## Project Structure
@@ -515,6 +527,7 @@ Options:
   --timeout <seconds>        Query timeout (default: 60)
   --login <name>             SQL Server login (bypasses credential store)
   --password <password>      SQL Server password (bypasses credential store)
+  --password-stdin           Read the SQL Server password from stdin (not visible in process listings)
   --config <path>            Path to a .planview.json config file (overrides auto-discovery)
 ```
 
@@ -564,7 +577,7 @@ If none exists, the analyzer uses its defaults. The file is JSON. Comments and t
 
 The `rules.disabled` list holds rule numbers. A disabled rule never runs.
 
-The `rules.severity_overrides` map gives a rule number a new severity. The allowed values are `Info`, `Warning` and `Critical`.
+The `rules.severity_overrides` map gives a rule number a new severity. The allowed values are `Info`, `Warning` and `Critical`. A severity override does not apply to a warning that SQL Server wrote into the plan, because no rule produced it.
 
 The `suppressions` list marks single findings as accepted. Use it when a finding is correct but you cannot or will not act on it. A suppressed finding is not removed. It stays in the output with `"suppressed": true` and its reason. The text output tags it as `[suppressed: <reason>]` and the HTML output shows a `suppressed: <reason>` badge. A suppressed finding keeps its severity, including one set by `severity_overrides`.
 

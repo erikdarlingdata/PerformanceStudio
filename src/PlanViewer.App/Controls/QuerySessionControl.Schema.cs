@@ -34,7 +34,13 @@ public partial class QuerySessionControl : UserControl
     {
         if (_contextMenuObject == null || _connectionString == null) return;
 
+        /* Two names: the display one keeps the database part the user typed, the lookup one
+           never has it. The lookups read catalog views, which belong to the connection's
+           database, so an object in another database is looked up on a connection to that
+           database (SchemaQueryService.ConnectionStringFor), not with a three-part name. */
         var objectName = _contextMenuObject.FullName;
+        var lookupName = _contextMenuObject.LookupName;
+        var database = _contextMenuObject.DatabaseName;
         SetStatus($"Fetching {kind} for {objectName}...", autoClear: false);
 
         try
@@ -45,20 +51,20 @@ public partial class QuerySessionControl : UserControl
             switch (kind)
             {
                 case SchemaInfoKind.Indexes:
-                    var indexes = await SchemaQueryService.FetchIndexesAsync(_connectionString, objectName);
+                    var indexes = await SchemaQueryService.FetchIndexesAsync(_connectionString, lookupName, database);
                     content = DdlScripter.FormatIndexes(objectName, indexes);
                     tabLabel = $"Indexes — {objectName}";
                     break;
 
                 case SchemaInfoKind.TableDefinition:
-                    var columns = await SchemaQueryService.FetchColumnsAsync(_connectionString, objectName);
-                    var tableIndexes = await SchemaQueryService.FetchIndexesAsync(_connectionString, objectName);
+                    var columns = await SchemaQueryService.FetchColumnsAsync(_connectionString, lookupName, database);
+                    var tableIndexes = await SchemaQueryService.FetchIndexesAsync(_connectionString, lookupName, database);
                     content = DdlScripter.FormatColumns(objectName, columns, tableIndexes);
                     tabLabel = $"Table — {objectName}";
                     break;
 
                 case SchemaInfoKind.ObjectDefinition:
-                    var definition = await SchemaQueryService.FetchObjectDefinitionAsync(_connectionString, objectName);
+                    var definition = await SchemaQueryService.FetchObjectDefinitionAsync(_connectionString, lookupName, database);
                     content = definition ?? $"-- No definition found for {objectName}";
                     tabLabel = $"Definition — {objectName}";
                     break;
