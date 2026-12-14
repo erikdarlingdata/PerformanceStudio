@@ -22,8 +22,10 @@ public partial class QueryStoreHistoryControl : UserControl
 	{
 		_fetchCts?.Cancel();
 		_fetchCts?.Dispose();
-		_fetchCts = new CancellationTokenSource();
-		var ct = _fetchCts.Token;
+		var thisLoad = new CancellationTokenSource();
+		_fetchCts = thisLoad;
+		_runningLoad = thisLoad;
+		var ct = thisLoad.Token;
 
 		StatusText.Text = "Loading...";
 		LoadingPanel.IsVisible = true;
@@ -79,7 +81,11 @@ public partial class QueryStoreHistoryControl : UserControl
 			/* The token decides, not the exception type: SqlClient reports a cancel that lands while
 			   the server is still running the query as a SqlException, which used to fall through to
 			   the failure below and put "Operation cancelled by user" in the strip as an error (#628). */
-			StatusText.Text = "Cancelled.";
+			/* A load that a newer one replaced was cancelled by that load, which has its own status
+			   to show: writing "Cancelled." here would cover it. A cancel with nothing newer behind
+			   it (the Cancel button, a detach) leaves no other load, so it is still reported. */
+			if (!IsSupersededLoad(thisLoad))
+				StatusText.Text = "Cancelled.";
 		}
 		catch (Exception ex)
 		{
@@ -87,9 +93,20 @@ public partial class QueryStoreHistoryControl : UserControl
 		}
 		finally
 		{
-			LoadingPanel.IsVisible = false;
+			if (ReferenceEquals(_runningLoad, thisLoad))
+				_runningLoad = null;
+			// The newer load owns the panel until it ends.
+			if (!IsSupersededLoad(thisLoad))
+				LoadingPanel.IsVisible = false;
 		}
 	}
+
+	/// <summary>
+	/// True when another load has taken this one's place. CancelFetch leaves the field null, so a
+	/// plain cancel is not "superseded" and still hides the panel.
+	/// </summary>
+	private bool IsSupersededLoad(CancellationTokenSource load) =>
+		_fetchCts != null && !ReferenceEquals(_fetchCts, load);
 
 	/// <summary>
 	/// The status strip's summary of a fetched history: each count agrees with its noun, so one

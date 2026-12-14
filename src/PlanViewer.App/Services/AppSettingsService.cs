@@ -453,16 +453,13 @@ internal sealed class AppSettings
     // ── Query History Settings ───────────────────────────────────────
 
     /// <summary>
-    /// Default metric for the query history chart. Default "AvgDurationMs".
-    /// </summary>
-    [JsonPropertyName("query_history_default_metric")]
-    public string QueryHistoryDefaultMetric { get; set; } = "AvgDurationMs";
-
-    /// <summary>
-    /// Maximum number of plans fetched for a query history. Default 10, min 1, max 100.
+    /// How many of a query's plans the history chart and legend give a colour of their own; every
+    /// other plan is still drawn, in grey. Every plan is fetched whatever this says. The chart uses
+    /// at most as many as it has palette colours (8), so a stored larger value is harmless.
+    /// Default 8, min 1.
     /// </summary>
     [JsonPropertyName("query_history_max_plans")]
-    public int QueryHistoryMaxPlans { get; set; } = 10;
+    public int QueryHistoryMaxPlans { get; set; } = 8;
 
     // ── Script Options (Format) ──────────────────────────────────────
 
