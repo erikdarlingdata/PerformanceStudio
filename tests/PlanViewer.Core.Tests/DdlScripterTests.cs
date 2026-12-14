@@ -62,6 +62,19 @@ public class DdlScripterTests
     }
 
     [Fact]
+    public void FormatIndexes_EndsAtTheLastSemicolonWithNoBlankLines()
+    {
+        var one = DdlScripter.FormatIndexes("dbo.T", new[] { Index("IX_T", "NONCLUSTERED", "A") });
+        Assert.EndsWith(";", one);
+
+        var two = DdlScripter.FormatIndexes("dbo.T", new[] { Index("IX_T", "NONCLUSTERED", "A"), Index("PK_T", "CLUSTERED", "Id", isPrimaryKey: true) });
+        Assert.EndsWith(";", two);
+        // The blank line between two indexes stays.
+        var nl = System.Environment.NewLine;
+        Assert.Contains($";{nl}{nl}-- ", two);
+    }
+
+    [Fact]
     public void FormatIndexes_ClusteredPrimaryKey_EmitsAlterTableConstraint()
     {
         var sql = DdlScripter.FormatIndexes("dbo.T", new[] { Index("PK_T", "CLUSTERED", "Id", isPrimaryKey: true) });
