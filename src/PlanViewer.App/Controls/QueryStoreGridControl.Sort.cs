@@ -116,16 +116,20 @@ public partial class QueryStoreGridControl : UserControl
             var rootCount = _groupedRootRows.Count;
             var visibleRoots = _filteredRows.Count(r => r.IndentLevel == 0);
             StatusText.Text = visibleRoots == rootCount
-                ? $"{rootCount} groups ({_rows.Count} total rows)"
-                : $"{visibleRoots} / {rootCount} groups (filtered)";
+                ? $"{CountOf(rootCount, "group")} ({CountOf(_rows.Count, "total row")})"
+                : $"{visibleRoots} / {CountOf(rootCount, "group")} (filtered)";
         }
         else
         {
             StatusText.Text = _filteredRows.Count == _rows.Count
-                ? $"{_rows.Count} plans"
-                : $"{_filteredRows.Count} / {_rows.Count} plans (filtered)";
+                ? CountOf(_rows.Count, "plan")
+                : $"{_filteredRows.Count} / {CountOf(_rows.Count, "plan")} (filtered)";
         }
     }
+
+    /// <summary>A count with its noun in agreement: "1 group", "2 groups", "1 total row".</summary>
+    internal static string CountOf(int count, string noun) =>
+        count == 1 ? $"1 {noun}" : $"{count} {noun}s";
 
     private void ResultsGrid_Sorting(object? sender, DataGridColumnEventArgs e)
     {

@@ -62,6 +62,39 @@ public sealed class QueryStoreServerFilterState
     private string[]? _executionType;
     private bool _escapeBrackets;
 
+    /// <summary>
+    /// The whole number a threshold box (a numeric box shown with no decimals) displays for the value
+    /// it holds, so the box, the chip and the query agree. The box rounds half away from zero (2.5
+    /// shows "3", 0.5 shows "1"); a cast truncated instead (2.5 sent 2, 0.5 sent nothing at all).
+    /// Null stays null, a negative reads as 0, and a value past the range of a long reads as the
+    /// largest long, where the cast threw.
+    /// </summary>
+    public static long? WholeThreshold(decimal? boxValue)
+    {
+        if (boxValue is not { } v)
+            return null;
+        if (v <= 0m)
+            return 0;
+        if (v >= long.MaxValue)
+            return long.MaxValue;
+        return (long)Math.Round(v, MidpointRounding.AwayFromZero);
+    }
+
+    /// <summary>
+    /// The whole number a typed column threshold ("&gt;= 2.5") is sent as: rounded down, so every row
+    /// the typed filter keeps also passes the server's threshold. Never below 0, never past the range
+    /// of a long, and a value that is not a number reads as 0 (an out-of-range cast gave an
+    /// unspecified value, which cleared the criterion).
+    /// </summary>
+    public static long FloorThreshold(double typed)
+    {
+        if (double.IsNaN(typed) || typed <= 0d)
+            return 0;
+        if (typed >= long.MaxValue)
+            return long.MaxValue;
+        return (long)Math.Floor(typed);
+    }
+
     // Typed setters. Each normalizes its input and clears the criterion on an "empty" value.
 
     /// <summary>Sets the minimum executions; null or a non-positive value clears it.</summary>
