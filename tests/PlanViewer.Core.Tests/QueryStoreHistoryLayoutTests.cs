@@ -126,10 +126,11 @@ public class QueryStoreHistoryLayoutTests
     {
         HeadlessUi.Run(() =>
         {
-            /* A long query, so the text box takes the most height it can (96), in a window short
+            /* A query of many lines, so the text box takes the most height it can (96): one long
+               line would not, because the box scrolls sideways and does not wrap. A window short
                enough that the app's own chrome (tab strip, toolbars) leaves the control what a
                1280x800 main window does. */
-            var history = NewHistory(queryText: string.Join(" ", Enumerable.Repeat("select", 800)));
+            var history = NewHistory(queryText: string.Join("\n", Enumerable.Repeat("select 1", 40)));
             var window = Host(history, 1280, 620, detached);
             try
             {
