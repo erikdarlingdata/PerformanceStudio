@@ -40,7 +40,10 @@ public static class ComparisonWindow
         AnalysisResult planA, AnalysisResult planB,
         string labelA, string labelB)
     {
-        var result = ComparisonFormatter.Build(planA, planB, labelA, labelB);
+        // On screen, so the caller's culture, as the rest of the window reads. The report text for
+        // the CLI and MCP is invariant by default and is not what this draws.
+        var result = ComparisonFormatter.Build(
+            planA, planB, labelA, labelB, System.Globalization.CultureInfo.CurrentCulture);
         var theme = new Palette(owner);
 
         var body = new StackPanel { Spacing = 12 };

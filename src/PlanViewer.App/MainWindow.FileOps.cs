@@ -594,7 +594,9 @@ public partial class MainWindow : Window
                 }
             }
 
-            var xml = File.ReadAllText(filePath);
+            /* The length is checked before any of the file is read, and the read stops at the
+               plan size limit, so a huge file is refused with the size message and not read whole. */
+            var xml = PlanXml.ReadFile(filePath);
 
             /* A plan sent from SSMS arrives as a temp file that the extension wrote for this one
                handoff. It holds the query text and any parameter values, so once the plan has

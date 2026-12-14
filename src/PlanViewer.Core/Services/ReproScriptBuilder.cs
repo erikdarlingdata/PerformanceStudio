@@ -498,33 +498,7 @@ public static class ReproScriptBuilder
             RegexOptions.IgnoreCase);
     }
 
-    /// <summary>
-    /// Accepts a compiled value only when it's a single self-contained literal:
-    /// NULL, a number, a 0x binary value, or one complete N'...' string with every
-    /// embedded quote doubled. Such values can't escape the @param = value slot.
-    /// </summary>
-    private static bool IsSafeLiteral(string value)
-    {
-        if (value.Equals("NULL", StringComparison.OrdinalIgnoreCase))
-            return true;
-
-        /* \A and \z throughout: $ would also accept a value that ends in a line break. */
-
-        /* Integer/decimal/float/money forms: -12, 3.14, 1.5E+3, $9.99. [0-9], not \d,
-           which also matches digits from other scripts that T-SQL doesn't read as numbers. */
-        if (Regex.IsMatch(value, @"\A-?\$?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?\z"))
-            return true;
-
-        /* Binary literal */
-        if (Regex.IsMatch(value, @"\A0x[0-9A-Fa-f]*\z"))
-            return true;
-
-        /* One complete string literal — every embedded quote must be doubled */
-        if (Regex.IsMatch(value, @"\AN?'([^']|'')*'\z"))
-            return true;
-
-        return false;
-    }
+    private static bool IsSafeLiteral(string value) => ParameterSubstitution.IsSafeLiteral(value);
 
     /// <summary>
     /// Finds @variables in query text that aren't in the extracted parameter list.
@@ -535,33 +509,12 @@ public static class ReproScriptBuilder
         var unresolved = new List<string>();
         var extractedNames = new HashSet<string>(parameters.Select(p => p.Name), StringComparer.OrdinalIgnoreCase);
 
-        /* Find all @variable references in the query text */
-        var matches = Regex.Matches(queryText, @"@\w+", RegexOptions.IgnoreCase);
-        var seenVars = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (Match match in matches)
+        /* Names the statement reads, minus system functions (@@ROWCOUNT), literals, quoted names
+           and comments, which ParameterSubstitution skips */
+        foreach (var varName in ParameterSubstitution.FindVariableNames(queryText))
         {
-            var varName = match.Value;
-
-            /* Skip if already seen or if it's in the extracted parameters */
-            if (seenVars.Contains(varName) || extractedNames.Contains(varName))
-            {
-                continue;
-            }
-
-            /* Skip common system variables */
-            if (varName.Equals("@@ROWCOUNT", StringComparison.OrdinalIgnoreCase) ||
-                varName.Equals("@@ERROR", StringComparison.OrdinalIgnoreCase) ||
-                varName.Equals("@@IDENTITY", StringComparison.OrdinalIgnoreCase) ||
-                varName.Equals("@@TRANCOUNT", StringComparison.OrdinalIgnoreCase) ||
-                varName.Equals("@@FETCH_STATUS", StringComparison.OrdinalIgnoreCase) ||
-                varName.StartsWith("@@", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            seenVars.Add(varName);
-            unresolved.Add(varName);
+            if (!extractedNames.Contains(varName))
+                unresolved.Add(varName);
         }
 
         return unresolved;

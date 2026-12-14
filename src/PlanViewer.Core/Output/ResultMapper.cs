@@ -70,7 +70,7 @@ public static class ResultMapper
             result.Statements.Add(MapStatement(stmt, recoveredFullText, cancellationToken));
         }
 
-        result.Summary = BuildSummary(result, cancellationToken);
+        result.Summary = BuildSummary(result, PlanStatements.HasActualStats(statements), cancellationToken);
 
         if (metadata != null)
         {
@@ -508,6 +508,7 @@ public static class ResultMapper
 
     private static AnalysisSummary BuildSummary(
         AnalysisResult result,
+        bool hasActualStats,
         CancellationToken cancellationToken)
     {
         var allWarnings = new List<WarningResult>();
@@ -529,7 +530,7 @@ public static class ResultMapper
             CriticalWarnings = activeWarnings.Count(w => w.Severity == "Critical"),
             SuppressedWarnings = allWarnings.Count - activeWarnings.Count,
             MissingIndexes = result.Statements.Sum(s => s.MissingIndexes.Count),
-            HasActualStats = result.Statements.Any(s => s.QueryTime != null),
+            HasActualStats = hasActualStats,
             MaxEstimatedCost = result.Statements.Count > 0
                 ? result.Statements.Max(s => s.EstimatedCost)
                 : 0,

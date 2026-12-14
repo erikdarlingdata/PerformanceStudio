@@ -259,20 +259,15 @@ public partial class PlanViewerControl : UserControl
         if (rootNode != null)
             CollectTableVariableNames(rootNode, tableVarNames);
 
-        var matches = Regex.Matches(queryText, @"@\w+", RegexOptions.IgnoreCase);
-        var seenVars = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (Match match in matches)
+        /* Names the statement reads, minus system functions (@@ROWCOUNT), literals, quoted names
+           and comments, which the shared scan skips */
+        foreach (var varName in ParameterSubstitution.FindVariableNames(queryText))
         {
-            var varName = match.Value;
-            if (seenVars.Contains(varName) || extractedNames.Contains(varName))
-                continue;
-            if (varName.StartsWith("@@", StringComparison.OrdinalIgnoreCase))
+            if (extractedNames.Contains(varName))
                 continue;
             if (tableVarNames.Contains(varName))
                 continue;
 
-            seenVars.Add(varName);
             unresolved.Add(varName);
         }
 
