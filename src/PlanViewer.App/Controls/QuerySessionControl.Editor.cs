@@ -456,8 +456,13 @@ public partial class QuerySessionControl : UserControl
 
         // Words in a comment or a string are prose and data, not keywords being typed. Checked
         // last so the scan over the text before the caret only runs when a list would open.
+        // Only the text from the start of the caret's line is scanned; the start of the line is
+        // answered from the same cache the GO colouring keeps.
         var caret = QueryEditor.CaretOffset;
-        if (SqlEditorText.ContextAt(QueryEditor.Document.GetText(0, caret), caret) != SqlCaretContext.Code)
+        var document = QueryEditor.Document;
+        var lineStart = document.GetLineByOffset(caret).Offset;
+        var atLineStart = _batchSeparatorColorizer.LineStartContexts.StateAtLineStart(document, lineStart);
+        if (SqlEditorText.Scan(atLineStart, document.GetText(lineStart, caret - lineStart)).Mode != SqlCaretContext.Code)
             return;
 
         _completionWindow = new CompletionWindow(QueryEditor.TextArea);
