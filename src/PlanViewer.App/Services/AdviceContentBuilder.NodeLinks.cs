@@ -16,18 +16,40 @@ using PlanViewer.Core.Services;
 
 namespace PlanViewer.App.Services;
 
+/// <summary>
+/// Where a "Node N" link points. Operator ids restart at 0 in every statement of a plan, so a
+/// bare node number names a different operator in each statement and a link has to carry the
+/// statement it was written for.
+/// </summary>
+/// <param name="StatementIndex">Zero-based position in <see cref="AnalysisResult.Statements"/>, which is the
+/// plan's statements in <c>PlanStatements.EnumerateAll</c> order; <see cref="UnknownStatement"/> where the
+/// text does not say, which the viewer takes to mean the statement on screen.</param>
+/// <param name="NodeId">The operator id within that statement.</param>
+internal readonly record struct AdviceNodeLink(int StatementIndex, int NodeId)
+{
+    public const int UnknownStatement = -1;
+}
+
 internal static partial class AdviceContentBuilder
 {
     /// <summary>
-    /// Replaces "Node N" text anywhere in the pane with clickable inline links.
+    /// The click handler each wired block routes its link clicks through, held per block so a
+    /// click can be driven without a pointer (<see cref="TryActivateNodeLink"/>).
+    /// </summary>
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SelectableTextBlock, Action<int>> NodeClickCallbacks = new();
+
+    /// <summary>
+    /// Replaces "Node N" text anywhere in the pane with clickable inline links, each carrying
+    /// <paramref name="statementIndex"/> to <paramref name="onNodeClick"/>.
     ///
     /// <para>Over the logical tree, for the same reason <see cref="MakeTextBlocksHitTestable"/> is:
     /// a switch over container shapes only reaches the shapes someone remembered, and a card's
     /// header or a Border wrapping an Expander is invisible to it. Materialised first, because the
     /// plain-text branch rewrites the block it is standing on.</para>
     /// </summary>
-    private static void MakeNodeRefsClickable(Panel panel, Action<int> onNodeClick)
+    private static void MakeNodeRefsClickable(Panel panel, int statementIndex, Action<AdviceNodeLink> onLinkClick)
     {
+        Action<int> onNodeClick = nodeId => onLinkClick(new AdviceNodeLink(statementIndex, nodeId));
         foreach (var stb in panel.GetLogicalDescendants().OfType<SelectableTextBlock>().ToList())
         {
             if (stb.Inlines?.Count > 0)
@@ -155,20 +177,15 @@ internal static partial class AdviceContentBuilder
     /// </summary>
     private static void WireNodeClickHandler(SelectableTextBlock stb, Action<int> onNodeClick)
     {
+        NodeClickCallbacks.AddOrUpdate(stb, onNodeClick);
+
         stb.AddHandler(Avalonia.Input.InputElement.PointerPressedEvent, (_, e) =>
         {
             var point = e.GetPosition(stb);
             var hit = stb.TextLayout.HitTestPoint(point);
             if (!hit.IsInside) return;
 
-            var run = RunAtCharIndex(stb, hit.TextPosition);
-            if (run?.Text == null
-                || run.TextDecorations != Avalonia.Media.TextDecorations.Underline
-                || run.Foreground != LinkBrush)
-                return;
-
-            var m = NodeRefRegex.Match(run.Text);
-            if (!m.Success || !int.TryParse(m.Groups[1].Value, out var nodeId))
+            if (NodeIdAtCharIndex(stb, hit.TextPosition) is not { } nodeId)
                 return;
 
             e.Handled = true;
@@ -200,6 +217,34 @@ internal static partial class AdviceContentBuilder
                 ? HandCursor
                 : Avalonia.Input.Cursor.Default;
         };
+    }
+
+    /// <summary>The operator id of the "Node N" link at <paramref name="charIndex"/>, or null where there is none.</summary>
+    private static int? NodeIdAtCharIndex(SelectableTextBlock stb, int charIndex)
+    {
+        var run = RunAtCharIndex(stb, charIndex);
+        if (run?.Text == null
+            || run.TextDecorations != Avalonia.Media.TextDecorations.Underline
+            || run.Foreground != LinkBrush)
+            return null;
+
+        var m = NodeRefRegex.Match(run.Text);
+        return m.Success && int.TryParse(m.Groups[1].Value, out var nodeId) ? nodeId : null;
+    }
+
+    /// <summary>
+    /// Follows the "Node N" link at <paramref name="charIndex"/> in a wired block exactly as a click
+    /// on it does, minus the pointer. Internal so a test can check which statement and operator a
+    /// link hands over without placing a pointer at a laid-out coordinate.
+    /// </summary>
+    internal static bool TryActivateNodeLink(SelectableTextBlock stb, int charIndex)
+    {
+        if (!NodeClickCallbacks.TryGetValue(stb, out var onNodeClick)
+            || NodeIdAtCharIndex(stb, charIndex) is not { } nodeId)
+            return false;
+
+        onNodeClick(nodeId);
+        return true;
     }
 
     /// <summary>
