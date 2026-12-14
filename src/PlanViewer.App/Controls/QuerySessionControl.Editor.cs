@@ -458,6 +458,10 @@ public partial class QuerySessionControl : UserControl
     private void SetStatus(string text, bool autoClear = true) =>
         ShowStatus(text, isError: false, autoClear ? StatusClearDelay : null);
 
+    /// <summary>A note about a save that did something the user should know about (an encoding change). Stays up as long as an error would.</summary>
+    internal void ShowSaveNotice(string text) =>
+        ShowStatus(text, isError: false, ErrorStatusClearDelay);
+
     /// <summary>
     /// Reports something the session could not do. Red, and gone on its own before long.
     /// </summary>
