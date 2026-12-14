@@ -212,26 +212,37 @@ public static class AnalyzeCommand
         string planXml;
         string source;
 
-        if (stdin || (file == null && Console.IsInputRedirected))
+        try
         {
-            planXml = await Console.In.ReadToEndAsync();
-            source = "stdin";
-        }
-        else if (file != null)
-        {
-            if (!file.Exists)
+            if (stdin || (file == null && Console.IsInputRedirected))
             {
-                Console.Error.WriteLine($"File not found: {file.FullName}");
+                planXml = await PlanXml.ReadLimitedAsync(Console.In);
+                source = "stdin";
+            }
+            else if (file != null)
+            {
+                if (!file.Exists)
+                {
+                    Console.Error.WriteLine($"File not found: {file.FullName}");
+                    Environment.ExitCode = 1;
+                    return;
+                }
+
+                // Refused by length before it is read, and the read stops at the plan size limit.
+                planXml = await PlanXml.ReadFileAsync(file.FullName);
+                source = file.Name;
+            }
+            else
+            {
+                Console.Error.WriteLine("Provide a .sqlplan file path or use --stdin");
                 Environment.ExitCode = 1;
                 return;
             }
-
-            planXml = await File.ReadAllTextAsync(file.FullName);
-            source = file.Name;
         }
-        else
+        catch (System.Xml.XmlException ex)
         {
-            Console.Error.WriteLine("Provide a .sqlplan file path or use --stdin");
+            // The plan is over the size limit: the same message the parser gives for it.
+            Console.Error.WriteLine($"Could not parse the plan XML: {ex.Message}");
             Environment.ExitCode = 1;
             return;
         }
@@ -248,7 +259,7 @@ public static class AnalyzeCommand
         // Covers a plan that failed to parse and a plan with no statements, with the same messages as before.
         if (PlanAnalysisRunner.ParseFailure(plan) is { } parseFailure)
         {
-            Console.Error.WriteLine(parseFailure);
+            Console.Error.WriteLine(TerminalText.Safe(parseFailure));
             Environment.ExitCode = 1;
             return;
         }
@@ -263,7 +274,7 @@ public static class AnalyzeCommand
 
         if (output == "text")
         {
-            TextFormatter.WriteText(result, Console.Out);
+            TextFormatter.WriteText(result, TerminalText.ForTerminal(Console.Out, Console.IsOutputRedirected));
         }
         else
         {
@@ -465,12 +476,12 @@ public static class AnalyzeCommand
             }
             catch (SqlException ex)
             {
-                Console.Error.WriteLine($"SQL ERROR: {ex.Message}");
+                Console.Error.WriteLine($"SQL ERROR: {TerminalText.Safe(ex.Message)}");
                 errors++;
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"ERROR: {ex.Message}");
+                Console.Error.WriteLine($"ERROR: {TerminalText.Safe(ex.Message)}");
                 errors++;
             }
         }

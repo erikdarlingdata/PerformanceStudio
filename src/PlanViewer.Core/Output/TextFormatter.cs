@@ -1,32 +1,41 @@
+using System.Globalization;
 using System.IO;
 
 namespace PlanViewer.Core.Output;
 
 public static class TextFormatter
 {
-    public static string Format(AnalysisResult result) =>
-        FormatCancellable(result, CancellationToken.None);
+    /* Numbers in the report are formatted with `provider`, the invariant culture when it is null.
+       This text is what the CLI prints and what the MCP tools return to a model, and the warning
+       sentences inside it are always invariant (PlanAnalyzer), so a report that formatted its own
+       figures in the machine's culture read "1,50 GB" above a warning saying "1,536 MB". A caller
+       drawing the report on screen for the person at the keyboard passes CultureInfo.CurrentCulture. */
+    public static string Format(AnalysisResult result, IFormatProvider? provider = null) =>
+        FormatCancellable(result, CancellationToken.None, provider);
 
-    internal static string FormatCancellable(AnalysisResult result, CancellationToken cancellationToken)
+    internal static string FormatCancellable(
+        AnalysisResult result, CancellationToken cancellationToken, IFormatProvider? provider = null)
     {
         using var writer = new StringWriter();
-        WriteTextCancellable(result, writer, cancellationToken);
+        WriteTextCancellable(result, writer, cancellationToken, provider);
         return writer.ToString();
     }
 
-    public static void WriteText(AnalysisResult result, TextWriter writer) =>
-        WriteTextCancellable(result, writer, CancellationToken.None);
+    public static void WriteText(AnalysisResult result, TextWriter writer, IFormatProvider? provider = null) =>
+        WriteTextCancellable(result, writer, CancellationToken.None, provider);
 
     internal static void WriteTextCancellable(
         AnalysisResult result,
         TextWriter writer,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IFormatProvider? provider = null)
     {
+        provider ??= CultureInfo.InvariantCulture;
         cancellationToken.ThrowIfCancellationRequested();
         // Server context (connected mode only)
         if (result.ServerContext != null)
         {
-            WriteServerContext(result.ServerContext, writer, cancellationToken);
+            WriteServerContext(result.ServerContext, writer, provider, cancellationToken);
         }
         else if (result.SqlServerBuild != null)
         {
@@ -58,24 +67,24 @@ public static class TextFormatter
             writer.WriteLine($"=== Statement {i + 1}: ===");
             writer.WriteLine(stmt.StatementText);
             writer.WriteLine();
-            writer.WriteLine($"Estimated cost: {stmt.EstimatedCost:N2}");
+            writer.WriteLine(string.Create(provider, $"Estimated cost: {stmt.EstimatedCost:N2}"));
 
             if (stmt.DegreeOfParallelism > 0)
             {
-                var dopLine = $"DOP: {stmt.DegreeOfParallelism}";
+                var dopLine = string.Create(provider, $"DOP: {stmt.DegreeOfParallelism}");
                 if (stmt.QueryTime != null && stmt.QueryTime.ElapsedTimeMs > 0
                     && stmt.QueryTime.CpuTimeMs > 0 && stmt.DegreeOfParallelism > 1)
                 {
                     var speedup = (double)stmt.QueryTime.CpuTimeMs / stmt.QueryTime.ElapsedTimeMs;
                     var efficiency = Math.Clamp((speedup - 1.0) / (stmt.DegreeOfParallelism - 1.0) * 100.0, 0, 100);
-                    dopLine += $" ({efficiency:N0}% efficient)";
+                    dopLine += string.Create(provider, $" ({efficiency:N0}% efficient)");
                 }
                 writer.WriteLine(dopLine);
             }
             if (stmt.NonParallelReason != null)
                 writer.WriteLine($"Serial reason: {stmt.NonParallelReason}");
             if (stmt.QueryTime != null)
-                writer.WriteLine($"Runtime: {stmt.QueryTime.ElapsedTimeMs:N0}ms elapsed, {stmt.QueryTime.CpuTimeMs:N0}ms CPU");
+                writer.WriteLine(string.Create(provider, $"Runtime: {stmt.QueryTime.ElapsedTimeMs:N0}ms elapsed, {stmt.QueryTime.CpuTimeMs:N0}ms CPU"));
             if (stmt.MemoryGrant != null && stmt.MemoryGrant.GrantedKB > 0)
             {
                 var pctUsed = stmt.MemoryGrant.GrantedKB > 0
@@ -84,9 +93,9 @@ public static class TextFormatter
                 if (result.ServerContext?.MaxServerMemoryMB > 0)
                 {
                     var grantedMB = stmt.MemoryGrant.GrantedKB / 1024.0;
-                    pctContext = $", {grantedMB / result.ServerContext.MaxServerMemoryMB * 100:N1}% of max server memory";
+                    pctContext = string.Create(provider, $", {grantedMB / result.ServerContext.MaxServerMemoryMB * 100:N1}% of max server memory");
                 }
-                writer.WriteLine($"Memory grant: {FormatMemoryGrantKB(stmt.MemoryGrant.GrantedKB)} granted, {FormatMemoryGrantKB(stmt.MemoryGrant.MaxUsedKB)} used ({pctUsed:N0}% utilized{pctContext})");
+                writer.WriteLine(string.Create(provider, $"Memory grant: {FormatMemoryGrantKB(stmt.MemoryGrant.GrantedKB, provider)} granted, {FormatMemoryGrantKB(stmt.MemoryGrant.MaxUsedKB, provider)} used ({pctUsed:N0}% utilized{pctContext})"));
             }
 
             // Expensive operators — promoted to right after memory grant.
@@ -121,24 +130,24 @@ public static class TextFormatter
                         var timeParts = new List<string>();
                         if (ownCpu > 0)
                         {
-                            var cpuPct = totalCpu > 0 ? $" ({ownCpu * 100.0 / totalCpu:N0}%)" : "";
-                            timeParts.Add($"{ownCpu:N0}ms CPU{cpuPct}");
+                            var cpuPct = totalCpu > 0 ? string.Create(provider, $" ({ownCpu * 100.0 / totalCpu:N0}%)") : "";
+                            timeParts.Add(string.Create(provider, $"{ownCpu:N0}ms CPU{cpuPct}"));
                         }
                         if (ownElapsed > 0)
                         {
-                            var elPct = totalElapsed > 0 ? $" ({ownElapsed * 100.0 / totalElapsed:N0}%)" : "";
-                            timeParts.Add($"{ownElapsed:N0}ms elapsed{elPct}");
+                            var elPct = totalElapsed > 0 ? string.Create(provider, $" ({ownElapsed * 100.0 / totalElapsed:N0}%)") : "";
+                            timeParts.Add(string.Create(provider, $"{ownElapsed:N0}ms elapsed{elPct}"));
                         }
                         if (timeParts.Count > 0)
                             writer.WriteLine($"    {string.Join(", ", timeParts)}");
 
                         var details = new List<string>();
                         if (n.ActualRows > 0)
-                            details.Add($"{n.ActualRows:N0} rows");
+                            details.Add(string.Create(provider, $"{n.ActualRows:N0} rows"));
                         if (n.ActualLogicalReads > 0)
-                            details.Add($"{n.ActualLogicalReads:N0} logical reads");
+                            details.Add(string.Create(provider, $"{n.ActualLogicalReads:N0} logical reads"));
                         if (n.ActualPhysicalReads > 0)
-                            details.Add($"{n.ActualPhysicalReads:N0} physical reads");
+                            details.Add(string.Create(provider, $"{n.ActualPhysicalReads:N0} physical reads"));
                         if (details.Count > 0)
                             writer.WriteLine($"    {string.Join(", ", details)}");
                     }
@@ -160,9 +169,9 @@ public static class TextFormatter
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var benefitTag = benefitLookup.TryGetValue(w.WaitType, out var pct)
-                        ? $" (up to {(pct >= 100 ? pct.ToString("N0") : pct.ToString("N1"))}% benefit)"
+                        ? $" (up to {(pct >= 100 ? pct.ToString("N0", provider) : pct.ToString("N1", provider))}% benefit)"
                         : "";
-                    writer.WriteLine($"  {w.WaitType}: {w.WaitTimeMs:N0}ms{benefitTag}");
+                    writer.WriteLine(string.Create(provider, $"  {w.WaitType}: {w.WaitTimeMs:N0}ms{benefitTag}"));
                 }
             }
 
@@ -192,7 +201,7 @@ public static class TextFormatter
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var benefitTag = w.MaxBenefitPercent.HasValue
-                        ? $" (up to {(w.MaxBenefitPercent.Value >= 100 ? w.MaxBenefitPercent.Value.ToString("N0") : w.MaxBenefitPercent.Value.ToString("N1"))}% benefit)"
+                        ? $" (up to {(w.MaxBenefitPercent.Value >= 100 ? w.MaxBenefitPercent.Value.ToString("N0", provider) : w.MaxBenefitPercent.Value.ToString("N1", provider))}% benefit)"
                         : "";
                     var legacyTag = w.IsLegacy ? " [legacy]" : "";
                     writer.WriteLine($"  [{w.Severity}] {w.Type}{SourceTag(w.Source)}{legacyTag}{SuppressedTag(w)}{benefitTag}: {EscapeNewlines(w.Message)}");
@@ -209,7 +218,7 @@ public static class TextFormatter
                 {
                     writer.WriteLine();
                     writer.WriteLine("Operator warnings:");
-                    WriteGroupedOperatorWarnings(nodeWarnings, writer, cancellationToken);
+                    WriteGroupedOperatorWarnings(nodeWarnings, writer, provider, cancellationToken);
                 }
             }
 
@@ -220,7 +229,7 @@ public static class TextFormatter
                 foreach (var mi in stmt.MissingIndexes)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    writer.WriteLine($"  {mi.Table} (impact: {mi.Impact:F0}%)");
+                    writer.WriteLine(string.Create(provider, $"  {mi.Table} (impact: {mi.Impact:F0}%)"));
                     writer.WriteLine($"    {mi.CreateStatement}");
                 }
             }
@@ -232,6 +241,7 @@ public static class TextFormatter
     private static void WriteServerContext(
         ServerContextResult ctx,
         TextWriter writer,
+        IFormatProvider provider,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -260,10 +270,10 @@ public static class TextFormatter
 
         // Hardware
         if (ctx.CpuCount > 0)
-            writer.WriteLine($"  Hardware: {ctx.CpuCount} CPUs, {ctx.PhysicalMemoryMB:N0} MB RAM");
+            writer.WriteLine(string.Create(provider, $"  Hardware: {ctx.CpuCount} CPUs, {ctx.PhysicalMemoryMB:N0} MB RAM"));
 
         // Instance settings
-        writer.WriteLine($"  MAXDOP: {ctx.MaxDop}  |  Cost threshold: {ctx.CostThresholdForParallelism}  |  Max memory: {ctx.MaxServerMemoryMB:N0} MB");
+        writer.WriteLine(string.Create(provider, $"  MAXDOP: {ctx.MaxDop}  |  Cost threshold: {ctx.CostThresholdForParallelism}  |  Max memory: {ctx.MaxServerMemoryMB:N0} MB"));
 
         // Database
         if (ctx.Database != null)
@@ -329,6 +339,7 @@ public static class TextFormatter
     private static void WriteGroupedOperatorWarnings(
         List<WarningResult> warnings,
         TextWriter writer,
+        IFormatProvider provider,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -380,7 +391,7 @@ public static class TextFormatter
                 {
                     var legacyTag = item.IsLegacy ? " [legacy]" : "";
                     var benefitTag = item.Benefit.HasValue
-                        ? $" (up to {(item.Benefit.Value >= 100 ? item.Benefit.Value.ToString("N0") : item.Benefit.Value.ToString("N1"))}% benefit)"
+                        ? $" (up to {(item.Benefit.Value >= 100 ? item.Benefit.Value.ToString("N0", provider) : item.Benefit.Value.ToString("N1", provider))}% benefit)"
                         : "";
                     writer.WriteLine($"  [{item.Severity}] {item.Operator}{SourceTag(item.Source)}{legacyTag}{item.SuppressedTag}{benefitTag}: {EscapeNewlines(item.Data)}");
                 }
@@ -394,7 +405,7 @@ public static class TextFormatter
                     var full = item.Explanation != null ? $"{item.Data}. {item.Explanation}" : item.Data;
                     var legacyTag = item.IsLegacy ? " [legacy]" : "";
                     var benefitTag = item.Benefit.HasValue
-                        ? $" (up to {(item.Benefit.Value >= 100 ? item.Benefit.Value.ToString("N0") : item.Benefit.Value.ToString("N1"))}% benefit)"
+                        ? $" (up to {(item.Benefit.Value >= 100 ? item.Benefit.Value.ToString("N0", provider) : item.Benefit.Value.ToString("N1", provider))}% benefit)"
                         : "";
                     writer.WriteLine($"  [{item.Severity}] {item.Operator}{SourceTag(item.Source)}{legacyTag}{item.SuppressedTag}{benefitTag}: {EscapeNewlines(full)}");
                 }
@@ -408,13 +419,18 @@ public static class TextFormatter
     /// 1,024 KB to 1,048,576 KB: show MB with 1 decimal (e.g., "533.3 MB").
     /// Over 1,048,576 KB: show GB with 2 decimals (e.g., "2.14 GB").
     /// </summary>
-    public static string FormatMemoryGrantKB(long kb)
+    public static string FormatMemoryGrantKB(long kb, IFormatProvider? provider = null)
     {
+        /* Null is the current culture, as it always was: the desktop panels that call this with no
+           provider sit beside N0 figures that follow the machine, and must keep doing so. The text
+           report passes its own provider. */
+        provider ??= CultureInfo.CurrentCulture;
+
         if (kb < 1024)
-            return $"{kb:N0} KB";
+            return kb.ToString("N0", provider) + " KB";
         if (kb < 1024 * 1024)
-            return $"{kb / 1024.0:N1} MB";
-        return $"{kb / (1024.0 * 1024.0):N2} GB";
+            return (kb / 1024.0).ToString("N1", provider) + " MB";
+        return (kb / (1024.0 * 1024.0)).ToString("N2", provider) + " GB";
     }
 
     /// <summary>

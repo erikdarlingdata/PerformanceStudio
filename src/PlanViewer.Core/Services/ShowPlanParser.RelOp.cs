@@ -17,6 +17,7 @@ public static partial class ShowPlanParser
         cancellationToken.ThrowIfCancellationRequested();
         if (depth > MaxParseDepth)
             throw new InvalidOperationException("Plan operator nesting exceeds the supported depth limit.");
+        CountOperator();
 
         var node = new PlanNode
         {
