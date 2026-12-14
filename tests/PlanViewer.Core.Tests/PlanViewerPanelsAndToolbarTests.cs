@@ -1,13 +1,17 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Layout;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using PlanViewer.App.Controls;
 using PlanViewer.Core.Models;
 using PlanViewer.Core.Services;
@@ -498,6 +502,95 @@ public class PlanViewerPanelsAndToolbarTests
                 Assert.False(other.LoadPlan(notAPlan, "Pasted Plan"), $"XML that is not a plan ({notAPlan}) loaded as one");
                 problems.AddRange(ButtonsNotIn(other, enabled: false, $"after XML that is not a plan ({notAPlan})"));
             }
+
+            Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
+        });
+    }
+
+    /// <summary>
+    /// A plan with ten wait types makes the Wait Stats card scroll. The scrollbar then takes its own column, so the
+    /// "up to N%" text ends where the bar begins instead of being drawn under it.
+    /// </summary>
+    [Fact]
+    public void TheWaitStatsCard_KeepsItsPercentagesClearOfItsScrollbar()
+    {
+        /* The fixture's ten wait types fill the card in the headless font and do not quite overflow it, so twelve
+           more are added to make it scroll in any font. */
+        var extraWaits = string.Concat(Enumerable.Range(1, 12).Select(i => $"<Wait WaitType=\"LCK_M_X{i}\" WaitTimeMs=\"{i}\" WaitCount=\"1\" />"));
+        var xml = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Plans", "spill_plan.sqlplan"))
+            .Replace("</WaitStats>", extraWaits + "</WaitStats>");
+        Assert.Contains("LCK_M_X12", xml);
+
+        HeadlessUi.Run(() =>
+        {
+            var problems = new List<string>();
+
+            var viewer = LoadPlan(xml);
+            var window = new Window { Content = viewer, Width = 1280, Height = 900 };
+            window.Show();
+            SettleLayout(window);
+            Named<Expander>(viewer, "InsightsExpander").IsExpanded = true;
+            SettleLayout(window);
+
+            var content = Named<StackPanel>(viewer, "WaitStatsContent");
+            var card = content.GetLogicalAncestors().OfType<ScrollViewer>().First();
+            Assert.True(card.Viewport.Width > 0, "the Wait Stats card is not laid out");
+            Assert.True(card.Extent.Height > card.Viewport.Height + 0.5,
+                $"the Wait Stats card does not scroll (content {card.Extent.Height:F0} px in a {card.Viewport.Height:F0} px viewport): this test needs a card that does");
+
+            var bar = card.GetVisualDescendants().OfType<ScrollBar>().Single(b => b.Orientation == Orientation.Vertical);
+            Assert.True(bar.IsVisible && bar.Bounds.Width > 0, "the card scrolls but its vertical scrollbar is not shown");
+            var barLeft = bar.TranslatePoint(new Point(0, 0), card)?.X ?? double.NaN;
+
+            var percents = content.GetLogicalDescendants().OfType<TextBlock>()
+                .Where(t => t.Text?.StartsWith("up to ", StringComparison.Ordinal) == true).ToList();
+            Assert.True(percents.Count > 0, "no wait type in this plan carries an \"up to N%\" benefit");
+            foreach (var percent in percents)
+            {
+                var right = percent.TranslatePoint(new Point(percent.Bounds.Width, 0), card)?.X ?? double.NaN;
+                if (!(right <= barLeft + 0.5))
+                    problems.Add($"\"{percent.Text}\" ends at {right:F0} px, under the scrollbar that begins at {barLeft:F0} px");
+            }
+            window.Close();
+
+            Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
+        });
+    }
+
+    /// <summary>
+    /// The statement node (SELECT, INSERT, ...) has no id in the plan XML; the parser's -1 is a placeholder. Its panel
+    /// names it a statement and has no "Node ID" row, and an operator still shows its id in both places.
+    /// </summary>
+    [Fact]
+    public void TheStatementNodesPanel_ShowsNoNodeId_AndAnOperatorsPanelStillDoes()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var problems = new List<string>();
+
+            var viewer = LoadPlan(Plan(Statement(1, Scan(0))));
+            var window = new Window { Content = viewer, Width = 1280, Height = 800 };
+            window.Show();
+            SettleLayout(window);
+
+            OpenProperties(viewer);
+            SettleLayout(window);
+            var subHeader = Named<TextBlock>(viewer, "PropertiesSubHeader");
+            var content = Named<StackPanel>(viewer, "PropertiesContent");
+            if (subHeader.Text != "Statement")
+                problems.Add($"the statement node's sub-header reads \"{subHeader.Text}\"; it reads \"Statement\"");
+            if (content.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "Node ID"))
+                problems.Add("the statement node's General section has a \"Node ID\" row");
+            if (content.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "-1"))
+                problems.Add("the statement node's panel shows -1 somewhere");
+
+            viewer.NavigateToNode(0);
+            SettleLayout(window);
+            if (subHeader.Text != "Node ID: 0")
+                problems.Add($"an operator's sub-header reads \"{subHeader.Text}\"; it reads \"Node ID: 0\"");
+            if (!content.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "Node ID"))
+                problems.Add("an operator's General section has no \"Node ID\" row");
+            window.Close();
 
             Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));
         });
