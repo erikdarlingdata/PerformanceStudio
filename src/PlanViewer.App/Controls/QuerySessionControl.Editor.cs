@@ -4,7 +4,6 @@ using System.Diagnostics;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
@@ -418,31 +417,26 @@ public partial class QuerySessionControl : UserControl
         return doc.GetText(offset, doc.TextLength - offset);
     }
 
-    private string? GetCurrentBatch()
+    private string? GetCurrentBatch() =>
+        CurrentBatchAt(QueryEditor.Document.Text, QueryEditor.CaretOffset);
+
+    /// <summary>
+    /// The batch the caret is in, cut by the same splitter the executors use, so a GO inside a
+    /// comment or a string is not a boundary and "GO 5" is one. A caret on a batch's GO line, or
+    /// in blank space after it, belongs to that batch; one past the last batch gets the last.
+    /// </summary>
+    internal static string? CurrentBatchAt(string text, int caretOffset)
     {
-        var doc = QueryEditor.Document;
-        var caretOffset = QueryEditor.CaretOffset;
-        var text = doc.Text;
-        var goPattern = new Regex(@"^\s*GO\s*$", RegexOptions.IgnoreCase | RegexOptions.Multiline);
-        var matches = goPattern.Matches(text);
+        var batches = SqlBatchSplitter.Split(text);
+        if (batches.Count == 0) return null;
 
-        int batchStart = 0;
-        int batchEnd = text.Length;
-
-        foreach (Match m in matches)
+        foreach (var batch in batches)
         {
-            if (m.Index + m.Length <= caretOffset)
-            {
-                batchStart = m.Index + m.Length;
-            }
-            else if (m.Index >= caretOffset)
-            {
-                batchEnd = m.Index;
-                break;
-            }
+            if (caretOffset <= batch.SeparatorEndOffset)
+                return batch.Text;
         }
 
-        return text[batchStart..batchEnd].Trim();
+        return batches[^1].Text;
     }
 
     /// <summary>How long an ordinary message — progress, or something that worked — stays up.</summary>
