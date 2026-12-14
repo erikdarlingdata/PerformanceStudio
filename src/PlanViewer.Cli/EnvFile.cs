@@ -37,7 +37,11 @@ public sealed class EnvFile
     public string? FilePath { get; }
 
     /// <summary>A line for stderr when the file must not be used, or null. The command stops.</summary>
-    public string? Error { get; }
+    public string? Error { get; private set; }
+
+    /// <summary>A .env file that exists but could not be read (no permission, or another process has it open). The command stops.</summary>
+    internal static EnvFile Unreadable(string filePath, string error) =>
+        new(filePath, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)) { Error = error };
 
     /// <summary>
     /// Fills the settings that the command line left out. With no server there is nothing to
