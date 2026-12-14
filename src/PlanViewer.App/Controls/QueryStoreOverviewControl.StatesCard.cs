@@ -26,6 +26,7 @@ public partial class QueryStoreOverviewControl : UserControl
         QueryStoreState.Error => 0,
         QueryStoreState.Off => 1,
         QueryStoreState.ReadOnly => 2,
+        QueryStoreState.ReadOnlyReplica => 2,
         _ => 3
     };
 
@@ -33,6 +34,8 @@ public partial class QueryStoreOverviewControl : UserControl
     {
         QueryStoreState.ReadWrite => "read write",
         QueryStoreState.ReadOnly => "read only",
+        QueryStoreState.ReadCaptureSecondary => "read capture secondary",
+        QueryStoreState.ReadOnlyReplica => "read-only replica",
         QueryStoreState.Error => "error",
         _ => "off"
     };
@@ -45,7 +48,9 @@ public partial class QueryStoreOverviewControl : UserControl
     private static string StateClass(QueryStoreState state) => state switch
     {
         QueryStoreState.ReadWrite => "healthy",
+        QueryStoreState.ReadCaptureSecondary => "healthy",
         QueryStoreState.ReadOnly => "warn",
+        QueryStoreState.ReadOnlyReplica => "warn",
         _ => "bad"
     };
 
@@ -54,8 +59,8 @@ public partial class QueryStoreOverviewControl : UserControl
         StatesList.Children.Clear();
 
         var total = _states.Count;
-        var healthy = _states.Count(s => s.State == QueryStoreState.ReadWrite);
-        var degraded = _states.Count(s => s.State == QueryStoreState.ReadOnly);
+        var healthy = _states.Count(s => s.State is QueryStoreState.ReadWrite or QueryStoreState.ReadCaptureSecondary);
+        var degraded = _states.Count(s => s.State is QueryStoreState.ReadOnly or QueryStoreState.ReadOnlyReplica);
         var broken = total - healthy - degraded;
 
         StatesHeadline.Text = total == 0
