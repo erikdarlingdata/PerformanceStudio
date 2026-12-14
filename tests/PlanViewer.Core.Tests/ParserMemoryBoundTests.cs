@@ -138,6 +138,42 @@ public sealed class ParserMemoryBoundTests
         Assert.Contains("operators", plan.ParseError);
     }
 
+    private static string CursorPlan(string statementText, int operations)
+    {
+        var xml = new StringBuilder(Open + "<BatchSequence><Batch><Statements>");
+        xml.Append($"<StmtCursor StatementText=\"{statementText}\"><CursorPlan CursorName=\"c\">");
+        for (var op = 0; op < operations; op++)
+            xml.Append("<Operation OperationType=\"FetchQuery\"><QueryPlan><RelOp NodeId=\"0\" /></QueryPlan></Operation>");
+        xml.Append("</CursorPlan></StmtCursor></Statements></Batch></BatchSequence>" + Close);
+        return xml.ToString();
+    }
+
+    [Fact]
+    public void ACursorWhoseOperationsShareAHugeStatementTextIsRefusedByTheParse()
+    {
+        // One text under the plan size limit, handed to every Operation's statement: 10 x 4M characters.
+        var text = new string('x', 4_000_000);
+        var xml = CursorPlan(text, operations: 10);
+        Assert.True(xml.Length < PlanXml.MaxCharacters);
+
+        var plan = ShowPlanParser.Parse(xml);
+
+        Assert.NotNull(plan.ParseError);
+        Assert.Contains("statement text", plan.ParseError);
+    }
+
+    [Fact]
+    public void AMultiOperationCursorWithAnOrdinaryStatementTextStillParses()
+    {
+        // No fixture plan has a cursor, so this is built in code: three Operations, one statement each.
+        var plan = ShowPlanParser.Parse(CursorPlan("DECLARE c CURSOR FOR SELECT 1", operations: 3));
+
+        Assert.Null(plan.ParseError);
+        var statements = PlanStatements.EnumerateAll(plan).ToList();
+        Assert.Equal(3, statements.Count);
+        Assert.All(statements, statement => Assert.Equal("DECLARE c CURSOR FOR SELECT 1", statement.StatementText));
+    }
+
     [Fact]
     public void ThePathOfADeeplyNestedStatementHasAFixedSize()
     {

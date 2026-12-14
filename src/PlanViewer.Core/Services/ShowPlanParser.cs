@@ -26,20 +26,36 @@ public static partial class ShowPlanParser
        does, not after the objects exist. Both sit far above any real plan (the largest measured
        has a few thousand operators) and above the MCP limits of 10,000 statements and 100,000
        operators. A statement's synthetic root node is counted with the statement. */
-    internal const int MaxParsedStatements = 100_000;
-    internal const int MaxParsedOperators = 500_000;
+    internal const int MaxParsedStatements = 20_000;
+    internal const int MaxParsedOperators = 100_000;
+
+    /* Statement text is shared, not counted by the two limits above: a cursor builds one statement
+       for each of its Operation elements, and each one is given the cursor's whole statement text,
+       which later code copies or scans once per statement. So the lengths of the statement texts
+       that statements are given are added up, and the sum has its own limit: twice the characters
+       a plan can have, which no plan that reads each text once comes near. */
+    internal const long MaxParsedStatementTextCharacters = 2L * PlanXml.MaxCharacters;
 
     /* The walk for one plan runs start to finish on one thread (RunOnParseThread, or the caller's
        thread in the browser), so a per-thread count needs no argument on every parse method.
        ParseDocument resets both before it starts. */
     [ThreadStatic] private static int _statementsParsed;
     [ThreadStatic] private static int _operatorsParsed;
+    [ThreadStatic] private static long _statementTextParsed;
 
     private static void CountStatement()
     {
         if (++_statementsParsed > MaxParsedStatements)
             throw new InvalidOperationException(
                 $"Plan has more than {MaxParsedStatements.ToString("N0", CultureInfo.InvariantCulture)} statements, which is more than can be parsed.");
+    }
+
+    private static void CountStatementText(string? statementText)
+    {
+        _statementTextParsed += statementText?.Length ?? 0;
+        if (_statementTextParsed > MaxParsedStatementTextCharacters)
+            throw new InvalidOperationException(
+                $"Plan has more than {MaxParsedStatementTextCharacters.ToString("N0", CultureInfo.InvariantCulture)} characters of statement text across its statements, which is more than can be parsed.");
     }
 
     private static void CountOperator()
@@ -162,6 +178,7 @@ public static partial class ShowPlanParser
             cancellationToken.ThrowIfCancellationRequested();
             _statementsParsed = 0;
             _operatorsParsed = 0;
+            _statementTextParsed = 0;
             var root = document.Root;
             if (root is null)
                 return plan;
@@ -389,9 +406,11 @@ public static partial class ShowPlanParser
     {
         cancellationToken.ThrowIfCancellationRequested();
         CountStatement();
+        var statementText = stmtEl.Attribute("StatementText")?.Value ?? "";
+        CountStatementText(statementText);
         var stmt = new PlanStatement
         {
-            StatementText = stmtEl.Attribute("StatementText")?.Value ?? "",
+            StatementText = statementText,
             StatementType = stmtEl.Attribute("StatementType")?.Value ?? "",
             StatementSubTreeCost = ParseDouble(stmtEl.Attribute("StatementSubTreeCost")?.Value),
             StatementEstRows = ParseDouble(stmtEl.Attribute("StatementEstRows")?.Value)
@@ -583,9 +602,11 @@ public static partial class ShowPlanParser
     {
         cancellationToken.ThrowIfCancellationRequested();
         CountStatement();
+        var statementText = stmtEl.Attribute("StatementText")?.Value ?? "";
+        CountStatementText(statementText);
         var stmt = new PlanStatement
         {
-            StatementText = stmtEl.Attribute("StatementText")?.Value ?? "",
+            StatementText = statementText,
             StatementType = stmtEl.Attribute("StatementType")?.Value ?? "SELECT",
             StatementSubTreeCost = ParseDouble(stmtEl.Attribute("StatementSubTreeCost")?.Value)
         };
