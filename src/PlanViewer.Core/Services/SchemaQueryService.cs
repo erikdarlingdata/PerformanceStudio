@@ -62,16 +62,16 @@ SELECT
         JOIN sys.columns AS c ON c.object_id = ic2.object_id AND c.column_id = ic2.column_id
         WHERE ic2.object_id = i.object_id AND ic2.index_id = i.index_id AND ic2.is_included_column = 0
         ORDER BY ic2.key_ordinal
-        FOR XML PATH('')
-    ), 1, 2, '') AS key_columns,
+        FOR XML PATH(''), TYPE
+    ).value('.', 'nvarchar(max)'), 1, 2, '') AS key_columns,
     ISNULL(STUFF((
         SELECT ', ' + QUOTENAME(c.name)
         FROM sys.index_columns AS ic2
         JOIN sys.columns AS c ON c.object_id = ic2.object_id AND c.column_id = ic2.column_id
         WHERE ic2.object_id = i.object_id AND ic2.index_id = i.index_id AND ic2.is_included_column = 1
         ORDER BY c.name
-        FOR XML PATH('')
-    ), 1, 2, ''), '') AS include_columns,
+        FOR XML PATH(''), TYPE
+    ).value('.', 'nvarchar(max)'), 1, 2, ''), '') AS include_columns,
     i.filter_definition,
     p.row_count,
     CAST(ROUND(p.reserved_page_count * 8.0 / 1024, 2) AS float) AS size_mb,
@@ -89,8 +89,8 @@ SELECT
     pc.name AS partition_column
 FROM sys.indexes AS i
 CROSS APPLY (
-    SELECT SUM(ps.row_count) AS row_count,
-           SUM(ps.reserved_page_count) AS reserved_page_count,
+    SELECT ISNULL(SUM(ps.row_count), 0) AS row_count,
+           ISNULL(SUM(ps.reserved_page_count), 0) AS reserved_page_count,
            MAX(pt.data_compression_desc) AS data_compression_desc
     FROM sys.dm_db_partition_stats AS ps
     JOIN sys.partitions AS pt ON pt.partition_id = ps.partition_id
@@ -106,6 +106,7 @@ LEFT JOIN sys.columns AS pc
     ON pc.object_id = pic.object_id AND pc.column_id = pic.column_id
 WHERE i.object_id = OBJECT_ID(@objectName)
     AND i.type > 0
+    AND i.is_hypothetical = 0
 ORDER BY i.index_id;";
 
     private const string ColumnQuery = @"
@@ -113,7 +114,10 @@ SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 SELECT
     c.column_id AS ordinal_position,
     c.name AS column_name,
-    tp.name +
+    CASE
+        WHEN tp.is_user_defined = 1
+            THEN QUOTENAME(SCHEMA_NAME(tp.schema_id)) + '.' + QUOTENAME(tp.name)
+        ELSE tp.name +
         CASE
             WHEN tp.name IN ('varchar','nvarchar','char','nchar','binary','varbinary')
                 THEN '(' + CASE WHEN c.max_length = -1 THEN 'max' ELSE CAST(
@@ -124,7 +128,8 @@ SELECT
             WHEN tp.name IN ('datetime2','datetimeoffset','time')
                 THEN '(' + CAST(c.scale AS varchar) + ')'
             ELSE ''
-        END AS data_type,
+        END
+    END AS data_type,
     c.is_nullable,
     c.is_identity,
     c.is_computed,
