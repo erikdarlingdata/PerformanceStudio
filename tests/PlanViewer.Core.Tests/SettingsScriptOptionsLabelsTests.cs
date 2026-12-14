@@ -59,7 +59,9 @@ public class SettingsScriptOptionsLabelsTests
                 alone.Measure(Size.Infinity);
 
                 Assert.True(column.ActualWidth >= alone.DesiredSize.Width,
-                    $"Setting column is {column.ActualWidth} wide, '{label}' needs {alone.DesiredSize.Width}");
+                    $"Setting column is {column.ActualWidth} wide, '{label}' needs {alone.DesiredSize.Width}; "
+                    + $"columns {string.Join("/", grid.Columns.Select(c => c.ActualWidth))}, grid {grid.Bounds.Width}, "
+                    + $"cell {cell.Bounds.Width} desired {cell.DesiredSize.Width}, fontsize {cell.FontSize}");
                 Assert.Equal(label, ToolTip.GetTip(cell));
             }
         });
