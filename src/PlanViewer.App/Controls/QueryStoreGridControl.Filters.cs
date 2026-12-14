@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -37,43 +38,46 @@ public partial class QueryStoreGridControl : UserControl
 
     /// <summary>
     /// Commits the toolbar "Search by" selection into <see cref="_serverFilterState"/>.
-    /// No-ops when no search type is chosen or the value is empty; sets StatusText and does
-    /// not commit on a malformed query-id/plan-id. On a successful commit the toolbar inputs
-    /// are reset (the criterion now lives as a chip).
+    /// No-ops when no search type is chosen or the value is empty. A value that does not parse
+    /// (an id that is not a whole number, a hash that is not 0x and 16 hex digits) is not committed:
+    /// StatusText says what is accepted and the method returns false, so the caller does not fetch
+    /// (the fetch would write its own status over the message, and show unfiltered rows besides).
+    /// The value stays in the box to be corrected. On a successful commit the toolbar inputs are
+    /// reset (the criterion now lives as a chip). Returns true when the fetch may go on.
     /// </summary>
-    private void CommitSearchByCriterion()
+    private bool CommitSearchByCriterion()
     {
         var searchType = (SearchTypeBox.SelectedItem as ComboBoxItem)?.Tag?.ToString();
 
         if (string.IsNullOrEmpty(searchType))
-            return;
+            return true;
 
         if (searchType == "execution-type")
         {
             var tag = (ExecutionTypeBox.SelectedItem as ComboBoxItem)?.Tag?.ToString();
             _serverFilterState.SetExecutionType(QueryStoreFilter.ParseExecutionType(tag));
             ResetSearchInputs();
-            return;
+            return true;
         }
 
         var searchValue = SearchValueBox.Text?.Trim();
         if (string.IsNullOrEmpty(searchValue))
-            return;
+            return true;
+
+        if (QueryStoreServerFilterState.CheckSearchValue(searchType, searchValue) is { } refusal)
+        {
+            StatusText.Text = refusal;
+            return false;
+        }
 
         switch (searchType)
         {
-            case "query-id" when long.TryParse(searchValue, out var qid):
-                _serverFilterState.SetQueryId(qid);
-                break;
             case "query-id":
-                StatusText.Text = "Invalid Query ID";
-                return;
-            case "plan-id" when long.TryParse(searchValue, out var pid):
-                _serverFilterState.SetPlanId(pid);
+                _serverFilterState.SetQueryId(long.Parse(searchValue, NumberStyles.Integer, CultureInfo.InvariantCulture));
                 break;
             case "plan-id":
-                StatusText.Text = "Invalid Plan ID";
-                return;
+                _serverFilterState.SetPlanId(long.Parse(searchValue, NumberStyles.Integer, CultureInfo.InvariantCulture));
+                break;
             case "query-hash":
                 _serverFilterState.SetQueryHash(searchValue);
                 break;
@@ -88,10 +92,11 @@ public partial class QueryStoreGridControl : UserControl
                 _serverFilterState.SetQueryTextSearch(searchValue);
                 break;
             default:
-                return;
+                return true;
         }
 
         ResetSearchInputs();
+        return true;
     }
 
     /// <summary>Resets the toolbar search inputs after a criterion is committed.</summary>
