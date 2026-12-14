@@ -186,8 +186,8 @@ public class PlanShareLimitsTests
     [Fact]
     public void Budgets_AGlobalBudgetIsSeveralClientsWorth_SoOneClientCannotSpendItAlone()
     {
-        // One client takes at most a fifth of the global short budget and a third of the long one
-        Assert.True(ShareLimits.ClientDailyBytes * 5 <= ShareLimits.GlobalDailyBytes);
+        // One client takes at most a third of the global short budget and a third of the long one
+        Assert.True(ShareLimits.ClientDailyBytes * 3 <= ShareLimits.GlobalDailyBytes);
         Assert.True(ShareLimits.ClientLongDailyBytes * 3 <= ShareLimits.GlobalLongDailyBytes);
         Assert.True(ShareLimits.ClientDailyEvents * 10 <= ShareLimits.GlobalDailyEvents);
     }
@@ -198,6 +198,28 @@ public class PlanShareLimitsTests
         const long largestLongLivedShareSeen = 589 * 1024;
         Assert.True(ShareLimits.ClientLongDailyBytes >= 1024 * 1024);
         Assert.True(ShareLimits.ClientLongDailyBytes > largestLongLivedShareSeen);
+    }
+
+    [Fact]
+    public void Budgets_AShortLivedClientBudget_HoldsOneBodyOfTheLargestSizeTheServerReads()
+    {
+        Assert.True(ShareLimits.ClientDailyBytes > 10L * 1024 * 1024);
+    }
+
+    [Fact]
+    public async Task Share_TheLargestAcceptedBody_With1DayExpiry_IsAcceptedForAFreshClient()
+    {
+        using var app = new PlanShareApp();
+        const string prefix = "{\"result\":{},\"ttl_days\":1,\"text\":\"";
+        const string tail = "\"}";
+        var fill = 10 * 1024 * 1024 - prefix.Length - tail.Length;
+        var body = prefix + new string('a', fill) + tail;
+        Assert.Equal(10 * 1024 * 1024, Encoding.UTF8.GetByteCount(body));
+
+        var (status, _) = await Send(app.CreateClient(), "/api/share", Caller, body);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(1, app.Count("plans"));
     }
 
     [Fact]

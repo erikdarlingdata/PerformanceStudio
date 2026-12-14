@@ -23,10 +23,11 @@ internal static class ShareLimits
     public const int ShortLivedMaxDays = 7;
 
     // Plan data stored per UTC day. A client's allowance is a small part of the global one, so that one
-    // client cannot use up everyone's sharing for the day: one client may take at most a fifth of the
-    // global short budget and a third of the long one. The long per-client budget is at least 1 MiB, above
+    // client cannot use up everyone's sharing for the day: one client may take at most a third of the
+    // global short budget and a third of the long one. The short per-client budget is above the 10 MiB body
+    // limit, so one full-size share is always accepted for a client with a fresh budget. The long per-client budget is at least 1 MiB, above
     // the largest long-lived share seen (589 KB). StorageCheck.DefaultMaxBytes explains the global sums.
-    public const long ClientDailyBytes = 7 * MiB;
+    public const long ClientDailyBytes = 12 * MiB;
     public const long ClientLongDailyBytes = 1 * MiB;
     public const long GlobalDailyBytes = 36 * MiB;
     public const long GlobalLongDailyBytes = 3 * MiB;

@@ -531,16 +531,13 @@ public class PlanShareEndpointTests
     [Fact]
     public async Task Share_BodyOver10MB_IsRefusedWith413()
     {
-        // Budgets above the body size: the default per-client budget is smaller than 10 MB, and a declared
-        // length over it is refused as 429 before the size check
-        const long roomy = 64L * 1024 * 1024;
-        using var app = new PlanShareApp(dailyUploadBytes: roomy, globalDailyUploadBytes: roomy);
+        using var app = new PlanShareApp();
         var http = app.CreateClient();
         var big = new byte[10 * 1024 * 1024 + 1];
         Array.Fill(big, (byte)' ');
 
         var (status, _) = await SendBytes(http, "/api/share", Caller, big);
-        using var noLength = new PlanShareApp(dailyUploadBytes: roomy, globalDailyUploadBytes: roomy, dropContentLength: true);
+        using var noLength = new PlanShareApp(dropContentLength: true);
         var (chunked, _) = await SendBytes(noLength.CreateClient(), "/api/share", Caller, big);
 
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, status);

@@ -81,7 +81,7 @@ var readRateLimiter = new RateLimiter(maxRequests: 120, windowSeconds: 60);
 // Four budgets cap the plan data stored per UTC day, split by how long a share lives, because a share
 // can live for 365 days and a flood of long-lived shares would otherwise fill the store and refuse every
 // new share until they expire. The values are in ShareLimits:
-//   - shares of up to 7 days: 7 MiB a day for each client key, 36 MiB a day for all clients together.
+//   - shares of up to 7 days: 12 MiB a day for each client key, 36 MiB a day for all clients together.
 //   - shares over 7 days: 1 MiB a day for each client key, 3 MiB a day for all clients together.
 // A client key past its own budget gets 429, and a spent global budget gives 503. A client's allowance
 // is a small part of the global one, so one client cannot use up everyone's sharing for the day. A
