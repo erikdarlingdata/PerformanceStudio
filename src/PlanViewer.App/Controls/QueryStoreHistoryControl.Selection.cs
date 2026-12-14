@@ -141,6 +141,16 @@ public partial class QueryStoreHistoryControl : UserControl
 		HighlightGridRows();
 	}
 
+	/// <summary>
+	/// Drops the chart's selection and the grid-row highlight that mirrors it. The chart's dots go with
+	/// the next <c>UpdateChart</c>; the grid rows are repainted when the new rows load.
+	/// </summary>
+	private void ClearChartSelection()
+	{
+		_selectedRowIndices.Clear();
+		_selectedRows.Clear();
+	}
+
 	private void HandleBoxSelection(ScottPlot.Coordinates start, ScottPlot.Coordinates end)
 	{
 		var x1 = Math.Min(start.X, end.X);

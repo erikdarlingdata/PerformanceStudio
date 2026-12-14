@@ -49,32 +49,7 @@ public partial class QueryStoreHistoryControl : UserControl
 					_connectionString, _queryHash, _maxHoursBack, ct);
 			}
 
-			/* The rows come back from Core, which knows nothing about connections. Each one is given
-			   this control's holder here, before anything binds them, so its own time columns read
-			   the server it was fetched from (E5). */
-			foreach (var row in _historyData)
-				row.ServerOffset = _serverOffset;
-
-			BuildColorMap();
-			HistoryDataGrid.ItemsSource = _historyData;
-			ApplyColorIndicators();
-
-			if (_historyData.Count > 0)
-			{
-				var planCount = _historyData.Select(r => r.QueryPlanHash).Distinct().Count();
-				var totalExec = _historyData.Sum(r => r.CountExecutions);
-				var first = TimeDisplayHelper.ConvertForDisplay(_historyData.Min(r => r.IntervalStartUtc), _serverOffset.Minutes);
-				var last = TimeDisplayHelper.ConvertForDisplay(_historyData.Max(r => r.IntervalStartUtc), _serverOffset.Minutes);
-				StatusText.Text = FormatHistoryStatus(_historyData.Count, planCount, totalExec, first, last);
-					_dataSummaryText = StatusText.Text;
-			}
-			else
-			{
-				StatusText.Text = "No history data found for this query.";
-			}
-
-			UpdateChart();
-			PopulateLegendPanel();
+			ShowLoadedHistory();
 		}
 		catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct))
 		{
@@ -99,6 +74,43 @@ public partial class QueryStoreHistoryControl : UserControl
 			if (!IsSupersededLoad(thisLoad))
 				LoadingPanel.IsVisible = false;
 		}
+	}
+
+	/// <summary>
+	/// Puts the freshly fetched <see cref="_historyData"/> on screen. The chart selection goes first:
+	/// its indices are positions in the series that was just replaced, so keeping them pointed the
+	/// highlight, and the chart menu's plan, at whatever row now sits at that position.
+	/// </summary>
+	private void ShowLoadedHistory()
+	{
+		/* The rows come back from Core, which knows nothing about connections. Each one is given
+		   this control's holder here, before anything binds them, so its own time columns read
+		   the server it was fetched from (E5). */
+		foreach (var row in _historyData)
+			row.ServerOffset = _serverOffset;
+
+		ClearChartSelection();
+
+		BuildColorMap();
+		HistoryDataGrid.ItemsSource = _historyData;
+		ApplyColorIndicators();
+
+		if (_historyData.Count > 0)
+		{
+			var planCount = _historyData.Select(r => r.QueryPlanHash).Distinct().Count();
+			var totalExec = _historyData.Sum(r => r.CountExecutions);
+			var first = TimeDisplayHelper.ConvertForDisplay(_historyData.Min(r => r.IntervalStartUtc), _serverOffset.Minutes);
+			var last = TimeDisplayHelper.ConvertForDisplay(_historyData.Max(r => r.IntervalStartUtc), _serverOffset.Minutes);
+			StatusText.Text = FormatHistoryStatus(_historyData.Count, planCount, totalExec, first, last);
+				_dataSummaryText = StatusText.Text;
+		}
+		else
+		{
+			StatusText.Text = "No history data found for this query.";
+		}
+
+		UpdateChart();
+		PopulateLegendPanel();
 	}
 
 	/// <summary>
