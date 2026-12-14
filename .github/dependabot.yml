@@ -74,6 +74,12 @@ updates:
       - dependency-name: "Microsoft.Data.Sqlite"
         update-types:
           - version-update:semver-major
+      # Microsoft.Bcl.Cryptography ships with each .NET major in the same way.
+      # It is a direct reference only to lift an audit floor (#753), and #787
+      # took 11.0.1 against the net10.0 build before this rule existed.
+      - dependency-name: "Microsoft.Bcl.Cryptography"
+        update-types:
+          - version-update:semver-major
 
       # The #650 pin only lifts the audit floor inside the 2.x line that
       # Microsoft.VisualStudio.SDK 17.x and SSMS use. PlanViewer.Ssms excludes
