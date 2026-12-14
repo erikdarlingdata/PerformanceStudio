@@ -1,8 +1,8 @@
 # CodeQL code scanning.
 #
 # What this is: GitHub's CodeQL static analysis, run with the default query
-# suite on the C# source and on the workflow files themselves (the "actions"
-# language).
+# suite on the C# source, the Python release scripts in .github/scripts, and
+# the workflow files themselves (the "actions" language).
 #
 # When it runs: once a week (Monday, early morning UTC) and on demand from the
 # Actions tab (workflow_dispatch). It does not run on ordinary pull requests.
