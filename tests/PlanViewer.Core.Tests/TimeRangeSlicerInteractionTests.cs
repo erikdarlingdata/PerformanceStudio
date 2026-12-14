@@ -358,8 +358,8 @@ public class TimeRangeSlicerInteractionTests
     {
         // US Eastern, standard time: local midnight is 05:00 UTC, so 2026-01-01 05:00 and 2026-01-02 05:00.
         Assert.Equal(new[] { 5, 29 }, DayBoundaries.Indices(HourStarts(48), Zone(TimeSpan.FromHours(-5))).ToArray());
-        // UTC+10: local midnight is 14:00 UTC the day before.
-        Assert.Equal(new[] { 10, 34 }, DayBoundaries.Indices(HourStarts(48), Zone(TimeSpan.FromHours(10))).ToArray());
+        // UTC+10: local midnight is 14:00 UTC, so 2026-01-01 14:00 and 2026-01-02 14:00.
+        Assert.Equal(new[] { 14, 38 }, DayBoundaries.Indices(HourStarts(48), Zone(TimeSpan.FromHours(10))).ToArray());
     }
 
     [Fact]
