@@ -112,13 +112,18 @@ jobs:
           # v1.19.0 release PR (20 denials) both died.
           #
           # Everything here is read-only except the two comment-posting tools.
+          # Three broad commands are left out on purpose: `gh api` takes any
+          # HTTP method with the job's token, and `find` and `rg` can start
+          # other programs. Read, Grep and Glob search files, and `gh pr view`
+          # and `gh pr diff` read the PR. The prompt above uses none of the three.
           claude_args: |
             --max-turns 60
-            --allowedTools "Read,Grep,Glob,TodoWrite,mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Bash(gh api:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git status:*),Bash(ls:*),Bash(cat:*),Bash(head:*),Bash(tail:*),Bash(wc:*),Bash(find:*),Bash(rg:*)"
+            --allowedTools "Read,Grep,Glob,TodoWrite,mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git status:*),Bash(ls:*),Bash(cat:*),Bash(head:*),Bash(tail:*),Bash(wc:*)"
 
 # Fork PRs: GitHub withholds repository secrets from `pull_request` runs on
 # forks and issues a read-only GITHUB_TOKEN, so this workflow cannot review
 # them. The fix is NOT `pull_request_target` - that would hand a writable token
-# and this repo's secrets to an agent running untrusted fork code. To review a
-# fork PR, comment `@claude review this` on it (claude.yml), which runs in the
-# base-repo context and checks the commenter's write permission first.
+# and this repo's secrets to an agent running untrusted fork code. The on-demand
+# workflow (claude.yml) runs in the base-repo context, but the pinned action
+# version skips fork PRs by default (its allow_fork_prs input is "false"), so a
+# `@claude` comment on a fork PR does not start a review either.
