@@ -128,6 +128,7 @@ public partial class QueryStoreGridControl : UserControl
             item => item is QueryStoreRow row ? FormatRowForClipboard(row) : null);
         EnsureFilterPopup();
         SetupColumnHeaders();
+        UpdateFilterButtonStyles();
         PopulateDatabaseBox(databases, initialDatabase);
         TimeRangeSlicer.RangeChanged += OnTimeRangeChanged;
 
@@ -232,10 +233,21 @@ public partial class QueryStoreGridControl : UserControl
             return;
         }
 
+        SwitchToDatabase(db, newConnStr);
+    }
+
+    /// <summary>
+    /// Points the grid at another database and drops everything it showed for the old one. The
+    /// grouped root rows are the source a sort or filter rebuilds the visible list from, so they go
+    /// too: left behind, a header click brought the old database's groups back under the new one.
+    /// </summary>
+    private void SwitchToDatabase(string db, string newConnStr)
+    {
         _database = db;
         _connectionString = newConnStr;
         _rows.Clear();
         _filteredRows.Clear();
+        _groupedRootRows.Clear();
         LoadButton.IsEnabled = false;
         StatusText.Text = "";
         DatabaseChanged?.Invoke(this, db);

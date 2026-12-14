@@ -81,7 +81,9 @@ public partial class QueryStoreGridControl : UserControl
         catch (Exception) { }
         finally
         {
-            WaitStatsProfile.SetLoading(false);
+            // The loading state belongs to the newest fetch (see FetchPlansForRangeAsync).
+            if (IsCurrentFetch(ct))
+                WaitStatsProfile.SetLoading(false);
         }
     }
 
@@ -159,7 +161,6 @@ public partial class QueryStoreGridControl : UserControl
         // Clear column sort indicators since we're using custom sort
         _sortedColumnTag = null;
         UpdateSortIndicators(null);
-        ReapplyTopNSelection();
         UpdateBarRatios();
     }
 

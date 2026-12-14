@@ -256,6 +256,21 @@ public partial class QueryStoreGridControl : UserControl
             if (btn?.Tag is not string colId) continue;
             if (btn.Content is not TextBlock tb) continue;
 
+            /* A group row stands for many plans and carries no value in some columns (Query ID, Plan
+               ID, Plan Hash; Query Hash when grouping by module). A client filter there compares
+               against that blank and hides every group, so the button is off while grouped. The
+               server search does filter before grouping: it is reached through "Search by". */
+            var blankOnGroups = IsBlankOnGroupRows(colId);
+            btn.IsEnabled = !blankOnGroups;
+            if (blankOnGroups)
+            {
+                var name = _columnLabels.TryGetValue(colId, out var columnLabel) ? columnLabel : colId;
+                tb.Text = "▽";
+                tb.ClearValue(TextBlock.ForegroundProperty);
+                ToolTip.SetTip(btn, $"Group rows have no {name} to filter on. Use \"Search by\" above to filter on it on the server.");
+                continue;
+            }
+
             bool hasFilter = _activeFilters.TryGetValue(colId, out var f) && f.IsActive;
             tb.Text = hasFilter ? "▼" : "▽";
             if (hasFilter)
@@ -268,6 +283,18 @@ public partial class QueryStoreGridControl : UserControl
                 : "Click to filter");
         }
     }
+
+    /// <summary>
+    /// Whether the group rows of the current grouping carry no value for this column. The synthetic
+    /// plan behind a group row never gets a query id, plan id or plan hash; the query hash is
+    /// missing when the groups are modules (see AggregateGroupedRows).
+    /// </summary>
+    private bool IsBlankOnGroupRows(string columnId) => _groupByMode != QueryStoreGroupBy.None && columnId switch
+    {
+        "QueryId" or "PlanId" or "PlanHash" => true,
+        "QueryHash" => _groupByMode == QueryStoreGroupBy.Module,
+        _ => false,
+    };
 
     private void ApplyFilters()
     {
