@@ -245,8 +245,13 @@ public class SessionViewLifecycleTests
                 var epoch = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
                 var data = Hours(epoch, 48);
 
-                slicer.LoadData(data, "cpu");
-                var byDefault = slicer.SelectionStart!.Value;
+                /* What a plain load selects: the default preset. A slicer that has been through one
+                   is showing a preset, and a reload re-applies that preset rather than a range the
+                   caller hands back, so the chosen range below goes to a slicer no preset has touched
+                   yet (a range handed in from outside, as the Overview drill-down does). */
+                var plain = new TimeRangeSlicerControl();
+                plain.LoadData(data, "cpu");
+                var byDefault = plain.SelectionStart!.Value;
 
                 // A range the user picked, well inside the data and nothing like the default.
                 var chosenStart = epoch.AddHours(10);
