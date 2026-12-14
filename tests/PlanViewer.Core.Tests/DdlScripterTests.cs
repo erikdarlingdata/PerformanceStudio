@@ -66,7 +66,7 @@ public class DdlScripterTests
     {
         var sql = DdlScripter.FormatIndexes("dbo.T", new[] { Index("PK_T", "CLUSTERED", "Id", isPrimaryKey: true) });
 
-        Assert.Contains("ALTER TABLE dbo.T", sql);
+        Assert.Contains("ALTER TABLE [dbo].[T]", sql);
         Assert.Contains("ADD CONSTRAINT [PK_T]", sql);
         Assert.Contains("PRIMARY KEY CLUSTERED (Id)", sql);
     }
@@ -88,6 +88,83 @@ public class DdlScripterTests
     {
         var sql = DdlScripter.FormatIndexes("dbo.T", new[] { Index("CCI_T", "CLUSTERED COLUMNSTORE", "") });
         Assert.Contains("CREATE CLUSTERED COLUMNSTORE INDEX [CCI_T]", sql);
+    }
+
+    [Fact]
+    public void FormatIndexes_NonclusteredColumnstore_ListsColumnsFromIncludeColumns()
+    {
+        // The catalog marks every column of a columnstore index as an included column,
+        // so key_columns is empty and the column list is in IncludeColumns.
+        var ix = Index("NCCI_T", "NONCLUSTERED COLUMNSTORE", "", includeColumns: "[A], [B]");
+        var sql = DdlScripter.FormatIndexes("dbo.T", new[] { ix });
+
+        Assert.Contains("CREATE NONCLUSTERED COLUMNSTORE INDEX [NCCI_T] ON [dbo].[T]", sql);
+        Assert.Contains("([A], [B])", sql);
+    }
+
+    [Fact]
+    public void FormatIndexes_NonclusteredColumnstore_KeepsFilterAndArchiveCompression()
+    {
+        var ix = Index("NCCI_T", "NONCLUSTERED COLUMNSTORE", "",
+            includeColumns: "[A], [B]", filter: "([A]>(0))", compression: "COLUMNSTORE_ARCHIVE");
+        var sql = DdlScripter.FormatIndexes("dbo.T", new[] { ix });
+
+        Assert.Contains("WHERE ([A]>(0))", sql);
+        Assert.Contains("WITH (DATA_COMPRESSION = COLUMNSTORE_ARCHIVE)", sql);
+        // Clause order: column list, WHERE, WITH, then the closing semicolon
+        Assert.True(sql.IndexOf("([A], [B])") < sql.IndexOf("WHERE"));
+        Assert.True(sql.IndexOf("WHERE") < sql.IndexOf("WITH"));
+        Assert.Contains("COLUMNSTORE_ARCHIVE);", sql);
+    }
+
+    [Fact]
+    public void FormatIndexes_NonclusteredColumnstore_DefaultCompressionAddsNoOptions()
+    {
+        var ix = Index("NCCI_T", "NONCLUSTERED COLUMNSTORE", "", includeColumns: "[A]", compression: "COLUMNSTORE");
+        var sql = DdlScripter.FormatIndexes("dbo.T", new[] { ix });
+
+        Assert.DoesNotContain("WITH (", sql);
+        Assert.DoesNotContain("WHERE", sql);
+    }
+
+    [Fact]
+    public void FormatIndexes_ClusteredColumnstore_ArchiveCompressionKeptNoColumnList()
+    {
+        var ix = Index("CCI_T", "CLUSTERED COLUMNSTORE", "", includeColumns: "[A], [B]", compression: "COLUMNSTORE_ARCHIVE");
+        var sql = DdlScripter.FormatIndexes("dbo.T", new[] { ix });
+
+        Assert.Contains("CREATE CLUSTERED COLUMNSTORE INDEX [CCI_T] ON [dbo].[T]", sql);
+        Assert.Contains("WITH (DATA_COMPRESSION = COLUMNSTORE_ARCHIVE)", sql);
+        Assert.DoesNotContain("([A], [B])", sql);
+    }
+
+    [Fact]
+    public void FormatIndexes_ObjectNamePartsAreBracketedAndEscaped()
+    {
+        var sql = DdlScripter.FormatIndexes("my schema.T]; DROP TABLE x; --", new[] { Index("IX_T", "NONCLUSTERED", "A") });
+
+        Assert.Contains("ON [my schema].[T]]; DROP TABLE x; --]", sql);
+        Assert.DoesNotContain("[T];", sql);
+    }
+
+    [Fact]
+    public void FormatIndexes_ObjectNameWithLineBreak_CannotEscapeTheCommentLine()
+    {
+        var name = "dbo.T\r\nDROP TABLE dbo.X; DROP TABLE dbo.Y;";
+        var sql = DdlScripter.FormatIndexes(name, new[] { Index("IX_T", "NONCLUSTERED", "A") });
+
+        // The comment line holds the whole name on one line; the name in the statement is bracketed.
+        var lines = sql.Split('\n');
+        Assert.Equal("-- Indexes on dbo.T  DROP TABLE dbo.X; DROP TABLE dbo.Y;", lines[0].TrimEnd('\r'));
+        Assert.StartsWith("-- 1 index", lines[1]);
+    }
+
+    [Fact]
+    public void FormatIndexes_NoIndexes_NameWithLineBreak_StaysOneCommentLine()
+    {
+        var sql = DdlScripter.FormatIndexes("dbo.T\nDROP TABLE dbo.X", new List<IndexInfo>());
+
+        Assert.Equal("-- No indexes found on dbo.T DROP TABLE dbo.X", sql);
     }
 
     [Fact]
@@ -130,11 +207,22 @@ public class DdlScripterTests
 
         var sql = DdlScripter.FormatColumns("dbo.T", cols, new[] { pk });
 
-        Assert.Contains("CREATE TABLE dbo.T", sql);
+        Assert.Contains("CREATE TABLE [dbo].[T]", sql);
         Assert.Contains("[Id] int IDENTITY(1, 1) NOT NULL", sql);
         Assert.Contains("[Name] nvarchar(50) NULL", sql);
         Assert.Contains("CONSTRAINT [PK_T]", sql);
         Assert.Contains("PRIMARY KEY CLUSTERED (Id)", sql);
+    }
+
+    [Fact]
+    public void FormatColumns_ObjectNameAndNoColumnsComment_AreSafe()
+    {
+        var cols = new[] { Column("Id", "int") };
+        var sql = DdlScripter.FormatColumns("dbo.T]\r\nDROP TABLE x", cols, new List<IndexInfo>());
+        Assert.Contains("CREATE TABLE [dbo].[T]]\r\nDROP TABLE x]", sql);
+
+        var none = DdlScripter.FormatColumns("dbo.T\r\nDROP TABLE x", new List<ColumnInfo>(), new List<IndexInfo>());
+        Assert.Equal("-- No columns found for dbo.T  DROP TABLE x", none);
     }
 
     [Fact]
