@@ -732,7 +732,9 @@ internal partial class SettingsWindow : Window
 			{
 				Text = row.Name,
 				VerticalAlignment = VerticalAlignment.Center,
-				Margin = new Thickness(12, 0),
+				Margin = new Thickness(8, 0),
+				// A template cell does not take the grid's font size the way a text column did.
+				FontSize = formatGrid.FontSize,
 				TextTrimming = TextTrimming.CharacterEllipsis,
 			};
 			ToolTip.SetTip(label, row.Name);
@@ -745,7 +747,7 @@ internal partial class SettingsWindow : Window
 		{
 			Header = "Value",
 			Width = new DataGridLength(1, DataGridLengthUnitType.Star),
-			MinWidth = 120,
+			MinWidth = 110,
 		};
 		valueColumn.CellTemplate = new FuncDataTemplate<FormatOptionRow>((row, _) =>
 		{
@@ -794,7 +796,7 @@ internal partial class SettingsWindow : Window
 		{
 			Header = "Default",
 			Width = new DataGridLength(1, DataGridLengthUnitType.Star),
-			MinWidth = 100,
+			MinWidth = 90,
 			IsReadOnly = true,
 		};
 		defaultColumn.CellTemplate = new FuncDataTemplate<FormatOptionRow>((row, _) =>

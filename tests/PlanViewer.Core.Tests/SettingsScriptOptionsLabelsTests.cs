@@ -15,9 +15,10 @@ namespace PlanViewer.Core.Tests;
 /// mid-word with no ellipsis. The column now sizes to its longest label.
 ///
 /// <para>Headless text is one em wide per character (see <see cref="HeadlessUi"/>), wider than
-/// any real font, so the check is not "does it fit in 820 DIP". It is that the column is at least
-/// as wide as the label measured on its own, which is true for a column sized to its content and
-/// false for a star column that took a share of the grid.</para>
+/// any real font, so the check is not "does it fit in the default 820 DIP". It is that, in a
+/// window wide enough, the column is at least as wide as the label measured on its own, which is
+/// true for a column sized to its content and false for a star column that took a share of the
+/// grid.</para>
 /// </summary>
 [Collection("SettingsFileStore serial")]
 public class SettingsScriptOptionsLabelsTests
@@ -31,7 +32,9 @@ public class SettingsScriptOptionsLabelsTests
     private static DataGrid OpenScriptOptions(out SettingsWindow window)
     {
         AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
-        var w = new SettingsWindow(new AppSettings());
+        /* Wide enough for the longest label at headless's one-em-per-character text, so the
+           column is free to size to it; at the default 820 no layout fits that text. */
+        var w = new SettingsWindow(new AppSettings()) { Width = 1500 };
         window = w;
         w.Show();
         Dispatcher.UIThread.RunJobs();
