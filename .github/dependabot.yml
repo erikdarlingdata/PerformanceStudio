@@ -127,7 +127,11 @@ updates:
 
   - package-ecosystem: github-actions
     target-branch: dev
-    directory: "/"
+    # "/" covers .github/workflows. The local composite action pins actions/setup-dotnet
+    # by SHA in its own folder, so that folder is listed too.
+    directories:
+      - "/"
+      - "/.github/actions/setup-dotnet"
     schedule:
       interval: weekly
       day: monday
