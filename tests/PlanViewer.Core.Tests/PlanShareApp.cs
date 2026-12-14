@@ -40,6 +40,18 @@ internal sealed class PlanShareApp : WebApplicationFactory<UploadBudget>
         _globalDailyUploadBytes = globalDailyUploadBytes;
     }
 
+    /// <summary>Set once the server starts reading the body of a request that carries <see cref="HoldBodyHeader"/>.</summary>
+    public TaskCompletionSource HeldBodyStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Let the held body's first read go on. Hold stays on until a test sets this.</summary>
+    public TaskCompletionSource HeldBodyRelease { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>
+    /// A request with this header has its body stalled at the first read, until <see cref="HeldBodyRelease"/>
+    /// is set: the way to leave the server in the middle of a share, holding whatever it holds then.
+    /// </summary>
+    public const string HoldBodyHeader = "X-Test-Hold-Body";
+
     public string DbPath => Path.Combine(_dataDir, "plans.db");
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -61,7 +73,7 @@ internal sealed class PlanShareApp : WebApplicationFactory<UploadBudget>
         // The in-memory server has no remote address. Production sits behind nginx on loopback, and the
         // server only believes X-Forwarded-For from loopback, so give every request a loopback peer.
         // Tests then pick their client address the way nginx does, with X-Forwarded-For.
-        builder.ConfigureTestServices(services => services.AddSingleton<IStartupFilter>(new LoopbackPeer(_dropContentLength)));
+        builder.ConfigureTestServices(services => services.AddSingleton<IStartupFilter>(new LoopbackPeer(_dropContentLength, this)));
     }
 
     protected override void Dispose(bool disposing)
@@ -94,7 +106,7 @@ internal sealed class PlanShareApp : WebApplicationFactory<UploadBudget>
         return (long)cmd.ExecuteScalar()!;
     }
 
-    private sealed class LoopbackPeer(bool dropContentLength) : IStartupFilter
+    private sealed class LoopbackPeer(bool dropContentLength, PlanShareApp owner) : IStartupFilter
     {
         public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
         {
@@ -103,9 +115,32 @@ internal sealed class PlanShareApp : WebApplicationFactory<UploadBudget>
                 context.Connection.RemoteIpAddress = System.Net.IPAddress.Loopback;
                 if (dropContentLength)
                     context.Request.ContentLength = null;
+                if (context.Request.Headers.ContainsKey(HoldBodyHeader))
+                    context.Request.Body = new HeldBody(context.Request.Body, owner.HeldBodyStarted, owner.HeldBodyRelease.Task);
                 return nextMiddleware(context);
             });
             next(app);
         };
+    }
+
+    private sealed class HeldBody(Stream inner, TaskCompletionSource started, Task release) : Stream
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            started.TrySetResult();
+            await release.WaitAsync(cancellationToken);
+            return await inner.ReadAsync(buffer, cancellationToken);
+        }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 }

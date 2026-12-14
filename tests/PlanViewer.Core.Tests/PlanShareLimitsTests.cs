@@ -99,69 +99,30 @@ public class PlanShareLimitsTests
 
     // --- Share bodies read at once ---
 
-    // A request body that sends its first byte, then waits to be told to send the rest, so the
-    // server is left in the middle of reading it
-    private sealed class HeldContent : HttpContent
-    {
-        private readonly byte[] _body;
-        private readonly Task _release;
-
-        public HeldContent(byte[] body, Task release)
-        {
-            _body = body;
-            _release = release;
-            Headers.ContentType = new("application/json");
-        }
-
-        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
-        {
-            await stream.WriteAsync(_body.AsMemory(0, 1));
-            await stream.FlushAsync();
-            await _release;
-            await stream.WriteAsync(_body.AsMemory(1));
-        }
-
-        protected override bool TryComputeLength(out long length)
-        {
-            length = 0;
-            return false;
-        }
-    }
-
     [Fact]
     public async Task Share_WhenEveryBodySlotIsTaken_Returns503Busy_AndAcceptsAgainOnceItIsFree()
     {
         using var app = new PlanShareApp(maxConcurrentShares: 1);
         var http = app.CreateClient();
-        var release = new TaskCompletionSource();
-        using var held = new HttpRequestMessage(HttpMethod.Post, "/api/share")
-        {
-            Content = new HeldContent(Encoding.UTF8.GetBytes(SmallShare), release.Task)
-        };
-        held.Headers.Add("X-Forwarded-For", "203.0.113.200");
+        using var held = PlanShareApp.Request(HttpMethod.Post, "/api/share", "203.0.113.200", SmallShare);
+        held.Headers.Add(PlanShareApp.HoldBodyHeader, "1");
 
         Task<HttpResponseMessage>? heldResponse = null;
         try
         {
+            // The server reads this body only after it has taken a slot, and the read does not return
             heldResponse = http.SendAsync(held, TestContext.Current.CancellationToken);
+            await app.HeldBodyStarted.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
 
-            // The held share takes the only slot once the server has started on its body. Until
-            // then a share from another client is accepted, so ask again.
-            var status = HttpStatusCode.OK;
-            var reply = "";
-            for (var i = 0; i < 100 && status != HttpStatusCode.ServiceUnavailable; i++)
-            {
-                (status, reply) = await Send(http, "/api/share", $"198.51.100.{i + 1}", SmallShare);
-                if (status != HttpStatusCode.ServiceUnavailable)
-                    await Task.Delay(50, TestContext.Current.CancellationToken);
-            }
+            var (status, reply) = await Send(http, "/api/share", "198.51.100.1", SmallShare);
 
             Assert.Equal(HttpStatusCode.ServiceUnavailable, status);
             Assert.Equal("Plan sharing is busy right now. Please try again in a moment.", ErrorText(reply));
+            Assert.Equal(0, app.Count("plans"));
         }
         finally
         {
-            release.TrySetResult();
+            app.HeldBodyRelease.TrySetResult();
         }
 
         using var finished = await heldResponse!;
