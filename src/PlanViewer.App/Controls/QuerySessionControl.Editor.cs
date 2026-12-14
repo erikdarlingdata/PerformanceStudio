@@ -46,6 +46,21 @@ public partial class QuerySessionControl : UserControl
         transformers.Add(_batchSeparatorColorizer);
     }
 
+    /// <summary>
+    /// Colours the whole document again from its first line. After Format replaced all the text,
+    /// the last line of the new text stayed comment green when the old text had held a block
+    /// comment: the highlighter kept a line state from the text that was gone. A new installation
+    /// starts with no line states. Does nothing while the control has no installation (detached).
+    /// </summary>
+    private void RefreshSyntaxHighlighting()
+    {
+        if (_textMateInstallation == null)
+            return;
+
+        _textMateInstallation.Dispose();
+        SetupSyntaxHighlighting();
+    }
+
     private void SetupEditorContextMenu()
     {
         var cutItem = new MenuItem { Header = "Cut" };

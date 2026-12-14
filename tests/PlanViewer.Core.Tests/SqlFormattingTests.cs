@@ -90,7 +90,9 @@ public class SqlFormattingTests
             Assert.True(session.ApplyFormattedText(original, formatted, commentCount));
 
             Assert.Equal(formatted, session.QueryEditor.Text);
-            Assert.Equal("Formatted: 2 comments removed. Ctrl+Z puts them back.", Status(session));
+            Assert.Equal("2 comments removed. Ctrl+Z undoes it.", Status(session));
+            // The status strip is capped at 240 px: about 40 characters at its font size.
+            Assert.True(Status(session).Length <= 40);
 
             // The replace is one undo step: a single undo restores the text with its comments.
             session.QueryEditor.Document.UndoStack.Undo();
@@ -108,7 +110,7 @@ public class SqlFormattingTests
 
             Assert.True(session.ApplyFormattedText("select 1 -- x", "SELECT 1;", 1));
 
-            Assert.Equal("Formatted: 1 comment removed. Ctrl+Z puts it back.", Status(session));
+            Assert.Equal("1 comment removed. Ctrl+Z undoes it.", Status(session));
         });
     }
 

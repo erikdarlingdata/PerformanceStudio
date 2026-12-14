@@ -161,9 +161,13 @@ public partial class QuerySessionControl : UserControl
             QueryEditor.Document.EndUpdate();
         }
 
+        RefreshSyntaxHighlighting();
+
         QueryEditor.CaretOffset = Math.Min(caretOffset, QueryEditor.Document.TextLength);
+        /* Short on purpose: the status strip is capped at 240 px and trims the rest to an ellipsis.
+           The longer "Formatted: 2 comments removed. Ctrl+Z puts them back." lost its last words. */
         if (commentCount > 0)
-            ShowSaveNotice($"Formatted: {commentCount} {(commentCount == 1 ? "comment removed. Ctrl+Z puts it back." : "comments removed. Ctrl+Z puts them back.")}");
+            ShowSaveNotice($"{commentCount} {(commentCount == 1 ? "comment" : "comments")} removed. Ctrl+Z undoes it.");
         else
             SetStatus("Formatted");
         return true;
