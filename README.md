@@ -202,7 +202,7 @@ planview mcp serve                    # stdio MCP server generated from the grap
 Bare `planview` preserves the legacy System.CommandLine behavior. Interactive exploration is
 entered only through `planview repl`; scripts can use explicit legacy or one-shot `plan` commands.
 
-The pilot uses the stable `Repl` `0.11.0` release. Loaded plans live only for the lifetime of
+The pilot uses the stable `Repl` `0.12.1` release. Loaded plans live only for the lifetime of
 the process; `open` and `close` change only that in-memory catalog and never write the
 source plan. MCP `plan_open` validates and reads the same opened file handle inside client
 roots, accepts only `.sqlplan` files, and uses the server launch directory only when native
