@@ -287,19 +287,28 @@ public class ComparisonModelTests
     [Fact]
     public void StatementsWhoseHashChangedPairOnEqualTextBeforeFallingBackToPosition()
     {
+        // Both statements swapped places and both hashes changed. Position alone would put "select
+        // a" (cost 10) against "select b" (cost 20); pairing on text puts each against itself.
         var result = Compare(
             Plan(
-                Statement(hash: "0x01", text: "select a from t;"),
-                Statement(hash: "0x02", text: "select b from t;")),
+                Statement(hash: "0x01", text: "select a from t;", cost: 10),
+                Statement(hash: "0x02", text: "select b from t;", cost: 20)),
             Plan(
-                Statement(hash: "0x12", text: "select b from t;"),
-                Statement(hash: "0x11", text: "select a from t;")));
+                Statement(hash: "0x12", text: "select b from t;", cost: 20),
+                Statement(hash: "0x11", text: "select a from t;", cost: 10)));
 
         Assert.Equal(2, result.Statements.Count);
         Assert.All(result.Statements, statement => Assert.Equal(StatementPresence.Both, statement.Presence));
         Assert.Equal(
             ["select a from t;", "select b from t;"],
             result.Statements.Select(statement => statement.StatementText));
+        Assert.All(
+            result.Statements,
+            statement =>
+            {
+                var cost = statement.Metrics.Single(metric => metric.Label == "Estimated cost");
+                Assert.Equal(cost.DisplayA, cost.DisplayB);
+            });
     }
 
     [Fact]
