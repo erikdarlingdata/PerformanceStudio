@@ -35,7 +35,13 @@ public partial class QuerySessionControl : UserControl
         await ShowConnectionDialogAsync();
     }
 
-    private async Task ShowConnectionDialogAsync()
+    /// <summary>
+    /// Shows the connection dialog and, when the user connects, moves the session to that
+    /// connection. Returns false when the dialog was cancelled, so a caller that asked for a
+    /// connection for something new (a second Query Store tab) can stop there: the session's
+    /// old connection is still in place after a cancel and says nothing about the answer.
+    /// </summary>
+    private async Task<bool> ShowConnectionDialogAsync()
     {
         // Pass the session's current database so a reconnect comes back to it rather than master.
         var dialog = new ConnectionDialog(_credentialService, _connectionStore, _selectedDatabase);
@@ -113,7 +119,10 @@ public partial class QuerySessionControl : UserControl
                returned, and an Overview rebuilt inside that window would ask the OLD server what it
                supports and hold that answer for the rest of the session. */
             InvalidateOverviewView();
+            return true;
         }
+
+        return false;
     }
 
     private async void Database_SelectionChanged(object? sender, SelectionChangedEventArgs e)

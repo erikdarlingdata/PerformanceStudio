@@ -188,10 +188,14 @@ public partial class QuerySessionControl : UserControl
 
     private async void QueryStore_Click(object? sender, RoutedEventArgs e)
     {
-        // If a QS tab already exists, always show connection dialog for a fresh tab
+        /* If a QS tab already exists, always show connection dialog for a fresh tab. Cancel means
+           no tab: the session still holds its old connection after a cancel, so checking only
+           for a connection opened another Query Store tab on it every time the dialog was
+           cancelled. */
         if (HasQueryStoreTab() || _connectionString == null || _selectedDatabase == null)
         {
-            await ShowConnectionDialogAsync();
+            if (!await ShowConnectionDialogAsync())
+                return;
             if (_connectionString == null || _selectedDatabase == null)
                 return;
         }
