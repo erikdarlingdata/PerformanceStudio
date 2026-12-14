@@ -19,7 +19,9 @@ internal sealed class StorageCheck
     /// 50 days (1,800 / 36). That is accepted. At the limit, new shares are refused (507) until the
     /// cleanup deletes expired plans. No accepted share is removed before the expiry its sender chose.
     /// So a full store costs people the ability to share for a time. It does not cost them shares they
-    /// already made. This was chosen so that every expiry the web page offers works for any plan the
+    /// already made. Page views are not stored while the store is full either (the event endpoint
+    /// answers 200 and drops them), so the dashboard shows none for that time. Reading shares, the
+    /// cleanup and deletes need no room and keep working. This was chosen so that every expiry the web page offers works for any plan the
     /// 10 MiB body limit accepts. Page views alone are kept 90 days, 2,000 a day, at most 1,300 bytes a
     /// row with multi-byte text: 180,000 x 1,300 = 223 MiB, well under the limit.
     /// (b) The 40 GB disk (38 GB, 28 GiB set aside here) also holds a nightly job's 14 compressed dumps

@@ -369,8 +369,10 @@ public class PlanShareLimitsTests
     {
         var share = SmallShareFor(ttlDays);
         var charge = ShareLimits.MinShareCharge;
-        // The client may send two, all clients together one
-        using var app = new PlanShareApp(dailyUploadBytes: charge * 2, globalDailyUploadBytes: charge);
+        // The client may send two, all clients together one. No Content-Length reaches the server: with
+        // one, the declared-length check refuses the second and third share before either budget is
+        // charged, and this test would pass with the refund removed.
+        using var app = new PlanShareApp(dailyUploadBytes: charge * 2, globalDailyUploadBytes: charge, dropContentLength: true);
         var http = app.CreateClient();
 
         var (first, _) = await Send(http, "/api/share", Caller, share);
