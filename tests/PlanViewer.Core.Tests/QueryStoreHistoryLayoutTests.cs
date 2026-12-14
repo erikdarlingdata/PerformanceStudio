@@ -108,7 +108,7 @@ public class QueryStoreHistoryLayoutTests
 
             Assert.True(chartRow.Height.IsStar);
             Assert.True(tableRow.Height.IsStar);
-            Assert.True(chartRow.MinHeight >= 220);
+            Assert.True(chartRow.MinHeight >= 200);
             // A header and four rows of 32 px and the horizontal scrollbar.
             Assert.True(tableRow.MinHeight >= 4 * 32 + 32);
             // The chart gives up height first: it has the larger share.
@@ -135,7 +135,7 @@ public class QueryStoreHistoryLayoutTests
                 var chart = history.FindControl<Control>("HistoryChart")!.Bounds.Height;
 
                 Assert.True(table >= 4 * 32 + 32, $"the table got {table}");
-                Assert.True(chart >= 218, $"the chart got {chart}");
+                Assert.True(chart >= 190, $"the chart got {chart}");
             }
             finally
             {

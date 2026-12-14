@@ -6,7 +6,7 @@
 			 Background="{DynamicResource BackgroundBrush}">
 
 	<!-- The chart and the table share what the fixed rows leave, 3:2, and each keeps a floor: the
-	     chart 220 (plus its 8 px bottom margin), the table its header, four rows and the
+	     chart 200 (its 8 px bottom margin included), the table its header, four rows and the
 	     horizontal scrollbar. A fixed 300 for the chart used to leave the table one row in a
 	     1280x800 window. Rows 3 and 4 are star-sized so a tall window grows both. -->
 	<Grid Margin="12">
@@ -14,7 +14,7 @@
 			<RowDefinition Height="Auto"/>
 			<RowDefinition Height="Auto"/>
 			<RowDefinition Height="Auto"/>
-			<RowDefinition Height="3*" MinHeight="228"/>
+			<RowDefinition Height="3*" MinHeight="200"/>
 			<RowDefinition Height="2*" MinHeight="190"/>
 			<RowDefinition Height="Auto"/>
 		</Grid.RowDefinitions>
