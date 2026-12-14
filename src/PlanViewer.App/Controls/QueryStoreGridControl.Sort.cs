@@ -94,6 +94,7 @@ public partial class QueryStoreGridControl : UserControl
             "Server" => TimeDisplayMode.Server,
             _ => TimeDisplayMode.Local
         };
+        RefreshLastExecutedHeader();
         // Refresh grid display
         if (_filteredRows.Count > 0)
         {

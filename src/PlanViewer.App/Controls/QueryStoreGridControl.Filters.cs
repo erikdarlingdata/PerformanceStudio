@@ -139,7 +139,7 @@ public partial class QueryStoreGridControl : UserControl
         SetColumnFilterButton(cols[5],  "PlanHash",       "Plan Hash");
         SetColumnFilterButton(cols[6],  "ModuleName",     "Module");
         // cols[7] = WaitProfile (no filter button)
-        SetColumnFilterButton(cols[8],  "LastExecuted",   "Last Executed (Local)");
+        SetColumnFilterButton(cols[LastExecutedColumnIndex], "LastExecuted", LastExecutedLabel());
         SetColumnFilterButton(cols[9],  "Executions",     "Executions");
         SetColumnFilterButton(cols[10], "TotalCpu",       "Total CPU (ms)");
         SetColumnFilterButton(cols[11], "AvgCpu",         "Avg CPU (ms)");
@@ -154,6 +154,25 @@ public partial class QueryStoreGridControl : UserControl
         SetColumnFilterButton(cols[20], "TotalMemory",    "Total Memory (MB)");
         SetColumnFilterButton(cols[21], "AvgMemory",      "Avg Memory (MB)");
         SetColumnFilterButton(cols[22], "QueryText",      "Query Text");
+    }
+
+    private const int LastExecutedColumnIndex = 8;
+
+    /// <summary>The Last Executed header names the zone its cells are shown in: Local, UTC or Server.</summary>
+    private static string LastExecutedLabel() =>
+        $"Last Executed ({QueryStoreHistoryControl.TimeZoneWord(TimeDisplayHelper.Current)})";
+
+    /// <summary>
+    /// Rewrites the Last Executed header after the Time Display box changes. The header said
+    /// "(Local)" over UTC or server times.
+    /// </summary>
+    private void RefreshLastExecutedHeader()
+    {
+        var label = LastExecutedLabel();
+        _columnLabels["LastExecuted"] = label;
+        if (ResultsGrid.Columns[LastExecutedColumnIndex].Header is StackPanel header
+            && header.Children.OfType<TextBlock>().LastOrDefault() is { } text)
+            text.Text = label;
     }
 
     private void SetColumnFilterButton(DataGridColumn col, string columnId, string label)

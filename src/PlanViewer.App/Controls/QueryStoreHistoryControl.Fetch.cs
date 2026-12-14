@@ -89,6 +89,7 @@ public partial class QueryStoreHistoryControl : UserControl
 		foreach (var row in _historyData)
 			row.ServerOffset = _serverOffset;
 
+		ApplyTimeZoneHeaders();
 		ClearChartSelection();
 
 		BuildColorMap();
@@ -111,6 +112,36 @@ public partial class QueryStoreHistoryControl : UserControl
 
 		UpdateChart();
 		PopulateLegendPanel();
+	}
+
+	/// <summary>
+	/// The word a time column's header carries for a display mode, the same word the main grid's
+	/// "Last Executed (Local)" header uses for Local.
+	/// </summary>
+	internal static string TimeZoneWord(TimeDisplayMode mode) => mode switch
+	{
+		TimeDisplayMode.Utc => "UTC",
+		TimeDisplayMode.Server => "Server",
+		_ => "Local"
+	};
+
+	/// <summary>
+	/// Names the zone on the two time columns. The cells, the chart and the status strip all go
+	/// through <see cref="TimeDisplayHelper"/>, so they follow the one display setting, and the
+	/// header says which setting the rows were formatted with.
+	/// </summary>
+	private void ApplyTimeZoneHeaders()
+	{
+		var word = TimeZoneWord(TimeDisplayHelper.Current);
+		foreach (var column in HistoryDataGrid.Columns)
+		{
+			if (column.Header is not string header)
+				continue;
+			if (header.StartsWith("Interval Start", StringComparison.Ordinal))
+				column.Header = $"Interval Start ({word})";
+			else if (header.StartsWith("Last Execution", StringComparison.Ordinal))
+				column.Header = $"Last Execution ({word})";
+		}
 	}
 
 	/// <summary>

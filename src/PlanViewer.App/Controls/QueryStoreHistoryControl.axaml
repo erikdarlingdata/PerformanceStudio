@@ -5,7 +5,19 @@
 			 x:Class="PlanViewer.App.Controls.QueryStoreHistoryControl"
 			 Background="{DynamicResource BackgroundBrush}">
 
-	<Grid Margin="12" RowDefinitions="Auto,Auto,Auto,300,*,Auto">
+	<!-- The chart and the table share what the fixed rows leave, 3:2, and each keeps a floor: the
+	     chart 200 (its 8 px bottom margin included), the table its header, four rows and the
+	     horizontal scrollbar. A fixed 300 for the chart used to leave the table one row in a
+	     1280x800 window. Rows 3 and 4 are star-sized so a tall window grows both. -->
+	<Grid Margin="12">
+		<Grid.RowDefinitions>
+			<RowDefinition Height="Auto"/>
+			<RowDefinition Height="Auto"/>
+			<RowDefinition Height="Auto"/>
+			<RowDefinition Height="3*" MinHeight="200"/>
+			<RowDefinition Height="2*" MinHeight="190"/>
+			<RowDefinition Height="Auto"/>
+		</Grid.RowDefinitions>
 
 		<!-- Row 0: Header -->
 		<StackPanel Grid.Row="0" Margin="0,0,0,8">
@@ -132,26 +144,26 @@
 						</DataTemplate>
 					</DataGridTemplateColumn.CellTemplate>
 				</DataGridTemplateColumn>
-				<DataGridTextColumn Header="Plan Hash" Binding="{ReflectionBinding QueryPlanHash}" Width="150"/>
-				<DataGridTextColumn Header="Interval Start" Binding="{ReflectionBinding IntervalStartLocal}" Width="140"/>
-				<DataGridTextColumn Header="Executions" Binding="{ReflectionBinding CountExecutions}" Width="90"/>
-				<DataGridTextColumn Header="Avg Duration (ms)" Binding="{ReflectionBinding AvgDurationMs, StringFormat='{}{0:N2}'}" Width="130"/>
-				<DataGridTextColumn Header="Avg CPU (ms)" Binding="{ReflectionBinding AvgCpuMs, StringFormat='{}{0:N2}'}" Width="110"/>
-				<DataGridTextColumn Header="Avg Reads" Binding="{ReflectionBinding AvgLogicalReads, StringFormat='{}{0:N2}'}" Width="90"/>
-				<DataGridTextColumn Header="Avg Writes" Binding="{ReflectionBinding AvgLogicalWrites, StringFormat='{}{0:N2}'}" Width="90"/>
-				<DataGridTextColumn Header="Avg Phys Reads" Binding="{ReflectionBinding AvgPhysicalReads, StringFormat='{}{0:N2}'}" Width="110"/>
-				<DataGridTextColumn Header="Avg Memory (MB)" Binding="{ReflectionBinding AvgMemoryMb, StringFormat='{}{0:N2}'}" Width="120"/>
-				<DataGridTextColumn Header="Avg Rows" Binding="{ReflectionBinding AvgRowcount, StringFormat='{}{0:N2}'}" Width="80"/>
-				<DataGridTextColumn Header="Total Duration (ms)" Binding="{ReflectionBinding TotalDurationMs, StringFormat='{}{0:N2}'}" Width="140"/>
-				<DataGridTextColumn Header="Total CPU (ms)" Binding="{ReflectionBinding TotalCpuMs, StringFormat='{}{0:N2}'}" Width="120"/>
-				<DataGridTextColumn Header="Total Reads" Binding="{ReflectionBinding TotalLogicalReads, StringFormat='{}{0:N0}'}" Width="100"/>
-				<DataGridTextColumn Header="Total Writes" Binding="{ReflectionBinding TotalLogicalWrites, StringFormat='{}{0:N0}'}" Width="100"/>
-				<DataGridTextColumn Header="Total Phys Reads" Binding="{ReflectionBinding TotalPhysicalReads, StringFormat='{}{0:N0}'}" Width="120"/>
-				<DataGridTextColumn Header="Total Memory (MB)" Binding="{ReflectionBinding TotalMemoryMb, StringFormat='{}{0:N2}'}" Width="120"/>
-				<DataGridTextColumn Header="Min DOP" Binding="{ReflectionBinding MinDop}" Width="70"/>
-				<DataGridTextColumn Header="Max DOP" Binding="{ReflectionBinding MaxDop}" Width="70"/>
-				<DataGridTextColumn Header="Last Execution" Binding="{ReflectionBinding LastExecutionLocal}" Width="140"/>
-				<DataGridTextColumn Header="Execution Type" Binding="{ReflectionBinding ExecutionTypeDesc}" Width="110"/>
+				<DataGridTextColumn Header="Plan Hash" Binding="{ReflectionBinding QueryPlanHash}" Width="190"/>
+				<DataGridTextColumn Header="Interval Start (Local)" Binding="{ReflectionBinding IntervalStartLocal}" Width="205"/>
+				<DataGridTextColumn Header="Executions" Binding="{ReflectionBinding CountExecutions}" Width="120"/>
+				<DataGridTextColumn Header="Avg Duration (ms)" Binding="{ReflectionBinding AvgDurationMs, StringFormat='{}{0:N2}'}" Width="165"/>
+				<DataGridTextColumn Header="Avg CPU (ms)" Binding="{ReflectionBinding AvgCpuMs, StringFormat='{}{0:N2}'}" Width="130"/>
+				<DataGridTextColumn Header="Avg Reads" Binding="{ReflectionBinding AvgLogicalReads, StringFormat='{}{0:N2}'}" Width="130"/>
+				<DataGridTextColumn Header="Avg Writes" Binding="{ReflectionBinding AvgLogicalWrites, StringFormat='{}{0:N2}'}" Width="130"/>
+				<DataGridTextColumn Header="Avg Phys Reads" Binding="{ReflectionBinding AvgPhysicalReads, StringFormat='{}{0:N2}'}" Width="145"/>
+				<DataGridTextColumn Header="Avg Memory (MB)" Binding="{ReflectionBinding AvgMemoryMb, StringFormat='{}{0:N2}'}" Width="150"/>
+				<DataGridTextColumn Header="Avg Rows" Binding="{ReflectionBinding AvgRowcount, StringFormat='{}{0:N2}'}" Width="130"/>
+				<DataGridTextColumn Header="Total Duration (ms)" Binding="{ReflectionBinding TotalDurationMs, StringFormat='{}{0:N2}'}" Width="180"/>
+				<DataGridTextColumn Header="Total CPU (ms)" Binding="{ReflectionBinding TotalCpuMs, StringFormat='{}{0:N2}'}" Width="145"/>
+				<DataGridTextColumn Header="Total Reads" Binding="{ReflectionBinding TotalLogicalReads, StringFormat='{}{0:N0}'}" Width="145"/>
+				<DataGridTextColumn Header="Total Writes" Binding="{ReflectionBinding TotalLogicalWrites, StringFormat='{}{0:N0}'}" Width="145"/>
+				<DataGridTextColumn Header="Total Phys Reads" Binding="{ReflectionBinding TotalPhysicalReads, StringFormat='{}{0:N0}'}" Width="160"/>
+				<DataGridTextColumn Header="Total Memory (MB)" Binding="{ReflectionBinding TotalMemoryMb, StringFormat='{}{0:N2}'}" Width="165"/>
+				<DataGridTextColumn Header="Min DOP" Binding="{ReflectionBinding MinDop}" Width="95"/>
+				<DataGridTextColumn Header="Max DOP" Binding="{ReflectionBinding MaxDop}" Width="95"/>
+				<DataGridTextColumn Header="Last Execution (Local)" Binding="{ReflectionBinding LastExecutionLocal}" Width="205"/>
+				<DataGridTextColumn Header="Execution Type" Binding="{ReflectionBinding ExecutionTypeDesc}" Width="145"/>
 			</DataGrid.Columns>
 		</DataGrid>
 

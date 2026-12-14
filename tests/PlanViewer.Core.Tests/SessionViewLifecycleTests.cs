@@ -364,7 +364,8 @@ public class SessionViewLifecycleTests
 
                 detached = history.GetLogicalAncestors().OfType<Window>().Single();
                 Assert.NotSame(window, detached);
-                Assert.Equal("History — 0xABC", detached.Title);
+                // The window shows the full heading, not the tab header's shortened label.
+                Assert.Equal(history.HeadingText, detached.Title);
 
                 // Gone from the session, which had nothing else open, so it lands on the editor.
                 Assert.Empty(SessionHarness.Strip(session).Items);

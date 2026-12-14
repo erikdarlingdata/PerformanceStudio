@@ -37,7 +37,7 @@ public partial class QueryStoreHistoryWindow : Window
 		Content = control;
 		HistoryControlInstance = control;
 
-		Title = $"Query Store History: {queryHash} in [{database}]";
+		Title = control.HeadingText;
 	}
 
 	/// <summary>
