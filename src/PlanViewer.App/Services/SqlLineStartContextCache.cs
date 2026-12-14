@@ -41,15 +41,26 @@ internal sealed class SqlLineStartContextCache
         var from = next == 0 ? 0 : _offsets[next - 1];
         var state = next == 0 ? SqlScanState.Start : _states[next - 1];
 
-        var length = lineStartOffset - from;
-        if (length > 0)
+        // Walk the gap in chunks that end at line starts, and keep a checkpoint at each end: a long
+        // gap is never read at once, and the next answer inside it starts from one of them.
+        var at = next;
+        while (from < lineStartOffset)
         {
-            state = SqlEditorText.Scan(state, document.GetText(from, length));
-            CharactersScanned += length;
+            var stop = lineStartOffset;
+            if (lineStartOffset - from > ChunkLength)
+            {
+                var line = document.GetLineByOffset(from + ChunkLength);
+                stop = Math.Min(lineStartOffset, line.Offset > from ? line.Offset : line.Offset + line.TotalLength);
+            }
+
+            state = SqlEditorText.Scan(state, document.GetText(from, stop - from));
+            CharactersScanned += stop - from;
+            _offsets.Insert(at, stop);
+            _states.Insert(at, state);
+            at++;
+            from = stop;
         }
 
-        _offsets.Insert(next, lineStartOffset);
-        _states.Insert(next, state);
         return state;
     }
 
