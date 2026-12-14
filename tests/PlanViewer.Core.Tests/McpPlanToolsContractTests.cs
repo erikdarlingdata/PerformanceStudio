@@ -44,8 +44,10 @@ public sealed class McpPlanToolsContractTests
     }
 
     [Fact]
-    public void GetPlanWarnings_PreservesHistoricalInvalidSeverityBehavior()
+    public void GetPlanWarnings_RefusesAnUnknownSeverity_WithTheAcceptedList()
     {
+        // An unknown severity used to answer "No urgent warnings found in this plan.", as if the
+        // plan were clean.
         var manager = new PlanSessionManager();
         var session = CreateEstimatedSession();
         manager.Register(session);
@@ -56,7 +58,25 @@ public sealed class McpPlanToolsContractTests
             session.SessionId,
             "urgent");
 
-        Assert.Equal("No urgent warnings found in this plan.", result);
+        Assert.StartsWith("Invalid severity value 'urgent'", result, StringComparison.Ordinal);
+        foreach (var accepted in PlanOperations.SeverityValues)
+            Assert.Contains(accepted, result, StringComparison.Ordinal);
+        Assert.DoesNotContain("No urgent warnings", result, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void GetPlanWarnings_StillAcceptsAKnownSeverityInAnyLetterCase()
+    {
+        var manager = new PlanSessionManager();
+        var session = CreateEstimatedSession();
+        manager.Register(session);
+        var operations = new PlanOperations(manager);
+
+        foreach (var severity in new[] { "critical", "WARNING", "Info" })
+        {
+            var result = McpPlanTools.GetPlanWarnings(manager, operations, session.SessionId, severity);
+            Assert.DoesNotContain("Invalid severity", result, StringComparison.Ordinal);
+        }
     }
 
     [Fact]

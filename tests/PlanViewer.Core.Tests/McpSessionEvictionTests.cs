@@ -430,6 +430,40 @@ public sealed class McpSessionEvictionTests
     }
 
     [Fact]
+    public void AnEmptyFetchWithoutFilters_SaysThereIsNoQueryStoreData()
+    {
+        const string expected = "No Query Store data found in [db1] for the last 168 hours.";
+
+        Assert.Equal(expected, McpQueryStoreTools.NoPlansMessage("db1", 168, null));
+        // A filter object whose values the query ignores narrows nothing.
+        Assert.Equal(expected, McpQueryStoreTools.NoPlansMessage("db1", 168, new PlanViewer.Core.Models.QueryStoreFilter
+        {
+            MinExecutions = 0,
+            MinCpuMs = -1,
+            QueryTextSearch = "  ",
+            IncludeQueryIds = [],
+        }));
+    }
+
+    [Fact]
+    public void AnEmptyFetchWithFilters_SaysNoQueryMatchedAndNamesTheFilters()
+    {
+        var answer = McpQueryStoreTools.NoPlansMessage("db1", 24, new PlanViewer.Core.Models.QueryStoreFilter
+        {
+            QueryId = 7,
+            MinExecutions = 1_000_000,
+            ExecutionTypeDescs = ["Aborted", "Exception"],
+            IgnorePlanIds = [3],
+            EscapeBrackets = true,
+        });
+
+        Assert.Equal(
+            "No query in [db1] matched the filters (query_id, execution_type, min_executions, ignore_plan_ids) in the last 24 hours.",
+            answer);
+        Assert.DoesNotContain("No Query Store data", answer, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void TheOrderByList_IsOneListForTheCliAndTheMcpTool()
     {
         Assert.True(QueryStoreService.IsKnownOrderBy("avg-physical-reads"));

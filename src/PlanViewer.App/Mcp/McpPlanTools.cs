@@ -141,6 +141,12 @@ public sealed class McpPlanTools
         [Description("The session_id from list_plans.")] string session_id,
         [Description("Optional severity filter: Critical, Warning, or Info.")] string? severity = null)
     {
+        /* A severity that matches no warning would answer "No bogus warnings found", as if the plan
+           were clean, so an unknown one is refused with the accepted list. */
+        if (severity != null && !PlanOperations.IsKnownSeverity(severity))
+            return $"Invalid severity value '{McpHelpers.Truncate(severity, 64)}'. " +
+                $"Must be one of: {string.Join(", ", PlanOperations.SeverityValues)}.";
+
         var session = sessionManager.GetSession(session_id);
         if (session == null)
             return SessionNotFound(sessionManager, session_id);
