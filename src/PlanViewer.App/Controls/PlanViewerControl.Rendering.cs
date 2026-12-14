@@ -36,6 +36,11 @@ public partial class PlanViewerControl : UserControl
         _selectedNodeBorder = null;
         _selectedNode = null;
 
+        /* The Properties panel shows an operator of the statement that was on screen. Left open it
+           would keep showing it, its warning links would resolve their node ids against this
+           statement's operators, and a panel hidden for lack of width would come back with it. */
+        ClosePropertiesPanel();
+
         if (statement.RootNode == null) return;
 
         // Layout
@@ -153,8 +158,8 @@ public partial class PlanViewerControl : UserControl
             });
         }
 
-        // Warning indicator badge (orange triangle with !)
-        if (node.HasWarnings)
+        // Warning indicator badge (orange triangle with !). A node whose warnings are all suppressed (#651) shows none.
+        if (node.Warnings.Any(w => !w.IsSuppressed))
         {
             var warnBadge = new Grid
             {

@@ -590,8 +590,48 @@ public partial class PlanViewerControl : UserControl
     public event EventHandler<string>? OpenInEditorRequested;
 
     /// <summary>
-    /// Navigates to a specific plan node by ID: selects it, zooms to show it,
-    /// and scrolls to center it in the viewport.
+    /// Navigates to operator <paramref name="nodeId"/> of one statement of the plan. Operator ids
+    /// restart at 0 in every statement, so a bare number names a different operator in each; this
+    /// switches the viewer to the statement first when it is not the one on screen, then selects
+    /// the operator there.
+    /// </summary>
+    /// <param name="statementIndex">Zero-based position of the statement in the plan's
+    /// <see cref="PlanStatements.EnumerateAll(ParsedPlan)"/> order, which is also the order of the
+    /// analysis' statements. A negative value means "the statement on screen".</param>
+    /// <param name="nodeId">The operator id within that statement.</param>
+    public void NavigateToNode(int statementIndex, int nodeId)
+    {
+        if (statementIndex >= 0)
+        {
+            if (_currentPlan == null)
+                return;
+
+            var target = PlanStatements.EnumerateAll(_currentPlan).ElementAtOrDefault(statementIndex);
+            if (target == null)
+                return;
+
+            if (!ReferenceEquals(target, _currentStatement))
+            {
+                // A statement with no operators is not in the grid and cannot be shown.
+                var row = (StatementsGrid.ItemsSource as IEnumerable<StatementRow>)
+                    ?.FirstOrDefault(r => ReferenceEquals(r.Statement, target));
+                if (row == null)
+                    return;
+
+                StatementsGrid.SelectedItem = row;
+
+                // The grid renders on selection; render directly if it did not (it would not for a selection that did not change).
+                if (!ReferenceEquals(target, _currentStatement))
+                    RenderStatement(target);
+            }
+        }
+
+        NavigateToNode(nodeId);
+    }
+
+    /// <summary>
+    /// Navigates to a specific plan node by ID in the statement on screen: selects it, zooms to
+    /// show it, and scrolls to center it in the viewport.
     /// </summary>
     public void NavigateToNode(int nodeId)
     {

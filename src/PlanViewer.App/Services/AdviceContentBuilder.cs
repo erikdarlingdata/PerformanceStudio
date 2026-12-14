@@ -110,14 +110,14 @@ internal static partial class AdviceContentBuilder
     /// <para>With no model — Advice for Robots, whose content is raw JSON — the text is all
     /// there is, and <see cref="BuildFromText"/> renders it line by line as before.</para>
     /// </summary>
-    public static StackPanel Build(string content, AnalysisResult? analysis, Action<int>? onNodeClick)
+    public static StackPanel Build(string content, AnalysisResult? analysis, Action<AdviceNodeLink>? onNodeClick)
     {
         return analysis != null
             ? BuildCards(analysis, onNodeClick)
             : BuildFromText(content, analysis, onNodeClick);
     }
 
-    private static StackPanel BuildFromText(string content, AnalysisResult? analysis, Action<int>? onNodeClick)
+    private static StackPanel BuildFromText(string content, AnalysisResult? analysis, Action<AdviceNodeLink>? onNodeClick)
     {
         var panel = new StackPanel { Margin = new Avalonia.Thickness(4, 0) };
         var lines = content.Split('\n');
@@ -431,7 +431,7 @@ internal static partial class AdviceContentBuilder
 
         // Post-process: make "Node N" references clickable
         if (onNodeClick != null)
-            MakeNodeRefsClickable(panel, onNodeClick);
+            MakeNodeRefsClickable(panel, AdviceNodeLink.UnknownStatement, onNodeClick);
 
         MakeTextBlocksHitTestable(panel);
 

@@ -23,8 +23,10 @@ internal static class AdviceWindowHelper
         AnalysisResult? analysis = null,
         PlanViewerControl? sourceViewer = null)
     {
-        Action<int>? onNodeClick = sourceViewer != null
-            ? nodeId => sourceViewer.NavigateToNode(nodeId)
+        /* A link needs the analysis to name its statement: without it (the robot JSON) a "Node N"
+           would be a bare number, and operator ids restart in every statement. */
+        Action<AdviceNodeLink>? onNodeClick = sourceViewer != null && analysis != null
+            ? link => sourceViewer.NavigateToNode(link.StatementIndex, link.NodeId)
             : null;
         var styledContent = AdviceContentBuilder.Build(content, analysis, onNodeClick);
 
