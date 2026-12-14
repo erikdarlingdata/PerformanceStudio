@@ -159,7 +159,6 @@ public partial class QueryStoreGridControl : UserControl
         // Clear column sort indicators since we're using custom sort
         _sortedColumnTag = null;
         UpdateSortIndicators(null);
-        ReapplyTopNSelection();
         UpdateBarRatios();
     }
 

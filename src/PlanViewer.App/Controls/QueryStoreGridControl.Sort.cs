@@ -183,6 +183,7 @@ public partial class QueryStoreGridControl : UserControl
         return tb.Text?.TrimEnd(' ', '▲', '▼') ?? string.Empty;
     }
 
+    /// <summary>Ticks the top rows of a fresh fetch (and only those). Not for sorts or filters.</summary>
     private void ReapplyTopNSelection()
     {
         if (_filteredRows.Count == 0) return;
@@ -211,7 +212,8 @@ public partial class QueryStoreGridControl : UserControl
         foreach (var row in source)
             _filteredRows.Add(row);
 
-        ReapplyTopNSelection();
+        /* No top-row tick here: a sort or a column filter only reorders rows the user may already
+           have ticked. The top row is ticked once, when a fetch brings new rows in. */
         UpdateStatusText();
         UpdateBarRatios();
     }

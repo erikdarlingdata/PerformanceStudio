@@ -192,12 +192,29 @@ public partial class QueryStoreGridControl : UserControl
             _rows.Add(new QueryStoreRow(plan, _serverOffset));
 
         ApplyFilters();
+        ReapplyTopNSelection();
         LoadButton.IsEnabled = true;
         SelectToggleButton.Content = "Select All";
 
         // Fetch per-plan wait stats after grid is populated (needs plan IDs)
         if (_waitStatsSupported && _waitStatsEnabled && _slicerStartUtc.HasValue && _slicerEndUtc.HasValue)
             _ = FetchPerPlanWaitStatsAsync(_slicerStartUtc.Value, _slicerEndUtc.Value, ct);
+    }
+
+    /// <summary>What a grouped fetch that found nothing shows: the Module view has its own empty-grid
+    /// message, and both views say so in the strip, which still read "Fetching plans..." before.</summary>
+    private void ShowEmptyGroupedResult()
+    {
+        if (_groupByMode == QueryStoreGroupBy.Module)
+        {
+            GridEmptyMessageText.Text = "No module found in the selected period";
+            GridEmptyMessage.IsVisible = true;
+            StatusText.Text = "No module found in the selected period.";
+        }
+        else
+        {
+            StatusText.Text = "No Query Store data found for the selected range.";
+        }
     }
 
     private async System.Threading.Tasks.Task FetchGroupedPlansAsync(
@@ -224,15 +241,7 @@ public partial class QueryStoreGridControl : UserControl
 
         if (grouped.IntermediateRows.Count == 0)
         {
-            if (_groupByMode == QueryStoreGroupBy.Module)
-            {
-                GridEmptyMessageText.Text = "No module found in the selected period";
-                GridEmptyMessage.IsVisible = true;
-            }
-            else
-            {
-                StatusText.Text = "No Query Store data found for the selected range.";
-            }
+            ShowEmptyGroupedResult();
             return;
         }
 

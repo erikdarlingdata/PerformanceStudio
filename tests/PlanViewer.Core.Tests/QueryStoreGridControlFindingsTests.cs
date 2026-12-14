@@ -97,6 +97,75 @@ public class QueryStoreGridControlFindingsTests
         });
     }
 
+    // ---- ticks after a sort ---------------------------------------------------------------
+
+    private static QueryStoreRow FlatRow(long planId, long executions) =>
+        new(new QueryStorePlan { QueryId = planId, PlanId = planId, QueryHash = "0xAA", CountExecutions = executions },
+            new ServerUtcOffset());
+
+    private static ObservableCollection<QueryStoreRow> FillFlat(QueryStoreGridControl grid, params QueryStoreRow[] rows)
+    {
+        SetField(grid, "_groupByMode", QueryStoreGroupBy.None);
+        var all = (ObservableCollection<QueryStoreRow>)GetField(grid, "_rows")!;
+        foreach (var row in rows) all.Add(row);
+        return all;
+    }
+
+    /// <summary>A sort or a column filter reorders rows; it does not get to change what the user ticked.</summary>
+    [Fact]
+    public void SortingAndFilteringKeepTheUsersOwnTicks()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = NewGrid();
+            var rows = new[] { FlatRow(1, 10), FlatRow(2, 20), FlatRow(3, 30), FlatRow(4, 40) };
+            FillFlat(grid, rows);
+            rows[1].IsSelected = true;
+            rows[2].IsSelected = true;
+
+            SetField(grid, "_sortedColumnTag", "Executions");
+            SetField(grid, "_sortAscending", false);
+            Invoke(grid, "ApplySortAndFilters");
+
+            Assert.Equal(new[] { false, true, true, false }, Array.ConvertAll(rows, r => r.IsSelected));
+        });
+    }
+
+    /// <summary>A fetch brings new rows in, and that is when the top row gets its tick.</summary>
+    [Fact]
+    public void AFetchTicksTheTopRowOnly()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = NewGrid();
+            var rows = new[] { FlatRow(1, 10), FlatRow(2, 20), FlatRow(3, 30) };
+            FillFlat(grid, rows);
+            Invoke(grid, "ApplyFilters");
+            Invoke(grid, "ReapplyTopNSelection");
+
+            Assert.Equal(new[] { true, false, false }, Array.ConvertAll(rows, r => r.IsSelected));
+        });
+    }
+
+    // ---- empty grouped fetch ----------------------------------------------------------------
+
+    [Fact]
+    public void AnEmptyModuleFetchReplacesFetchingPlansInTheStrip()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = NewGrid();
+            SetField(grid, "_groupByMode", QueryStoreGroupBy.Module);
+            var status = grid.FindControl<TextBlock>("StatusText")!;
+            status.Text = "Fetching plans...";
+
+            Invoke(grid, "ShowEmptyGroupedResult");
+
+            Assert.NotEqual("Fetching plans...", status.Text);
+            Assert.False(string.IsNullOrWhiteSpace(status.Text));
+        });
+    }
+
     // ---- helpers ------------------------------------------------------------------------
 
     private static object? Invoke(object target, string method, params object?[] args) =>
