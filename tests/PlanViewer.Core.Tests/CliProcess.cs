@@ -22,7 +22,7 @@ internal static class CliProcess
     /// <summary>Same as <see cref="RunAsync"/>, with text piped to the command's stdin.</summary>
     public static Task<Outcome> RunWithInputAsync(
         string workingDirectory, string standardInput, CancellationToken cancellationToken, params string[] args) =>
-        RunCoreAsync(workingDirectory, standardInput, null, cancellationToken, args);
+        RunCoreAsync(workingDirectory, standardInput, null, null, cancellationToken, args);
 
     /// <summary>
     /// Same as <see cref="RunWithInputAsync"/>, but stdout and stderr are decoded as Latin-1, so every
@@ -30,10 +30,20 @@ internal static class CliProcess
     /// </summary>
     public static Task<Outcome> RunWithInputAsBytesAsync(
         string workingDirectory, string standardInput, CancellationToken cancellationToken, params string[] args) =>
-        RunCoreAsync(workingDirectory, standardInput, System.Text.Encoding.Latin1, cancellationToken, args);
+        RunCoreAsync(workingDirectory, standardInput, System.Text.Encoding.Latin1, null, cancellationToken, args);
+
+    /// <summary>
+    /// Same as <see cref="RunWithInputAsBytesAsync"/>, on Windows with the console's code page set to
+    /// <paramref name="codePage"/> first (chcp, in a cmd.exe that the command inherits its console from),
+    /// as a console is when a person runs the command: an OEM code page, 437 in the US. Without it the
+    /// child has no console and takes UTF-8, which hides an output that ignores the code page.
+    /// </summary>
+    public static Task<Outcome> RunUnderCodePageAsync(
+        int codePage, string workingDirectory, CancellationToken cancellationToken, params string[] args) =>
+        RunCoreAsync(workingDirectory, "", System.Text.Encoding.Latin1, codePage, cancellationToken, args);
 
     private static async Task<Outcome> RunCoreAsync(
-        string workingDirectory, string standardInput, System.Text.Encoding? outputEncoding,
+        string workingDirectory, string standardInput, System.Text.Encoding? outputEncoding, int? codePage,
         CancellationToken cancellationToken, string[] args)
     {
         var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent?.Name ?? "Release";
@@ -54,9 +64,19 @@ internal static class CliProcess
             startInfo.StandardOutputEncoding = outputEncoding;
             startInfo.StandardErrorEncoding = outputEncoding;
         }
-        startInfo.ArgumentList.Add(cliAssembly);
-        foreach (var arg in args)
-            startInfo.ArgumentList.Add(arg);
+        if (codePage is { } page)
+        {
+            // cmd.exe drops the outer quotes of the /c text, so the quotes inside it stay as they are.
+            startInfo.FileName = "cmd.exe";
+            startInfo.Arguments =
+                $"/d /c \"chcp {page} >nul && dotnet \"{cliAssembly}\" {string.Join(' ', args.Select(a => $"\"{a}\""))}\"";
+        }
+        else
+        {
+            startInfo.ArgumentList.Add(cliAssembly);
+            foreach (var arg in args)
+                startInfo.ArgumentList.Add(arg);
+        }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(60));

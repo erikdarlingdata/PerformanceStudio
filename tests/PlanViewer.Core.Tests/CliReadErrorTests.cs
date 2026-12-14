@@ -10,7 +10,7 @@ namespace PlanViewer.Core.Tests;
 /// </summary>
 public class CliReadErrorTests
 {
-    private const string Micro = "µ";
+    private const string Micro = "\u00B5";
 
     private static string PlanPath => Path.Combine(AppContext.BaseDirectory, "Plans", "row_goal_plan.sqlplan");
 
@@ -231,23 +231,26 @@ public class CliReadErrorTests
 
     /// <summary>
     /// Standard output and error are read as Latin-1, so each character here is one byte the command
-    /// wrote: the micro sign in UTF-8 is the two bytes C2 B5, and in an OEM code page it is one byte.
+    /// wrote: the micro sign in UTF-8 is the two bytes C2 B5, and in an OEM code page it is the one
+    /// byte E6. The console's code page is 437 as it is for a person at a terminal (Windows only: on
+    /// Linux and macOS the console is UTF-8 already).
     /// </summary>
     [Fact]
-    public async Task RedirectedTextOutput_IsUtf8()
+    public async Task RedirectedTextOutput_IsUtf8_WhateverTheConsoleCodePage()
     {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "the console code page is a Windows setting");
         var directory = Directory.CreateTempSubdirectory("planview-utf8-");
         try
         {
             var plan = Path.Combine(AppContext.BaseDirectory, "Plans", "memory_grant_wait_plan.sqlplan");
 
-            var run = await CliProcess.RunWithInputAsBytesAsync(
-                directory.FullName, "", TestContext.Current.CancellationToken, "analyze", plan, "--output", "text");
+            var run = await CliProcess.RunUnderCodePageAsync(
+                437, directory.FullName, TestContext.Current.CancellationToken, "analyze", plan, "--output", "text");
 
             Assert.Equal(0, run.ExitCode);
-            Assert.Contains("Âµs", run.StandardOutput, StringComparison.Ordinal);
-            Assert.DoesNotContain("µ", run.StandardOutput.Replace("Âµ", ""), StringComparison.Ordinal);
-            Assert.False(run.StandardOutput.StartsWith("ï»¿", StringComparison.Ordinal), "no byte order mark");
+            Assert.Contains("\u00C2\u00B5s", run.StandardOutput, StringComparison.Ordinal);
+            Assert.DoesNotContain("\u00E6s", run.StandardOutput, StringComparison.Ordinal);
+            Assert.False(run.StandardOutput.StartsWith("\u00EF\u00BB\u00BF", StringComparison.Ordinal), "no byte order mark");
         }
         finally
         {
@@ -256,17 +259,18 @@ public class CliReadErrorTests
     }
 
     [Fact]
-    public async Task RedirectedErrorOutput_IsUtf8()
+    public async Task RedirectedErrorOutput_IsUtf8_WhateverTheConsoleCodePage()
     {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "the console code page is a Windows setting");
         var directory = Directory.CreateTempSubdirectory("planview-utf8-");
         try
         {
-            var run = await CliProcess.RunWithInputAsBytesAsync(
-                directory.FullName, "", TestContext.Current.CancellationToken, "analyze", $"{Micro}-missing.sqlplan");
+            var run = await CliProcess.RunUnderCodePageAsync(
+                437, directory.FullName, TestContext.Current.CancellationToken, "analyze", $"{Micro}-missing.sqlplan");
 
             Assert.Equal(1, run.ExitCode);
             Assert.Contains("File not found", run.StandardError, StringComparison.Ordinal);
-            Assert.Contains("Âµ-missing.sqlplan", run.StandardError, StringComparison.Ordinal);
+            Assert.Contains("\u00C2\u00B5-missing.sqlplan", run.StandardError, StringComparison.Ordinal);
         }
         finally
         {
