@@ -138,12 +138,22 @@ public static class BenefitScorer
                     break;
 
                 case "Memory Grant Wait": // Rule 9
-                    // Grant wait is the only part that affects this query's elapsed time. The
-                    // parser's separate "Memory Grant" warning is the engine's own grant note and
-                    // says nothing about time waited, so it gets no benefit.
-                    if (elapsedMs > 0 && stmt.MemoryGrant?.GrantWaitTimeMs > 0)
+                    // The plan's QueryTimeStats ElapsedTime does NOT include the memory grant wait:
+                    // measured on SQL Server 2016, 2019, 2022 and 2025, grant wait plus elapsed
+                    // equals the wall clock to within about 20 ms. So the time the user waited is
+                    // elapsed + wait, and the wait's share of it is wait / (elapsed + wait). Dividing
+                    // by elapsed alone overstated every wait and pinned at 100% whenever the wait
+                    // was longer than the run. The parser's separate "Memory Grant" warning is the
+                    // engine's own grant note and says nothing about time waited, so it gets no
+                    // benefit.
+                    // Needs QueryTimeStats (an actual plan with runtime data): without it the
+                    // elapsed time is unknown, and a zero default would score every wait 100%. With
+                    // QueryTimeStats present, an elapsed of 0 is a real measurement (the statement
+                    // ran for under a millisecond after waiting), so the score is a valid 100%.
+                    if (stmt.QueryTimeStats != null && stmt.MemoryGrant?.GrantWaitTimeMs > 0)
                     {
-                        var benefit = (double)stmt.MemoryGrant.GrantWaitTimeMs / elapsedMs * 100;
+                        var wait = (double)stmt.MemoryGrant.GrantWaitTimeMs;
+                        var benefit = wait / (elapsedMs + wait) * 100;
                         warning.MaxBenefitPercent = Math.Round(Math.Min(100, benefit), 1);
                     }
                     break;

@@ -250,19 +250,72 @@ public class PlanAnalyzerTests
     }
 
     /// <summary>
-    /// The benefit is the wait's share of the statement's elapsed time: the wait is the only part
-    /// of a memory grant that costs this query time.
+    /// The plan's elapsed time excludes the grant wait, so the benefit is the wait's share of
+    /// elapsed plus wait: the time the user waited. Dividing by elapsed alone overstated the share.
     /// </summary>
     [Fact]
-    public void Rule09b_MemoryGrantWait_CarriesBenefitOfWaitOverElapsed()
+    public void Rule09b_MemoryGrantWait_ScoresWaitAgainstElapsedPlusWait()
     {
         var plan = PlanTestHelper.LoadAndAnalyzeWithGrantWaitMs("memory_grant_wait_plan.sqlplan", 7_000);
         var stmt = PlanTestHelper.FirstStatement(plan);
         var warning = Assert.Single(stmt.PlanWarnings, w => w.WarningType == "Memory Grant Wait");
 
-        var expected = Math.Round(7_000.0 / stmt.QueryTimeStats!.ElapsedTimeMs * 100, 1);
+        var expected = Math.Round(7_000.0 / (stmt.QueryTimeStats!.ElapsedTimeMs + 7_000.0) * 100, 1);
         Assert.Equal(expected, warning.MaxBenefitPercent);
     }
+
+    /// <summary>
+    /// Four actual plans measured on SQL Server 2016, 2019, 2022 and 2025: grant wait and elapsed
+    /// time (ms) as the plan recorded them. Wall clock was wait plus elapsed to within about 20 ms.
+    /// Against elapsed alone these scored 38.2, 62.8, 100 and 100.
+    /// </summary>
+    [Theory]
+    [InlineData(4_470, 11_711, 27.6)]
+    [InlineData(16_237, 25_859, 38.6)]
+    [InlineData(26_003, 3_687, 87.6)]
+    [InlineData(49_097, 13_511, 78.4)]
+    public void Rule09b_MemoryGrantWait_MeasuredPlans_ScoreWaitOverElapsedPlusWait(
+        long waitMs, long elapsedMs, double expected)
+    {
+        var stmt = SyntheticGrantWaitStatement(waitMs, elapsedMs);
+        BenefitScorer.Score(BuildSyntheticPlan(stmt));
+
+        Assert.Equal(expected, Assert.Single(stmt.PlanWarnings).MaxBenefitPercent);
+    }
+
+    /// <summary>
+    /// A statement that waited and then ran for under a millisecond has QueryTimeStats with an
+    /// elapsed time of 0: that is a measurement, and the wait was all of the time the user waited.
+    /// </summary>
+    [Fact]
+    public void Rule09b_MemoryGrantWait_WaitWithZeroElapsed_Scores100()
+    {
+        var stmt = SyntheticGrantWaitStatement(2_000, 0);
+        BenefitScorer.Score(BuildSyntheticPlan(stmt));
+
+        Assert.Equal(100.0, Assert.Single(stmt.PlanWarnings).MaxBenefitPercent);
+    }
+
+    /// <summary>
+    /// With no QueryTimeStats there is no runtime time data. The elapsed time is unknown, not 0, so
+    /// the wait gets no benefit rather than a made-up 100.
+    /// </summary>
+    [Fact]
+    public void Rule09b_MemoryGrantWait_WithoutQueryTimeStats_GetsNoBenefit()
+    {
+        var stmt = SyntheticGrantWaitStatement(2_000, 0);
+        stmt.QueryTimeStats = null;
+        BenefitScorer.Score(BuildSyntheticPlan(stmt));
+
+        Assert.Null(Assert.Single(stmt.PlanWarnings).MaxBenefitPercent);
+    }
+
+    private static PlanStatement SyntheticGrantWaitStatement(long waitMs, long elapsedMs) => new()
+    {
+        QueryTimeStats = new QueryTimeInfo { ElapsedTimeMs = elapsedMs, CpuTimeMs = elapsedMs },
+        MemoryGrant = new MemoryGrantInfo { GrantWaitTimeMs = waitMs },
+        PlanWarnings = { new PlanWarning { WarningType = "Memory Grant Wait", Severity = PlanWarningSeverity.Warning } }
+    };
 
     /// <summary>
     /// The parser's "Memory Grant" warning is the engine's own grant note. It says nothing about

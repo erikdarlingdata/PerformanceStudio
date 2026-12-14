@@ -90,4 +90,19 @@ public class MemoryGrantWaitUnitTests
         Assert.Contains("26,003ms", warning.Message);
         Assert.Equal(PlanWarningSeverity.Critical, warning.Severity);
     }
+
+    /// <summary>
+    /// The statement's ElapsedTime (3,687 ms) excludes the 26,003 ms grant wait: the user waited
+    /// 29,690 ms, and the wait was 87.6% of it. Over elapsed alone this scored a pinned 100.
+    /// </summary>
+    [Fact]
+    public void GrantWaitWarning_ScoresTheWaitAgainstElapsedPlusWait()
+    {
+        var plan = ShowPlanParser.Parse(CapturedPlan);
+        PlanAnalyzer.Analyze(plan);
+        BenefitScorer.Score(plan);
+        var warning = Assert.Single(PlanTestHelper.WarningsOfType(plan, "Memory Grant Wait"));
+
+        Assert.Equal(87.6, warning.MaxBenefitPercent);
+    }
 }
