@@ -1,9 +1,8 @@
 namespace PlanShare;
 
 /// <summary>
-/// The default limits on what the store takes in, and the arithmetic that ties them to
-/// <see cref="StorageCheck.DefaultMaxBytes"/>. Kept apart from Program.cs so that a test can check the
-/// sums.
+/// The default limits on what the store takes in. <see cref="StorageCheck.DefaultMaxBytes"/> explains how
+/// they relate to the size limit. Kept apart from Program.cs so that a test can check the sums.
 /// </summary>
 internal static class ShareLimits
 {
@@ -19,18 +18,13 @@ internal static class ShareLimits
     /// <summary>Longest a share can live. A longer request is shortened to this.</summary>
     public const int MaxTtlDays = 365;
 
-    /// <summary>A share that lives longer than this many days counts against the long-lived budgets.</summary>
-    public const int ShortLivedMaxDays = 7;
-
-    // Plan data stored per UTC day. A client's allowance is a small part of the global one, so that one
-    // client cannot use up everyone's sharing for the day: one client may take at most a third of the
-    // global short budget and a third of the long one. The short per-client budget is above the 10 MiB body
-    // limit, so one full-size share is always accepted for a client with a fresh budget. The long per-client budget is at least 1 MiB, above
-    // the largest long-lived share seen (589 KB). StorageCheck.DefaultMaxBytes explains the global sums.
+    // Plan data stored per UTC day, whatever expiry a share asks for. A client's allowance is a small part
+    // of the global one, so that one client cannot use up everyone's sharing for the day: one client may
+    // take at most a third of the global budget. The client budget is above the 10 MiB body limit, so one
+    // full-size share is always accepted for a client with a fresh budget. These budgets do not by
+    // themselves keep the store under StorageCheck.DefaultMaxBytes: the size limit does that.
     public const long ClientDailyBytes = 12 * MiB;
-    public const long ClientLongDailyBytes = 1 * MiB;
     public const long GlobalDailyBytes = 36 * MiB;
-    public const long GlobalLongDailyBytes = 3 * MiB;
 
     // Page views stored per UTC day. Real traffic is about 2,800 views over the whole history of the
     // site. A client at the per-minute limit would otherwise use the whole global allowance in hours.
@@ -47,14 +41,4 @@ internal static class ShareLimits
     /// 40), which is 1,240; rounded up.
     /// </summary>
     public const long MaxEventRowBytes = 1300;
-
-    /// <summary>
-    /// The most the store can hold at once if every budget is used every day, in bytes. A short share
-    /// lives at most 7 days, so shares from 8 UTC days can be alive together; a long one lives at most
-    /// 365 days, so shares from 366. Page-view rows are kept 90 days.
-    /// </summary>
-    public static long WorstCaseStoreBytes =>
-        GlobalDailyBytes * (ShortLivedMaxDays + 1)
-        + GlobalLongDailyBytes * (MaxTtlDays + 1)
-        + GlobalDailyEvents * EventRetentionDays * MaxEventRowBytes;
 }

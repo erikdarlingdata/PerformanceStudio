@@ -78,26 +78,27 @@ var readRateLimiter = new RateLimiter(maxRequests: 120, windowSeconds: 60);
 // --- Storage limit and daily upload budget ---
 // Shares are refused (507) once the database uses 1,800 MiB of pages (see StorageCheck.DefaultMaxBytes
 // for the sums: the 40 GB disk also holds 14 nightly dumps of the database and the deploy copies).
-// Four budgets cap the plan data stored per UTC day, split by how long a share lives, because a share
-// can live for 365 days and a flood of long-lived shares would otherwise fill the store and refuse every
-// new share until they expire. The values are in ShareLimits:
-//   - shares of up to 7 days: 12 MiB a day for each client key, 36 MiB a day for all clients together.
-//   - shares over 7 days: 1 MiB a day for each client key, 3 MiB a day for all clients together.
+// Two budgets cap the plan data stored per UTC day: 12 MiB a day for each client key, and 36 MiB a day
+// for all clients together (values in ShareLimits). Every share is charged to both, whatever expiry
+// its sender chose. The web page offers 1, 7, 30 and 90 days, and any of them must work for any plan the
+// 10 MiB body limit accepts, so the budgets do not look at how long a share lives.
 // A client key past its own budget gets 429, and a spent global budget gives 503. A client's allowance
 // is a small part of the global one, so one client cannot use up everyone's sharing for the day. A
 // share is charged at least ShareLimits.MinShareCharge bytes, because a stored row costs about 150 bytes
 // whatever the body length. All are in memory and start again at zero on a restart.
-// PlanShare:MaxDatabaseBytes, PlanShare:DailyUploadBytes (per client, up to 7 days),
-// PlanShare:LongDailyUploadBytes (per client, over 7 days), PlanShare:GlobalDailyUploadBytes (up to 7
-// days) and PlanShare:GlobalLongDailyUploadBytes override the limits, which lets the endpoint tests use
-// small values. PlanShare:MaxConcurrentShares, PlanShare:DailyEventLimit and PlanShare:ClientDailyEventLimit
+// The daily budgets do not keep the store below the size limit. At 36 MiB a day for up to 365 days the
+// store could grow past it: at the global budget used in full every day, it reaches the limit in about
+// 50 days (1,800 / 36). The size limit is the bound. At 1,800 MiB of pages in use, new shares are
+// refused (507) until the cleanup deletes expired plans. A share that was accepted is never removed
+// before the expiry its sender chose. If the store fills, people lose the ability to share for a time.
+// They do not lose shares they already made.
+// PlanShare:MaxDatabaseBytes, PlanShare:DailyUploadBytes (per client) and PlanShare:GlobalDailyUploadBytes
+// (all clients) override the limits, which lets the endpoint tests use small values.
+// PlanShare:MaxConcurrentShares, PlanShare:DailyEventLimit and PlanShare:ClientDailyEventLimit
 // override the limits below.
 const string GlobalBudgetKey = "all";
-const string GlobalLongBudgetKey = "all-long";
 const string ClientBudgetMessage = "Daily sharing limit reached for your network. Please try again tomorrow.";
-const string ClientLongBudgetMessage = "Daily limit for sharing more than 7 days reached for your network. Please choose an expiry of 7 days or less, or try again tomorrow.";
 const string GlobalBudgetMessage = "Plan sharing has reached today's overall limit. Please try again tomorrow.";
-const string GlobalLongBudgetMessage = "Sharing for more than 7 days has reached today's overall limit. Please choose an expiry of 7 days or less, or try again tomorrow.";
 const string BusyMessage = "Plan sharing is busy right now. Please try again in a moment.";
 
 // Share bodies read at once. Each costs up to about 30 MB of memory (see ShareGate), and the host has
@@ -113,12 +114,8 @@ var storageCheck = new StorageCheck(
     builder.Configuration.GetValue<long?>("PlanShare:MaxDatabaseBytes") ?? StorageCheck.DefaultMaxBytes);
 var uploadBudget = new UploadBudget(
     builder.Configuration.GetValue<long?>("PlanShare:DailyUploadBytes") ?? ShareLimits.ClientDailyBytes);
-var clientLongUploadBudget = new UploadBudget(
-    builder.Configuration.GetValue<long?>("PlanShare:LongDailyUploadBytes") ?? ShareLimits.ClientLongDailyBytes);
 var globalUploadBudget = new UploadBudget(
     builder.Configuration.GetValue<long?>("PlanShare:GlobalDailyUploadBytes") ?? ShareLimits.GlobalDailyBytes);
-var globalLongUploadBudget = new UploadBudget(
-    builder.Configuration.GetValue<long?>("PlanShare:GlobalLongDailyUploadBytes") ?? ShareLimits.GlobalLongDailyBytes);
 var eventBudget = new UploadBudget(
     builder.Configuration.GetValue<long?>("PlanShare:DailyEventLimit") ?? ShareLimits.GlobalDailyEvents);
 var clientEventBudget = new UploadBudget(
@@ -129,7 +126,7 @@ var shareGate = new ShareGate(
 // Register the cleanup background service
 builder.Services.AddSingleton(new PlanDbConfig(connectionString));
 builder.Services.AddSingleton(new RateLimiters(rateLimiter, analyticsRateLimiter, readRateLimiter));
-builder.Services.AddSingleton(new UploadBudgets(uploadBudget, clientLongUploadBudget, globalUploadBudget, globalLongUploadBudget, eventBudget, clientEventBudget));
+builder.Services.AddSingleton(new UploadBudgets(uploadBudget, globalUploadBudget, eventBudget, clientEventBudget));
 builder.Services.AddHostedService<CleanupService>();
 
 // Request size limit (10 MB). nginx on the server sets the same limit for /api/
@@ -209,14 +206,11 @@ app.MapPost("/api/share", async (HttpContext ctx) =>
 
     if (ctx.Request.ContentLength is { } declared)
     {
-        // The lifetime is in the body, so only a length that fits neither budget of a kind can be
-        // refused here. A body is charged at least the floor, so a declared length is too.
+        // A body is charged at least the floor, so a declared length is too.
         var declaredCharge = Math.Max(declared, ShareLimits.MinShareCharge);
-        if (!uploadBudget.CanCharge(client, declaredCharge)
-            && !clientLongUploadBudget.CanCharge(client, declaredCharge))
+        if (!uploadBudget.CanCharge(client, declaredCharge))
             return Error(429, ClientBudgetMessage);
-        if (!globalUploadBudget.CanCharge(GlobalBudgetKey, declaredCharge)
-            && !globalLongUploadBudget.CanCharge(GlobalLongBudgetKey, declaredCharge))
+        if (!globalUploadBudget.CanCharge(GlobalBudgetKey, declaredCharge))
             return Error(503, GlobalBudgetMessage);
     }
 
@@ -271,23 +265,19 @@ app.MapPost("/api/share", async (HttpContext ctx) =>
     }
 
     // A share is charged its UTF-8 length, or the floor if that is smaller (a row costs about 150 bytes
-    // whatever the body length). It must fit both its client's and the global budget for its lifetime:
-    // shares over 7 days draw on separate, smaller budgets, because they stay in the store much longer.
-    // One refused by the global budget gives the client's charge back, so a spent global limit does not
-    // also eat each client's own allowance.
+    // whatever the body length). It must fit both its client's and the global budget, whatever expiry its
+    // sender chose. One refused by the global budget gives the client's charge back, so a spent global
+    // limit does not also eat each client's own allowance.
     var charge = Math.Max(bytes.Length, ShareLimits.MinShareCharge);
-    var longLived = ttlDays > ShareLimits.ShortLivedMaxDays;
-    var clientBudget = longLived ? clientLongUploadBudget : uploadBudget;
-    if (!clientBudget.TryCharge(client, charge))
+    if (!uploadBudget.TryCharge(client, charge))
     {
-        return Error(429, longLived ? ClientLongBudgetMessage : ClientBudgetMessage);
+        return Error(429, ClientBudgetMessage);
     }
 
-    var globalBudget = longLived ? globalLongUploadBudget : globalUploadBudget;
-    if (!globalBudget.TryCharge(longLived ? GlobalLongBudgetKey : GlobalBudgetKey, charge))
+    if (!globalUploadBudget.TryCharge(GlobalBudgetKey, charge))
     {
-        clientBudget.Refund(client, charge);
-        return Error(503, longLived ? GlobalLongBudgetMessage : GlobalBudgetMessage);
+        uploadBudget.Refund(client, charge);
+        return Error(503, GlobalBudgetMessage);
     }
 
     var id = GenerateId();
@@ -721,7 +711,7 @@ static IResult Error(int statusCode, string message)
 
 record PlanDbConfig(string ConnectionString);
 
-record UploadBudgets(UploadBudget Client, UploadBudget ClientLong, UploadBudget Global, UploadBudget GlobalLong, UploadBudget Events, UploadBudget ClientEvents);
+record UploadBudgets(UploadBudget Client, UploadBudget Global, UploadBudget Events, UploadBudget ClientEvents);
 
 record RateLimiters(RateLimiter Share, RateLimiter Analytics, RateLimiter Read);
 
@@ -787,7 +777,6 @@ sealed class CleanupService : BackgroundService
             var analyticsEvicted = _rateLimiters.Analytics.Sweep();
             var readEvicted = _rateLimiters.Read.Sweep();
             var budgetEvicted = _uploadBudgets.Client.Sweep() + _uploadBudgets.Global.Sweep()
-                + _uploadBudgets.ClientLong.Sweep() + _uploadBudgets.GlobalLong.Sweep()
                 + _uploadBudgets.Events.Sweep() + _uploadBudgets.ClientEvents.Sweep();
             if (shareEvicted + analyticsEvicted + readEvicted + budgetEvicted > 0)
                 _logger.LogInformation(
