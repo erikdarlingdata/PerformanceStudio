@@ -79,6 +79,13 @@ public sealed class McpSmokeTests
                 names);
             Assert.NotEqual(true, tools.Single(tool => tool.Name == "plan_open").ProtocolTool.Annotations?.ReadOnlyHint);
             Assert.True(tools.Single(tool => tool.Name == "plan_summary").ProtocolTool.Annotations?.ReadOnlyHint);
+            /* The library has no server-instructions option, so each tool that returns text taken
+               from a plan carries the data-not-instructions sentence in its description. */
+            foreach (var name in new[] { "plan_summary", "plan_warnings", "plan_expensive-operators", "plan_missing-indexes" })
+                Assert.Contains(
+                    PlanViewer.Core.Services.CollectedTextNotice.Sentence,
+                    tools.Single(tool => tool.Name == name).Description,
+                    StringComparison.Ordinal);
             Assert.Empty(await client.ListResourcesAsync(cancellationToken: cancellationToken));
 
             File.Copy(fixture, outsidePath);

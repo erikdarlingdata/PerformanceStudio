@@ -183,6 +183,30 @@ public sealed class PlanOperations
         long sourceBytes,
         CancellationToken cancellationToken)
     {
+        var result = TryAdmitSnapshot(session, sourceBytes, cancellationToken, out var summary);
+        return result switch
+        {
+            PlanAdmissionResult.Admitted => summary!,
+            PlanAdmissionResult.SessionLimit => throw new InvalidOperationException(
+                $"The plan session limit of {DefaultMaxSessions} has been reached. Close a session before opening another plan."),
+            _ => throw new InvalidOperationException(
+                $"Opening this plan would exceed the aggregate {PlanResourceBudget.DefaultMaxEstimatedRetainedBytes / (1024 * 1024)} MiB retained-analysis estimate budget. Close a session before opening another plan.")
+        };
+    }
+
+    /// <summary>
+    /// Admits a detached analysis snapshot, or says which limit refused it. Closing other sessions can cure
+    /// <see cref="PlanAdmissionResult.SessionLimit"/> and <see cref="PlanAdmissionResult.RetainedBytesBudget"/>,
+    /// but not <see cref="PlanAdmissionResult.TooLargeForBudget"/>: that plan alone is over the whole budget.
+    /// Any other failure (a duplicate session id, a bad argument, the operator limit) still throws.
+    /// </summary>
+    internal PlanAdmissionResult TryAdmitSnapshot(
+        PlanSession session,
+        long sourceBytes,
+        CancellationToken cancellationToken,
+        out PlanSessionSummary? summary)
+    {
+        summary = null;
         ArgumentNullException.ThrowIfNull(session);
         if (sourceBytes is < 0 or > DefaultMaxPlanFileBytes)
         {
@@ -202,10 +226,29 @@ public sealed class PlanOperations
             (sourceBytes * 2) +
             ((long)session.Analysis.Statements.Count * 2 * 1024) +
             (operatorCount * 4 * 1024));
-        using var reservation = _budget.ReserveRetainedEstimate(estimate);
-        if (!_budget.TryRegister(session, DefaultMaxSessions, reservation))
-            throw new InvalidOperationException($"A plan session with ID '{session.SessionId}' is already registered.");
-        return ToSummary(session);
+        if (estimate > PlanResourceBudget.DefaultMaxEstimatedRetainedBytes)
+            return PlanAdmissionResult.TooLargeForBudget;
+        using var reservation = _budget.TryReserveRetainedEstimate(estimate);
+        if (reservation is null)
+            return PlanAdmissionResult.RetainedBytesBudget;
+        switch (_budget.TryRegisterOutcome(session, DefaultMaxSessions, reservation))
+        {
+            case PlanResourceBudget.RegisterOutcome.SessionLimit:
+                return PlanAdmissionResult.SessionLimit;
+            case PlanResourceBudget.RegisterOutcome.Duplicate:
+                throw new InvalidOperationException($"A plan session with ID '{session.SessionId}' is already registered.");
+        }
+
+        summary = ToSummary(session);
+        return PlanAdmissionResult.Admitted;
+    }
+
+    internal enum PlanAdmissionResult
+    {
+        Admitted,
+        SessionLimit,
+        RetainedBytesBudget,
+        TooLargeForBudget
     }
 
     private static long CountSnapshotOperators(

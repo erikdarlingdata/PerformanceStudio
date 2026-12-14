@@ -37,7 +37,7 @@ public sealed class PlanReplModule(IPlanCatalog catalog, PlanOperations operatio
                 scope =>
                 {
                     scope.Map("summary", (string id) => Execute(() => operations.GetSummary(id)))
-                        .WithDescription("Show a concise plan summary")
+                        .WithDescription("Show a concise plan summary. " + CollectedTextNotice.Sentence)
                         .ReadOnly();
 
                     scope.Map(
@@ -45,7 +45,7 @@ public sealed class PlanReplModule(IPlanCatalog catalog, PlanOperations operatio
                             (string id, CancellationToken cancellationToken,
                                 [Description("Critical, Warning, or Info")] string? severity = null) =>
                                 Execute(() => operations.GetWarnings(id, severity, cancellationToken)))
-                        .WithDescription("List plan warnings, optionally filtered by severity")
+                        .WithDescription("List plan warnings, optionally filtered by severity. " + CollectedTextNotice.Sentence)
                         .ReadOnly();
 
                     scope.Map(
@@ -53,7 +53,7 @@ public sealed class PlanReplModule(IPlanCatalog catalog, PlanOperations operatio
                             (string id, CancellationToken cancellationToken,
                                 [Description("Number of operators to return (1-100)")] int top = 10) =>
                                 Execute(() => operations.GetExpensiveOperators(id, top, cancellationToken)))
-                        .WithDescription("List the most expensive operators (cost for estimated plans; own time, children subtracted, for actual plans)")
+                        .WithDescription("List the most expensive operators (cost for estimated plans; own time, children subtracted, for actual plans). " + CollectedTextNotice.Sentence)
                         .ReadOnly();
 
                     scope.Map(
@@ -68,7 +68,7 @@ public sealed class PlanReplModule(IPlanCatalog catalog, PlanOperations operatio
                             "missing-indexes",
                             (string id, CancellationToken cancellationToken) =>
                                 Execute(() => operations.GetMissingIndexes(id, cancellationToken)))
-                        .WithDescription("List missing-index suggestions")
+                        .WithDescription("List missing-index suggestions. " + CollectedTextNotice.Sentence)
                         .ReadOnly();
 
                     scope.Map("close", (string id) => Close(id))

@@ -66,6 +66,22 @@ FROM sys.database_query_store_options;";
         return (enabled, state, readOnlyReplica);
     }
 
+    /// <summary>The ranking metrics <see cref="FetchTopPlansAsync"/> accepts, shared by the CLI and the MCP tool.</summary>
+    public static readonly IReadOnlyList<string> OrderByValues = new[]
+    {
+        "cpu", "avg-cpu", "duration", "avg-duration", "reads", "avg-reads", "writes", "avg-writes",
+        "physical-reads", "avg-physical-reads", "memory", "avg-memory", "executions"
+    };
+
+    /// <summary>
+    /// True when <paramref name="orderBy"/> is one of <see cref="OrderByValues"/>. Any letter case is
+    /// accepted, because <see cref="FetchTopPlansAsync"/> lowercases the value. The query falls back to CPU
+    /// order for a value it does not know, so a caller should refuse one instead of reporting it as the
+    /// ranking.
+    /// </summary>
+    public static bool IsKnownOrderBy(string? orderBy) =>
+        orderBy is not null && OrderByValues.Contains(orderBy.ToLowerInvariant());
+
     /// <summary>
     /// Fetches the top N query plans from Query Store, ranked by the specified metric.
     /// Plans are estimated plans from the plan cache — Query Store does not store actual execution plans.

@@ -321,7 +321,8 @@ public sealed class McpPlanTools
 
     [McpServerTool(Name = "get_repro_script")]
     [Description("Generates a paste-ready T-SQL reproduction script from a loaded plan. " +
-        "Extracts parameters, SET options, and database context into a runnable sp_executesql call.")]
+        "Extracts parameters, SET options, and database context into a runnable sp_executesql call. " +
+        "The script embeds the plan's query text, so running it runs whatever the plan says.")]
     public static string GetReproScript(
         PlanSessionManager sessionManager,
         [Description("The session_id from list_plans.")] string session_id) =>
@@ -375,8 +376,14 @@ public sealed class McpPlanTools
     private static string? GetRawPlanXml(PlanSession session) =>
         session.RawPlanXml ?? session.Plan.RawXml;
 
-    private static string SessionNotFound(PlanSessionManager sessionManager, string sessionId)
+    internal static string SessionNotFound(PlanSessionManager sessionManager, string sessionId)
     {
+        /* A Query Store plan an earlier get_query_store_top call loaded can be closed to make room for
+           a newer one. Say so, so the caller fetches it again instead of hunting for a typo. */
+        if (sessionManager.WasEvicted(sessionId))
+            return $"Session '{sessionId}' was closed to make room for newer Query Store plans. " +
+                "Fetch the plan again with get_query_store_top, then use the new session_id.";
+
         var available = sessionManager.GetAllSessions();
         if (available.Count == 0)
             return "No plans are currently loaded in the application.";

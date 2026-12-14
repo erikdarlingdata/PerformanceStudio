@@ -46,7 +46,30 @@ internal sealed class PlanResourceBudget
         return new SemaphoreLease(_querySlots);
     }
 
+    internal enum RegisterOutcome
+    {
+        Registered,
+        Duplicate,
+        SessionLimit
+    }
+
     internal bool TryRegister(
+        PlanSession session,
+        int maxSessions,
+        RetainedEstimateReservation reservation)
+    {
+        var outcome = TryRegisterOutcome(session, maxSessions, reservation);
+        if (outcome == RegisterOutcome.SessionLimit)
+            throw SessionLimitReached(maxSessions);
+        return outcome == RegisterOutcome.Registered;
+    }
+
+    /// <summary>
+    /// Registers the session unless the catalog is full or already holds the id. A full catalog is
+    /// reported as an outcome, not an exception, so a caller that can free a slot can tell it apart
+    /// from every other failure.
+    /// </summary>
+    internal RegisterOutcome TryRegisterOutcome(
         PlanSession session,
         int maxSessions,
         RetainedEstimateReservation reservation)
@@ -54,18 +77,15 @@ internal sealed class PlanResourceBudget
         lock (_syncRoot)
         {
             if (_catalog.GetAllSessions().Count >= maxSessions)
-            {
-                throw new InvalidOperationException(
-                    $"The plan session limit of {maxSessions} has been reached. Close a session before opening another plan.");
-            }
+                return RegisterOutcome.SessionLimit;
 
             if (!_catalog.TryRegister(session))
-                return false;
+                return RegisterOutcome.Duplicate;
 
             try
             {
                 CommitUnderLock(reservation, session.SessionId);
-                return true;
+                return RegisterOutcome.Registered;
             }
             catch
             {
@@ -75,15 +95,15 @@ internal sealed class PlanResourceBudget
         }
     }
 
+    private static InvalidOperationException SessionLimitReached(int maxSessions) =>
+        new($"The plan session limit of {maxSessions} has been reached. Close a session before opening another plan.");
+
     internal void EnsureSessionCapacity(int maxSessions)
     {
         lock (_syncRoot)
         {
             if (_catalog.GetAllSessions().Count >= maxSessions)
-            {
-                throw new InvalidOperationException(
-                    $"The plan session limit of {maxSessions} has been reached. Close a session before opening another plan.");
-            }
+                throw SessionLimitReached(maxSessions);
         }
     }
 
@@ -99,7 +119,13 @@ internal sealed class PlanResourceBudget
         }
     }
 
-    internal RetainedEstimateReservation ReserveRetainedEstimate(long bytes)
+    internal RetainedEstimateReservation ReserveRetainedEstimate(long bytes) =>
+        TryReserveRetainedEstimate(bytes)
+            ?? throw new InvalidOperationException(
+                $"Opening this plan would exceed the aggregate {DefaultMaxEstimatedRetainedBytes / (1024 * 1024)} MiB retained-analysis estimate budget. Close a session before opening another plan.");
+
+    /// <summary>Reserves the bytes, or returns null when the budget has no room for them now.</summary>
+    internal RetainedEstimateReservation? TryReserveRetainedEstimate(long bytes)
     {
         if (bytes < 0)
             throw new ArgumentOutOfRangeException(nameof(bytes));
@@ -107,10 +133,7 @@ internal sealed class PlanResourceBudget
         lock (_syncRoot)
         {
             if (bytes > DefaultMaxEstimatedRetainedBytes - _reservedAndRetainedEstimate)
-            {
-                throw new InvalidOperationException(
-                    $"Opening this plan would exceed the aggregate {DefaultMaxEstimatedRetainedBytes / (1024 * 1024)} MiB retained-analysis estimate budget. Close a session before opening another plan.");
-            }
+                return null;
 
             _reservedAndRetainedEstimate += bytes;
             return new RetainedEstimateReservation(this, bytes);

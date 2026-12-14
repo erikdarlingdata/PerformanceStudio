@@ -11,11 +11,7 @@ namespace PlanViewer.Cli.Commands;
 public static class QueryStoreCommand
 {
     /// <summary>The --order-by values the Query Store query ranks by.</summary>
-    internal static readonly IReadOnlyList<string> OrderByValues = new[]
-    {
-        "cpu", "avg-cpu", "duration", "avg-duration", "reads", "avg-reads", "writes", "avg-writes",
-        "physical-reads", "avg-physical-reads", "memory", "avg-memory", "executions"
-    };
+    internal static readonly IReadOnlyList<string> OrderByValues = QueryStoreService.OrderByValues;
 
     /* #430: these two were built inline and never got the depth ceiling, so `querystore` still
        failed on a plan deeper than ~30 operators long after the crash was "fixed" — one ERROR row
