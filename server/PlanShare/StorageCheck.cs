@@ -10,6 +10,16 @@ namespace PlanShare;
 /// </summary>
 internal sealed class StorageCheck
 {
+    /// <summary>
+    /// The production limit: 2 GiB of pages in use. The production disk is 40 GB, and a nightly job
+    /// keeps 14 compressed dumps of this database on the same disk. Text that cannot be compressed
+    /// stays near 75 percent of its size, so a full store costs about 1 + 14 x 0.75 = 11.5 times its
+    /// size on disk, and with one copy made at deploy time, 12.5 times. At 2 GiB that is about 25 GiB:
+    /// it leaves room for the operating system and the logs. The old limit of 10 GiB could not be
+    /// reached before the disk was full.
+    /// </summary>
+    public const long DefaultMaxBytes = 2L * 1024 * 1024 * 1024;
+
     private readonly string _connectionString;
     private readonly long _maxBytes;
 

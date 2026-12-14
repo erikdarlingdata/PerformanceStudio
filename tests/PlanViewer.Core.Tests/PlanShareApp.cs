@@ -19,14 +19,21 @@ internal sealed class PlanShareApp : WebApplicationFactory<UploadBudget>
     private readonly long? _maxDatabaseBytes;
     private readonly long? _dailyUploadBytes;
     private readonly long? _globalDailyUploadBytes;
+    private readonly long? _globalLongDailyUploadBytes;
+    private readonly int? _maxConcurrentShares;
+    private readonly long? _dailyEventLimit;
     private readonly bool _dropContentLength;
 
     /// <param name="dropContentLength">
     /// Hides the request's Content-Length from the server, as for a chunked upload. The test client
     /// works out a length for every body it sends, so this is the only way to send one without.
     /// </param>
-    public PlanShareApp(long? maxDatabaseBytes = null, long? dailyUploadBytes = null, bool dropContentLength = false, long? globalDailyUploadBytes = null)
+    public PlanShareApp(long? maxDatabaseBytes = null, long? dailyUploadBytes = null, bool dropContentLength = false, long? globalDailyUploadBytes = null,
+        long? globalLongDailyUploadBytes = null, int? maxConcurrentShares = null, long? dailyEventLimit = null)
     {
+        _globalLongDailyUploadBytes = globalLongDailyUploadBytes;
+        _maxConcurrentShares = maxConcurrentShares;
+        _dailyEventLimit = dailyEventLimit;
         _dropContentLength = dropContentLength;
         _maxDatabaseBytes = maxDatabaseBytes;
         _dailyUploadBytes = dailyUploadBytes;
@@ -44,6 +51,12 @@ internal sealed class PlanShareApp : WebApplicationFactory<UploadBudget>
             builder.UseSetting("PlanShare:DailyUploadBytes", budget.ToString());
         if (_globalDailyUploadBytes is { } global)
             builder.UseSetting("PlanShare:GlobalDailyUploadBytes", global.ToString());
+        if (_globalLongDailyUploadBytes is { } globalLong)
+            builder.UseSetting("PlanShare:GlobalLongDailyUploadBytes", globalLong.ToString());
+        if (_maxConcurrentShares is { } slots)
+            builder.UseSetting("PlanShare:MaxConcurrentShares", slots.ToString());
+        if (_dailyEventLimit is { } events)
+            builder.UseSetting("PlanShare:DailyEventLimit", events.ToString());
 
         // The in-memory server has no remote address. Production sits behind nginx on loopback, and the
         // server only believes X-Forwarded-For from loopback, so give every request a loopback peer.
