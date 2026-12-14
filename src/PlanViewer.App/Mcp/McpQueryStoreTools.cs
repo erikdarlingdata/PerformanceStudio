@@ -110,6 +110,10 @@ public sealed class McpQueryStoreTools
         [Description("Comma-separated Query Store plan IDs to exclude, e.g. \"12,34\".")] string? ignore_plan_ids = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
+
+        /* Taken before the plans are fetched: this call may close only the MCP sessions that exist
+           now. A session opened later, by this call or by one running beside it, is out of reach. */
+        var evictCeiling = sessionManager.BeginMcpCall();
         try
         {
             // Validate parameters
@@ -217,9 +221,9 @@ public sealed class McpQueryStoreTools
             }
 
             /* Sessions this call opens belong to MCP. When the catalog is full, the oldest MCP-owned
-               sessions from earlier calls are closed to make room; the ones this call opened and the
-               ones the desktop opened for its tabs are never closed. */
-            var openedByThisCall = new HashSet<string>(StringComparer.Ordinal);
+               sessions from before this call began are closed to make room; sessions opened since
+               (by this call or a parallel one) and the ones the desktop opened for its tabs are never
+               closed. */
             var evictedSessionIds = new List<string>();
 
             // Parse and register each plan with PlanSessionManager
@@ -232,6 +236,9 @@ public sealed class McpQueryStoreTools
                 {
                     var xml = qsPlan.PlanXml
                         .Replace("encoding=\"utf-16\"", "encoding=\"utf-8\"");
+                    /* Refuse a plan over the admission size limit before the parse and analysis
+                       spend time on it. */
+                    var sourceBytes = MeasurePlanXml(xml);
                     cancellationToken.ThrowIfCancellationRequested();
                     var parsed = PlanAnalysisPipeline.Analyze(
                         xml,
@@ -253,8 +260,8 @@ public sealed class McpQueryStoreTools
                         sessionManager,
                         operations,
                         session,
-                        Encoding.UTF8.GetByteCount(xml),
-                        openedByThisCall,
+                        sourceBytes,
+                        evictCeiling,
                         evictedSessionIds,
                         cancellationToken);
 
@@ -351,21 +358,47 @@ public sealed class McpQueryStoreTools
         "Fetch such a plan again with get_query_store_top to analyze it. Plans opened in the " +
         "application's own tabs are never closed this way.";
 
+    internal const string NoRoomMessage =
+        "No room to open this plan: the open plans in the application (its own tabs and " +
+        "the plans from this call) fill the session limit or the memory budget. " +
+        "Close plans in the application, or ask for fewer plans.";
+
+    internal const string PlanTooLargeMessage =
+        "This plan is too large to open: its XML is over the size limit for a plan.";
+
+    /// <summary>
+    /// The size of a plan's XML in UTF-8 bytes, the figure the budget charges for its source. Throws a
+    /// fixed message, without touching the plan text, when that is over the limit a plan may have, so
+    /// the parse and analysis never start on it. The parser itself refuses a plan over
+    /// <c>PlanXml.MaxCharacters</c> characters, but a plan of mostly multi-byte characters can be under
+    /// that count and still over this byte limit.
+    /// </summary>
+    internal static long MeasurePlanXml(string planXml)
+    {
+        ArgumentNullException.ThrowIfNull(planXml);
+        var bytes = Encoding.UTF8.GetByteCount(planXml);
+        if (bytes > PlanOperations.DefaultMaxPlanFileBytes)
+            throw new InvalidOperationException(PlanTooLargeMessage);
+        return bytes;
+    }
+
     /// <summary>
     /// Admits a Query Store plan as an MCP-owned session. When the session count or the retained-bytes
-    /// budget has no room, closes the oldest MCP-owned session from an earlier call and tries again,
-    /// recording each closed id in <paramref name="evicted"/>. Only those two refusals lead to a close,
-    /// and a plan that alone is over the whole budget closes nothing. Sessions in
-    /// <paramref name="openedByThisCall"/> and desktop-owned sessions are never closed, so a plan that
-    /// still has no room fails with a message that says why. Any other failure, such as a duplicate
-    /// session id, propagates with its own message and closes nothing.
+    /// budget has no room, closes the oldest MCP-owned session numbered at or below
+    /// <paramref name="evictCeiling"/> (see <see cref="PlanSessionManager.BeginMcpCall"/>) and tries
+    /// again, recording each closed id in <paramref name="evicted"/>. Only those two refusals lead to a
+    /// close. A plan that alone is over the whole budget closes nothing, and neither does a plan for
+    /// which closing every session in reach could not make room: it fails with a message that says why,
+    /// and the earlier plans stay open. Sessions opened after the ceiling was taken and desktop-owned
+    /// sessions are never closed. Any other failure, such as a duplicate session id, propagates with its
+    /// own message and closes nothing.
     /// </summary>
     internal static void AdmitMcpSession(
         PlanSessionManager sessionManager,
         PlanOperations operations,
         PlanSession session,
         long sourceBytes,
-        ISet<string> openedByThisCall,
+        long evictCeiling,
         IList<string> evicted,
         CancellationToken cancellationToken)
     {
@@ -376,7 +409,6 @@ public sealed class McpQueryStoreTools
             {
                 case PlanOperations.PlanAdmissionResult.Admitted:
                     sessionManager.MarkMcpOwned(session.SessionId);
-                    openedByThisCall.Add(session.SessionId);
                     return;
 
                 case PlanOperations.PlanAdmissionResult.TooLargeForBudget:
@@ -385,14 +417,17 @@ public sealed class McpQueryStoreTools
                         "retained-analysis budget, so closing other plans would not make room for it.");
 
                 default:
-                    var closed = sessionManager.EvictOldestMcpOwned(operations, openedByThisCall);
+                    /* Closing a plan nobody can get back is only right when it can cure the refusal.
+                       The desktop's own tabs fill the catalog without a cap, and the plans this call
+                       opened fill the budget, so closing every earlier plan can still leave no room. */
+                    var evictable = sessionManager.GetEvictableMcpSessions(evictCeiling);
+                    var estimate = PlanOperations.EstimateSnapshotBytes(session, sourceBytes, cancellationToken);
+                    if (evictable.Count == 0 || !operations.CanMakeRoomByClosing(evictable, estimate))
+                        throw new InvalidOperationException(NoRoomMessage);
+
+                    var closed = sessionManager.EvictOldestMcpOwned(operations, evictCeiling);
                     if (closed is null)
-                    {
-                        throw new InvalidOperationException(
-                            "No room to open this plan: the open plans in the application (its own tabs and " +
-                            "the plans from this call) fill the session limit or the memory budget. " +
-                            "Close plans in the application, or ask for fewer plans.");
-                    }
+                        throw new InvalidOperationException(NoRoomMessage);
 
                     evicted.Add(closed);
                     break;

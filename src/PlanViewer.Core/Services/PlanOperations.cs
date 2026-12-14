@@ -221,11 +221,7 @@ public sealed class PlanOperations
             throw new ArgumentException("The parser graph must be released before snapshot admission.", nameof(session));
 
         cancellationToken.ThrowIfCancellationRequested();
-        var operatorCount = CountSnapshotOperators(session.Analysis, cancellationToken);
-        var estimate = checked(
-            (sourceBytes * 2) +
-            ((long)session.Analysis.Statements.Count * 2 * 1024) +
-            (operatorCount * 4 * 1024));
+        var estimate = EstimateSnapshotBytes(session, sourceBytes, cancellationToken);
         if (estimate > PlanResourceBudget.DefaultMaxEstimatedRetainedBytes)
             return PlanAdmissionResult.TooLargeForBudget;
         using var reservation = _budget.TryReserveRetainedEstimate(estimate);
@@ -242,6 +238,38 @@ public sealed class PlanOperations
         summary = ToSummary(session);
         return PlanAdmissionResult.Admitted;
     }
+
+    /// <summary>
+    /// The retained-bytes estimate charged for a detached snapshot: its source, its statements and
+    /// operators, and the query text the session keeps (two bytes a character). The budget returns the
+    /// same number when the session closes.
+    /// </summary>
+    internal static long EstimateSnapshotBytes(
+        PlanSession session,
+        long sourceBytes,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        if (session.Analysis is null)
+            throw new ArgumentException("A detached analysis snapshot is required.", nameof(session));
+
+        var operatorCount = CountSnapshotOperators(session.Analysis, cancellationToken);
+        return checked(
+            (sourceBytes * 2) +
+            ((long)session.Analysis.Statements.Count * 2 * 1024) +
+            (operatorCount * 4 * 1024) +
+            ((long)(session.QueryText?.Length ?? 0) * 2));
+    }
+
+    /// <summary>
+    /// True when closing all of <paramref name="sessionIds"/> would leave room for a plan with this
+    /// estimate under both the session limit and the retained-bytes budget.
+    /// </summary>
+    internal bool CanMakeRoomByClosing(IEnumerable<string> sessionIds, long estimate) =>
+        _budget.CanMakeRoomByClosing(sessionIds, estimate, DefaultMaxSessions);
+
+    /// <summary>Bytes now reserved or retained against the budget.</summary>
+    internal long RetainedEstimateBytes => _budget.ReservedAndRetainedEstimate;
 
     internal enum PlanAdmissionResult
     {

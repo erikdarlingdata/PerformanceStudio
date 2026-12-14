@@ -119,6 +119,43 @@ internal sealed class PlanResourceBudget
         }
     }
 
+    /// <summary>The bytes reserved for opens in flight plus the bytes held by registered sessions.</summary>
+    internal long ReservedAndRetainedEstimate
+    {
+        get
+        {
+            lock (_syncRoot)
+                return _reservedAndRetainedEstimate;
+        }
+    }
+
+    /// <summary>
+    /// True when closing every one of <paramref name="sessionIds"/> that is still registered would leave
+    /// room for one more plan of <paramref name="estimate"/> bytes: a free session slot and a fitting
+    /// retained-bytes estimate. Reads both under the budget lock, so a caller can refuse before it
+    /// closes anything that closing could not help.
+    /// </summary>
+    internal bool CanMakeRoomByClosing(IEnumerable<string> sessionIds, long estimate, int maxSessions)
+    {
+        ArgumentNullException.ThrowIfNull(sessionIds);
+        lock (_syncRoot)
+        {
+            var closable = 0;
+            long closableBytes = 0;
+            foreach (var sessionId in sessionIds)
+            {
+                if (_catalog.GetSession(sessionId) is null)
+                    continue;
+                closable++;
+                if (_retainedEstimateBySession.TryGetValue(sessionId, out var bytes))
+                    closableBytes += bytes;
+            }
+
+            return _catalog.GetAllSessions().Count - closable < maxSessions &&
+                _reservedAndRetainedEstimate - closableBytes + estimate <= DefaultMaxEstimatedRetainedBytes;
+        }
+    }
+
     internal RetainedEstimateReservation ReserveRetainedEstimate(long bytes) =>
         TryReserveRetainedEstimate(bytes)
             ?? throw new InvalidOperationException(

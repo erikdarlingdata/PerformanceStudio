@@ -16,13 +16,14 @@ public sealed class McpSessionEvictionTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
-    private static CorePlanSession Detached(string sessionId, string source) => new()
+    private static CorePlanSession Detached(string sessionId, string source, string? queryText = null) => new()
     {
         SessionId = sessionId,
         Label = sessionId,
         Source = source,
         Plan = new PlanViewer.Core.Models.ParsedPlan(),
-        Analysis = new PlanViewer.Core.Output.AnalysisResult { PlanSource = source }
+        Analysis = new PlanViewer.Core.Output.AnalysisResult { PlanSource = source },
+        QueryText = queryText
     };
 
     private static List<string> OpenMcpCall(
@@ -32,7 +33,7 @@ public sealed class McpSessionEvictionTests
         int count,
         long sourceBytes = 0)
     {
-        var openedByThisCall = new HashSet<string>(StringComparer.Ordinal);
+        var evictCeiling = manager.BeginMcpCall();
         var evicted = new List<string>();
         for (var index = 0; index < count; index++)
         {
@@ -41,7 +42,7 @@ public sealed class McpSessionEvictionTests
                 operations,
                 Detached($"{prefix}-{index}", "query-store"),
                 sourceBytes,
-                openedByThisCall,
+                evictCeiling,
                 evicted,
                 Token);
         }
@@ -163,7 +164,7 @@ public sealed class McpSessionEvictionTests
                 operations,
                 oversized,
                 16L * 1024 * 1024,
-                new HashSet<string>(StringComparer.Ordinal),
+                manager.BeginMcpCall(),
                 evicted,
                 Token));
 
@@ -192,7 +193,7 @@ public sealed class McpSessionEvictionTests
                 operations,
                 Detached("keep-1", "query-store"),
                 0,
-                new HashSet<string>(StringComparer.Ordinal),
+                manager.BeginMcpCall(),
                 evicted,
                 Token));
 
@@ -227,7 +228,185 @@ public sealed class McpSessionEvictionTests
         Assert.True(operations.Close("closed-0"));
 
         Assert.False(manager.WasEvicted("closed-0"));
-        Assert.Null(manager.EvictOldestMcpOwned(operations, null));
+        Assert.Null(manager.EvictOldestMcpOwned(operations, long.MaxValue));
+    }
+
+    [Fact]
+    public void WhenClosingEveryEarlierPlanCannotMakeRoom_NothingIsClosed()
+    {
+        var manager = new PlanSessionManager();
+        var operations = new PlanOperations(manager);
+        OpenMcpCall(manager, operations, "old", 3);
+
+        // The desktop registers its tabs without the cap: 32 tabs and 3 MCP plans make 35 sessions.
+        // Closing all 3 leaves 32, which is still full.
+        for (var tab = 0; tab < PlanOperations.DefaultMaxSessions; tab++)
+            manager.Register(Detached($"tab-{tab}", "file"));
+
+        var ex = Assert.Throws<InvalidOperationException>(() => OpenMcpCall(manager, operations, "new", 1));
+
+        Assert.Equal(McpQueryStoreTools.NoRoomMessage, ex.Message);
+        Assert.Equal(PlanOperations.DefaultMaxSessions + 3, manager.GetAllSessions().Count);
+        for (var index = 0; index < 3; index++)
+        {
+            Assert.NotNull(manager.GetSession($"old-{index}"));
+            Assert.False(manager.WasEvicted($"old-{index}"));
+        }
+    }
+
+    [Fact]
+    public void WhenThisCallsOwnPlansFillTheBudget_EarlierPlansAreNotClosed()
+    {
+        // 15 MiB of source is 30 MiB of estimate. The earlier plan holds 2 MiB; this call's first two
+        // plans hold 60 MiB; a third would need 30 MiB more and closing the 2 MiB plan cannot make that fit.
+        const long sourceBytes = 15L * 1024 * 1024;
+        var manager = new PlanSessionManager();
+        var operations = new PlanOperations(manager);
+        OpenMcpCall(manager, operations, "old", 1, 1024 * 1024);
+
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => OpenMcpCall(manager, operations, "own", 3, sourceBytes));
+
+        Assert.Equal(McpQueryStoreTools.NoRoomMessage, ex.Message);
+        Assert.NotNull(manager.GetSession("old-0"));
+        Assert.False(manager.WasEvicted("old-0"));
+        Assert.NotNull(manager.GetSession("own-0"));
+        Assert.NotNull(manager.GetSession("own-1"));
+        Assert.Null(manager.GetSession("own-2"));
+        Assert.Equal(3, manager.GetAllSessions().Count);
+    }
+
+    [Fact]
+    public void TwoCallsRunningAtOnce_NeverCloseEachOthersPlans()
+    {
+        var manager = new PlanSessionManager();
+        var operations = new PlanOperations(manager);
+        OpenMcpCall(manager, operations, "old", 2);
+
+        // Both calls start before either opens a plan, then they take turns.
+        var ceilingA = manager.BeginMcpCall();
+        var ceilingB = manager.BeginMcpCall();
+        var evictedA = new List<string>();
+        var evictedB = new List<string>();
+        const int fill = (PlanOperations.DefaultMaxSessions - 2) / 2;
+        for (var index = 0; index < fill; index++)
+        {
+            McpQueryStoreTools.AdmitMcpSession(
+                manager, operations, Detached($"a-{index}", "query-store"), 0, ceilingA, evictedA, Token);
+            McpQueryStoreTools.AdmitMcpSession(
+                manager, operations, Detached($"b-{index}", "query-store"), 0, ceilingB, evictedB, Token);
+        }
+
+        Assert.Equal(PlanOperations.DefaultMaxSessions, manager.GetAllSessions().Count);
+
+        // The catalog is full. Each call may close one earlier plan; after that only plans of the
+        // other running call are left, and those are out of reach.
+        McpQueryStoreTools.AdmitMcpSession(
+            manager, operations, Detached("a-extra", "query-store"), 0, ceilingA, evictedA, Token);
+        McpQueryStoreTools.AdmitMcpSession(
+            manager, operations, Detached("b-extra", "query-store"), 0, ceilingB, evictedB, Token);
+        Assert.Equal(["old-0"], evictedA);
+        Assert.Equal(["old-1"], evictedB);
+
+        var exA = Assert.Throws<InvalidOperationException>(() => McpQueryStoreTools.AdmitMcpSession(
+            manager, operations, Detached("a-more", "query-store"), 0, ceilingA, evictedA, Token));
+        var exB = Assert.Throws<InvalidOperationException>(() => McpQueryStoreTools.AdmitMcpSession(
+            manager, operations, Detached("b-more", "query-store"), 0, ceilingB, evictedB, Token));
+
+        Assert.Equal(McpQueryStoreTools.NoRoomMessage, exA.Message);
+        Assert.Equal(McpQueryStoreTools.NoRoomMessage, exB.Message);
+        Assert.Equal(["old-0"], evictedA);
+        Assert.Equal(["old-1"], evictedB);
+        for (var index = 0; index < fill; index++)
+        {
+            Assert.NotNull(manager.GetSession($"a-{index}"));
+            Assert.NotNull(manager.GetSession($"b-{index}"));
+            Assert.False(manager.WasEvicted($"a-{index}"));
+            Assert.False(manager.WasEvicted($"b-{index}"));
+        }
+        Assert.NotNull(manager.GetSession("a-extra"));
+        Assert.NotNull(manager.GetSession("b-extra"));
+        Assert.Equal(PlanOperations.DefaultMaxSessions, manager.GetAllSessions().Count);
+    }
+
+    [Fact]
+    public void ACallStartedLater_CanCloseEarlierPlans_ButNotThoseOpenedSinceItStarted()
+    {
+        var manager = new PlanSessionManager();
+        var operations = new PlanOperations(manager);
+        OpenMcpCall(manager, operations, "old", PlanOperations.DefaultMaxSessions - 1);
+        var ceiling = manager.BeginMcpCall();
+        OpenMcpCall(manager, operations, "other", 1);
+
+        Assert.Equal(
+            Enumerable.Range(0, PlanOperations.DefaultMaxSessions - 1).Select(index => $"old-{index}").ToArray(),
+            manager.GetEvictableMcpSessions(ceiling).ToArray());
+        Assert.DoesNotContain("other-0", manager.GetEvictableMcpSessions(ceiling));
+        Assert.Contains("other-0", manager.GetEvictableMcpSessions(manager.BeginMcpCall()));
+    }
+
+    [Fact]
+    public void TheQueryText_IsChargedToTheBudget_AndGivenBackOnceOnClose()
+    {
+        var manager = new PlanSessionManager();
+        var operations = new PlanOperations(manager);
+        const int sourceBytes = 1000;
+        const int queryTextLength = 100_000;
+
+        var withoutText = Detached("plain", "query-store");
+        var withText = Detached("long", "query-store", new string('x', queryTextLength));
+        var plainEstimate = PlanOperations.EstimateSnapshotBytes(withoutText, sourceBytes, Token);
+        var longEstimate = PlanOperations.EstimateSnapshotBytes(withText, sourceBytes, Token);
+        Assert.Equal(plainEstimate + (2L * queryTextLength), longEstimate);
+
+        Assert.Equal(0, operations.RetainedEstimateBytes);
+        operations.AdmitSnapshot(withText, sourceBytes, Token);
+        Assert.Equal(longEstimate, operations.RetainedEstimateBytes);
+
+        Assert.True(operations.Close("long"));
+        Assert.Equal(0, operations.RetainedEstimateBytes);
+        Assert.False(operations.Close("long"));
+        Assert.Equal(0, operations.RetainedEstimateBytes);
+    }
+
+    [Fact]
+    public void AHugeQueryText_CountsTowardTheWholeBudgetLimit()
+    {
+        var manager = new PlanSessionManager();
+        var operations = new PlanOperations(manager);
+        OpenMcpCall(manager, operations, "keep", 2);
+        var evicted = new List<string>();
+
+        // 40 million characters are 80 MB of estimate, over the 64 MiB budget on their own.
+        var ex = Assert.Throws<InvalidOperationException>(() => McpQueryStoreTools.AdmitMcpSession(
+            manager,
+            operations,
+            Detached("huge", "query-store", new string('x', 40_000_000)),
+            0,
+            manager.BeginMcpCall(),
+            evicted,
+            Token));
+
+        Assert.Contains("too large", ex.Message, StringComparison.Ordinal);
+        Assert.Empty(evicted);
+        Assert.Equal(2, manager.GetAllSessions().Count);
+    }
+
+    [Fact]
+    public void APlanOverTheByteLimit_IsRefusedBeforeAnyParsing_WithAFixedMessage()
+    {
+        // Under the parser's character limit but over the byte limit: three bytes a character.
+        var multiByte = new string('€', 6_000_000);
+        Assert.True(multiByte.Length < PlanXml.MaxCharacters);
+        var ascii = new string('a', (int)PlanOperations.DefaultMaxPlanFileBytes + 1);
+
+        var multiByteEx = Assert.Throws<InvalidOperationException>(() => McpQueryStoreTools.MeasurePlanXml(multiByte));
+        var asciiEx = Assert.Throws<InvalidOperationException>(() => McpQueryStoreTools.MeasurePlanXml(ascii));
+
+        Assert.Equal(McpQueryStoreTools.PlanTooLargeMessage, multiByteEx.Message);
+        Assert.Equal(McpQueryStoreTools.PlanTooLargeMessage, asciiEx.Message);
+        Assert.Equal(15_000_000, McpQueryStoreTools.MeasurePlanXml(new string('€', 5_000_000)));
+        Assert.Equal(3, McpQueryStoreTools.MeasurePlanXml("abc"));
     }
 
     [Fact]
