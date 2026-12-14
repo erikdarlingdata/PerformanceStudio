@@ -307,7 +307,7 @@ else
             }
 
             result = ResultMapper.Map(parsedPlan, source);
-            textOutput = TextFormatter.Format(result);
+            textOutput = TextFormatter.Format(result, System.Globalization.CultureInfo.CurrentCulture);
             sourceLabel = source;
         }
         catch (System.Xml.XmlException ex)

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 
 namespace PlanViewer.Core.Output;
@@ -19,12 +20,16 @@ namespace PlanViewer.Core.Output;
 public static class ComparisonFormatter
 {
     /// <summary>
-    /// The text comparison report.
+    /// The text comparison report. Numbers are formatted with <paramref name="provider"/>, the
+    /// invariant culture when null: this text goes to the CLI and to MCP clients, and it must read
+    /// the same whatever the machine's regional settings are. A caller drawing the report on screen
+    /// for the person at the keyboard passes <see cref="CultureInfo.CurrentCulture"/>.
     /// </summary>
     public static string Compare(
         AnalysisResult planA, AnalysisResult planB,
-        string labelA, string labelB) =>
-        Compare(Build(planA, planB, labelA, labelB));
+        string labelA, string labelB,
+        IFormatProvider? provider = null) =>
+        Compare(Build(planA, planB, labelA, labelB, provider));
 
     /// <summary>
     /// The text report for a comparison that has already been built — for a caller holding the
@@ -45,8 +50,11 @@ public static class ComparisonFormatter
     /// </summary>
     public static ComparisonResult Build(
         AnalysisResult planA, AnalysisResult planB,
-        string labelA, string labelB)
+        string labelA, string labelB,
+        IFormatProvider? provider = null)
     {
+        provider ??= CultureInfo.InvariantCulture;
+
         string? note = null;
         if (planA.Summary.HasActualStats != planB.Summary.HasActualStats)
         {
@@ -65,7 +73,7 @@ public static class ComparisonFormatter
 
             if (match.A != null && match.B != null)
             {
-                statements.Add(BuildStatement(match.A, match.B, index));
+                statements.Add(BuildStatement(match.A, match.B, index, provider));
                 matchedPairs.Add((match.A, match.B));
             }
             else if (match.A != null)
@@ -84,7 +92,8 @@ public static class ComparisonFormatter
             LabelB = labelB,
             EstimatedPlanNote = note,
             Statements = statements,
-            Verdict = BuildVerdict(matchedPairs, statements.Count)
+            Verdict = BuildVerdict(matchedPairs, statements.Count, provider),
+            FormatProvider = provider
         };
     }
 
@@ -151,7 +160,7 @@ public static class ComparisonFormatter
             {
                 writer.WriteLine("    Plan A:");
                 foreach (var wait in statement.OrderedWaitsA)
-                    writer.WriteLine($"      - {wait.WaitType} {MetricFormatter.FormatDuration(wait.WaitTimeMs)}");
+                    writer.WriteLine($"      - {wait.WaitType} {MetricFormatter.FormatDuration(wait.WaitTimeMs, result.FormatProvider)}");
             }
             if (statement.OrderedWaitsA.Count > 0 && statement.OrderedWaitsB.Count > 0)
                 writer.WriteLine();
@@ -159,7 +168,7 @@ public static class ComparisonFormatter
             {
                 writer.WriteLine("    Plan B:");
                 foreach (var wait in statement.OrderedWaitsB)
-                    writer.WriteLine($"      - {wait.WaitType} {MetricFormatter.FormatDuration(wait.WaitTimeMs)}");
+                    writer.WriteLine($"      - {wait.WaitType} {MetricFormatter.FormatDuration(wait.WaitTimeMs, result.FormatProvider)}");
             }
         }
 
@@ -177,49 +186,64 @@ public static class ComparisonFormatter
             Presence = presence
         };
 
-    private static ComparisonStatement BuildStatement(StatementResult a, StatementResult b, int index)
+    private static ComparisonStatement BuildStatement(
+        StatementResult a, StatementResult b, int index, IFormatProvider provider)
     {
         var metrics = new List<ComparisonMetric>();
 
         // Estimated metrics (always available)
         AddMetric(metrics, "Estimated cost", a.EstimatedCost, b.EstimatedCost,
-            FormatCost, "cheaper", "costlier", ComparisonPolarity.LowerIsBetter);
+            v => FormatCost(v, provider), "cheaper", "costlier", ComparisonPolarity.LowerIsBetter, provider);
 
         /* Rows carry no verdict. The report has always said "fewer"/"more" and still does, but a
            plan estimating fewer rows is not a plan doing less work — very often it is the estimate
            getting worse, which is the opposite of an improvement. Size shown, colour withheld. */
         AddMetric(metrics, "Estimated rows", a.EstimatedRows, b.EstimatedRows,
-            FormatCount, "fewer", "more", ComparisonPolarity.None);
+            v => FormatCount(v, provider), "fewer", "more", ComparisonPolarity.None, provider);
 
         // Runtime (actual plans only)
         if (a.QueryTime != null || b.QueryTime != null)
         {
             AddMetric(metrics, "Runtime", a.QueryTime?.ElapsedTimeMs, b.QueryTime?.ElapsedTimeMs,
-                FormatDuration, "faster", "slower", ComparisonPolarity.LowerIsBetter);
+                v => FormatDuration(v, provider), "faster", "slower", ComparisonPolarity.LowerIsBetter, provider);
             AddMetric(metrics, "CPU time", a.QueryTime?.CpuTimeMs, b.QueryTime?.CpuTimeMs,
-                FormatDuration, "faster", "slower", ComparisonPolarity.LowerIsBetter);
+                v => FormatDuration(v, provider), "faster", "slower", ComparisonPolarity.LowerIsBetter, provider);
         }
+
+        /* Reads and the memory grant are runtime figures. A side that carries none (an estimated
+           plan, or a statement with no operator RunTimeInformation) did not read zero pages or get
+           a zero grant: it measured nothing. Passing zero for it printed "eliminated" or "new" with
+           a better/worse verdict for a change that never happened. A side without runtime data
+           passes null instead, which AddMetric shows as N/A with no change claimed.
+
+           "Has runtime data" is operator presence (an operator with ActualRows), not QueryTime:
+           an actual plan from before SQL Server 2016 has per-operator figures and no
+           QueryTimeStats, and its real reads must still be compared. */
+        var aHasRuntime = HasOperatorRuntimeData(a.OperatorTree);
+        var bHasRuntime = HasOperatorRuntimeData(b.OperatorTree);
 
         // I/O from operator tree
         var (aLogical, aPhysical) = SumTreeIO(a.OperatorTree);
         var (bLogical, bPhysical) = SumTreeIO(b.OperatorTree);
         if (aLogical > 0 || bLogical > 0)
-            AddMetric(metrics, "Logical reads", aLogical, bLogical,
-                FormatCount, "fewer", "more", ComparisonPolarity.LowerIsBetter);
+            AddMetric(metrics, "Logical reads",
+                aHasRuntime ? (double?)aLogical : null, bHasRuntime ? (double?)bLogical : null,
+                v => FormatCount(v, provider), "fewer", "more", ComparisonPolarity.LowerIsBetter, provider);
         if (aPhysical > 0 || bPhysical > 0)
-            AddMetric(metrics, "Physical reads", aPhysical, bPhysical,
-                FormatCount, "fewer", "more", ComparisonPolarity.LowerIsBetter);
+            AddMetric(metrics, "Physical reads",
+                aHasRuntime ? (double?)aPhysical : null, bHasRuntime ? (double?)bPhysical : null,
+                v => FormatCount(v, provider), "fewer", "more", ComparisonPolarity.LowerIsBetter, provider);
 
         // Memory grant
         if ((a.MemoryGrant != null && a.MemoryGrant.GrantedKB > 0) ||
             (b.MemoryGrant != null && b.MemoryGrant.GrantedKB > 0))
         {
-            var aGrantMB = a.MemoryGrant != null ? a.MemoryGrant.GrantedKB / 1024.0 : 0;
-            var bGrantMB = b.MemoryGrant != null ? b.MemoryGrant.GrantedKB / 1024.0 : 0;
+            double? aGrantMB = !aHasRuntime ? null : (a.MemoryGrant?.GrantedKB ?? 0) / 1024.0;
+            double? bGrantMB = !bHasRuntime ? null : (b.MemoryGrant?.GrantedKB ?? 0) / 1024.0;
             // Fixed at MB on both sides: a per-side scale would put "512 KB" opposite "2.1 GB"
             // and make the one line whose whole job is a side-by-side unreadable.
             AddMetric(metrics, "Memory grant", aGrantMB, bGrantMB,
-                FormatMegabytes, "less", "more", ComparisonPolarity.LowerIsBetter);
+                v => FormatMegabytes(v, provider), "less", "more", ComparisonPolarity.LowerIsBetter, provider);
         }
 
         // DOP — show raw values, no percentage
@@ -230,16 +254,16 @@ public static class ComparisonFormatter
                 Label = "DOP",
                 ValueA = a.DegreeOfParallelism,
                 ValueB = b.DegreeOfParallelism,
-                DisplayA = a.DegreeOfParallelism.ToString(),
-                DisplayB = b.DegreeOfParallelism.ToString(),
+                DisplayA = a.DegreeOfParallelism.ToString(provider),
+                DisplayB = b.DegreeOfParallelism.ToString(provider),
                 Direction = ComparisonDirection.Neutral,
                 Polarity = ComparisonPolarity.None
             });
         }
 
         // Warning and missing index counts
-        AddCount(metrics, "Warnings", a.Warnings.Count(w => !w.IsSuppressed), b.Warnings.Count(w => !w.IsSuppressed));
-        AddCount(metrics, "Missing indexes", a.MissingIndexes.Count, b.MissingIndexes.Count);
+        AddCount(metrics, "Warnings", a.Warnings.Count(w => !w.IsSuppressed), b.Warnings.Count(w => !w.IsSuppressed), provider);
+        AddCount(metrics, "Missing indexes", a.MissingIndexes.Count, b.MissingIndexes.Count, provider);
 
         var orderedWaitsA = a.WaitStats.OrderByDescending(w => w.WaitTimeMs).ToList();
         var orderedWaitsB = b.WaitStats.OrderByDescending(w => w.WaitTimeMs).ToList();
@@ -254,7 +278,7 @@ public static class ComparisonFormatter
             Metrics = metrics,
             OrderedWaitsA = orderedWaitsA,
             OrderedWaitsB = orderedWaitsB,
-            Waits = MergeWaits(orderedWaitsA, orderedWaitsB),
+            Waits = MergeWaits(orderedWaitsA, orderedWaitsB, provider),
             NetDirection = netDirection,
             NetBasis = netBasis
         };
@@ -291,7 +315,8 @@ public static class ComparisonFormatter
         double? valueA, double? valueB,
         Func<double, string> formatValue,
         string lowerWord, string higherWord,
-        ComparisonPolarity polarity)
+        ComparisonPolarity polarity,
+        IFormatProvider provider)
     {
         if (!valueA.HasValue && !valueB.HasValue) return;
 
@@ -340,7 +365,7 @@ public static class ComparisonFormatter
             var pct = Math.Abs((b - a) / a) * 100;
             if (pct > 9999) pct = 9999;
             deltaPercent = pct;
-            deltaLabel = $"{FormatPercent(pct)}% {(b < a ? lowerWord : higherWord)}";
+            deltaLabel = $"{FormatPercent(pct, provider)}% {(b < a ? lowerWord : higherWord)}";
         }
 
         metrics.Add(new ComparisonMetric
@@ -361,23 +386,24 @@ public static class ComparisonFormatter
     /// A count of findings. No percentage: one warning becoming three is not usefully "200% more",
     /// and a chip saying so would be the loudest thing on a card that has real percentages on it.
     /// </summary>
-    private static void AddCount(List<ComparisonMetric> metrics, string label, int countA, int countB)
+    private static void AddCount(
+        List<ComparisonMetric> metrics, string label, int countA, int countB, IFormatProvider provider)
     {
         if (countA == 0 && countB == 0) return;
 
         var difference = countB - countA;
         var deltaLabel =
             difference == 0 ? "no change"
-            : difference < 0 ? $"{Math.Abs(difference)} resolved"
-            : $"{difference} new";
+            : difference < 0 ? $"{Math.Abs(difference).ToString(provider)} resolved"
+            : $"{difference.ToString(provider)} new";
 
         metrics.Add(new ComparisonMetric
         {
             Label = label,
             ValueA = countA,
             ValueB = countB,
-            DisplayA = countA.ToString(),
-            DisplayB = countB.ToString(),
+            DisplayA = countA.ToString(provider),
+            DisplayB = countB.ToString(provider),
             DeltaLabel = deltaLabel,
             Direction = DirectionOf(countA, countB, ComparisonPolarity.LowerIsBetter),
             Polarity = ComparisonPolarity.LowerIsBetter
@@ -406,7 +432,8 @@ public static class ComparisonFormatter
     /// longest first; types only Plan B waited on follow, in theirs.
     /// </summary>
     private static List<ComparisonWait> MergeWaits(
-        IReadOnlyList<WaitStatResult> orderedA, IReadOnlyList<WaitStatResult> orderedB)
+        IReadOnlyList<WaitStatResult> orderedA, IReadOnlyList<WaitStatResult> orderedB,
+        IFormatProvider provider)
     {
         var totalsA = TotalsByType(orderedA);
         var totalsB = TotalsByType(orderedB);
@@ -417,7 +444,7 @@ public static class ComparisonFormatter
         foreach (var wait in orderedA.Concat(orderedB))
         {
             if (seen.Add(wait.WaitType))
-                waits.Add(BuildWait(wait.WaitType, totalsA, totalsB));
+                waits.Add(BuildWait(wait.WaitType, totalsA, totalsB, provider));
         }
 
         return waits;
@@ -429,7 +456,8 @@ public static class ComparisonFormatter
             .ToDictionary(group => group.Key, group => group.Sum(wait => wait.WaitTimeMs), StringComparer.Ordinal);
 
     private static ComparisonWait BuildWait(
-        string waitType, Dictionary<string, long> totalsA, Dictionary<string, long> totalsB)
+        string waitType, Dictionary<string, long> totalsA, Dictionary<string, long> totalsB,
+        IFormatProvider provider)
     {
         var hasA = totalsA.TryGetValue(waitType, out var msA);
         var hasB = totalsB.TryGetValue(waitType, out var msB);
@@ -460,7 +488,7 @@ public static class ComparisonFormatter
                 var pct = Math.Abs((double)(msB - msA) / msA) * 100;
                 if (pct > 9999) pct = 9999;
                 deltaPercent = pct;
-                deltaLabel = $"{FormatPercent(pct)}% {(msB < msA ? "less" : "more")}";
+                deltaLabel = $"{FormatPercent(pct, provider)}% {(msB < msA ? "less" : "more")}";
                 direction = msB < msA ? ComparisonDirection.Better : ComparisonDirection.Worse;
             }
         }
@@ -480,8 +508,8 @@ public static class ComparisonFormatter
             WaitType = waitType,
             WaitTimeMsA = hasA ? msA : null,
             WaitTimeMsB = hasB ? msB : null,
-            DisplayA = hasA ? MetricFormatter.FormatDuration(msA) : AbsentValue,
-            DisplayB = hasB ? MetricFormatter.FormatDuration(msB) : AbsentValue,
+            DisplayA = hasA ? MetricFormatter.FormatDuration(msA, provider) : AbsentValue,
+            DisplayB = hasB ? MetricFormatter.FormatDuration(msB, provider) : AbsentValue,
             DeltaLabel = deltaLabel,
             DeltaPercent = deltaPercent,
             Direction = direction
@@ -500,7 +528,8 @@ public static class ComparisonFormatter
     /// there is nothing to be a percentage of, and there is no verdict at all.</para>
     /// </summary>
     private static ComparisonVerdict? BuildVerdict(
-        IReadOnlyList<(StatementResult A, StatementResult B)> matchedPairs, int totalStatements)
+        IReadOnlyList<(StatementResult A, StatementResult B)> matchedPairs, int totalStatements,
+        IFormatProvider provider)
     {
         if (matchedPairs.Count == 0) return null;
 
@@ -545,7 +574,7 @@ public static class ComparisonFormatter
            the same statements, the sentence names what it actually covered. */
         var scope = matchedPairs.Count == totalStatements
             ? "overall"
-            : $"across the {matchedPairs.Count} statement{(matchedPairs.Count == 1 ? "" : "s")} both plans share";
+            : $"across the {matchedPairs.Count.ToString(provider)} statement{(matchedPairs.Count == 1 ? "" : "s")} both plans share";
 
         var qualifier = basis == "estimated cost" ? " (estimated cost)" : "";
 
@@ -567,7 +596,7 @@ public static class ComparisonFormatter
         var improved = valueB < valueA;
         return new ComparisonVerdict
         {
-            Text = $"Plan B is {FormatPercent(pct)}% {(improved ? betterWord : worseWord)} {scope}{qualifier}",
+            Text = $"Plan B is {FormatPercent(pct, provider)}% {(improved ? betterWord : worseWord)} {scope}{qualifier}",
             Direction = improved ? ComparisonDirection.Better : ComparisonDirection.Worse,
             Basis = basis
         };
@@ -603,7 +632,36 @@ public static class ComparisonFormatter
             }
         }
 
-        // Pass 2: positional fallback for unmatched
+        /* Pass 2: statements with no hash match (a statement that carries no QueryHash, such as a
+           SET, or one whose hash changed) pair on equal statement text, in order. Pairing them by
+           absolute index alone put a statement that moved in one batch against whatever sat at the
+           same index in the other, reporting a moved statement as one removed and one added. */
+        var textKeys = new Dictionary<string, Queue<int>>(StringComparer.Ordinal);
+        for (int j = 0; j < planB.Statements.Count; j++)
+        {
+            if (usedB.Contains(j)) continue;
+            var key = NormalizeStatementText(planB.Statements[j].StatementText);
+            if (key.Length == 0) continue;
+            if (!textKeys.TryGetValue(key, out var queue))
+                textKeys[key] = queue = new Queue<int>();
+            queue.Enqueue(j);
+        }
+
+        for (int i = 0; i < planA.Statements.Count; i++)
+        {
+            if (usedA.Contains(i)) continue;
+            var key = NormalizeStatementText(planA.Statements[i].StatementText);
+            if (key.Length == 0) continue;
+            if (textKeys.TryGetValue(key, out var queue) && queue.Count > 0)
+            {
+                var j = queue.Dequeue();
+                matches.Add(new StatementMatch(planA.Statements[i], planB.Statements[j]));
+                usedA.Add(i);
+                usedB.Add(j);
+            }
+        }
+
+        // Then the positional fallback for whatever is still unmatched
         int maxCount = Math.Max(planA.Statements.Count, planB.Statements.Count);
         for (int i = 0; i < maxCount; i++)
         {
@@ -619,6 +677,13 @@ public static class ComparisonFormatter
         return matches;
     }
 
+    /// <summary>Statement text with runs of white space collapsed, so two copies of one statement
+    /// that differ only in line breaks or indentation still pair.</summary>
+    private static string NormalizeStatementText(string? text) =>
+        string.IsNullOrWhiteSpace(text)
+            ? ""
+            : System.Text.RegularExpressions.Regex.Replace(text.Trim(), @"\s+", " ");
+
     // --- Helpers -------------------------------------------------------------------------------
 
     /// <summary>What a side shows when it has no value at all. Text-report rows say "N/A"; this is
@@ -628,10 +693,14 @@ public static class ComparisonFormatter
     // The per-metric display shapes. Costs and durations go through the shared
     // MetricFormatter so a number reads the same here as it does in the properties
     // panel; counts and megabytes are local because nothing else displays them.
-    private static string FormatCost(double cost) => MetricFormatter.FormatCost(cost);
-    private static string FormatDuration(double ms) => MetricFormatter.FormatDuration((long)ms);
-    private static string FormatCount(double count) => count.ToString("N0");
-    private static string FormatMegabytes(double mb) => mb.ToString("N1") + " MB";
+    private static string FormatCost(double cost, IFormatProvider provider) =>
+        MetricFormatter.FormatCost(cost, provider);
+    private static string FormatDuration(double ms, IFormatProvider provider) =>
+        MetricFormatter.FormatDuration((long)ms, provider);
+    private static string FormatCount(double count, IFormatProvider provider) =>
+        count.ToString("N0", provider);
+    private static string FormatMegabytes(double mb, IFormatProvider provider) =>
+        mb.ToString("N1", provider) + " MB";
 
     /// <summary>
     /// Percentages keep one decimal until they reach three digits, where the decimal is noise —
@@ -642,12 +711,34 @@ public static class ComparisonFormatter
     /// 2,400ms to 1ms did not do. That last tenth is the difference between a near-total win and a
     /// claim the numbers do not support, so it rounds down to 99.9 instead of up to a falsehood.</para>
     /// </summary>
-    private static string FormatPercent(double pct)
+    private static string FormatPercent(double pct, IFormatProvider provider)
     {
-        if (pct >= 100) return $"{pct:N0}";
+        if (pct >= 100) return pct.ToString("N0", provider);
 
         var rounded = Math.Round(pct, 1, MidpointRounding.AwayFromZero);
-        return rounded >= 100 ? $"{99.9:N1}" : $"{rounded:N1}";
+        return rounded >= 100 ? 99.9.ToString("N1", provider) : rounded.ToString("N1", provider);
+    }
+
+    /// <summary>
+    /// Whether any operator under <paramref name="root"/> has runtime figures. The mapper fills
+    /// <see cref="OperatorResult.ActualRows"/> only for an operator that had RunTimeInformation, so
+    /// a non-null value is presence, whatever the number says.
+    /// </summary>
+    private static bool HasOperatorRuntimeData(OperatorResult? root)
+    {
+        if (root == null) return false;
+
+        // An explicit stack: plan trees can be deep (#430).
+        var pending = new Stack<OperatorResult>();
+        pending.Push(root);
+        while (pending.TryPop(out var node))
+        {
+            if (node.ActualRows != null) return true;
+            foreach (var child in node.Children)
+                pending.Push(child);
+        }
+
+        return false;
     }
 
     private static (long logicalReads, long physicalReads) SumTreeIO(OperatorResult? root)

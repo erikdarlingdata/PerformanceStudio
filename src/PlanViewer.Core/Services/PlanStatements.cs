@@ -119,6 +119,41 @@ public static class PlanStatements
     private const string NoStatements = "Could not parse any statements from the plan XML";
 
     /// <summary>
+    /// Whether <paramref name="statement"/> carries runtime figures: a QueryTimeStats element, or
+    /// at least one operator with RunTimeInformation. The operator test is by presence, not by a
+    /// value above zero, because an actual plan from before SQL Server 2016, or a last-actual plan
+    /// from sys.dm_exec_query_plan_stats, has per-operator figures and no QueryTimeStats, and an
+    /// actual plan whose operators all read zero rows is still an actual plan.
+    ///
+    /// <para>This is the one definition of "actual plan": the analysis summary's flag and the
+    /// desktop session's flag both come from it, so they cannot disagree about a plan shape.</para>
+    /// </summary>
+    public static bool HasActualStats(PlanStatement statement)
+    {
+        if (statement.QueryTimeStats != null)
+            return true;
+
+        // An explicit stack: plan trees can be deep (#430).
+        var pending = new Stack<PlanNode>();
+        if (statement.RootNode != null)
+            pending.Push(statement.RootNode);
+
+        while (pending.TryPop(out var node))
+        {
+            if (node.HasActualStats)
+                return true;
+            foreach (var child in node.Children)
+                pending.Push(child);
+        }
+
+        return false;
+    }
+
+    /// <summary>True when any of <paramref name="statements"/> carries runtime figures.</summary>
+    public static bool HasActualStats(IEnumerable<PlanStatement> statements) =>
+        statements.Any(s => HasActualStats(s));
+
+    /// <summary>
     /// The message to show when <paramref name="plan"/> has no statement to analyze, or null when it
     /// has at least one. XML that is well formed but is not a showplan, and a showplan with no
     /// statements, both parse without a <see cref="ParsedPlan.ParseError"/> and reach this state.

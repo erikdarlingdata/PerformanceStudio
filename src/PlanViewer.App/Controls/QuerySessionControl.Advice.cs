@@ -40,7 +40,7 @@ public partial class QuerySessionControl : UserControl
         var (analysis, viewer) = GetCurrentAnalysisWithViewer();
         if (analysis == null) { SetErrorStatus("No plan to analyze"); return; }
 
-        var text = TextFormatter.Format(analysis);
+        var text = TextFormatter.Format(analysis, System.Globalization.CultureInfo.CurrentCulture);
         ShowAdviceWindow("Advice for Humans", text, analysis, viewer);
     }
 

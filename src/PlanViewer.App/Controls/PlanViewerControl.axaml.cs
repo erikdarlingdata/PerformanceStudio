@@ -756,7 +756,7 @@ public partial class PlanViewerControl : UserControl
             Plan = _currentPlan,
             QueryText = queryText,
             StatementCount = everyStatement.Count,
-            HasActualStats = everyStatement.Any(e => e.Statement.QueryTimeStats != null),
+            HasActualStats = PlanStatements.HasActualStats(everyStatement.Select(e => e.Statement)),
             WarningCount = warningCount,
             CriticalWarningCount = criticalCount,
             MissingIndexCount = _currentPlan.AllMissingIndexes.Count

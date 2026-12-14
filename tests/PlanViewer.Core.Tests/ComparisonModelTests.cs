@@ -153,12 +153,15 @@ public class ComparisonModelTests
     [Fact]
     public void AMetricArrivingFromNothingIsWorseAndOneGoingToNothingIsBetter()
     {
-        var appeared = Metric(Compare(Plan(Statement()), Plan(Statement(grantKb: 4096))), "Memory grant");
+        // Both sides carry runtime figures, so a zero grant is a measured zero and the change is real.
+        var appeared = Metric(
+            Compare(Plan(Statement(runtime: true)), Plan(Statement(grantKb: 4096, runtime: true))), "Memory grant");
         Assert.Equal("new", appeared.DeltaLabel);
         Assert.Null(appeared.DeltaPercent);
         Assert.Equal(ComparisonDirection.Worse, appeared.Direction);
 
-        var gone = Metric(Compare(Plan(Statement(grantKb: 4096)), Plan(Statement())), "Memory grant");
+        var gone = Metric(
+            Compare(Plan(Statement(grantKb: 4096, runtime: true)), Plan(Statement(runtime: true))), "Memory grant");
         Assert.Equal("eliminated", gone.DeltaLabel);
         Assert.Equal(ComparisonDirection.Better, gone.Direction);
     }
@@ -207,6 +210,107 @@ public class ComparisonModelTests
 
         // Equal on both sides, so it is a row that exists and says nothing happened.
         Assert.Equal(ComparisonDirection.Neutral, Metric(result, "Physical reads").Direction);
+    }
+
+    [Fact]
+    public void ReadsAndGrantAgainstAPlanWithNoRuntimeDataClaimNothingAtAll()
+    {
+        // Plan B is an estimated plan: no operator carries runtime figures. It did not read zero
+        // pages and was not granted zero memory, so there is nothing to call "eliminated" or "new".
+        var result = Compare(
+            Plan(Statement(io: (Logical: 400, Physical: 10), grantKb: 4096)),
+            Plan(Statement()));
+
+        foreach (var label in new[] { "Logical reads", "Physical reads", "Memory grant" })
+        {
+            var metric = Metric(result, label);
+            Assert.NotEqual("N/A", metric.DisplayA);
+            Assert.Equal("N/A", metric.DisplayB);
+            Assert.Null(metric.DeltaLabel);
+            Assert.Null(metric.DeltaPercent);
+            Assert.Equal(ComparisonDirection.Neutral, metric.Direction);
+        }
+
+        // And the other way round: the estimated plan on the left.
+        var reversed = Compare(
+            Plan(Statement()),
+            Plan(Statement(io: (Logical: 400, Physical: 10), grantKb: 4096)));
+
+        foreach (var label in new[] { "Logical reads", "Physical reads", "Memory grant" })
+        {
+            var metric = Metric(reversed, label);
+            Assert.Equal("N/A", metric.DisplayA);
+            Assert.Null(metric.DeltaLabel);
+            Assert.Equal(ComparisonDirection.Neutral, metric.Direction);
+        }
+    }
+
+    [Fact]
+    public void AnActualPlanWithNoQueryTimeStillComparesItsReadsAgainstAnotherActualPlan()
+    {
+        // Runtime data is judged by operator presence, not by QueryTimeStats: a plan from before
+        // SQL Server 2016 has per-operator reads and no statement-level times.
+        var a = Statement(io: (Logical: 400, Physical: 10));
+        var b = Statement(io: (Logical: 100, Physical: 10));
+        Assert.Null(a.QueryTime);
+        Assert.Null(b.QueryTime);
+
+        var logical = Metric(Compare(Plan(a), Plan(b)), "Logical reads");
+
+        Assert.Equal("75.0% fewer", logical.DeltaLabel);
+        Assert.Equal(ComparisonDirection.Better, logical.Direction);
+    }
+
+    // --- Statement pairing ---------------------------------------------------------------------
+
+    [Fact]
+    public void AStatementWithNoHashThatMovedStillPairsWithItsOwnText()
+    {
+        // A = [select, SET], B = [SET, select]. The select pairs on its hash. The SET has no hash,
+        // so it used to be paired by absolute index: B's SET (index 0) against nothing, A's SET
+        // (index 1) against nothing, two "only in" blocks for one unchanged statement.
+        var result = Compare(
+            Plan(
+                Statement(hash: "0xAA", text: "select 1;"),
+                Statement(hash: "", text: "SET NOCOUNT ON;")),
+            Plan(
+                Statement(hash: "", text: "SET NOCOUNT ON;"),
+                Statement(hash: "0xAA", text: "select 1;")));
+
+        Assert.Equal(2, result.Statements.Count);
+        Assert.All(result.Statements, statement => Assert.Equal(StatementPresence.Both, statement.Presence));
+        Assert.Equal(
+            ["select 1;", "SET NOCOUNT ON;"],
+            result.Statements.Select(statement => statement.StatementText));
+    }
+
+    [Fact]
+    public void StatementsWhoseHashChangedPairOnEqualTextBeforeFallingBackToPosition()
+    {
+        var result = Compare(
+            Plan(
+                Statement(hash: "0x01", text: "select a from t;"),
+                Statement(hash: "0x02", text: "select b from t;")),
+            Plan(
+                Statement(hash: "0x12", text: "select b from t;"),
+                Statement(hash: "0x11", text: "select a from t;")));
+
+        Assert.Equal(2, result.Statements.Count);
+        Assert.All(result.Statements, statement => Assert.Equal(StatementPresence.Both, statement.Presence));
+        Assert.Equal(
+            ["select a from t;", "select b from t;"],
+            result.Statements.Select(statement => statement.StatementText));
+    }
+
+    [Fact]
+    public void StatementsWithNothingInCommonStillPairByPosition()
+    {
+        var result = Compare(
+            Plan(Statement(hash: "0x01", text: "select a from t;")),
+            Plan(Statement(hash: "0x11", text: "select z from u;")));
+
+        var only = Assert.Single(result.Statements);
+        Assert.Equal(StatementPresence.Both, only.Presence);
     }
 
     // --- Waits ---------------------------------------------------------------------------------
@@ -485,6 +589,7 @@ public class ComparisonModelTests
         int missingIndexes = 0,
         (string Type, long Ms)[]? waits = null,
         (long Logical, long Physical)? io = null,
+        bool runtime = false,
         string text = "select 1;")
     {
         var statement = new StatementResult
@@ -526,6 +631,7 @@ public class ComparisonModelTests
             {
                 NodeId = 0,
                 PhysicalOp = "Select",
+                ActualRows = 1,
                 ActualLogicalReads = io.Value.Logical / 4,
                 ActualPhysicalReads = io.Value.Physical / 2,
                 Children =
@@ -534,12 +640,17 @@ public class ComparisonModelTests
                     {
                         NodeId = 1,
                         PhysicalOp = "Index Scan",
+                        ActualRows = 1,
                         ActualLogicalReads = io.Value.Logical - (io.Value.Logical / 4),
                         ActualPhysicalReads = io.Value.Physical - (io.Value.Physical / 2)
                     }
                 }
             };
         }
+
+        // An operator with ActualRows is how the mapper marks "this plan carries RunTimeInformation".
+        if (runtime && statement.OperatorTree == null)
+            statement.OperatorTree = new OperatorResult { NodeId = 0, PhysicalOp = "Select", ActualRows = 0 };
 
         return statement;
     }
