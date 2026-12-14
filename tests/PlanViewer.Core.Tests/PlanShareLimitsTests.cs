@@ -186,9 +186,25 @@ public class PlanShareLimitsTests
     [Fact]
     public void Budgets_AGlobalBudgetIsSeveralClientsWorth_SoOneClientCannotSpendItAlone()
     {
-        Assert.True(ShareLimits.ClientDailyBytes * 4 <= ShareLimits.GlobalDailyBytes);
+        // One client takes at most a fifth of the global short budget and a third of the long one
+        Assert.True(ShareLimits.ClientDailyBytes * 5 <= ShareLimits.GlobalDailyBytes);
         Assert.True(ShareLimits.ClientLongDailyBytes * 3 <= ShareLimits.GlobalLongDailyBytes);
         Assert.True(ShareLimits.ClientDailyEvents * 10 <= ShareLimits.GlobalDailyEvents);
+    }
+
+    [Fact]
+    public void Budgets_ALongLivedClientBudget_IsAtLeastOneMiB_AboveTheLargestLongLivedShareSeen()
+    {
+        const long largestLongLivedShareSeen = 589 * 1024;
+        Assert.True(ShareLimits.ClientLongDailyBytes >= 1024 * 1024);
+        Assert.True(ShareLimits.ClientLongDailyBytes > largestLongLivedShareSeen);
+    }
+
+    [Fact]
+    public void StoreLimit_IsTheLimitTheSumsInTheComment_AreWrittenFor()
+    {
+        Assert.Equal(365, ShareLimits.MaxTtlDays);
+        Assert.Equal(1800L * 1024 * 1024, StorageCheck.DefaultMaxBytes);
     }
 
     // --- Daily budget by lifetime ---
@@ -208,7 +224,7 @@ public class PlanShareLimitsTests
         if (expected == HttpStatusCode.ServiceUnavailable)
         {
             Assert.Equal(
-                "Sharing for more than 7 days has reached today's overall limit. Please choose a shorter expiry or try again tomorrow.",
+                "Sharing for more than 7 days has reached today's overall limit. Please choose an expiry of 7 days or less, or try again tomorrow.",
                 ErrorText(reply));
             Assert.Equal(0, app.Count("plans"));
         }
@@ -275,7 +291,7 @@ public class PlanShareLimitsTests
         Assert.Equal(HttpStatusCode.OK, a1);
         Assert.Equal(HttpStatusCode.TooManyRequests, a2);
         Assert.Equal(
-            "Daily limit for sharing more than 7 days reached for your network. Please choose a shorter expiry or try again tomorrow.",
+            "Daily limit for sharing more than 7 days reached for your network. Please choose an expiry of 7 days or less, or try again tomorrow.",
             ErrorText(reply));
         for (var i = 2; i <= 3; i++)
         {
@@ -335,9 +351,9 @@ public class PlanShareLimitsTests
     // --- The lifetime ---
 
     [Theory]
-    [InlineData(365)]
-    [InlineData(91)]
-    public async Task Share_ALifetimeOver90Days_IsShortenedTo90(int ttlDays)
+    [InlineData(366)]
+    [InlineData(1000)]
+    public async Task Share_ALifetimeOver365Days_IsShortenedTo365(int ttlDays)
     {
         using var app = new PlanShareApp();
         var before = DateTime.UtcNow;
@@ -349,8 +365,28 @@ public class PlanShareLimitsTests
         var expires = doc.RootElement.GetProperty("expires_at").GetString();
         Assert.Contains(expires, new[]
         {
-            before.AddDays(90).ToString("yyyy-MM-dd"),
-            DateTime.UtcNow.AddDays(90).ToString("yyyy-MM-dd")
+            before.AddDays(365).ToString("yyyy-MM-dd"),
+            DateTime.UtcNow.AddDays(365).ToString("yyyy-MM-dd")
+        });
+    }
+
+    [Theory]
+    [InlineData(180)]
+    [InlineData(365)]
+    public async Task Share_ALongLifetimeUpTo365Days_IsAcceptedAsAsked(int ttlDays)
+    {
+        using var app = new PlanShareApp();
+        var before = DateTime.UtcNow;
+
+        var (status, reply) = await Send(app.CreateClient(), "/api/share", Caller, $$"""{"result":{},"ttl_days":{{ttlDays}}}""");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        using var doc = JsonDocument.Parse(reply);
+        var expires = doc.RootElement.GetProperty("expires_at").GetString();
+        Assert.Contains(expires, new[]
+        {
+            before.AddDays(ttlDays).ToString("yyyy-MM-dd"),
+            DateTime.UtcNow.AddDays(ttlDays).ToString("yyyy-MM-dd")
         });
     }
 

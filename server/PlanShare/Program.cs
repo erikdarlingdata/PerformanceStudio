@@ -76,13 +76,13 @@ var analyticsRateLimiter = new RateLimiter(maxRequests: 30, windowSeconds: 60);
 var readRateLimiter = new RateLimiter(maxRequests: 120, windowSeconds: 60);
 
 // --- Storage limit and daily upload budget ---
-// Shares are refused (507) once the database uses 1,600 MiB of pages (see StorageCheck.DefaultMaxBytes
+// Shares are refused (507) once the database uses 1,800 MiB of pages (see StorageCheck.DefaultMaxBytes
 // for the sums: the 40 GB disk also holds 14 nightly dumps of the database and the deploy copies).
 // Four budgets cap the plan data stored per UTC day, split by how long a share lives, because a share
-// can live for 90 days and a flood of long-lived shares would otherwise fill the store and refuse every
+// can live for 365 days and a flood of long-lived shares would otherwise fill the store and refuse every
 // new share until they expire. The values are in ShareLimits:
-//   - shares of up to 7 days: 16 MiB a day for each client key, 80 MiB a day for all clients together.
-//   - shares over 7 days: 2 MiB a day for each client key, 6 MiB a day for all clients together.
+//   - shares of up to 7 days: 7 MiB a day for each client key, 36 MiB a day for all clients together.
+//   - shares over 7 days: 1 MiB a day for each client key, 3 MiB a day for all clients together.
 // A client key past its own budget gets 429, and a spent global budget gives 503. A client's allowance
 // is a small part of the global one, so one client cannot use up everyone's sharing for the day. A
 // share is charged at least ShareLimits.MinShareCharge bytes, because a stored row costs about 150 bytes
@@ -95,9 +95,9 @@ var readRateLimiter = new RateLimiter(maxRequests: 120, windowSeconds: 60);
 const string GlobalBudgetKey = "all";
 const string GlobalLongBudgetKey = "all-long";
 const string ClientBudgetMessage = "Daily sharing limit reached for your network. Please try again tomorrow.";
-const string ClientLongBudgetMessage = "Daily limit for sharing more than 7 days reached for your network. Please choose a shorter expiry or try again tomorrow.";
+const string ClientLongBudgetMessage = "Daily limit for sharing more than 7 days reached for your network. Please choose an expiry of 7 days or less, or try again tomorrow.";
 const string GlobalBudgetMessage = "Plan sharing has reached today's overall limit. Please try again tomorrow.";
-const string GlobalLongBudgetMessage = "Sharing for more than 7 days has reached today's overall limit. Please choose a shorter expiry or try again tomorrow.";
+const string GlobalLongBudgetMessage = "Sharing for more than 7 days has reached today's overall limit. Please choose an expiry of 7 days or less, or try again tomorrow.";
 const string BusyMessage = "Plan sharing is busy right now. Please try again in a moment.";
 
 // Share bodies read at once. Each costs up to about 30 MB of memory (see ShareGate), and the host has
