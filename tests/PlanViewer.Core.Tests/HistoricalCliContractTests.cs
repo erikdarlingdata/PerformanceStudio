@@ -112,7 +112,7 @@ public sealed class HistoricalCliContractTests
             "PlanViewer.Cli",
             "bin",
             configuration,
-            "net10.0",
+            "net11.0",
             "planview.dll");
         Assert.True(File.Exists(cliAssembly), $"CLI assembly not found: {cliAssembly}");
 

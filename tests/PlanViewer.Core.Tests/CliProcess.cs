@@ -25,7 +25,7 @@ internal static class CliProcess
     {
         var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent?.Name ?? "Release";
         var cliAssembly = Path.Combine(
-            FindSolutionRoot(), "src", "PlanViewer.Cli", "bin", configuration, "net10.0", "planview.dll");
+            FindSolutionRoot(), "src", "PlanViewer.Cli", "bin", configuration, "net11.0", "planview.dll");
         Assert.True(File.Exists(cliAssembly), $"CLI assembly not found: {cliAssembly}");
 
         var startInfo = new ProcessStartInfo("dotnet")
