@@ -143,6 +143,67 @@ public sealed class McpSessionEvictionTests
     }
 
     [Fact]
+    public void APlanLargerThanTheWholeBudget_ClosesNothing_AndSaysItIsTooLarge()
+    {
+        var manager = new PlanSessionManager();
+        var operations = new PlanOperations(manager);
+        OpenMcpCall(manager, operations, "keep", 3);
+
+        // 16 MiB of source is 32 MiB of estimate, and 10000 operators add 40 MiB: over the 64 MiB budget alone.
+        var oversized = Detached("oversized", "query-store");
+        var root = new PlanViewer.Core.Output.OperatorResult();
+        for (var index = 0; index < 10_000; index++)
+            root.Children.Add(new PlanViewer.Core.Output.OperatorResult());
+        oversized.Analysis!.Statements.Add(new PlanViewer.Core.Output.StatementResult { OperatorTree = root });
+        var evicted = new List<string>();
+
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => McpQueryStoreTools.AdmitMcpSession(
+                manager,
+                operations,
+                oversized,
+                16L * 1024 * 1024,
+                new HashSet<string>(StringComparer.Ordinal),
+                evicted,
+                Token));
+
+        Assert.Contains("too large", ex.Message, StringComparison.Ordinal);
+        Assert.Empty(evicted);
+        Assert.Equal(3, manager.GetAllSessions().Count);
+        for (var index = 0; index < 3; index++)
+        {
+            Assert.NotNull(manager.GetSession($"keep-{index}"));
+            Assert.False(manager.WasEvicted($"keep-{index}"));
+        }
+        Assert.Null(manager.GetSession("oversized"));
+    }
+
+    [Fact]
+    public void ADuplicateSessionId_ClosesNothing_AndReportsTheRealError()
+    {
+        var manager = new PlanSessionManager();
+        var operations = new PlanOperations(manager);
+        OpenMcpCall(manager, operations, "keep", 3);
+        var evicted = new List<string>();
+
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => McpQueryStoreTools.AdmitMcpSession(
+                manager,
+                operations,
+                Detached("keep-1", "query-store"),
+                0,
+                new HashSet<string>(StringComparer.Ordinal),
+                evicted,
+                Token));
+
+        Assert.Contains("already registered", ex.Message, StringComparison.Ordinal);
+        Assert.Empty(evicted);
+        Assert.Equal(3, manager.GetAllSessions().Count);
+        for (var index = 0; index < 3; index++)
+            Assert.False(manager.WasEvicted($"keep-{index}"));
+    }
+
+    [Fact]
     public void AFullCatalogOfDesktopTabs_IsNeverEvicted()
     {
         var manager = new PlanSessionManager();

@@ -354,9 +354,11 @@ public sealed class McpQueryStoreTools
     /// <summary>
     /// Admits a Query Store plan as an MCP-owned session. When the session count or the retained-bytes
     /// budget has no room, closes the oldest MCP-owned session from an earlier call and tries again,
-    /// recording each closed id in <paramref name="evicted"/>. Sessions in <paramref name="openedByThisCall"/>
-    /// and desktop-owned sessions are never closed, so a plan that still has no room fails with a
-    /// message that says why.
+    /// recording each closed id in <paramref name="evicted"/>. Only those two refusals lead to a close,
+    /// and a plan that alone is over the whole budget closes nothing. Sessions in
+    /// <paramref name="openedByThisCall"/> and desktop-owned sessions are never closed, so a plan that
+    /// still has no room fails with a message that says why. Any other failure, such as a duplicate
+    /// session id, propagates with its own message and closes nothing.
     /// </summary>
     internal static void AdmitMcpSession(
         PlanSessionManager sessionManager,
@@ -369,26 +371,31 @@ public sealed class McpQueryStoreTools
     {
         while (true)
         {
-            try
+            var result = operations.TryAdmitSnapshot(session, sourceBytes, cancellationToken, out _);
+            switch (result)
             {
-                operations.AdmitSnapshot(session, sourceBytes, cancellationToken);
-                sessionManager.MarkMcpOwned(session.SessionId);
-                openedByThisCall.Add(session.SessionId);
-                return;
-            }
-            catch (InvalidOperationException ex)
-            {
-                var closed = sessionManager.EvictOldestMcpOwned(operations, openedByThisCall);
-                if (closed is null)
-                {
-                    throw new InvalidOperationException(
-                        "No room to open this plan: the open plans in the application (its own tabs and " +
-                        "the plans from this call) fill the session limit or the memory budget. " +
-                        "Close plans in the application, or ask for fewer plans.",
-                        ex);
-                }
+                case PlanOperations.PlanAdmissionResult.Admitted:
+                    sessionManager.MarkMcpOwned(session.SessionId);
+                    openedByThisCall.Add(session.SessionId);
+                    return;
 
-                evicted.Add(closed);
+                case PlanOperations.PlanAdmissionResult.TooLargeForBudget:
+                    throw new InvalidOperationException(
+                        "This plan is too large to open: its estimated memory use is over the whole " +
+                        "retained-analysis budget, so closing other plans would not make room for it.");
+
+                default:
+                    var closed = sessionManager.EvictOldestMcpOwned(operations, openedByThisCall);
+                    if (closed is null)
+                    {
+                        throw new InvalidOperationException(
+                            "No room to open this plan: the open plans in the application (its own tabs and " +
+                            "the plans from this call) fill the session limit or the memory budget. " +
+                            "Close plans in the application, or ask for fewer plans.");
+                    }
+
+                    evicted.Add(closed);
+                    break;
             }
         }
     }
