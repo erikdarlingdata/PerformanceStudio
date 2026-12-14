@@ -76,6 +76,31 @@ public class SqlEditorTextTests
     public void AClosedStringIsBehindTheCaret(string text) =>
         Assert.Equal(SqlCaretContext.Code, At(text));
 
+    [Theory]
+    [InlineData("SELECT * FROM [O'Brien] WHERE sel|")]
+    [InlineData("SELECT * FROM \"O'Brien\" WHERE sel|")]
+    [InlineData("SELECT [a--b] sel|")]
+    [InlineData("SELECT [a/*b] sel|")]
+    [InlineData("SELECT [a]]'b] sel|")]
+    [InlineData("SELECT \"a\"\"'b\" sel|")]
+    public void AnApostropheOrCommentMarkerInsideAQuotedNameIsPartOfTheName(string text) =>
+        Assert.Equal(SqlCaretContext.Code, At(text));
+
+    [Theory]
+    [InlineData("SELECT [O'Br|")]
+    [InlineData("SELECT \"O'Br|")]
+    [InlineData("SELECT [a]]b|")]
+    public void InsideAnOpenQuotedNameTheCaretIsInAQuotedName(string text) =>
+        Assert.Equal(SqlCaretContext.QuotedName, At(text));
+
+    [Fact]
+    public void ABracketInsideAStringOrCommentDoesNotOpenAName()
+    {
+        Assert.Equal(SqlCaretContext.Code, At("SELECT '[' sel|"));
+        Assert.Equal(SqlCaretContext.Code, At("-- [\nSELECT sel|"));
+        Assert.Equal(SqlCaretContext.Code, At("/* [ */ SELECT sel|"));
+    }
+
     [Fact]
     public void TwoDashesInsideAStringAreNotAComment() =>
         Assert.Equal(SqlCaretContext.Code, At("SELECT 'a -- b' sel|"));

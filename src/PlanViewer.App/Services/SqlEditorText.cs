@@ -17,6 +17,9 @@ public enum SqlCaretContext
 
     /// <summary>Inside a single-quoted string literal that is still open at the caret.</summary>
     String,
+
+    /// <summary>Inside a bracketed or double-quoted name ([O'Brien], "O'Brien") that is still open at the caret.</summary>
+    QuotedName,
 }
 
 /// <summary>
@@ -28,7 +31,8 @@ public static class SqlEditorText
     /// <summary>
     /// What the caret is inside of when it sits at <paramref name="offset"/>: a scan of the text
     /// before it. A "--" inside a string is text, a doubled quote inside a string is an escaped
-    /// quote and the string goes on, and block comments nest, the way the T-SQL lexer and
+    /// quote and the string goes on, a bracketed or double-quoted name is one span whatever it
+    /// holds, and block comments nest, the way the T-SQL lexer and
     /// <c>SqlBatchSplitter</c> read them.
     /// </summary>
     public static SqlCaretContext ContextAt(string? text, int offset)
@@ -38,6 +42,7 @@ public static class SqlEditorText
 
         var mode = SqlCaretContext.Code;
         var blockDepth = 0;
+        var nameClose = ']';
         var i = 0;
         while (i < end)
         {
@@ -52,6 +57,19 @@ public static class SqlEditorText
                     if (c == '-' && peek == '-') { mode = SqlCaretContext.LineComment; i += 2; continue; }
                     if (c == '/' && peek == '*') { mode = SqlCaretContext.BlockComment; blockDepth = 1; i += 2; continue; }
                     if (c == '\'') mode = SqlCaretContext.String;
+                    // A quoted name is one opaque span: an apostrophe or a "--" inside [O'Brien]
+                    // or "O'Brien" is part of the name, and must not open a string or a comment.
+                    else if (c == '[') { mode = SqlCaretContext.QuotedName; nameClose = ']'; }
+                    else if (c == '"') { mode = SqlCaretContext.QuotedName; nameClose = '"'; }
+                    break;
+
+                case SqlCaretContext.QuotedName:
+                    if (c == nameClose)
+                    {
+                        // A doubled closing character ("]]", two double quotes) is an escaped one: the name goes on.
+                        if (peek == nameClose) { i += 2; continue; }
+                        mode = SqlCaretContext.Code;
+                    }
                     break;
 
                 case SqlCaretContext.LineComment:
