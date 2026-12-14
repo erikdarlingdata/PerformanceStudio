@@ -39,7 +39,17 @@ public static class ConnectionHelper
         if (!File.Exists(envPath))
             return new EnvFile(null, result);
 
-        foreach (var line in File.ReadAllLines(envPath))
+        string[] lines;
+        try
+        {
+            lines = File.ReadAllLines(envPath);
+        }
+        catch (Exception ex) when (FileReadError.Is(ex))
+        {
+            return EnvFile.Unreadable(envPath, FileReadError.Describe(envPath, ex));
+        }
+
+        foreach (var line in lines)
         {
             if (ParseEnvLine(line) is { } entry)
                 result[entry.Key] = entry.Value;

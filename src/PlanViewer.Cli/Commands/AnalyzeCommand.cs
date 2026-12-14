@@ -211,6 +211,28 @@ public static class AnalyzeCommand
 
     #region File/Stdin Analysis (existing)
 
+    private static string NoSqlFilesMessage(string directory) =>
+        TerminalText.Safe($"No .sql files found in {directory}");
+
+    /// <summary>
+    /// What to say when the path is a directory and there is no --server. An empty directory gets the
+    /// same message as with --server. A directory with .sql files needs the server, which runs each
+    /// query to capture its plan.
+    /// </summary>
+    private static string DirectoryWithoutServerMessage(string directory)
+    {
+        try
+        {
+            return Directory.EnumerateFiles(directory, "*.sql").Any()
+                ? TerminalText.Safe($"{directory} is a directory. The .sql files in a directory are analyzed with --server and --database, which run each query to capture its plan.")
+                : NoSqlFilesMessage(directory);
+        }
+        catch (Exception ex) when (FileReadError.Is(ex))
+        {
+            return FileReadError.Describe(directory, ex);
+        }
+    }
+
     private static async Task RunAsync(FileInfo? file, bool stdin, string output, bool compact, bool warningsOnly, AnalyzerConfig analyzerConfig)
     {
         string planXml;
@@ -227,13 +249,26 @@ public static class AnalyzeCommand
             {
                 if (!file.Exists)
                 {
-                    Console.Error.WriteLine($"File not found: {file.FullName}");
+                    // A directory is not a plan, and without --server there is no use for its .sql files.
+                    Console.Error.WriteLine(Directory.Exists(file.FullName)
+                        ? DirectoryWithoutServerMessage(file.FullName)
+                        : $"File not found: {file.FullName}");
                     Environment.ExitCode = 1;
                     return;
                 }
 
                 // Refused by length before it is read, and the read stops at the plan size limit.
-                planXml = await PlanXml.ReadFileAsync(file.FullName);
+                try
+                {
+                    planXml = await PlanXml.ReadFileAsync(file.FullName);
+                }
+                catch (Exception ex) when (FileReadError.Is(ex))
+                {
+                    // The file exists but cannot be read: no permission, or another process has it open.
+                    Console.Error.WriteLine(FileReadError.Describe(file.FullName, ex));
+                    Environment.ExitCode = 1;
+                    return;
+                }
                 source = file.Name;
             }
             else
@@ -367,21 +402,40 @@ public static class AnalyzeCommand
         else if (Directory.Exists(fileOrDir.FullName))
         {
             // Directory: batch all *.sql files
-            var sqlFiles = Directory.GetFiles(fileOrDir.FullName, "*.sql")
-                .OrderBy(f => f)
-                .ToArray();
+            string[] sqlFiles;
+            try
+            {
+                sqlFiles = Directory.GetFiles(fileOrDir.FullName, "*.sql")
+                    .OrderBy(f => f)
+                    .ToArray();
+            }
+            catch (Exception ex) when (FileReadError.Is(ex))
+            {
+                Console.Error.WriteLine(FileReadError.Describe(fileOrDir.FullName, ex));
+                Environment.ExitCode = 1;
+                return;
+            }
 
             if (sqlFiles.Length == 0)
             {
-                Console.Error.WriteLine($"No .sql files found in {fileOrDir.FullName}");
+                Console.Error.WriteLine(NoSqlFilesMessage(fileOrDir.FullName));
                 Environment.ExitCode = 1;
                 return;
             }
 
             foreach (var sqlFile in sqlFiles)
             {
-                var sqlText = await File.ReadAllTextAsync(sqlFile);
-                sqlInputs.Add((Path.GetFileNameWithoutExtension(sqlFile), sqlText));
+                try
+                {
+                    var sqlText = await File.ReadAllTextAsync(sqlFile);
+                    sqlInputs.Add((Path.GetFileNameWithoutExtension(sqlFile), sqlText));
+                }
+                catch (Exception ex) when (FileReadError.Is(ex))
+                {
+                    Console.Error.WriteLine(FileReadError.Describe(sqlFile, ex));
+                    Environment.ExitCode = 1;
+                    return;
+                }
             }
         }
         else if (fileOrDir.Exists)
@@ -399,7 +453,17 @@ public static class AnalyzeCommand
                 Environment.ExitCode = 1;
                 return;
             }
-            var text = await File.ReadAllTextAsync(fileOrDir.FullName);
+            string text;
+            try
+            {
+                text = await File.ReadAllTextAsync(fileOrDir.FullName);
+            }
+            catch (Exception ex) when (FileReadError.Is(ex))
+            {
+                Console.Error.WriteLine(FileReadError.Describe(fileOrDir.FullName, ex));
+                Environment.ExitCode = 1;
+                return;
+            }
             sqlInputs.Add((Path.GetFileNameWithoutExtension(fileOrDir.Name), text));
         }
         else

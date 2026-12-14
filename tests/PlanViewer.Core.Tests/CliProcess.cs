@@ -20,8 +20,21 @@ internal static class CliProcess
         RunWithInputAsync(workingDirectory, "", cancellationToken, args);
 
     /// <summary>Same as <see cref="RunAsync"/>, with text piped to the command's stdin.</summary>
-    public static async Task<Outcome> RunWithInputAsync(
-        string workingDirectory, string standardInput, CancellationToken cancellationToken, params string[] args)
+    public static Task<Outcome> RunWithInputAsync(
+        string workingDirectory, string standardInput, CancellationToken cancellationToken, params string[] args) =>
+        RunCoreAsync(workingDirectory, standardInput, null, cancellationToken, args);
+
+    /// <summary>
+    /// Same as <see cref="RunWithInputAsync"/>, but stdout and stderr are decoded as Latin-1, so every
+    /// character in them is one byte of what the command wrote. For a test of the encoding itself.
+    /// </summary>
+    public static Task<Outcome> RunWithInputAsBytesAsync(
+        string workingDirectory, string standardInput, CancellationToken cancellationToken, params string[] args) =>
+        RunCoreAsync(workingDirectory, standardInput, System.Text.Encoding.Latin1, cancellationToken, args);
+
+    private static async Task<Outcome> RunCoreAsync(
+        string workingDirectory, string standardInput, System.Text.Encoding? outputEncoding,
+        CancellationToken cancellationToken, string[] args)
     {
         var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent?.Name ?? "Release";
         var cliAssembly = Path.Combine(
@@ -36,6 +49,11 @@ internal static class CliProcess
             RedirectStandardError = true,
             UseShellExecute = false
         };
+        if (outputEncoding is not null)
+        {
+            startInfo.StandardOutputEncoding = outputEncoding;
+            startInfo.StandardErrorEncoding = outputEncoding;
+        }
         startInfo.ArgumentList.Add(cliAssembly);
         foreach (var arg in args)
             startInfo.ArgumentList.Add(arg);

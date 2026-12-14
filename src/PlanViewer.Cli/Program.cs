@@ -21,6 +21,10 @@ if (CliRouting.ShouldUseRepl(args))
     return await repl.RunAsync(CliRouting.GetReplArgs(args));
 }
 
+// A redirected stdout or stderr gets UTF-8, not the console's OEM code page. The REPL and the MCP
+// server are above: their transports choose their own encoding.
+RedirectedOutput.UseUtf8();
+
 // Create credential service (platform-specific). Windows and macOS have a credential store.
 // Linux gets the in-memory service, which forgets everything when the process exits, so a
 // credential saved by one planview run could never reach the next. Treat that as no store:
