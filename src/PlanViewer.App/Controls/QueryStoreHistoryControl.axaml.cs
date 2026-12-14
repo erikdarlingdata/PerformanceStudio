@@ -138,6 +138,13 @@ public partial class QueryStoreHistoryControl : UserControl
 	public string QueryHash => _queryHash;
 
 	/// <summary>
+	/// The heading the control shows over its chart, with the full hash. The tab header carries a
+	/// shortened hash; a window that holds this control takes its title from here so the hash is
+	/// not cut.
+	/// </summary>
+	public string HeadingText => $"Query Store History: {_queryHash} in [{_database}]";
+
+	/// <summary>
 	/// Gets the database name displayed by this control.
 	/// </summary>
 	public string Database => _database;
@@ -180,7 +187,7 @@ public partial class QueryStoreHistoryControl : UserControl
 		Helpers.DataGridBehaviors.AttachCopyGuard(HistoryDataGrid,
 			item => item is QueryStoreHistoryRow row ? FormatRowForClipboard(row) : null);
 
-		QueryIdentifierText.Text = $"Query Store History: {queryHash} in [{database}]";
+		QueryIdentifierText.Text = HeadingText;
 		QueryTextBox.Text = queryText;
 
 		// Select initial metric in the combo box

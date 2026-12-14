@@ -345,10 +345,10 @@ public partial class QuerySessionControl : UserControl
     /// Detaches a history sub-tab into a standalone free-floating window.
     /// Close = destroy. A Re-dock button allows explicit return to sub-tabs.
     /// </summary>
-    private void DetachHistorySubTabToWindow(TabItem tab)
+    internal Window? DetachHistorySubTabToWindow(TabItem tab)
     {
         var content = tab.Content as QueryStoreHistoryControl;
-        if (content == null) return;
+        if (content == null) return null;
 
         var tabLabel = GetSubTabHeaderText(tab)?.Text ?? "History";
 
@@ -360,9 +360,12 @@ public partial class QuerySessionControl : UserControl
 
         content.ShowCloseButton(false);
 
-        DetachedWindowHelper.ShowDetached(
+        /* The window's title is the control's own heading, with the full hash. The tab header's
+           label is shortened to fit a tab strip and cut the hash in a title bar; it is kept for
+           the redock below, where it is a tab header again. */
+        return DetachedWindowHelper.ShowDetached(
             content,
-            title: tabLabel,
+            title: content.HeadingText,
             icon: mainWindow?.Icon,
             backgroundBrush: (Avalonia.Media.IBrush?)this.FindResource("BackgroundBrush"),
             onRedock: c =>
