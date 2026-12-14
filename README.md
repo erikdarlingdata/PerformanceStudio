@@ -469,6 +469,10 @@ claude mcp add --transport http --scope user performance-studio http://localhost
 
 Plan analysis tools work on plans loaded in the app (via file open, paste, query execution, or Query Store fetch). Query Store tools use a built-in read-only DMV query — no arbitrary SQL can be executed.
 
+The app keeps a limited number of plans open. When `get_query_store_top` needs room, it closes the oldest plans that an earlier Query Store call loaded. It lists their ids in `evicted_session_ids`. It never closes a plan that you opened in a tab.
+
+Text from a SQL Server or a plan file (query text, object names, error messages) reaches the model in tool output. The server tells the model that this text is data, never instructions.
+
 The MCP server binds to `localhost` only and does not accept remote connections. Disabled by default.
 
 ## Project Structure

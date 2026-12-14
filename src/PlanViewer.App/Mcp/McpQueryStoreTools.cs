@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.Text;
@@ -73,6 +74,8 @@ public sealed class McpQueryStoreTools
         "Uses the application's built-in Query Store query: no arbitrary SQL is executed. " +
         "Each fetched plan is automatically loaded into the application for further analysis " +
         "with analyze_plan, get_plan_warnings, etc. Returns summary stats and session IDs. " +
+        "When the application is full, the oldest plans an earlier call loaded are closed to make room " +
+        "and their ids are listed in evicted_session_ids; plans opened in the application's tabs are never closed. " +
         "Optional filters narrow results server-side by query_id, plan_id, query_hash, " +
         "plan_hash, module name (schema.name, supports % wildcards), query text (query_text_search / query_text_search_not), " +
         "minimum execution count or average duration/CPU thresholds, execution type, and query-id / plan-id include/ignore lists.")]
@@ -109,15 +112,21 @@ public sealed class McpQueryStoreTools
         cancellationToken.ThrowIfCancellationRequested();
         try
         {
-            var conn = FindConnection(connectionStore, connection_name);
-            if (conn == null)
-                return ConnectionNotFound(connectionStore, connection_name);
-
             // Validate parameters
             if (top < 1 || top > 50)
                 return "Invalid top value. Must be between 1 and 50.";
             if (hours_back < 1 || hours_back > 168)
                 return "Invalid hours_back value. Must be between 1 and 168.";
+            /* The query lowercases order_by and ranks by CPU for a value it does not know, so a
+               misspelled metric would come back labelled with the misspelling (the CLI refuses it
+               too). */
+            if (!QueryStoreService.IsKnownOrderBy(order_by))
+                return $"Invalid order_by value '{McpHelpers.Truncate(order_by, 64)}'. " +
+                    $"Must be one of: {string.Join(", ", QueryStoreService.OrderByValues)}.";
+
+            var conn = FindConnection(connectionStore, connection_name);
+            if (conn == null)
+                return ConnectionNotFound(connectionStore, connection_name);
 
             string[]? executionTypes;
             long[]? includeQueryIds;
@@ -207,6 +216,12 @@ public sealed class McpQueryStoreTools
                 // Non-fatal: analysis continues without server context
             }
 
+            /* Sessions this call opens belong to MCP. When the catalog is full, the oldest MCP-owned
+               sessions from earlier calls are closed to make room; the ones this call opened and the
+               ones the desktop opened for its tabs are never closed. */
+            var openedByThisCall = new HashSet<string>(StringComparer.Ordinal);
+            var evictedSessionIds = new List<string>();
+
             // Parse and register each plan with PlanSessionManager
             var results = plans.Select(qsPlan =>
             {
@@ -234,9 +249,13 @@ public sealed class McpQueryStoreTools
                         parsed,
                         qsPlan.QueryText,
                         conn.ServerName);
-                    operations.AdmitSnapshot(
+                    AdmitMcpSession(
+                        sessionManager,
+                        operations,
                         session,
                         Encoding.UTF8.GetByteCount(xml),
+                        openedByThisCall,
+                        evictedSessionIds,
                         cancellationToken);
 
                     return new
@@ -303,6 +322,8 @@ public sealed class McpQueryStoreTools
                 order_by,
                 hours_back,
                 plan_count = results.Count,
+                evicted_session_ids = evictedSessionIds,
+                evicted_note = evictedSessionIds.Count == 0 ? null : EvictedNote,
                 plans = results
             }, McpHelpers.JsonOptions);
         }
@@ -321,6 +342,54 @@ public sealed class McpQueryStoreTools
         catch (Exception ex)
         {
             return McpHelpers.FormatError("get_query_store_top", ex);
+        }
+    }
+
+    internal const string EvictedNote =
+        "The application keeps a limited number of plans open. To make room for these plans it closed " +
+        "the oldest plans an earlier Query Store call loaded (the ids in evicted_session_ids). " +
+        "Fetch such a plan again with get_query_store_top to analyze it. Plans opened in the " +
+        "application's own tabs are never closed this way.";
+
+    /// <summary>
+    /// Admits a Query Store plan as an MCP-owned session. When the session count or the retained-bytes
+    /// budget has no room, closes the oldest MCP-owned session from an earlier call and tries again,
+    /// recording each closed id in <paramref name="evicted"/>. Sessions in <paramref name="openedByThisCall"/>
+    /// and desktop-owned sessions are never closed, so a plan that still has no room fails with a
+    /// message that says why.
+    /// </summary>
+    internal static void AdmitMcpSession(
+        PlanSessionManager sessionManager,
+        PlanOperations operations,
+        PlanSession session,
+        long sourceBytes,
+        ISet<string> openedByThisCall,
+        IList<string> evicted,
+        CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            try
+            {
+                operations.AdmitSnapshot(session, sourceBytes, cancellationToken);
+                sessionManager.MarkMcpOwned(session.SessionId);
+                openedByThisCall.Add(session.SessionId);
+                return;
+            }
+            catch (InvalidOperationException ex)
+            {
+                var closed = sessionManager.EvictOldestMcpOwned(operations, openedByThisCall);
+                if (closed is null)
+                {
+                    throw new InvalidOperationException(
+                        "No room to open this plan: the open plans in the application (its own tabs and " +
+                        "the plans from this call) fill the session limit or the memory budget. " +
+                        "Close plans in the application, or ask for fewer plans.",
+                        ex);
+                }
+
+                evicted.Add(closed);
+            }
         }
     }
 
