@@ -382,12 +382,12 @@ public static class QueryStoreCommand
             }
             catch (SqlException ex)
             {
-                Console.Error.WriteLine($"SQL Error: {ex.Message}");
+                Console.Error.WriteLine($"SQL Error: {TerminalText.Safe(ex.Message)}");
                 Environment.ExitCode = 1;
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"Error: {ex.Message}");
+                Console.Error.WriteLine($"Error: {TerminalText.Safe(ex.Message)}");
                 Environment.ExitCode = 1;
             }
         });
@@ -406,7 +406,7 @@ public static class QueryStoreCommand
         var (enabled, state, readOnlyReplica) = await QueryStoreService.CheckEnabledAsync(connectionString);
         if (!enabled)
         {
-            Console.Error.WriteLine($"NOT ENABLED (state: {state ?? "unknown"})");
+            Console.Error.WriteLine($"NOT ENABLED (state: {TerminalText.Safe(state ?? "unknown")})");
             if (readOnlyReplica)
                 Console.Error.WriteLine("This is a read-only replica with no Query Store data to read. Enable Query Store on the primary replica — it cannot be enabled here.");
             else
@@ -517,9 +517,10 @@ public static class QueryStoreCommand
             catch (Exception ex)
             {
                 failed++;
-                log.WriteLine($"ERROR: {ex.Message}");
+                var errorText = TerminalText.Safe(ex.Message);
+                log.WriteLine($"ERROR: {errorText}");
                 summaryLines.Add(string.Format(" {0,-4} {1,-10} {2,-10} {3,-20} {4,-20} ERROR: {5}",
-                    i + 1, qsPlan.QueryId, qsPlan.PlanId, qsPlan.QueryHash, "", ex.Message));
+                    i + 1, qsPlan.QueryId, qsPlan.PlanId, qsPlan.QueryHash, "", errorText));
             }
         }
 

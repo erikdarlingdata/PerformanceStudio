@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using System.Text.RegularExpressions;
 using PlanViewer.Core.Models;
 
 namespace PlanViewer.Core.Services;
@@ -118,7 +119,13 @@ public static class ParameterSubstitution
                 if (values.TryGetValue(token, out var value)
                     && !IsAssignmentTarget(text, i, end, assignsThroughEquals))
                 {
-                    sb.Append(value);
+                    /* A minus sign in front of a negative value would make "--", which starts a
+                       comment and takes the rest of the line with it ("b-@p1" with -5). The
+                       parentheses are valid anywhere a number is. */
+                    if (value.StartsWith('-'))
+                        sb.Append('(').Append(value).Append(')');
+                    else
+                        sb.Append(value);
                     substitutions++;
                 }
                 else
@@ -426,6 +433,101 @@ public static class ParameterSubstitution
     }
 
     /// <summary>
+    /// Accepts a value only when it's a single self-contained literal:
+    /// NULL, a number, a 0x binary value, or one complete N'...' string with every
+    /// embedded quote doubled. Such values can't escape the slot they are put into.
+    /// Shared by the "with values" statement text and the repro script.
+    /// </summary>
+    internal static bool IsSafeLiteral(string value)
+    {
+        if (value.Equals("NULL", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        /* \A and \z throughout: $ would also accept a value that ends in a line break. */
+
+        /* Integer/decimal/float/money forms: -12, 3.14, 1.5E+3, $9.99. [0-9], not \d,
+           which also matches digits from other scripts that T-SQL doesn't read as numbers. */
+        if (Regex.IsMatch(value, @"\A-?\$?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?\z"))
+            return true;
+
+        /* Binary literal */
+        if (Regex.IsMatch(value, @"\A0x[0-9A-Fa-f]*\z"))
+            return true;
+
+        /* One complete string literal — every embedded quote must be doubled */
+        if (Regex.IsMatch(value, @"\AN?'([^']|'')*'\z"))
+            return true;
+
+        return false;
+    }
+
+    /// <summary>
+    /// The @names a statement reads, in order of first appearance, without repeats. Names inside
+    /// string literals, quoted or bracketed identifiers and comments are text, not variables, and
+    /// <c>@@ROWCOUNT</c> and the other system functions are not variables either, so none of
+    /// those count. Used by the repro script and the Parameters card for their unresolved-variable
+    /// lists.
+    /// </summary>
+    internal static List<string> FindVariableNames(string? text)
+    {
+        var names = new List<string>();
+        if (string.IsNullOrEmpty(text))
+            return names;
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var skipped = new StringBuilder();
+        var i = 0;
+
+        while (i < text.Length)
+        {
+            var c = text[i];
+            skipped.Clear();
+
+            if (c == '\'' || c == '"')
+            {
+                i = CopyDelimited(text, i, c, c, skipped);
+                continue;
+            }
+
+            if (c == '[')
+            {
+                i = CopyDelimited(text, i, '[', ']', skipped);
+                continue;
+            }
+
+            if (c == '-' && i + 1 < text.Length && text[i + 1] == '-')
+            {
+                i = CopyLineComment(text, i, skipped);
+                continue;
+            }
+
+            if (c == '/' && i + 1 < text.Length && text[i + 1] == '*')
+            {
+                i = CopyBlockComment(text, i, skipped);
+                continue;
+            }
+
+            if (c == '@' && !IsIdentifierPart(i > 0 ? text[i - 1] : '\0'))
+            {
+                var end = i + 1;
+                while (end < text.Length && IsIdentifierPart(text[end]))
+                    end++;
+
+                var token = text[i..end];
+                if (token.Length > 1 && token[1] != '@' && seen.Add(token))
+                    names.Add(token);
+
+                i = end;
+                continue;
+            }
+
+            i++;
+        }
+
+        return names;
+    }
+
+    /// <summary>
     /// Maps parameter name to the literal that should replace it, skipping parameters with no
     /// captured value at all.
     /// </summary>
@@ -447,9 +549,16 @@ public static class ParameterSubstitution
             if (string.IsNullOrEmpty(raw))
                 continue;
 
+            /* The plan file is untrusted input, and this text is meant to be copied and run. A value
+               that is not one complete literal could carry other statements, so it is left out and
+               the parameter name stays in the text, as it does for a parameter with no value. */
+            var value = StripGuidWrapper(StripOuterParentheses(raw));
+            if (!IsSafeLiteral(value))
+                continue;
+
             /* First name wins. Duplicates in a ParameterList are not expected, but silently taking
                the last one would make the result depend on document order for no reason. */
-            values.TryAdd(param.Name, StripGuidWrapper(StripOuterParentheses(raw)));
+            values.TryAdd(param.Name, value);
         }
 
         return values;

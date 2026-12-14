@@ -465,12 +465,12 @@ public static class AnalyzeCommand
             }
             catch (SqlException ex)
             {
-                Console.Error.WriteLine($"SQL ERROR: {ex.Message}");
+                Console.Error.WriteLine($"SQL ERROR: {TerminalText.Safe(ex.Message)}");
                 errors++;
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"ERROR: {ex.Message}");
+                Console.Error.WriteLine($"ERROR: {TerminalText.Safe(ex.Message)}");
                 errors++;
             }
         }
