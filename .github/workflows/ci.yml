@@ -63,6 +63,22 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      - name: Check that a 10.0 SDK is the one building
+        if: steps.filter.outputs.code == 'true'
+        shell: pwsh
+        run: |
+          Push-Location $env:GITHUB_WORKSPACE
+          try {
+            $actual = (& dotnet --version | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0) { throw "dotnet --version failed with exit code $LASTEXITCODE" }
+          }
+          finally { Pop-Location }
+          if (-not $actual.StartsWith('10.0.')) {
+            Write-Host "::error title=Wrong SDK::dotnet --version reports $actual from the repo root, not a 10.0 SDK."
+            exit 1
+          }
+          Write-Host "dotnet --version reports SDK $actual"
+
       - name: Restore solution
         if: steps.filter.outputs.code == 'true'
         run: dotnet restore PlanViewer.sln
