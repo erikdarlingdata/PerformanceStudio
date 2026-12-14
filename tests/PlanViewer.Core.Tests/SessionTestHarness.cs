@@ -178,6 +178,13 @@ internal static class SessionHarness
     internal static QueryStoreOverviewControl? OverviewView(QuerySessionControl session) =>
         (QueryStoreOverviewControl?)GetField(session, "_overviewView");
 
+    /// <summary>
+    /// Gives the session the server facts a connect would have fetched, so a test can say what the
+    /// toolbar's database looks like without a server to ask.
+    /// </summary>
+    internal static void SetServerMetadata(QuerySessionControl session, ServerMetadata? metadata) =>
+        SetField(session, "_serverMetadata", metadata);
+
     /// <summary>The database the toolbar's picker last settled on, off the session's own field.</summary>
     internal static string? SelectedDatabase(QuerySessionControl session) =>
         (string?)GetField(session, "_selectedDatabase");

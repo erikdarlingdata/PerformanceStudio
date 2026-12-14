@@ -493,8 +493,8 @@ public partial class PlanViewerControl : UserControl
 
     /// <summary>
     /// The database this plan came from, when that is a Query Store grid's own database picker
-    /// rather than the session's toolbar — null for every other plan tab (executed, pasted, or
-    /// opened from History), which all keep using the toolbar's database. A grid's picker is
+    /// (or a History control opened from one) rather than the session's toolbar — null for every
+    /// other plan tab (executed or pasted), which keep using the toolbar's database. A grid's picker is
     /// independent of the toolbar's, so a plan pulled from one can be sitting on a different
     /// database than DatabaseBox shows; Get Actual Plan (QuerySessionControl.Execution.cs) reads
     /// this back to re-run such a plan against the database it actually came from, instead of

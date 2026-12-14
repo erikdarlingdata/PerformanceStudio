@@ -24,6 +24,15 @@ public class ServerMetadata
     public DatabaseMetadata? Database { get; set; }
 
     /// <summary>
+    /// A copy of the server facts that can take its own <see cref="Database"/>. A plan tab keeps
+    /// one of these so a later database switch on the session's toolbar, which replaces
+    /// <see cref="Database"/> on the session's own instance, does not change the facts the tab
+    /// shows. The <see cref="DatabaseMetadata"/> object is shared, not copied: nothing edits one
+    /// after it is fetched; a refresh replaces it.
+    /// </summary>
+    public ServerMetadata Clone() => (ServerMetadata)MemberwiseClone();
+
+    /// <summary>
     /// Whether sys.database_scoped_configurations is available (SQL 2016+ or Azure).
     /// </summary>
     public bool SupportsScopedConfigs =>
