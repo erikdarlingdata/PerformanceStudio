@@ -37,7 +37,7 @@
                  does not change height each time the text appears and goes. -->
             <WrapPanel Orientation="Horizontal" ItemSpacing="12" LineSpacing="6">
                 <StackPanel Spacing="4">
-                    <TextBlock Text="Database"Foreground="{DynamicResource ForegroundBrush}" FontSize="11"/>
+                    <TextBlock Text="Database" Foreground="{DynamicResource ForegroundBrush}" FontSize="11"/>
                     <ComboBox x:Name="QsDatabaseBox" Width="200" Height="36" FontSize="13"
                               SelectionChanged="QsDatabase_SelectionChanged"/>
                     <StackPanel Orientation="Horizontal" Spacing="6">
