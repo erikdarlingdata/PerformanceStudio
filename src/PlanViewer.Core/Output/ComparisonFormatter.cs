@@ -124,7 +124,7 @@ public static class ComparisonFormatter
         {
             if (statement.Presence == StatementPresence.Both)
             {
-                WriteStatementComparison(statement, writer);
+                WriteStatementComparison(statement, writer, result.FormatProvider);
                 continue;
             }
 
@@ -136,7 +136,8 @@ public static class ComparisonFormatter
         }
     }
 
-    private static void WriteStatementComparison(ComparisonStatement statement, TextWriter writer)
+    private static void WriteStatementComparison(
+        ComparisonStatement statement, TextWriter writer, IFormatProvider provider)
     {
         writer.WriteLine($"--- Statement {statement.Index} ---");
         writer.WriteLine(statement.StatementText);
@@ -160,7 +161,7 @@ public static class ComparisonFormatter
             {
                 writer.WriteLine("    Plan A:");
                 foreach (var wait in statement.OrderedWaitsA)
-                    writer.WriteLine($"      - {wait.WaitType} {MetricFormatter.FormatDuration(wait.WaitTimeMs, result.FormatProvider)}");
+                    writer.WriteLine($"      - {wait.WaitType} {MetricFormatter.FormatDuration(wait.WaitTimeMs, provider)}");
             }
             if (statement.OrderedWaitsA.Count > 0 && statement.OrderedWaitsB.Count > 0)
                 writer.WriteLine();
@@ -168,7 +169,7 @@ public static class ComparisonFormatter
             {
                 writer.WriteLine("    Plan B:");
                 foreach (var wait in statement.OrderedWaitsB)
-                    writer.WriteLine($"      - {wait.WaitType} {MetricFormatter.FormatDuration(wait.WaitTimeMs, result.FormatProvider)}");
+                    writer.WriteLine($"      - {wait.WaitType} {MetricFormatter.FormatDuration(wait.WaitTimeMs, provider)}");
             }
         }
 
