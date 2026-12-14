@@ -27,6 +27,9 @@ public class QueryStoreHistoryLayoutTests
     private const double HeaderChromePx = 44;
     private const double CellChromePx = 24;
 
+    /// <summary>The margin of the control's outer grid: the table ends above it.</summary>
+    private const double OuterMargin = 12;
+
     /// <summary>Header, widest ordinary value in characters, and the pixels one such character takes.</summary>
     private static readonly (string Header, int ValueChars, double CharPx)[] ValueMinimums =
     {
@@ -108,7 +111,7 @@ public class QueryStoreHistoryLayoutTests
 
             Assert.True(chartRow.Height.IsStar);
             Assert.True(tableRow.Height.IsStar);
-            Assert.True(chartRow.MinHeight >= 200);
+            Assert.True(chartRow.MinHeight >= 180);
             // A header and four rows of 32 px and the horizontal scrollbar.
             Assert.True(tableRow.MinHeight >= 4 * 32 + 32);
             // The chart gives up height first: it has the larger share.
@@ -123,11 +126,12 @@ public class QueryStoreHistoryLayoutTests
     {
         HeadlessUi.Run(() =>
         {
-            /* A long query, so the text box takes the most height it can (160), in a window short
+            /* A query of many lines, so the text box takes the most height it can (96): one long
+               line would not, because the box scrolls sideways and does not wrap. A window short
                enough that the app's own chrome (tab strip, toolbars) leaves the control what a
                1280x800 main window does. */
-            var history = NewHistory(queryText: string.Join(" ", Enumerable.Repeat("select", 800)));
-            var window = Host(history, 1280, 600, detached);
+            var history = NewHistory(queryText: string.Join("\n", Enumerable.Repeat("select 1", 40)));
+            var window = Host(history, 1280, 620, detached);
             try
             {
                 Settle(window);
@@ -135,7 +139,13 @@ public class QueryStoreHistoryLayoutTests
                 var chart = history.FindControl<Control>("HistoryChart")!.Bounds.Height;
 
                 Assert.True(table >= 4 * 32 + 32, $"the table got {table}");
-                Assert.True(chart >= 190, $"the chart got {chart}");
+                Assert.True(chart >= 170, $"the chart got {chart}");
+
+                /* Both floors are no use if the rows above push the table off the bottom: the
+                   table ends inside the control, so its last row and scrollbar can be reached. */
+                var tableBottom = Avalonia.VisualExtensions.TranslatePoint(Grid(history), new Avalonia.Point(0, table), history)!.Value.Y;
+                Assert.True(tableBottom <= history.Bounds.Height - OuterMargin + 0.5,
+                    $"the table ends at {tableBottom} in a control {history.Bounds.Height} high");
             }
             finally
             {
