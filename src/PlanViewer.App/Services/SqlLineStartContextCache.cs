@@ -12,6 +12,9 @@ namespace PlanViewer.App.Services;
 /// </summary>
 internal sealed class SqlLineStartContextCache
 {
+    /// <summary>The longest stretch of text read and scanned at once: a 64 KB string, under the large object heap threshold.</summary>
+    internal const int ChunkLength = 32768;
+
     private readonly List<int> _offsets = new();
     private readonly List<SqlScanState> _states = new();
 

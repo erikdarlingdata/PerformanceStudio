@@ -211,4 +211,47 @@ public class SqlLineStartContextCacheTests
                 $"scanned {cache.CharactersScanned} characters for a {script.Length} character script");
         });
     }
+
+    [Fact]
+    public void JumpingToTheEndThenGoingUpScansAtMostOneChunkPerAsk()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var script = BuildScript(20000, 4);
+            var document = new TextDocument(script);
+            var cache = new SqlLineStartContextCache();
+            var starts = LineStarts(document);
+
+            // Ctrl+End, then page up: the first answer is far from any checkpoint, the later ones are above it.
+            cache.ContextAtLineStart(document, starts[^1]);
+            foreach (var line in new[] { starts.Length / 2, 1000 })
+            {
+                var before = cache.CharactersScanned;
+                Assert.Equal(SqlEditorText.ContextAt(script, starts[line]), cache.ContextAtLineStart(document, starts[line]));
+                var scanned = cache.CharactersScanned - before;
+                Assert.True(scanned <= SqlLineStartContextCache.ChunkLength,
+                    $"scanned {scanned} characters for one ask, the chunk is {SqlLineStartContextCache.ChunkLength}");
+            }
+
+            Assert.True(cache.CharactersScanned <= 2L * script.Length,
+                $"scanned {cache.CharactersScanned} characters for a {script.Length} character script");
+        });
+    }
+
+    [Fact]
+    public void ALineLongerThanTwoChunksStillAnswersLikeAFullScan()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var longLine = "SELECT '" + new string('x', 3 * SqlLineStartContextCache.ChunkLength) + "\r\n";
+            var script = longLine + BuildScript(20, 4) + "end'\r\n" + BuildScript(20, 4);
+            var document = new TextDocument(script);
+            var cache = new SqlLineStartContextCache();
+
+            var starts = LineStarts(document);
+            foreach (var offset in starts.Reverse().Concat(starts))
+                Assert.Equal(SqlEditorText.ContextAt(script, offset), cache.ContextAtLineStart(document, offset));
+            Assert.Contains(SqlCaretContext.String, starts.Select(o => SqlEditorText.ContextAt(script, o)));
+        });
+    }
 }
