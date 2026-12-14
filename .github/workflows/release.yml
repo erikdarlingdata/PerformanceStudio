@@ -34,6 +34,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.VERSION }}
       ssms_built: ${{ steps.ssms.outputs.BUILT }}
+      ssms_signed: ${{ steps.replace-ssms.outputs.SIGNED }}
       pack_cli: ${{ steps.pack-cli.outcome }}
       cli_upload: ${{ steps.upload-cli.outcome }}
 
@@ -359,7 +360,13 @@ jobs:
       # it is never 'success' for a failed step). Every later step reads the
       # files from releases/: the checksums here, and through the release-assets
       # artifact the release upload and the SSMS Gallery upload in the publish job.
+      #
+      # SIGNED=true is written only on the success path below: after both signed
+      # files are copied and --verify-only accepted them. The fallback paths put
+      # the unsigned pair in releases/ while sign-ssms.outcome is still 'success',
+      # so the publish job gates the SSMS Gallery upload on this output.
       - name: Replace unsigned SSMS files with signed
+        id: replace-ssms
         if: steps.ssms.outputs.BUILT == 'true' && steps.sign-ssms.outcome == 'success'
         shell: pwsh
         run: |
@@ -385,6 +392,7 @@ jobs:
                 throw "the installer's --verify-only check failed with exit code $LASTEXITCODE (the signed VSIX was rejected, or the installer itself came back unsigned: the reason is in the log above)"
               }
               Write-Host 'Replaced the SSMS extension and installer with the signed files.'
+              'SIGNED=true' >> $env:GITHUB_OUTPUT
             } catch {
               $problem = $_.Exception.Message
               foreach ($name in $names) {
@@ -404,6 +412,69 @@ jobs:
           SIGN_OUTCOME: ${{ steps.sign-ssms.outcome }}
         run: |
           Write-Host "::warning::SSMS signing did not succeed (result: $env:SIGN_OUTCOME). PlanViewer.Ssms.vsix and InstallSsmsExtension.exe shipped unsigned."
+
+      # The checks above and in the Velopack steps only read that a signature is
+      # attached. A file changed after signing, or signed by someone else, still
+      # passes them. This step asks Windows to validate the signature, and wants
+      # SignPath Foundation as the signer, for exactly the files the SignPath
+      # requests above sign:
+      #   - publish/win-x64/PlanViewer.App.exe (the "App" request; it is the only
+      #     file in the Windows build that carries our signature)
+      #   - the Setup.exe and the root executables of Portable.zip that
+      #     postpack/manifest.json lists (the "SignTemplate" request; the manifest
+      #     is what `postpack_signing.py collect` staged, and is read here, after
+      #     `apply` wrote them back, so the zip members are checked as shipped)
+      #   - releases/InstallSsmsExtension.exe, only when the SSMS replace step
+      #     reported SIGNED=true (the "Vsix" request; the VSIX itself is checked
+      #     by the installer's --verify-only in that step, as an OPC signature)
+      # Files signed by Microsoft or others, our unsigned DLLs and the two
+      # .nupkg members that stay unsigned are not checked on purpose. Signing is
+      # required for this job, so this always runs: a failure stops the job before
+      # the release is created.
+      - name: Verify the signatures of the files SignPath signed
+        shell: pwsh
+        env:
+          SSMS_SIGNED: ${{ steps.replace-ssms.outputs.SIGNED }}
+        run: |
+          $files = [System.Collections.Generic.List[string]]::new()
+          $files.Add('publish/win-x64/PlanViewer.App.exe')
+
+          $manifest = Get-Content postpack/manifest.json -Raw | ConvertFrom-Json
+          $extract = Join-Path $env:RUNNER_TEMP 'portable-root-exes'
+          New-Item -ItemType Directory -Force -Path $extract | Out-Null
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          foreach ($product in $manifest.products) {
+            $files.Add($product.setup.path)
+            $zip = [System.IO.Compression.ZipFile]::OpenRead($product.portable.path)
+            try {
+              foreach ($item in $product.portable.members) {
+                $entry = $zip.GetEntry($item.member)
+                if ($null -eq $entry) { throw "$($product.portable.path) has no member $($item.member)" }
+                $target = Join-Path $extract "$($product.name)-$($item.member)"
+                [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target, $true)
+                $files.Add($target)
+              }
+            } finally {
+              $zip.Dispose()
+            }
+          }
+
+          if ($env:SSMS_SIGNED -eq 'true') { $files.Add('releases/InstallSsmsExtension.exe') }
+
+          # App.exe, Setup.exe and at least one Portable.zip root executable.
+          if ($files.Count -lt 3) { Write-Host "::error::Only $($files.Count) file(s) to check, expected at least 3."; exit 1 }
+
+          $failed = 0
+          foreach ($file in $files) {
+            if (-not (Test-Path -LiteralPath $file)) { Write-Host "::error::$file is missing."; $failed++; continue }
+            $sig = Get-AuthenticodeSignature -LiteralPath $file
+            $subject = if ($null -ne $sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '' }
+            $ok = ($sig.Status -eq 'Valid') -and ($subject -match '(^|,\s*)CN=SignPath Foundation(,|$)')
+            Write-Host "$file : $($sig.Status) : $subject"
+            if (-not $ok) { Write-Host "::error::$file is not validly signed by SignPath Foundation (status $($sig.Status), signer '$subject')."; $failed++ }
+          }
+          if ($failed -gt 0) { exit 1 }
+          Write-Host "All $($files.Count) signed file(s) are valid and signed by SignPath Foundation."
 
       # ── Package ───────────────────────────────────────────────────────
       #    The zips and the checksums are built here, so the publish job only
@@ -594,14 +665,23 @@ jobs:
       # The gallery extracts version/description from the vsixmanifest, so the
       # upload filename is irrelevant. continue-on-error: a gallery outage must
       # never fail the release. bash so `curl` is curl.exe, not the pwsh alias.
+      # Only a VSIX that was signed goes to the gallery: the copy there cannot be
+      # pulled back the way a release asset can (--clobber), so an unsigned VSIX
+      # from a failed or rejected signing request stays out of it.
       - name: Publish SSMS extension to SSMS Gallery
-        if: needs.build-and-sign.outputs.ssms_built == 'true'
+        if: needs.build-and-sign.outputs.ssms_built == 'true' && needs.build-and-sign.outputs.ssms_signed == 'true'
         continue-on-error: true
         shell: bash
         run: |
           echo "Uploading PlanViewer.Ssms.vsix to the SSMS Gallery..."
           curl -sS -f "https://ssmsgallery.azurewebsites.net/api/upload" \
             -F "file=@releases/PlanViewer.Ssms.vsix"
+
+      - name: Warn that the SSMS Gallery upload was skipped
+        if: needs.build-and-sign.outputs.ssms_built == 'true' && needs.build-and-sign.outputs.ssms_signed != 'true'
+        shell: bash
+        run: |
+          echo "::warning::PlanViewer.Ssms.vsix was NOT uploaded to the SSMS Gallery because it is not signed (SSMS signing failed, was rejected or was skipped). The GitHub release carries the unsigned file."
 
       # ── Upload ────────────────────────────────────────────────────────
       - name: Upload zips, checksums and Velopack files

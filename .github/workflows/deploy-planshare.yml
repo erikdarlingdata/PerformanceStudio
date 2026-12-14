@@ -89,7 +89,17 @@ jobs:
             # Keep one rollback set, plus a DB snapshot. Cheap insurance.
             cp -a "$APP_DIR/planshare"        "$APP_DIR/planshare.bak-$STAMP"
             cp -a "$APP_DIR/libe_sqlite3.so"  "$APP_DIR/libe_sqlite3.so.bak-$STAMP"
-            cp -a "$APP_DIR/data/plans.db"    "$APP_DIR/data/plans.db.bak-$STAMP"
+            # The service is still running here (the restart is below), so a plain
+            # copy of plans.db can be torn by a write that lands during the copy.
+            # sqlite3 .backup takes a consistent copy of a live database. It is used
+            # only when the server already has sqlite3; nothing is installed. Without
+            # it the copy is the same plain copy as before.
+            if command -v sqlite3 > /dev/null 2>&1; then
+              sqlite3 "$APP_DIR/data/plans.db" ".timeout 30000" ".backup '$APP_DIR/data/plans.db.bak-$STAMP'"
+            else
+              echo "sqlite3 is not on the server: taking a plain copy of the live plans.db."
+              cp -a "$APP_DIR/data/plans.db"  "$APP_DIR/data/plans.db.bak-$STAMP"
+            fi
             echo "$STAMP" > "$APP_DIR/.last-deploy-stamp"
 
             mv "$APP_DIR/planshare.new"       "$APP_DIR/planshare"
