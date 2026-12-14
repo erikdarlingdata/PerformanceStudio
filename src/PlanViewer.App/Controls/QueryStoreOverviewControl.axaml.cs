@@ -232,7 +232,7 @@ public partial class QueryStoreOverviewControl : UserControl
 
             // Phase 2: Get time slices for active databases (cache the list)
             _activeDbs = _states
-                .Where(s => s.State == QueryStoreState.ReadWrite || s.State == QueryStoreState.ReadOnly)
+                .Where(s => s.State.HasReadableData())
                 .Select(s => s.DatabaseName).ToList();
 
             if (_activeDbs.Count == 0) return;

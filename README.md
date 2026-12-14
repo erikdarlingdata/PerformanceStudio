@@ -564,7 +564,7 @@ If none exists, the analyzer uses its defaults. The file is JSON. Comments and t
 
 The `rules.disabled` list holds rule numbers. A disabled rule never runs.
 
-The `rules.severity_overrides` map gives a rule number a new severity. The allowed values are `Info`, `Warning` and `Critical`.
+The `rules.severity_overrides` map gives a rule number a new severity. The allowed values are `Info`, `Warning` and `Critical`. A severity override does not apply to a warning that SQL Server wrote into the plan, because no rule produced it.
 
 The `suppressions` list marks single findings as accepted. Use it when a finding is correct but you cannot or will not act on it. A suppressed finding is not removed. It stays in the output with `"suppressed": true` and its reason. The text output tags it as `[suppressed: <reason>]` and the HTML output shows a `suppressed: <reason>` badge. A suppressed finding keeps its severity, including one set by `severity_overrides`.
 

@@ -371,7 +371,7 @@ public static partial class PlanAnalyzer
     /// Looks through pass-through operators (Compute Scalar, Parallelism exchange)
     /// that don't carry reliable runtime stats.
     /// </summary>
-    private static long GetEffectiveChildElapsedMs(PlanNode child)
+    internal static long GetEffectiveChildElapsedMs(PlanNode child)
     {
         // Exchange operators: unreliable times, use max child
         if (child.PhysicalOp == "Parallelism" && child.Children.Count > 0)
@@ -474,7 +474,8 @@ public static partial class PlanAnalyzer
         var parts = new List<string>();
 
         // Rows input vs output — how many rows did the filter discard?
-        var inputRows = filterNode.Children.Sum(c => c.ActualRows);
+        // Look through a Compute Scalar with no counters to the first descendant that has them (#C1).
+        var inputRows = filterNode.Children.Sum(c => FindFirstNodeWithStats(c)?.ActualRows ?? 0);
         if (filterNode.HasActualStats && inputRows > 0 && filterNode.ActualRows < inputRows)
         {
             var discarded = inputRows - filterNode.ActualRows;
@@ -490,7 +491,7 @@ public static partial class PlanAnalyzer
             parts.Add(string.Create(CultureInfo.InvariantCulture, $"{totalReads:N0} {(totalReads == 1 ? "logical read" : "logical reads")} below"));
 
         // Elapsed time: use the direct child's time (cumulative in row mode, includes its children)
-        var childElapsed = filterNode.Children.Max(c => c.ActualElapsedMs);
+        var childElapsed = filterNode.Children.Max(GetEffectiveChildElapsedMs);
         if (childElapsed > 0)
             parts.Add(string.Create(CultureInfo.InvariantCulture, $"{childElapsed:N0}ms elapsed below"));
 
@@ -647,6 +648,37 @@ public static partial class PlanAnalyzer
         foreach (var child in node.Children)
             reads += SumSubtreeReads(child);
         return reads;
+    }
+
+    /// <summary>
+    /// LOB logical reads across a subtree. A columnstore scan records its segment reads here and
+    /// not in the logical reads, so the Filter gate adds this to <see cref="SumSubtreeReads"/>.
+    /// Kept apart from it because the text that prints SumSubtreeReads says "logical reads".
+    /// </summary>
+    private static long SumSubtreeLobReads(PlanNode node)
+    {
+        long reads = node.ActualLobLogicalReads;
+        foreach (var child in node.Children)
+            reads += SumSubtreeLobReads(child);
+        return reads;
+    }
+
+    /// <summary>
+    /// The node itself when it has runtime counters, else the first descendant that does (a
+    /// row-mode Compute Scalar usually has none), or null when nothing below it has any.
+    /// </summary>
+    internal static PlanNode? FindFirstNodeWithStats(PlanNode node)
+    {
+        if (node.HasActualStats)
+            return node;
+
+        foreach (var child in node.Children)
+        {
+            var found = FindFirstNodeWithStats(child);
+            if (found != null)
+                return found;
+        }
+        return null;
     }
 
     /// <summary>
