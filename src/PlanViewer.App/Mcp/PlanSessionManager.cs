@@ -27,8 +27,9 @@ public sealed class PlanSessionManager : IPlanCatalog
 
     private readonly ConcurrentDictionary<string, PlanSession> _sessions = new();
 
-    /* Guards the three fields below. It is never held while calling into PlanOperations, because the
-       budget lock is taken there first and then calls Unregister, which takes this one. */
+    /* Guards the fields below. It is never held while calling into PlanOperations, because the
+       budget lock is taken there first and then calls Unregister, which takes this one: the lock
+       order is always budget, then ownership. */
     private readonly object _ownershipLock = new();
     private readonly Dictionary<string, long> _mcpOwned = new(StringComparer.Ordinal);
     private readonly Queue<string> _evictedOrder = new();
@@ -59,12 +60,39 @@ public sealed class PlanSessionManager : IPlanCatalog
     }
 
     /// <summary>
-    /// Closes the oldest session an MCP tool created and returns its id, or null when there is none to
-    /// close. Sessions in <paramref name="keep"/> (the ones the current call has just opened) and
-    /// sessions the desktop registered are never chosen. The close goes through
-    /// <paramref name="operations"/> so the retained-bytes budget is returned with the session.
+    /// Marks the start of an MCP call and returns its eviction ceiling: the ownership sequence number
+    /// reached so far. The call may close only sessions numbered at or below it, so every session
+    /// opened after the call began, by the call itself or by one running beside it, is out of its reach.
     /// </summary>
-    internal string? EvictOldestMcpOwned(PlanOperations operations, ISet<string>? keep)
+    internal long BeginMcpCall()
+    {
+        lock (_ownershipLock)
+            return _nextOwnershipSequence;
+    }
+
+    /// <summary>
+    /// The ids of the MCP-owned sessions numbered at or below <paramref name="evictionCeiling"/>, oldest first.
+    /// </summary>
+    internal IReadOnlyList<string> GetEvictableMcpSessions(long evictionCeiling)
+    {
+        lock (_ownershipLock)
+        {
+            return _mcpOwned
+                .Where(entry => entry.Value <= evictionCeiling)
+                .OrderBy(entry => entry.Value)
+                .Select(entry => entry.Key)
+                .ToList();
+        }
+    }
+
+    /// <summary>
+    /// Closes the oldest session an MCP tool created and returns its id, or null when there is none to
+    /// close. Only sessions numbered at or below <paramref name="evictionCeiling"/> (see
+    /// <see cref="BeginMcpCall"/>) are chosen, so sessions opened after the call began and sessions the
+    /// desktop registered are never closed. The close goes through <paramref name="operations"/> so the
+    /// retained-bytes budget is returned with the session.
+    /// </summary>
+    internal string? EvictOldestMcpOwned(PlanOperations operations, long evictionCeiling)
     {
         ArgumentNullException.ThrowIfNull(operations);
         while (true)
@@ -73,7 +101,7 @@ public sealed class PlanSessionManager : IPlanCatalog
             lock (_ownershipLock)
             {
                 candidate = _mcpOwned
-                    .Where(entry => keep is null || !keep.Contains(entry.Key))
+                    .Where(entry => entry.Value <= evictionCeiling)
                     .OrderBy(entry => entry.Value)
                     .Select(entry => entry.Key)
                     .FirstOrDefault();
