@@ -15,7 +15,7 @@ if (CliRouting.ShouldUseRepl(args))
     }
     catch (Exception ex) when (ex is System.IO.FileNotFoundException or System.IO.InvalidDataException)
     {
-        Console.Error.WriteLine(ex.Message);
+        Console.Error.WriteLine(TerminalText.Safe(ex.Message));
         return 1;
     }
     return await repl.RunAsync(CliRouting.GetReplArgs(args));
