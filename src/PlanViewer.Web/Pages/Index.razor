@@ -618,7 +618,9 @@ else
         {
             if (result == null) return Enumerable.Empty<int>();
             var indexes = Enumerable.Range(0, result.Statements.Count);
-            if (result.Summary.HasActualStats)
+            // Keyed on whether any statement has an elapsed time, not on the plan being actual: an
+            // actual plan with no QueryTimeStats would otherwise sort every tab by 0, i.e. not at all.
+            if (result.Statements.Any(s => s.QueryTime != null))
                 return indexes.OrderByDescending(i => result.Statements[i].QueryTime?.ElapsedTimeMs ?? 0);
             return indexes.OrderByDescending(i => result.Statements[i].EstimatedCost);
         }
