@@ -180,6 +180,15 @@ public sealed class ComparisonResult
     public IReadOnlyList<ComparisonStatement> Statements { get; init; } = [];
 
     public ComparisonVerdict? Verdict { get; init; }
+
+    /// <summary>
+    /// The culture every number in this result was formatted with. <see cref="ComparisonFormatter.Compare(ComparisonResult)"/>
+    /// formats the wait rows it writes with the same provider, so the report cannot mix two cultures.
+    /// Invariant unless the builder was handed one: the CLI and MCP text must not depend on the
+    /// machine, while the window passes the current culture so its figures read as the rest of the
+    /// screen does.
+    /// </summary>
+    public IFormatProvider FormatProvider { get; init; } = System.Globalization.CultureInfo.InvariantCulture;
 }
 
 /// <summary>

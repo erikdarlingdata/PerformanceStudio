@@ -63,7 +63,7 @@ public partial class MainWindow : Window
         {
             if (viewer.CurrentPlan == null) return;
             var analysis = ResultMapper.Map(viewer.CurrentPlan, "file", viewer.Metadata, viewer.QueryText);
-            ShowAdviceWindow("Advice for Humans", TextFormatter.Format(analysis), analysis, viewer);
+            ShowAdviceWindow("Advice for Humans", TextFormatter.Format(analysis, System.Globalization.CultureInfo.CurrentCulture), analysis, viewer);
         };
 
         Action showRobotAdvice = () =>
