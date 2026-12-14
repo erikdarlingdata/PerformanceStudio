@@ -282,6 +282,151 @@ public class QueryStoreGridControlFindingsTests
         });
     }
 
+    // ---- column filters while grouped ---------------------------------------------------------
+
+    private static Button FilterButton(QueryStoreGridControl grid, string columnId)
+    {
+        var table = grid.FindControl<DataGrid>("ResultsGrid")!;
+        foreach (var col in table.Columns)
+            if (col.Header is StackPanel panel)
+                foreach (var child in panel.Children)
+                    if (child is Button { Tag: string tag } button && tag == columnId)
+                        return button;
+        throw new InvalidOperationException($"no filter button for {columnId}");
+    }
+
+    /// <summary>
+    /// A group row has no query id, plan id or plan hash (and no query hash when the groups are
+    /// modules). A client filter there compares against the blank and hides every group.
+    /// </summary>
+    [Theory]
+    [InlineData(QueryStoreGroupBy.QueryHash, "QueryId", false)]
+    [InlineData(QueryStoreGroupBy.QueryHash, "PlanId", false)]
+    [InlineData(QueryStoreGroupBy.QueryHash, "PlanHash", false)]
+    [InlineData(QueryStoreGroupBy.QueryHash, "QueryHash", true)]
+    [InlineData(QueryStoreGroupBy.QueryHash, "ModuleName", true)]
+    [InlineData(QueryStoreGroupBy.QueryHash, "AvgCpu", true)]
+    [InlineData(QueryStoreGroupBy.Module, "QueryHash", false)]
+    [InlineData(QueryStoreGroupBy.Module, "PlanId", false)]
+    [InlineData(QueryStoreGroupBy.Module, "ModuleName", true)]
+    [InlineData(QueryStoreGroupBy.None, "QueryId", true)]
+    [InlineData(QueryStoreGroupBy.None, "PlanHash", true)]
+    public void FilterButtonsOnColumnsGroupRowsLackAreOffWhileGrouped(
+        QueryStoreGroupBy mode, string columnId, bool enabled)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = NewGrid();
+            SetField(grid, "_groupByMode", mode);
+            Invoke(grid, "UpdateFilterButtonStyles");
+
+            var button = FilterButton(grid, columnId);
+            Assert.Equal(enabled, button.IsEnabled);
+            if (!enabled)
+                Assert.Contains("Search by", Avalonia.Controls.ToolTip.GetTip(button) as string);
+        });
+    }
+
+    // ---- "Search server" from a column filter -----------------------------------------------
+
+    private static ColumnFilterState Typed(string column, FilterOperator op, string value) =>
+        new() { ColumnName = column, Operator = op, Value = value };
+
+    private static QueryStoreFilter? ServerFilterOf(QueryStoreGridControl grid)
+    {
+        var state = GetField(grid, "_serverFilterState")!;
+        return (QueryStoreFilter?)state.GetType().GetMethod("BuildFilter")!.Invoke(state, null);
+    }
+
+    private static void Promote(QueryStoreGridControl grid, ColumnFilterState state) =>
+        Invoke(grid, "PromoteColumnFilterToServer", state.ColumnName, state);
+
+    /// <summary>The server's module match is exact unless the value holds a %, and a "dbo." default made a contains schema-bound.</summary>
+    [Fact]
+    public void AModuleContainsSearchSendsThePatternAndNoSchema()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = NewGrid();
+            try
+            {
+                Promote(grid, Typed("ModuleName", FilterOperator.Contains, "Order"));
+                Assert.Equal("%Order%", ServerFilterOf(grid)?.ModuleName);
+            }
+            finally { grid.CancelFetch(); }
+        });
+    }
+
+    [Fact]
+    public void AModuleEqualsSearchStillDefaultsTheSchema()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = NewGrid();
+            try
+            {
+                Promote(grid, Typed("ModuleName", FilterOperator.Equals, "Order"));
+                Assert.Equal("dbo.Order", ServerFilterOf(grid)?.ModuleName);
+            }
+            finally { grid.CancelFetch(); }
+        });
+    }
+
+    [Theory]
+    [InlineData("QueryHash")]
+    [InlineData("PlanHash")]
+    public void AHashSearchNeedsTheWholeHashAndSaysSoOtherwise(string column)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = NewGrid();
+            try
+            {
+                var status = grid.FindControl<TextBlock>("StatusText")!;
+                Promote(grid, Typed(column, FilterOperator.Contains, "1A2B"));
+
+                Assert.Null(ServerFilterOf(grid));
+                Assert.Contains("0x", status.Text);
+
+                Promote(grid, Typed(column, FilterOperator.Contains, "0x00112233445566"));
+                Assert.Null(ServerFilterOf(grid));
+
+                Promote(grid, Typed(column, FilterOperator.Contains, "0x0011223344556677"));
+                var filter = ServerFilterOf(grid);
+                Assert.Equal("0x0011223344556677", column == "QueryHash" ? filter?.QueryHash : filter?.QueryPlanHash);
+            }
+            finally { grid.CancelFetch(); }
+        });
+    }
+
+    // ---- "Avg CPU > 0.5" ------------------------------------------------------------------------
+
+    /// <summary>
+    /// The server takes whole numbers only, so "> 0.5" floors to 0 and the criterion is cleared. The
+    /// typed filter has to stay on the grid so the fetch's rows are still trimmed by it.
+    /// </summary>
+    [Fact]
+    public void ADecimalThresholdSearchKeepsTheTypedFilterOnTheGrid()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = NewGrid();
+            try
+            {
+                Promote(grid, Typed("AvgCpu", FilterOperator.GreaterThan, "0.5"));
+
+                var active = (Dictionary<string, ColumnFilterState>)GetField(grid, "_activeFilters")!;
+                Assert.True(active.ContainsKey("AvgCpu"), "the typed filter was dropped, so nothing was filtered");
+
+                var quick = new QueryStoreRow(new QueryStorePlan { AvgCpuTimeUs = 200 }, new ServerUtcOffset());
+                var slow = new QueryStoreRow(new QueryStorePlan { AvgCpuTimeUs = 900 }, new ServerUtcOffset());
+                Assert.False((bool)Invoke(grid, "RowMatchesAllFilters", quick)!);
+                Assert.True((bool)Invoke(grid, "RowMatchesAllFilters", slow)!);
+            }
+            finally { grid.CancelFetch(); }
+        });
+    }
+
     // ---- helpers ------------------------------------------------------------------------
 
     private static object? Invoke(object target, string method, params object?[] args) =>

@@ -37,6 +37,11 @@ public partial class QueryStoreGridControl : UserControl
         if (newMode == _groupByMode) return;
         _groupByMode = newMode;
 
+        // A column filter on a column the group rows have no value for would hide every group.
+        foreach (var colId in _activeFilters.Keys.Where(IsBlankOnGroupRows).ToList())
+            _activeFilters.Remove(colId);
+        UpdateFilterButtonStyles();
+
         // Show/hide the expand column (first column in the grid)
         ResultsGrid.Columns[0].IsVisible = _groupByMode != QueryStoreGroupBy.None;
 

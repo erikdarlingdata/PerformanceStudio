@@ -128,6 +128,7 @@ public partial class QueryStoreGridControl : UserControl
             item => item is QueryStoreRow row ? FormatRowForClipboard(row) : null);
         EnsureFilterPopup();
         SetupColumnHeaders();
+        UpdateFilterButtonStyles();
         PopulateDatabaseBox(databases, initialDatabase);
         TimeRangeSlicer.RangeChanged += OnTimeRangeChanged;
 

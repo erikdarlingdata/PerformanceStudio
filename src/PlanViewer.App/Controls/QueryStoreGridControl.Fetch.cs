@@ -286,6 +286,9 @@ public partial class QueryStoreGridControl : UserControl
         _filteredRows.Clear();
         foreach (var root in rootRows)
             _filteredRows.Add(root);
+        // Column filters typed before the fetch (or promoted to a server search) still apply.
+        if (_activeFilters.Count > 0)
+            ApplySortAndFiltersGrouped();
 
         LoadButton.IsEnabled = true;
         SelectToggleButton.Content = "Select All";
