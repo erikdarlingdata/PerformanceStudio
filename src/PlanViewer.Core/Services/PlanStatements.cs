@@ -113,8 +113,31 @@ public static class PlanStatements
     {
         if (string.IsNullOrEmpty(procName))
             return outerPath;
-        return outerPath is null ? procName : outerPath + " > " + procName;
+
+        var separatorLength = outerPath is null ? 0 : Separator.Length;
+        var fullLength = (outerPath?.Length ?? 0) + separatorLength + procName.Length;
+        if (fullLength <= MaxContainerPathLength)
+            return outerPath is null ? procName : outerPath + Separator + procName;
+
+        /* Each statement carries its path, and the desktop grid copies it into every row it shows,
+           so memory grows with statements x nesting depth x name length when a path keeps every
+           name above it. A path over the cap keeps its tail - the innermost modules, the ones that
+           say where the statement is - behind an ellipsis, and every path stays a fixed size. */
+        var keep = MaxContainerPathLength - Ellipsis.Length;
+        if (procName.Length >= keep)
+            return Ellipsis + procName[^keep..];
+
+        var outerKeep = keep - procName.Length - separatorLength;
+        if (outerPath is null || outerKeep <= 0)
+            return Ellipsis + procName;
+        return Ellipsis + outerPath[^outerKeep..] + Separator + procName;
     }
+
+    /// <summary>The longest a statement's module path can be, in characters.</summary>
+    internal const int MaxContainerPathLength = 256;
+
+    private const string Separator = " > ";
+    private const string Ellipsis = "...";
 
     private const string NoStatements = "Could not parse any statements from the plan XML";
 
