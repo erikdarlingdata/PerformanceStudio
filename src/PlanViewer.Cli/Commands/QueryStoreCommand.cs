@@ -299,7 +299,7 @@ public static class QueryStoreCommand
             }
             catch (ArgumentException ex)
             {
-                Console.Error.WriteLine(ex.Message);
+                Console.Error.WriteLine(TerminalText.Safe(ex.Message));
                 Environment.ExitCode = 1;
                 return;
             }
@@ -339,7 +339,7 @@ public static class QueryStoreCommand
             }
             catch (Exception ex) when (ex is System.IO.FileNotFoundException or System.IO.InvalidDataException)
             {
-                Console.Error.WriteLine(ex.Message);
+                Console.Error.WriteLine(TerminalText.Safe(ex.Message));
                 Environment.ExitCode = 1;
                 return;
             }
@@ -359,7 +359,7 @@ public static class QueryStoreCommand
                 }
                 catch (Exception ex)
                 {
-                    Console.Error.WriteLine(ex.Message);
+                    Console.Error.WriteLine(TerminalText.Safe(ex.Message));
                     Environment.ExitCode = 1;
                     return;
                 }

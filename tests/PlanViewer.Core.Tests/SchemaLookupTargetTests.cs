@@ -97,4 +97,51 @@ public class SchemaLookupTargetTests
         Assert.Equal("dbo", found.SchemaName);
         Assert.Equal("[dbo].[MyFunction]", found.LookupName);
     }
+
+    [Fact]
+    public void ADatabaseNameWithASemicolonAndAnEqualsSignStaysOneValue()
+    {
+        const string database = "a;Server=evil;b=c";
+
+        var target = SchemaQueryService.ConnectionStringFor(Toolbar, database);
+
+        // Read back as the one database it was given as, with nothing added to the connection.
+        var builder = new SqlConnectionStringBuilder(target);
+        Assert.Equal(database, builder.InitialCatalog);
+        Assert.Equal("tcp:127.0.0.1,1", builder.DataSource);
+        Assert.True(builder.IntegratedSecurity);
+        Assert.Equal(new SqlConnectionStringBuilder(Toolbar).Count, builder.Count);
+    }
+
+    [Fact]
+    public void ADatabaseThatDiffersOnlyInCaseKeepsTheConnectionStringByteForByte()
+    {
+        Assert.Same(Toolbar, SchemaQueryService.ConnectionStringFor(Toolbar, "CURRENTDB"));
+    }
+
+    [Fact]
+    public void ABracketInTheTableNameIsDoubledAndTheSchemaIsCutByLength()
+    {
+        Assert.Equal("[dbo].[a]]b]", SchemaQueryService.LookupNameFromPlan("dbo", "dbo.a]b"));
+        Assert.Equal("[s]]t].[a]]b]", SchemaQueryService.LookupNameFromPlan("s]t", "s]t.a]b"));
+    }
+
+    [Fact]
+    public void ANameWithNoSchemaIsOneQuotedPart()
+    {
+        Assert.Equal("[Orders]", SchemaQueryService.LookupNameFromPlan("", "Orders"));
+        Assert.Equal("[Order.Lines]", SchemaQueryService.LookupNameFromPlan(null, "Order.Lines"));
+        // A schema that the text does not start with is not cut off.
+        Assert.Equal("[dbo].[other.Orders]", SchemaQueryService.LookupNameFromPlan("dbo", "other.Orders"));
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("   ", false)]
+    [InlineData("RemoteSrv", true)]
+    public void AnObjectWithAServerPartIsOnALinkedServer(string? serverName, bool expected)
+    {
+        Assert.Equal(expected, SchemaQueryService.IsLinkedServerObject(serverName));
+    }
 }

@@ -279,6 +279,22 @@ SELECT OBJECT_DEFINITION(OBJECT_ID(@objectName));";
     }
 
     /// <summary>
+    /// Why the schema lookups are off for an object on a linked server. They run on a connection to
+    /// the monitored server and read its catalog views, so they cannot see the remote object, and
+    /// a same-named local database would give the wrong answer.
+    /// </summary>
+    public const string LinkedServerLookupMessage =
+        "The object is on a linked server. The lookup runs on the connected server and cannot read it.";
+
+    /// <summary>
+    /// Whether an object name carries a server part, which is true only for an object on a linked
+    /// server: a plan's <c>Object</c> element or a four-part name in the editor. A lookup for it
+    /// must not run, because its database name would be read on the connected server.
+    /// </summary>
+    public static bool IsLinkedServerObject(string? serverName) =>
+        !string.IsNullOrWhiteSpace(serverName);
+
+    /// <summary>
     /// The connection string a lookup for an object in <paramref name="database"/> opens: the
     /// given one with its initial database replaced. The lookups read catalog views, which belong
     /// to the database the connection is in, so the connection has to be in the object's own
