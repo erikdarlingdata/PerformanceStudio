@@ -117,7 +117,7 @@ public static class QueryStoreCommand
 
         var queryIdOption = new Option<long?>("--query-id")
         {
-            Description = "Filter by Query Store query ID"
+            Description = "Filter by Query Store query ID (returns every plan of that query, not only its top plan)"
         };
 
         var planIdOption = new Option<long?>("--plan-id")
@@ -177,7 +177,7 @@ public static class QueryStoreCommand
 
         var includeQueryIdsOption = new Option<string?>("--include-query-ids")
         {
-            Description = "Comma-separated Query Store query IDs to include (e.g. 123,456)"
+            Description = "Comma-separated Query Store query IDs to include (e.g. 123,456); returns every plan of each"
         };
 
         var ignoreQueryIdsOption = new Option<string?>("--ignore-query-ids")

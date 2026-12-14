@@ -83,7 +83,24 @@ FROM sys.database_query_store_options;";
         orderBy is not null && OrderByValues.Contains(orderBy.ToLowerInvariant());
 
     /// <summary>
+    /// True when <paramref name="filter"/> names its queries or its plans by id, so
+    /// <see cref="FetchTopPlansAsync"/> keeps every plan of them. With no such filter the fetch
+    /// keeps one plan per query, the top one by the chosen order, because a list of the heaviest
+    /// queries reads best with one row each. Someone who asks for query 42 wants to see all of
+    /// its plans, a regressed one beside the one it replaced. The exclude lists do not count:
+    /// they narrow the list, they do not name what to show.
+    /// </summary>
+    internal static bool KeepsEveryPlan(QueryStoreFilter? filter) =>
+        filter is not null
+        && (filter.QueryId != null
+            || filter.PlanId != null
+            || filter.IncludeQueryIds is { Length: > 0 }
+            || filter.IncludePlanIds is { Length: > 0 });
+
+    /// <summary>
     /// Fetches the top N query plans from Query Store, ranked by the specified metric.
+    /// One plan per query, unless the filter names queries or plans by id
+    /// (<see cref="KeepsEveryPlan"/>): then every plan of those, still capped at the top N.
     /// Plans are estimated plans from the plan cache — Query Store does not store actual execution plans.
     /// Supported orderBy values: cpu, avg-cpu, duration, avg-duration, reads, avg-reads,
     /// writes, avg-writes, physical-reads, avg-physical-reads, memory, avg-memory, executions.
@@ -257,9 +274,7 @@ FROM sys.database_query_store_options;";
                 parameters.Add(new SqlParameter($"@ignorePlanId{i}", filter.IgnorePlanIds[i]));
         }
 
-        var rnClause = (filter?.PlanId != null || filter?.IncludePlanIds?.Length > 0)
-            ? ""
-            : "AND r.rn = 1";
+        var rnClause = KeepsEveryPlan(filter) ? "" : "AND r.rn = 1";
         var filterSql = filterClauses.Count > 0
             ? "\n        " + string.Join("\n        ", filterClauses)
             : "";
