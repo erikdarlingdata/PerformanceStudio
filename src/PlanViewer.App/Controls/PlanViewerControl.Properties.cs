@@ -75,6 +75,16 @@ public partial class PlanViewerControl : UserControl
     private readonly List<PropertyPanelSection> _propertySections = new();
     private PropertyPanelSection? _currentSection;
 
+    /// <summary>
+    /// Whether the node has an id in the plan XML. The statement node (SELECT, INSERT, ...) that wraps the
+    /// operators has none; the parser gives it -1 as a placeholder, and that is not shown as an id.
+    /// </summary>
+    internal static bool HasPlanNodeId(PlanNode node) => node.NodeId >= 0;
+
+    /// <summary>The line under the panel's header: the node id, or "Statement" for the statement node, which has none.</summary>
+    internal static string PropertiesSubHeaderText(PlanNode node) =>
+        HasPlanNodeId(node) ? $"Node ID: {node.NodeId}" : "Statement";
+
     private void ShowPropertiesPanel(PlanNode node)
     {
         EnsurePropertiesChrome();
@@ -91,13 +101,14 @@ public partial class PlanViewerControl : UserControl
             && !node.PhysicalOp.Contains(node.LogicalOp, StringComparison.OrdinalIgnoreCase))
             headerText += $" ({node.LogicalOp})";
         PropertiesHeader.Text = headerText;
-        PropertiesSubHeader.Text = $"Node ID: {node.NodeId}";
+        PropertiesSubHeader.Text = PropertiesSubHeaderText(node);
 
         // === General Section ===
         AddPropertySection("General");
         AddPropertyRow("Physical Operation", node.PhysicalOp);
         AddPropertyRow("Logical Operation", node.LogicalOp);
-        AddPropertyRow("Node ID", $"{node.NodeId}");
+        if (HasPlanNodeId(node))
+            AddPropertyRow("Node ID", $"{node.NodeId}");
         if (!string.IsNullOrEmpty(node.ExecutionMode))
             AddPropertyRow("Execution Mode", node.ExecutionMode);
         if (!string.IsNullOrEmpty(node.ActualExecutionMode) && node.ActualExecutionMode != node.ExecutionMode)
