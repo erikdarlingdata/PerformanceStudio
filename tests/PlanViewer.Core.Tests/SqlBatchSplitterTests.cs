@@ -1,3 +1,4 @@
+using Avalonia.Controls;
 using System.Linq;
 using PlanViewer.App;
 using PlanViewer.App.Controls;
@@ -253,8 +254,8 @@ public class SqlBatchSplitterTests
         {
             var window = new MainWindow();
             window.NewQuery_Click(window, new Avalonia.Interactivity.RoutedEventArgs());
-            var session = window.FindControl<Avalonia.Controls.TabControl>("MainTabControl")!.Items
-                .OfType<Avalonia.Controls.TabItem>()
+            var session = window.FindControl<TabControl>("MainTabControl")!.Items
+                .OfType<TabItem>()
                 .Select(tab => tab.Content)
                 .OfType<QuerySessionControl>()
                 .Last();
@@ -265,11 +266,11 @@ public class SqlBatchSplitterTests
             session.QueryEditor.Text = "select 1 -- typed while formatting";
             Assert.False(session.ApplyFormattedText(snapshot, "SELECT 1;"));
             Assert.Equal("select 1 -- typed while formatting", session.QueryEditor.Text);
-            Assert.Contains("skipped", session.FindControl<Avalonia.Controls.TextBlock>("StatusText")!.Text);
+            Assert.Contains("skipped", session.FindControl<TextBlock>("StatusText")!.Text);
 
             Assert.True(session.ApplyFormattedText(session.QueryEditor.Text, "SELECT 1; -- typed while formatting"));
             Assert.Equal("SELECT 1; -- typed while formatting", session.QueryEditor.Text);
-            Assert.Equal("Formatted", session.FindControl<Avalonia.Controls.TextBlock>("StatusText")!.Text);
+            Assert.Equal("Formatted", session.FindControl<TextBlock>("StatusText")!.Text);
         });
     }
 }
