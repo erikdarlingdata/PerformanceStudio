@@ -77,7 +77,7 @@ public partial class QueryStoreHistoryControl : UserControl
 		try
 		{
 			var plan = await QueryStoreService.FetchPlanByHashAsync(
-				_connectionString, planHash, oldest);
+				_connectionString, planHash, oldest, queryHash: _queryHash);
 
 			if (plan == null || string.IsNullOrEmpty(plan.PlanXml))
 			{
