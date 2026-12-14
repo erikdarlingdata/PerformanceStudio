@@ -254,6 +254,15 @@ public partial class QueryStoreGridControl : UserControl
         _filteredRows.Clear();
         _groupedRootRows.Clear();
         LoadButton.IsEnabled = false;
+        /* Query and plan ids (the Search by chips and the panel's id lists) belong to one database:
+           the same number names another query, or none, in the next. Left on, the next fetch
+           searched the new database for ids from the old one and found nothing, under a chip that
+           still looked current. Hashes, module, text and the thresholds mean the same in every
+           database and stay. */
+        _serverFilterState.ClearDatabaseScoped();
+        foreach (var kind in QueryStoreServerFilterState.DatabaseScopedKinds)
+            ResetPanelInputForKind(kind);
+        RebuildChips();
         StatusText.Text = "";
         GridEmptyMessage.IsVisible = false;
         DatabaseChanged?.Invoke(this, db);

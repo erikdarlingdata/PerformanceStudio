@@ -61,8 +61,11 @@ public partial class QueryStoreGridControl : UserControl
             return;
 
         // Commit any pending toolbar "Search by" entry into the server-filter state first,
-        // then refresh the chip strip, before running the fetch.
-        CommitSearchByCriterion();
+        // then refresh the chip strip, before running the fetch. An entry that does not parse
+        // stops here with its message in the status strip: a fetch would overwrite the message
+        // and show rows the user had asked to narrow.
+        if (!CommitSearchByCriterion())
+            return;
         RebuildChips();
 
         _fetchCts?.Cancel();

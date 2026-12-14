@@ -270,7 +270,7 @@ public partial class QueryStoreGridControl : UserControl
                     case ServerFilterKind.QueryHash:
                     case ServerFilterKind.QueryPlanHash:
                         var hash = state.Value.Trim();
-                        if (!IsFullHash(hash))
+                        if (!QueryStoreServerFilterState.IsFullHash(hash))
                         {
                             StatusText.Text = "A hash search needs the whole hash: 0x followed by 16 hex digits";
                             return;
@@ -292,11 +292,6 @@ public partial class QueryStoreGridControl : UserControl
         RebuildChips();
         await FetchPlansForRangeAsync();
     }
-
-    /// <summary>A whole Query Store hash: 0x and 16 hex digits (binary(8)).</summary>
-    private static bool IsFullHash(string value) =>
-        value.Length == 18 && value.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
-        && value.Skip(2).All(Uri.IsHexDigit);
 
     /// <summary>
     /// What the server gets for a module search. The server matches a module name exactly unless the
