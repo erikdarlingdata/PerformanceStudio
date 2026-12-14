@@ -110,7 +110,7 @@ Wait: SOS_SCHEDULER_YIELD | Info | SOS_SCHEDULER_YIELD Observed 6,269 ms across 
 Wait: HTBUILD | Info | HTBUILD Observed 5,194 ms across 14 waits.
 Wait: BPSORT | Info | BPSORT Observed 185 ms across 210 waits.
 Wait: HTDELETE | Info | HTDELETE Observed 33 ms across 14 waits.
-Filter Operator | Warning | Filter operator discarding rows late in the plan.\n• 1,440,204 of 1,440,301 rows discarded (100%)\n• 93,307,943 logical reads below\n• 1,783ms elapsed below\nPredicate: [Expr1002]>=(5000)
+Filter Operator | Warning | Filter operator discarding rows late in the plan.\n• 1,440,204 of 1,440,301 rows discarded (100%)\n• 93,307,943 logical reads below\n• 34,671ms elapsed below\nPredicate: [Expr1002]>=(5000)
 Nested Loops High Executions | Critical | Nested Loops inner side executed 17,091,572 times (DOP 8). Inner side total: 93,279,732 logical reads. Inner side time: 30,655ms (93% of statement). Consider whether a hash or merge join would be more appropriate for this row count.
 Nested Loops High Executions | Critical | Nested Loops inner side executed 30,700,008 times (DOP 8). Inner side total: 93,279,732 logical reads. Inner side time: 14,355ms (43% of statement). Consider whether a hash or merge join would be more appropriate for this row count.
 Expensive Operator | Critical | Sort took 18,580ms (56.2% of statement elapsed) but no specific rule identified a fix. Worth investigating: is the row volume necessary? Are upstream estimates driving this operator harder than it should be?
@@ -177,7 +177,7 @@ Wait: MEMORY_ALLOCATION_EXT | Info | MEMORY_ALLOCATION_EXT Observed 256 ms acros
 Wait: PAGEIOLATCH_SH | Info | PAGEIOLATCH_SH Observed 225 ms across 690 waits. Effective latency: 326 µs per wait.
 Wait: SOS_SCHEDULER_YIELD | Info | SOS_SCHEDULER_YIELD Observed 83 ms across 1,268 waits.
 Row Estimate Mismatch | Critical | Estimated 8,820,150 vs Actual 5,723: 1541x overestimated. The overestimate may have caused the optimizer to make poor choices.
-Filter Operator | Warning | Filter operator discarding rows late in the plan.\n• 4,184,508 logical reads below\nPredicate: [Expr1002]=(1)
+Filter Operator | Warning | Filter operator discarding rows late in the plan.\n• 6,816,589 of 7,385,957 rows discarded (92%)\n• 4,184,508 logical reads below\n• 26,364ms elapsed below\nPredicate: [Expr1002]=(1)
 Row Estimate Mismatch | Warning | Estimated 8,820,150 vs Actual 569,368: 15x overestimated. The overestimate may have caused the optimizer to make poor choices.
 Sort Spill | Critical | Sort spill level 1, 8 threads. Granted: 10,815,552 KB, Used: 10,220,984 KB, Writes: 1,512,936, Reads: 1,512,936 Operator time: 24,938ms (93% of statement).
 
@@ -328,7 +328,7 @@ Parallel Skew | Warning | Thread 1 processed 100% of rows (10,810,787/10,810,787
 Parallel Skew | Warning | Thread 1 processed 100% of rows (10,810,787/10,810,787). Work is heavily skewed to one thread, so parallelism isn't helping much. Common causes: uneven data distribution across partitions or hash buckets, or a scan/seek whose predicate sends most rows to one range. Reducing DOP or rewriting the query to avoid the skewed operation may help.
 Parallel Skew | Warning | Thread 1 processed 100% of rows (27,026/27,026). Work is heavily skewed to one thread, so parallelism isn't helping much. Common causes: uneven data distribution across partitions or hash buckets, or a scan/seek whose predicate sends most rows to one range. Reducing DOP or rewriting the query to avoid the skewed operation may help.
 Key Lookup | Critical | SQL Server found rows via a nonclustered index but had to go back to the clustered index for additional columns.\nResidual predicate (filtered 10,783,761 rows): [StackOverflow2013].[dbo].[Posts].[OwnerUserId] as [q].[OwnerUserId]=(22656)\nOperator time: 10,156ms (59% of statement) over 10,810,787 lookups.\nTo eliminate the lookup, consider adding the needed columns as INCLUDE columns on the nonclustered index. This widens the index, so weigh the read benefit against write and storage overhead.
-Row Estimate Mismatch | Critical | Estimated 1 vs Actual 21 (0 rows x 27,026 executions): 1287x overestimated. The overestimate may have caused the optimizer to make poor choices.
+Row Estimate Mismatch | Critical | Estimated 1 vs Actual 21 over 27,026 executions: 1287x overestimated. The overestimate may have caused the optimizer to make poor choices.
 
 ### slow-multi-seek.sqlplan
 Wait: SOS_SCHEDULER_YIELD | Info | SOS_SCHEDULER_YIELD Observed 199 ms across 37,744 waits.
@@ -351,7 +351,7 @@ Wait: MEMORY_ALLOCATION_EXT | Info | MEMORY_ALLOCATION_EXT Observed 256 ms acros
 Wait: PAGEIOLATCH_SH | Info | PAGEIOLATCH_SH Observed 225 ms across 690 waits. Effective latency: 326 µs per wait.
 Wait: SOS_SCHEDULER_YIELD | Info | SOS_SCHEDULER_YIELD Observed 83 ms across 1,268 waits.
 Row Estimate Mismatch | Critical | Estimated 8,820,150 vs Actual 5,723: 1541x overestimated. The overestimate may have caused the optimizer to make poor choices.
-Filter Operator | Warning | Filter operator discarding rows late in the plan.\n• 4,184,508 logical reads below\nPredicate: [Expr1002]=(1)
+Filter Operator | Warning | Filter operator discarding rows late in the plan.\n• 6,816,589 of 7,385,957 rows discarded (92%)\n• 4,184,508 logical reads below\n• 26,364ms elapsed below\nPredicate: [Expr1002]=(1)
 Row Estimate Mismatch | Warning | Estimated 8,820,150 vs Actual 569,368: 15x overestimated. The overestimate may have caused the optimizer to make poor choices.
 Sort Spill | Critical | Sort spill level 1, 8 threads. Granted: 10,815,552 KB, Used: 10,220,984 KB, Writes: 1,512,936, Reads: 1,512,936 Operator time: 24,938ms (93% of statement).
 

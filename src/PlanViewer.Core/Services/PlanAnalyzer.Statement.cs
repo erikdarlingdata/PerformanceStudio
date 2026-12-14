@@ -447,14 +447,21 @@ public static partial class PlanAnalyzer
                 if (editionKnown
                     && serverMetadata!.Edition!.Contains("Standard", StringComparison.OrdinalIgnoreCase))
                 {
-                    // Server context confirms Standard Edition — check MAXDOP
-                    if (serverMetadata.MaxDop > 2)
+                    // Server context confirms Standard Edition — check MAXDOP. A MAXDOP of 0 means no
+                    // limit, so it caps parallelism at the CPU count: the limitation bites when there
+                    // are more than 2 CPUs. An unknown CPU count (0) stays silent.
+                    var maxDopIsUnlimited = serverMetadata.MaxDop == 0;
+                    var effectiveMaxDop = maxDopIsUnlimited ? serverMetadata.CpuCount : serverMetadata.MaxDop;
+                    if (effectiveMaxDop > 2)
                     {
+                        var maxDopText = maxDopIsUnlimited
+                            ? string.Create(CultureInfo.InvariantCulture, $"MAXDOP is 0 (no limit) on this server with {serverMetadata.CpuCount} CPUs")
+                            : string.Create(CultureInfo.InvariantCulture, $"MAXDOP is set to {serverMetadata.MaxDop}");
                         stmt.PlanWarnings.Add(new PlanWarning
                         {
                             RuleNumber = 38,
                             WarningType = "Standard Edition DOP Limitation",
-                            Message = $"DOP is limited to 2 because SQL Server Standard Edition caps parallelism at 2 when batch mode operators are present, even though MAXDOP is set to {serverMetadata.MaxDop}. Developer or Enterprise Edition would allow higher DOP in the same conditions.",
+                            Message = $"DOP is limited to 2 because SQL Server Standard Edition caps parallelism at 2 when batch mode operators are present, even though {maxDopText}. Developer or Enterprise Edition would allow higher DOP in the same conditions.",
                             Severity = PlanWarningSeverity.Warning
                         });
                     }

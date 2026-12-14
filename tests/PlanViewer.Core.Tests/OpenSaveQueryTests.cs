@@ -333,6 +333,244 @@ public class OpenSaveQueryTests
         });
     }
 
+    /* ---- Encoding round trips: what a save writes is what the file held ---- */
+
+    private static readonly byte[] Cp1252Bytes =
+        Concat(Encoding.ASCII.GetBytes("SELECT N'caf"), new byte[] { 0xE9, 0x20, 0x93 },
+               Encoding.ASCII.GetBytes("quoted"), new byte[] { 0x94 }, Encoding.ASCII.GetBytes("';"));
+
+    [Fact]
+    public void ABomlessWindows1252FileIsWrittenBackByteForByte()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var path = TempSqlBytes(Cp1252Bytes);
+            try
+            {
+                var window = new MainWindow();
+                window.LoadSqlFile(path);
+                var tab = QueryTabs(window).Last();
+                var session = (QuerySessionControl)tab.Content!;
+
+                Assert.DoesNotContain('\uFFFD', session.QueryEditor.Text);
+                Assert.NotNull(session.SourceFileEncoding);
+
+                // Unedited text saves back to the exact bytes it arrived as.
+                Assert.True(window.SaveQueryToPath(tab, session, path));
+                Assert.Equal(Cp1252Bytes, File.ReadAllBytes(path));
+
+                // An ASCII edit changes only the bytes it adds.
+                session.QueryEditor.Text += " -- edited";
+                Assert.True(window.SaveQueryToPath(tab, session, path));
+                Assert.Equal(Concat(Cp1252Bytes, Encoding.ASCII.GetBytes(" -- edited")), File.ReadAllBytes(path));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        });
+    }
+
+    [Fact]
+    public void AnAnsiFileGivenACharacterItsCodePageLacksIsSavedAsUtf8WithABomAndSaysSo()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var path = TempSqlBytes(Cp1252Bytes);
+            try
+            {
+                var window = new MainWindow();
+                window.LoadSqlFile(path);
+                var tab = QueryTabs(window).Last();
+                var session = (QuerySessionControl)tab.Content!;
+
+                // U+1F600 is in no ANSI code page.
+                session.QueryEditor.Text += " -- \U0001F600";
+                var expected = session.QueryEditor.Text;
+                Assert.True(window.SaveQueryToPath(tab, session, path));
+
+                var bytes = File.ReadAllBytes(path);
+                Assert.Equal(new byte[] { 0xEF, 0xBB, 0xBF }, bytes[..3]);
+                Assert.Equal(expected, new UTF8Encoding(false).GetString(bytes, 3, bytes.Length - 3));
+
+                // The session now holds the file as UTF-8 with a BOM, so the next save keeps it.
+                Assert.NotNull(session.SourceFileEncoding);
+                Assert.Equal(new byte[] { 0xEF, 0xBB, 0xBF }, session.SourceFileEncoding!.GetPreamble());
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        });
+    }
+
+    [Fact]
+    public void ABomlessUtf8FileStaysBomlessUtf8()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var original = new UTF8Encoding(false).GetBytes("SELECT N'caf\u00E9 \u201Cx\u201D';");
+            var path = TempSqlBytes(original);
+            try
+            {
+                var window = new MainWindow();
+                window.LoadSqlFile(path);
+                var tab = QueryTabs(window).Last();
+                var session = (QuerySessionControl)tab.Content!;
+
+                Assert.Equal("SELECT N'caf\u00E9 \u201Cx\u201D';", session.QueryEditor.Text);
+                Assert.Null(session.SourceFileEncoding);
+
+                Assert.True(window.SaveQueryToPath(tab, session, path));
+                Assert.Equal(original, File.ReadAllBytes(path));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        });
+    }
+
+    [Fact]
+    public void FilesWithAByteOrderMarkKeepTheirMark()
+    {
+        HeadlessUi.Run(() =>
+        {
+            const string text = "SELECT N'caf\u00E9';";
+            foreach (var encoding in new Encoding[]
+                     {
+                         new UTF8Encoding(true), Encoding.Unicode, Encoding.BigEndianUnicode,
+                         new UTF32Encoding(false, true),
+                     })
+            {
+                var original = Concat(encoding.GetPreamble(), encoding.GetBytes(text));
+                var path = TempSqlBytes(original);
+                try
+                {
+                    var window = new MainWindow();
+                    window.LoadSqlFile(path);
+                    var tab = QueryTabs(window).Last();
+                    var session = (QuerySessionControl)tab.Content!;
+
+                    Assert.Equal(text, session.QueryEditor.Text);
+                    Assert.True(window.SaveQueryToPath(tab, session, path));
+                    Assert.Equal(original, File.ReadAllBytes(path));
+                }
+                finally
+                {
+                    File.Delete(path);
+                }
+            }
+        });
+    }
+
+    /* ---- Opening a file that is already open selects it instead of adding a second tab ---- */
+
+    [Fact]
+    public void OpeningAQueryFileThatIsAlreadyOpenSelectsItsTabInsteadOfAddingOne()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var path = TempSql("SELECT 1;");
+            var other = TempSql("SELECT 2;");
+            try
+            {
+                var window = new MainWindow();
+                window.LoadSqlFile(path);
+                var first = QueryTabs(window).Last();
+                window.LoadSqlFile(other);
+                Assert.NotSame(first, window.MainTabControl.SelectedItem);
+                var count = QueryTabs(window).Count();
+
+                window.LoadSqlFile(path);
+
+                Assert.Equal(count, QueryTabs(window).Count());
+                Assert.Same(first, window.MainTabControl.SelectedItem);
+            }
+            finally
+            {
+                File.Delete(path);
+                File.Delete(other);
+            }
+        });
+    }
+
+    [Fact]
+    public void TheAlreadyOpenCheckIgnoresCaseOnWindowsAndTakesFullPaths()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var path = TempSql("SELECT 1;");
+            try
+            {
+                var window = new MainWindow();
+                window.LoadSqlFile(path);
+                var count = QueryTabs(window).Count();
+
+                // The same file spelled with a "." segment: same full path on every platform.
+                var dir = Path.GetDirectoryName(path)!;
+                window.LoadSqlFile(Path.Combine(dir, ".", Path.GetFileName(path)));
+                Assert.Equal(count, QueryTabs(window).Count());
+
+                if (OperatingSystem.IsWindows())
+                {
+                    window.LoadSqlFile(path.ToUpperInvariant());
+                    Assert.Equal(count, QueryTabs(window).Count());
+                }
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        });
+    }
+
+    [Fact]
+    public void OpeningAQueryFileThatIsOpenInADetachedWindowAddsNoTab()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var path = TempSql("SELECT 1;");
+            Window? detached = null;
+            QuerySessionControl? session = null;
+            try
+            {
+                var window = new MainWindow();
+                window.LoadSqlFile(path);
+                var tab = QueryTabs(window).Last();
+                session = (QuerySessionControl)tab.Content!;
+                detached = window.DetachTabToWindow(tab)!;
+                var count = QueryTabs(window).Count();
+
+                window.LoadSqlFile(path);
+
+                Assert.Equal(count, QueryTabs(window).Count());
+                Assert.Single(window.DetachedQuerySessions);
+            }
+            finally
+            {
+                if (detached != null)
+                {
+                    foreach (var prompt in detached.OwnedWindows.ToList())
+                        prompt.Close();
+                    session?.MarkClean();
+                    detached.Close();
+                    Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                }
+                File.Delete(path);
+            }
+        });
+    }
+
+    private static byte[] Concat(params byte[][] parts) => parts.SelectMany(p => p).ToArray();
+
+    private static string TempSqlBytes(byte[] bytes)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"{Path.GetRandomFileName()}.sql");
+        File.WriteAllBytes(path, bytes);
+        return path;
+    }
+
     private static string TempSql(string text)
     {
         var path = Path.Combine(Path.GetTempPath(), $"{Path.GetRandomFileName()}.sql");

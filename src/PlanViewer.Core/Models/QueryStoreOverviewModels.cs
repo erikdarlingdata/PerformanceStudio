@@ -11,7 +11,21 @@ public enum QueryStoreState
     Off,
     ReadOnly,
     ReadWrite,
-    Error
+    Error,
+
+    /// <summary>READ_CAPTURE_SECONDARY: a secondary replica that captures its own Query Store data.</summary>
+    ReadCaptureSecondary,
+
+    /// <summary>A read-only replica whose local state is OFF but which holds the primary's replicated data.</summary>
+    ReadOnlyReplica
+}
+
+public static class QueryStoreStateExtensions
+{
+    /// <summary>True when the database has Query Store data to chart: every state but Off and Error.</summary>
+    public static bool HasReadableData(this QueryStoreState state) =>
+        state is QueryStoreState.ReadWrite or QueryStoreState.ReadOnly
+            or QueryStoreState.ReadCaptureSecondary or QueryStoreState.ReadOnlyReplica;
 }
 
 /// <summary>

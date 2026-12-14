@@ -215,7 +215,6 @@ public static class QueryStoreOverviewService
 SELECT name FROM sys.databases
 WHERE database_id > 4
   AND state_desc = 'ONLINE'
-  AND is_read_only = 0
 ORDER BY name;";
 
         var databases = new List<string>();
@@ -243,19 +242,51 @@ ORDER BY name;";
         var connStr = BuildDbConnectionString(masterConnectionString, database);
         const string sql = @"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
-SELECT actual_state_desc FROM sys.database_query_store_options;";
+SELECT
+    actual_state_desc,
+    read_only_replica =
+        CONVERT(bit, CASE WHEN DATABASEPROPERTYEX(DB_NAME(), 'Updateability') = 'READ_ONLY' THEN 1 ELSE 0 END),
+    has_query_store_data =
+        CONVERT(bit, CASE WHEN EXISTS (SELECT 1 FROM sys.query_store_query) THEN 1 ELSE 0 END)
+FROM sys.database_query_store_options;";
 
         await using var conn = new SqlConnection(connStr);
         await conn.OpenAsync(ct);
         await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 10 };
-        var state = (string?)await cmd.ExecuteScalarAsync(ct);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
 
-        return state switch
-        {
-            "READ_WRITE" => QueryStoreState.ReadWrite,
-            "READ_ONLY" => QueryStoreState.ReadOnly,
-            _ => QueryStoreState.Off
-        };
+        // No row means Query Store has never been configured on this database.
+        if (!await reader.ReadAsync(ct))
+            return QueryStoreState.Off;
+
+        var state = reader.IsDBNull(0) ? null : reader.GetString(0);
+        var readOnlyReplica = !reader.IsDBNull(1) && reader.GetBoolean(1);
+        var hasData = !reader.IsDBNull(2) && reader.GetBoolean(2);
+        return MapQueryStoreState(state, readOnlyReplica, hasData);
+    }
+
+    /// <summary>
+    /// Maps the local Query Store state to the overview's states. The gate is whether Query Store
+    /// has readable data (<see cref="QueryStoreService.IsQueryStoreReadable"/>, issue #378), not
+    /// the capture state alone: READ_CAPTURE_SECONDARY and a read-only replica whose local state
+    /// is OFF but which holds the primary's data are readable, so they are not "Off".
+    /// </summary>
+    internal static QueryStoreState MapQueryStoreState(string? state, bool readOnlyReplica, bool hasData)
+    {
+        if (string.Equals(state, "READ_WRITE", StringComparison.OrdinalIgnoreCase))
+            return QueryStoreState.ReadWrite;
+        if (string.Equals(state, "READ_ONLY", StringComparison.OrdinalIgnoreCase))
+            return QueryStoreState.ReadOnly;
+        if (string.Equals(state, "READ_CAPTURE_SECONDARY", StringComparison.OrdinalIgnoreCase))
+            return QueryStoreState.ReadCaptureSecondary;
+        if (!QueryStoreService.IsQueryStoreReadable(state, readOnlyReplica, hasData))
+            return QueryStoreState.Off;
+
+        // Readable but not one of the named states: a read-only replica holding replicated data
+        // (local state OFF), or a READ* state this build does not know yet.
+        return state != null && state.StartsWith("READ", StringComparison.OrdinalIgnoreCase)
+            ? QueryStoreState.ReadOnly
+            : QueryStoreState.ReadOnlyReplica;
     }
 
     private static async Task<DatabaseMetrics> FetchDatabaseMetricsAsync(
@@ -346,12 +377,11 @@ ORDER BY bucket_hour;";
         return rows;
     }
 
-	private static async Task<List<DatabaseWaitAmountTimeSlice>> FetchDatabaseWaitAmountAsync(
-		string masterConnectionString, string database,
-		DateTime startUtc, DateTime endUtc, CancellationToken ct)
-	{
-		var connStr = BuildDbConnectionString(masterConnectionString, database);
-		const string sql = @"
+	/// <summary>
+	/// Hourly wait amount for one database. Idle and User Wait are left out, the same exclusion the
+	/// per-database wait ribbon uses, so the overview and the ribbon count the same waits.
+	/// </summary>
+	internal const string DatabaseWaitAmountSql = @"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 SELECT
     DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0) AS bucket_hour,
@@ -361,8 +391,16 @@ JOIN sys.query_store_runtime_stats_interval rsi
     ON ws.runtime_stats_interval_id = rsi.runtime_stats_interval_id
 WHERE rsi.start_time >= @start AND rsi.start_time < @end
 AND   ws.execution_type = 0
+" + QueryStoreService.WaitCategoryExclusion + @"
 GROUP BY DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0)
 ORDER BY bucket_hour, wait_ratio;";
+
+	private static async Task<List<DatabaseWaitAmountTimeSlice>> FetchDatabaseWaitAmountAsync(
+		string masterConnectionString, string database,
+		DateTime startUtc, DateTime endUtc, CancellationToken ct)
+	{
+		var connStr = BuildDbConnectionString(masterConnectionString, database);
+		const string sql = DatabaseWaitAmountSql;
 
 		var rows = new List<DatabaseWaitAmountTimeSlice>();
 		await using var conn = new SqlConnection(connStr);

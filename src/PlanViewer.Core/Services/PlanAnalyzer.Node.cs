@@ -80,10 +80,12 @@ public static partial class PlanAnalyzer
             bool isTrivial;
             if (node.HasActualStats)
             {
+                // LOB reads count here only: a columnstore scan records its segment reads as LOB
+                // reads, and the "logical reads below" text must keep to logical reads.
                 long childReads = 0;
                 foreach (var child in node.Children)
-                    childReads += SumSubtreeReads(child);
-                var childElapsed = node.Children.Max(c => c.ActualElapsedMs);
+                    childReads += SumSubtreeReads(child) + SumSubtreeLobReads(child);
+                var childElapsed = node.Children.Max(GetEffectiveChildElapsedMs);
                 isTrivial = childReads < 128 && childElapsed < 10;
             }
             else
@@ -203,11 +205,15 @@ public static partial class PlanAnalyzer
                         // shown: a seek that returned one row on each of 500 executions reads "1 row x 500 executions".
                         // Executions of the operator as a whole, the count the ratio used, not the per-thread sum.
                         var executions = RowEstimateHelper.GetActualExecutions(node);
+                        // Under one row per execution the product would read "0 rows x N executions" beside
+                        // a non-zero total, so say how many executions the rows came from instead.
                         var rowsPerExecution = executions > 0
                             ? (long)Math.Round((double)node.ActualRows / executions, MidpointRounding.ToEven)
                             : 0;
                         var actualDisplay = isInnerSide && executions > 1
-                            ? string.Create(CultureInfo.InvariantCulture, $"Actual {node.ActualRows:N0} ({rowsPerExecution:N0} {(rowsPerExecution == 1 ? "row" : "rows")} x {executions:N0} executions)")
+                            ? (rowsPerExecution >= 1
+                                ? string.Create(CultureInfo.InvariantCulture, $"Actual {node.ActualRows:N0} ({rowsPerExecution:N0} {(rowsPerExecution == 1 ? "row" : "rows")} x {executions:N0} executions)")
+                                : string.Create(CultureInfo.InvariantCulture, $"Actual {node.ActualRows:N0} over {executions:N0} executions"))
                             : string.Create(CultureInfo.InvariantCulture, $"Actual {node.ActualRows:N0}");
                         node.Warnings.Add(new PlanWarning
                         {
@@ -569,7 +575,14 @@ public static partial class PlanAnalyzer
             && node.EstimateRows > 0 && node.ActualRows >= 0 && node.ActualRowsRead > 0)
         {
             var impact = BuildScanImpactDetails(node, stmt);
-            var overestimateRatio = node.EstimateRows / Math.Max(1.0, node.ActualRows);
+            // Compare like with like: EstimateRows is per execution and ActualRows is the total over
+            // every execution, so scale the estimate on a Nested Loops inner side (the way rule 5 does).
+            var expectedRows = RowEstimateHelper.GetExpectedRows(node);
+            var overestimateRatio = expectedRows / Math.Max(1.0, node.ActualRows);
+            var executions = RowEstimateHelper.IsInnerSideOfNestedLoops(node) ? RowEstimateHelper.GetActualExecutions(node) : 1;
+            var estimateText = executions > 1
+                ? string.Create(CultureInfo.InvariantCulture, $"{node.EstimateRows:N0} rows per execution ({expectedRows:N0} across {executions:N0} executions)")
+                : string.Create(CultureInfo.InvariantCulture, $"{node.EstimateRows:N0} rows");
             var selectivity = (double)node.ActualRows / node.ActualRowsRead;
 
             // Fire when: scan is >= 50% of plan, estimate is >= 10x actual, and < 10% selectivity
@@ -581,7 +594,7 @@ public static partial class PlanAnalyzer
                 {
                     RuleNumber = 32,
                     WarningType = "Scan Cardinality Misestimate",
-                    Message = string.Create(CultureInfo.InvariantCulture, $"Estimated {node.EstimateRows:N0} rows but only {node.ActualRows:N0} returned ({selectivity * 100:N3}% of {node.ActualRowsRead:N0} rows read). ") +
+                    Message = string.Create(CultureInfo.InvariantCulture, $"Estimated {estimateText} but only {node.ActualRows:N0} returned ({selectivity * 100:N3}% of {node.ActualRowsRead:N0} rows read). ") +
                               string.Create(CultureInfo.InvariantCulture, $"The {overestimateRatio:N0}x overestimate likely caused the optimizer to choose a scan instead of a seek. ") +
                               $"An index on the predicate columns could dramatically reduce I/O.",
                     Severity = PlanWarningSeverity.Critical
@@ -808,13 +821,16 @@ public static partial class PlanAnalyzer
             var outerChild = node.Children[0];
             var innerChild = node.Children[1];
 
-            if (innerChild.HasActualStats && innerChild.ActualExecutions > 100000)
+            // A Compute Scalar with no runtime counters can sit first on the inner side; the executions
+            // come from the first descendant that has counters.
+            var innerWithStats = FindFirstNodeWithStats(innerChild);
+            if (innerWithStats != null && innerWithStats.ActualExecutions > 100000)
             {
                 var dop = stmt.DegreeOfParallelism > 0 ? stmt.DegreeOfParallelism : 1;
                 var details = new List<string>();
 
                 // Core fact
-                details.Add(string.Create(CultureInfo.InvariantCulture, $"Nested Loops inner side executed {innerChild.ActualExecutions:N0} times (DOP {dop})."));
+                details.Add(string.Create(CultureInfo.InvariantCulture, $"Nested Loops inner side executed {innerWithStats.ActualExecutions:N0} times (DOP {dop})."));
 
                 // Outer side estimate mismatch — explains WHY the optimizer chose NL.
                 // #594: outerChild is this join's OUTER input, but if this Nested Loops is itself
@@ -842,17 +858,18 @@ public static partial class PlanAnalyzer
                 if (innerReads > 0)
                     details.Add(string.Create(CultureInfo.InvariantCulture, $"Inner side total: {innerReads:N0} {(innerReads == 1 ? "logical read" : "logical reads")}."));
 
-                if (innerChild.ActualElapsedMs > 0)
+                var innerElapsed = GetEffectiveChildElapsedMs(innerChild);
+                if (innerElapsed > 0)
                 {
                     var stmtMs = stmt.QueryTimeStats?.ElapsedTimeMs ?? 0;
                     if (stmtMs > 0)
                     {
-                        var pct = (double)innerChild.ActualElapsedMs / stmtMs * 100;
-                        details.Add(string.Create(CultureInfo.InvariantCulture, $"Inner side time: {innerChild.ActualElapsedMs:N0}ms ({pct:N0}% of statement)."));
+                        var pct = (double)innerElapsed / stmtMs * 100;
+                        details.Add(string.Create(CultureInfo.InvariantCulture, $"Inner side time: {innerElapsed:N0}ms ({pct:N0}% of statement)."));
                     }
                     else
                     {
-                        details.Add(string.Create(CultureInfo.InvariantCulture, $"Inner side time: {innerChild.ActualElapsedMs:N0}ms."));
+                        details.Add(string.Create(CultureInfo.InvariantCulture, $"Inner side time: {innerElapsed:N0}ms."));
                     }
                 }
 
@@ -868,7 +885,7 @@ public static partial class PlanAnalyzer
                     RuleNumber = 16,
                     WarningType = "Nested Loops High Executions",
                     Message = string.Join(" ", details),
-                    Severity = innerChild.ActualExecutions > 1000000
+                    Severity = innerWithStats.ActualExecutions > 1000000
                         ? PlanWarningSeverity.Critical
                         : PlanWarningSeverity.Warning
                 });
