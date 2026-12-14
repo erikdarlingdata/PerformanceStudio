@@ -79,7 +79,7 @@ public partial class QuerySessionControl : UserControl
         {
             var settings = AppSettingsService.Load().FormatOptions ?? new SqlFormatSettings();
 
-            var (formatted, errors) = await Task.Run(() => SqlFormattingService.Format(sql, settings));
+            var (formatted, errors, commentCount) = await Task.Run(() => SqlFormattingService.Format(sql, settings));
 
             if (errors != null && errors.Count > 0)
             {
@@ -119,7 +119,7 @@ public partial class QuerySessionControl : UserControl
                 return;
             }
 
-            ApplyFormattedText(sql, formatted);
+            ApplyFormattedText(sql, formatted, commentCount);
         }
         catch (Exception ex)
         {
@@ -137,9 +137,11 @@ public partial class QuerySessionControl : UserControl
     /// <paramref name="snapshot"/>, the text the formatting was done on. Formatting runs on a
     /// background task; text typed in the meantime would otherwise be replaced by the
     /// formatted copy of what was there before. Returns false, and leaves the document alone,
-    /// when it changed, and says so in the status line.
+    /// when it changed, and says so in the status line. When the original held comments
+    /// (<paramref name="commentCount"/>), the formatted text does not, and the status line says
+    /// how many were removed. The replace is one undo step, so Ctrl+Z brings them back.
     /// </summary>
-    internal bool ApplyFormattedText(string snapshot, string formatted)
+    internal bool ApplyFormattedText(string snapshot, string formatted, int commentCount = 0)
     {
         if (!string.Equals(QueryEditor.Document.Text, snapshot, StringComparison.Ordinal))
         {
@@ -160,7 +162,10 @@ public partial class QuerySessionControl : UserControl
         }
 
         QueryEditor.CaretOffset = Math.Min(caretOffset, QueryEditor.Document.TextLength);
-        SetStatus("Formatted");
+        if (commentCount > 0)
+            ShowSaveNotice($"Formatted: {commentCount} {(commentCount == 1 ? "comment removed. Ctrl+Z puts it back." : "comments removed. Ctrl+Z puts them back.")}");
+        else
+            SetStatus("Formatted");
         return true;
     }
 }
