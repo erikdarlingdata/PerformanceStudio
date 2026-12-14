@@ -147,15 +147,10 @@ public class AtomicFileTests
         Directory.CreateDirectory(path);
         try
         {
-            Assert.ThrowsAny<IOException>(() => AtomicFile.WriteAllText(path, Contents));
+            // IOException or UnauthorizedAccessException, depending on the platform.
+            Assert.ThrowsAny<Exception>(() => AtomicFile.WriteAllText(path, Contents));
             Assert.False(File.Exists(path + ".tmp"), "the staged .tmp must be removed after a failed move");
             Assert.True(Directory.Exists(path), "the target must be untouched");
-        }
-        catch (UnauthorizedAccessException)
-        {
-            // Some platforms report a move onto a directory as access denied; the point
-            // under test is the cleanup below.
-            Assert.False(File.Exists(path + ".tmp"), "the staged .tmp must be removed after a failed move");
         }
         finally
         {
