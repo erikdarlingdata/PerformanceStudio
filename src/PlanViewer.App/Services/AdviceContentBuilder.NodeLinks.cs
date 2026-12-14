@@ -47,7 +47,7 @@ internal static partial class AdviceContentBuilder
     /// header or a Border wrapping an Expander is invisible to it. Materialised first, because the
     /// plain-text branch rewrites the block it is standing on.</para>
     /// </summary>
-    private static void MakeNodeRefsClickable(Panel panel, int statementIndex, Action<AdviceNodeLink> onLinkClick)
+    private static void MakeNodeRefsClickable(Control panel, int statementIndex, Action<AdviceNodeLink> onLinkClick)
     {
         Action<int> onNodeClick = nodeId => onLinkClick(new AdviceNodeLink(statementIndex, nodeId));
         foreach (var stb in panel.GetLogicalDescendants().OfType<SelectableTextBlock>().ToList())
