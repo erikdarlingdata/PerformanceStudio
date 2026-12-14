@@ -42,6 +42,11 @@ public partial class QueryStoreGridControl : UserControl
     private ObservableCollection<QueryStoreRow> _rows = new();
     private ObservableCollection<QueryStoreRow> _filteredRows = new();
     private readonly Dictionary<string, ColumnFilterState> _activeFilters = new();
+    /// <summary>
+    /// Column id → the filter a "Search server" promotion kept on the grid beside the server criterion.
+    /// Closing that criterion's chip removes it again, if it is still the one in <see cref="_activeFilters"/>.
+    /// </summary>
+    private readonly Dictionary<string, ColumnFilterState> _promotedColumnFilters = new();
     /// <summary>Column id → the header text shown in the grid, for user-facing filter labels.</summary>
     private readonly Dictionary<string, string> _columnLabels = new();
     private Popup? _filterPopup;

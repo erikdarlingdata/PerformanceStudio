@@ -115,8 +115,7 @@ public partial class QueryStoreHistoryControl : UserControl
 		// Update row backgrounds directly without resetting ItemsSource
 		// (which would wipe sort state and scroll position)
 		SyncSelectedRows();
-		foreach (var row in HistoryDataGrid.GetVisualDescendants().OfType<DataGridRow>())
-			row.Background = RowBackground(row);
+		RepaintGridRows();
 
 		// Also keep the LoadingRow handler for rows that get virtualized in/out
 		HistoryDataGrid.LoadingRow -= OnHighlightLoadingRow;
@@ -129,6 +128,13 @@ public partial class QueryStoreHistoryControl : UserControl
 			if (firstIdx < _historyData.Count)
 				HistoryDataGrid.ScrollIntoView(_historyData[firstIdx], null);
 		}
+	}
+
+	/// <summary>Paints every grid row that is on screen from <see cref="_selectedRows"/>, the one current selection.</summary>
+	private void RepaintGridRows()
+	{
+		foreach (var row in HistoryDataGrid.GetVisualDescendants().OfType<DataGridRow>())
+			row.Background = RowBackground(row);
 	}
 
 	private void OnHighlightLoadingRow(object? sender, DataGridRowEventArgs e)
@@ -174,6 +180,9 @@ public partial class QueryStoreHistoryControl : UserControl
 		}
 
 		SyncSelectedRows();
+		/* Rows an earlier chart selection painted are not in the new selection, and nothing else
+		   repaints them: they stayed blue beside the row just clicked. */
+		RepaintGridRows();
 		HighlightDotsOnChart(_selectedRowIndices);
 	}
 

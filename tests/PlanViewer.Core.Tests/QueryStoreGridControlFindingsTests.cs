@@ -372,6 +372,45 @@ public class QueryStoreGridControlFindingsTests
         });
     }
 
+    /// <summary>
+    /// The server matches with LIKE, no ESCAPE: there an underscore is any one character and an opening
+    /// bracket starts a character set. "my_proc" must not find "myXproc".
+    /// </summary>
+    [Theory]
+    [InlineData("my_proc", "%my[_]proc%")]
+    [InlineData("a[b", "%a[[]b%")]
+    [InlineData("[_]", "%[[][_]]%")]
+    [InlineData("my_%", "my[_]%")]
+    [InlineData("plain", "%plain%")]
+    public void AModuleContainsSearchTakesUnderscoreAndBracketLiterally(string typed, string sent)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = NewGrid();
+            try
+            {
+                Promote(grid, Typed("ModuleName", FilterOperator.Contains, typed));
+                Assert.Equal(sent, ServerFilterOf(grid)?.ModuleName);
+            }
+            finally { grid.CancelFetch(); }
+        });
+    }
+
+    [Fact]
+    public void AModuleEqualsSearchLeavesUnderscoreAndBracketAlone()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = NewGrid();
+            try
+            {
+                Promote(grid, Typed("ModuleName", FilterOperator.Equals, "dbo.my_proc"));
+                Assert.Equal("dbo.my_proc", ServerFilterOf(grid)?.ModuleName);
+            }
+            finally { grid.CancelFetch(); }
+        });
+    }
+
     [Theory]
     [InlineData("QueryHash")]
     [InlineData("PlanHash")]
@@ -424,6 +463,98 @@ public class QueryStoreGridControlFindingsTests
                 Assert.True((bool)Invoke(grid, "RowMatchesAllFilters", slow)!);
             }
             finally { grid.CancelFetch(); }
+        });
+    }
+
+    /// <summary>
+    /// Closing the chip of a promoted threshold also drops the grid filter the promotion kept; a filter
+    /// the user set by hand on another column stays, and so does one they have put on that column since.
+    /// </summary>
+    [Fact]
+    public void ClosingAPromotedThresholdChipDropsTheColumnFilterItKept()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = NewGrid();
+            try
+            {
+                var active = (Dictionary<string, ColumnFilterState>)GetField(grid, "_activeFilters")!;
+                var byHand = Typed("AvgDuration", FilterOperator.GreaterThan, "3");
+                active["AvgDuration"] = byHand;
+
+                Promote(grid, Typed("AvgCpu", FilterOperator.GreaterThan, "5"));
+                Assert.True(active.ContainsKey("AvgCpu"));
+                Assert.Equal("▼", ((TextBlock)FilterButton(grid, "AvgCpu").Content!).Text);
+
+                Invoke(grid, "ChipRemove_Click", new Button { Tag = ServerFilterKind.MinCpuMs }, new RoutedEventArgs());
+
+                Assert.False(active.ContainsKey("AvgCpu"), "the chip is gone but its rows are still hidden");
+                Assert.Same(byHand, active["AvgDuration"]);
+                Assert.Equal("▽", ((TextBlock)FilterButton(grid, "AvgCpu").Content!).Text);
+            }
+            finally { grid.CancelFetch(); }
+        });
+    }
+
+    [Fact]
+    public void ClosingAPromotedChipKeepsAColumnFilterTheUserSetOnThatColumnSince()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = NewGrid();
+            try
+            {
+                var active = (Dictionary<string, ColumnFilterState>)GetField(grid, "_activeFilters")!;
+                Promote(grid, Typed("Executions", FilterOperator.GreaterThan, "5"));
+                var byHand = Typed("Executions", FilterOperator.GreaterThan, "50");
+                active["Executions"] = byHand;
+
+                Invoke(grid, "ChipRemove_Click", new Button { Tag = ServerFilterKind.MinExecutions }, new RoutedEventArgs());
+
+                Assert.Same(byHand, active["Executions"]);
+            }
+            finally { grid.CancelFetch(); }
+        });
+    }
+
+    // ---- double-click on a wait category ------------------------------------------------------
+
+    private static QueryStoreRow WithWait(QueryStoreRow row, double ratio)
+    {
+        row.WaitProfile = new WaitProfile
+        {
+            Segments = { new WaitProfileSegment { Category = "CPU", WaitRatio = ratio } },
+        };
+        return row;
+    }
+
+    /// <summary>
+    /// A flat re-sort of the visible list pulled child rows away from their parent. In grouped mode the
+    /// roots are sorted and each expanded root takes its children along.
+    /// </summary>
+    [Fact]
+    public void ADoubleClickOnAWaitCategoryKeepsGroupedChildrenUnderTheirParent()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = NewGrid();
+            var child1 = WithWait(Leaf(1, 100), 0.7);
+            var child2 = WithWait(Leaf(1, 101), 0.6);
+            var low = WithWait(Parent(child1, child2), 0.2);
+            low.IsExpanded = true;
+            var high = WithWait(Parent(Leaf(2, 200)), 0.9);
+            var mid = WithWait(Parent(Leaf(3, 300)), 0.5);
+
+            SetField(grid, "_groupByMode", QueryStoreGroupBy.QueryHash);
+            var roots = (List<QueryStoreRow>)GetField(grid, "_groupedRootRows")!;
+            roots.AddRange(new[] { low, high, mid });
+            var shown = (ObservableCollection<QueryStoreRow>)GetField(grid, "_filteredRows")!;
+            foreach (var row in new[] { low, child1, child2, high, mid })
+                shown.Add(row);
+
+            Invoke(grid, "OnWaitCategoryDoubleClicked", null, "CPU");
+
+            Assert.Equal(new[] { high, mid, low, child1, child2 }, shown.ToArray());
         });
     }
 

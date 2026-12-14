@@ -370,6 +370,63 @@ public class TimeRangeSlicerInteractionTests
     }
 
     [Fact]
+    public void WithAHalfHourOffsetAndHalfHourBucketsTheLineIsOnLocalMidnightItself()
+    {
+        // +5:30: local midnight is 18:30 UTC. With half-hour buckets one starts exactly there, so the
+        // line sits on local midnight itself: Epoch 00:00 + 18.5 h is bucket 37, and the next one is 85.
+        var starts = Enumerable.Range(0, 96).Select(i => Epoch.AddMinutes(30 * i)).ToList();
+        var lines = DayBoundaries.Indices(starts, Zone(new TimeSpan(5, 30, 0)));
+
+        Assert.Equal(new[] { 37, 85 }, lines.ToArray());
+        Assert.All(lines, i => Assert.Equal(new TimeSpan(18, 30, 0), starts[i].TimeOfDay));
+    }
+
+    /// <summary>
+    /// A zone with US Eastern's rule: UTC-5, and one hour more from the second Sunday of March at 02:00
+    /// to the first Sunday of November at 02:00 local time.
+    /// </summary>
+    private static Func<DateTime, DateTime> EasternWithDaylightSaving()
+    {
+        var start = TimeZoneInfo.TransitionTime.CreateFloatingDateRule(new DateTime(1, 1, 1, 2, 0, 0), 3, 2, DayOfWeek.Sunday);
+        var end = TimeZoneInfo.TransitionTime.CreateFloatingDateRule(new DateTime(1, 1, 1, 2, 0, 0), 11, 1, DayOfWeek.Sunday);
+        var rule = TimeZoneInfo.AdjustmentRule.CreateAdjustmentRule(
+            DateTime.MinValue.Date, DateTime.MaxValue.Date, TimeSpan.FromHours(1), start, end);
+        var zone = TimeZoneInfo.CreateCustomTimeZone(
+            "test-dst", TimeSpan.FromHours(-5), "test-dst", "test-std", "test-dst", new[] { rule });
+        return utc => TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), zone);
+    }
+
+    [Fact]
+    public void ADaylightSavingSpringForwardDayGetsOneLineAndNoneIsDoubledOrMissing()
+    {
+        // 2026-03-08 is the 23-hour day: local midnight is 05:00 UTC (UTC-5) and the next one is 04:00 UTC
+        // (UTC-4, after the clocks moved at 07:00 UTC). Buckets start 2026-03-07 12:00 UTC.
+        var begin = new DateTime(2026, 3, 7, 12, 0, 0, DateTimeKind.Utc);
+        var starts = Enumerable.Range(0, 60).Select(i => begin.AddHours(i)).ToList();
+
+        var lines = DayBoundaries.Indices(starts, EasternWithDaylightSaving());
+
+        Assert.Equal(
+            new[] { new DateTime(2026, 3, 8, 5, 0, 0), new DateTime(2026, 3, 9, 4, 0, 0) },
+            lines.Select(i => starts[i]).ToArray());
+    }
+
+    [Fact]
+    public void ADaylightSavingFallBackDayGetsOneLineAndNoneIsDoubledOrMissing()
+    {
+        // 2026-11-01 is the 25-hour day: its 01:00 local happens twice (05:00 and 06:00 UTC) and must not
+        // draw a second line. Local midnight is 04:00 UTC (UTC-4) and the next one is 05:00 UTC (UTC-5).
+        var begin = new DateTime(2026, 10, 31, 12, 0, 0, DateTimeKind.Utc);
+        var starts = Enumerable.Range(0, 60).Select(i => begin.AddHours(i)).ToList();
+
+        var lines = DayBoundaries.Indices(starts, EasternWithDaylightSaving());
+
+        Assert.Equal(
+            new[] { new DateTime(2026, 11, 1, 4, 0, 0), new DateTime(2026, 11, 2, 5, 0, 0) },
+            lines.Select(i => starts[i]).ToArray());
+    }
+
+    [Fact]
     public void InUtcTheLinesAreWhereTheyAlwaysWere()
     {
         Assert.Equal(new[] { 24 }, DayBoundaries.Indices(HourStarts(48), Zone(TimeSpan.Zero)).ToArray());

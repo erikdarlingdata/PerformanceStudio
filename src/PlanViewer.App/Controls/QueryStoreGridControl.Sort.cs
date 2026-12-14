@@ -218,12 +218,20 @@ public partial class QueryStoreGridControl : UserControl
         UpdateBarRatios();
     }
 
-    private void ApplySortAndFiltersGrouped()
+    /// <summary>
+    /// <paramref name="waitCategory"/>: sort the roots by their share of that wait category, highest
+    /// first, instead of by the sorted column (the wait ribbon's double-click).
+    /// </summary>
+    private void ApplySortAndFiltersGrouped(string? waitCategory = null)
     {
         // In grouped mode, sort/filter only root rows and rebuild the visible list
         IEnumerable<QueryStoreRow> source = _groupedRootRows.Where(RowMatchesAllFilters);
 
-        if (_sortedColumnTag != null)
+        if (waitCategory != null)
+        {
+            source = source.OrderByDescending(r => WaitRatioOf(r, waitCategory));
+        }
+        else if (_sortedColumnTag != null)
         {
             source = _sortAscending
                 ? source.OrderBy(r => GetSortKey(_sortedColumnTag, r))

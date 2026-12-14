@@ -57,6 +57,8 @@ public partial class QueryStoreGridControl : UserControl
     {
         _serverFilterState.Clear();
         ResetServerFilterPanelInputs();
+        foreach (var columnId in _promotedColumnFilters.Keys.ToList())
+            DropPromotedColumnFilter(columnId);
         RebuildChips();
         await FetchPlansForRangeAsync();
     }
@@ -68,8 +70,38 @@ public partial class QueryStoreGridControl : UserControl
         {
             _serverFilterState.Remove(kind);
             ResetPanelInputForKind(kind);
+            if (ColumnForPromotedKind(kind) is { } columnId)
+                DropPromotedColumnFilter(columnId);
             RebuildChips();
             await FetchPlansForRangeAsync();
+        }
+    }
+
+    /// <summary>
+    /// The column whose typed filter a promotion to this criterion keeps on the grid (the inverse of
+    /// <see cref="MapColumnToServerKind"/>, for the numeric thresholds only).
+    /// </summary>
+    private static string? ColumnForPromotedKind(ServerFilterKind kind) => kind switch
+    {
+        ServerFilterKind.MinExecutions => "Executions",
+        ServerFilterKind.MinCpuMs => "AvgCpu",
+        ServerFilterKind.MinDurationMs => "AvgDuration",
+        _ => null,
+    };
+
+    /// <summary>
+    /// Removes the column filter a promotion kept, so closing the chip does not leave rows hidden with
+    /// nothing to explain it. Only the very filter the promotion kept goes: one the user has since set
+    /// by hand on that column, or on any other column, stays.
+    /// </summary>
+    private void DropPromotedColumnFilter(string columnId)
+    {
+        if (!_promotedColumnFilters.Remove(columnId, out var promoted))
+            return;
+        if (_activeFilters.TryGetValue(columnId, out var current) && ReferenceEquals(current, promoted))
+        {
+            _activeFilters.Remove(columnId);
+            UpdateFilterButtonStyles();
         }
     }
 
@@ -190,6 +222,7 @@ public partial class QueryStoreGridControl : UserControl
                    criterion and fetched everything with no chip. Keep the typed filter on the grid as
                    well: the fetch below applies it to the rows the server sends back. */
                 _activeFilters[columnId] = state;
+                _promotedColumnFilters[columnId] = state;
                 UpdateFilterButtonStyles();
                 break;
 
@@ -258,12 +291,21 @@ public partial class QueryStoreGridControl : UserControl
     /// value holds a %, so "Contains" has to send the value wrapped in % (and no schema default: a
     /// "dbo." in front turned a contains into a match on one schema). "Equals" keeps the dbo default
     /// the toolbar search uses.
+    ///
+    /// <para>The server matches with LIKE (no ESCAPE clause) once the value holds a %, and in LIKE an
+    /// underscore stands for any one character and an opening square bracket starts a character set,
+    /// so "my_proc" also found "myXproc". In the Contains path both are wrapped in square brackets,
+    /// which makes each one match only itself. The bracket goes first: the underscore's own brackets
+    /// must not be escaped again. A % the user typed stays a wildcard.</para>
     /// </summary>
     internal static string ModuleSearchValue(ColumnFilterState state)
     {
         var value = state.Value.Trim();
         if (state.Operator == FilterOperator.Contains)
+        {
+            value = value.Replace("[", "[[]").Replace("_", "[_]");
             return value.Contains('%') ? value : $"%{value}%";
+        }
         return value.Contains('.') ? value : $"dbo.{value}";
     }
 

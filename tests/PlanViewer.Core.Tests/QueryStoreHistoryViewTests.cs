@@ -119,6 +119,82 @@ public class QueryStoreHistoryViewTests
         });
     }
 
+    /// <summary>
+    /// After a click on a grid row, the rows an earlier chart selection painted are not selected any
+    /// more and must lose their colour: only the row just clicked shows a highlight.
+    /// </summary>
+    [Fact]
+    public void AGridRowClickRepaintsTheRowsAnEarlierChartSelectionHighlighted()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var history = NewHistory();
+            var rowA = Row("0xAAAA", 0);
+            var rowB = Row("0xBBBB", 1);
+            var rowC = Row("0xCCCC", 2);
+            var window = new Window { Width = 1200, Height = 900, Content = history };
+            try
+            {
+                Seed(history, rowA, rowB, rowC);
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+
+                // The chart selects plan A's point; its grid row is painted.
+                var indices = (HashSet<int>)GetField(history, "_selectedRowIndices")!;
+                indices.Add(0);
+                Invoke(history, "HighlightGridRows");
+                Assert.Equal(new[] { rowA }, HighlightedRows(history));
+
+                // The user then clicks the grid row of plan C.
+                Grid(history).SelectedItem = rowC;
+                Dispatcher.UIThread.RunJobs();
+
+                Assert.Equal(new[] { rowC }, HighlightedRows(history));
+            }
+            finally
+            {
+                window.Close();
+                Dispatcher.UIThread.RunJobs();
+            }
+        });
+    }
+
+    private static List<QueryStoreHistoryRow> HighlightedRows(QueryStoreHistoryControl history) =>
+        Grid(history).GetVisualDescendants().OfType<DataGridRow>()
+            .Where(r => r.Background is SolidColorBrush b && b.Color.A > 0)
+            .Select(r => (QueryStoreHistoryRow)r.DataContext!)
+            .ToList();
+
+    /// <summary>
+    /// The chart's selected indices are positions in the series the load replaced. They have to go
+    /// with it, or the highlight and the chart menu's plan point at whatever row now sits there.
+    /// </summary>
+    [Fact]
+    public void ANewLoadClearsTheChartSelectionAndTheRowHighlightThatMirrorsIt()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var history = NewHistory();
+            Seed(history, Row("0xAAAA", 0), Row("0xBBBB", 1));
+            var indices = (HashSet<int>)GetField(history, "_selectedRowIndices")!;
+            var selectedRows = (HashSet<QueryStoreHistoryRow>)GetField(history, "_selectedRows")!;
+            indices.Add(1);
+            Invoke(history, "HighlightGridRows");
+            Assert.Equal("0xBBBB", history.GetSelectedPlanHash(fromChart: true));
+            Assert.Single(selectedRows);
+
+            // A Range or Full reload brings a different series, in which index 1 is another plan.
+            SetField(history, "_historyData",
+                new List<QueryStoreHistoryRow> { Row("0xCCCC", 0), Row("0xDDDD", 1), Row("0xEEEE", 2) });
+            Invoke(history, "ShowLoadedHistory");
+
+            Assert.Empty(indices);
+            Assert.Empty(selectedRows);
+            Assert.Null(history.GetSelectedPlanHash(fromChart: true));
+            Assert.Empty((List<ScottPlot.Plottables.Scatter>)GetField(history, "_highlightMarkers")!);
+        });
+    }
+
     // ---- plan colours ------------------------------------------------------------------------
 
     [Fact]
