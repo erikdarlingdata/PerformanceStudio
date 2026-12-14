@@ -34,6 +34,7 @@ env:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -89,7 +90,27 @@ jobs:
             # Keep one rollback set, plus a DB snapshot. Cheap insurance.
             cp -a "$APP_DIR/planshare"        "$APP_DIR/planshare.bak-$STAMP"
             cp -a "$APP_DIR/libe_sqlite3.so"  "$APP_DIR/libe_sqlite3.so.bak-$STAMP"
-            cp -a "$APP_DIR/data/plans.db"    "$APP_DIR/data/plans.db.bak-$STAMP"
+            # Make room first: keep the newest 2 store copies, so that with the new
+            # one at most 3 exist at any moment. The glob needs a name that ends in
+            # a digit, so a leftover "-journal" file is not counted as a copy.
+            ls -1t "$APP_DIR"/data/plans.db.bak-*[0-9] 2>/dev/null | tail -n +3 | xargs -r rm -f || true
+
+            # The service is still running here (the restart is below), so a plain
+            # copy of plans.db can be torn by a write that lands during the copy.
+            # VACUUM INTO writes a consistent copy in one read transaction, so a
+            # write by the service cannot make it start over (the sqlite3 .backup
+            # command does). -readonly also stops sqlite3 from creating an empty
+            # plans.db when the file is missing, so that case still fails the deploy.
+            # VACUUM INTO fails if the target file exists: a leftover target fails
+            # the deploy (the time stamp makes that very unlikely). It is used only
+            # when the server already has sqlite3; nothing is installed. Without it
+            # the copy is the same plain copy as before.
+            if command -v sqlite3 > /dev/null 2>&1; then
+              sqlite3 -readonly "$APP_DIR/data/plans.db" ".timeout 30000" "VACUUM INTO '$APP_DIR/data/plans.db.bak-$STAMP'"
+            else
+              echo "sqlite3 is not on the server: taking a plain copy of the live plans.db."
+              cp -a "$APP_DIR/data/plans.db"  "$APP_DIR/data/plans.db.bak-$STAMP"
+            fi
             echo "$STAMP" > "$APP_DIR/.last-deploy-stamp"
 
             mv "$APP_DIR/planshare.new"       "$APP_DIR/planshare"
@@ -103,7 +124,7 @@ jobs:
             # Prune all but the 3 most recent backup sets.
             ls -1t "$APP_DIR"/planshare.bak-*       2>/dev/null | tail -n +4 | xargs -r rm -f
             ls -1t "$APP_DIR"/libe_sqlite3.so.bak-* 2>/dev/null | tail -n +4 | xargs -r rm -f
-            ls -1t "$APP_DIR"/data/plans.db.bak-*   2>/dev/null | tail -n +4 | xargs -r rm -f
+            ls -1t "$APP_DIR"/data/plans.db.bak-*[0-9] 2>/dev/null | tail -n +4 | xargs -r rm -f
           REMOTE
 
       - name: Verify through nginx
