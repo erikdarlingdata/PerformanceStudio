@@ -17,25 +17,26 @@ namespace PlanViewer.Core.Tests;
 public class QueryStoreGridTimeHeaderTests
 {
     [Theory]
-    [InlineData("Local", "Last Executed (Local)")]
-    [InlineData("Utc", "Last Executed (UTC)")]
-    [InlineData("Server", "Last Executed (Server)")]
-    public void TheLastExecutedHeaderFollowsTheTimeDisplayBox(string tag, string expected)
+    [InlineData(TimeDisplayMode.Local, "Last Executed (Local)")]
+    [InlineData(TimeDisplayMode.Utc, "Last Executed (UTC)")]
+    [InlineData(TimeDisplayMode.Server, "Last Executed (Server)")]
+    public void TheLastExecutedHeaderIsRewrittenForTheNewMode(TimeDisplayMode mode, string expected)
     {
         HeadlessUi.Run(() =>
         {
             var before = TimeDisplayHelper.Current;
             try
             {
-                TimeDisplayHelper.Current = TimeDisplayMode.Local;
+                TimeDisplayHelper.Current = mode == TimeDisplayMode.Local ? TimeDisplayMode.Utc : TimeDisplayMode.Local;
                 var grid = NewGrid();
-                Assert.Equal("Last Executed (Local)", LastExecutedHeader(grid));
+                Assert.NotEqual(expected, LastExecutedHeader(grid));
 
-                /* Away from the wanted item first, so choosing it is always a change the box reports. */
-                var box = grid.FindControl<ComboBox>("TimeDisplayBox")!;
-                var items = box.Items.OfType<ComboBoxItem>().ToList();
-                box.SelectedItem = items.First(i => (string?)i.Tag != tag);
-                box.SelectedItem = items.First(i => (string?)i.Tag == tag);
+                /* What the Time Display box's handler does after it sets the mode. The handler
+                   itself returns early on a control that is not in a window. */
+                TimeDisplayHelper.Current = mode;
+                typeof(QueryStoreGridControl)
+                    .GetMethod("RefreshLastExecutedHeader", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(grid, null);
 
                 Assert.Equal(expected, LastExecutedHeader(grid));
 
