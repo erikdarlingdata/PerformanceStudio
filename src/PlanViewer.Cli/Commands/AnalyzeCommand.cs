@@ -254,7 +254,7 @@ public static class AnalyzeCommand
                     // A directory is not a plan, and without --server there is no use for its .sql files.
                     Console.Error.WriteLine(Directory.Exists(file.FullName)
                         ? DirectoryWithoutServerMessage(file.FullName)
-                        : $"File not found: {file.FullName}");
+                        : TerminalText.Safe($"File not found: {file.FullName}"));
                     Environment.ExitCode = 1;
                     return;
                 }
@@ -468,7 +468,7 @@ public static class AnalyzeCommand
         }
         else
         {
-            Console.Error.WriteLine($"File or directory not found: {fileOrDir.FullName}");
+            Console.Error.WriteLine(TerminalText.Safe($"File or directory not found: {fileOrDir.FullName}"));
             Environment.ExitCode = 1;
             return;
         }
@@ -497,7 +497,7 @@ public static class AnalyzeCommand
 
             try
             {
-                Console.Error.Write($"{label} ... ");
+                Console.Error.Write($"{TerminalText.Safe(label)} ... ");
                 var sw = Stopwatch.StartNew();
 
                 // Capture plan
@@ -560,7 +560,7 @@ public static class AnalyzeCommand
             Console.Error.WriteLine();
             Console.Error.WriteLine($"Processed {total} files: {total - errors} succeeded, {errors} failed");
         }
-        Console.Error.WriteLine($"Output: {outDir}");
+        Console.Error.WriteLine(TerminalText.Safe($"Output: {outDir}"));
 
         if (errors > 0)
             Environment.ExitCode = 1;

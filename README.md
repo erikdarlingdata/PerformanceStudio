@@ -268,6 +268,7 @@ The CLI takes a setting from the file only when the setting has an effect:
 - With no server from either place, `analyze` reads the plan file offline and takes nothing from the `.env` file.
 - A `.sqlplan` file, or plan XML on stdin, never needs a server. For these inputs `analyze` does not read the `.env` file. Give `--server` on the command line if you want a connection.
 - `PLANVIEW_PASSWORD` is used only with a SQL login, so not with `--auth windows` or `--auth entra`.
+- `PLANVIEW_LOGIN` and `PLANVIEW_PASSWORD` are used only for the server that the file names. If you give a different server with `--server`, the CLI ignores them and prints a line to stderr. Pass `--login` and `--password-stdin` for that server. If the file names no server, they are used for the server you give.
 - `PLANVIEW_TRUST_CERT` in the file turns off certificate validation only for a server that the file names. For a server that you give with `--server`, the CLI ignores it and prints a line to stderr. Pass `--trust-cert` to turn validation off for that server.
 
 A `.env` file that holds a password stays out of git. On Linux and macOS, only you can read it (`chmod 600 .env`), and the CLI prints a warning if other users can read it.
