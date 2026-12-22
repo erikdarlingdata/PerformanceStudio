@@ -163,8 +163,11 @@ public partial class QuerySessionControl : UserControl
     /// <summary>Brings a document to the front.</summary>
     private void SelectDocument(TabItem tab)
     {
+        // What has the focus may go out of view with this: a Query Store grid, say (#944).
+        var held = IsKeyboardFocusWithin;
         SetSurface(SessionSurface.Documents);
         SubTabControl.SelectedItem = tab;
+        RefocusAfter(held);
     }
 
     /// <summary>Goes to the editor view, and deselects the strip behind it.</summary>
@@ -177,8 +180,10 @@ public partial class QuerySessionControl : UserControl
     /// <summary>Goes to the Overview view, and deselects the strip behind it.</summary>
     private void SelectOverview()
     {
+        var held = IsKeyboardFocusWithin;
         SetSurface(SessionSurface.Overview);
         SubTabControl.SelectedItem = null;
+        RefocusAfter(held);
     }
 
     /// <summary>
