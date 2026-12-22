@@ -836,7 +836,8 @@ public class TabsAndFilesIssue924Tests
     [InlineData(true, true)]
     public void AReplacementCharacterBeforeAShortReadIsNotTheOddByte(bool bigEndian, bool marked)
     {
-        const string text = "<a b=\"\uFFFD\">x\uFFFD\uFFFDy</a>\uFFFD";
+        // The first 256 bytes are ASCII, which is what says an unmarked file is UTF-16.
+        var text = "<a b=\"" + new string('x', 200) + "\">\uFFFD x\uFFFD\uFFFDy</a>\uFFFD";
         var encoding = new UnicodeEncoding(bigEndian, byteOrderMark: marked);
         byte[] bytes = [.. encoding.GetPreamble(), .. encoding.GetBytes(text), 0x41];
         using var input = new MemoryStream(bytes);
