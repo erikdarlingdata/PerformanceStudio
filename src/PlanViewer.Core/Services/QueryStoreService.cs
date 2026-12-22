@@ -723,6 +723,17 @@ ORDER BY rsi.start_time, p.query_plan_hash;";
     }
 
     /// <summary>
+    /// The interval_minutes of an hourly bucket, for the queries that group by the hour an interval
+    /// started in: the time from the start of that hour to where the last of its intervals ends.
+    /// A change of INTERVAL_LENGTH_MINUTES moves the end of the open interval to the next boundary
+    /// of the new length, so one hour can hold short intervals and then a daily one (#989). Only
+    /// the daily one reaches past the hour: the shortest length would call that hour hourly, and
+    /// the daily one's own length would end it too early when it started part way through.
+    /// </summary>
+    internal const string BucketIntervalMinutes =
+        "MAX(DATEDIFF(MINUTE, DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0), rsi.end_time))";
+
+    /// <summary>
     /// The slicer's hourly buckets. An interval that was open when the range began is in, under
     /// the hour it started, which is then before the range. The runtime_stats filter reaches one
     /// day further back: an interval is at most a day long, so its rows are no older than that.
@@ -739,7 +750,7 @@ SELECT
     SUM(rs.avg_physical_io_reads * rs.count_executions) AS total_physical_reads,
     SUM(rs.avg_query_max_used_memory * rs.count_executions) * 8.0 / 1024.0 AS total_memory_mb,
     SUM(rs.count_executions) AS total_executions,
-    MIN(DATEDIFF(MINUTE, rsi.start_time, rsi.end_time)) AS interval_minutes
+    " + BucketIntervalMinutes + @" AS interval_minutes
 FROM sys.query_store_runtime_stats rs
 JOIN sys.query_store_runtime_stats_interval rsi
     ON rs.runtime_stats_interval_id = rsi.runtime_stats_interval_id

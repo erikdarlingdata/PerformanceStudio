@@ -38,6 +38,9 @@ public class QueryStoreTimelineTests
     [InlineData(new[] { 0, 600, 10, 60, 13, 60 }, new[] { 0, 10, 11, 12, 13 })]
     // Daily, then quiet days, then hourly: empty days, and empty hours from midnight on.
     [InlineData(new[] { 0, 1440, 75, 60 }, new[] { 0, 24, 48, 72, 73, 74, 75 })]
+    // An hour that began with short intervals and ended in a daily one (#989): the query gives it
+    // the minutes from the hour to midnight, here 600 for 14:00.
+    [InlineData(new[] { 13, 60, 14, 600, 24, 1440, 48, 1440 }, new[] { 13, 14, 24, 48 })]
     public void EachStretchOfAChangedIntervalHasItsOwnStep(int[] read, int[] drawn)
     {
         Assert.Equal(drawn.Select(h => Epoch.AddHours(h)), Filled(read));

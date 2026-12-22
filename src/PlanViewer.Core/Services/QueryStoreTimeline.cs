@@ -17,12 +17,12 @@ public static class QueryStoreTimeline
     private static readonly TimeSpan OneDay = TimeSpan.FromDays(1);
 
     /// <summary>
-    /// How far apart the buckets of a chart are at each time, from the Query Store interval lengths
-    /// that each database's buckets carry: one hour for a length of 60 minutes or less, else one
-    /// day. 1440 is the only longer interval, so a length in between is a daily one that was cut
-    /// short. A database whose interval changed keeps the old step until its first bucket with the
-    /// new one (#920). Where databases differ, the shortest step wins. With no length at all the
-    /// step is guessed from the bucket starts.
+    /// How far apart the buckets of a chart are at each time, from the interval minutes that each
+    /// database's buckets carry: one hour for 60 or less, else one day. 1440 is the only interval
+    /// longer than an hour, so a value in between is a daily one that was cut short or that started
+    /// part way through a day. A database whose interval changed keeps the old step until its first
+    /// bucket with the new one (#920). Where databases differ, the shortest step wins. With no value
+    /// at all the step is guessed from the bucket starts.
     /// </summary>
     public static Func<DateTime, TimeSpan> StepAt(
         IEnumerable<IEnumerable<(DateTime Start, int? IntervalMinutes)>> databases)
@@ -63,9 +63,9 @@ public static class QueryStoreTimeline
     /// starts sooner, as it does after an interval that a change of length cut short.
     /// </summary>
     /// <param name="intervalMinutes">
-    /// The bucket's own interval length. Until a later bucket has data, only this says that a
-    /// change of interval cut the open day short. A length of an hour or less is not read: a
-    /// bucket is then an hour, which can hold several intervals.
+    /// The bucket's own interval minutes. Until a later bucket has data, only this says that a
+    /// change of interval cut the open day short. An hour or less is not read: a bucket is then an
+    /// hour, which can hold several intervals.
     /// </param>
     public static TimeSpan BucketLength(
         DateTime start, DateTime? next, Func<DateTime, TimeSpan> stepAt, int? intervalMinutes = null)

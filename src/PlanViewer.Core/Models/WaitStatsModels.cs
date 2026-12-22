@@ -49,7 +49,10 @@ public class WaitCategoryTimeSlice
 {
     public DateTime IntervalStartUtc { get; set; }
 
-    /// <summary>The length of the Query Store interval, in minutes. Null when it was not read.</summary>
+    /// <summary>
+    /// How far past the start of the bucket's hour its Query Store intervals reach, in minutes: 60 or
+    /// less for hourly and shorter ones, more for a daily one. Null when not read.
+    /// </summary>
     public int? IntervalMinutes { get; set; }
 
     public int WaitCategory { get; set; }

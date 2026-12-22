@@ -356,7 +356,7 @@ SELECT
     SUM(rs.avg_physical_io_reads * rs.count_executions),
     SUM(rs.avg_query_max_used_memory * rs.count_executions) * 8.0 / 1024.0,
     SUM(rs.count_executions),
-    MIN(DATEDIFF(MINUTE, rsi.start_time, rsi.end_time))
+    " + QueryStoreService.BucketIntervalMinutes + @"
 FROM sys.query_store_runtime_stats rs
 JOIN sys.query_store_runtime_stats_interval rsi
     ON rs.runtime_stats_interval_id = rsi.runtime_stats_interval_id

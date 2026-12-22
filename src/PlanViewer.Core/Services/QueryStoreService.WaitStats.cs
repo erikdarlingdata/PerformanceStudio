@@ -229,7 +229,12 @@ SELECT
     ws.wait_category,
     ws.wait_category_desc,
     1.0 * SUM(ws.total_query_wait_time_ms) / (3600.0 * 1000.0) AS wait_ratio,
-    MIN(DATEDIFF(MINUTE, rsi.start_time, rsi.end_time)) AS interval_minutes
+    /* One for the hour: a category can have waits in only some of its intervals. */
+    MAX(" + BucketIntervalMinutes + @") OVER
+        (
+            PARTITION BY
+                DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0)
+        ) AS interval_minutes
 FROM sys.query_store_wait_stats ws
 JOIN sys.query_store_runtime_stats_interval rsi
     ON ws.runtime_stats_interval_id = rsi.runtime_stats_interval_id
@@ -242,10 +247,9 @@ ORDER BY bucket_hour, wait_ratio DESC;";
 
     /// <summary>
     /// Wait stats for the ribbon chart, grouped by the hour the interval started + category.
-    /// WaitRatio = SUM(total_query_wait_time_ms) / the bucket's length in ms: an hour, or the
-    /// interval when that is longer. The open interval counts at its full length, so the newest bar
-    /// reads low until it closes. In the one hour that holds both a daily interval and an hourly
-    /// one, right after a change of length, the shorter length counts.
+    /// WaitRatio = SUM(total_query_wait_time_ms) / the bucket's length in ms: an hour, or up to where
+    /// its last interval ends when that is later (<see cref="BucketIntervalMinutes"/>). The open
+    /// interval counts at its full length, so the newest bar reads low until it closes.
     /// </summary>
     public static async Task<List<WaitCategoryTimeSlice>> FetchGlobalWaitStatsRibbonAsync(
         string connectionString, DateTime startUtc, DateTime endUtc,
