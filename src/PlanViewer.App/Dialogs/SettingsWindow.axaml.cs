@@ -1100,7 +1100,7 @@ internal partial class SettingsWindow : Window
 			else
 				Settle();
 		};
-		// Ahead of the box's own Enter and the window's Save button.
+		// Ahead of the box's own Enter and the window's Save Settings button.
 		box.AddHandler(InputElement.KeyDownEvent, (_, e) =>
 		{
 			if (e.Key != Key.Enter || (!refused && past == null && box.Value != null)) return;

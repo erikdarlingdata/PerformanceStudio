@@ -84,7 +84,7 @@ public class CountOfOneTextTests
         var at = new DateTime(2026, 11, 9, 9, 0, 0);
 
         Assert.Equal(
-            "1 interval, 1 plan, 1 total execution | 11/09 09:00 to 11/09 09:00",
+            "1 interval, 1 plan, 1 total execution from 11/09 09:00 to 11/09 09:00",
             QueryStoreHistoryControl.FormatHistoryStatus(1, 1, 1, at, at));
     }
 
@@ -95,7 +95,7 @@ public class CountOfOneTextTests
         var last = new DateTime(2026, 11, 9, 11, 0, 0);
 
         Assert.Equal(
-            "3 intervals, 2 plans, 1,250 total executions | 11/09 09:00 to 11/09 11:00",
+            "3 intervals, 2 plans, 1,250 total executions from 11/09 09:00 to 11/09 11:00",
             QueryStoreHistoryControl.FormatHistoryStatus(3, 2, 1250, first, last));
     }
 
