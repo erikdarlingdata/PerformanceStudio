@@ -98,7 +98,17 @@ internal static class SqlFormattingService
         return count;
     }
 
+    internal const string TooLongMessage =
+        "The text is too long to format. Put GO between its parts, then format it again.";
+
+    /* The parse and the generator both call themselves for each level of a long expression */
     private static (string formattedText, IList<ParseError>? errors, int commentCount) FormatBatch(
+        string sql, SqlFormatSettings settings) =>
+        ScriptDomStack.Fits(sql)
+            ? ScriptDomStack.Run(sql, () => FormatParsed(sql, settings))
+            : (sql, new List<ParseError> { new(0, 0, 1, 1, TooLongMessage) }, 0);
+
+    private static (string formattedText, IList<ParseError>? errors, int commentCount) FormatParsed(
         string sql, SqlFormatSettings settings)
     {
         var parser = GetParser(settings.SqlVersion);

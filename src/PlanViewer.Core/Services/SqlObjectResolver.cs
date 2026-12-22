@@ -68,13 +68,20 @@ public static class SqlObjectResolver
 {
     /// <summary>
     /// Resolve the SQL object at the given zero-based character offset in the SQL text.
-    /// Returns null if no recognizable object is at that position.
+    /// Returns null if no recognizable object is at that position, or if the text is too long to
+    /// parse (see <see cref="ScriptDomStack"/>).
     /// </summary>
     public static ResolvedSqlObject? Resolve(string sqlText, int offset)
     {
-        if (string.IsNullOrWhiteSpace(sqlText) || offset < 0 || offset >= sqlText.Length)
+        if (string.IsNullOrWhiteSpace(sqlText) || offset < 0 || offset >= sqlText.Length
+            || !ScriptDomStack.Fits(sqlText))
             return null;
 
+        return ScriptDomStack.Run(sqlText, () => ResolveParsed(sqlText, offset));
+    }
+
+    private static ResolvedSqlObject? ResolveParsed(string sqlText, int offset)
+    {
         var parser = new TSql160Parser(initialQuotedIdentifiers: true);
 
         using var reader = new StringReader(sqlText);
@@ -94,9 +101,14 @@ public static class SqlObjectResolver
     /// </summary>
     public static IReadOnlyList<ResolvedSqlObject> ResolveAll(string sqlText)
     {
-        if (string.IsNullOrWhiteSpace(sqlText))
+        if (string.IsNullOrWhiteSpace(sqlText) || !ScriptDomStack.Fits(sqlText))
             return Array.Empty<ResolvedSqlObject>();
 
+        return ScriptDomStack.Run(sqlText, () => ResolveAllParsed(sqlText));
+    }
+
+    private static IReadOnlyList<ResolvedSqlObject> ResolveAllParsed(string sqlText)
+    {
         var parser = new TSql160Parser(initialQuotedIdentifiers: true);
 
         using var reader = new StringReader(sqlText);

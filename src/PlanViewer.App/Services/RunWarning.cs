@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Threading;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using PlanViewer.Core.Services;
 
@@ -20,12 +19,6 @@ internal static class RunWarning
        cautious wording. */
     internal const int MaxParsedLength = 50_000;
 
-    /* ScriptDom calls itself for each level of a long expression (a + a + ..., or nested
-       parentheses). On the UI thread's stack a few thousand levels end the app, so the parse has
-       a thread with room for every level that fits in MaxParsedLength: up to 2.4 KB a level before
-       the code is optimized. The room is reserved, and only what is used is committed. */
-    private const int ParserStackBytes = 128 * 1024 * 1024;
-
     public static string For(string queryText) =>
         queryText.Length <= MaxParsedLength && IsPlainSelect(queryText)
             ? "The rows it returns are not shown."
@@ -33,17 +26,15 @@ internal static class RunWarning
 
     private static bool IsPlainSelect(string queryText)
     {
-        var plain = false;
-        var parse = new Thread(() =>
+        /* A text that the parser fails on gets the cautious wording */
+        try
         {
-            /* An exception that leaves this thread ends the app. A text that the parser fails on
-               gets the cautious wording. */
-            try { plain = TextOnlyReads(queryText); }
-            catch (Exception) { plain = false; }
-        }, ParserStackBytes) { IsBackground = true };
-        parse.Start();
-        parse.Join();
-        return plain;
+            return ScriptDomStack.Run(queryText, () => TextOnlyReads(queryText));
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     /* SELECT without INTO, with the DECLARE and SET around it. Everything else, and everything
