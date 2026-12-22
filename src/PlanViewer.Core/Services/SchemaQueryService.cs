@@ -35,7 +35,24 @@ public sealed class IndexInfo
     public bool AllowRowLocks { get; init; } = true;
     public bool AllowPageLocks { get; init; } = true;
     public bool IsDisabled { get; init; }
-    public required string DataCompression { get; init; }
+    public string DataCompression { get; init; } = "NONE";
+    /// <summary>The compression of each partition. An XML or spatial index reports its internal table's.</summary>
+    public IReadOnlyList<PartitionCompression> Partitions { get; init; } = [];
+    public bool IgnoreDupKey { get; init; }
+    /// <summary>STATISTICS_NORECOMPUTE.</summary>
+    public bool NoRecompute { get; init; }
+    /// <summary>STATISTICS_INCREMENTAL.</summary>
+    public bool IsIncremental { get; init; }
+    public bool OptimizeForSequentialKey { get; init; }
+    public int CompressionDelay { get; init; }
+    /// <summary>The ORDER columns of a columnstore index, each bracketed.</summary>
+    public string OrderColumns { get; init; } = "";
+    /// <summary>The index's filegroup. Null for a partitioned index, which has a partition scheme.</summary>
+    public string? FileGroup { get; init; }
+    public bool IsDefaultFileGroup { get; init; }
+    /// <summary>The filegroup or partition scheme of the table: of its heap or clustered index.</summary>
+    public string? TableDataSpace { get; init; }
+    public bool HasExtendedProperties { get; init; }
     public string? PartitionScheme { get; init; }
     public string? PartitionColumn { get; init; }
 
