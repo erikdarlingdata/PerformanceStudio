@@ -29,8 +29,10 @@ public static class DdlScripter
         sb.AppendLine();
 
         /* A secondary XML index names its primary one, and can have the lower index_id when it
-           took the id of a dropped index, so the secondary ones go last. */
-        foreach (var ix in indexes.OrderBy(ix => ix.XmlIndexType == 1))
+           took the id of a dropped index, so the secondary ones go last. So does a memory-optimized
+           table's columnstore index: once it is there, ALTER TABLE adds nothing more (error 10794). */
+        foreach (var ix in indexes.OrderBy(ix => ix.XmlIndexType == 1
+            || (ix.MemoryOptimizedDurability != null && IsColumnstore(ix))))
         {
             if (ix.IsDisabled)
                 sb.AppendLine("-- ** DISABLED **");

@@ -381,11 +381,11 @@ public class DdlScripterTests
         const string durable = "SCHEMA_AND_DATA";
         var sql = DdlScripter.FormatIndexes(T, new[]
         {
+            Special("cc", "CLUSTERED COLUMNSTORE", "", durability: durable),
             Special("pk", "NONCLUSTERED", "[id]", primaryKey: true, unique: true, durability: durable),
             Special("ix", "NONCLUSTERED", "[a], [b] DESC", durability: durable),
             Special("ux", "NONCLUSTERED", "[c]", unique: true, durability: durable),
-            Special("uq", "NONCLUSTERED", "[d]", unique: true, constraint: true, durability: durable),
-            Special("cc", "CLUSTERED COLUMNSTORE", "", durability: durable)
+            Special("uq", "NONCLUSTERED", "[d]", unique: true, constraint: true, durability: durable)
         });
 
         Assert.Equal(
