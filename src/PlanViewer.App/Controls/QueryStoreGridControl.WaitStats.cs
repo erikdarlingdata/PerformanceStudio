@@ -114,12 +114,14 @@ public partial class QueryStoreGridControl : UserControl
         DateTime startUtc, DateTime endUtc, CancellationToken ct)
     {
         var read = ++_planWaitReads;
+        var reading = PlanWaitsRead;
         try
         {
             var visiblePlanIds = _rows.Select(r => r.PlanId).ToList();
             var planWaits = await FetchPlanWaitsAsync(startUtc, endUtc, visiblePlanIds, null, ct);
             if (ct.IsCancellationRequested) { return; }
 
+            reading = WaitProfilesBuild;
             var byPlan = planWaits
                 .GroupBy(x => x.PlanId)
                 .ToDictionary(g => g.Key, g => g.Select(x => x.Wait).ToList());
@@ -132,12 +134,16 @@ public partial class QueryStoreGridControl : UserControl
                     row.WaitProfile = null;
             }
             UpdateWaitBarMode();
-            if (read == _planWaitReads) AddToStatus(PlanWaitsRead, null);
+            if (read == _planWaitReads)
+            {
+                AddToStatus(PlanWaitsRead, null);
+                AddToStatus(WaitProfilesBuild, null);
+            }
         }
         catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct)) { }
         catch (Exception ex)
         {
-            if (read == _planWaitReads) AddToStatus(PlanWaitsRead, ex.Message);
+            if (read == _planWaitReads) AddToStatus(reading, ex.Message);
         }
     }
 

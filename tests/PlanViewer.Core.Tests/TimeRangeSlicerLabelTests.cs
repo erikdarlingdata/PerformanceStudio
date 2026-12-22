@@ -76,6 +76,38 @@ public class TimeRangeSlicerLabelTests
         && text.Bounds.Width + 0.5 >= text.TextLayout.WidthIncludingTrailingWhitespace
         && text.Bounds.Height + 0.5 >= text.TextLayout.Height;
 
+    /// <summary>A header that lost a child says so as it loads, not as an index out of range.</summary>
+    [Fact]
+    public void AHeaderWithAChildMissingSaysWhichItNeeds()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var header = new SlicerHeaderPanel();
+            for (var i = 0; i < 4; i++)
+                header.Children.Add(new TextBlock());
+
+            var thrown = Assert.Throws<InvalidOperationException>(header.RequireChildren);
+
+            Assert.Contains("needs 5 children", thrown.Message);
+        });
+    }
+
+    /// <summary>The header measures the font it draws, so a title in a wider one is still whole.</summary>
+    [Theory]
+    [InlineData(OverviewWidth)]
+    [InlineData(GridWidth)]
+    public void ATitleInAWiderFontIsStillWhole(double width)
+    {
+        HeadlessUi.Run(() => WithSlicer(width, OverviewHeight, 720, "physical-reads", (slicer, window) =>
+        {
+            var title = slicer.FindControl<TextBlock>("ToggleLabel")!;
+            title.FontSize = 18;
+            Settle(window);
+
+            Assert.True(IsWhole(title), $"the title is cut: {title.Bounds}");
+        }));
+    }
+
     [Theory]
     [InlineData(OverviewWidth, "cpu", "Total CPU (ms)")]
     [InlineData(OverviewWidth, "avg-physical-reads", "Avg Physical Reads")]

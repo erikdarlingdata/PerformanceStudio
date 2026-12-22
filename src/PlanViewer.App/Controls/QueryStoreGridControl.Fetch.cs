@@ -372,6 +372,7 @@ public partial class QueryStoreGridControl : UserControl
             if (read == _planWaitReads) AddToStatus(reading, null);
 
             // 1. Profiles of the rows with a real PlanId
+            reading = WaitProfilesBuild;
             foreach (var row in _rows)
             {
                 if (row.PlanId > 0 && byPlan.TryGetValue(row.PlanId, out var waits))
@@ -385,9 +386,11 @@ public partial class QueryStoreGridControl : UserControl
             if (read == _planWaitReads) AddToStatus(reading, null);
 
             // 2. Profiles of the rows above them
+            reading = WaitProfilesBuild;
             foreach (var root in _groupedRootRows)
                 ConsolidateWaitProfileUpward(root, planDurationsMs, byPlan);
             UpdateWaitBarMode();
+            if (read == _planWaitReads) AddToStatus(reading, null);
         }
         catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct)) { }
         catch (Exception ex)
@@ -400,6 +403,9 @@ public partial class QueryStoreGridControl : UserControl
     private const string PlanWaitsRead = "Wait stats";
     private const string GroupWaitsRead = "The waits of the groups";
     private const string ChartWaitsRead = "The wait stats chart";
+
+    /* Not a read: the step that makes the rows' profiles out of what was read. */
+    private const string WaitProfilesBuild = "The wait profiles";
 
     /* The wait reads of the current fetch that failed, with the error of each. A later read of the
        same kind takes its own entry out, and a new fetch empties it. */
@@ -418,7 +424,8 @@ public partial class QueryStoreGridControl : UserControl
     /// </summary>
     private void AddToStatus(string reading, string? failure)
     {
-        static string Note(string reading, string failure) => $"{reading} could not be read: {failure}";
+        static string Note(string reading, string failure) =>
+            $"{reading} could not be {(reading == WaitProfilesBuild ? "built" : "read")}: {failure}";
 
         var checking = StatusText.Text == CheckingStatus;
         var said = (checking ? _statusBeforeCheck : StatusText.Text) ?? "";

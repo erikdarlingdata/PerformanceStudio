@@ -153,7 +153,7 @@ public partial class QueryStoreGridControl : UserControl
     {
         e.Handled = true;
 
-        var colTag = e.Column.Tag as string ?? e.Column.SortMemberPath;
+        var colTag = SortTagOf(e.Column);
         if (colTag == null) return;
 
         // Toggle: first click on a new column → descending; second click → ascending; third → clear
@@ -181,6 +181,9 @@ public partial class QueryStoreGridControl : UserControl
         UpdateSortIndicators(e.Column);
         ApplySortAndFilters();
     }
+
+    /// <summary>The name a column is sorted by, which <see cref="_sortedColumnTag"/> holds.</summary>
+    private static string? SortTagOf(DataGridColumn column) => column.Tag as string ?? column.SortMemberPath;
 
     private void UpdateSortIndicators(DataGridColumn? activeColumn)
     {

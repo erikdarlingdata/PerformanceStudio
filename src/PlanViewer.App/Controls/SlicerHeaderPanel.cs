@@ -19,6 +19,19 @@ public class SlicerHeaderPanel : Panel
     private const int Buttons = 4;
 
     /// <summary>
+    /// Fails with what is wrong when the header's XAML lost a child, where the layout would only
+    /// throw an index out of range. The control calls it as it loads.
+    /// </summary>
+    internal void RequireChildren()
+    {
+        if (Children.Count <= Buttons)
+        {
+            throw new InvalidOperationException(
+                $"The time range bar's header needs {Buttons + 1} children (icon, title, range, metric, buttons) and has {Children.Count}.");
+        }
+    }
+
+    /// <summary>
     /// What must be free on one line before the range label goes back to it. The label's length
     /// changes during a drag, from "(9h)" to "(29.0d)" at most, and without this the header went
     /// from one line to two and back under the pointer.

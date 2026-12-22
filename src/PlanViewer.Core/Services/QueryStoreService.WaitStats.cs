@@ -228,7 +228,8 @@ SELECT
     DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0) AS bucket_hour,
     ws.wait_category,
     ws.wait_category_desc,
-    1.0 * SUM(ws.total_query_wait_time_ms) / (3600.0 * 1000.0) AS wait_ratio
+    1.0 * SUM(ws.total_query_wait_time_ms) / (3600.0 * 1000.0) AS wait_ratio,
+    MIN(DATEDIFF(MINUTE, rsi.start_time, rsi.end_time)) AS interval_minutes
 FROM sys.query_store_wait_stats ws
 JOIN sys.query_store_runtime_stats_interval rsi
     ON ws.runtime_stats_interval_id = rsi.runtime_stats_interval_id
@@ -240,8 +241,9 @@ GROUP BY DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0),
 ORDER BY bucket_hour, wait_ratio DESC;";
 
     /// <summary>
-    /// Hourly wait stats for the ribbon chart, grouped by hour + category.
-    /// WaitRatio = SUM(total_query_wait_time_ms) / 3_600_000 (one hour in ms).
+    /// Wait stats for the ribbon chart, grouped by the hour the interval started + category.
+    /// WaitRatio = SUM(total_query_wait_time_ms) / the bucket's length in ms: an hour, or the
+    /// interval when that is longer.
     /// </summary>
     public static async Task<List<WaitCategoryTimeSlice>> FetchGlobalWaitStatsRibbonAsync(
         string connectionString, DateTime startUtc, DateTime endUtc,
@@ -259,12 +261,14 @@ ORDER BY bucket_hour, wait_ratio DESC;";
         while (await reader.ReadAsync(ct))
         {
             var bucketHour = reader.GetDateTime(0);
+            int? minutes = reader.IsDBNull(4) ? null : reader.GetInt32(4);
             rows.Add(new WaitCategoryTimeSlice
             {
                 IntervalStartUtc = DateTime.SpecifyKind(bucketHour, DateTimeKind.Utc),
+                IntervalMinutes = minutes,
                 WaitCategory = reader.GetInt16(1),
                 WaitCategoryDesc = reader.GetString(2),
-                WaitRatio = (double)reader.GetDecimal(3),
+                WaitRatio = (double)reader.GetDecimal(3) / Math.Max(1.0, (minutes ?? 60) / 60.0),
             });
         }
         return rows;
