@@ -93,9 +93,8 @@ public partial class MainWindow : Window
     /// Whether a header text fits in the menu. The popup is no wider than the theme's
     /// FlyoutThemeMaxWidth, and a longer header is cut off there with nothing to say so.
     ///
-    /// <para>The text to measure with is in no tree and inherits no font, so it is given the font
-    /// the window's theme gives the menu. Its own default is the system's (Segoe UI on Windows),
-    /// which is narrower than the app's Inter and passed headers that the menu then cut (#932).</para>
+    /// <para>The text to measure with is in no tree and inherits no font, so it takes the font
+    /// the theme gives the menu.</para>
     /// </summary>
     private Func<string, bool> FitsRecentPlanMenu()
     {

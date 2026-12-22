@@ -681,8 +681,8 @@ public partial class PlanViewerControl : UserControl
 
     /// <summary>
     /// Selects each tab that holds the viewer, the window's and a query session's inside it, and
-    /// activates the window (#932). The logical tree, because an unselected tab's content has no
-    /// visual parent.
+    /// activates the window, out of the taskbar if it is minimized (#932). The logical tree,
+    /// because an unselected tab's content has no visual parent.
     /// </summary>
     private void BringForward()
     {
@@ -692,7 +692,13 @@ public partial class PlanViewerControl : UserControl
                 strip.SelectedItem = tab;
         }
 
-        this.FindLogicalAncestorOfType<Window>()?.Activate();
+        if (this.FindLogicalAncestorOfType<Window>() is { } window)
+        {
+            if (window.WindowState == WindowState.Minimized)
+                window.WindowState = WindowState.Normal;
+
+            window.Activate();
+        }
     }
 
     /// <summary>
