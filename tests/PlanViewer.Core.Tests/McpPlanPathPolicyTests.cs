@@ -52,7 +52,9 @@ public sealed class McpPlanPathPolicyTests
     [Fact]
     public async Task PlanOpen_WithRootsThatNeverAnswer_AnswersRootsTimeout()
     {
-        var answer = await OpenThroughTheCommand(new HangingClientRoots());
+        var answer = await OpenThroughTheCommand(
+            new HangingClientRoots(),
+            rootsTimeout: TimeSpan.FromMilliseconds(20));
 
         Assert.Equal("roots_timeout", answer.Code);
         Assert.NotEqual(McpPlanPathPolicy.RefusedMessage, answer.Message);
@@ -61,10 +63,14 @@ public sealed class McpPlanPathPolicyTests
     [Fact]
     public async Task PlanOpen_WithRootsThatCannotBeRead_AnswersRootsUnavailable()
     {
-        var answer = await OpenThroughTheCommand(new FailingClientRoots());
+        var log = new StringWriter();
+
+        var answer = await OpenThroughTheCommand(new FailingClientRoots(), log);
 
         Assert.Equal("roots_unavailable", answer.Code);
         Assert.Equal("Could not read the MCP client's roots.", answer.Message);
+        // The client is not told why, so the log has to be.
+        Assert.Contains("The client answered with an error.", log.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -499,13 +505,24 @@ public sealed class McpPlanPathPolicyTests
     }
 
     // A plan that is there to open, so that only the roots can be the reason it is not.
-    private static async Task<IReplResult> OpenThroughTheCommand(IMcpClientRoots roots)
+    private static async Task<IReplResult> OpenThroughTheCommand(
+        IMcpClientRoots roots,
+        TextWriter? errorLog = null,
+        TimeSpan? rootsTimeout = null)
     {
         var catalog = new InMemoryPlanCatalog();
-        var module = new PlanReplModule(catalog, new PlanOperations(catalog));
-        var path = Path.GetFullPath(Path.Combine("Plans", "row_goal_plan.sqlplan"));
+        var module = new PlanReplModule(catalog, new PlanOperations(catalog))
+        {
+            ErrorLog = errorLog ?? TextWriter.Null
+        };
+        var path = Path.Combine(AppContext.BaseDirectory, "Plans", "row_goal_plan.sqlplan");
+        Assert.True(File.Exists(path), $"Plan not found: {path}");
 
-        var answer = await module.OpenAsync(path, roots, TestContext.Current.CancellationToken);
+        var answer = await module.OpenAsync(
+            path,
+            roots,
+            TestContext.Current.CancellationToken,
+            rootsTimeout);
 
         Assert.Empty(catalog.GetAllSessions());
         return Assert.IsAssignableFrom<IReplResult>(answer);

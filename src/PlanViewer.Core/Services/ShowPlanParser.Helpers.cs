@@ -160,13 +160,6 @@ public static partial class ShowPlanParser
             System.Globalization.CultureInfo.InvariantCulture, out var result) && double.IsFinite(result) ? result : 0;
     }
 
-    /// <summary>
-    /// A number worked out from parsed ones. The difference, sum, product or quotient of two finite
-    /// numbers can be infinite, which JSON cannot write, so it stops at the largest number there is:
-    /// the biggest cost stays first in a ranking.
-    /// </summary>
-    internal static double ClampFinite(double value) => Math.Clamp(value, double.MinValue, double.MaxValue);
-
     private static long ParseLong(string? value)
     {
         if (string.IsNullOrEmpty(value)) return 0;

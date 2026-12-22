@@ -79,6 +79,23 @@ public sealed class ComputedNumberOverflowTests
         Assert.Equal(double.MaxValue, statistic.GetProperty("modified_percent").GetDouble());
     }
 
+    [Theory]
+    [InlineData(double.PositiveInfinity, double.MaxValue)]
+    [InlineData(double.NegativeInfinity, double.MinValue)]
+    [InlineData(double.NaN, 0)]
+    [InlineData(12.5, 12.5)]
+    public void Clamp_GivesANumberThatJsonCanWrite(double value, double expected) =>
+        Assert.Equal(expected, FiniteNumber.Clamp(value));
+
+    // No rows per run is no rows, however many runs. Times an infinite count of runs it was NaN.
+    [Fact]
+    public void NoRowsTimesExecutionsThatOverflow_IsNoRows()
+    {
+        var node = new PlanNode { EstimateRows = 0, EstimateRebinds = 1e308, EstimateRewinds = 1e308 };
+
+        Assert.Equal(0, RowEstimateHelper.GetEstimatedRowsAllExecutions(node));
+    }
+
     // A child's subtree cost below zero, over a statement cost near zero, is minus infinity percent.
     [Theory]
     [InlineData("Filter Operator")]

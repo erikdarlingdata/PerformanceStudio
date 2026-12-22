@@ -479,7 +479,7 @@ public static class ResultMapper
                 ModificationCount = item.ModificationCount,
                 TableRows = tableRows,
                 ModifiedPercent = tableRows is > 0
-                    ? ShowPlanParser.ClampFinite(Math.Round(item.ModificationCount * 100.0 / tableRows.Value, 1))
+                    ? FiniteNumber.Clamp(Math.Round(item.ModificationCount * 100.0 / tableRows.Value, 1))
                     : null,
                 StaleAtCompile = tableRows == null ? null : item.ModificationCount > AutoUpdateThreshold(tableRows.Value),
                 LastUpdate = item.LastUpdate,

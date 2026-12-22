@@ -42,7 +42,9 @@ public sealed class PlanReplModule(IPlanCatalog catalog, PlanOperations operatio
                     [Description("Open a .sqlplan file and enter its plan context")]
             (string path, CancellationToken cancellationToken, IMcpClientRoots? roots = null) =>
                         OpenAsync(path, roots, cancellationToken))
-                .WithDescription("Open a SQL Server execution plan");
+                .WithDescription(
+                    "Open a SQL Server execution plan. "
+                    + "If the client's roots list is empty or has no file root, every path is refused.");
 
             plan.Context(
                 "{id}",
@@ -99,10 +101,15 @@ public sealed class PlanReplModule(IPlanCatalog catalog, PlanOperations operatio
         ? $"'{id}' is not the id of an open plan. Call plan_list to see the open plans, or plan_open to open a .sqlplan file."
         : $"'{id}' is not a plan command or the id of an open plan. {PlanUsage}";
 
+    // The answer to the client does not say why its roots could not be read. This does. Standard
+    // error, because standard output carries the protocol.
+    internal TextWriter ErrorLog { get; init; } = Console.Error;
+
     internal async Task<object> OpenAsync(
         string path,
         IMcpClientRoots? roots,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeSpan? rootsTimeout = null)
     {
         try
         {
@@ -117,7 +124,7 @@ public sealed class PlanReplModule(IPlanCatalog catalog, PlanOperations operatio
                     async token =>
                     {
                         var authorized = await McpPlanPathPolicy
-                            .OpenAsync(path, roots, token)
+                            .OpenAsync(path, roots, token, rootsTimeout)
                             .ConfigureAwait(false);
                         return (authorized.Stream, authorized.Label, (IAsyncDisposable)authorized);
                     },
@@ -138,6 +145,7 @@ public sealed class PlanReplModule(IPlanCatalog catalog, PlanOperations operatio
         }
         catch (McpClientRootsUnavailableException ex)
         {
+            ErrorLog.WriteLine(TerminalText.Safe(ex.ToString()));
             return Results.Error("roots_unavailable", ex.Message);
         }
         catch (FileNotFoundException ex)

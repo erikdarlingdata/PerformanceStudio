@@ -63,7 +63,7 @@ public static partial class ShowPlanParser
     {
         cancellationToken.ThrowIfCancellationRequested();
         var childrenSubtreeCost = node.Children.Sum(c => c.EstimatedTotalSubtreeCost);
-        node.EstimatedOperatorCost = ClampFinite(Math.Max(0, node.EstimatedTotalSubtreeCost - childrenSubtreeCost));
+        node.EstimatedOperatorCost = FiniteNumber.Clamp(Math.Max(0, node.EstimatedTotalSubtreeCost - childrenSubtreeCost));
         node.CostPercent = (int)Math.Round((node.EstimatedOperatorCost / totalStatementCost) * 100);
         node.CostPercent = Math.Min(100, Math.Max(0, node.CostPercent));
         if (node.OperatorCostUnknown)

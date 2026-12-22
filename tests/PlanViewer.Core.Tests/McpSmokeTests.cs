@@ -82,6 +82,10 @@ public sealed class McpSmokeTests
                 ],
                 names);
             Assert.NotEqual(true, tools.Single(tool => tool.Name == "plan_open").ProtocolTool.Annotations?.ReadOnlyHint);
+            Assert.Contains(
+                "If the client's roots list is empty or has no file root, every path is refused.",
+                tools.Single(tool => tool.Name == "plan_open").Description,
+                StringComparison.Ordinal);
             Assert.True(tools.Single(tool => tool.Name == "plan_summary").ProtocolTool.Annotations?.ReadOnlyHint);
             /* The library has no server-instructions option, so each tool that returns text taken
                from a plan carries the data-not-instructions sentence in its description. */
@@ -336,7 +340,7 @@ public sealed class McpSmokeTests
             {
                 Directory.Delete(workingDirectory, recursive: true);
             }
-            catch (IOException)
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
             }
         }
