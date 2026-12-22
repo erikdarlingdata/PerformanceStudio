@@ -156,7 +156,19 @@ internal static class SingleInstance
     {
         if (OperatingSystem.IsWindows())
         {
-            var mutex = new Mutex(initiallyOwned: true, name, out var createdNew);
+            Mutex mutex;
+            bool createdNew;
+            try
+            {
+                mutex = new Mutex(initiallyOwned: true, name, out createdNew);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                /* The mutex is there and this process may not open it, so another copy holds the
+                   slot: one that runs elevated, beside this launch that does not (#930). */
+                return null;
+            }
+
             if (createdNew)
                 return mutex;
 
