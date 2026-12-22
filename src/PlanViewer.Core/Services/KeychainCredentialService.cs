@@ -130,7 +130,8 @@ public class KeychainCredentialService : ICredentialService
         SaveCredential(serverId, username, password);
 
     /// <summary>
-    /// Enumerates all PlanViewer credentials in the macOS Keychain.
+    /// The server logins PlanViewer has in the macOS Keychain. The app's proxy login is not a
+    /// server, so it is left out.
     /// </summary>
     public IReadOnlyList<(string ServerName, string Username)> ListAll()
     {
@@ -145,10 +146,13 @@ public class KeychainCredentialService : ICredentialService
             var service = ReadAttribute(entry, "svce");
             if (service == null || !service.StartsWith(ServicePrefix + ":", StringComparison.Ordinal)) continue;
 
+            var server = service[(ServicePrefix.Length + 1)..];
+            if (CredentialServiceFactory.IsProxyId(server)) continue;
+
             var account = ReadAttribute(entry, "acct");
             if (account == null) continue;
 
-            results.Add((service[(ServicePrefix.Length + 1)..], account));
+            results.Add((server, account));
         }
 
         return results;

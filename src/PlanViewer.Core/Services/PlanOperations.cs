@@ -322,12 +322,7 @@ public sealed class PlanOperations
             sha256,
             CryptoStreamMode.Read,
             leaveOpen: true);
-        using var reader = new StreamReader(
-            hashingStream,
-            Encoding.UTF8,
-            detectEncodingFromByteOrderMarks: true,
-            bufferSize: 64 * 1024,
-            leaveOpen: true);
+        using var reader = PlanXml.PlanReader(stream, hashingStream, leaveOpen: true);
         var content = new StringBuilder((int)Math.Min(stream.Length, DefaultMaxPlanFileBytes));
         var buffer = ArrayPool<char>.Shared.Rent(64 * 1024);
         try

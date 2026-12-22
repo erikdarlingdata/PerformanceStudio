@@ -282,8 +282,7 @@ else
         try
         {
             using var stream = file.OpenReadStream(maxAllowedSize: 10 * 1024 * 1024);
-            using var reader = new StreamReader(stream, detectEncodingFromByteOrderMarks: true);
-            var xml = await reader.ReadToEndAsync();
+            var xml = await PlanViewFormat.ReadUploadAsync(stream);
             await RunAnalysis(xml, file.Name);
         }
         catch (Exception ex)

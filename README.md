@@ -304,6 +304,8 @@ By default, batch mode writes two files per query:
 
 With `-o both` it writes a third file, `query_name.analysis.txt`, which is the text report. With `-o text` it writes the `.sqlplan` and `.txt` files.
 
+When a batch fails or times out after other batches ran, the plans captured before the failure are still written to these files. The file still counts as failed, and the exit code is 1.
+
 ### Manage credentials
 
 ```bash

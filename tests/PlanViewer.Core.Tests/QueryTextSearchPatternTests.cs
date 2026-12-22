@@ -52,9 +52,11 @@ public class QueryTextSearchPatternTests
     [InlineData("SELECT", "%SELECT%")]
     // Discriminator: % is a wildcard even in escape mode and is never escaped.
     [InlineData("a%b", "%a%b%")]
-    // Known parity limitation: a literal backslash in the term is passed through
-    // unescaped, so it collides with ESCAPE '\'. Documented here, not fixed.
-    [InlineData(@"a\b", @"%a\b%")]
+    // A backslash is the ESCAPE character, so a literal one is doubled.
+    [InlineData(@"a\b", @"%a\\b%")]
+    [InlineData(@"C:\temp\my_file", @"%C:\\temp\\my\_file%")]
+    [InlineData(@"DOMAIN\user", @"%DOMAIN\\user%")]
+    [InlineData(@"a\_b", @"%a\\\_b%")]
     // Null / empty / whitespace -> no filter, regardless of escape mode.
     [InlineData(null, null)]
     [InlineData("", null)]

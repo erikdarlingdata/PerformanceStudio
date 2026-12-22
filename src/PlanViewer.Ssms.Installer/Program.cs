@@ -65,11 +65,11 @@ namespace PlanViewer.Ssms.Installer
             Console.WriteLine("===========================================");
             Console.WriteLine();
 
-            var vsixPath = FindVsix(args);
+            var vsixPath = FindVsix(args, AppDomain.CurrentDomain.BaseDirectory);
             if (vsixPath == null)
             {
-                Console.WriteLine("ERROR: Could not find PlanViewer.Ssms.vsix.");
-                Console.WriteLine("Place it in the same folder as this installer, or pass the path as an argument.");
+                foreach (var line in VsixNotFoundMessage(args))
+                    Console.WriteLine(line);
                 WaitForKey();
                 return 1;
             }
@@ -169,15 +169,10 @@ namespace PlanViewer.Ssms.Installer
                     var proc = Process.Start(psi);
                     proc.WaitForExit();
 
-                    if (proc.ExitCode == 0)
-                    {
-                        Console.WriteLine($"  OK — installed into {labels}. Restart SSMS to activate.");
-                    }
-                    else
-                    {
-                        Console.WriteLine($"  FAILED (exit code {proc.ExitCode}).");
+                    var outcome = DescribeExitCode(proc.ExitCode, labels);
+                    Console.WriteLine("  " + outcome.Line);
+                    if (!outcome.Installed)
                         anyFailed = true;
-                    }
                 }
                 catch (Win32Exception ex) when (ex.NativeErrorCode == ErrorCancelled)
                 {
@@ -208,6 +203,37 @@ namespace PlanViewer.Ssms.Installer
             Console.WriteLine("Done. Restart SSMS to activate the extension.");
             WaitForKey();
             return 0;
+        }
+
+        // What an exit code of VSIXInstaller means: whether the extension is installed, and the line to print.
+        // Each code is the ErrorCode of one of VSIXInstaller's exceptions.
+        internal static (bool Installed, string Line) DescribeExitCode(int exitCode, string labels)
+        {
+            if (exitCode == 0)
+                return (true, $"OK — installed into {labels}. Restart SSMS to activate.");
+            // AlreadyInstalledException: VSIXInstaller had nothing to do.
+            if (exitCode == 1001)
+                return (true, "OK — the extension is already installed. Nothing was changed.");
+
+            string reason;
+            switch (exitCode)
+            {
+                case 1021: // UnsupportedProduct
+                case 2003: // NoApplicableSKUs
+                    reason = " The extension does not support the installed version of SSMS.";
+                    break;
+                case 1023: // FilesInUse
+                case 2004: // BlockingProcesses
+                    reason = " Close SSMS and run this installer again.";
+                    break;
+                case 2005: // UserCancelled
+                    reason = " The installation was cancelled.";
+                    break;
+                default:
+                    reason = "";
+                    break;
+            }
+            return (false, $"FAILED (exit code {exitCode}).{reason}");
         }
 
         // Exit codes of --verify-only. The release workflow reads them: any non-zero code means the signed
@@ -453,14 +479,15 @@ namespace PlanViewer.Ssms.Installer
             try { Directory.Delete(path, true); } catch { }
         }
 
-        static string FindVsix(string[] args)
+        // The VSIX to install, or null when there is none. A path argument is the only file asked for: when it
+        // does not exist, no other file is installed in its place.
+        internal static string FindVsix(string[] args, string exeDir)
         {
             // 1. Explicit argument
-            if (args.Length > 0 && File.Exists(args[0]))
-                return Path.GetFullPath(args[0]);
+            if (args.Length > 0)
+                return File.Exists(args[0]) ? Path.GetFullPath(args[0]) : null;
 
             // 2. Same directory as this exe
-            var exeDir = AppDomain.CurrentDomain.BaseDirectory;
             var candidate = Path.Combine(exeDir, "PlanViewer.Ssms.vsix");
             if (File.Exists(candidate))
                 return candidate;
@@ -478,6 +505,20 @@ namespace PlanViewer.Ssms.Installer
 
             return null;
         }
+
+        // The lines to print when FindVsix returns null.
+        internal static string[] VsixNotFoundMessage(string[] args) =>
+            args.Length > 0
+                ? new[]
+                {
+                    $"ERROR: Could not find the file: {args[0]}",
+                    "Nothing was installed. If the path has spaces, put it in quotes."
+                }
+                : new[]
+                {
+                    "ERROR: Could not find PlanViewer.Ssms.vsix.",
+                    "Place it in the same folder as this installer, or pass the path as an argument."
+                };
 
         static void WaitForKey()
         {

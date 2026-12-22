@@ -309,30 +309,31 @@ public sealed class PlanXmlPreflightTests
     }
 
     /// <summary>
-    /// Only a byte order mark says a file is UTF-16: without one the preflight reads it as UTF-8, as the
-    /// full read does, and refuses it before anything is parsed.
+    /// #1005: UTF-16 without a byte order mark opens, as it does in the desktop app. An odd last byte,
+    /// which a cut-off copy can have, is left out.
     /// </summary>
-    [Fact]
-    public async Task OpenAsync_RefusesAUtf16PlanWithoutAByteOrderMark()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpenAsync_ReadsAUtf16PlanWithoutAByteOrderMark(bool oddLastByte)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var path = await WriteUtf16PlanAsync(byteOrderMark: false);
         try
         {
+            if (oddLastByte)
+            {
+                await using var end = new FileStream(path, FileMode.Append);
+                end.WriteByte((byte)'\n');
+            }
             var bytes = await File.ReadAllBytesAsync(path, cancellationToken);
             Assert.Equal(new byte[] { (byte)'<', 0 }, bytes[..2]);
-            await using (var stream = OpenPlan(path))
-            {
-                await Assert.ThrowsAsync<InvalidDataException>(
-                    () => PlanXmlPreflight.ValidateAsync(stream, cancellationToken));
-            }
+            Assert.Equal(oddLastByte, bytes.Length % 2 == 1);
             var operations = new PlanOperations(new InMemoryPlanCatalog());
 
-            var error = await Assert.ThrowsAsync<InvalidDataException>(
-                () => operations.OpenAsync(path, cancellationToken));
+            var opened = await operations.OpenAsync(path, cancellationToken);
 
-            Assert.Contains("Could not parse plan XML", error.Message, StringComparison.Ordinal);
-            Assert.Equal(0, operations.RetainedEstimateBytes);
+            Assert.True(opened.StatementCount > 0);
         }
         finally
         {

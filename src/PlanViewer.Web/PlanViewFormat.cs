@@ -235,6 +235,12 @@ public static class PlanViewFormat
         return string.Join("\n", parts);
     }
 
+    /// <summary>
+    /// The text of an uploaded plan file, read as the desktop app reads it, so UTF-16 with no byte
+    /// order mark is read too. The browser's stream can only be read asynchronously.
+    /// </summary>
+    public static Task<string> ReadUploadAsync(Stream upload) => PlanXml.ReadStreamAsync(upload);
+
     public static string GetOperatorLabel(PlanNode node)
     {
         if (node.PhysicalOp == "Parallelism" && !string.IsNullOrEmpty(node.LogicalOp) && node.LogicalOp != "Parallelism")
@@ -251,7 +257,8 @@ public static class PlanViewFormat
         !string.IsNullOrEmpty(node.ProbeResidual) ||
         !string.IsNullOrEmpty(node.MergeResidual) ||
         !string.IsNullOrEmpty(node.PassThru) ||
-        !string.IsNullOrEmpty(node.SetPredicate);
+        !string.IsNullOrEmpty(node.SetPredicate) ||
+        node.GuessedSelectivity;
 
     public static bool HasOperatorDetails(PlanNode node) =>
         !string.IsNullOrEmpty(node.OrderBy) ||

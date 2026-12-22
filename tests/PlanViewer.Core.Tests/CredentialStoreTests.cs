@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.ComponentModel;
 using System.Text;
 using System.Text.RegularExpressions;
 using PlanViewer.Cli;
@@ -56,6 +57,34 @@ public sealed class CredentialStoreTests
         Assert.False(service.SaveCredential("srv", "app", "two"));
 
         Assert.Equal([("sa", "one")], keychain.Items);
+    }
+
+    [Fact]
+    public void TheWindowsListLeavesOutTheProxyLogin()
+    {
+        // Only the list is faked, so this runs on every platform.
+#pragma warning disable CA1416
+        var service = new WindowsCredentialService(() =>
+        [
+            ("planview:srv", "sa"),
+            ("planview:__proxy__", "proxyuser"),
+            ("planview:__PROXY__", "proxyuser"),
+            ("another app", "someone"),
+        ]);
+
+        Assert.Equal([("srv", "sa")], service.ListAll());
+#pragma warning restore CA1416
+    }
+
+    [Fact]
+    public void TheKeychainListLeavesOutTheProxyLogin()
+    {
+        static string Item(string server, string account) =>
+            $"keychain: \"test\"\n    \"acct\"<blob>=\"{account}\"\n    \"svce\"<blob>=\"PlanViewer:{server}\"\n";
+        var service = new KeychainCredentialService(
+            (_, _) => (0, Item("srv", "sa") + Item("__proxy__", "proxyuser") + Item("__PROXY__", "proxyuser"), ""));
+
+        Assert.Equal([("srv", "sa")], service.ListAll());
     }
 
     [Fact]
@@ -144,11 +173,107 @@ public sealed class CredentialRemoveTests
         }
     }
 
+    [Fact]
+    public async Task ListSaysWhenTheSessionHasNoCredentialManager()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "only Windows lists the Credential Manager");
+
+        var realError = Console.Error;
+        var realExitCode = Environment.ExitCode;
+        var captured = new StringWriter();
+        Console.SetError(captured);
+        try
+        {
+#pragma warning disable CA1416
+            // What Windows answers in an SSH session: ERROR_NO_SUCH_LOGON_SESSION.
+            var store = new WindowsCredentialService(() => throw new Win32Exception(1312));
+#pragma warning restore CA1416
+
+            var code = await CliRoot.Create(store).Parse(["credential", "list"])
+                .InvokeAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.Equal(1, Environment.ExitCode);
+            Assert.Equal(0, code);
+            Assert.StartsWith("Could not read the Windows Credential Manager: ", captured.ToString());
+        }
+        finally
+        {
+            Console.SetError(realError);
+            Environment.ExitCode = realExitCode;
+        }
+    }
+
+    [Theory]
+    [InlineData("__proxy__")]
+    [InlineData("__PROXY__")]
+    public async Task RemoveLeavesTheProxyLogin(string name)
+    {
+        var realError = Console.Error;
+        var realExitCode = Environment.ExitCode;
+        var captured = new StringWriter();
+        var store = new KeepingCredentialService();
+        Console.SetError(captured);
+        try
+        {
+            await CliRoot.Create(store).Parse(["credential", "remove", name])
+                .InvokeAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.Equal(1, Environment.ExitCode);
+            Assert.Equal(0, store.Deletes);
+            Assert.Contains("is the proxy login of the Performance Studio app", captured.ToString());
+        }
+        finally
+        {
+            Console.SetError(realError);
+            Environment.ExitCode = realExitCode;
+        }
+    }
+
+    [Theory]
+    [InlineData("__proxy__")]
+    [InlineData("__PROXY__")]
+    public async Task AddLeavesTheProxyLogin(string name)
+    {
+        var realError = Console.Error;
+        var realExitCode = Environment.ExitCode;
+        var captured = new StringWriter();
+        var store = new KeepingCredentialService();
+        Console.SetError(captured);
+        try
+        {
+            await CliRoot.Create(store).Parse(["credential", "add", name, "--user", "x", "--password", "y"])
+                .InvokeAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.Equal(1, Environment.ExitCode);
+            Assert.Equal(0, store.Saves);
+            Assert.Contains("is the proxy login of the Performance Studio app", captured.ToString());
+        }
+        finally
+        {
+            Console.SetError(realError);
+            Environment.ExitCode = realExitCode;
+        }
+    }
+
     private sealed class KeepingCredentialService : ICredentialService
     {
-        public bool SaveCredential(string serverId, string username, string password) => true;
+        public int Deletes { get; private set; }
+        public int Saves { get; private set; }
+
+        public bool SaveCredential(string serverId, string username, string password)
+        {
+            Saves++;
+            return true;
+        }
+
         public (string Username, string Password)? GetCredential(string serverId) => ("sa", "password");
-        public bool DeleteCredential(string serverId) => false;
+
+        public bool DeleteCredential(string serverId)
+        {
+            Deletes++;
+            return false;
+        }
+
         public bool CredentialExists(string serverId) => true;
         public bool UpdateCredential(string serverId, string username, string password) => true;
     }
