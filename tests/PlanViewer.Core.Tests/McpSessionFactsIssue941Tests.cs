@@ -73,20 +73,20 @@ public class McpSessionFactsIssue941Tests
     {
         HeadlessUi.Run(() => WithWindow(window =>
         {
-            var (firstSession, first) = Run(window, "SalesDb", Estimated, "ExecuteButton");
-            var (_, second) = Run(window, "OtherDb", Estimated, "ExecuteButton");
+            var (firstSession, first) = Run(window, "SalesDb", Estimated, "ExecuteEstButton");
+            var (secondSession, second) = Run(window, "OtherDb", Estimated, "ExecuteEstButton");
 
-            AssertListed(first, "estimated", "Query 1 > Est Plan 1", Server, "SalesDb");
-            AssertListed(second, "estimated", "Query 2 > Est Plan 1", Server, "OtherDb");
+            AssertListed(first, "estimated", Header(TabOf(window, firstSession)) + " > Est Plan 1", Server, "SalesDb");
+            AssertListed(second, "estimated", Header(TabOf(window, secondSession)) + " > Est Plan 1", Server, "OtherDb");
 
-            SetHeader((TabItem)window.MainTabControl.Items[0]!, "Before");
+            SetHeader(TabOf(window, firstSession), "Before");
             SetHeader((TabItem)first.Parent!, "Slow one");
 
             AssertListed(first, "estimated", "Before > Slow one", Server, "SalesDb");
 
             var comparison = McpPlanTools.ComparePlans(PlanSessionManager.Instance, Id(first), Id(second));
             Assert.Contains("Before > Slow one", comparison);
-            Assert.Contains("Query 2 > Est Plan 1", comparison);
+            Assert.Contains(Header(TabOf(window, secondSession)) + " > Est Plan 1", comparison);
             Assert.Equal("Before > Slow one", window.CollectAllPlanTabs().First(p => p.viewer == first).label);
         }));
     }
@@ -105,7 +105,7 @@ public class McpSessionFactsIssue941Tests
             var rerun = (PlanViewerControl)session.FindControl<TabControl>("SubTabControl")!.SelectedContent!;
 
             Assert.NotSame(viewer, rerun);
-            AssertListed(rerun, "executed", "Query 1 > Plan 2", Server, "SalesDb");
+            AssertListed(rerun, "executed", Header((TabItem)window.MainTabControl.SelectedItem!) + " > Plan 2", Server, "SalesDb");
         }));
     }
 
@@ -118,7 +118,7 @@ public class McpSessionFactsIssue941Tests
             SessionHarness.PretendConnected(session, "SalesDb");
             var viewer = (PlanViewerControl)SessionHarness.OpenPlanDocuments(session)[0].Content!;
 
-            AssertListed(viewer, "query-store", "Query 1 > QS 1 / 1", Server, "SalesDb");
+            AssertListed(viewer, "query-store", Header((TabItem)window.MainTabControl.SelectedItem!) + " > QS 1 / 1", Server, "SalesDb");
         }));
     }
 
@@ -188,6 +188,12 @@ public class McpSessionFactsIssue941Tests
     private static void SetHeader(TabItem tab, string text) =>
         ((StackPanel)tab.Header!).Children.OfType<TextBlock>().First().Text = text;
 
+    private static TabItem TabOf(MainWindow window, QuerySessionControl session) =>
+        window.MainTabControl.Items.OfType<TabItem>().Single(t => ReferenceEquals(t.Content, session));
+
+    private static string Header(TabItem tab) =>
+        ((StackPanel)tab.Header!).Children.OfType<TextBlock>().First().Text!;
+
     private static QuerySessionControl NewSession(MainWindow window)
     {
         window.NewQuery_Click(window, new RoutedEventArgs());
@@ -221,8 +227,6 @@ public class McpSessionFactsIssue941Tests
         try
         {
             window.Show();
-            foreach (var tab in window.MainTabControl.Items.OfType<TabItem>().ToList())
-                window.MainTabControl.Items.Remove(tab);
             test(window);
         }
         finally
