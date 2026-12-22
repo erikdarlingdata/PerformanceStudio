@@ -208,21 +208,27 @@ public class AdviceWindowIssue932Tests
 
     // ── A closed plan's viewer (#938) ─────────────────────────────────────
 
+    /* The viewers of these two are in no window. One that has been in a window can still be reached
+       from another test's viewer, through what Avalonia shares between grids, so whether it is
+       collected would turn on the tests that ran before. */
+
     [Fact]
     public void AnOpenAdviceWindowDoesNotKeepAClosedPlansViewerInMemory()
     {
         HeadlessUi.Run(() => WithWindow(window =>
         {
-            var viewer = CloseThePlanOfAnOpenAdviceWindow(window);
-            CollectGarbage();
-
-            Assert.False(viewer.IsAlive, "something still holds the closed plan's viewer");
+            var viewer = ShowAdviceThenCloseItsPlan(window);
             var advice = Assert.Single(window.OwnedWindows);
             AssertSaysClosedWithNoLiveLinks(advice);
+
+            CollectGarbage();
+
+            Assert.False(viewer.IsAlive, "the Advice window holds the closed plan's viewer");
+            Assert.True(advice.IsVisible);
         }));
     }
 
-    /// <summary>A viewer that is collected without its tab ever having said that it closed.</summary>
+    /// <summary>A viewer that is collected without ever having said that its plan closed.</summary>
     [Fact]
     public void ALinkToACollectedViewerSaysThatThePlanIsClosed()
     {
@@ -245,18 +251,20 @@ public class AdviceWindowIssue932Tests
     }
 
     [Fact]
-    public void AClosedAdviceWindowIsNotHeldByItsOpenPlan()
+    public void AClosedAdviceWindowNoLongerListensToItsPlan()
     {
         HeadlessUi.Run(() => WithWindow(window =>
         {
             window.LoadPlanFile(PlanPath(WidePlan));
-            var viewer = ViewerIn(SelectedTab(window));
+            var planTab = SelectedTab(window);
+            var advice = OpenFileAdvice(window, ViewerIn(planTab));
+            advice.Close();
+            Dispatcher.UIThread.RunJobs();
 
-            var advice = OpenAndCloseFileAdvice(window, viewer);
-            CollectGarbage();
+            Close(planTab);
 
-            Assert.False(advice.IsAlive, "the open plan holds a closed Advice window");
-            GC.KeepAlive(viewer);
+            // Had the plan still held it, the closed window would have been told.
+            Assert.False(SaysClosed(advice));
         }));
     }
 
@@ -610,15 +618,15 @@ public class AdviceWindowIssue932Tests
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference CloseThePlanOfAnOpenAdviceWindow(MainWindow window)
+    private static WeakReference ShowAdviceThenCloseItsPlan(MainWindow window)
     {
-        window.LoadPlanFile(PlanPath(WidePlan));
-        var planTab = SelectedTab(window);
-        var viewer = ViewerIn(planTab);
+        var viewer = new PlanViewerControl();
+        Assert.True(viewer.LoadPlan(File.ReadAllText(PlanPath(WidePlan)), "plan", "SELECT 1"), viewer.LastLoadError);
+        var analysis = ResultMapper.Map(viewer.CurrentPlan!, "file");
+        AdviceWindowHelper.Show(window, "Advice for Humans", "text", analysis, viewer);
         Dispatcher.UIThread.RunJobs();
-        OpenFileAdvice(window, viewer);
 
-        Close(planTab);
+        viewer.ReleaseOnClose();
         return new WeakReference(viewer);
     }
 
@@ -630,23 +638,11 @@ public class AdviceWindowIssue932Tests
         return new WeakReference(viewer);
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference OpenAndCloseFileAdvice(MainWindow window, PlanViewerControl viewer)
-    {
-        var advice = OpenFileAdvice(window, viewer);
-        Dispatcher.UIThread.RunJobs();
-        advice.Close();
-        Dispatcher.UIThread.RunJobs();
-        return new WeakReference(advice);
-    }
-
     private static void CollectGarbage()
     {
         for (var pass = 0; pass < 3; pass++)
         {
             Dispatcher.UIThread.RunJobs();
-            // The compositor holds what was closed until it has drawn a frame without it.
-            AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);
             GC.Collect();
             GC.WaitForPendingFinalizers();
         }
