@@ -25,14 +25,15 @@ namespace PlanViewer.App.Controls;
 public partial class QueryStoreGridControl : UserControl
 {
     /* ── The Select All / Select None button ────────────────────────────────
-       The click unticks when every row in view is ticked and ticks them all otherwise, so the text
-       says the same thing from the same test. Ticks change by hand, by the click and by a fetch, and
-       the rows in view by a fetch, a filter, a sort, an expanded group and a database switch. Both
-       are watched here rather than named at each of those places. */
+       Select All ticks the rows in view. Select None unticks every row, those a filter or a
+       collapsed group hides too (#907). The click and the text go by the same test: there is a tick
+       somewhere and no row in view is left to tick. Ticks change by hand, by the click and by a
+       fetch, and the rows in view by a fetch, a filter, a sort, an expanded group and a database
+       switch. Both are watched here rather than named at each of those places. */
 
     private bool _selectToggleTextQueued;
 
-    private bool AllRowsInViewSelected => _filteredRows.Count > 0 && _filteredRows.All(r => r.IsSelected);
+    private bool NextClickUnticks => _rows.Any(r => r.IsSelected) && _filteredRows.All(r => r.IsSelected);
 
     private void WatchSelection()
     {
@@ -63,14 +64,14 @@ public partial class QueryStoreGridControl : UserControl
     private void UpdateSelectToggleText()
     {
         _selectToggleTextQueued = false;
-        SelectToggleButton.Content = AllRowsInViewSelected ? "Select None" : "Select All";
+        SelectToggleButton.Content = NextClickUnticks ? "Select None" : "Select All";
     }
 
     private void SelectToggle_Click(object? sender, RoutedEventArgs e)
     {
-        var select = !AllRowsInViewSelected;
-        foreach (var row in _filteredRows)
-            row.IsSelected = select;
+        var untick = NextClickUnticks;
+        foreach (var row in untick ? _rows : _filteredRows)
+            row.IsSelected = !untick;
     }
 
     private void LoadSelected_Click(object? sender, RoutedEventArgs e)
@@ -245,8 +246,22 @@ public partial class QueryStoreGridControl : UserControl
     }
 
     /// <summary>One results row as a tab-separated line, shared by Copy Row and Ctrl+C.</summary>
-    private static string FormatRowForClipboard(QueryStoreRow row) =>
-        $"{row.QueryIdDisplay}\t{row.PlanIdDisplay}\t{row.QueryHash}\t{row.QueryPlanHash}\t{row.ModuleName}\t{row.LastExecutedLocal}\t{row.ExecsDisplay}\t{row.TotalCpuDisplay}\t{row.AvgCpuDisplay}\t{row.TotalDurDisplay}\t{row.AvgDurDisplay}\t{row.TotalReadsDisplay}\t{row.AvgReadsDisplay}\t{row.TotalWritesDisplay}\t{row.AvgWritesDisplay}\t{row.TotalPhysReadsDisplay}\t{row.AvgPhysReadsDisplay}\t{row.TotalMemDisplay}\t{row.AvgMemDisplay}\t{row.FullQueryText}";
+    private static string FormatRowForClipboard(QueryStoreRow row) => string.Join('\t', new[]
+    {
+        row.QueryIdDisplay, row.PlanIdDisplay, row.QueryHash, row.QueryPlanHash, row.ModuleName,
+        row.LastExecutedLocal, row.ExecsDisplay, row.TotalCpuDisplay, row.AvgCpuDisplay,
+        row.TotalDurDisplay, row.AvgDurDisplay, row.TotalReadsDisplay, row.AvgReadsDisplay,
+        row.TotalWritesDisplay, row.AvgWritesDisplay, row.TotalPhysReadsDisplay, row.AvgPhysReadsDisplay,
+        row.TotalMemDisplay, row.AvgMemDisplay, row.FullQueryText, row.ExecutionTypeDesc,
+    }.Select(QuoteForClipboard));
+
+    /// <summary>
+    /// A tab or a line break inside a value would start a new cell or row where it is pasted. Such a
+    /// value, and one with a double quote, is wrapped in quotes with its own quotes doubled, as a
+    /// CSV or TSV file has it.
+    /// </summary>
+    private static string QuoteForClipboard(string value) =>
+        value.IndexOfAny(['\t', '\r', '\n', '"']) < 0 ? value : $"\"{value.Replace("\"", "\"\"")}\"";
 
     private System.Threading.Tasks.Task SetClipboardTextAsync(string text)
         => ClipboardHelper.TrySetTextAsync(this, text);

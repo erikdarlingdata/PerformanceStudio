@@ -43,6 +43,11 @@ public partial class TimeRangeSlicerControl : UserControl
     private const double HandleGripWidthPx = 20; // extended hit-test area for easier grabbing
     private const double ChartPaddingTop = 16;
     private const double ChartPaddingBottom = 20;
+    private const double DayLabelRowHeight = 11; // the MM/dd labels, under the move bar
+    private const double PeakDotRadius = 7;
+    // The top of the plotted values: under the day labels by the peak dot's radius, so that the dot
+    // on the highest value does not cover a label (#947).
+    private const double PlotTop = ChartPaddingTop + DayLabelRowHeight + PeakDotRadius;
     private const double MoveBarHeight = 14; // height of the draggable move bar at the top of the selection
     private const double AxisLabelInset = HandleWidthPx + 1; // keeps a label at an edge clear of the handle there
 
@@ -570,7 +575,7 @@ public partial class TimeRangeSlicerControl : UserControl
 
         var chartTop = ChartPaddingTop;
         var chartBottom = h - ChartPaddingBottom;
-        var chartHeight = chartBottom - chartTop;
+        var chartHeight = chartBottom - PlotTop;
         if (chartHeight <= 0) return;
 
         var n = values.Length;
@@ -817,7 +822,7 @@ public partial class TimeRangeSlicerControl : UserControl
             var hitRect = new Rectangle
             {
                 Width   = Math.Max(1, stepX),
-                Height  = chartHeight,
+                Height  = chartBottom - chartTop,
                 Fill    = Brushes.Transparent,
                 Opacity = 1,
             };
@@ -842,19 +847,18 @@ public partial class TimeRangeSlicerControl : UserControl
             for (int pi = selStartIdx + 1; pi <= selEndIdx; pi++)
                 if (values[pi] > values[peakIdx]) peakIdx = pi;
 
-            const double DotR = 7;
             var dotX = peakIdx * stepX + stepX / 2;
             var dotY = chartBottom - (values[peakIdx] / max) * chartHeight;
             var dot = new Ellipse
             {
-                Width           = DotR * 2,
-                Height          = DotR * 2,
+                Width           = PeakDotRadius * 2,
+                Height          = PeakDotRadius * 2,
                 Fill            = dotBrush,
                 Stroke          = TryFindBrush("BackgroundBrush", Brushes.Black),
                 StrokeThickness = 2,
             };
-            Canvas.SetLeft(dot, dotX - DotR);
-            Canvas.SetTop(dot,  dotY - DotR);
+            Canvas.SetLeft(dot, dotX - PeakDotRadius);
+            Canvas.SetTop(dot,  dotY - PeakDotRadius);
             SlicerCanvas.Children.Add(dot);
         }
 
