@@ -173,7 +173,8 @@ public class Issue1003Tests
     [InlineData("RESOURCE_SEMAPHORE_QUERY_COMPILE", 4)]
     public void SemaphoreWait_IsAStatementWait(string waitType, int dop)
     {
-        var scan = Op(1, "Clustered Index Scan", Workers(1000, 1000, 1000, 1000));
+        // One thread did all the waiting, so a split over the operators would give the whole wait.
+        var scan = Op(1, "Clustered Index Scan", Workers(1000, 0, 0, 0));
         var stmt = Analyze(waitType, 3000, 1000, Gather(scan, 1000), dop: dop);
 
         Assert.Equal(75.0, Assert.Single(stmt.WaitBenefits).MaxBenefitPercent);
