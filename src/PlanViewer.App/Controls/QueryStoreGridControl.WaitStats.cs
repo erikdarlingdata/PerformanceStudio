@@ -33,7 +33,11 @@ public partial class QueryStoreGridControl : UserControl
             var sliceData = await FetchTimeSlicesAsync(metric, ct);
             if (ct.IsCancellationRequested) return;
             if (sliceData.Count > 0)
-                TimeRangeSlicer.LoadData(sliceData, metric, preserveStart, preserveEnd);
+            {
+                _loadingSlicer = true;
+                try { TimeRangeSlicer.LoadData(sliceData, metric, preserveStart, preserveEnd); }
+                finally { _loadingSlicer = false; }
+            }
             else
                 StatusText.Text = "No time-slicer data available.";
         }

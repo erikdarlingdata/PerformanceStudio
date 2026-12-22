@@ -73,12 +73,13 @@ public class QueryStoreGroupTotalsTests
     public void GroupWaitRatio_IsWaitTimeOverDuration_NotTheSumOfTheChildRatios()
     {
         // Each plan waited half of its run time, so the groups above them did too.
-        var a = WaitLeaf(100, 0.5);
-        var b = WaitLeaf(101, 0.5);
+        var waits = new Dictionary<long, List<WaitCategoryTotal>>();
+        var a = WaitLeaf(waits, 100, 0.5);
+        var b = WaitLeaf(waits, 101, 0.5);
         var mid = Group(1, a, b);
         var root = Group(0, mid);
 
-        Consolidate(root, new Dictionary<long, double> { [100] = 10, [101] = 1_000_000 });
+        Consolidate(root, new Dictionary<long, double> { [100] = 10, [101] = 1_000_000 }, waits);
 
         Assert.Equal(0.5, mid.WaitProfile!.GrandTotalRatio, 9);
         Assert.Equal(0.5, root.WaitProfile!.GrandTotalRatio, 9);
@@ -87,12 +88,13 @@ public class QueryStoreGroupTotalsTests
     [Fact]
     public void GroupWaitRatio_CountsTheDurationOfAPlanThatNeverWaited()
     {
-        var waited = WaitLeaf(100, 0.5);
-        var neverWaited = WaitLeaf(101, null);
+        var waits = new Dictionary<long, List<WaitCategoryTotal>>();
+        var waited = WaitLeaf(waits, 100, 0.5);
+        var neverWaited = WaitLeaf(waits, 101, null);
         var root = Group(0, Group(1, waited), Group(1, neverWaited));
 
         // 5 ms of wait in 1,000 ms of run time.
-        Consolidate(root, new Dictionary<long, double> { [100] = 10, [101] = 990 });
+        Consolidate(root, new Dictionary<long, double> { [100] = 10, [101] = 990 }, waits);
 
         Assert.Equal(0.005, root.WaitProfile!.GrandTotalRatio, 9);
     }
@@ -291,21 +293,23 @@ public class QueryStoreGroupTotalsTests
             .Invoke(grid, [grouped])!;
     }
 
-    private static QueryStoreRow WaitLeaf(long planId, double? waitRatio)
+    private static QueryStoreRow WaitLeaf(
+        Dictionary<long, List<WaitCategoryTotal>> waits, long planId, double? waitRatio)
     {
-        var row = new QueryStoreRow(new QueryStorePlan { PlanId = planId }, new ServerUtcOffset());
         if (waitRatio is { } ratio)
-            row.RawWaitCategories = [new WaitCategoryTotal { WaitCategory = 3, WaitCategoryDesc = "Lock", WaitRatio = ratio }];
-        return row;
+            waits[planId] = [new WaitCategoryTotal { WaitCategory = 3, WaitCategoryDesc = "Lock", WaitRatio = ratio }];
+        return new QueryStoreRow(new QueryStorePlan { PlanId = planId }, new ServerUtcOffset());
     }
 
     private static QueryStoreRow Group(int level, params QueryStoreRow[] children) =>
         new(new QueryStorePlan(), level, "group", children.ToList(), new ServerUtcOffset());
 
-    private static void Consolidate(QueryStoreRow root, IReadOnlyDictionary<long, double> planDurationsMs) =>
+    private static void Consolidate(
+        QueryStoreRow root, IReadOnlyDictionary<long, double> planDurationsMs,
+        IReadOnlyDictionary<long, List<WaitCategoryTotal>> planWaits) =>
         typeof(QueryStoreGridControl)
             .GetMethod("ConsolidateWaitProfileUpward", BindingFlags.Static | BindingFlags.NonPublic)!
-            .Invoke(null, [root, planDurationsMs]);
+            .Invoke(null, [root, planDurationsMs, planWaits]);
 
     private sealed class NoCredentials : ICredentialService
     {

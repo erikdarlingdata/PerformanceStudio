@@ -48,7 +48,7 @@ public partial class QueryStoreGridControl : UserControl
     private string _statusBeforeCheck = "";
     /// <summary>
     /// Why a pick was refused while a fetch was still running. That fetch writes its own status when
-    /// it lands, and then puts this in front of it.
+    /// it lands, and then puts this in front of it. A fetch the user starts afterwards clears it.
     /// </summary>
     private string? _refusedPickReason;
     private ObservableCollection<QueryStoreRow> _rows = new();
@@ -71,6 +71,9 @@ public partial class QueryStoreGridControl : UserControl
     private string _lastFetchedOrderBy = "cpu";
     private bool _initialOrderByLoaded;
     private bool _suppressRangeChanged;
+    /// <summary>True while a fetch loads its own slicer, which raises the range change that asks for
+    /// its plans: that is the same fetch, not one the user started.</summary>
+    private bool _loadingSlicer;
     private string? _waitHighlightCategory;
     private const int AutoSelectTopN = 1; // number of rows auto-selected after each fetch
     private bool _waitStatsSupported;  // false until version + capture mode confirmed
@@ -128,13 +131,11 @@ public partial class QueryStoreGridControl : UserControl
             _ => "query-hash"
         });
         /* The box's handler stands down until the first fetch is away, so the grouping it names is
-           read here: the grid used to open grouped by query hash under a box saying None or Module.
-           Before the headers are built, which ask the grouping what can be filtered. */
+           read here. Before the headers are built, which ask the grouping what can be filtered. */
         _groupByMode = GroupByInBox();
 
         /* The time display mode is one setting for the whole app, so the box opens on the mode in
-           effect. It used to open on Local whatever the setting or another grid had chosen, and
-           could say Local beside times shown in Server mode. The tags are the mode names. */
+           effect, whether the setting or another grid chose it. The tags are the mode names. */
         SelectComboByTag(TimeDisplayBox, TimeDisplayHelper.Current.ToString());
         Helpers.TimeDisplayFollower.Follow(this, ShowTimeDisplayMode);
 
@@ -264,13 +265,13 @@ public partial class QueryStoreGridControl : UserControl
             }
 
             /* False on a server without wait stats capture (2016, or turned off). A check that fails
-               does not hold up the switch: the wait stats stay hidden and the strip says why. A
-               cancel goes on to the handlers below. */
+               does not hold up the switch: the wait stats stay hidden and the strip says why. That
+               includes a cancel this pick did not ask for. Its own goes on to the handlers below. */
             try
             {
                 waitStats = await WaitCaptureCheck(newConnStr, cts.Token);
             }
-            catch (Exception ex) when (!CancellationHelper.IsCancellation(ex, cts.Token))
+            catch (Exception ex) when (!cts.Token.IsCancellationRequested)
             {
                 waitStats = false;
                 waitStatsFailure = ex.Message;
@@ -358,15 +359,24 @@ public partial class QueryStoreGridControl : UserControl
     }
 
     /// <summary>
-    /// Cancels whatever fetch is running and leaves nothing looking busy. A new source takes its
-    /// place, so the cancelled run is no longer the current one and writes nothing when it wakes.
+    /// Cancels whatever fetch is running and puts a new source in its place, so the cancelled run is
+    /// no longer the current one. Its wait panel spinner goes off here: a replaced fetch leaves the
+    /// spinner alone when it wakes, and the one replacing it may start no wait fetch of its own.
     /// </summary>
-    private void DropFetch()
+    private CancellationTokenSource BeginFetch()
     {
         _fetchCts.Cancel();
+        _fetchCts.Dispose();
         _fetchCts = new CancellationTokenSource();
-        GridLoadingOverlay.IsVisible = false;
         WaitStatsProfile.SetLoading(false);
+        return _fetchCts;
+    }
+
+    /// <summary>Cancels whatever fetch is running and leaves nothing looking busy.</summary>
+    private void DropFetch()
+    {
+        BeginFetch();
+        GridLoadingOverlay.IsVisible = false;
         FetchButton.IsEnabled = true;
     }
 
@@ -520,8 +530,11 @@ public class QueryStoreRow : INotifyPropertyChanged
     private WaitProfile? _waitProfile;
     private string? _waitHighlightCategory;
 
-    /// <summary>Raw wait category totals for this row. Used for upward consolidation in grouped mode.</summary>
-    public List<WaitCategoryTotal> RawWaitCategories { get; set; } = new();
+    /// <summary>
+    /// On a grouped parent row, every plan behind its totals, shown or not. Its wait profile is
+    /// taken over these. Empty when the server sent none: the leaves under the row stand for them.
+    /// </summary>
+    public IReadOnlyList<long> PlanIdsBehindTotals { get; set; } = [];
 
     // Hierarchy support
     private bool _isExpanded;

@@ -33,10 +33,8 @@ public partial class QueryStoreGridControl : UserControl
 
         _lastFetchedOrderBy = newOrderBy;
 
-        _fetchCts.Cancel();
-        _fetchCts.Dispose();
-        var thisFetch = new CancellationTokenSource();
-        _fetchCts = thisFetch;
+        _refusedPickReason = null;
+        var thisFetch = BeginFetch();
         var ct = thisFetch.Token;
 
         // Capture the current slicer selection so it survives the reload. After a database switch

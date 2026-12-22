@@ -127,7 +127,7 @@ public partial class QueryStoreGridControl : UserControl
         ResetServerFilterPanelInputs();
         DropPromotedColumnFilters();
         RebuildChips();
-        await FetchPlansForRangeAsync();
+        await FetchForUserChangeAsync();
     }
 
     private void SetupColumnHeaders()
