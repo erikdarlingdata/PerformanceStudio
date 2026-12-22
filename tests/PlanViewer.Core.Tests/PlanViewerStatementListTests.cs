@@ -14,8 +14,8 @@ using PlanViewer.App.Controls;
 namespace PlanViewer.Core.Tests;
 
 /// <summary>
-/// The statement list of a plan: every row can be scrolled clear of its scroll bars, and a preview
-/// that is cut says so.
+/// The statement list of a plan: every row can be scrolled clear of the horizontal bar, that bar is
+/// there only when the columns do not fit, and a preview that is cut says so.
 /// </summary>
 public class PlanViewerStatementListTests
 {
@@ -23,7 +23,7 @@ public class PlanViewerStatementListTests
     private const string Ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
 
     [Fact]
-    public void TheLastRowScrollsClearOfBothScrollBars()
+    public void TheLastRowScrollsClearOfTheHorizontalBar()
     {
         // Rows of different heights, and more of them than the window holds.
         var texts = Enumerable.Range(1, 8)
@@ -46,14 +46,26 @@ public class PlanViewerStatementListTests
             var rowBottom = last.TranslatePoint(new Point(0, last.Bounds.Height), grid)!.Value.Y;
             var barTop = across.TranslatePoint(default, grid)!.Value.Y;
             Assert.True(rowBottom <= barTop + 0.5, $"the last row ends at {rowBottom}, the bar starts at {barTop}");
+        });
+    }
 
-            // The same at the right edge, for the last column.
-            grid.ScrollIntoView(rows[^1], grid.Columns[^1]);
-            Settle(window);
-            var cell = grid.Columns[^1].GetCellContent(rows[^1])!.FindAncestorOfType<DataGridCell>()!;
-            var cellRight = cell.TranslatePoint(new Point(cell.Bounds.Width, 0), grid)!.Value.X;
-            var barLeft = down.TranslatePoint(default, grid)!.Value.X;
-            Assert.True(cellRight <= barLeft + 0.5, $"the last column ends at {cellRight}, the bar starts at {barLeft}");
+    /// <summary>A column can be resized by its header only while the columns fill the grid exactly.</summary>
+    [Fact]
+    public void ColumnsThatFitGetNoHorizontalBarAndFillTheGrid()
+    {
+        var texts = Enumerable.Range(1, 40).Select(i => $"select {i}").ToArray();
+
+        WithList(texts, (window, grid, _) =>
+        {
+            foreach (var height in new[] { 440, 700, 440 })
+            {
+                window.Height = height;
+                Settle(window);
+
+                Assert.True(Bar(grid, "PART_VerticalScrollbar").IsVisible, $"no vertical bar at {height}");
+                Assert.False(Bar(grid, "PART_HorizontalScrollbar").IsVisible, $"a horizontal bar at {height}");
+                Assert.Equal(grid.Bounds.Width, grid.Columns.Sum(c => c.ActualWidth), 0.5);
+            }
         });
     }
 

@@ -61,20 +61,13 @@
             <Setter Property="ScrollViewer.AllowAutoHide" Value="True"/>
         </Style>
 
-        <!-- The DataGrid theme lays the rows under both of its bars, and a DataGrid cannot be
-             scrolled past its last row or column to bring them out: with the rail above always
-             drawn, the bottom of the last row stayed under the horizontal one for good. These give
-             each bar a strip of its own, which is the other layout the DataGrid computes for: it
-             reads the rows' row span and the headers' column span to know which it has.
-
-             The headers' span is set in the theme's template, which a plain style does not
-             outrank. The :not() makes these setters outrank it; no grid has that class. -->
-        <Style Selector="DataGrid:not(.bars-over-rows) /template/ DataGridRowsPresenter#PART_RowsPresenter">
+        <!-- The DataGrid theme lays the rows under its horizontal bar, and a DataGrid cannot be
+             scrolled past its last row: with the rail above always drawn, the bottom of that row
+             stayed under the bar for good. This gives the bar a strip of its own. The vertical bar
+             stays over the right edge of the last column: with a strip too, a grid with a star
+             column gets a horizontal bar that has nothing to scroll (Avalonia.Controls.DataGrid 12.1). -->
+        <Style Selector="DataGrid /template/ DataGridRowsPresenter#PART_RowsPresenter">
             <Setter Property="Grid.RowSpan" Value="1"/>
-            <Setter Property="Grid.ColumnSpan" Value="2"/>
-        </Style>
-        <Style Selector="DataGrid:not(.bars-over-rows) /template/ DataGridColumnHeadersPresenter#PART_ColumnHeadersPresenter">
-            <Setter Property="Grid.ColumnSpan" Value="1"/>
         </Style>
     </Application.Styles>
 
