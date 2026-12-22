@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Media;
 
 namespace PlanViewer.App.Helpers;
 
@@ -12,6 +13,6 @@ internal static class ResourceBrushes
     /// subscribed under a value set that way, and writes its own brush back when the control moves
     /// to another window (#962). This takes the XAML's place, so the move reads this resource.</para>
     /// </summary>
-    internal static void BindBrush(this Control control, AvaloniaProperty property, string key) =>
+    internal static void BindBrush(this Control control, StyledProperty<IBrush?> property, string key) =>
         control.Bind(property, control.GetResourceObservable(key));
 }

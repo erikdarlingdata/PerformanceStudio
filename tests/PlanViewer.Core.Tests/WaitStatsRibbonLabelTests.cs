@@ -85,12 +85,12 @@ public class WaitStatsRibbonLabelTests
                 {
                     AssertInsideAndApart(labels, chartWidth, $"{days}d at {width}");
 
-                    // With room for them all, the last day is named too.
+                    // With room for them all, only the last one, which the edge would cut, is left out.
                     if (width / days >= 70)
-                        Assert.Equal(days, labels.Count);
+                        Assert.InRange(labels.Count, days - 1, days);
 
-                    // Each day's name is just right of its own line, but for one moved in from the edge.
-                    foreach (var label in labels.Where(l => l.Bounds.Right < chartWidth - 1))
+                    // Each day's name is just right of its own line.
+                    foreach (var label in labels)
                     {
                         var line = dayLines.Where(x => x <= label.Bounds.Left).DefaultIfEmpty(double.NegativeInfinity).Max();
                         Assert.True(label.Bounds.Left - line < 3, $"{days}d at {width}: '{label.Text}' is not at its line");

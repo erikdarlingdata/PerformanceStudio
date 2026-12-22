@@ -264,7 +264,8 @@ public partial class WaitStatsRibbonControl : UserControl
                     FontSize = 8,
                     Foreground = labelBrush,
                 };
-                PlaceAxisLabel(tb, i * stepX + 2, w, h, ref labelsEnd);
+                AxisLabels.Measure(RibbonCanvas, tb);
+                AxisLabels.Place(RibbonCanvas, tb, i * stepX + 2, h - PaddingBottom + 1, w, inset: 0, ref labelsEnd);
             }
         }
         else
@@ -281,20 +282,11 @@ public partial class WaitStatsRibbonControl : UserControl
                     FontSize = 8,
                     Foreground = labelBrush,
                 };
-                PlaceAxisLabel(tb, i * stepX, w, h, ref labelsEnd);
+                // No line belongs to it, so it moves left rather than past the right edge.
+                var left = Math.Min(i * stepX, w - AxisLabels.Measure(RibbonCanvas, tb));
+                AxisLabels.Place(RibbonCanvas, tb, left, h - PaddingBottom + 1, w, inset: 0, ref labelsEnd);
             }
         }
-    }
-
-    /// <summary>
-    /// A label that would pass the right edge moves left to stay in the chart, and is left out when
-    /// it would then touch the one before it.
-    /// </summary>
-    private void PlaceAxisLabel(TextBlock label, double left, double chartWidth, double chartHeight, ref double rowEnd)
-    {
-        var width = AxisLabels.Measure(RibbonCanvas, label);
-        AxisLabels.Place(RibbonCanvas, label, Math.Min(left, chartWidth - width),
-            chartHeight - PaddingBottom + 1, chartWidth, 0, ref rowEnd);
     }
 
     private IBrush ResolveBrush(string category, bool isNamed)

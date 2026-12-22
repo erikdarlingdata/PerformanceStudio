@@ -68,6 +68,36 @@ public class DetachedStatusColourTests
         });
     }
 
+    [Fact]
+    public void APlanTabThatConnectsAfterAnErrorKeepsTheConnectedColour()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var (window, viewer) = PlanTab();
+            try
+            {
+                var credentials = new InMemoryCredentialService();
+                var noLogin = new ServerConnection
+                {
+                    Id = "beta", ServerName = "beta", DisplayName = "beta",
+                    AuthenticationType = AuthenticationTypes.SqlServer,
+                };
+                viewer.UsePlanConnection(noLogin, "master", ["master"], credentials);
+                var label = viewer.FindControl<TextBlock>("PlanServerLabel")!;
+                AssertColour(label, "ErrorBrush", label.Foreground);
+
+                var server = new ServerConnection { Id = "gamma", ServerName = "gamma", DisplayName = "gamma" };
+                viewer.UsePlanConnection(server, "master", ["master"], credentials);
+
+                DetachAndRedock(window, () => AssertColour(label, "SuccessBrush", label.Foreground));
+            }
+            finally
+            {
+                ChromeTestCleanup.PutAway(window);
+            }
+        });
+    }
+
     /// <summary>The time range bar is in the Query Store tab, which moves with its session.</summary>
     [Fact]
     public void TheTimeRangeBarKeepsTheMarkOnItsActiveQuickFilter()
