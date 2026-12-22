@@ -285,10 +285,11 @@ public static class ComparisonFormatter
                 v => FormatMegabytes(v, provider), "less", "more", ComparisonPolarity.LowerIsBetter, provider);
         }
 
-        /* DOP — show raw values, no percentage. It is a runtime figure here, like the reads: a
-           side that did not run is N/A, whatever its plan XML carries. */
-        int? aDop = aHasRuntime ? a.DegreeOfParallelism : null;
-        int? bDop = bHasRuntime ? b.DegreeOfParallelism : null;
+        /* DOP — show raw values, no percentage. It is a runtime figure here: a side that did not
+           run is N/A, whatever its plan XML carries. A run time on the statement is a run too, with
+           or without operator figures. */
+        int? aDop = aHasRuntime || a.QueryTime != null ? a.DegreeOfParallelism : null;
+        int? bDop = bHasRuntime || b.QueryTime != null ? b.DegreeOfParallelism : null;
         if (aDop > 0 || bDop > 0)
         {
             metrics.Add(new ComparisonMetric
