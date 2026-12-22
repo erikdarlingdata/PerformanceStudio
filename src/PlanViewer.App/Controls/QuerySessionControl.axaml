@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ae="using:AvaloniaEdit"
+             xmlns:helpers="using:PlanViewer.App.Helpers"
              x:Class="PlanViewer.App.Controls.QuerySessionControl"
              Background="{DynamicResource BackgroundBrush}">
     <UserControl.Resources>
@@ -324,7 +325,7 @@
              its own. A new .axaml would be a new namescope, and the tests that reach for
              EmptyStateOverlay by name from the session would stop finding it. -->
         <Grid Grid.Row="2" Grid.ColumnSpan="2">
-            <Grid x:Name="EditorView">
+            <Grid x:Name="EditorView" RowDefinitions="*,Auto">
                 <ae:TextEditor x:Name="QueryEditor"
                                FontFamily="Consolas, Menlo, monospace"
                                FontSize="13"
@@ -419,6 +420,25 @@
                                        Margin="10,0,0,4"/>
                             <StackPanel x:Name="EmptyStateRecentPlans"/>
                         </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Shown while a query of this session runs. The run's own tab has a Cancel
+                     button too, but someone who came back to the editor cannot see that tab. -->
+                <Border x:Name="RunBar" Grid.Row="1" IsVisible="False"
+                        Background="{DynamicResource BackgroundDarkBrush}"
+                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0"
+                        Padding="8,4">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <ProgressBar x:Name="RunProgressBar" Width="120" MinWidth="0" Height="4"
+                                     VerticalAlignment="Center"
+                                     helpers:ProgressBarBehaviors.RestartOnReattach="True"/>
+                        <TextBlock x:Name="RunStatusText" FontSize="12" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource ForegroundBrush}"/>
+                        <Button x:Name="RunCancelButton" Height="24" Padding="10,0" FontSize="12"
+                                VerticalContentAlignment="Center"
+                                Theme="{StaticResource AppButton}"
+                                Click="RunCancel_Click"/>
                     </StackPanel>
                 </Border>
             </Grid>

@@ -13,8 +13,10 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
+using Avalonia.Threading;
 using AvaloniaEdit;
 using AvaloniaEdit.CodeCompletion;
+using AvaloniaEdit.Document;
 using AvaloniaEdit.TextMate;
 using Microsoft.Data.SqlClient;
 using PlanViewer.App.Dialogs;
@@ -59,6 +61,39 @@ public partial class QuerySessionControl : UserControl
 
         _textMateInstallation.Dispose();
         SetupSyntaxHighlighting();
+    }
+
+    private bool _recolourPosted;
+
+    /// <summary>
+    /// The highlighter redraws only inside the lines that were visible at the last finished layout.
+    /// Colours that are ready while the layout is still building the lines of a paste are dropped,
+    /// and those lines stayed uncoloured until the next edit. So after an edit that brings in
+    /// several lines, the visible ones are tokenized once more, after the layout.
+    /// </summary>
+    private void OnEditorDocumentChanged(object? sender, DocumentChangeEventArgs e)
+    {
+        if (_recolourPosted || !BringsInLines(e.InsertedText.Text)) return;
+
+        _recolourPosted = true;
+        // Background runs after the layout pass, so the visible lines are the new ones by then.
+        Dispatcher.UIThread.Post(() =>
+        {
+            _recolourPosted = false;
+            _textMateInstallation?.EditorModel.InvalidateViewPortLines();
+        }, DispatcherPriority.Background);
+    }
+
+    /// <summary>
+    /// Whether the inserted text holds two line breaks, or one with text around it. Enter, with
+    /// whatever indentation comes with it, does not count.
+    /// </summary>
+    private static bool BringsInLines(string inserted)
+    {
+        var first = inserted.IndexOf('\n');
+        if (first < 0) return false;
+
+        return inserted.IndexOf('\n', first + 1) >= 0 || !string.IsNullOrWhiteSpace(inserted);
     }
 
     private void SetupEditorContextMenu()

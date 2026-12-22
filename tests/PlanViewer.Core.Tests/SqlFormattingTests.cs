@@ -63,6 +63,43 @@ public class SqlFormattingTests
         Assert.False(body.Length == 0 || char.IsWhiteSpace(body[^1]));
     }
 
+    [Fact]
+    public void AGoWithACountIsKeptAndTheBatchesAroundItAreFormatted()
+    {
+        var (formatted, errors, commentCount) = SqlFormattingService.Format(
+            "-- c\nselect 1\ngo\nselect 2\ngo 3 -- three times\nselect 3\n");
+
+        Assert.Null(errors);
+        Assert.Equal(1, commentCount);
+        Assert.Equal(
+            ["SELECT 1;", "go", "", "SELECT 2;", "go 3 -- three times", "", "SELECT 3;", ""],
+            formatted.ReplaceLineEndings("\n").Split('\n'));
+    }
+
+    [Fact]
+    public void AParseErrorInALaterBatchIsReportedAtItsLineInTheWholeScript()
+    {
+        const string sql = "select 1\r\ngo 2\r\nselect 2\r\nselect from\r\n";
+
+        var (formatted, errors, _) = SqlFormattingService.Format(sql);
+
+        Assert.Equal(sql, formatted);
+        var error = Assert.Single(errors!);
+        Assert.Equal(4, error.Line);
+        Assert.Equal(sql.IndexOf("from", System.StringComparison.Ordinal), error.Offset);
+    }
+
+    [Fact]
+    public void ABlockThatGoZeroSkipsIsLeftAsWritten()
+    {
+        var (formatted, errors, _) = SqlFormattingService.Format("this is not sql\ngo 0\nselect 1");
+
+        Assert.Null(errors);
+        Assert.Equal(
+            ["this is not sql", "go 0", "", "SELECT 1;"],
+            formatted.ReplaceLineEndings("\n").Split('\n'));
+    }
+
     private static QuerySessionControl NewSession()
     {
         var window = new MainWindow();

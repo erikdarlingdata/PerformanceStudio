@@ -96,6 +96,7 @@ public partial class QuerySessionControl : UserControl
         var ct = runCts.Token;
 
         var planType = estimated ? "Estimated" : "Actual";
+        using var runShown = ShowRunInEditor(runCts, $"Capturing {planType.ToLower()} plan...");
 
         // Create loading tab with cancel button
         var progress = new Helpers.CaptureProgressPanel(this, $"Capturing {planType.ToLower()} plan...", runCts);
@@ -269,6 +270,7 @@ public partial class QuerySessionControl : UserControl
 
         var runCts = BeginRun();
         var ct = runCts.Token;
+        using var runShown = ShowRunInEditor(runCts, "Capturing actual plan...");
 
         // Create loading tab with cancel button
         var progress = new Helpers.CaptureProgressPanel(this, "Capturing actual plan...", runCts);
