@@ -83,13 +83,16 @@ public static partial class SchemaQueryService
        Both forms read sys.dm_db_partition_stats, which still needs VIEW DATABASE STATE.
        The {tokens} stand for columns that a newer version added (#936). */
 
-    /// <summary>Which of those columns the server has.</summary>
-    private const string IndexFeatureQuery = @"
-SELECT
+    /// <summary>The columns that the index script and the table script both ask about.</summary>
+    private const string FeatureColumns = @"
     has_sequential_key = COL_LENGTH(N'sys.indexes', N'optimize_for_sequential_key'),
     has_store_order = COL_LENGTH(N'sys.index_columns', N'column_store_order_ordinal'),
     has_xml_compression = COL_LENGTH(N'sys.partitions', N'xml_compression'),
-    has_graph = COL_LENGTH(N'sys.columns', N'graph_type'),
+    has_graph = COL_LENGTH(N'sys.columns', N'graph_type')";
+
+    /// <summary>Which of those columns the server has.</summary>
+    internal const string IndexFeatureQuery = @"
+SELECT" + FeatureColumns + @",
     has_compression_delay = COL_LENGTH(N'sys.indexes', N'compression_delay');";
 
     /// <summary>
@@ -433,18 +436,8 @@ ORDER BY i.index_id;";
     /// <summary>
     /// The same object's name for the scripts, cut the same way.
     /// </summary>
-    public static TableName TableNameFromPlan(string? schemaName, string planObjectName)
-    {
-        var table = planObjectName;
-        if (!string.IsNullOrEmpty(schemaName)
-            && planObjectName.Length > schemaName.Length + 1
-            && planObjectName.StartsWith(schemaName + ".", StringComparison.Ordinal))
-        {
-            table = planObjectName.Substring(schemaName.Length + 1);
-        }
-
-        return new TableName(null, schemaName, table);
-    }
+    public static TableName TableNameFromPlan(string? schemaName, string planObjectName) =>
+        new(null, schemaName, ShowPlanParser.BareTableName(schemaName, planObjectName));
 
     /// <summary>
     /// Why the schema lookups are off for an object on a linked server. They run on a connection to

@@ -358,10 +358,8 @@ public partial class PlanViewerControl : UserControl
     {
         if (!string.IsNullOrEmpty(node.ObjectName) && node.ObjectName.StartsWith("@"))
         {
-            // ObjectName is like "@t.c" — extract the table variable name "@t"
-            var dotIdx = node.ObjectName.IndexOf('.');
-            var tvName = dotIdx > 0 ? node.ObjectName[..dotIdx] : node.ObjectName;
-            names.Add(tvName);
+            // A table variable has no schema, so ObjectName is its whole name, dots and all
+            names.Add(node.ObjectName);
         }
         foreach (var child in node.Children)
             CollectTableVariableNames(child, names);
