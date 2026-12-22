@@ -190,6 +190,7 @@ public partial class QueryStoreHistoryControl : UserControl
 		_slicerEndUtc = slicerEndUtc;
 		_maxHoursBack = slicerDaysBack * 24;
 		InitializeComponent();
+		LongStatus.Follow(StatusText, StatusSlot, () => Helpers.FocusReturn.FocusWhole(this));
 
 		Helpers.DataGridBehaviors.Attach(HistoryDataGrid);
 		Helpers.DataGridBehaviors.AttachCopyGuard(HistoryDataGrid,

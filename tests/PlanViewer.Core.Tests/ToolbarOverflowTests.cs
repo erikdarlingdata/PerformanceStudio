@@ -550,9 +550,10 @@ public class ToolbarOverflowTests
                 var subTabs = session.FindControl<TabControl>("SubTabControl")!;
                 var subTabsY = subTabs.Bounds.Y;
 
-                /* Connect, the server label and the database picker cannot be collapsed, and a long
-                   status message takes enough of a narrow window that they do not fit either. */
-                session.FindControl<TextBlock>("StatusText")!.Text = new string('x', 80);
+                /* Connect, the server label and the database picker cannot be collapsed, and the
+                   longest status that stays on the row (a character is 11 px here) takes enough of a
+                   narrow window that they do not fit either. */
+                session.FindControl<TextBlock>("StatusText")!.Text = new string('x', 21);
                 window.Width = 640;
                 Settle(window, session.Overflow);
 

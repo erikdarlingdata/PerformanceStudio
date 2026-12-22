@@ -73,6 +73,16 @@ internal static class FocusReturn
                 if (ReferenceEquals(e.Source, menu))
                     Later();
             };
+
+            /* Tab walks the bar as well, and Avalonia selects each header it lands on. Nothing
+               unselects the last one when the focus goes on, so it stayed highlighted. An open
+               menu, or an arrow key along the bar, keeps the focus on it. */
+            menu.AddHandler(InputElement.LostFocusEvent, (_, _) => Dispatcher.UIThread.Post(() =>
+            {
+                if (!menu.IsOpen
+                    && !(window.FocusManager?.GetFocusedElement() is Control focused && OnTheMenu(focused)))
+                    menu.SelectedIndex = -1;
+            }, DispatcherPriority.Input), RoutingStrategies.Bubble, handledEventsToo: true);
         }
     }
 

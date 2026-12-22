@@ -80,11 +80,20 @@ public class SessionToolbarLayoutTests
                 Assert.Equal(subTabsY, subTabs.Bounds.Y);
                 Assert.False(chevron.IsVisible);
 
-                // a long status trims rather than shoving the toolbar sideways
+                // a status that stays on the row is capped rather than shoving the toolbar sideways
+                status.Text = new string('x', 21);
+                ToolbarOverflowTests.Settle(window, session.Overflow);
+
+                Assert.True(status.IsVisible);
+                Assert.True(status.Bounds.Width <= 240, $"status took {status.Bounds.Width}px");
+                Assert.Equal(positions, slots.Select(b => b.Bounds.X));
+                Assert.Equal(subTabsY, subTabs.Bounds.Y);
+
+                // and a long one leaves the row for the line below
                 status.Text = new string('x', 400);
                 ToolbarOverflowTests.Settle(window, session.Overflow);
 
-                Assert.True(status.Bounds.Width <= 240, $"status took {status.Bounds.Width}px");
+                Assert.False(status.IsVisible);
                 Assert.Equal(positions, slots.Select(b => b.Bounds.X));
                 Assert.Equal(subTabsY, subTabs.Bounds.Y);
 

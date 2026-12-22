@@ -18,6 +18,9 @@ namespace PlanViewer.App.Controls;
 
 public partial class PlanViewerControl : UserControl
 {
+    /// <summary>The most lines a statement's preview shows in the list. Its tooltip has the whole text.</summary>
+    private const int PreviewLines = 6;
+
     /* Takes the container-aware entries rather than bare statements (#456 follow-up): the grid
        now lists stored procedure and UDF body statements alongside the outer batch, and a row
        needs to say WHICH module its statement came from or five bare SELECTs are indistinguishable. */
@@ -44,11 +47,8 @@ public partial class PlanViewerControl : UserControl
         var queryTemplate = new FuncDataTemplate<StatementRow>((row, _) =>
         {
             if (row == null) return new TextBlock();
-            var tb = new TextBlock
+            var tb = new PreviewTextBlock(row.QueryText, PreviewLines)
             {
-                Text = row.QueryText,
-                TextWrapping = TextWrapping.Wrap,
-                MaxHeight = 80,
                 FontSize = 11,
                 Margin = new Thickness(4, 2),
                 // So the full-text tip covers the whole cell, not just the drawn glyphs.
@@ -157,8 +157,9 @@ public partial class PlanViewerControl : UserControl
                 fullText = $"Statement {i + 1}";
 
             /* The cell starts at the first text: a statement the plan records with the previous one's ";" and the blank
-               lines after it would otherwise show nothing of itself. */
-            var previewText = FromFirstText(fullText);
+               lines after it would otherwise show nothing of itself. It ends at the last, or line breaks after it
+               would count as text that was cut. */
+            var previewText = FromFirstText(fullText).TrimEnd();
 
             /* A body statement gets its module name in front ("dbo.Proc > SELECT ...") in both
                the cell and its tooltip — display only. Copy/open-in-editor read
