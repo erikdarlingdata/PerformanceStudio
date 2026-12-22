@@ -25,8 +25,10 @@ public static partial class PlanAnalyzer
                      !node.PhysicalOp.Contains("Spool", StringComparison.OrdinalIgnoreCase);
         var isHash = node.PhysicalOp.Contains("Hash", StringComparison.OrdinalIgnoreCase);
         var isAdaptiveJoin = node.PhysicalOp == "Adaptive Join";
+        // A batch hash join holds what its Build operator built, so the join's line says it.
+        var saidByItsJoin = node.PhysicalOp == "Batch Hash Table Build" && node.Parent?.PhysicalOp == "Hash Match";
 
-        if (isSort || isHash || isAdaptiveJoin)
+        if ((isSort || isHash || isAdaptiveJoin) && !saidByItsJoin)
         {
             /* What the memory holds is not always what the operator returns (#1003). A join holds its
                build input, the first child. A sort holds its input, except a Top N Sort of 100 rows
@@ -266,8 +268,8 @@ public static partial class PlanAnalyzer
 
     /// <summary>
     /// Per-thread sum across a contiguous batch-mode zone. Batch operators pipeline, so their times
-    /// add rather than nest. An exchange under the zone ends it, and comes off the row-mode parent
-    /// as an exchange directly under that parent does (#1003).
+    /// add rather than nest. An exchange under the zone ends it (SQL Server runs exchanges in row
+    /// mode), and comes off the row-mode parent as an exchange directly under that parent does (#1003).
     /// </summary>
     private static void AddBatchSubtreeByThread(
         PlanNode node,
@@ -341,10 +343,17 @@ public static partial class PlanAnalyzer
         return Math.Max(0, node.ActualCPUMs - totalChildCpu);
     }
 
+    /// <summary>
+    /// What a child takes off the CPU of a parent that has one thread's counters.
+    /// </summary>
     private static long GetEffectiveChildCpuMs(PlanNode child)
     {
+        /* A serial operator above an exchange has thread 0's CPU. What ran on worker threads below the
+           exchange was never in it, and summed across them it is usually more than thread 0 has, which
+           left the operator no CPU at all. Only a parallel plan that ran with no workers has the work
+           below the exchange on the parent's own thread, and there it does come off. */
         if (child.PhysicalOp == "Parallelism" && child.Children.Count > 0)
-            return child.Children.Max(GetEffectiveChildCpuMs);
+            return child.Children.Any(RanOnWorkers) ? 0 : child.Children.Max(GetEffectiveChildCpuMs);
 
         // Batch CPU is standalone, exactly like batch elapsed, so subtract the whole
         // zone. Taking only the child's own value left the rest of the zone in a
@@ -363,6 +372,15 @@ public static partial class PlanAnalyzer
             sum += GetEffectiveChildCpuMs(grandchild);
         return sum;
     }
+
+    /// <summary>
+    /// True when a worker thread ran the operator. One with no counters of its own, such as a
+    /// Compute Scalar, ran where the operators below it did.
+    /// </summary>
+    private static bool RanOnWorkers(PlanNode node) =>
+        node.PerThreadStats.Count > 0
+            ? node.PerThreadStats.Any(t => t.ThreadId > 0)
+            : node.Children.Any(RanOnWorkers);
 
     /// <summary>
     /// Serial row mode self-time: subtract all direct children's effective elapsed.

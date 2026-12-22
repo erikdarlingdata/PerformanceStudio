@@ -93,6 +93,11 @@ public static class BenefitScorer
                 _ => PlanWarningSeverity.Info,
             };
 
+            // The grant wait has its own warning, rated by the time waited. One wait, one severity.
+            if (wait.WaitType.Equals("RESOURCE_SEMAPHORE", StringComparison.OrdinalIgnoreCase))
+                severity = stmt.PlanWarnings.FirstOrDefault(w => w.WarningType == "Memory Grant Wait")?.Severity
+                    ?? severity;
+
             stmt.PlanWarnings.Add(new PlanWarning
             {
                 WarningType = "Wait: " + wait.WaitType,
@@ -116,6 +121,16 @@ public static class BenefitScorer
         if (Shown(ms, 0) < 1000) return string.Create(CultureInfo.InvariantCulture, $"{ms:N0} ms");
         return string.Create(CultureInfo.InvariantCulture, $"{ms / 1000:N2} s");
     }
+
+    /// <summary>A wait the statement had before it could run: RESOURCE_SEMAPHORE and
+    /// RESOURCE_SEMAPHORE_QUERY_COMPILE.</summary>
+    private static bool IsStatementStartWait(string waitType) =>
+        waitType.StartsWith("RESOURCE_SEMAPHORE", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The share of the time the user waited, wait and run together, that a wait before the
+    /// run took.</summary>
+    private static double WaitedBeforeStartPercent(long waitMs, long elapsedMs) =>
+        (double)waitMs / (elapsedMs + waitMs) * 100;
 
     private static void ScoreStatementWarnings(PlanStatement stmt)
     {
@@ -156,8 +171,7 @@ public static class BenefitScorer
                     // ran for under a millisecond after waiting), so the score is a valid 100%.
                     if (stmt.QueryTimeStats != null && stmt.MemoryGrant?.GrantWaitTimeMs > 0)
                     {
-                        var wait = (double)stmt.MemoryGrant.GrantWaitTimeMs;
-                        var benefit = wait / (elapsedMs + wait) * 100;
+                        var benefit = WaitedBeforeStartPercent(stmt.MemoryGrant.GrantWaitTimeMs, elapsedMs);
                         warning.MaxBenefitPercent = Math.Round(Math.Min(100, benefit), 1);
                     }
                     break;
@@ -531,7 +545,6 @@ public static class BenefitScorer
     private static void ScoreWaitStats(PlanStatement stmt)
     {
         var elapsedMs = stmt.QueryTimeStats!.ElapsedTimeMs;
-        if (elapsedMs <= 0) return;
 
         var isParallel = stmt.DegreeOfParallelism > 1 && stmt.RootNode != null;
 
@@ -549,7 +562,22 @@ public static class BenefitScorer
             var category = ClassifyWaitType(wait.WaitType);
             double benefitPct;
 
-            if (IsExternalWait(wait.WaitType) && operatorProfiles.Count > 0)
+            if (IsStatementStartWait(wait.WaitType))
+            {
+                /* A wait for a memory grant, or for memory to compile with, holds up the statement and
+                   no operator, and the elapsed time leaves it out, as under the Memory Grant Wait
+                   warning. The grant's own GrantWaitTime is used when the plan has it, so that the two
+                   findings give one figure. An elapsed time of 0 is a real one here. */
+                var grantWaitMs = stmt.MemoryGrant?.GrantWaitTimeMs ?? 0;
+                var waitMs = wait.WaitType.Equals("RESOURCE_SEMAPHORE", StringComparison.OrdinalIgnoreCase)
+                    && grantWaitMs > 0 ? grantWaitMs : wait.WaitTimeMs;
+                benefitPct = WaitedBeforeStartPercent(waitMs, elapsedMs);
+            }
+            else if (elapsedMs <= 0)
+            {
+                continue;
+            }
+            else if (IsExternalWait(wait.WaitType) && operatorProfiles.Count > 0)
             {
                 // External / preemptive waits (MEMORY_ALLOCATION_*, PREEMPTIVE_*): the worker
                 // is CPU-busy in kernel, so operator elapsed ≈ operator cpu and the wait
@@ -619,7 +647,9 @@ public static class BenefitScorer
 
        When no operator of the category measured a wait, the split is over every operator that is not
        an exchange. A client wait (network) or a statement-level wait (memory) belongs to no operator,
-       so it is the wait over elapsed, as is every wait when no operator measured one. */
+       so it is the wait over elapsed, as is every wait when no operator measured one. The
+       RESOURCE_SEMAPHORE waits are scored above: elapsed leaves them out, so they are the wait over
+       elapsed plus the wait, in serial plans too. */
 
     /// <summary>
     /// Parallel wait benefit using Joe's formula:
@@ -832,6 +862,7 @@ public static class BenefitScorer
             _ when wt == "ASYNC_NETWORK_IO" => "Network",
             _ when wt.Contains("MEMORY_ALLOCATION") => "Memory",
             _ when wt == "SOS_PHYS_PAGE_CACHE" => "Memory",
+            _ when wt.StartsWith("RESOURCE_SEMAPHORE") => "Memory",
             _ => "Other"
         };
     }

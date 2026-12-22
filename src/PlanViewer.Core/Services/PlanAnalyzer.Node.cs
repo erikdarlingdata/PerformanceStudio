@@ -273,8 +273,10 @@ public static partial class PlanAnalyzer
 
                 if (IsExchangeSpill(w, node))
                 {
-                    // Exchange spills: severity based on write count since timing is unreliable
-                    var writes = w.SpillDetails?.WritesToTempDb ?? 0;
+                    // Exchange spills: severity based on write count since timing is unreliable.
+                    // A bare SpillToTempDb has no count of its own: it takes the one beside it.
+                    var writes = w.SpillDetails?.WritesToTempDb
+                        ?? node.Warnings.Max(x => x.SpillDetails?.SpillType == "Exchange" ? x.SpillDetails.WritesToTempDb : 0);
                     if (writes >= 1_000_000)
                         w.Severity = PlanWarningSeverity.Critical;
                     else if (writes >= 10_000)
