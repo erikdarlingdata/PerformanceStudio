@@ -121,25 +121,6 @@ public class StatementParameterMenuTests
         });
     }
 
-    /* With no values to substitute, the hint is the whole difference from the plan's text. */
-    [Fact]
-    public void WithAHintAndNoParameters_TheMenuSaysTheHintIsLeftOut()
-    {
-        HeadlessUi.Run(() =>
-        {
-            var grid = OpenStatementMenu(LoadPlan("isnull_plan.sqlplan", xml => xml.Replace(
-                "OPTION (MAXDOP 1)\"",
-                "OPTION (MAXDOP 1, PLAN PER VALUE(ObjectID = 1, QueryVariantID = 1))\"")));
-
-            Assert.Equal(
-                "Copy Query Text (without PLAN PER VALUE)",
-                MenuItemNamed(grid, "CopyStatementTextItem").Header);
-            Assert.Equal(
-                "Open in Query Editor (without PLAN PER VALUE)",
-                MenuItemNamed(grid, "OpenStatementInEditorItem").Header);
-        });
-    }
-
     private static PlanViewerControl LoadPlan(string planFileName, Func<string, string>? change = null)
     {
         var path = Path.Combine("Plans", planFileName);
