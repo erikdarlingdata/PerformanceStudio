@@ -91,6 +91,10 @@ public partial class QuerySessionControl : UserControl
         // The last server's facts are not this one's, and its own are not read yet.
         _serverMetadata = null;
 
+        /* Now, and not when the facts are in: the old server's Overview would otherwise stay live,
+           and its drill-down would open the picked database name on the new server. */
+        InvalidateOverviewView();
+
         ServerLabel.Text = _serverConnection.ApplicationIntentReadOnly
             ? $"{_serverConnection.ServerName} (Read-only)"
             : _serverConnection.ServerName;
@@ -116,20 +120,42 @@ public partial class QuerySessionControl : UserControl
            whose swallowed failure left a green toolbar over a dead database picker. */
         ShowDatabases(databases, database);
 
-        await FetchServerMetadataAsync(serverOffset);
-        await ServerUtcOffsetFetcher(offsetConnectionString, serverOffset);
+        // What asks the server's facts of this connection waits for this: see ShowOverviewCoreAsync.
+        var factsRead = new TaskCompletionSource();
+        _connectRead = factsRead.Task;
+        try
+        {
+            await FetchServerMetadataAsync(serverOffset);
+            await ServerUtcOffsetFetcher(offsetConnectionString, serverOffset);
+        }
+        finally
+        {
+            factsRead.SetResult();
+        }
 
         await FetchDatabaseMetadataAsync();
 
         ExecuteButton.IsEnabled = true;
         ExecuteEstButton.IsEnabled = true;
-
-        /* Here, at the end, rather than beside the connection string at the top of this block:
-           _serverMetadata is not the new server's until FetchServerMetadataAsync above has
-           returned, and an Overview rebuilt inside that window would ask the OLD server what it
-           supports and hold that answer for the rest of the session. */
-        InvalidateOverviewView();
         return true;
+    }
+
+    /// <summary>Completes when the latest connect has read the server's facts and offset.</summary>
+    private Task _connectRead = Task.CompletedTask;
+
+    /// <summary>
+    /// Connects this session as <paramref name="other"/> is connected, if it is. It asks the server
+    /// again, as any connect does.
+    /// </summary>
+    internal void ConnectAs(QuerySessionControl other)
+    {
+        if (other._serverConnection == null || other._connectionString == null) return;
+
+        ServerMetadataFetcher = other.ServerMetadataFetcher;
+        ServerUtcOffsetFetcher = other.ServerUtcOffsetFetcher;
+        DatabaseMetadataFetcher = other.DatabaseMetadataFetcher;
+        _ = UseConnectionAsync(other._serverConnection, other._selectedDatabase,
+            other.DatabaseBox.Items.OfType<string>().ToList(), other._sessionCredentials);
     }
 
     /// <summary>

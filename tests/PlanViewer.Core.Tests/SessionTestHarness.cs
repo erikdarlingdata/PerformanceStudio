@@ -194,14 +194,13 @@ internal static class SessionHarness
         session.ConnectionString;
 
     /// <summary>
-    /// Calls the session's private <c>InvalidateOverviewView</c>, which is the last line of the
-    /// connect block and the only thing in the app that runs it.
+    /// Calls the session's private <c>InvalidateOverviewView</c>, which only the connect block
+    /// runs, as it takes the new connection.
     /// </summary>
     /// <remarks>
     /// Reached this way because the block above it is a connection dialog and three round trips to
     /// a server. What that costs the pin is stated rather than hidden: these tests pin what
-    /// invalidation DOES, not that connecting calls it. The call site is one line of
-    /// <c>ShowConnectionDialogAsync</c> with a comment explaining its position.
+    /// invalidation DOES, not that connecting calls it (QuerySessionIssue1019Tests does that).
     /// </remarks>
     internal static void InvalidateOverview(QuerySessionControl session) =>
         typeof(QuerySessionControl)

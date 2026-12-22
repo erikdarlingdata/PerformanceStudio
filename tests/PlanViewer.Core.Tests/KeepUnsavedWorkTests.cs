@@ -88,6 +88,21 @@ public class KeepUnsavedWorkTests
         Assert.Equal("SELECT 2 AS edited;", sessions[1].QueryEditor.Text);
     });
 
+    /// <summary>A branch switch and back, a sync tool or a touch: the same bytes at another time.</summary>
+    [Fact]
+    public void AFileWrittenAgainWithTheSameBytesTakesItsEditsBack() => WithFile((path, _) =>
+    {
+        Crash(path, "SELECT 2 AS edited;");
+        File.WriteAllText(path, "SELECT 1;");
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddHours(1));
+
+        var session = Assert.Single(Sessions(new MainWindow()));
+
+        Assert.Equal(path, session.SourceFilePath);
+        Assert.Equal("SELECT 2 AS edited;", session.QueryEditor.Text);
+        Assert.True(session.IsDirty);
+    });
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -136,6 +136,8 @@ public partial class MainWindow : Window
                File actions, and it cannot find the window by looking: a tab that opens behind
                the selected one is never realised, so there is no tree to walk up. */
             querySession.SetOwningWindow(this);
+            // Kept when the session moves into a window of its own.
+            querySession.OpenInNewSession = OpenStatementInNewSession;
         }
 
         // Middle-click to close
@@ -449,6 +451,14 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
+    /// What marks a session-restore entry as a query on a file whose name does not say so. A start
+    /// tells a query from a plan by ".sql", so query.txt listed by its path alone came back as a
+    /// plan that is not valid XML, and its tab was lost. An older version finds no file by this
+    /// entry and skips it, as it does with <c>scratch:</c> and <c>plan:</c>.
+    /// </summary>
+    internal const string QueryEntryPrefix = "query:";
+
+    /// <summary>
     /// What the session-restore list records for a tab's content: the <c>scratch:&lt;guid&gt;</c>
     /// entry for a query session with a persisted buffer (#496; with a file behind it, the
     /// buffer is of its unsaved edits, #925), else the file path, else the <c>plan:&lt;guid&gt;</c>
@@ -469,7 +479,7 @@ public partial class MainWindow : Window
 
         var path = GetContentFilePath(content);
         if (path != null)
-            return path;
+            return content is QuerySessionControl && !IsSqlPath(path) ? QueryEntryPrefix + path : path;
 
         if (content is DockPanel dock
             && dock.Children.OfType<PlanViewerControl>().FirstOrDefault()
@@ -531,6 +541,28 @@ public partial class MainWindow : Window
         };
 
         textBox.LostFocus += (_, _) => CommitRename();
+    }
+
+    /// <summary>
+    /// A new query tab holding <paramref name="statement"/>, connected as <paramref name="from"/> is,
+    /// for a session whose editor holds a file.
+    /// </summary>
+    private void OpenStatementInNewSession(QuerySessionControl from, string statement)
+    {
+        var fromItsOwnWindow = _detachedTabContents.Contains(from);
+
+        _queryCounter++;
+        var session = new QuerySessionControl(_credentialService, _connectionStore);
+        session.QueryEditor.Text = statement;
+        var tab = CreateTab($"Query {_queryCounter}", session);
+        MainTabControl.Items.Add(tab);
+        MainTabControl.SelectedItem = tab;
+        UpdateEmptyOverlay();
+        session.ConnectAs(from);
+
+        // The new tab is in this window, which may be behind the one that asked.
+        if (fromItsOwnWindow)
+            Activate();
     }
 
     /// <summary>
@@ -671,6 +703,7 @@ public partial class MainWindow : Window
             /* Off the tab strip, its empty state has no window to open files into. Redock hands
                it back through CreateTab. */
             detachedSession.SetOwningWindow(null);
+            HandleDetachedQueryKeys(detachedWindow, detachedSession);
         }
         else
         {

@@ -390,6 +390,7 @@ public partial class QuerySessionControl : UserControl
     /// </remarks>
     internal void ReleaseOnClose()
     {
+        _closedForGood = true;
         _executionCts?.Cancel();
         _databaseMetadataCts?.Cancel();
 

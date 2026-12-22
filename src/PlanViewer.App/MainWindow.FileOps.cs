@@ -124,10 +124,37 @@ public partial class MainWindow : Window
         if (MainTabControl.SelectedItem is not TabItem { Content: QuerySessionControl session } tab)
             return;
 
+        await SaveQueryAsync(tab, session);
+    }
+
+    /// <summary>Save, for a tab or, with no <paramref name="tab"/>, a window of its own.</summary>
+    private async Task SaveQueryAsync(TabItem? tab, QuerySessionControl session, IStorageProvider? storage = null)
+    {
         if (session.SourceFilePath is { } path)
             await SaveQueryAskingAsync(tab, session, path);
         else
-            await SaveQueryAsAsync(tab, session);
+            await SaveQueryAsAsync(tab, session, storage);
+    }
+
+    /// <summary>
+    /// The keys this window handles for the selected query tab, for a query in a window of its own:
+    /// Save, Save As and Close. F5, Ctrl+E and the rest are the session's own and go with it.
+    /// </summary>
+    private void HandleDetachedQueryKeys(Window window, QuerySessionControl session)
+    {
+        window.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.KeyModifiers == KeyModifiers.Control && e.Key == Key.S)
+                _ = SaveQueryAsync(null, session, window.StorageProvider);
+            else if (e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) && e.Key == Key.S)
+                _ = SaveQueryAsAsync(null, session, window.StorageProvider);
+            else if (e.KeyModifiers == KeyModifiers.Control && e.Key == Key.W)
+                window.Close(); // the close guard asks about unsaved text
+            else
+                return;
+
+            e.Handled = true;
+        }, RoutingStrategies.Tunnel);
     }
 
     /// <summary>Save As (Ctrl+Shift+S): asks where, whether or not the query has a file.</summary>
@@ -315,14 +342,19 @@ public partial class MainWindow : Window
             // deliberately leaves the session modified so the work is still guarded.
             session.MarkClean();
 
+            var label = _userTabNames.TryGetValue(session, out var name) ? name : Path.GetFileName(path);
             if (tab != null)
-                SetTabLabel(tab, _userTabNames.TryGetValue(session, out var name) ? name : Path.GetFileName(path));
+                SetTabLabel(tab, label);
+            // A window of its own has its label in its title.
+            else if (_detachedTabContents.Contains(session) && TopLevel.GetTopLevel(session) is Window window)
+                window.Title = label;
 
             return true;
         }
         catch (Exception ex)
         {
-            ShowFileError("Error Saving File", $"Failed to save: {Path.GetFileName(path)}", ex.Message);
+            ShowFileError("Error Saving File", $"Failed to save: {Path.GetFileName(path)}", ex.Message,
+                TopLevel.GetTopLevel(session) as Window);
             return false;
         }
     }
@@ -397,9 +429,11 @@ public partial class MainWindow : Window
     internal static string FullSourcePath(string filePath) =>
         string.IsNullOrWhiteSpace(filePath) ? filePath : Path.GetFullPath(filePath);
 
+    private static bool IsSqlPath(string path) => path.EndsWith(".sql", StringComparison.OrdinalIgnoreCase);
+
     internal void OpenFileByExtension(string filePath)
     {
-        if (filePath.EndsWith(".sql", StringComparison.OrdinalIgnoreCase))
+        if (IsSqlPath(filePath))
             LoadSqlFile(filePath);
         else
             LoadPlanFile(filePath);
@@ -695,7 +729,8 @@ public partial class MainWindow : Window
     /// over, and ShowDialog against a window that has not been shown throws rather than
     /// reporting the problem it was called about.</para>
     /// </summary>
-    private void ShowFileError(string title, string headline, string detail)
+    /// <param name="owner">The window the question came from, when that is not this one.</param>
+    private void ShowFileError(string title, string headline, string detail, Window? owner = null)
     {
         var dialog = new Window
         {
@@ -705,7 +740,7 @@ public partial class MainWindow : Window
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
 
-        Helpers.DialogKeys.SetMessage(dialog, this, new StackPanel
+        Helpers.DialogKeys.SetMessage(dialog, owner ?? this, new StackPanel
         {
             Children =
             {
@@ -1139,7 +1174,9 @@ public partial class MainWindow : Window
     /// immediately rather than a debounce-interval later, so the common case (restore fine,
     /// crash any time afterwards) loses nothing.</para>
     ///
-    /// <para><b>Scratch entries (#496).</b> The list routes four ways now: a
+    /// <para><b>Scratch entries (#496).</b> The list routes five ways now: a
+    /// <c>query:&lt;path&gt;</c> entry opens a query whose file is not named .sql
+    /// (<see cref="QueryEntryPrefix"/>), a
     /// <c>scratch:&lt;guid&gt;</c> entry recreates a tab from its persisted buffer (a never-saved
     /// query, or unsaved edits to a file, #925), a <c>plan:&lt;guid&gt;</c> entry reopens a kept
     /// pasted plan (#925), a plain path opens by extension as always, and an old build reading a list
@@ -1216,6 +1253,15 @@ public partial class MainWindow : Window
             {
                 if (restoredPlans.Add(planId) && TryRestorePastedPlan(planId, names: savedNames))
                     restored = true;
+            }
+            else if (entry.StartsWith(QueryEntryPrefix, StringComparison.Ordinal))
+            {
+                var queryPath = entry[QueryEntryPrefix.Length..];
+                if (File.Exists(queryPath))
+                {
+                    LoadSqlFile(queryPath);
+                    restored = true;
+                }
             }
             else if (File.Exists(entry))
             {

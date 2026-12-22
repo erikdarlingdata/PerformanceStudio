@@ -528,11 +528,10 @@ public partial class MainWindow : Window
 
     /// <summary>Whether the file a tab just loaded is the one a buffer's edits were made to.</summary>
     private static bool IsSameVersion(QuerySessionControl session, FileOrigin origin) =>
-        session.SourceFileStamp is { } stamp
-        && stamp.LastWriteUtc == origin.LastWriteUtc
-        && stamp.Length == origin.Length
-        // An origin with no hash cannot show that this is the same file, so it counts as changed.
-        && session.SourceFileHash is { } hash
+        /* By the bytes alone: a branch switch and back, a sync tool or a touch writes the same
+           file at a new time. An origin with no hash cannot show that this is the same file, so it
+           counts as changed. */
+        session.SourceFileHash is { } hash
         && Convert.ToHexString(hash) == origin.Sha256;
 
     /// <summary>
