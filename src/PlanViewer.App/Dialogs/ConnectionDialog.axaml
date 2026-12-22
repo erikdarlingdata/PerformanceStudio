@@ -28,8 +28,8 @@
                      FontSize="13" Height="32"/>
             <Button AutomationProperties.Name="Saved servers" Grid.Column="1" Click="DropdownButton_Click"
                     Height="32" Width="32" Padding="0"
-                    Background="Black" CornerRadius="0,4,4,0"
-                    BorderBrush="White" BorderThickness="1">
+                    Background="{DynamicResource TextControlBackground}" CornerRadius="0,4,4,0"
+                    BorderBrush="{DynamicResource TextControlBorderBrush}" BorderThickness="1">
                 <Path Data="M 0,0 L 4,4 L 8,0"
                       Stroke="{DynamicResource ForegroundBrush}"
                       StrokeThickness="1.5"
@@ -110,8 +110,8 @@
                             Click="DatabaseDropdownButton_Click" IsEnabled="False"
                             ToolTip.Tip="Test the connection to list its databases" ToolTip.ShowOnDisabled="True"
                             Height="32" Width="32" Padding="0"
-                            Background="Black" CornerRadius="0,4,4,0"
-                            BorderBrush="White" BorderThickness="1">
+                            Background="{DynamicResource TextControlBackground}" CornerRadius="0,4,4,0"
+                            BorderBrush="{DynamicResource TextControlBorderBrush}" BorderThickness="1">
                         <Path Data="M 0,0 L 4,4 L 8,0"
                               Stroke="{DynamicResource ForegroundBrush}"
                               StrokeThickness="1.5"

@@ -602,7 +602,7 @@ public class ConnectionDialogKeysAndStartTests
             // Arrow keys move through the list without choosing.
             Key(TopLevel.GetTopLevel(row)!, PhysicalKey.ArrowDown);
             Assert.True(popup.IsOpen);
-            Assert.Equal("master", box.Text);
+            Assert.Equal("", box.Text);
             Key(TopLevel.GetTopLevel(row)!, PhysicalKey.Enter);
 
             Assert.False(popup.IsOpen);

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -51,9 +52,7 @@ public class ConnectionDialogStateTests
             Press(dialog, "TestButton");
 
             Pick(dialog, "srv");
-            Press(dialog, "ConnectButton");
-
-            Assert.Equal("Sales", dialog.ResultDatabase);
+            AssertConnectOpensWhatTheBoxShows(dialog, "Sales");
         }, currentDatabase: "Other", currentServer: "srv");
     }
 
@@ -95,9 +94,11 @@ public class ConnectionDialogStateTests
     {
         WithDialog(new InMemoryCredentialService(), [Windows("srv", "Sales")], dialog =>
         {
+            Assert.Equal(expected, Box(dialog, "DatabaseInputBox").Text);
             Press(dialog, "ConnectButton");
 
             Assert.Equal(expected, dialog.ResultDatabase);
+            Assert.Equal("Sales", dialog.ResultConnection!.DatabaseName);
         }, currentDatabase: "Other", currentServer: sessionServer);
     }
 
@@ -450,10 +451,9 @@ public class ConnectionDialogStateTests
             Box(dialog, "DatabaseInputBox").Text = "jitdb";
 
             Press(dialog, "TestButton");
-            Press(dialog, "ConnectButton");
+            AssertConnectOpensWhatTheBoxShows(dialog, "jitdb");
 
             Assert.Equal(["jitdb", "jitdb"], opened);
-            Assert.Equal("jitdb", dialog.ResultDatabase);
             Assert.Equal("jitdb", dialog.ResultConnection!.DatabaseName);
         });
     }
@@ -497,12 +497,11 @@ public class ConnectionDialogStateTests
         WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
         {
             var opened = Record(dialog);
-            Press(dialog, "TestButton");
             Assert.Equal("Other", Box(dialog, "DatabaseInputBox").Text);
-            Press(dialog, "ConnectButton");
+            Press(dialog, "TestButton");
+            AssertConnectOpensWhatTheBoxShows(dialog, "Other");
 
             Assert.Equal(["master", "master"], opened);
-            Assert.Equal("Other", dialog.ResultDatabase);
             Assert.Null(dialog.ResultConnection!.DatabaseName);
         }, currentDatabase: "Other", currentServer: "srv");
     }
@@ -550,6 +549,116 @@ public class ConnectionDialogStateTests
             Press(dialog, "TestButton");
             Assert.False(button.IsEnabled);
         });
+    }
+
+    [Fact]
+    public void MasterByDefaultLeavesTheBoxEmpty()
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
+        {
+            Press(dialog, "TestButton");
+            Assert.Equal("", Box(dialog, "DatabaseInputBox").Text);
+            Press(dialog, "ConnectButton");
+
+            Assert.Equal("", Box(dialog, "DatabaseInputBox").Text);
+            Assert.Equal("master", dialog.ResultDatabase);
+        });
+    }
+
+    [Fact]
+    public void ASessionDatabaseTheServerDoesNotHaveGivesWayToTheSavedOne()
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv", "Sales")], dialog =>
+        {
+            Assert.Equal("Gone", Box(dialog, "DatabaseInputBox").Text);
+            Press(dialog, "TestButton");
+
+            AssertConnectOpensWhatTheBoxShows(dialog, "Sales");
+        }, currentDatabase: "Gone", currentServer: "srv");
+    }
+
+    [Fact]
+    public void TheSessionsDatabaseLeavesAndReturnsWithItsServer()
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv", "Sales")], dialog =>
+        {
+            Box(dialog, "ServerNameBox").Text = "elsewhere";
+            Assert.Equal("", Box(dialog, "DatabaseInputBox").Text);
+
+            Box(dialog, "ServerNameBox").Text = "srv";
+            AssertConnectOpensWhatTheBoxShows(dialog, "Other");
+            Assert.Equal("Sales", dialog.ResultConnection!.DatabaseName);
+        }, currentDatabase: "Other", currentServer: "srv");
+    }
+
+    [Fact]
+    public void APickShowsAgainWhenItsServerComesBack()
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv", "Sales")], dialog =>
+        {
+            Press(dialog, "TestButton");
+            PickDatabase(dialog, "Other");
+
+            Box(dialog, "ServerNameBox").Text = "elsewhere";
+            Assert.Equal("", Box(dialog, "DatabaseInputBox").Text);
+            Box(dialog, "ServerNameBox").Text = "srv";
+
+            AssertConnectOpensWhatTheBoxShows(dialog, "Other");
+        });
+    }
+
+    [Fact]
+    public void AnEmptiedBoxOpensMasterAndNotTheSessionsDatabase()
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
+        {
+            Box(dialog, "DatabaseInputBox").Text = "";
+            Press(dialog, "TestButton");
+            Assert.Equal("", Box(dialog, "DatabaseInputBox").Text);
+            Press(dialog, "ConnectButton");
+
+            Assert.Equal("master", dialog.ResultDatabase);
+        }, currentDatabase: "Other", currentServer: "srv");
+    }
+
+    [Fact]
+    public void ANameTypedWhileATestRunsStays()
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
+        {
+            var answer = new TaskCompletionSource<List<string>>();
+            dialog.ListDatabasesAsync = _ => answer.Task;
+            Press(dialog, "TestButton");
+
+            Box(dialog, "DatabaseInputBox").Text = "Mine";
+            answer.SetResult(["master", "Other"]);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal("Mine", Box(dialog, "DatabaseInputBox").Text);
+        }, currentDatabase: "Other", currentServer: "srv");
+    }
+
+    [Theory]
+    [InlineData("ServerNameBox", "Saved servers")]
+    [InlineData("DatabaseInputBox", "Databases")]
+    public void AListButtonHasTheColoursOfItsTextBox(string boxName, string buttonName)
+    {
+        WithDialog(new InMemoryCredentialService(), [], dialog =>
+        {
+            var box = Box(dialog, boxName);
+            var button = ((Grid)box.Parent!).Children.OfType<Button>().Single();
+            Assert.Equal(buttonName, AutomationProperties.GetName(button));
+
+            Assert.Same(box.Background, button.Background);
+            Assert.Same(box.BorderBrush, button.BorderBrush);
+        });
+    }
+
+    private static void AssertConnectOpensWhatTheBoxShows(ConnectionDialog dialog, string expected)
+    {
+        Assert.Equal(expected, Box(dialog, "DatabaseInputBox").Text);
+        Press(dialog, "ConnectButton");
+        Assert.Equal(expected, dialog.ResultDatabase);
     }
 
     /// <summary>The database each connection the dialog opens asks for.</summary>
