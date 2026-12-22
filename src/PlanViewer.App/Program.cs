@@ -176,8 +176,9 @@ class Program
             /* The slot cannot be used — on Windows an ACL mismatch on the mutex name or a
                restrictive sandbox, elsewhere a run folder that is not this user's own (see
                SingleInstance.UserFolder), a lock file that cannot be opened, a file system that
-               refuses the lock, or file locking turned off. Claiming ownership is the conservative answer: this instance runs
-               fully, which is exactly the pre-#489 behavior for every launch.
+               refuses the lock, or file locking turned off. Claiming ownership is the conservative
+               answer: this instance runs fully, which is exactly the pre-#489 behavior for every
+               launch.
 
                Said out loud rather than swallowed, because the degradation is otherwise
                invisible: if this fires on every launch, single-instancing has quietly

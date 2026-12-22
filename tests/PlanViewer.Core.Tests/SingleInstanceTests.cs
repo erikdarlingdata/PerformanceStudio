@@ -10,6 +10,7 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using Avalonia.Controls;
+using Microsoft.Win32.SafeHandles;
 using PlanViewer.App;
 using PlanViewer.App.Controls;
 using PlanViewer.App.Services;
@@ -429,40 +430,6 @@ public class SingleInstanceTests
         Assert.Equal(OwnerOnly, File.GetUnixFileMode(Path.GetDirectoryName(folder)!));
     }
 
-    [Fact]
-    [UnsupportedOSPlatform("windows")]
-    public void OffWindowsAShortFolderThatCannotBeUsedIsSaidAtTheLaunch()
-    {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no socket path");
-        var name = $"{SingleInstance.MutexName}_long_{Guid.NewGuid():N}";
-        using var own = new OwnFolder();
-        var folder = Path.Combine(own.Path, new string('x', 100), "run");
-        using var cleanup = new ShortFolderCleanup(folder);
-        var shortFolder = SingleInstance.ShortSocketFolder(folder);
-        Directory.CreateDirectory(Path.GetDirectoryName(shortFolder)!, OwnerOnly);
-        // A link is never used, whatever it points to.
-        File.CreateSymbolicLink(shortFolder, own.Path);
-        using var runningOwner = SingleInstance.TryClaimSlot(name, folder);
-        Assert.NotNull(runningOwner);
-
-        var realError = Console.Error;
-        var said = new StringWriter();
-        Console.SetError(said);
-        try
-        {
-            PlanViewer.App.Program.ClaimSlotForNewInstance(name, folder);
-
-            Assert.True(SingleInstance.IsSecondaryInstance, "the lock does not depend on the socket");
-            Assert.Contains("cannot hand work between instances", said.ToString());
-            Assert.Contains(shortFolder, said.ToString());
-        }
-        finally
-        {
-            Console.SetError(realError);
-            SingleInstance.IsSecondaryInstance = false;
-        }
-    }
-
     /* ---- The lock call (#872) ------------------------------------------------------ */
 
     [Fact]
@@ -493,6 +460,27 @@ public class SingleInstanceTests
         using var slot = SingleInstance.TryClaimSlot(name, own.Path, _ => wouldBlock);
 
         Assert.Null(slot);
+    }
+
+    [Fact]
+    public void OffWindowsALockCallThatThrowsLetsGoOfTheFile()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no lock file");
+        var name = $"{SingleInstance.MutexName}_thrown_{Guid.NewGuid():N}";
+        using var own = new OwnFolder();
+        SafeFileHandle? asked = null;
+
+        var thrown = Assert.Throws<EntryPointNotFoundException>(() => SingleInstance.TryClaimSlot(
+            name, own.Path, file =>
+            {
+                asked = file;
+                throw new EntryPointNotFoundException("flock");
+            }));
+        Assert.Equal("flock", thrown.Message);
+
+        Assert.True(asked!.IsClosed, "the lock file was left open");
+        using var afterwards = SingleInstance.TryClaimSlot(name, own.Path);
+        Assert.NotNull(afterwards);
     }
 
     /// <summary>The real call, against a lock that two other openings share.</summary>
@@ -734,27 +722,70 @@ public class SingleInstanceTests
         }
     }
 
+    /// <summary>
+    /// A sender can have connected and not yet been taken when the check finds the file gone. A real
+    /// server takes a sender at once, so the order is made here. The socket file is moved, which the
+    /// check sees as gone, and the sender connects where it went once the loop has started the grace.
+    /// The injected delay says when that is and never ends, so the grace takes no time.
+    /// </summary>
     [Fact]
-    public async Task OffWindowsASenderThatIsConnectedWhenTheSocketFileGoesKeepsItsLine()
+    public async Task OffWindowsASenderNotYetTakenWhenTheSocketFileGoesKeepsItsLine()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no socket file");
         var cancellationToken = TestContext.Current.CancellationToken;
         using var own = new OwnFolder();
         var socket = SingleInstance.PipeAddress(SingleInstance.PipeName, own.Path);
+        // A socket stays reachable under the path its file is moved to.
+        var moved = Path.Combine(own.Path, "moved");
+        Directory.CreateDirectory(moved);
+        var grace = TimeSpan.FromSeconds(30);
+        var graceStarted = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var madeAgain = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var received = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var servers = 0;
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var loop = ListenWithSocketCheck(own.Path, received, stop.Token);
+
+        var loop = Task.Run(
+            () => SingleInstance.ListenAsync(
+                () =>
+                {
+                    if (++servers > 1)
+                        madeAgain.TrySetResult();
+                    return SingleInstance.CreatePipeServer(folder: own.Path);
+                },
+                line =>
+                {
+                    received.TrySetResult(line);
+                    return Task.CompletedTask;
+                },
+                SingleInstance.PipeReadLimit,
+                stop.Token,
+                delay: (asked, token) =>
+                {
+                    graceStarted.TrySetResult(asked);
+                    return Task.Delay(Timeout.InfiniteTimeSpan, token);
+                },
+                socketFile: () => SingleInstance.PipeAddress(SingleInstance.PipeName, own.Path),
+                socketCheck: TimeSpan.FromMilliseconds(50),
+                socketGrace: grace),
+            cancellationToken);
 
         try
         {
             await UntilThereIs(socket, cancellationToken);
-            using var client = SingleInstance.CreatePipeClient(folder: own.Path);
-            await client.ConnectAsync(5000, cancellationToken);
-            File.Delete(socket);
-            // Several checks of the file pass before the line is written.
-            await Task.Delay(500, cancellationToken);
-            using (var writer = new StreamWriter(client))
+            File.Move(socket, Path.Combine(moved, "pipe"));
+
+            var first = await Task.WhenAny(graceStarted.Task, madeAgain.Task)
+                .WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+            Assert.True(first == graceStarted.Task, "the server was closed with no grace");
+            Assert.Equal(grace, await graceStarted.Task);
+
+            using (var client = SingleInstance.CreatePipeClient(folder: moved))
+            {
+                await client.ConnectAsync(5000, cancellationToken);
+                using var writer = new StreamWriter(client);
                 await writer.WriteLineAsync(SingleInstance.ActivateSentinel);
+            }
 
             Assert.Equal(
                 SingleInstance.ActivateSentinel,
@@ -780,7 +811,8 @@ public class SingleInstanceTests
                 SingleInstance.PipeReadLimit,
                 cancellationToken,
                 socketFile: () => SingleInstance.PipeAddress(SingleInstance.PipeName, folder),
-                socketCheck: TimeSpan.FromMilliseconds(50)),
+                socketCheck: TimeSpan.FromMilliseconds(50),
+                socketGrace: TimeSpan.FromMilliseconds(50)),
             TestContext.Current.CancellationToken);
 
     private static async Task UntilThereIs(string socket, CancellationToken cancellationToken)
@@ -861,10 +893,6 @@ public class SingleInstanceTests
 }
 
 /// <summary>
-/// A test's own folder for the socket and the lock file off Windows, removed with what is in it.
-/// Short, because a socket path has little room.
-/// </summary>
-/// <summary>
 /// Removes what a long lock folder leaves under <c>/tmp</c>, and the per-user folder above it when
 /// that is then empty.
 /// </summary>
@@ -892,6 +920,10 @@ internal sealed class ShortFolderCleanup(string lockFolder) : IDisposable
     }
 }
 
+/// <summary>
+/// A test's own folder for the socket and the lock file off Windows, removed with what is in it.
+/// Short, because a socket path has little room.
+/// </summary>
 internal sealed class OwnFolder : IDisposable
 {
     private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("ps-");

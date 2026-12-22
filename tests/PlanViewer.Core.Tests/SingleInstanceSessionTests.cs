@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -216,6 +217,38 @@ public class SingleInstanceSessionTests
         var said = StderrOf(() => PlanViewer.App.Program.ClaimSlotForNewInstance(name, own.Path));
         Assert.False(SingleInstance.IsSecondaryInstance);
         Assert.Contains("file locking is turned off", said);
+    }
+
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void OffWindowsAShortFolderThatCannotBeUsedIsSaidAtTheLaunch()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no socket path");
+        var name = UniqueMutexName();
+        using var own = new OwnFolder();
+        var folder = Path.Combine(own.Path, new string('x', 100), "run");
+        using var cleanup = new ShortFolderCleanup(folder);
+        var shortFolder = SingleInstance.ShortSocketFolder(folder);
+        Directory.CreateDirectory(
+            Path.GetDirectoryName(shortFolder)!,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        // A link is never used, whatever it points to.
+        File.CreateSymbolicLink(shortFolder, own.Path);
+        using var runningOwner = SingleInstance.TryClaimSlot(name, folder);
+        Assert.NotNull(runningOwner);
+
+        try
+        {
+            var said = StderrOf(() => PlanViewer.App.Program.ClaimSlotForNewInstance(name, folder));
+
+            Assert.True(SingleInstance.IsSecondaryInstance, "the lock does not depend on the socket");
+            Assert.Contains("cannot hand work between instances", said);
+            Assert.Contains(shortFolder, said);
+        }
+        finally
+        {
+            SingleInstance.IsSecondaryInstance = false;
+        }
     }
 
     /// <summary>

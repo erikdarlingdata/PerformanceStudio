@@ -189,7 +189,17 @@ internal static class SingleInstance
            refuses locks, each launch would hold an open, unlocked file. Ask again on the same
            descriptor: it changes nothing when the lock is held already, and a second opening of the
            file would prove nothing, since on NFS the locks of one process never conflict. */
-        var error = (takeLock ?? TakeLock)(lockFile.SafeFileHandle);
+        int error;
+        try
+        {
+            error = (takeLock ?? TakeLock)(lockFile.SafeFileHandle);
+        }
+        catch
+        {
+            lockFile.Dispose();
+            throw;
+        }
+
         if (error != 0)
         {
             lockFile.Dispose();
@@ -406,14 +416,16 @@ internal static class SingleInstance
     /// cannot keep the one server slot. A server that cannot be made or served is retried after a
     /// second. Off Windows that delay doubles up to a minute, because a folder that cannot be used
     /// does not mend by itself. On Windows it stays at a second, so that a second window takes the
-    /// pipe soon after its owner exits. It waits with <paramref name="delay"/>, which is
-    /// <see cref="Task.Delay(TimeSpan, CancellationToken)"/> when null.</para>
+    /// pipe soon after its owner exits. It waits between tries with <paramref name="delay"/>, which
+    /// is <see cref="Task.Delay(TimeSpan, CancellationToken)"/> when null.</para>
     ///
     /// <para>Off Windows, <paramref name="socketFile"/> names the server's socket. A cleaner can
     /// remove that file, and so can another full instance when it exits, while the server goes on
     /// listening where nobody can reach it. So while it waits for a sender, the loop looks every
     /// <paramref name="socketCheck"/> (<see cref="SocketCheckInterval"/> when null) whether the file
-    /// is there, and makes a new server when it is not.</para>
+    /// is there, and makes a new server when it is not. First a sender that had already connected
+    /// has <paramref name="socketGrace"/> (<see cref="GoneSocketGrace"/> when null) to be taken,
+    /// which <paramref name="delay"/> waits for too.</para>
     /// </summary>
     internal static async Task ListenAsync(
         Func<NamedPipeServerStream> createServer,
@@ -422,7 +434,8 @@ internal static class SingleInstance
         CancellationToken cancellationToken,
         Func<TimeSpan, CancellationToken, Task>? delay = null,
         Func<string>? socketFile = null,
-        TimeSpan? socketCheck = null)
+        TimeSpan? socketCheck = null,
+        TimeSpan? socketGrace = null)
     {
         delay ??= Task.Delay;
         var retryDelay = FirstRetryDelay;
@@ -434,7 +447,9 @@ internal static class SingleInstance
                 using var server = createServer();
 
                 var watched = OperatingSystem.IsWindows() ? null : socketFile?.Invoke();
-                if (!await WaitForSenderAsync(server, watched, socketCheck ?? SocketCheckInterval, cancellationToken))
+                if (!await WaitForSenderAsync(
+                        server, watched, socketCheck ?? SocketCheckInterval, socketGrace ?? GoneSocketGrace,
+                        delay, cancellationToken))
                     continue;
                 retryDelay = FirstRetryDelay;
 
@@ -465,10 +480,12 @@ internal static class SingleInstance
     /// <summary>
     /// Waits for a sender to connect. With a <paramref name="socketFile"/> it looks every
     /// <paramref name="every"/> whether that file is still there, and answers false when it is not,
-    /// since no new sender can then reach this server.
+    /// since no new sender can then reach this server. A sender that is taken within
+    /// <paramref name="grace"/> of that look, waited for with <paramref name="delay"/>, still counts.
     /// </summary>
     private static async Task<bool> WaitForSenderAsync(
-        NamedPipeServerStream server, string? socketFile, TimeSpan every, CancellationToken cancellationToken)
+        NamedPipeServerStream server, string? socketFile, TimeSpan every, TimeSpan grace,
+        Func<TimeSpan, CancellationToken, Task> delay, CancellationToken cancellationToken)
     {
         if (socketFile == null)
         {
@@ -488,7 +505,7 @@ internal static class SingleInstance
 
                 /* A sender that connected before the file went may still be waiting to be taken,
                    and closing the server now would lose its line. No other can connect. */
-                if (await Task.WhenAny(connection, Task.Delay(GoneSocketGrace, stop.Token)) != connection)
+                if (await Task.WhenAny(connection, delay(grace, stop.Token)) != connection)
                     await stop.CancelAsync();
                 break;
             }
