@@ -607,7 +607,7 @@ public partial class MainWindow : Window
 
     /// <summary>Run Repro, from the point where the connection is chosen and the run confirmed.</summary>
     internal async Task RunReproAsync(PlanViewerControl viewer, string queryText, ServerConnection connection,
-        ICredentialService? credentials, string? database, IReadOnlyList<string> databases, string connectionString)
+        ICredentialService credentials, string? database, IReadOnlyList<string> databases, string connectionString)
     {
         var cts = new System.Threading.CancellationTokenSource();
 

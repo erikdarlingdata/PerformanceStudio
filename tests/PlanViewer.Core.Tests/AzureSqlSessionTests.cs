@@ -159,7 +159,7 @@ public partial class SessionPlanOriginTests
                 };
 
                 HeadlessUi.WaitFor(window.RunReproAsync(viewer, "SELECT 1;", new ServerConnection { ServerName = server },
-                    credentials: null, "TestDB", ["TestDB"], "Server=unused"));
+                    CredentialServiceFactory.Create(), "TestDB", ["TestDB"], "Server=unused"));
 
                 Assert.Equal([leavesUseOut], asked);
                 var ran = ((DockPanel)((TabItem)tabs.SelectedItem!).Content!)
