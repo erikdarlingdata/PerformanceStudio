@@ -457,10 +457,11 @@ public class AdviceWindowIssue932Tests
             var block = advice.GetVisualDescendants().OfType<SelectableTextBlock>()
                 .First(b => b.IsEffectivelyVisible && b.ContextFlyout != null);
 
-            block.Focus();
-            block.ContextFlyout!.ShowAt(block);
+            var at = block.TranslatePoint(new Point(3, 3), advice)!.Value;
+            advice.MouseDown(at, MouseButton.Right);
+            advice.MouseUp(at, MouseButton.Right);
             Dispatcher.UIThread.RunJobs();
-            Assert.True(block.ContextFlyout.IsOpen);
+            Assert.True(block.ContextFlyout!.IsOpen, "the right-click opened no menu");
 
             advice.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
             Dispatcher.UIThread.RunJobs();
@@ -644,6 +645,8 @@ public class AdviceWindowIssue932Tests
         for (var pass = 0; pass < 3; pass++)
         {
             Dispatcher.UIThread.RunJobs();
+            // The compositor holds what was closed until it has drawn a frame without it.
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick(3);
             GC.Collect();
             GC.WaitForPendingFinalizers();
         }

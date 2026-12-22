@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
 using PlanViewer.App.Controls;
 using PlanViewer.Core.Output;
@@ -174,6 +175,23 @@ internal static class AdviceWindowHelper
                     viewer.ClosedForGood -= SayPlanIsClosed;
             };
         }
+
+        /* The Copy menu that a right-click on the text opens does not take the focus, so Escape
+           would go past it to the Close button. Escape closes the menu first. */
+        window.AddHandler(InputElement.KeyDownEvent, (_, args) =>
+        {
+            if (args.Key != Key.Escape)
+                return;
+
+            var menu = styledContent.GetLogicalDescendants().OfType<Control>()
+                .Select(control => control.ContextFlyout)
+                .FirstOrDefault(flyout => flyout is { IsOpen: true });
+            if (menu == null)
+                return;
+
+            menu.Hide();
+            args.Handled = true;
+        }, RoutingStrategies.Tunnel);
 
         // Ctrl+MouseWheel to increase/decrease font size
         double adviceZoom = 1.0;
