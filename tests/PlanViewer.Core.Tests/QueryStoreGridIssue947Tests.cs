@@ -329,6 +329,11 @@ public class QueryStoreGridIssue947Tests
                 .Zip(["1", "2", "0xA", "0xB", "dbo.m"])
                 .ToDictionary(p => p.First, p => p.Second);
             var columns = grid.FindControl<DataGrid>("ResultsGrid")!.Columns;
+            // The copy takes each cell's place as its column's: a new column needs its cell.
+            var cells = (string?[])typeof(QueryStoreGridControl)
+                .GetMethod("ClipboardCells", BindingFlags.Static | BindingFlags.NonPublic)!
+                .Invoke(null, [row])!;
+            Assert.Equal(columns.Count, cells.Length);
             var onScreen = new[] { 2, 3, 4, 5, 6 }.OrderBy(i => columns[i].DisplayIndex)
                 .Select(i => expected.Values.ElementAt(i - 2)).ToArray();
             Assert.Equal("dbo.m", onScreen[0]);

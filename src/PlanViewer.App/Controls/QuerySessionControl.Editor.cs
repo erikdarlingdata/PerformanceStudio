@@ -442,8 +442,9 @@ public partial class QuerySessionControl : UserControl
     }
 
     /// <summary>
-    /// With no preset selected, goes to the next one above or below the editor's size. False when
-    /// a preset is selected, and the box then steps on its own.
+    /// With no preset selected, goes to the next one above or below the editor's size. With none
+    /// that way it stays: the box itself would jump to the first preset, the other way from the
+    /// key. False when a preset is selected, and the box then steps on its own.
     /// </summary>
     private bool StepFromOffPresetZoom(bool larger)
     {
