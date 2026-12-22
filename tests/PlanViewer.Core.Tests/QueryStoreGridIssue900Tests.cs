@@ -143,7 +143,7 @@ public class QueryStoreGridIssue900Tests
             Label(lastExecuted).Text = "Last Executed (Server)";
 
             var sortable = table.Columns.Where(c => c.SortMemberPath != null).ToList();
-            Assert.Equal(20, sortable.Count);
+            Assert.Equal(21, sortable.Count);
 
             var cut = new List<string>();
             foreach (var column in sortable)
