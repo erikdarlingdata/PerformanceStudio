@@ -155,6 +155,37 @@ public sealed class CliSignInTests
         Assert.Empty(errors);
     }
 
+    [Theory]
+    [InlineData("windows", "Note: --auth windows does not use --login or --password.")]
+    [InlineData("Entra", "Note: --auth entra does not use --password.")]
+    [InlineData("sql", null)]
+    [InlineData(null, null)]
+    public void OptionsThatTheAuthValueDoesNotUse_AreNamed(string? auth, string? expected)
+    {
+        Assert.Equal(expected, CliConnectionResolver.UnusedOptionsNote(auth, "u", "pw", passwordStdin: false));
+    }
+
+    [Theory]
+    [InlineData("analyze")]
+    [InlineData("query-store")]
+    public async Task BothCommandsSayThatAGivenLoginIsNotUsed(string command)
+    {
+        string[] args = [command, "--server", "no-such-server.invalid", "--database", "d", "--auth", "windows", "--login", "u"];
+        if (command == "analyze")
+            args = [.. args, "--query", "SELECT 1", "--estimated"];
+        var directory = Directory.CreateTempSubdirectory("planview-signin-");
+        try
+        {
+            var run = await CliProcess.RunAsync(directory.FullName, TestContext.Current.CancellationToken, args);
+
+            Assert.Contains("Note: --auth windows does not use --login.", run.StandardError);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     /* The .env notice names what was used, so a sign-in that takes no login or password must not ask. */
     [Theory]
     [InlineData("analyze", "windows")]

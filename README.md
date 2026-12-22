@@ -310,7 +310,7 @@ planview credential list                            # show stored credentials
 planview credential remove my-server                # delete credential
 ```
 
-To pipe the password in, put no space before the pipe: `echo hunter2| planview credential add my-server --user sa`. In cmd.exe, `echo` keeps a space that comes before the pipe, and the space becomes part of the password. The same applies to `--password-stdin`. A piped password is used as it is, and the CLI prints a warning if it ends with a space.
+To pipe the password in, put no space before the pipe: `echo hunter2| planview credential add my-server --user sa`. In cmd.exe, `echo` keeps a space that comes before the pipe, and the space becomes part of the password. The same applies to `--password-stdin`. A piped password is used as it is, and the CLI prints a warning if it ends with a space. A password typed in an `echo` command stays in your shell history. The prompt leaves no copy.
 
 Credentials are stored in the OS credential store: Windows Credential Manager on Windows, Apple Keychain on macOS. Nothing is written to disk in plaintext. Linux has no credential store, so `planview credential` exits with an error there. Pass `--login` and `--password-stdin`, or put `PLANVIEW_LOGIN` and `PLANVIEW_PASSWORD` in a `.env` file.
 

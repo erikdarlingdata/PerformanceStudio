@@ -85,7 +85,8 @@ public static class CredentialCommand
             {
                 Console.Error.WriteLine(
                     "Warning: --password is visible in process listings and shell history. " +
-                    "Prefer leaving --password out and typing it at the prompt, or piping it with no space before the pipe " +
+                    "Prefer leaving --password out and typing it at the prompt. A pipe hides it from process listings, " +
+                    "but not from shell history; put no space before the pipe " +
                     "(e.g. `echo hunter2| planview credential add ...`).");
                 password = passwordArg;
             }

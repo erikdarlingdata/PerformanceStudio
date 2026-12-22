@@ -11,7 +11,10 @@ namespace PlanViewer.Core.Tests;
 /// <summary>
 /// What the CLI reads: a plan on stdin, a .sql file in an ANSI code page, and a piped password
 /// (issue #831). No test here connects to a server or writes to the machine's credential store.
+///
+/// <para>In the shared collection because one test swaps the process-wide Console.Error.</para>
 /// </summary>
+[Collection("EntraInteractiveAuth process-wide state")]
 public sealed class CliInputTests
 {
     private const string StatementText = "SELECT N'café Ünïcode'";

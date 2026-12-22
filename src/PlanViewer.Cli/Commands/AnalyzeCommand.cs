@@ -172,6 +172,9 @@ public static class AnalyzeCommand
                 return;
             }
 
+            if (CliConnectionResolver.UnusedOptionsNote(auth, login, passwordInline, passwordStdin) is { } unusedNote)
+                Console.Error.WriteLine(unusedNote);
+
             var settings = env.Fill(
                 new ConnectionSettings(server, database, login, trustCert), CliConnectionResolver.UsesLogin(auth));
             (server, database, login, trustCert) = settings;

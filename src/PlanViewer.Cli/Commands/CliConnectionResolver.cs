@@ -45,6 +45,24 @@ public static class CliConnectionResolver
         auth is null || string.Equals(auth, "sql", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
+    /// A line for stderr that names the sign-in options from the command line that the --auth value does
+    /// not use, or null when it uses them all.
+    /// </summary>
+    public static string? UnusedOptionsNote(string? auth, string? login, string? password, bool passwordStdin)
+    {
+        var unused = new[]
+        {
+            login is not null && !UsesLogin(auth) ? "--login" : null,
+            password is not null && !UsesPassword(auth) ? "--password" : null,
+            passwordStdin && !UsesPassword(auth) ? "--password-stdin" : null
+        }.OfType<string>().ToList();
+
+        return unused.Count == 0
+            ? null
+            : $"Note: --auth {auth!.ToLowerInvariant()} does not use {string.Join(" or ", unused)}.";
+    }
+
+    /// <summary>
     /// The connection string for a live command. --auth decides the sign-in. Without it, a login
     /// means a SQL login, then a stored credential, then Windows authentication. The credential
     /// store is null on an operating system that has none, and only a sign-in that needs a stored

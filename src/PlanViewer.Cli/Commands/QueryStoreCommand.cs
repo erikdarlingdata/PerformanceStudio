@@ -246,6 +246,9 @@ public static class QueryStoreCommand
                 return;
             }
 
+            if (CliConnectionResolver.UnusedOptionsNote(auth, login, passwordInline, passwordStdin) is { } unusedNote)
+                Console.Error.WriteLine(unusedNote);
+
             // --server and --database are required, so the file only fills the login. Its trust-cert setting is ignored, because the server came from the command line.
             var settings = env.Fill(
                 new ConnectionSettings(server, database, login, trustCert), CliConnectionResolver.UsesLogin(auth));
