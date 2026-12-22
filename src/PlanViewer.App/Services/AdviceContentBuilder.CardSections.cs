@@ -79,7 +79,7 @@ internal static partial class AdviceContentBuilder
         if (!string.IsNullOrWhiteSpace(stmt.StatementText))
             body.Children.Add(SqlBlock(stmt.StatementText));
 
-        var triage = CreateTriageSummaryCard(stmt, inCard: true);
+        var triage = CreateTriageSummaryCard(stmt);
         if (triage != null)
             body.Children.Add(triage);
 
@@ -145,8 +145,7 @@ internal static partial class AdviceContentBuilder
                     grant.GrantedKB, server.MaxServerMemoryMB ?? 0, server.PhysicalMemoryMB, server.IsAzure)
                 : null;
             var context = share == null ? "" : $", {share}";
-            /* The grant in full, coloured by its utilisation. The triage band is told to leave it
-               alone: one grant, said once. */
+            /* The grant in full, coloured by its utilisation. */
             body.Children.Add(DetailLine(
                 "Memory grant: ",
                 $"{TextFormatter.FormatMemoryGrantKB(grant.GrantedKB)} granted, "
@@ -371,7 +370,7 @@ internal static partial class AdviceContentBuilder
             tb.Inlines.Add(new Run(" " + p.DataType) { Foreground = QuietTextBrush });
             tb.Inlines.Add(new Run(" = " + p.CompiledText) { Foreground = CodeBrush });
             if (p.SniffingIssue)
-                tb.Inlines.Add(new Run("  [SNIFFING]") { Foreground = CriticalBrush, FontWeight = FontWeight.SemiBold });
+                tb.Inlines.Add(new Run("  runtime value differs") { Foreground = CriticalBrush, FontWeight = FontWeight.SemiBold });
             body.Children.Add(tb);
         }
     }

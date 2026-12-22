@@ -130,14 +130,11 @@ internal static partial class AdviceContentBuilder
         : InfoBrush;
 
     /// <summary>
-    /// Creates a per-statement triage summary card showing key findings at a glance.
-    ///
-    /// <para><paramref name="inCard"/> is on for the card view, which already says the rest: the
-    /// grant is printed in full underneath, the header's chips carry the warning and missing index
-    /// counts, and each spill is a finding right below. What is left there is parallel efficiency
-    /// and the dominant wait.</para>
+    /// The block under a statement card's SQL: parallel efficiency and the dominant wait, or null
+    /// when there is neither. The rest is said elsewhere on the card: the memory grant in full
+    /// below, the warning and missing index counts by the header's chips, each spill by its finding.
     /// </summary>
-    private static Border? CreateTriageSummaryCard(StatementResult stmt, bool inCard = false)
+    private static Border? CreateTriageSummaryCard(StatementResult stmt)
     {
         var items = new List<(string text, SolidColorBrush brush)>();
 
@@ -148,17 +145,8 @@ internal static partial class AdviceContentBuilder
                 stmt.QueryTime.ElapsedTimeMs, dop) is { } efficiency)
         {
             var effBrush = efficiency < 50 ? CriticalBrush : (efficiency < 75 ? WarningBrush : InfoBrush);
-            items.Add(($"\u26A0 {efficiency:F0}% parallel efficiency (DOP {dop})", effBrush));
-        }
-
-        // Memory grant — color by utilization efficiency
-        if (!inCard && stmt.MemoryGrant != null && stmt.MemoryGrant.GrantedKB > 0)
-        {
-            var grantedMB = stmt.MemoryGrant.GrantedKB / 1024.0;
-            var usedPct = stmt.MemoryGrant.MaxUsedKB > 0
-                ? (double)stmt.MemoryGrant.MaxUsedKB / stmt.MemoryGrant.GrantedKB * 100.0
-                : 0.0;
-            items.Add(($"Memory grant: {grantedMB:F1} MB ({usedPct:F0}% used)", MemoryGrantBrush(usedPct)));
+            var sign = efficiency < 75 ? "\u26A0 " : "";
+            items.Add(($"{sign}{efficiency:F0}% parallel efficiency", effBrush));
         }
 
         // Wait profile classification
@@ -193,41 +181,6 @@ internal static partial class AdviceContentBuilder
                     var label = string.Join(" + ", categories.Select(c => c.label));
                     items.Add(($"{label} bound ({totalMs:N0}ms total wait time)", InfoBrush));
                 }
-            }
-        }
-
-        if (!inCard)
-        {
-            /* Warning counts by severity, from the list the card header counts: the statement's own
-               warnings and every operator's, without the suppressed ones. */
-            var live = CollectFindings(stmt)
-                .Select(f => f.Warning)
-                .Where(w => !w.IsSuppressed)
-                .ToList();
-            var criticalCount = live.Count(w => IsSeverity(w.Severity, "Critical"));
-            var warningCount = live.Count(w => IsSeverity(w.Severity, "Warning"));
-            if (criticalCount > 0 || warningCount > 0)
-            {
-                var parts = new List<string>();
-                if (criticalCount > 0)
-                    parts.Add($"{criticalCount} critical");
-                if (warningCount > 0)
-                    parts.Add($"{warningCount} warning{(warningCount != 1 ? "s" : "")}");
-                var countBrush = criticalCount > 0 ? CriticalBrush : WarningBrush;
-                items.Add((string.Join(", ", parts), countBrush));
-            }
-
-            // Missing indexes
-            if (stmt.MissingIndexes.Count > 0)
-            {
-                items.Add(($"{stmt.MissingIndexes.Count} missing index suggestion{(stmt.MissingIndexes.Count != 1 ? "s" : "")}", InfoBrush));
-            }
-
-            // Spill warnings
-            var spillCount = live.Count(w => w.Type.Contains("Spill", StringComparison.OrdinalIgnoreCase));
-            if (spillCount > 0)
-            {
-                items.Add(($"{spillCount} spill warning{(spillCount != 1 ? "s" : "")}", CriticalBrush));
             }
         }
 

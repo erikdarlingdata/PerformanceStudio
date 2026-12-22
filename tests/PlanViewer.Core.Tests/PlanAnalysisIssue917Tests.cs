@@ -112,7 +112,10 @@ public class PlanAnalysisIssue917Tests
         HeadlessUi.Run(() =>
         {
             var advice = AllText(Show(AdviceContentBuilder.Build("", result)));
-            Assert.Contains("23% parallel efficiency (DOP 8)", advice);
+            // Below the threshold, so it has the warning sign. The DOP is on the header's chip.
+            Assert.Contains("\u26A0 23% parallel efficiency", advice);
+            Assert.Contains("DOP 8", advice);
+            Assert.DoesNotContain("(DOP 8)", advice);
 
             var viewer = new PlanViewerControl();
             var xml = File.ReadAllText(Path.Combine("Plans", "spill_plan.sqlplan"))

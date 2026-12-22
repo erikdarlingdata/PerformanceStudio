@@ -394,8 +394,8 @@ internal static partial class AdviceContentBuilder
 
     /// <summary>
     /// The card title: which statement, and the numbers that say how big it is. The judgment
-    /// calls — parallel efficiency, where the waits went, the grant it actually used — stay in
-    /// the triage band inside, so the title never has to be read twice.
+    /// calls — parallel efficiency, where the waits went — stay in the triage band inside, so the
+    /// title never has to be read twice.
     ///
     /// <para><paramref name="preview"/> is the statement's first line, for a closed card; null when
     /// the statement has no text. A plan's only statement also says here how many info findings it

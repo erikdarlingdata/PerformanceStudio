@@ -134,18 +134,77 @@ public class AdviceCardsTests
 
     /// <summary>
     /// The chips and the coloured finding titles say how bad it is. Neither the statement card nor
-    /// a finding row draws an edge down its left side to say it again.
+    /// a finding row draws an edge down its left side to say it again, and an expensive operator
+    /// draws none as decoration.
     /// </summary>
     [Fact]
-    public void AStatementCardAndItsFindingsHaveNoColouredEdge()
+    public void NothingOnAStatementCardHasAColouredEdge()
     {
+        var withOperators = Analyze("excellent-parallel-spill.sqlplan");
+        Assert.NotEmpty(AdviceContentBuilder.ExpensiveOperatorLines(withOperators.Statements[0]));
+
         HeadlessUi.Run(() =>
         {
-            var borders = Warned("Critical", "Warning").GetLogicalDescendants().OfType<Border>().ToList();
+            foreach (var panel in new[]
+                {
+                    Warned("Critical", "Warning"),
+                    Show(AdviceContentBuilder.Build("", withOperators))
+                })
+            {
+                var borders = panel.GetLogicalDescendants().OfType<Border>().ToList();
 
-            Assert.NotEmpty(borders);
-            Assert.DoesNotContain(borders, b => b.Width == 3);
-            Assert.DoesNotContain(borders, b => b.BorderThickness.Left > 0 && b.BorderThickness.Right == 0);
+                Assert.NotEmpty(borders);
+                Assert.DoesNotContain(borders, b => b.Width == 3);
+                Assert.DoesNotContain(borders, b => b.BorderThickness.Left > 0 && b.BorderThickness.Right == 0);
+            }
+        });
+    }
+
+    /// <summary>
+    /// The card says in words what the report marks "[SNIFFING]": the value the plan ran with is
+    /// not the value it was compiled with. The report keeps its mark.
+    /// </summary>
+    [Fact]
+    public void AParameterWithAnotherRuntimeValueSaysSoInWords()
+    {
+        var stmt = new StatementResult { StatementText = "SELECT 1;" };
+        stmt.Parameters.Add(new ParameterResult
+        {
+            Name = "@p",
+            DataType = "int",
+            CompiledValue = "(1)",
+            RuntimeValue = "(2)",
+            SniffingIssue = true
+        });
+        var result = Result(stmt);
+
+        HeadlessUi.Run(() =>
+        {
+            var text = AllText(Show(AdviceContentBuilder.Build("", result)));
+
+            Assert.Contains("runtime value differs", text);
+            Assert.DoesNotContain("[SNIFFING]", text);
+        });
+
+        Assert.Contains("[SNIFFING]", TextFormatter.Format(result));
+    }
+
+    /// <summary>Efficiency at or above the threshold its colour uses has no warning sign.</summary>
+    [Fact]
+    public void GoodParallelEfficiencyHasNoWarningSign()
+    {
+        var stmt = new StatementResult
+        {
+            StatementText = "SELECT 1;",
+            DegreeOfParallelism = 4,
+            QueryTime = new QueryTimeResult { CpuTimeMs = 3400, ElapsedTimeMs = 1000 }
+        };
+
+        HeadlessUi.Run(() =>
+        {
+            var line = Assert.Single(TriageLines(Show(Of(stmt))));
+
+            Assert.Equal("80% parallel efficiency", line);
         });
     }
 
