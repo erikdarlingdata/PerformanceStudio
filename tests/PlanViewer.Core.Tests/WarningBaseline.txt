@@ -1,6 +1,6 @@
 ### adaptive_join_nested_loops_plan.sqlplan
 Wait: CXSYNC_PORT | Info | CXSYNC_PORT Observed 114 ms across 9 waits.
-Wait: HTREPARTITION | Warning | HTREPARTITION Observed 52 ms across 14 waits.
+Wait: HTREPARTITION | Info | HTREPARTITION Observed 52 ms across 14 waits.
 Scan With Predicate | Critical | Scan with residual predicate: SQL Server read 8,042,005 rows to return 3,264, filtering after the fact. This scan is 52% of the plan cost. This scan took 97% of elapsed time. Only 0.041% of rows survived filtering (3,264 of 8,042,005). Check that you have appropriate indexes.\nPredicate: [StackOverflow2013].[dbo].[Badges].[Date] as [b].[Date]>='2013-12-25 00:00:00.000' AND [StackOverflow2013].[dbo].[Badges].[Name] as [b].[Name] like N'Student'
 
 ### capped-key-lookup-cost.sqlplan
@@ -61,11 +61,11 @@ Wait: PAGEIOLATCH_SH | Info | PAGEIOLATCH_SH Observed 43 ms across 22 waits. Eff
 Wait: ASYNC_NETWORK_IO | Info | ASYNC_NETWORK_IO Observed 50 ms across 1 wait.
 Wait: SOS_SCHEDULER_YIELD | Info | SOS_SCHEDULER_YIELD Observed 552 ms across 50 waits.
 Wait: MEMORY_ALLOCATION_EXT | Info | MEMORY_ALLOCATION_EXT Observed 871 ms across 1,148,085 waits.
-Wait: PAGEIOLATCH_EX | Warning | PAGEIOLATCH_EX Observed 40,801 ms across 347,915 waits. Effective latency: 117 µs per wait.
+Wait: PAGEIOLATCH_EX | Info | PAGEIOLATCH_EX Observed 40,801 ms across 347,915 waits. Effective latency: 117 µs per wait.
 Wait: CXPACKET | Critical | CXPACKET Observed 2,238,553 ms across 14,203 waits.
 Spill to TempDb | Warning | Spill level 0, 1 thread
 Exchange Spill | Warning | 4 writes to TempDB. The parallel exchange operator ran out of memory buffers and spilled rows to disk. This typically means the memory grant was too small for the data volume flowing through this exchange. Operator time: 95,717ms (42% of statement).
-Spill to TempDb | Warning | Spill level 0, 4 threads
+Spill to TempDb | Critical | Spill level 0, 4 threads
 Exchange Spill | Critical | 5,786,565 writes to TempDB. The parallel exchange operator ran out of memory buffers and spilled rows to disk. This typically means the memory grant was too small for the data volume flowing through this exchange. Operator time: 114,331ms (51% of statement).
 Spill to TempDb | Warning | Spill level 0, 1 thread
 Exchange Spill | Warning | 8,890 writes to TempDB. The parallel exchange operator ran out of memory buffers and spilled rows to disk. This typically means the memory grant was too small for the data volume flowing through this exchange. Operator time: 12,939ms (6% of statement).
@@ -151,7 +151,7 @@ Scan With Predicate | Critical | Scan with residual predicate: SQL Server read 1
 
 ### many_to_many_merge_plan.sqlplan
 Serial Plan | Warning | Query running serially: MAXDOP is set to 1 using a query hint.
-Large Memory Grant | Critical | Query granted 5161 MB of memory. Largest consumers: Sort (Node 4, 3,756,598 actual rows), Sort (Node 2, 1 actual rows).
+Large Memory Grant | Critical | Query granted 5161 MB of memory. Largest consumers: Sort (Node 4, 52,928,720 actual input rows), Sort (Node 2, 17,142,169 actual input rows).
 Wait: RESERVED_MEMORY_ALLOCATION_EXT | Info | RESERVED_MEMORY_ALLOCATION_EXT Observed 426 ms across 438,692 waits.
 Wait: SOS_SCHEDULER_YIELD | Info | SOS_SCHEDULER_YIELD Observed 268 ms across 10,144 waits.
 Wait: MEMORY_ALLOCATION_EXT | Info | MEMORY_ALLOCATION_EXT Observed 4 ms across 6,295 waits.
@@ -161,7 +161,7 @@ Bare Scan | Warning | Clustered index scan reads the full table with no predicat
 
 ### memory_grant_wait_plan.sqlplan
 Memory Grant Wait | Warning | Query waited 1,000ms for a memory grant before it could start running. Other queries were using all available workspace memory.
-Large Memory Grant | Critical | Query granted 10597 MB of memory. Largest consumers: Sort (Node 11, 7,385,957 actual rows), Sort (Node 1, 5,829 actual rows), Hash Match (Node 2, 5,829 actual rows).
+Large Memory Grant | Critical | Query granted 10597 MB of memory. Largest consumers: Sort (Node 11, 7,385,957 actual input rows), Sort (Node 1, 5,829 actual input rows), Hash Match (Node 2, 5,829 actual build rows).
 Low Impact Index | Info | Missing index suggestion for Posts has only 10% estimated impact. Low-impact indexes add maintenance overhead (insert/update/delete cost) that may not justify the modest query improvement.
 Wait: CXSYNC_PORT | Critical | CXSYNC_PORT Observed 202,414 ms across 57 waits.
 Wait: CXPACKET | Critical | CXPACKET Observed 132,945 ms across 1,160,672 waits.
@@ -333,7 +333,7 @@ Nested Loops High Executions | Critical | Nested Loops inner side executed 11,09
 Expensive Operator | Critical | Index Seek took 17,805ms (89.2% of statement elapsed) but no specific rule identified a fix. Worth investigating: is the row volume necessary? Are upstream estimates driving this operator harder than it should be?
 
 ### spill_plan.sqlplan
-Large Memory Grant | Critical | Query granted 10597 MB of memory. Largest consumers: Sort (Node 11, 7,385,957 actual rows), Sort (Node 1, 5,829 actual rows), Hash Match (Node 2, 5,829 actual rows).
+Large Memory Grant | Critical | Query granted 10597 MB of memory. Largest consumers: Sort (Node 11, 7,385,957 actual input rows), Sort (Node 1, 5,829 actual input rows), Hash Match (Node 2, 5,829 actual build rows).
 Low Impact Index | Info | Missing index suggestion for Posts has only 10% estimated impact. Low-impact indexes add maintenance overhead (insert/update/delete cost) that may not justify the modest query improvement.
 Wait: CXSYNC_PORT | Critical | CXSYNC_PORT Observed 202,414 ms across 57 waits.
 Wait: CXPACKET | Critical | CXPACKET Observed 132,945 ms across 1,160,672 waits.

@@ -70,15 +70,16 @@ public class PlanAnalysisIssue917Tests
         Assert.Equal(PlanWarningSeverity.Warning, warning.Severity);
     }
 
-    /// <summary>PAGEIOLATCH is a read from disk, so a spill alone does not claim it: with no operator
-    /// reading a page, the wait keeps its share of elapsed time, 873 ms of 26,819 ms.</summary>
+    /// <summary>PAGEIOLATCH is a read from a table, and no operator here read one: the Sort's read-ahead
+    /// pages are its spill's. So the wait is split over every operator that is not an exchange, on
+    /// their worker threads, and 873 ms of it is 0.4 percent of 26,819 ms (#1003).</summary>
     [Fact]
     public void APageIoLatchWait_IsStillNotMatchedToASpill()
     {
         var stmt = SpillStatement("IO_COMPLETION");
 
         var benefit = Assert.Single(stmt.WaitBenefits, b => b.WaitType == "PAGEIOLATCH_EX");
-        Assert.Equal(3.3, benefit.MaxBenefitPercent);
+        Assert.Equal(0.4, benefit.MaxBenefitPercent);
     }
 
     // 3. One parallel efficiency

@@ -268,22 +268,25 @@ public static partial class PlanAnalyzer
         if (!cfg.IsRuleDisabled(7))
             foreach (var w in node.Warnings.ToList())
             {
-                if (w.SpillDetails == null)
+                if (!IsSpillWarning(w))
                     continue;
 
-                var isExchangeSpill = w.SpillDetails.SpillType == "Exchange";
-
-                if (isExchangeSpill)
+                if (IsExchangeSpill(w, node))
                 {
-                    // Exchange spills: severity based on write count since timing is unreliable
-                    var writes = w.SpillDetails.WritesToTempDb;
+                    // Exchange spills: severity based on write count since timing is unreliable.
+                    // A bare SpillToTempDb has no count of its own: it takes the one beside it.
+                    var writes = w.SpillDetails?.WritesToTempDb
+                        ?? node.Warnings.Max(x => x.SpillDetails?.SpillType == "Exchange" ? x.SpillDetails.WritesToTempDb : 0);
                     if (writes >= 1_000_000)
                         w.Severity = PlanWarningSeverity.Critical;
                     else if (writes >= 10_000)
                         w.Severity = PlanWarningSeverity.Warning;
 
                     // Surface Parallelism operator time when available (actual plans)
-                    if (node.ActualElapsedMs > 0)
+                    // A bare SpillToTempDb beside an Exchange Spill is the same spill, and that line says it.
+                    var saidBeside = w.SpillDetails == null
+                        && node.Warnings.Any(x => x.SpillDetails?.SpillType == "Exchange");
+                    if (!saidBeside && node.ActualElapsedMs > 0)
                     {
                         var operatorMs = GetParallelismOperatorElapsedMs(node);
                         var stmtMs = stmt.QueryTimeStats?.ElapsedTimeMs ?? 0;
