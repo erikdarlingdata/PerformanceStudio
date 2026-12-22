@@ -67,41 +67,8 @@ public static class ReproScriptBuilder
             warnings.Add("Plan XML not available: parameters could not be extracted");
         }
 
-        /* Plan XML is untrusted input: names, types, and compiled values come straight
-           off ParameterList attributes. Drop parameters whose name or type isn't a
-           plausible T-SQL token before anything is interpolated — the name lands in
-           the warning comment and the sp_executesql assignment list. */
-        var validParameters = parameters
-            .Where(p => IsValidParameterName(p.Name) && IsValidDataType(p.DataType))
-            .ToList();
-
-        /* A batch's plan lists each statement's parameters: a parameter once for every
-           statement that uses it, and each auto-parameterized statement's own @0 or @1,
-           typed by that statement's literal. Declare each name once; a second declaration
-           fails the script. A name that the statements give different types can't be
-           declared once, so it is left out. Those statements are usually literal text
-           that doesn't use the name. */
-        var parameterGroups = validParameters
-            .GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        var conflictingNames = parameterGroups
-            .Where(g => g.Select(p => p.DataType).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1)
-            .Select(g => g.Key)
-            .ToList();
-        var declarableGroups = parameterGroups
-            .Where(g => !conflictingNames.Contains(g.Key, StringComparer.OrdinalIgnoreCase))
-            .ToList();
-
-        /* Statements recompiled at different times can carry different compiled values for
-           the same parameter, and some carry none. Use the first value that can go into
-           the script as it is, and say so when the statements disagree. */
-        var safeParameters = declarableGroups
-            .Select(g => g.FirstOrDefault(p => !string.IsNullOrEmpty(p.CompiledValue) && IsSafeLiteral(p.CompiledValue)) ?? g.First())
-            .ToList();
-        var differingValueNames = declarableGroups
-            .Where(g => g.Select(p => p.CompiledValue).Where(v => !string.IsNullOrEmpty(v)).Distinct(StringComparer.Ordinal).Count() > 1)
-            .Select(g => g.Key)
-            .ToList();
+        var (cleanedQuery, externalNames, validParameters, safeParameters, conflictingNames, differingValueNames) =
+            SelectParameters(queryText, parameters);
 
         /* Check for temp tables and table variables in query text */
         var tempTableWarnings = DetectTempTablesAndTableVariables(queryText);
@@ -144,14 +111,14 @@ public static class ReproScriptBuilder
 
         /* Check for local variables: query has parameter prefix but plan has no/few parameters */
         var trimmedQuery = queryText.Trim();
-        var cleanedQuery = StripParameterPrefix(trimmedQuery);
         if (trimmedQuery.StartsWith("(@", StringComparison.Ordinal) && parameters.Count == 0 && !string.IsNullOrEmpty(planXml))
         {
             warnings.Add("Query has parameter declarations but no parameters found in plan. This typically indicates local variables without sniffed values.");
         }
 
         /* Check for @variables in query text that aren't in the extracted parameters */
-        var unresolvedVars = FindUnresolvedVariables(cleanedQuery, parameters);
+        var extractedNames = new HashSet<string>(parameters.Select(p => p.Name), StringComparer.OrdinalIgnoreCase);
+        var unresolvedVars = externalNames.Where(n => !extractedNames.Contains(n)).ToList();
         if (unresolvedVars.Count > 0)
         {
             warnings.Add($"Variables in query without values: {string.Join(", ", unresolvedVars)}. These may be local variables: fill in values before executing.");
@@ -181,6 +148,133 @@ public static class ReproScriptBuilder
         sb.AppendLine("*/");
         sb.AppendLine();
 
+        /* The session settings are a batch of their own: CREATE PROCEDURE, VIEW and the like
+           must be the first statement in theirs. */
+        sb.Append(BuildSessionSettings(databaseName, planXml, isolationLevel, isAzureSqlDb));
+        sb.AppendLine("GO");
+        sb.AppendLine();
+
+        if (safeParameters.Count > 0)
+        {
+            sb.AppendLine(BuildWrapper(cleanedQuery, safeParameters));
+        }
+        else
+        {
+            if (string.IsNullOrEmpty(planXml))
+            {
+                sb.AppendLine("/* Parameters unknown — plan XML not available */");
+            }
+            else if (parameters.Count == 0)
+            {
+                sb.AppendLine("/* No parameter values found in the plan */");
+            }
+            else if (droppedCount > 0 || conflictingNames.Count > 0)
+            {
+                sb.AppendLine("/* No parameters declared: see the warnings above */");
+            }
+            else
+            {
+                sb.AppendLine("/* No parameters declared: the query text needs none of the plan's parameters */");
+            }
+
+            sb.AppendLine(cleanedQuery);
+            if (!cleanedQuery.EndsWith(';'))
+            {
+                sb.AppendLine(";");
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// What a capture run sends for a batch: the session settings, to go as a batch of their
+    /// own on the same connection, and the query, wrapped in <c>sp_executesql</c> only when it
+    /// needs a parameter from the plan and as typed otherwise (#829).
+    /// </summary>
+    internal static (string SessionSettings, string Query) BuildExecutionScripts(
+        string queryText,
+        string? databaseName,
+        string? planXml,
+        string? isolationLevel,
+        bool isAzureSqlDb)
+    {
+        var parameters = string.IsNullOrEmpty(planXml)
+            ? new List<QueryParameter>()
+            : ExtractParametersFromPlan(planXml);
+        var selection = SelectParameters(queryText, parameters);
+
+        return (
+            BuildSessionSettings(databaseName, planXml, isolationLevel, isAzureSqlDb),
+            selection.Declared.Count > 0
+                ? BuildWrapper(selection.Query, selection.Declared)
+                : selection.Query);
+    }
+
+    /// <summary>Which of the plan's parameters the wrapper declares for a query text.</summary>
+    private sealed record ParameterSelection(
+        string Query,
+        List<string> ExternalNames,
+        List<QueryParameter> Valid,
+        List<QueryParameter> Declared,
+        List<string> ConflictingNames,
+        List<string> DifferingValueNames);
+
+    private static ParameterSelection SelectParameters(string queryText, List<QueryParameter> parameters)
+    {
+        /* Plan XML is untrusted input: names, types, and compiled values come straight
+           off ParameterList attributes. Drop parameters whose name or type isn't a
+           plausible T-SQL token before anything is interpolated — the name lands in
+           the warning comment and the sp_executesql assignment list. */
+        var validParameters = parameters
+            .Where(p => IsValidParameterName(p.Name) && IsValidDataType(p.DataType))
+            .ToList();
+
+        /* A parameter is declared by the wrapper only when the text uses its name and does not
+           declare it (#829). The plan also lists a batch's own local variables, and the @0 and
+           @1 that simple parameterization made up for literal text. */
+        var cleanedQuery = StripParameterPrefix(queryText.Trim());
+        var externalNames = ExternalVariables.Find(cleanedQuery);
+        var wanted = new HashSet<string>(externalNames, StringComparer.OrdinalIgnoreCase);
+
+        /* A batch's plan lists each statement's parameters: a parameter once for every
+           statement that uses it, and each auto-parameterized statement's own @0 or @1,
+           typed by that statement's literal. Declare each name once; a second declaration
+           fails the script. A name that the statements give different types can't be
+           declared once, so it is left out. */
+        var parameterGroups = validParameters
+            .Where(p => wanted.Contains(p.Name))
+            .GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var conflictingNames = parameterGroups
+            .Where(g => g.Select(p => p.DataType).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1)
+            .Select(g => g.Key)
+            .ToList();
+        var declarableGroups = parameterGroups
+            .Where(g => !conflictingNames.Contains(g.Key, StringComparer.OrdinalIgnoreCase))
+            .ToList();
+
+        /* Statements recompiled at different times can carry different compiled values for
+           the same parameter, and some carry none. Use the first value that can go into
+           the script as it is, and say so when the statements disagree. */
+        var safeParameters = declarableGroups
+            .Select(g => g.FirstOrDefault(p => !string.IsNullOrEmpty(p.CompiledValue) && IsSafeLiteral(p.CompiledValue)) ?? g.First())
+            .ToList();
+        var differingValueNames = declarableGroups
+            .Where(g => g.Select(p => p.CompiledValue).Where(v => !string.IsNullOrEmpty(v)).Distinct(StringComparer.Ordinal).Count() > 1)
+            .Select(g => g.Key)
+            .ToList();
+
+        return new ParameterSelection(
+            cleanedQuery, externalNames, validParameters, safeParameters, conflictingNames, differingValueNames);
+    }
+
+    /// <summary>USE, the plan's SET options, the isolation level and NOCOUNT, one per line.</summary>
+    private static string BuildSessionSettings(
+        string? databaseName, string? planXml, string? isolationLevel, bool isAzureSqlDb)
+    {
+        var sb = new StringBuilder();
+
         /* USE database (skip for Azure SQL DB — USE is invalid there).
            Double any ']' in the identifier so names like 'cool]stuff' still parse. Line breaks
            in the name stay: a client that splits batches correctly never splits inside brackets. */
@@ -193,13 +287,9 @@ public static class ReproScriptBuilder
         /* SET options from plan XML (match the query's original execution context) */
         if (!string.IsNullOrEmpty(planXml))
         {
-            var setOptions = ExtractSetOptionsFromPlan(planXml);
-            if (setOptions.Count > 0)
+            foreach (var setOption in ExtractSetOptionsFromPlan(planXml))
             {
-                foreach (var setOption in setOptions)
-                {
-                    sb.AppendLine(setOption);
-                }
+                sb.AppendLine(setOption);
             }
         }
 
@@ -210,54 +300,34 @@ public static class ReproScriptBuilder
                 sb.AppendLine($"SET TRANSACTION ISOLATION LEVEL {upper};");
         }
         sb.AppendLine("SET NOCOUNT ON;");
-        sb.AppendLine();
 
-        /* Query body — wrap in sp_executesql if parameters found. Values that
-           aren't a single self-contained literal are emitted as ? so a crafted
-           plan can't splice statements into the generated batch. */
-        if (safeParameters.Count > 0)
-        {
-            /* Build parameter declaration and value assignment */
-            var paramDecl = string.Join(", ", safeParameters.Select(p => $"{p.Name} {p.DataType}"));
-            var paramValues = safeParameters.Select(p =>
-            {
-                /* Use ? for missing or unsafe values so query can't accidentally run
-                   with wrong data */
-                var value = string.IsNullOrEmpty(p.CompiledValue) || !IsSafeLiteral(p.CompiledValue)
-                    ? "?"
-                    : p.CompiledValue;
-                return $"    {p.Name} = {value}";
-            });
+        return sb.ToString();
+    }
 
-            sb.AppendLine("EXECUTE sys.sp_executesql");
-            sb.AppendLine($"    N'{EscapeSqlString(cleanedQuery)}',");
-            sb.AppendLine($"    N'{EscapeSqlString(paramDecl)}',");
-            sb.AppendLine(string.Join("," + Environment.NewLine, paramValues) + ";");
-        }
-        else if (!string.IsNullOrEmpty(planXml))
+    /// <summary>
+    /// The <c>sp_executesql</c> call for a query and its parameters. Values that aren't a single
+    /// self-contained literal are emitted as ? so a crafted plan can't splice statements into the
+    /// generated batch.
+    /// </summary>
+    private static string BuildWrapper(string query, List<QueryParameter> parameters)
+    {
+        /* Build parameter declaration and value assignment */
+        var paramDecl = string.Join(", ", parameters.Select(p => $"{p.Name} {p.DataType}"));
+        var paramValues = parameters.Select(p =>
         {
-            /* Plan was available but had no parameters — query is not parameterized —
-               or none of its parameters could be declared, and the warnings say why. */
-            sb.AppendLine(parameters.Count == 0
-                ? "/* No parameter values found in the plan */"
-                : "/* No parameters declared: see the warnings above */");
-            sb.AppendLine(cleanedQuery);
-            if (!cleanedQuery.EndsWith(';'))
-            {
-                sb.AppendLine(";");
-            }
-        }
-        else
-        {
-            /* No plan available at all */
-            sb.AppendLine("/* Parameters unknown — plan XML not available */");
-            sb.AppendLine(cleanedQuery);
-            if (!cleanedQuery.EndsWith(';'))
-            {
-                sb.AppendLine(";");
-            }
-        }
+            /* Use ? for missing or unsafe values so query can't accidentally run
+               with wrong data */
+            var value = string.IsNullOrEmpty(p.CompiledValue) || !IsSafeLiteral(p.CompiledValue)
+                ? "?"
+                : p.CompiledValue;
+            return $"    {p.Name} = {value}";
+        });
 
+        var sb = new StringBuilder();
+        sb.AppendLine("EXECUTE sys.sp_executesql");
+        sb.AppendLine($"    N'{EscapeSqlString(query)}',");
+        sb.AppendLine($"    N'{EscapeSqlString(paramDecl)}',");
+        sb.Append(string.Join("," + Environment.NewLine, paramValues) + ";");
         return sb.ToString();
     }
 
@@ -505,26 +575,6 @@ public static class ReproScriptBuilder
     }
 
     private static bool IsSafeLiteral(string value) => ParameterSubstitution.IsSafeLiteral(value);
-
-    /// <summary>
-    /// Finds @variables in query text that aren't in the extracted parameter list.
-    /// These are likely local variables without sniffed values.
-    /// </summary>
-    private static List<string> FindUnresolvedVariables(string queryText, List<QueryParameter> parameters)
-    {
-        var unresolved = new List<string>();
-        var extractedNames = new HashSet<string>(parameters.Select(p => p.Name), StringComparer.OrdinalIgnoreCase);
-
-        /* Names the statement reads, minus system functions (@@ROWCOUNT), literals, quoted names
-           and comments, which ParameterSubstitution skips */
-        foreach (var varName in ParameterSubstitution.FindVariableNames(queryText))
-        {
-            if (!extractedNames.Contains(varName))
-                unresolved.Add(varName);
-        }
-
-        return unresolved;
-    }
 }
 
 /// <summary>

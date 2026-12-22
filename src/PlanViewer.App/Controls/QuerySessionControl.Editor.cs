@@ -111,6 +111,8 @@ public partial class QuerySessionControl : UserControl
             var text = GetCurrentBatch();
             if (!string.IsNullOrWhiteSpace(text))
                 await CaptureAndShowPlan(estimated: false, queryTextOverride: text);
+            else
+                SetStatus("There is no batch to run at the cursor");
         };
 
         // Schema lookup items
@@ -494,21 +496,25 @@ public partial class QuerySessionControl : UserControl
 
     /// <summary>
     /// The batch the caret is in, cut by the same splitter the executors use, so a GO inside a
-    /// comment or a string is not a boundary and "GO 5" is one. A caret on a batch's GO line, or
-    /// in blank space after it, belongs to that batch; one past the last batch gets the last.
+    /// comment or a string is not a boundary and "GO 5" is one. A caret on a batch's GO line
+    /// belongs to that batch, and one on any line after it belongs to the next; one past the last
+    /// GO line gets the batch above it. Null when there is nothing to run there: a GO 0 block, or
+    /// the second of two GO lines. A neighbour never runs in its place (#829).
     /// </summary>
     internal static string? CurrentBatchAt(string text, int caretOffset)
     {
-        var batches = SqlBatchSplitter.Split(text);
+        var batches = SqlBatchSplitter.SplitWithSkipped(text);
         if (batches.Count == 0) return null;
 
-        foreach (var batch in batches)
-        {
-            if (caretOffset <= batch.SeparatorEndOffset)
-                return batch.Text;
-        }
+        /* Exclusive: the offset just past a GO line is the next line's first column. */
+        var index = 0;
+        while (index < batches.Count - 1 && caretOffset >= batches[index].SeparatorEndOffset)
+            index++;
 
-        return batches[^1].Text;
+        if (index > 0 && index == batches.Count - 1 && batches[index].Text.Length == 0)
+            index--;
+
+        return batches[index].Text.Length == 0 ? null : batches[index].Text;
     }
 
     /// <summary>How long an ordinary message — progress, or something that worked — stays up.</summary>
