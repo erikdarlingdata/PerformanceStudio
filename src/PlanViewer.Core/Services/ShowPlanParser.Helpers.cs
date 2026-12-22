@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using PlanViewer.Core.Models;
 
@@ -13,10 +14,11 @@ public static partial class ShowPlanParser
     /// Strips the internal padding and hex session suffix from temp table names.
     /// SQL Server internally pads #temp names with underscores to 116 chars, then appends a hex suffix.
     /// e.g. "#comment_sil_vous_plait_______________________________0000000000A86" → "#comment_sil_vous_plait"
+    /// A global ##temp table gets neither, so its name is left as it is.
     /// </summary>
     internal static string CleanTempTableName(string name)
     {
-        if (name.Length == 0 || name[0] != '#') return name;
+        if (name.Length == 0 || name[0] != '#' || name.StartsWith("##", StringComparison.Ordinal)) return name;
 
         // Find the end of the real name: trim trailing hex suffix, then trailing underscores
         // The hex suffix is 8-16 hex chars at the end; the padding is consecutive underscores before it
@@ -78,11 +80,40 @@ public static partial class ShowPlanParser
 
     private static string FormatColumnRef(XElement colRef)
     {
-        var col = colRef.Attribute("Column")?.Value ?? "";
-        var tbl = colRef.Attribute("Table")?.Value ?? "";
-        var result = string.IsNullOrEmpty(tbl) ? col : $"{tbl}.{col}";
-        return result.Replace("[", "").Replace("]", "");
+        var col = UnbracketName(colRef.Attribute("Column")?.Value);
+        var tbl = UnbracketName(colRef.Attribute("Table")?.Value);
+        return string.IsNullOrEmpty(tbl) ? col : $"{tbl}.{col}";
     }
+
+    /// <summary>A showplan name part without its brackets: "[a]]b]" is the name a]b.</summary>
+    internal static string UnbracketName(string? value)
+    {
+        if (value == null) return "";
+        return value.Length >= 2 && value[0] == '[' && value[^1] == ']'
+            ? value[1..^1].Replace("]]", "]")
+            : value;
+    }
+
+    /// <summary><see cref="UnbracketName"/> for an optional attribute: null when the plan leaves it out.</summary>
+    private static string? UnbracketOptional(string? value) =>
+        value == null ? null : UnbracketName(value);
+
+    private static readonly Regex BracketedPartRegex = new(
+        @"\[(?:[^\]]|\]\])*\]",
+        RegexOptions.NonBacktracking);
+
+    /// <summary>Unquotes each part of a several-part name on its own: "[db].[dbo].[f]" is db.dbo.f.</summary>
+    private static string UnbracketMultiPart(string value) =>
+        BracketedPartRegex.Replace(value, part => UnbracketName(part.Value));
+
+    private static string BracketName(string name) => "[" + name.Replace("]", "]]") + "]";
+
+    /// <summary>The table reference that an Object or a ColumnReference element names.</summary>
+    private static (string Database, string Schema, string Table, string Alias) TableIdentity(XElement el) =>
+        (UnbracketName(el.Attribute("Database")?.Value),
+         UnbracketName(el.Attribute("Schema")?.Value),
+         CleanTempTableName(UnbracketName(el.Attribute("Table")?.Value)),
+         UnbracketName(el.Attribute("Alias")?.Value));
 
     private static double ParseDouble(string? value)
     {

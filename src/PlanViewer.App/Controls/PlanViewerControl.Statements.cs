@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Data.Converters;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -10,6 +11,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Models;
+using PlanViewer.Core.Output;
 using PlanViewer.Core.Services;
 
 namespace PlanViewer.App.Controls;
@@ -70,40 +72,41 @@ public partial class PlanViewerControl : UserControl
             Header = GridHeader("Query", "Statement text: hover a row for the full text"),
             CellTemplate = queryTemplate,
             Width = new DataGridLength(1, DataGridLengthUnitType.Star),
-            MinWidth = 150,
+            MinWidth = 120,
             IsReadOnly = true
         });
 
         if (hasActualTimes)
         {
-            StatementsGrid.Columns.Add(new DataGridTextColumn
+            StatementsGrid.Columns.Add(new TimeColumn
             {
                 Header = GridHeader("CPU", "CPU time (ms)"),
                 Binding = new Avalonia.Data.Binding("CpuDisplay"),
-                Width = new DataGridLength(76),
-                MinWidth = 76,
+                Width = new DataGridLength(90),
+                MinWidth = 90,
                 IsReadOnly = true,
-                CustomSortComparer = new LongComparer(r => r.CpuMs)
+                // A statement with no times has an empty cell, which sorts below 0ms.
+                CustomSortComparer = new LongComparer(r => r.HasTimes ? r.CpuMs : -1)
             });
-            StatementsGrid.Columns.Add(new DataGridTextColumn
+            StatementsGrid.Columns.Add(new TimeColumn
             {
                 Header = GridHeader("Elapsed", "Elapsed time (ms)"),
                 Binding = new Avalonia.Data.Binding("ElapsedDisplay"),
                 Width = new DataGridLength(92),
                 MinWidth = 92,
                 IsReadOnly = true,
-                CustomSortComparer = new LongComparer(r => r.ElapsedMs)
+                CustomSortComparer = new LongComparer(r => r.HasTimes ? r.ElapsedMs : -1)
             });
         }
 
         if (hasUdf)
         {
-            StatementsGrid.Columns.Add(new DataGridTextColumn
+            StatementsGrid.Columns.Add(new TimeColumn
             {
                 Header = GridHeader("UDF", "Scalar UDF elapsed time (ms)"),
                 Binding = new Avalonia.Data.Binding("UdfDisplay"),
-                Width = new DataGridLength(76),
-                MinWidth = 76,
+                Width = new DataGridLength(90),
+                MinWidth = 90,
                 IsReadOnly = true,
                 CustomSortComparer = new LongComparer(r => r.UdfMs)
             });
@@ -153,20 +156,28 @@ public partial class PlanViewerControl : UserControl
             if (string.IsNullOrWhiteSpace(fullText))
                 fullText = $"Statement {i + 1}";
 
+            /* The cell starts at the first text: a statement the plan records with the previous one's ";" and the blank
+               lines after it would otherwise show nothing of itself. */
+            var previewText = FromFirstText(fullText);
+
             /* A body statement gets its module name in front ("dbo.Proc > SELECT ...") in both
                the cell and its tooltip — display only. Copy/open-in-editor read
                row.Statement.StatementText and hand out the statement exactly as the plan
                recorded it, prefix-free. */
             if (!string.IsNullOrEmpty(statements[i].ContainerPath))
+            {
                 fullText = $"{statements[i].ContainerPath} > {fullText}";
+                previewText = $"{statements[i].ContainerPath} > {previewText}";
+            }
 
-            var displayText = fullText.Length > 120 ? fullText[..120] + "..." : fullText;
+            var displayText = previewText.Length > 120 ? previewText[..120] + "..." : previewText;
 
             rows.Add(new StatementRow
             {
                 Index = i + 1,
                 QueryText = displayText,
                 FullQueryText = fullText,
+                HasTimes = stmt.QueryTimeStats != null,
                 CpuMs = stmt.QueryTimeStats?.CpuTimeMs ?? 0,
                 ElapsedMs = stmt.QueryTimeStats?.ElapsedTimeMs ?? 0,
                 UdfMs = stmt.QueryUdfElapsedTimeMs,
@@ -178,6 +189,15 @@ public partial class PlanViewerControl : UserControl
         }
 
         StatementsGrid.ItemsSource = rows;
+    }
+
+    /// <summary>The text from its first character that is not white space or ";". Comments are text.</summary>
+    private static string FromFirstText(string text)
+    {
+        var start = 0;
+        while (start < text.Length && (char.IsWhiteSpace(text[start]) || text[start] == ';'))
+            start++;
+        return start < text.Length ? text[start..] : text;
     }
 
     /// <summary>
@@ -218,25 +238,23 @@ public partial class PlanViewerControl : UserControl
     /// </summary>
     private void UpdateStatementMenuForSelection()
     {
-        var substitutable = StatementsGrid.SelectedItem is StatementRow row
-            && ParameterSubstitution.Apply(row.Statement.StatementText, row.Statement.Parameters)
-                .SubstitutionCount > 0;
+        var hasValues = StatementsGrid.SelectedItem is StatementRow row && RunnableStatement(row.Statement).HasValues;
 
         // Say so on the label rather than substituting silently: the text the plan records and the
         // text that will run are different things, and which one you just copied matters.
-        CopyStatementTextItem.Header = substitutable ? "Copy Query Text (with values)" : "Copy Query Text";
-        OpenStatementInEditorItem.Header = substitutable
+        CopyStatementTextItem.Header = hasValues ? "Copy Query Text (with values)" : "Copy Query Text";
+        OpenStatementInEditorItem.Header = hasValues
             ? "Open in Query Editor (with values)"
             : "Open in Query Editor";
 
-        ParameterizedStatementSeparator.IsVisible = substitutable;
-        CopyParameterizedStatementTextItem.IsVisible = substitutable;
+        ParameterizedStatementSeparator.IsVisible = hasValues;
+        CopyParameterizedStatementTextItem.IsVisible = hasValues;
     }
 
     private async void CopyStatementText_Click(object? sender, RoutedEventArgs e)
     {
         if (StatementsGrid.SelectedItem is not StatementRow row) return;
-        var text = RunnableStatementText(row.Statement);
+        var text = RunnableStatement(row.Statement).Text;
         if (string.IsNullOrEmpty(text)) return;
 
         await ClipboardHelper.TrySetTextAsync(this, text);
@@ -262,51 +280,24 @@ public partial class PlanViewerControl : UserControl
     private void OpenInEditor_Click(object? sender, RoutedEventArgs e)
     {
         if (StatementsGrid.SelectedItem is not StatementRow row) return;
-        var text = RunnableStatementText(row.Statement);
+        var text = RunnableStatement(row.Statement).Text;
         if (string.IsNullOrEmpty(text)) return;
 
         OpenInEditorRequested?.Invoke(this, text);
     }
 
     /// <summary>
-    /// The statement text with the plan's parameter values put back, or the text as-is when the plan
-    /// carries no values to put back.
+    /// What Copy Query Text and Open in Query Editor hand over for a statement, and whether it holds parameter
+    /// values. The menu and both actions read this one answer, so a label cannot disagree with its action.
+    /// The PLAN PER VALUE hint of a plan variant is left out, because a query that holds it can't run (#948).
     /// </summary>
-    private string RunnableStatementText(PlanStatement statement) =>
-        ParameterSubstitution.Apply(PlanOrCapturedStatementText(statement), statement.Parameters).Text;
+    private (string Text, bool HasValues) RunnableStatement(PlanStatement statement)
+    {
+        var substituted = ResultMapper.SubstituteParameters(
+            _recoveredStatementText ?? statement.StatementText, statement.Parameters);
 
-    /// <summary>
-    /// The text to hand the user for a statement: the plan's copy normally, the text this plan was
-    /// captured from when the plan's copy has been truncated (#502).
-    ///
-    /// <para>This used to read the plan and nothing else, on the reasoning that the query editor's
-    /// buffer is only right when the user just executed from that tab. That reasoning still holds
-    /// for the buffer — but this is not the buffer. It is the text handed to <c>LoadPlan</c> at the
-    /// moment the plan was captured, which is null for a plan opened from a file and is the stored
-    /// query for one opened from Query Store. When it is there, it is the same query the plan
-    /// describes, minus SQL Server's 4,000-character cap.</para>
-    ///
-    /// <para>Single-statement plans only. The captured text is the whole batch, and showplan records
-    /// no statement offsets, so for a multi-statement batch there is no way to tell which slice of it
-    /// belongs to the row the user picked — and handing back a confidently wrong statement is worse
-    /// than handing back a short one. Rule 39 says so on the plan either way.</para>
-    /// </summary>
-    private string PlanOrCapturedStatementText(PlanStatement statement) =>
-        statement.IsTextTruncated && !string.IsNullOrEmpty(_queryText) && IsSingleStatementPlan
-            ? _queryText!
-            : statement.StatementText;
-
-    /// <summary>
-    /// True when the plan holds exactly one statement — counted the way the grid counts, over
-    /// <see cref="_allStatements"/>.
-    ///
-    /// <para>Not <c>Batches</c>: that stops at the outer batch and does not descend into stored
-    /// procedure and UDF bodies, which the grid does list. A plan captured around
-    /// <c>EXEC dbo.SomeProc</c> has one batch statement and several rows, so counting batches would
-    /// call it single-statement and hand the outer EXEC back for a truncated body statement — the
-    /// confidently wrong answer this guard exists to prevent.</para>
-    /// </summary>
-    private bool IsSingleStatementPlan => _allStatements?.Count == 1;
+        return (PlanPerValueHint.Remove(substituted.Text), _recoveredTextHasLiterals || substituted.SubstitutionCount > 0);
+    }
 
     private static void CollectNodeWarnings(PlanNode node, List<PlanWarning> warnings)
     {
@@ -328,10 +319,35 @@ public partial class PlanViewerControl : UserControl
         CloseStatementsPanel();
     }
 
+    /// <summary>
+    /// A time cell. A value too long for the column, such as 119m 59s, ends in an ellipsis, and the
+    /// tooltip has all of it. An empty cell has no tooltip.
+    /// </summary>
+    private sealed class TimeColumn : DataGridTextColumn
+    {
+        private static readonly FuncValueConverter<string?, string?> NullWhenEmpty =
+            new(text => string.IsNullOrEmpty(text) ? null : text);
+
+        protected override Control GenerateElement(DataGridCell cell, object dataItem)
+        {
+            var element = base.GenerateElement(cell, dataItem);
+            if (element is TextBlock text)
+            {
+                text.TextTrimming = TextTrimming.CharacterEllipsis;
+                text.Bind(ToolTip.TipProperty, new Avalonia.Data.Binding(nameof(TextBlock.Text))
+                {
+                    RelativeSource = new Avalonia.Data.RelativeSource(Avalonia.Data.RelativeSourceMode.Self),
+                    Converter = NullWhenEmpty
+                });
+            }
+            return element;
+        }
+    }
+
     private void ShowStatementsPanel()
     {
-        /* Sized for the widest column set this grid builds: 40 + CPU 76 + Elapsed 92 + UDF 76 +
-           Critical 90 + Warnings 100 = 474, plus the Query column's 150 MinWidth, plus the always-
+        /* Sized for the widest column set this grid builds: 40 + CPU 90 + Elapsed 92 + UDF 90 +
+           Critical 90 + Warnings 100 = 502, plus the Query column's 120 MinWidth, plus the always-
            visible vertical scrollbar and the panel's right border. Anything narrower and the grid
            scrolls sideways on first open, which is the thing the column widths were widened to
            avoid. The splitter is still there for anyone who wants the space back. */

@@ -205,13 +205,15 @@ public class SqlBatchSplitterTests
     {
         var scripts = ActualPlanExecutor.BuildBatchScripts(
             "SELECT 1\nGO\nUSE other\nGO 2\nSELECT 3",
-            databaseName: "mydb", planXml: null, isolationLevel: null, isAzureSqlDb: false);
+            databaseName: "mydb", planXml: null, isolationLevel: null, isAzureSqlDb: false,
+            out var sessionSettings);
 
         Assert.Equal(3, scripts.Count);
         Assert.Equal(new[] { 1, 2, 1 }, scripts.Select(s => s.Batch.Repeat));
 
-        /* The first batch carries the header: the database it runs in. */
-        Assert.Contains("USE [mydb];", scripts[0].Script);
+        /* The database is set once, before the first batch, not inside it. */
+        Assert.Contains("USE [mydb];", sessionSettings);
+        Assert.Equal("SELECT 1", scripts[0].Script);
 
         /* Later batches run as written: no header, so a USE in the script is not undone. */
         Assert.Equal("USE other", scripts[1].Script);
@@ -224,7 +226,7 @@ public class SqlBatchSplitterTests
     public void TheActualPlanExecutorHasNothingToRunForAScriptOfOnlyGo()
     {
         Assert.Empty(ActualPlanExecutor.BuildBatchScripts(
-            "GO\nGO", "mydb", null, null, false));
+            "GO\nGO", "mydb", null, null, false, out _));
     }
 
     [Fact]
@@ -240,6 +242,74 @@ public class SqlBatchSplitterTests
             Assert.Equal("/* x\nGO\n*/ SELECT 2", QuerySessionControl.CurrentBatchAt(text, text.IndexOf("SELECT 2")));
             Assert.Equal("SELECT 3", QuerySessionControl.CurrentBatchAt(text, text.Length));
             Assert.Null(QuerySessionControl.CurrentBatchAt("GO", 0));
+        });
+    }
+
+    /// <summary>
+    /// #829: the offset just past a GO line is also the first offset of the next batch. A caret
+    /// there is in the next batch, so "Execute current batch" must not run the one above.
+    /// </summary>
+    [Theory]
+    [InlineData("\n", "GO")]
+    [InlineData("\r\n", "GO")]
+    [InlineData("\n", "GO 5")]
+    [InlineData("\r\n", "GO 5")]
+    public void ACaretBelongsToOneBatchOnly(string nl, string go)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var text = string.Join(nl, "DELETE dbo.T", go, "SELECT 1");
+            var goLine = text.IndexOf(go, System.StringComparison.Ordinal);
+            var select = text.IndexOf("SELECT 1", System.StringComparison.Ordinal);
+
+            Assert.Equal("SELECT 1", QuerySessionControl.CurrentBatchAt(text, select));
+            Assert.Equal("SELECT 1", QuerySessionControl.CurrentBatchAt(text, text.Length));
+
+            Assert.Equal("DELETE dbo.T", QuerySessionControl.CurrentBatchAt(text, 0));
+            Assert.Equal("DELETE dbo.T", QuerySessionControl.CurrentBatchAt(text, goLine));
+            Assert.Equal("DELETE dbo.T", QuerySessionControl.CurrentBatchAt(text, goLine + go.Length));
+
+            /* An empty line above GO is still the batch above; one below GO is the next. */
+            var spaced = string.Join(nl, "DELETE dbo.T", "", go, "", "SELECT 1");
+            var above = "DELETE dbo.T".Length + nl.Length;
+            var below = spaced.IndexOf(go, System.StringComparison.Ordinal) + go.Length + nl.Length;
+
+            Assert.Equal("DELETE dbo.T", QuerySessionControl.CurrentBatchAt(spaced, above));
+            Assert.Equal("SELECT 1", QuerySessionControl.CurrentBatchAt(spaced, below));
+            Assert.Equal("SELECT 1", QuerySessionControl.CurrentBatchAt(spaced, below + nl.Length));
+
+            /* A GO on the last line: the end of the text is on that line. */
+            var closed = string.Join(nl, "SELECT 1", go, "SELECT 2", go);
+            Assert.Equal("SELECT 2", QuerySessionControl.CurrentBatchAt(closed, closed.Length));
+            Assert.Null(QuerySessionControl.CurrentBatchAt(closed + nl, closed.Length + nl.Length));
+        });
+    }
+
+    /// <summary>
+    /// #829: where the caret's own stretch has nothing to run, no neighbour runs in its place.
+    /// </summary>
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public void ACaretWithNothingToRunDoesNotRunANeighbour(string nl)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var skipped = string.Join(nl, "SELECT 1", "GO", "SELECT 2", "GO 0", "DELETE dbo.T");
+            Assert.Null(QuerySessionControl.CurrentBatchAt(skipped, skipped.IndexOf("SELECT 2", System.StringComparison.Ordinal)));
+            Assert.Null(QuerySessionControl.CurrentBatchAt(skipped, skipped.IndexOf("GO 0", System.StringComparison.Ordinal)));
+            Assert.Equal("DELETE dbo.T", QuerySessionControl.CurrentBatchAt(skipped, skipped.Length));
+
+            var doubled = string.Join(nl, "SELECT 1", "GO", "GO", "DELETE dbo.T");
+            var secondGo = doubled.LastIndexOf("GO", System.StringComparison.Ordinal);
+            Assert.Equal("SELECT 1", QuerySessionControl.CurrentBatchAt(doubled, secondGo - nl.Length));
+            Assert.Null(QuerySessionControl.CurrentBatchAt(doubled, secondGo));
+            Assert.Equal("DELETE dbo.T", QuerySessionControl.CurrentBatchAt(doubled, secondGo + 2 + nl.Length));
+
+            var last = string.Join(nl, "DELETE dbo.T", "GO", "SELECT 2", "GO 0", "");
+            Assert.Null(QuerySessionControl.CurrentBatchAt(last, last.Length));
+
+            Assert.Null(QuerySessionControl.CurrentBatchAt(nl, 0));
         });
     }
 

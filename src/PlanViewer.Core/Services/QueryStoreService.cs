@@ -114,11 +114,66 @@ FROM sys.database_query_store_options;";
         CancellationToken ct = default,
         DateTime? startUtc = null, DateTime? endUtc = null)
     {
+        var (sql, parameters) = BuildTopPlansSql(topN, orderBy, hoursBack, filter, startUtc, endUtc);
+
+        var plans = new List<QueryStorePlan>();
+
+        await using var conn = new SqlConnection(connectionString);
+        await conn.OpenAsync(ct);
+        await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 120 };
+        foreach (var p in parameters)
+            cmd.Parameters.Add(p);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+
+        while (await reader.ReadAsync(ct))
+        {
+            var planXml = reader.IsDBNull(3) ? null : reader.GetString(3);
+            if (string.IsNullOrEmpty(planXml))
+                continue;
+
+            plans.Add(new QueryStorePlan
+            {
+                QueryId = reader.GetInt64(0),
+                PlanId = reader.GetInt64(1),
+                QueryText = reader.GetString(2),
+                PlanXml = planXml,
+                AvgCpuTimeUs = reader.GetDouble(4),
+                AvgDurationUs = reader.GetDouble(5),
+                AvgLogicalIoReads = reader.GetDouble(6),
+                AvgLogicalIoWrites = reader.GetDouble(7),
+                AvgPhysicalIoReads = reader.GetDouble(8),
+                AvgMemoryGrantPages = reader.GetDouble(9),
+                CountExecutions = reader.GetInt64(10),
+                TotalCpuTimeUs = reader.GetInt64(11),
+                TotalDurationUs = reader.GetInt64(12),
+                TotalLogicalIoReads = reader.GetInt64(13),
+                TotalLogicalIoWrites = reader.GetInt64(14),
+                TotalPhysicalIoReads = reader.GetInt64(15),
+                TotalMemoryGrantPages = reader.GetInt64(16),
+                LastExecutedUtc = ((DateTimeOffset)reader.GetValue(17)).UtcDateTime,
+                QueryHash = reader.IsDBNull(18) ? "" : reader.GetString(18),
+                QueryPlanHash = reader.IsDBNull(19) ? "" : reader.GetString(19),
+                ModuleName = reader.IsDBNull(20) ? "" : reader.GetString(20),
+                ExecutionTypeDesc = reader.IsDBNull(21) ? "" : reader.GetString(21),
+            });
+        }
+
+        return plans;
+    }
+
+    /// <summary>
+    /// Builds the T-SQL batch and parameters for <see cref="FetchTopPlansAsync"/>.
+    /// Split out of the fetch so tests can assert on the generated text.
+    /// </summary>
+    internal static (string Sql, List<SqlParameter> Parameters) BuildTopPlansSql(
+        int topN, string orderBy, int hoursBack, QueryStoreFilter? filter,
+        DateTime? startUtc, DateTime? endUtc)
+    {
         var key = orderBy.ToLowerInvariant();
 
-        // ROW_NUMBER order: pick the "best" plan per query_id.
-        // References pre-aggregated columns from #plan_stats temp table.
-        // avg- variants still rank by total CPU (most impactful plan).
+        // ROW_NUMBER order: pick the plan that stands for its query_id, by the metric that ranks
+        // the queries: a total for a total order, that total per execution for an avg- order.
+        // plan_id settles a tie. References pre-aggregated columns from #plan_stats temp table.
         var orderClause = key switch
         {
             "cpu"              => "ps.total_cpu_us",
@@ -128,6 +183,12 @@ FROM sys.database_query_store_options;";
             "physical-reads"   => "ps.total_physical_reads",
             "memory"           => "ps.total_memory_pages",
             "executions"       => "ps.total_executions",
+            "avg-cpu"            => "ps.total_cpu_us / NULLIF(ps.total_executions, 0)",
+            "avg-duration"       => "ps.total_duration_us / NULLIF(ps.total_executions, 0)",
+            "avg-reads"          => "ps.total_reads / NULLIF(ps.total_executions, 0)",
+            "avg-writes"         => "ps.total_writes / NULLIF(ps.total_executions, 0)",
+            "avg-physical-reads" => "ps.total_physical_reads / NULLIF(ps.total_executions, 0)",
+            "avg-memory"         => "ps.total_memory_pages / NULLIF(ps.total_executions, 0)",
             _ => "ps.total_cpu_us"
         };
 
@@ -154,10 +215,12 @@ FROM sys.database_query_store_options;";
         // Filters are applied in Phase 3 (BEFORE TOP N) so the user's target
         // query isn't excluded just because it's not in the top N by CPU.
         // Aliases here reference Phase 3's CTE: ps (#plan_stats),
-        // p (sys.query_store_plan), q (sys.query_store_query).
+        // p (sys.query_store_plan), q (sys.query_store_query) and, for the module,
+        // vm (#variant_modules).
         var filterClauses = new List<string>();
         var parameters = new List<SqlParameter>();
         var needsQueryJoin = false;
+        var needsVariantModuleJoin = false;
 
         if (filter?.QueryId != null)
         {
@@ -186,14 +249,15 @@ FROM sys.database_query_store_options;";
             var moduleVal = filter.ModuleName.Trim();
             if (moduleVal.Contains('%'))
             {
-                filterClauses.Add("AND OBJECT_SCHEMA_NAME(q.object_id) + N'.' + OBJECT_NAME(q.object_id) LIKE @filterModule");
+                filterClauses.Add($"AND OBJECT_SCHEMA_NAME({QueryObjectIdSql}) + N'.' + OBJECT_NAME({QueryObjectIdSql}) LIKE @filterModule");
             }
             else
             {
-                filterClauses.Add("AND OBJECT_SCHEMA_NAME(q.object_id) + N'.' + OBJECT_NAME(q.object_id) = @filterModule");
+                filterClauses.Add($"AND OBJECT_SCHEMA_NAME({QueryObjectIdSql}) + N'.' + OBJECT_NAME({QueryObjectIdSql}) = @filterModule");
             }
             parameters.Add(new SqlParameter("@filterModule", moduleVal));
             needsQueryJoin = true;
+            needsVariantModuleJoin = true;
         }
 
         var escapeBrackets = filter?.EscapeBrackets ?? false;
@@ -281,6 +345,8 @@ FROM sys.database_query_store_options;";
         var phase3QueryJoin = needsQueryJoin
             ? "    JOIN sys.query_store_query AS q ON p.query_id = q.query_id\n"
             : "";
+        if (needsVariantModuleJoin)
+            phase3QueryJoin += $"    {VariantModuleJoinSql}\n";
         var phase2ExecutionTypeClause = "";
         if (filter?.ExecutionTypeDescs?.Length > 0)
         {
@@ -292,19 +358,22 @@ FROM sys.database_query_store_options;";
                 parameters.Add(new SqlParameter($"@executionType{i}", filter.ExecutionTypeDescs[i]));
         }
 
-        // Time-range filter: always filter on interval start_time (indexed).
-        // The hoursBack fallback also uses interval start_time instead of
-        // rs.last_execution_time to avoid scanning all of runtime_stats.
+        // Time-range filter: an interval counts when it overlaps the window, so the one that was
+        // open when the window began is in, and one that ended exactly then is out. Query Store
+        // keeps no finer detail, so that interval counts whole. Every Query Store reader applies
+        // this rule. The columns are datetimeoffset in UTC, and so are the values compared with
+        // them. The hoursBack fallback filters the intervals too, instead of
+        // rs.last_execution_time, to avoid scanning all of runtime_stats.
         string intervalWhereClause;
         if (startUtc.HasValue && endUtc.HasValue)
         {
-            intervalWhereClause = "WHERE rsi.start_time >= @rangeStart AND rsi.start_time < @rangeEnd";
+            intervalWhereClause = "WHERE rsi.end_time > @rangeStart AND rsi.start_time < @rangeEnd";
             parameters.Add(new SqlParameter("@rangeStart", startUtc.Value));
             parameters.Add(new SqlParameter("@rangeEnd", endUtc.Value));
         }
         else
         {
-            intervalWhereClause = "WHERE rsi.start_time >= DATEADD(HOUR, -@hoursBack, GETUTCDATE())";
+            intervalWhereClause = "WHERE rsi.end_time > DATEADD(HOUR, -@hoursBack, GETUTCDATE())";
             parameters.Add(new SqlParameter("@hoursBack", hoursBack));
         }
 
@@ -329,6 +398,8 @@ FROM sys.database_query_store_options;";
         // date range parameters producing bad plans for different time windows.
         var sql = $@"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+
+{VariantModulesSql}
 
 /* Phase 1: Pre-filter matching interval IDs */
 DROP TABLE IF EXISTS #intervals;
@@ -409,7 +480,7 @@ WITH ranked AS (
              THEN ps.total_physical_reads / ps.total_executions ELSE 0 END AS avg_physical_reads,
         CASE WHEN ps.total_executions > 0
              THEN ps.total_memory_pages / ps.total_executions ELSE 0 END AS avg_memory_pages,
-        ROW_NUMBER() OVER (PARTITION BY p.query_id ORDER BY {orderClause} DESC) AS rn
+        ROW_NUMBER() OVER (PARTITION BY p.query_id ORDER BY {orderClause} DESC, ps.plan_id) AS rn
     FROM #plan_stats AS ps
     JOIN sys.query_store_plan AS p ON ps.plan_id = p.plan_id
 {phase3QueryJoin}    WHERE 1 = 1{filterSql}
@@ -435,7 +506,7 @@ SELECT TOP ({topN})
 INTO #top_plans
 FROM ranked AS r
 WHERE 1 = 1 {rnClause}
-ORDER BY {outerOrder} DESC;
+ORDER BY r.{outerOrder} DESC, r.plan_id;
 
 /* Phase 4: Hydrate winners with text, plan XML, and metadata */
 SELECT
@@ -460,60 +531,19 @@ SELECT
     CONVERT(varchar(18), q.query_hash, 1),
     CONVERT(varchar(18), p.query_plan_hash, 1),
     CASE
-        WHEN q.object_id <> 0
-        THEN OBJECT_SCHEMA_NAME(q.object_id) + N'.' + OBJECT_NAME(q.object_id)
+        WHEN {QueryObjectIdSql} <> 0
+        THEN OBJECT_SCHEMA_NAME({QueryObjectIdSql}) + N'.' + OBJECT_NAME({QueryObjectIdSql})
         ELSE N''
     END,
     tp.execution_type_desc
 FROM #top_plans AS tp
 JOIN sys.query_store_plan AS p ON tp.plan_id = p.plan_id
 JOIN sys.query_store_query AS q ON p.query_id = q.query_id
+{VariantModuleJoinSql}
 JOIN sys.query_store_query_text AS qt ON q.query_text_id = qt.query_text_id
-ORDER BY {outerOrder} DESC;";
+ORDER BY tp.{outerOrder} DESC, tp.plan_id;";
 
-        var plans = new List<QueryStorePlan>();
-
-        await using var conn = new SqlConnection(connectionString);
-        await conn.OpenAsync(ct);
-        await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 120 };
-        foreach (var p in parameters)
-            cmd.Parameters.Add(p);
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-
-        while (await reader.ReadAsync(ct))
-        {
-            var planXml = reader.IsDBNull(3) ? null : reader.GetString(3);
-            if (string.IsNullOrEmpty(planXml))
-                continue;
-
-            plans.Add(new QueryStorePlan
-            {
-                QueryId = reader.GetInt64(0),
-                PlanId = reader.GetInt64(1),
-                QueryText = reader.GetString(2),
-                PlanXml = planXml,
-                AvgCpuTimeUs = reader.GetDouble(4),
-                AvgDurationUs = reader.GetDouble(5),
-                AvgLogicalIoReads = reader.GetDouble(6),
-                AvgLogicalIoWrites = reader.GetDouble(7),
-                AvgPhysicalIoReads = reader.GetDouble(8),
-                AvgMemoryGrantPages = reader.GetDouble(9),
-                CountExecutions = reader.GetInt64(10),
-                TotalCpuTimeUs = reader.GetInt64(11),
-                TotalDurationUs = reader.GetInt64(12),
-                TotalLogicalIoReads = reader.GetInt64(13),
-                TotalLogicalIoWrites = reader.GetInt64(14),
-                TotalPhysicalIoReads = reader.GetInt64(15),
-                TotalMemoryGrantPages = reader.GetInt64(16),
-                LastExecutedUtc = ((DateTimeOffset)reader.GetValue(17)).UtcDateTime,
-                QueryHash = reader.IsDBNull(18) ? "" : reader.GetString(18),
-                QueryPlanHash = reader.IsDBNull(19) ? "" : reader.GetString(19),
-                ModuleName = reader.IsDBNull(20) ? "" : reader.GetString(20),
-                ExecutionTypeDesc = reader.IsDBNull(21) ? "" : reader.GetString(21),
-            });
-        }
-
-        return plans;
+        return (sql, parameters);
     }
 
     /// <summary>
@@ -531,16 +561,14 @@ ORDER BY {outerOrder} DESC;";
         var parameters = new List<SqlParameter>();
         parameters.Add(new SqlParameter("@queryHash", queryHash.Trim()));
 
-        string timeFilter;
+        var timeFilter = AggregateHistoryTimeFilter(startUtc.HasValue && endUtc.HasValue);
         if (startUtc.HasValue && endUtc.HasValue)
         {
-            timeFilter = "AND rsi.start_time >= @rangeStart AND rsi.start_time < @rangeEnd";
             parameters.Add(new SqlParameter("@rangeStart", startUtc.Value));
             parameters.Add(new SqlParameter("@rangeEnd", endUtc.Value));
         }
         else
         {
-            timeFilter = "AND rsi.start_time >= DATEADD(HOUR, -@hoursBack, GETUTCDATE())";
             parameters.Add(new SqlParameter("@hoursBack", hoursBack));
         }
 
@@ -584,6 +612,14 @@ ORDER BY {outerOrder} DESC;";
 
         return rows;
     }
+
+    /// <summary>
+    /// The history's window clause: the intervals that overlap the given range, or the last
+    /// @hoursBack hours.
+    /// </summary>
+    internal static string AggregateHistoryTimeFilter(bool hasRange) => hasRange
+        ? "AND rsi.end_time > @rangeStart AND rsi.start_time < @rangeEnd"
+        : "AND rsi.end_time > DATEADD(HOUR, -@hoursBack, GETUTCDATE())";
 
     /// <summary>
     /// Builds the per-plan-hash, per-interval history query for one query hash.
@@ -653,25 +689,7 @@ ORDER BY rsi.start_time, p.query_plan_hash;";
         int daysBack = 30,
         CancellationToken ct = default)
     {
-        var sql = @"
-SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
-
-SELECT
-    DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0) AS bucket_hour,
-    SUM(rs.avg_cpu_time * rs.count_executions) / 1000.0 AS total_cpu_ms,
-    SUM(rs.avg_duration * rs.count_executions) / 1000.0 AS total_duration_ms,
-    SUM(rs.avg_logical_io_reads * rs.count_executions) AS total_reads,
-    SUM(rs.avg_logical_io_writes * rs.count_executions) AS total_writes,
-    SUM(rs.avg_physical_io_reads * rs.count_executions) AS total_physical_reads,
-    SUM(rs.avg_query_max_used_memory * rs.count_executions) * 8.0 / 1024.0 AS total_memory_mb,
-    SUM(rs.count_executions) AS total_executions
-FROM sys.query_store_runtime_stats rs
-JOIN sys.query_store_runtime_stats_interval rsi
-    ON rs.runtime_stats_interval_id = rsi.runtime_stats_interval_id
-WHERE rsi.start_time >= DATEADD(DAY, -@daysBack, GETUTCDATE())
-AND   rs.first_execution_time >= DATEADD(DAY, -@daysBack, GETUTCDATE()) --performance: filter runtime_stats directly
-GROUP BY DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0)
-ORDER BY bucket_hour DESC;";
+        const string sql = TimeSliceSql;
 
         var rows = new List<QueryStoreTimeSlice>();
 
@@ -695,6 +713,7 @@ ORDER BY bucket_hour DESC;";
                 TotalPhysicalReads = reader.GetDouble(5),
                 TotalMemory = reader.GetDouble(6),
                 TotalExecutions = reader.GetInt64(7),
+                IntervalMinutes = reader.IsDBNull(8) ? null : reader.GetInt32(8),
             });
         }
 
@@ -702,6 +721,32 @@ ORDER BY bucket_hour DESC;";
         rows.Reverse();
         return rows;
     }
+
+    /// <summary>
+    /// The slicer's hourly buckets. An interval that was open when the range began is in, under
+    /// the hour it started, which is then before the range. The runtime_stats filter reaches one
+    /// day further back: an interval is at most a day long, so its rows are no older than that.
+    /// </summary>
+    internal const string TimeSliceSql = @"
+SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+
+SELECT
+    DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0) AS bucket_hour,
+    SUM(rs.avg_cpu_time * rs.count_executions) / 1000.0 AS total_cpu_ms,
+    SUM(rs.avg_duration * rs.count_executions) / 1000.0 AS total_duration_ms,
+    SUM(rs.avg_logical_io_reads * rs.count_executions) AS total_reads,
+    SUM(rs.avg_logical_io_writes * rs.count_executions) AS total_writes,
+    SUM(rs.avg_physical_io_reads * rs.count_executions) AS total_physical_reads,
+    SUM(rs.avg_query_max_used_memory * rs.count_executions) * 8.0 / 1024.0 AS total_memory_mb,
+    SUM(rs.count_executions) AS total_executions,
+    MIN(DATEDIFF(MINUTE, rsi.start_time, rsi.end_time)) AS interval_minutes
+FROM sys.query_store_runtime_stats rs
+JOIN sys.query_store_runtime_stats_interval rsi
+    ON rs.runtime_stats_interval_id = rsi.runtime_stats_interval_id
+WHERE rsi.end_time > DATEADD(DAY, -@daysBack, GETUTCDATE())
+AND   rs.first_execution_time >= DATEADD(DAY, -@daysBack - 1, GETUTCDATE()) --performance: filter runtime_stats directly
+GROUP BY DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0)
+ORDER BY bucket_hour DESC;";
 
     // ── Wait stats ─────────────────────────────────────────────────────────
 
@@ -714,26 +759,31 @@ ORDER BY bucket_hour DESC;";
     // ── Grouped fetches ──────────────────────────────────────────────────
 
     /// <summary>
-    /// Helper: resolves the metric alias used inside aggregation temp tables.
-    /// Returns (planStatsColumn, aggAlias) where planStatsColumn references #plan_stats
-    /// and aggAlias is the column name used in GROUP BY aggregation selects.
+    /// Helper: resolves the ranking metric of a grouped fetch. PlanStatsCol is the #plan_stats
+    /// column; PerExecution is true for the avg- metrics, which rank on that column divided by
+    /// total_executions.
     /// </summary>
-    private static (string PlanStatsCol, string AggAlias) ResolveGroupMetric(string orderBy)
+    private static (string PlanStatsCol, bool PerExecution) ResolveGroupMetric(string orderBy)
     {
         var key = orderBy.ToLowerInvariant();
         return key switch
         {
-            "cpu" or "avg-cpu"                       => ("total_cpu_us",        "total_cpu_us"),
-            "duration" or "avg-duration"             => ("total_duration_us",   "total_duration_us"),
-            "reads" or "avg-reads"                   => ("total_reads",         "total_reads"),
-            "writes" or "avg-writes"                 => ("total_writes",        "total_writes"),
-            "physical-reads" or "avg-physical-reads" => ("total_physical_reads","total_physical_reads"),
-            "memory" or "avg-memory"                 => ("total_memory_pages",  "total_memory_pages"),
-            "executions"                             => ("total_executions",    "total_executions"),
-            _ => ("total_cpu_us", "total_cpu_us"),
+            "cpu"                => ("total_cpu_us",         false),
+            "avg-cpu"            => ("total_cpu_us",         true),
+            "duration"           => ("total_duration_us",    false),
+            "avg-duration"       => ("total_duration_us",    true),
+            "reads"              => ("total_reads",          false),
+            "avg-reads"          => ("total_reads",          true),
+            "writes"             => ("total_writes",         false),
+            "avg-writes"         => ("total_writes",         true),
+            "physical-reads"     => ("total_physical_reads", false),
+            "avg-physical-reads" => ("total_physical_reads", true),
+            "memory"             => ("total_memory_pages",   false),
+            "avg-memory"         => ("total_memory_pages",   true),
+            "executions"         => ("total_executions",     false),
+            _ => ("total_cpu_us", false),
         };
     }
-
 
     /// <summary>
     /// Fetches the plan XML for a given query_plan_hash.

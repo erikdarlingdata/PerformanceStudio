@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient;
@@ -14,8 +16,6 @@ SELECT @@SERVERNAME,
        SERVERPROPERTY('ProductLevel'),
        SERVERPROPERTY('Edition');
 
-SELECT cpu_count, physical_memory_kb FROM sys.dm_os_sys_info;
-
 SELECT name, CAST(value_in_use AS bigint)
 FROM sys.configurations
 WHERE name IN (
@@ -23,6 +23,10 @@ WHERE name IN (
     'cost threshold for parallelism',
     'max server memory (MB)'
 );";
+
+    /* Read on its own: it needs VIEW SERVER STATE, and nothing above does. */
+    private const string HardwareQuery = @"
+SELECT cpu_count, physical_memory_kb FROM sys.dm_os_sys_info;";
 
     private const string DatabaseMetadataQuery = @"
 SELECT
@@ -45,18 +49,65 @@ SELECT name,
 FROM sys.database_scoped_configurations
 WHERE is_value_default = 0;";
 
+    /* SQL Server 2016 has no is_value_default: read every row and compare with Defaults2016. */
+    private const string ScopedConfigQuery2016 = @"
+SELECT name,
+       CAST(value AS nvarchar(256)),
+       CAST(value_for_secondary AS nvarchar(256))
+FROM sys.database_scoped_configurations;";
+
+    /// <summary>
+    /// The settings SQL Server 2016 has, with their defaults. A name that is not here is left
+    /// out on 2016, because nothing says whether somebody set it.
+    /// </summary>
+    private static readonly Dictionary<string, string> Defaults2016 = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["MAXDOP"] = "0",
+        ["LEGACY_CARDINALITY_ESTIMATION"] = "0",
+        ["PARAMETER_SNIFFING"] = "1",
+        ["QUERY_OPTIMIZER_HOTFIXES"] = "0"
+    };
+
     public static async Task<ServerMetadata> FetchServerMetadataAsync(
         string connectionString,
         bool isAzure,
         CancellationToken cancellationToken = default)
     {
-        var metadata = new ServerMetadata { IsAzure = isAzure };
-
         await using var conn = new SqlConnection(connectionString);
         await conn.OpenAsync(cancellationToken);
 
-        await using var cmd = new SqlCommand(ServerMetadataQuery, conn);
-        cmd.CommandTimeout = 10;
+        return await ReadServerMetadataAsync(conn, isAzure, cancellationToken);
+    }
+
+    /// <summary>The reads of <see cref="FetchServerMetadataAsync"/>, on an open connection.</summary>
+    internal static async Task<ServerMetadata> ReadServerMetadataAsync(
+        DbConnection conn,
+        bool isAzure,
+        CancellationToken cancellationToken)
+    {
+        var metadata = new ServerMetadata { IsAzure = isAzure };
+
+        await ReadInstanceAsync(conn, metadata, cancellationToken);
+
+        try
+        {
+            await ReadHardwareAsync(conn, metadata, cancellationToken);
+        }
+        catch (SqlException ex) when (!CancellationHelper.IsCancellation(ex, cancellationToken))
+        {
+            // CpuCount and PhysicalMemoryMB stay 0, which means unknown
+            metadata.HardwareUnavailable = true;
+        }
+
+        return metadata;
+    }
+
+    private static async Task ReadInstanceAsync(
+        DbConnection conn,
+        ServerMetadata metadata,
+        CancellationToken cancellationToken)
+    {
+        await using var cmd = CreateCommand(conn, ServerMetadataQuery);
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
 
         // Result set 1: server properties
@@ -68,15 +119,7 @@ WHERE is_value_default = 0;";
             metadata.Edition = reader.IsDBNull(3) ? null : reader.GetValue(3)?.ToString();
         }
 
-        // Result set 2: hardware
-        if (await reader.NextResultAsync(cancellationToken) &&
-            await reader.ReadAsync(cancellationToken))
-        {
-            metadata.CpuCount = reader.GetInt32(0);
-            metadata.PhysicalMemoryMB = reader.GetInt64(1) / 1024;
-        }
-
-        // Result set 3: configurations
+        // Result set 2: configurations
         if (await reader.NextResultAsync(cancellationToken))
         {
             while (await reader.ReadAsync(cancellationToken))
@@ -98,29 +141,75 @@ WHERE is_value_default = 0;";
                 }
             }
         }
-
-        return metadata;
     }
 
+    private static async Task ReadHardwareAsync(
+        DbConnection conn,
+        ServerMetadata metadata,
+        CancellationToken cancellationToken)
+    {
+        await using var cmd = CreateCommand(conn, HardwareQuery);
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+
+        if (await reader.ReadAsync(cancellationToken))
+        {
+            metadata.CpuCount = reader.GetInt32(0);
+            metadata.PhysicalMemoryMB = reader.GetInt64(1) / 1024;
+        }
+    }
+
+    /// <param name="server">
+    /// The facts <see cref="FetchServerMetadataAsync"/> read. Its product version alone says
+    /// whether there are scoped settings to read and which query reads them.
+    /// </param>
     public static async Task<DatabaseMetadata> FetchDatabaseMetadataAsync(
         string connectionString,
-        bool supportsScoped,
+        ServerMetadata server,
         CancellationToken cancellationToken = default)
     {
-        var db = new DatabaseMetadata();
-
-        var query = supportsScoped
-            ? DatabaseMetadataQuery + ScopedConfigQuery
-            : DatabaseMetadataQuery;
-
         await using var conn = new SqlConnection(connectionString);
         await conn.OpenAsync(cancellationToken);
 
-        await using var cmd = new SqlCommand(query, conn);
-        cmd.CommandTimeout = 10;
+        return await ReadDatabaseMetadataAsync(conn, server, cancellationToken);
+    }
+
+    /// <summary>The reads of <see cref="FetchDatabaseMetadataAsync"/>, on an open connection.</summary>
+    internal static async Task<DatabaseMetadata> ReadDatabaseMetadataAsync(
+        DbConnection conn,
+        ServerMetadata server,
+        CancellationToken cancellationToken)
+    {
+        var db = new DatabaseMetadata();
+
+        await ReadDatabaseRowAsync(conn, db, cancellationToken);
+
+        if (server.SupportsScopedConfigs)
+        {
+            /* A command of its own, so that its failure costs only the scoped settings. */
+            try
+            {
+                /* Major version 13 is SQL Server 2016. Azure SQL Database and Managed Instance
+                   report 12 and have is_value_default. */
+                db.NonDefaultScopedConfigs = await ReadScopedConfigsAsync(
+                    conn, is2016: server.MajorVersion == 13, cancellationToken);
+            }
+            catch (SqlException ex) when (!CancellationHelper.IsCancellation(ex, cancellationToken))
+            {
+                db.ScopedConfigsUnavailable = true;
+            }
+        }
+
+        return db;
+    }
+
+    private static async Task ReadDatabaseRowAsync(
+        DbConnection conn,
+        DatabaseMetadata db,
+        CancellationToken cancellationToken)
+    {
+        await using var cmd = CreateCommand(conn, DatabaseMetadataQuery);
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
 
-        // Result set 1: sys.databases
         if (await reader.ReadAsync(cancellationToken))
         {
             db.Name = reader.GetString(0);                          // name
@@ -133,22 +222,48 @@ WHERE is_value_default = 0;";
             db.IsAutoUpdateStatsAsyncOn = reader.GetBoolean(7);     // is_auto_update_stats_async_on
             db.IsParameterizationForced = reader.GetBoolean(8);     // is_parameterization_forced
         }
+    }
 
-        // Result set 2: scoped configs (optional)
-        if (supportsScoped &&
-            await reader.NextResultAsync(cancellationToken))
+    private static async Task<List<ScopedConfigItem>> ReadScopedConfigsAsync(
+        DbConnection conn,
+        bool is2016,
+        CancellationToken cancellationToken)
+    {
+        var configs = new List<ScopedConfigItem>();
+
+        await using var cmd = CreateCommand(conn, is2016 ? ScopedConfigQuery2016 : ScopedConfigQuery);
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+
+        while (await reader.ReadAsync(cancellationToken))
         {
-            while (await reader.ReadAsync(cancellationToken))
+            var item = new ScopedConfigItem
             {
-                db.NonDefaultScopedConfigs.Add(new ScopedConfigItem
-                {
-                    Name = reader.GetString(0),
-                    Value = reader.IsDBNull(1) ? "" : reader.GetString(1),
-                    ValueForSecondary = reader.IsDBNull(2) ? null : reader.GetString(2)
-                });
-            }
+                Name = reader.GetString(0),
+                Value = reader.IsDBNull(1) ? "" : reader.GetString(1),
+                ValueForSecondary = reader.IsDBNull(2) ? null : reader.GetString(2)
+            };
+
+            if (!is2016 || IsSetOn2016(item))
+                configs.Add(item);
         }
 
-        return db;
+        return configs;
+    }
+
+    /// <summary>
+    /// Whether a 2016 row differs from the default, for the primary or for the secondaries. A
+    /// NULL value_for_secondary means the secondaries use the primary's value.
+    /// </summary>
+    private static bool IsSetOn2016(ScopedConfigItem item) =>
+        Defaults2016.TryGetValue(item.Name, out var defaultValue)
+        && (item.Value != defaultValue
+            || (item.ValueForSecondary != null && item.ValueForSecondary != defaultValue));
+
+    private static DbCommand CreateCommand(DbConnection conn, string query)
+    {
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = query;
+        cmd.CommandTimeout = 10;
+        return cmd;
     }
 }

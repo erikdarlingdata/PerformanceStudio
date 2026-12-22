@@ -9,6 +9,7 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Models;
+using PlanViewer.Core.Services;
 
 namespace PlanViewer.App.Controls;
 
@@ -63,30 +64,56 @@ public partial class PlanViewerControl : UserControl
             }
 
             SelectNode(border, node);
-            ScrollNodeIntoView(node);
+            ScrollToNodeAfterLayout(node);
             return true;
         }
 
         return false;
     }
 
+    /// <summary>How many jumps to an operator have been asked for. Only the newest one scrolls.</summary>
+    private int _jumpCount;
+
     /// <summary>
-    /// Centres the operator in the viewport. Node coordinates are unscaled layout positions, so they
-    /// are multiplied by the zoom level to get canvas pixels; the offset is then clamped, because
-    /// asking a ScrollViewer for a negative offset on a plan smaller than the viewport just leaves
-    /// it where it was and looks like the navigation did nothing.
+    /// Centres the operator in the viewport once layout has caught up. A jump usually opens the
+    /// Properties panel first, which narrows the view, so a position worked out before that pass is
+    /// off by half the panel. Node coordinates are unscaled layout positions, so they are multiplied
+    /// by the zoom level to get canvas pixels.
     /// </summary>
-    private void ScrollNodeIntoView(PlanNode node)
+    /// <param name="node">The operator to centre.</param>
+    /// <param name="zoomFor">The zoom level the jump wants for a view of this width and height, or null to keep the zoom.</param>
+    private void ScrollToNodeAfterLayout(PlanNode node, Func<double, double, double>? zoomFor = null)
     {
-        var targetX = node.X * _zoomLevel - (PlanScrollViewer.Bounds.Width / 2);
-        var targetY = node.Y * _zoomLevel - (PlanScrollViewer.Bounds.Height / 2);
+        var jump = ++_jumpCount;
 
-        var maxX = Math.Max(0, PlanScrollViewer.Extent.Width - PlanScrollViewer.Viewport.Width);
-        var maxY = Math.Max(0, PlanScrollViewer.Extent.Height - PlanScrollViewer.Viewport.Height);
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            // A newer jump wins. A node that is off the canvas belongs to a statement or a plan that is gone.
+            if (jump != _jumpCount || !_nodeBorderMap.ContainsValue(node))
+                return;
 
-        PlanScrollViewer.Offset = new Vector(
-            Math.Clamp(targetX, 0, maxX),
-            Math.Clamp(targetY, 0, maxY));
+            PlanScrollViewer.UpdateLayout();
+            var view = PlanScrollViewer.Viewport;
+            if (view.Width <= 0 || view.Height <= 0)
+                return;
+
+            if (zoomFor != null)
+            {
+                SetZoom(zoomFor(view.Width, view.Height));
+                PlanScrollViewer.UpdateLayout();
+                view = PlanScrollViewer.Viewport;
+            }
+
+            var targetX = (node.X + PlanLayoutEngine.NodeWidth / 2) * _zoomLevel - view.Width / 2;
+            var targetY = (node.Y + PlanLayoutEngine.GetNodeHeight(node) / 2) * _zoomLevel - view.Height / 2;
+            var maxX = Math.Max(0, PlanScrollViewer.Extent.Width - view.Width);
+            var maxY = Math.Max(0, PlanScrollViewer.Extent.Height - view.Height);
+
+            PlanScrollViewer.Offset = new Vector(
+                Math.Clamp(targetX, 0, maxX),
+                Math.Clamp(targetY, 0, maxY));
+            UpdateMinimapViewportBox();
+        }, Avalonia.Threading.DispatcherPriority.Loaded);
     }
 
     private ContextMenu BuildNodeContextMenu(PlanNode node)
@@ -262,6 +289,8 @@ public partial class PlanViewerControl : UserControl
         // Middle mouse always pans; left-click pans only on empty canvas (not on nodes)
         if (isMiddle || (isLeft && !IsNodeAtPoint(e)))
         {
+            // Handling the press keeps Avalonia from moving the focus itself. No focus ring for a pointer.
+            Focus(NavigationMethod.Pointer);
             _isPanning = true;
             _panStart = point.Position;
             _panStartOffsetX = PlanScrollViewer.Offset.X;
@@ -327,6 +356,16 @@ public partial class PlanViewerControl : UserControl
             source = source.Parent as Control;
         }
         return false;
+    }
+
+    /// <summary>
+    /// A note about the plan's file, in the toolbar where a failed save reports. It stays until
+    /// a statement is drawn again.
+    /// </summary>
+    internal void ShowFileNotice(string text, string detail)
+    {
+        CostText.Text = text;
+        ToolTip.SetTip(CostText, detail);
     }
 
     private async void SavePlan_Click(object? sender, RoutedEventArgs e)

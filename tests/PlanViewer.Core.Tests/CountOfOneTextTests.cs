@@ -109,7 +109,7 @@ public class CountOfOneTextTests
     [Fact]
     public void IndexScript_OneIndex_ReadsSingular()
     {
-        var sql = DdlScripter.FormatIndexes("dbo.T", new[] { Index("PK_T", 1) });
+        var sql = DdlScripter.FormatIndexes(new TableName(null, "dbo", "T"), new[] { Index("PK_T", 1) });
 
         Assert.Contains("-- 1 index, 1 row", sql);
         Assert.DoesNotContain("(es)", sql);
@@ -118,7 +118,7 @@ public class CountOfOneTextTests
     [Fact]
     public void IndexScript_TwoIndexes_ReadsPlural()
     {
-        var sql = DdlScripter.FormatIndexes("dbo.T", new[] { Index("PK_T", 1000), Index("IX_T", 1000) });
+        var sql = DdlScripter.FormatIndexes(new TableName(null, "dbo", "T"), new[] { Index("PK_T", 1000), Index("IX_T", 1000) });
 
         Assert.Contains("-- 2 indexes, 1,000 rows", sql);
         Assert.DoesNotContain("(es)", sql);
@@ -134,8 +134,7 @@ public class CountOfOneTextTests
         IncludeColumns = "",
         FilterDefinition = null,
         RowCount = rowCount,
-        SizeMB = 1.5,
-        DataCompression = "NONE"
+        SizeMB = 1.5
     };
 
     // ---- The Key Lookup grade, the Lazy Spool message and the Wait Stats card ----------------

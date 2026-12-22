@@ -4,6 +4,8 @@ namespace PlanViewer.Cli.ReplSurface;
 
 internal static class McpPlanPathPolicy
 {
+    internal const string RefusedMessage = "Plan path is outside the allowed roots or does not exist.";
+
     private static readonly TimeSpan DefaultRootsTimeout = TimeSpan.FromSeconds(5);
 
     public static async ValueTask<McpAuthorizedPlanFile> OpenAsync(
@@ -21,7 +23,7 @@ internal static class McpPlanPathPolicy
         var roots = await GetEffectiveRootsAsync(clientRoots, timeout, cancellationToken).ConfigureAwait(false);
         var candidates = Path.IsPathFullyQualified(path)
             ? [path]
-            : roots.Select(root => Path.Combine(root, path));
+            : roots.Select(root => Path.Combine(root.Spellings[0], path));
 
         foreach (var candidate in candidates)
         {
@@ -37,7 +39,8 @@ internal static class McpPlanPathPolicy
             }
 
             // Never probe an absolute pathname until lexical containment has been established.
-            if (!roots.Any(root => IsWithinRoot(lexicalPath, root)) ||
+            // This check only refuses early. The opened handle's path decides, below.
+            if (!roots.Any(root => root.Spellings.Any(spelling => IsWithinRoot(lexicalPath, spelling))) ||
                 (OperatingSystem.IsWindows() && ContainsWindowsAlternateDataStream(lexicalPath)) ||
                 !Path.GetExtension(lexicalPath).Equals(".sqlplan", StringComparison.OrdinalIgnoreCase))
             {
@@ -57,7 +60,7 @@ internal static class McpPlanPathPolicy
                 var openedPath = OpenedFilePathResolver.GetFinalPath(stream);
                 if ((OperatingSystem.IsWindows() && ContainsWindowsAlternateDataStream(openedPath)) ||
                     !Path.GetExtension(openedPath).Equals(".sqlplan", StringComparison.OrdinalIgnoreCase) ||
-                    !roots.Any(root => IsWithinRoot(openedPath, root)))
+                    !roots.Any(root => IsWithinRoot(openedPath, root.FinalPath)))
                 {
                     await stream.DisposeAsync().ConfigureAwait(false);
                     continue;
@@ -72,16 +75,16 @@ internal static class McpPlanPathPolicy
             }
         }
 
-        throw new UnauthorizedAccessException("Plan path is outside the allowed roots or does not exist.");
+        throw new UnauthorizedAccessException(RefusedMessage);
     }
 
-    private static async ValueTask<IReadOnlyList<string>> GetEffectiveRootsAsync(
+    private static async ValueTask<IReadOnlyList<PlanRoot>> GetEffectiveRootsAsync(
         IMcpClientRoots clientRoots,
         TimeSpan timeout,
         CancellationToken cancellationToken)
     {
         if (!clientRoots.IsSupported && !clientRoots.HasSoftRoots)
-            return [ResolveExistingDirectory(Directory.GetCurrentDirectory())];
+            return [ResolveRoot(Directory.GetCurrentDirectory())];
 
         IReadOnlyList<McpClientRoot> advertisedRoots;
         using var timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -106,20 +109,22 @@ internal static class McpPlanPathPolicy
         cancellationToken.ThrowIfCancellationRequested();
         var roots = advertisedRoots
             .Where(root => root.Uri.IsAbsoluteUri && root.Uri.IsFile)
-            .Select(root => TryResolveExistingDirectory(root.Uri.LocalPath))
-            .OfType<string>()
-            .Distinct(PathComparison)
+            .Select(root => TryResolveRoot(root.Uri))
+            .OfType<PlanRoot>()
             .ToList();
         if (roots.Count == 0)
             throw new UnauthorizedAccessException("The client did not advertise a usable file root.");
         return roots;
     }
 
-    private static string? TryResolveExistingDirectory(string path)
+    private static PlanRoot? TryResolveRoot(Uri uri)
     {
+        if (HasEncodedParentSegment(uri.OriginalString))
+            return null;
+
         try
         {
-            return ResolveExistingDirectory(path);
+            return ResolveRoot(GetAdvertisedPath(uri.LocalPath, OperatingSystem.IsWindows()));
         }
         catch (Exception exception) when (exception is ArgumentException or IOException or UnauthorizedAccessException)
         {
@@ -127,43 +132,45 @@ internal static class McpPlanPathPolicy
         }
     }
 
-    private static string ResolveExistingDirectory(string path)
-    {
-        var fullPath = Path.GetFullPath(path);
-        var volumeRoot = Path.GetPathRoot(fullPath)
-            ?? throw new IOException("Root path has no filesystem root.");
-        var current = volumeRoot;
-        var relative = Path.GetRelativePath(volumeRoot, fullPath);
-        if (!relative.Equals(".", StringComparison.Ordinal))
+    // Uri compresses "%2E%2E" and "..%2F" as it parses, so such a root would name a folder above the
+    // one it spells. A folder name can hold neither, so the root is not used.
+    private static bool HasEncodedParentSegment(string uri) =>
+        uri.Split('/', '\\').Any(segment =>
         {
-            foreach (var segment in relative.Split(
-                         [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar],
-                         StringSplitOptions.RemoveEmptyEntries))
-            {
-                var directory = new DirectoryInfo(ResolveDirectoryEntry(current, segment));
-                if (!directory.Exists)
-                    throw new DirectoryNotFoundException("Root directory does not exist.");
-                current = directory.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? directory.FullName;
-            }
-        }
+            var decoded = Uri.UnescapeDataString(segment);
+            return decoded != segment && decoded.Split('/', '\\').Contains("..");
+        });
 
-        return Path.GetFullPath(current);
+    // Some clients send the drive colon encoded (file:///c%3A/...). Uri decodes it but then keeps the
+    // slash in front of the drive letter. LocalPath is already decoded, so nothing is decoded again.
+    internal static string GetAdvertisedPath(string localPath, bool isWindows) =>
+        isWindows && localPath is ['/', var drive, ':', '/', ..] && char.IsAsciiLetter(drive)
+            ? localPath[1..]
+            : localPath;
+
+    private static PlanRoot ResolveRoot(string path)
+    {
+        var advertised = Path.GetFullPath(path);
+        if (OperatingSystem.IsWindows() && IsWindowsDevicePath(advertised))
+            throw new IOException("A device path cannot be a root.");
+        if (!Directory.Exists(advertised))
+            throw new DirectoryNotFoundException("Root directory does not exist.");
+
+        var finalPath = OpenedFilePathResolver.GetDirectoryFinalPath(advertised);
+        return new PlanRoot(finalPath, GetRootSpellings(advertised, finalPath));
     }
 
-    private static string ResolveDirectoryEntry(string parent, string segment)
-    {
-        if (!OperatingSystem.IsWindows())
-            return Path.Combine(parent, segment);
+    // The ways a requested path may spell a root, the advertised one first. A root behind a link can
+    // also be named by where the link goes, but never by a UNC path the client did not advertise: a
+    // mapped drive's final path is such a share.
+    internal static IReadOnlyList<string> GetRootSpellings(string advertised, string finalPath) =>
+        finalPath.StartsWith(@"\\", StringComparison.Ordinal) ||
+        finalPath.Equals(advertised, StringComparison.Ordinal)
+            ? [advertised]
+            : [advertised, finalPath];
 
-        foreach (var entry in Directory.EnumerateDirectories(parent))
-        {
-            var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(entry));
-            if (name.Equals(segment, PathComparisonKind))
-                return entry;
-        }
-
-        throw new DirectoryNotFoundException("Root directory does not exist with the advertised casing.");
-    }
+    private static bool IsWindowsDevicePath(string path) =>
+        path.StartsWith(@"\\?\", StringComparison.Ordinal) || path.StartsWith(@"\\.\", StringComparison.Ordinal);
 
     private static bool IsWithinRoot(string candidate, string root)
     {
@@ -180,11 +187,6 @@ internal static class McpPlanPathPolicy
         return path.AsSpan(start).Contains(':');
     }
 
-    private static StringComparer PathComparison =>
-        PathComparisonKind == StringComparison.OrdinalIgnoreCase
-            ? StringComparer.OrdinalIgnoreCase
-            : StringComparer.Ordinal;
-
     private static StringComparison PathComparisonKind =>
         GetPathComparisonForPlatform(OperatingSystem.IsWindows(), OperatingSystem.IsMacOS());
 
@@ -195,6 +197,12 @@ internal static class McpPlanPathPolicy
             ? StringComparison.OrdinalIgnoreCase
             : StringComparison.Ordinal;
 }
+
+/// <summary>
+/// One root: the kernel's path for the folder, which an opened file must be inside, and the ways a
+/// request may spell it, which only decide whether a path is opened at all.
+/// </summary>
+internal sealed record PlanRoot(string FinalPath, IReadOnlyList<string> Spellings);
 
 internal sealed class McpAuthorizedPlanFile(FileStream stream, string label) : IAsyncDisposable
 {

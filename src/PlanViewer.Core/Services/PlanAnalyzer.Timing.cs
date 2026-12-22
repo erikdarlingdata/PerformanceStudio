@@ -57,6 +57,12 @@ public static partial class PlanAnalyzer
         if ((node.ActualExecutionMode ?? node.ExecutionMode) == "Batch")
             return node.ActualElapsedMs;
 
+        // A Gather Streams records the coordinator (thread 0) alone, and that elapsed time is the
+        // wall clock of the whole branch below. The exchange does next to no work of its own.
+        if (NodeTimeAttribution.IsExchangeOperator(node)
+            && node.PerThreadStats.Count > 0 && node.PerThreadStats.All(x => x.ThreadId == 0))
+            return 0;
+
         // Parallel plan with per-thread data: calculate self-time per thread
         if (node.PerThreadStats.Count > 1)
             return GetPerThreadOwnElapsed(node);

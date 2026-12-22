@@ -1,7 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="PlanViewer.App.Controls.ColumnFilterPopup"
-             Width="280">
+             Width="300">
     <Border Background="{DynamicResource BackgroundDarkBrush}"
             BorderBrush="{DynamicResource BorderBrush}"
             BorderThickness="1" CornerRadius="6">
@@ -18,7 +18,11 @@
                        Foreground="{DynamicResource ForegroundBrush}"/>
             <TextBox x:Name="ValueTextBox" HorizontalAlignment="Stretch"
                      Height="28" FontSize="12" Margin="0,0,0,12"
+                     TextChanged="ValueTextBox_TextChanged"
                      KeyDown="ValueTextBox_KeyDown"/>
+            <TextBlock x:Name="ValueError" FontSize="11" Margin="0,-8,0,8"
+                       TextWrapping="Wrap" IsVisible="False"
+                       Foreground="#E06C75"/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
                 <Button x:Name="SearchServerButton" Content="Search server" IsVisible="False" Height="28"
                         Click="SearchServerButton_Click"

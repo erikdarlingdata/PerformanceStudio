@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -16,6 +17,7 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using PlanViewer.App.Controls;
+using PlanViewer.App.Dialogs;
 using PlanViewer.App.Mcp;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Interfaces;
@@ -163,8 +165,64 @@ public partial class MainWindow : Window
         var file = await picker.SaveFilePickerAsync(options);
 
         var path = file?.TryGetLocalPath();
-        return path != null && SaveQueryToPath(tab, session, path);
+        return path != null && await SaveQueryAskingAsync(tab, session, path);
     }
+
+    /// <summary>
+    /// <see cref="SaveQueryToPath"/>, asking first when <paramref name="path"/> is the session's
+    /// own file and something outside the app changed it since this session last read or wrote
+    /// it (#813). Both ways of saving come through here: the picker, and Save at a close prompt,
+    /// which writes without one. A different path needs no question of ours, because the picker
+    /// has already asked before overwriting.
+    /// </summary>
+    /// <returns>Whether the query reached disk. False also covers answering Cancel.</returns>
+    internal async Task<bool> SaveQueryAskingAsync(TabItem? tab, QuerySessionControl session, string path)
+    {
+        if (ChangedOnDisk(session, path))
+        {
+            // A detached session's own window, so the question is where the user is looking.
+            var owner = TopLevel.GetTopLevel(session) as Window ?? this;
+            var overwrite = await ConfirmationDialog.ShowAsync(
+                owner,
+                "File Changed on Disk",
+                $"{Path.GetFileName(path)} was changed outside Performance Studio after it was opened or last saved here.\n\nOverwrite it with the text in this tab? The changes made outside will be lost.",
+                confirmCaption: "Overwrite");
+
+            if (!overwrite)
+                return false;
+        }
+
+        return SaveQueryToPath(tab, session, path);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="path"/> is the session's file and no longer holds what the session
+    /// last read or wrote. A file that was deleted is not changed: it is written without a
+    /// question. One that cannot be read is left for the write itself to report.
+    /// </summary>
+    private static bool ChangedOnDisk(QuerySessionControl session, string path)
+    {
+        if (session.SourceFilePath is not { } own || session.SourceFileHash is not { } hash || !SamePath(own, path))
+            return false;
+
+        try
+        {
+            return !SHA256.HashData(File.ReadAllBytes(path)).AsSpan().SequenceEqual(hash);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Full paths, compared ignoring case where the file system does (Windows and macOS).</summary>
+    private static bool SamePath(string first, string second) =>
+        string.Equals(
+            Path.GetFullPath(first),
+            Path.GetFullPath(second),
+            OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal);
 
     /// <summary>
     /// The half of saving that does not need a human: write the text, remember where it went,
@@ -191,6 +249,7 @@ public partial class MainWindow : Window
                it. A scratch session (and a BOM-less file) has null here and keeps the default
                UTF-8-without-BOM this always wrote. */
             var text = session.QueryEditor.Text;
+            var previousPath = session.SourceFilePath;
             var encoding = session.SourceFileEncoding;
             string? encodingNotice = null;
             /* A file opened as ANSI keeps that code page, but text typed since may hold a
@@ -203,13 +262,18 @@ public partial class MainWindow : Window
                 encodingNotice = "Saved as UTF-8: the text has characters the file's ANSI code page cannot hold.";
             }
 
-            AtomicFile.WriteAllText(path, text, encoding);
+            // What this session now knows the file holds: the hash of the bytes just written.
+            session.SourceFileHash = AtomicFile.WriteAllText(path, text, encoding);
             if (encodingNotice != null)
             {
                 // From here on the file is UTF-8 with a BOM, and later saves write it that way.
                 session.SourceFileEncoding = encoding;
                 session.ShowSaveNotice(encodingNotice);
             }
+            /* #924: a name the user gave goes when the content gets its first file or moves to
+               another one, and the tab takes the file's name. A save to the same file keeps it. */
+            if (previousPath == null || !SamePath(previousPath, path))
+                _userTabNames.Remove(session);
             session.SourceFilePath = path;
             /* #496: a successful save is the user CHOOSING where this content lives — the
                real file just written — so the scratch buffer that was protecting it retires
@@ -232,7 +296,7 @@ public partial class MainWindow : Window
             session.MarkClean();
 
             if (tab != null)
-                SetTabLabel(tab, Path.GetFileName(path));
+                SetTabLabel(tab, _userTabNames.TryGetValue(session, out var name) ? name : Path.GetFileName(path));
 
             return true;
         }
@@ -336,10 +400,12 @@ public partial class MainWindow : Window
                     MainTabControl.SelectedItem = open.Tab;
                 else
                     open.Window?.Activate();
+                RefreshFromDisk(open.Session);
                 return;
             }
 
-            var text = ReadSqlText(filePath, out var sourceEncoding);
+            var bytes = File.ReadAllBytes(filePath);
+            var text = DecodeSqlText(bytes, out var sourceEncoding);
             var fileName = Path.GetFileName(filePath);
 
             _queryCounter++;
@@ -348,6 +414,7 @@ public partial class MainWindow : Window
             session.SourceFilePath = FullSourcePath(filePath);
             // What the file declared is what a save must write back — see SourceFileEncoding.
             session.SourceFileEncoding = sourceEncoding;
+            session.SourceFileHash = SHA256.HashData(bytes);
             // What was just loaded is what is on disk — the baseline every later edit is measured against.
             session.MarkClean();
 
@@ -362,29 +429,82 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// Brings an already open query up to what is on disk now, on a second open of its file
+    /// (#813). With no unsaved edits the text is reloaded. With unsaved edits the text stays and
+    /// the session says the file changed; the session's hash is left as it was, so the next save
+    /// asks before overwriting. A file that is gone or cannot be read leaves the tab as it is, and
+    /// the session says so.
+    /// </summary>
+    private static void RefreshFromDisk(QuerySessionControl session)
+    {
+        byte[] bytes;
+        try
+        {
+            bytes = File.ReadAllBytes(session.SourceFilePath!);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            session.ShowSaveNotice(File.Exists(session.SourceFilePath)
+                ? "This file could not be read again. The text in this tab was kept."
+                : "This file is no longer on disk. The text in this tab was kept.");
+            return;
+        }
+
+        var hash = SHA256.HashData(bytes);
+        if (session.SourceFileHash is { } known && hash.AsSpan().SequenceEqual(known))
+            return;
+
+        var text = DecodeSqlText(bytes, out var encoding);
+        var sameText = string.Equals(session.QueryEditor.Text, text, StringComparison.Ordinal);
+        if (session.IsDirty && !sameText)
+        {
+            session.ShowSaveNotice("This file changed on disk. Your unsaved text was kept.");
+            return;
+        }
+
+        // Assigning the text moves the caret and clears undo, so only when it differs.
+        if (!sameText)
+            session.QueryEditor.Text = text;
+        session.SourceFileEncoding = encoding;
+        session.SourceFileHash = hash;
+        session.MarkClean();
+    }
+
     /// <summary>The UTF-8 reader that refuses bad bytes instead of turning them into U+FFFD.</summary>
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     /// <summary>
     /// Reads a .sql file and works out the encoding a save must write it back in.
     ///
-    /// <para>A byte order mark decides it, as before (null for none). A file with no mark is
-    /// UTF-8 when its bytes are valid UTF-8, and then the encoding stays null so a save writes
-    /// UTF-8 without a mark, as it always did. When the bytes are not valid UTF-8 the file is
-    /// an ANSI file (older SSMS and other Windows tools write them): it is read with the
-    /// system ANSI code page and that encoding is returned, so the save writes the same bytes
-    /// back. Reading it as UTF-8 turned every accented letter and curly quote into U+FFFD, and
-    /// the save then wrote the replacement characters over the user's only copy.</para>
+    /// <para>A byte order mark decides it. A file with no mark that starts as UTF-16 text does
+    /// is read as UTF-16, and its encoding writes no mark. Any other file with no mark is UTF-8
+    /// when its bytes are valid UTF-8, and then the encoding is null, so a save writes UTF-8
+    /// without a mark. When the bytes are not valid UTF-8 the file is an ANSI file (older SSMS
+    /// and other Windows tools write them): it is read with the system ANSI code page and that
+    /// encoding is returned, so the save writes the same bytes back. Read as UTF-8, every
+    /// accented letter and curly quote would become U+FFFD, and the save would write those over
+    /// the user's only copy.</para>
     /// </summary>
-    internal static string ReadSqlText(string filePath, out Encoding? encoding)
-    {
-        var bytes = File.ReadAllBytes(filePath);
+    internal static string ReadSqlText(string filePath, out Encoding? encoding) =>
+        DecodeSqlText(File.ReadAllBytes(filePath), out encoding);
 
+    /// <summary><see cref="ReadSqlText"/> for bytes already read, so the caller can hash the same ones.</summary>
+    private static string DecodeSqlText(byte[] bytes, out Encoding? encoding)
+    {
         encoding = DetectBomEncoding(bytes);
         if (encoding != null)
         {
             using var reader = new StreamReader(new MemoryStream(bytes), detectEncodingFromByteOrderMarks: true);
             return reader.ReadToEnd();
+        }
+
+        /* #924: before the UTF-8 read, which takes UTF-16 text without a mark as valid, with a
+           NUL between all letters. */
+        if (PlanXml.UnmarkedUtf16(bytes) is { } utf16)
+        {
+            encoding = utf16;
+            return utf16.GetString(bytes);
         }
 
         try
@@ -476,19 +596,12 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// The query session already open on <paramref name="filePath"/>, in a docked tab (Tab set)
-    /// or a detached window (Window set), or null. Full paths, compared ignoring case where the
-    /// file system does (Windows and macOS).
+    /// or a detached window (Window set), or null. Paths are compared by <see cref="SamePath"/>.
     /// </summary>
     internal (TabItem? Tab, Window? Window, QuerySessionControl Session)? FindOpenQuerySession(string filePath)
     {
-        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
-            ? StringComparison.OrdinalIgnoreCase
-            : StringComparison.Ordinal;
-        var fullPath = Path.GetFullPath(filePath);
-
         bool Same(QuerySessionControl session) =>
-            session.SourceFilePath is { } openPath
-            && string.Equals(Path.GetFullPath(openPath), fullPath, comparison);
+            session.SourceFilePath is { } openPath && SamePath(openPath, filePath);
 
         foreach (var item in MainTabControl.Items)
         {
@@ -552,26 +665,27 @@ public partial class MainWindow : Window
             Title = title,
             Width = 450,
             Height = 200,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = new StackPanel
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+
+        Helpers.DialogKeys.SetMessage(dialog, this, new StackPanel
+        {
+            Children =
             {
-                Margin = new Avalonia.Thickness(20),
-                Children =
+                new TextBlock
                 {
-                    new TextBlock
-                    {
-                        Text = headline,
-                        FontWeight = FontWeight.Bold,
-                        Margin = new Avalonia.Thickness(0, 0, 0, 10)
-                    },
-                    new TextBlock
-                    {
-                        Text = detail,
-                        TextWrapping = TextWrapping.Wrap
-                    }
+                    Text = headline,
+                    FontWeight = FontWeight.Bold,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Avalonia.Thickness(0, 0, 0, 10)
+                },
+                new TextBlock
+                {
+                    Text = detail,
+                    TextWrapping = TextWrapping.Wrap
                 }
             }
-        };
+        });
 
         if (IsVisible)
             dialog.ShowDialog(this);
@@ -587,24 +701,24 @@ public partial class MainWindow : Window
                duplicate: three tabs all named another-parallel-spill.sqlplan cannot be told
                apart, and the strip starts wrapping rows for no new information. Session
                restore comes through here too, so a restore list that accumulated duplicates
-               heals down to one tab per file. */
+               heals down to one tab per file. When the file has changed since the tab loaded it,
+               the tab loads it again (#813). */
             var fullPath = Path.GetFullPath(filePath);
             foreach (var item in MainTabControl.Items)
             {
                 if (item is TabItem existing && existing.Content is DockPanel dock
                     && dock.Children.OfType<PlanViewerControl>().FirstOrDefault() is { } open
                     && open.SourceFilePath is { } openPath
-                    && string.Equals(Path.GetFullPath(openPath), fullPath, StringComparison.OrdinalIgnoreCase))
+                    && SamePath(openPath, fullPath))
                 {
                     MainTabControl.SelectedItem = existing;
+                    ReloadPlanIfChanged(open, filePath);
                     TrackRecentPlan(filePath);
                     return;
                 }
             }
 
-            /* The length is checked before any of the file is read, and the read stops at the
-               plan size limit, so a huge file is refused with the size message and not read whole. */
-            var xml = PlanXml.ReadFile(filePath);
+            var xml = ReadPlanFile(filePath);
 
             /* A plan sent from SSMS arrives as a temp file that the extension wrote for this one
                handoff. It holds the query text and any parameter values, so once the plan has
@@ -613,11 +727,6 @@ public partial class MainWindow : Window
                next start. A file that fails to load, or to delete, is left for the extension's
                own sweep of files older than an hour. */
             var ssmsHandoff = IsSsmsHandoffFile(fullPath);
-
-            // SSMS saves plans as UTF-16 with encoding="utf-16" in the XML declaration.
-            // File.ReadAllText auto-detects the BOM, but the resulting C# string still
-            // contains encoding="utf-16" which causes XDocument.Parse to fail.
-            xml = xml.Replace("encoding=\"utf-16\"", "encoding=\"utf-8\"");
 
             var fileName = Path.GetFileName(filePath);
 
@@ -655,6 +764,48 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
+    /// A plan file's text as the viewer loads it. The length is checked before any of the file is
+    /// read, and the read stops at the plan size limit, so a huge file is refused with the size
+    /// message and not read whole.
+    /// </summary>
+    private static string ReadPlanFile(string filePath) =>
+        // SSMS saves plans as UTF-16 with encoding="utf-16" in the XML declaration. The read
+        // honors the BOM, but the resulting C# string still says utf-16, which
+        // XDocument.Parse refuses.
+        PlanXml.ReadFile(filePath).Replace("encoding=\"utf-16\"", "encoding=\"utf-8\"");
+
+    /// <summary>
+    /// Loads an open plan tab's file again when it no longer holds what the tab loaded. The same
+    /// viewer is kept, with its connection and its place in the tab. A file that is no longer a
+    /// plan says so and the loaded plan stays. So does a file that cannot be read, or that grew
+    /// past the plan size limit, with a note in the plan's toolbar. A file that was deleted has
+    /// nothing newer to show, so its open tab is all there is.
+    /// </summary>
+    private void ReloadPlanIfChanged(PlanViewerControl viewer, string filePath)
+    {
+        if (!File.Exists(filePath))
+            return;
+
+        string xml;
+        try
+        {
+            xml = ReadPlanFile(filePath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Xml.XmlException)
+        {
+            viewer.ShowFileNotice("This file could not be read again. The plan in this tab was kept.", ex.Message);
+            return;
+        }
+
+        var fileName = Path.GetFileName(filePath);
+        if (string.Equals(xml, viewer.RawXml, StringComparison.Ordinal) || !ValidatePlanXml(xml, fileName))
+            return;
+
+        viewer.Clear();
+        viewer.LoadPlan(xml, fileName);
+    }
+
+    /// <summary>
     /// True for a plan file that the SSMS extension wrote to hand over one plan: named
     /// ssms_plan_*.sqlplan, directly in this user's temp folder, on Windows (the only place
     /// the extension runs). All three must hold, so a file of the user's own that matches
@@ -689,6 +840,7 @@ public partial class MainWindow : Window
 
         var viewer = new PlanViewerControl();
         viewer.SetConnectionServices(_credentialService, _connectionStore);
+        viewer.PlanSource = "pasted";
         viewer.LoadPlan(xml, "Pasted Plan");
 
         var content = CreatePlanTabContent(viewer);
@@ -745,16 +897,7 @@ public partial class MainWindow : Window
     {
         var entries = new List<string>();
 
-        foreach (var item in MainTabControl.Items)
-        {
-            if (item is not TabItem tab) continue;
-
-            var entry = GetContentSessionEntry(tab.Content as Control);
-            if (!string.IsNullOrEmpty(entry))
-                entries.Add(entry);
-        }
-
-        foreach (var content in _detachedTabContents)
+        foreach (var content in SessionContents())
         {
             var entry = GetContentSessionEntry(content);
             if (!string.IsNullOrEmpty(entry))
@@ -762,6 +905,30 @@ public partial class MainWindow : Window
         }
 
         return entries;
+    }
+
+    /// <summary>The content of every docked tab, in tab order, then of every detached window.</summary>
+    private IEnumerable<Control?> SessionContents() =>
+        MainTabControl.Items.OfType<TabItem>()
+            .Select(tab => tab.Content as Control)
+            .Concat(_detachedTabContents);
+
+    /// <summary>
+    /// The names the user gave, keyed by session entry (#924). Built from what is open now, so
+    /// a name leaves the saved file with its tab.
+    /// </summary>
+    private Dictionary<string, string> CollectOpenTabNames()
+    {
+        var names = new Dictionary<string, string>();
+
+        foreach (var content in SessionContents())
+        {
+            var entry = GetContentSessionEntry(content);
+            if (!string.IsNullOrEmpty(entry) && _userTabNames.TryGetValue(content!, out var name))
+                names[entry] = name;
+        }
+
+        return names;
     }
 
     /// <summary>
@@ -781,6 +948,7 @@ public partial class MainWindow : Window
 
         _appSettings.OpenTabs.Clear();
         _appSettings.OpenTabs.AddRange(CollectOpenTabEntries());
+        _appSettings.OpenTabNames = CollectOpenTabNames();
 
         AppSettingsService.Save(_appSettings);
     }
@@ -957,8 +1125,10 @@ public partial class MainWindow : Window
         /* Snapshot first: SaveOpenPlans and this method share the live list, and the clear
            below would otherwise empty the very thing being iterated. */
         var savedTabs = _appSettings.OpenTabs.ToList();
+        var savedNames = new Dictionary<string, string>(_appSettings.OpenTabNames);
 
         _appSettings.OpenTabs.Clear();
+        _appSettings.OpenTabNames.Clear();
         AppSettingsService.Save(_appSettings);
 
         /* #496 orphan sweep, from the just-read snapshot and independent of the poison
@@ -973,7 +1143,15 @@ public partial class MainWindow : Window
             if (ScratchBufferStore.TryParseEntry(entry, out var referencedId))
                 referencedScratch.Add(referencedId);
         }
-        ScratchBufferStore.SweepAllExcept(referencedScratch);
+        /* Not when the settings file could not be read (#813): the list is then empty because it
+           is unknown, and every buffer on disk would look unreferenced. Those buffers are opened
+           below instead. */
+        var tabsUnknown = AppSettingsService.SavedTabsUnknown;
+        if (!tabsUnknown)
+        {
+            ScratchBufferStore.EndUnlistedRestore();
+            ScratchBufferStore.SweepAllExcept(referencedScratch);
+        }
 
         var restored = false;
         var restoredScratch = new HashSet<Guid>();
@@ -993,16 +1171,47 @@ public partial class MainWindow : Window
                 OpenFileByExtension(entry);
                 restored = true;
             }
+
+            RestoreTabName(entry, savedNames);
+        }
+
+        /* With the list unknown, every buffer on disk opens (#813). Left without a tab, it would
+           not be on the list this start writes, and a later sweep would delete text the user never
+           saw again. A settings file that was only locked is not written over (saves are blocked
+           for the whole process), so its list is still there at the next start. */
+        var openingUnlisted = tabsUnknown && ScratchBufferStore.TryBeginUnlistedRestore();
+        if (openingUnlisted)
+        {
+            foreach (var id in ScratchBufferStore.ListBuffers())
+            {
+                if (restoredScratch.Add(id) && TryRestoreScratchTab(id, listed: false))
+                    restored = true;
+            }
         }
 
         /* Each successful open armed the debounced writer through the tab watcher; write it
            down NOW so a crash a moment after startup still finds the session on disk. */
         FlushSessionPersist();
 
+        if (openingUnlisted)
+            ScratchBufferStore.EndUnlistedRestore();
+
         if (!restored && createFallbackTab)
         {
             // Nothing to restore — open a fresh query editor like before
             NewQuery_Click(this, new RoutedEventArgs());
         }
+    }
+
+    /// <summary>Puts the saved name on the tab that <paramref name="entry"/> reopened, if it did (#924).</summary>
+    private void RestoreTabName(string entry, IReadOnlyDictionary<string, string> names)
+    {
+        if (!names.TryGetValue(entry, out var name) || string.IsNullOrWhiteSpace(name))
+            return;
+
+        var tab = MainTabControl.Items.OfType<TabItem>()
+            .FirstOrDefault(t => GetContentSessionEntry(t.Content as Control) == entry);
+        if (tab != null)
+            SetUserTabName(tab, name);
     }
 }

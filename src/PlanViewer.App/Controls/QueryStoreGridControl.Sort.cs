@@ -33,22 +33,23 @@ public partial class QueryStoreGridControl : UserControl
 
         _lastFetchedOrderBy = newOrderBy;
 
-        _fetchCts?.Cancel();
-        _fetchCts?.Dispose();
-        _fetchCts = new CancellationTokenSource();
-        var ct = _fetchCts.Token;
+        _refusedPickReason = null;
+        var thisFetch = BeginFetch();
+        var ct = thisFetch.Token;
 
-        // Capture the current slicer selection so it survives the reload
-        var selStart = TimeRangeSlicer.SelectionStart;
-        var selEnd = TimeRangeSlicer.SelectionEnd;
+        // Capture the current slicer selection so it survives the reload. After a database switch
+        // the slicer is empty, and the range the grid last used is the one to keep.
+        var selStart = TimeRangeSlicer.SelectionStart ?? _slicerStartUtc;
+        var selEnd = TimeRangeSlicer.SelectionEnd ?? _slicerEndUtc;
 
         FetchButton.IsEnabled = false;
         StatusText.Text = "Refreshing metric...";
+        // The grid's own message is about the fetch before this one, or about none at all.
+        GridEmptyMessage.IsVisible = false;
 
         try
         {
-            var sliceData = await QueryStoreService.FetchTimeSliceDataAsync(
-                _connectionString, newOrderBy, _slicerDaysBack, ct);
+            var sliceData = await FetchTimeSlicesAsync(newOrderBy, ct);
             if (ct.IsCancellationRequested) return;
 
             if (sliceData.Count > 0)
@@ -79,7 +80,13 @@ public partial class QueryStoreGridControl : UserControl
         }
         finally
         {
-            FetchButton.IsEnabled = true;
+            // Same rule as Fetch_Click: a newer fetch that replaced this one owns the button.
+            if (ReferenceEquals(_fetchCts, thisFetch))
+            {
+                GridLoadingOverlay.IsVisible = false;
+                FetchButton.IsEnabled = true;
+                ShowRefusedPickAgain();
+            }
         }
     }
 
@@ -88,24 +95,34 @@ public partial class QueryStoreGridControl : UserControl
         if (!IsInitialized) return;
         var tag = (TimeDisplayBox.SelectedItem as ComboBoxItem)?.Tag?.ToString();
         if (tag == null) return;
+        /* This grid redraws the same way every other open view does, through the change event
+           (ShowTimeDisplayMode). */
         TimeDisplayHelper.Current = tag switch
         {
             "Utc" => TimeDisplayMode.Utc,
             "Server" => TimeDisplayMode.Server,
             _ => TimeDisplayMode.Local
         };
+    }
+
+    /// <summary>
+    /// Brings everything here that shows or names a time to the current mode, wherever the change
+    /// came from: this grid's box, another grid's, or Settings.
+    /// </summary>
+    private void ShowTimeDisplayMode()
+    {
+        SelectComboByTag(TimeDisplayBox, TimeDisplayHelper.Current.ToString());
         RefreshLastExecutedHeader();
-        // Refresh grid display
-        if (_filteredRows.Count > 0)
-        {
-            foreach (var row in _filteredRows)
-                row.NotifyTimeDisplayChanged();
-            ResultsGrid.ItemsSource = null;
-            ResultsGrid.ItemsSource = _filteredRows;
-        }
+        /* Each row tells its cell to read the time again. The list itself is not reassigned, so
+           the selected row and the scroll position stay. */
+        foreach (var row in _filteredRows)
+            row.NotifyTimeDisplayChanged();
+        // A filter on Last Executed compares what the column shows, so it is applied again.
+        if (_activeFilters.ContainsKey("LastExecuted"))
+            ApplySortAndFilters();
         // Refresh slicer labels
         TimeRangeSlicer.Redraw();
-        // Refresh the wait ribbon's labels and tips, which kept the old mode until a resize
+        // The wait ribbon's labels and tips name times too, and on its own it redraws them only on a resize
         WaitStatsProfile.RedrawRibbon();
     }
 
@@ -286,6 +303,7 @@ public partial class QueryStoreGridControl : UserControl
             "QueryPlanHash"      => r.QueryPlanHash,
             "ModuleName"         => r.ModuleName,
             "LastExecutedLocal"  => r.LastExecutedLocal,
+            "ExecutionTypeDesc"  => r.ExecutionTypeDesc,
             // Columns with explicit SortMemberPath
             "ExecsSort"          => r.ExecsSort,
             "TotalCpuSort"       => r.TotalCpuSort,

@@ -19,12 +19,18 @@ namespace PlanViewer.App.Controls;
 
 public partial class PlanViewerControl : UserControl
 {
-    private static bool IsTempObject(string objectName)
+    private static bool IsTempObject(PlanNode node)
     {
-        // #temp tables, ##global temp, @table variables, internal worktables
-        return objectName.Contains('#') || objectName.Contains('@')
-            || objectName.Contains("worktable", StringComparison.OrdinalIgnoreCase)
-            || objectName.Contains("worksort", StringComparison.OrdinalIgnoreCase);
+        var table = SchemaQueryService.TableNameFromPlan(node.SchemaName, node.ObjectName!).Name;
+
+        // #temp tables, ##global temp, @table variables
+        if (table.StartsWith('#') || table.StartsWith('@'))
+            return true;
+
+        // An internal worktable has no schema. A user table of the same name has one.
+        return string.IsNullOrEmpty(node.SchemaName)
+            && (table.Equals("Worktable", StringComparison.OrdinalIgnoreCase)
+                || table.Equals("Worksort", StringComparison.OrdinalIgnoreCase));
     }
 
     private static bool IsDataAccessOperator(PlanNode node)
@@ -39,12 +45,14 @@ public partial class PlanViewerControl : UserControl
             || op.Contains("Insert", StringComparison.OrdinalIgnoreCase)
             || op.Contains("Update", StringComparison.OrdinalIgnoreCase)
             || op.Contains("Delete", StringComparison.OrdinalIgnoreCase)
+            // Table Merge and Clustered Index Merge, not Merge Join or Merge Interval
+            || op.EndsWith(" Merge", StringComparison.OrdinalIgnoreCase)
             || op.Contains("Spool", StringComparison.OrdinalIgnoreCase);
     }
 
     private void AddSchemaMenuItems(ContextMenu menu, PlanNode node)
     {
-        if (string.IsNullOrEmpty(node.ObjectName) || IsTempObject(node.ObjectName))
+        if (string.IsNullOrEmpty(node.ObjectName) || IsTempObject(node))
             return;
         if (!IsDataAccessOperator(node))
             return;
@@ -55,23 +63,21 @@ public partial class PlanViewerControl : UserControl
            with a quoted schema.table name and no database part. */
         var lookupName = SchemaQueryService.LookupNameFromPlan(node.SchemaName, objectName);
         var lookupDatabase = node.DatabaseName;
+        var scriptName = SchemaQueryService.TableNameFromPlan(node.SchemaName, objectName);
 
         menu.Items.Add(new Separator());
 
-        var showIndexes = new MenuItem { Header = $"Show Indexes — {objectName}" };
+        // A header takes an underscore as an access key, so each one is doubled
+        var headerName = objectName.Replace("_", "__");
+
+        var showIndexes = new MenuItem { Header = $"Show Indexes — {headerName}" };
         showIndexes.Click += async (_, _) => await FetchAndShowSchemaAsync("Indexes", objectName,
-            async cs => DdlScripter.FormatIndexes(objectName,
-                await SchemaQueryService.FetchIndexesAsync(cs, lookupName, lookupDatabase)));
+            cs => SchemaQueryService.FetchIndexScriptAsync(cs, scriptName, lookupName, lookupDatabase));
         menu.Items.Add(showIndexes);
 
-        var showTableDef = new MenuItem { Header = $"Show Table Definition — {objectName}" };
+        var showTableDef = new MenuItem { Header = $"Show Table Definition — {headerName}" };
         showTableDef.Click += async (_, _) => await FetchAndShowSchemaAsync("Table", objectName,
-            async cs =>
-            {
-                var columns = await SchemaQueryService.FetchColumnsAsync(cs, lookupName, lookupDatabase);
-                var indexes = await SchemaQueryService.FetchIndexesAsync(cs, lookupName, lookupDatabase);
-                return DdlScripter.FormatColumns(objectName, columns, indexes);
-            });
+            cs => SchemaQueryService.FetchDefinitionScriptAsync(cs, scriptName, lookupName, lookupDatabase));
         menu.Items.Add(showTableDef);
 
         /* Disable the schema items when there is no connection, and when the object is on a linked

@@ -8,6 +8,10 @@ namespace PlanViewer.Core.Models;
 public class QueryStoreTimeSlice
 {
     public DateTime IntervalStartUtc { get; set; }
+
+    /// <summary>The shortest Query Store interval in the bucket, in minutes. Null when not read.</summary>
+    public int? IntervalMinutes { get; set; }
+
     public double TotalCpu { get; set; }
     public double TotalDuration { get; set; }
     public double TotalReads { get; set; }

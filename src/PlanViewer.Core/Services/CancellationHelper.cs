@@ -1,7 +1,7 @@
 using System;
 using System.Threading;
 
-namespace PlanViewer.App.Helpers;
+namespace PlanViewer.Core.Services;
 
 /// <summary>
 /// Whether an exception caught around a cancellable call is the run being cancelled (#628).

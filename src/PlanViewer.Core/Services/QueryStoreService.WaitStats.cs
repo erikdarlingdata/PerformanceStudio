@@ -12,7 +12,8 @@ public static partial class QueryStoreService
 {
     /// <summary>
     /// Checks whether Query Store wait stats capture is enabled for the connected database.
-    /// Returns false on SQL Server 2016 (where the option doesn't exist) or when capture is OFF.
+    /// Returns false when capture is OFF, and on SQL Server 2016, where the option doesn't exist
+    /// (error 207, invalid column name). Every other failure, a cancel included, is thrown.
     /// </summary>
     public static async Task<bool> IsWaitStatsCaptureEnabledAsync(
         string connectionString, CancellationToken ct = default)
@@ -33,22 +34,20 @@ SELECT CASE
             var result = await cmd.ExecuteScalarAsync(ct);
             return result is int i && i == 1;
         }
-        catch
+        catch (SqlException ex) when (IsMissingColumn(ex.Number))
         {
-            // Column doesn't exist on SQL 2016, or query store not enabled
             return false;
         }
     }
 
     /// <summary>
-    /// Global wait stats aggregated across all plans for a time range, grouped by category.
-    /// WaitRatio = SUM(total_query_wait_time_ms) / interval_duration_ms.
+    /// Error 207, invalid column name: what the capture check gets on SQL Server 2016, which has no
+    /// wait stats capture option.
     /// </summary>
-    public static async Task<List<WaitCategoryTotal>> FetchGlobalWaitStatsAsync(
-        string connectionString, DateTime startUtc, DateTime endUtc,
-        CancellationToken ct = default)
-    {
-        const string sql = @"
+    internal static bool IsMissingColumn(int errorNumber) => errorNumber == 207;
+
+    /// <summary>The query of <see cref="FetchGlobalWaitStatsAsync"/>.</summary>
+    internal const string GlobalWaitStatsSql = @"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 SELECT
     ws.wait_category,
@@ -58,11 +57,21 @@ SELECT
 FROM sys.query_store_wait_stats ws
 JOIN sys.query_store_runtime_stats_interval rsi
     ON ws.runtime_stats_interval_id = rsi.runtime_stats_interval_id
-WHERE rsi.start_time >= @start AND rsi.start_time < @end
+WHERE rsi.end_time > @start AND rsi.start_time < @end
 AND   ws.execution_type = 0
 " + WaitCategoryExclusion + @"
 GROUP BY ws.wait_category, ws.wait_category_desc
 ORDER BY wait_ratio DESC;";
+
+    /// <summary>
+    /// Global wait stats aggregated across all plans for a time range, grouped by category.
+    /// WaitRatio = SUM(total_query_wait_time_ms) / interval_duration_ms.
+    /// </summary>
+    public static async Task<List<WaitCategoryTotal>> FetchGlobalWaitStatsAsync(
+        string connectionString, DateTime startUtc, DateTime endUtc,
+        CancellationToken ct = default)
+    {
+        const string sql = GlobalWaitStatsSql;
 
         var rows = new List<WaitCategoryTotal>();
         await using var conn = new SqlConnection(connectionString);
@@ -89,11 +98,15 @@ ORDER BY wait_ratio DESC;";
     /// This differs from the global/hourly WTR (which divides by wall-clock interval) because
     /// at plan level we measure what fraction of actual execution time was spent waiting.
     /// When <paramref name="planIds"/> is provided, only those plan IDs are queried (via temp table).
+    /// When <paramref name="planDurationsMs"/> is given, it receives each plan's duration (the
+    /// denominator above), for the plans that never waited too: the ratios of several plans can
+    /// only be combined through it. Without it, a plan that never waited returns no row.
     /// </summary>
     public static async Task<List<(long PlanId, WaitCategoryTotal Wait)>> FetchPlanWaitStatsAsync(
         string connectionString, DateTime startUtc, DateTime endUtc,
         IEnumerable<long>? planIds = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        IDictionary<long, double>? planDurationsMs = null)
     {
         var rows = new List<(long, WaitCategoryTotal)>();
         await using var conn = new SqlConnection(connectionString);
@@ -122,7 +135,7 @@ CREATE TABLE #plan_ids (plan_id bigint NOT NULL PRIMARY KEY);";
             }
         }
 
-        var sql = BuildPlanWaitStatsSql(planIds != null);
+        var sql = BuildPlanWaitStatsSql(planIds != null, includeDurations: planDurationsMs != null);
 
         await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 120 };
         cmd.Parameters.Add(new SqlParameter("@start", startUtc));
@@ -130,7 +143,13 @@ CREATE TABLE #plan_ids (plan_id bigint NOT NULL PRIMARY KEY);";
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
-            rows.Add((reader.GetInt64(0), new WaitCategoryTotal
+            var planId = reader.GetInt64(0);
+            if (planDurationsMs != null)
+                planDurationsMs[planId] = reader.GetDouble(4);
+            if (reader.IsDBNull(1))
+                continue; // a plan that never waited: duration only
+
+            rows.Add((planId, new WaitCategoryTotal
             {
                 WaitCategory = reader.GetInt16(1),
                 WaitCategoryDesc = reader.GetString(2),
@@ -147,8 +166,10 @@ CREATE TABLE #plan_ids (plan_id bigint NOT NULL PRIMARY KEY);";
     /// add up to the plan's real wait fraction. Wait rows are regular executions only, and the
     /// derived table filters runtime stats the same way, so aborted rows are neither joined to
     /// the wait rows (no double count) nor added to the denominator.
+    /// With <paramref name="includeDurations"/>, a plan that never waited returns a row too, with no
+    /// category, for its duration.
     /// </summary>
-    internal static string BuildPlanWaitStatsSql(bool filterByPlanIds)
+    internal static string BuildPlanWaitStatsSql(bool filterByPlanIds, bool includeDurations = false)
     {
         var wsPlanFilter = filterByPlanIds
             ? "\nAND   EXISTS (SELECT 1 FROM #plan_ids pid WHERE pid.plan_id = ws.plan_id)"
@@ -160,14 +181,12 @@ CREATE TABLE #plan_ids (plan_id bigint NOT NULL PRIMARY KEY);";
         return @"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 SELECT
-    ws.plan_id,
-    ws.wait_category,
-    ws.wait_category_desc,
-    1.0 * SUM(ws.total_query_wait_time_ms) / d.total_duration_ms AS wait_ratio
-FROM sys.query_store_wait_stats ws
-JOIN sys.query_store_runtime_stats_interval rsi
-    ON ws.runtime_stats_interval_id = rsi.runtime_stats_interval_id
-JOIN
+    d.plan_id,
+    w.wait_category,
+    w.wait_category_desc,
+    wait_ratio = 1.0 * w.total_wait_ms / d.total_duration_ms,
+    d.total_duration_ms
+FROM
 (
     -- avg_duration is in microseconds; wait time is in milliseconds, so divide by 1000.0.
     SELECT
@@ -176,28 +195,34 @@ JOIN
     FROM sys.query_store_runtime_stats rs
     JOIN sys.query_store_runtime_stats_interval rsi2
         ON rs.runtime_stats_interval_id = rsi2.runtime_stats_interval_id
-    WHERE rsi2.start_time >= @start AND rsi2.start_time < @end
+    WHERE rsi2.end_time > @start AND rsi2.start_time < @end
     AND   rs.execution_type = 0" + rsPlanFilter + @"
     GROUP BY rs.plan_id
 ) d
-    ON  d.plan_id = ws.plan_id
-    AND d.total_duration_ms > 0
-WHERE rsi.start_time >= @start AND rsi.start_time < @end
-AND   ws.execution_type = 0
-" + WaitCategoryExclusion + wsPlanFilter + @"
-GROUP BY ws.plan_id, ws.wait_category, ws.wait_category_desc, d.total_duration_ms
-ORDER BY ws.plan_id, wait_ratio DESC;";
+" + (includeDurations
+            ? "/* LEFT JOIN: a plan that never waited still returns its duration. */\nLEFT JOIN"
+            : "JOIN") + @"
+(
+    SELECT
+        ws.plan_id,
+        ws.wait_category,
+        ws.wait_category_desc,
+        total_wait_ms = SUM(ws.total_query_wait_time_ms)
+    FROM sys.query_store_wait_stats ws
+    JOIN sys.query_store_runtime_stats_interval rsi
+        ON ws.runtime_stats_interval_id = rsi.runtime_stats_interval_id
+    WHERE rsi.end_time > @start AND rsi.start_time < @end
+    AND   ws.execution_type = 0
+    " + WaitCategoryExclusion + wsPlanFilter + @"
+    GROUP BY ws.plan_id, ws.wait_category, ws.wait_category_desc
+) w
+    ON w.plan_id = d.plan_id
+WHERE d.total_duration_ms > 0
+ORDER BY d.plan_id, wait_ratio DESC;";
     }
 
-    /// <summary>
-    /// Hourly wait stats for the ribbon chart, grouped by hour + category.
-    /// WaitRatio = SUM(total_query_wait_time_ms) / 3_600_000 (one hour in ms).
-    /// </summary>
-    public static async Task<List<WaitCategoryTimeSlice>> FetchGlobalWaitStatsRibbonAsync(
-        string connectionString, DateTime startUtc, DateTime endUtc,
-        CancellationToken ct = default)
-    {
-        const string sql = @"
+    /// <summary>The query of <see cref="FetchGlobalWaitStatsRibbonAsync"/>.</summary>
+    internal const string WaitRibbonSql = @"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 SELECT
     DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0) AS bucket_hour,
@@ -207,12 +232,22 @@ SELECT
 FROM sys.query_store_wait_stats ws
 JOIN sys.query_store_runtime_stats_interval rsi
     ON ws.runtime_stats_interval_id = rsi.runtime_stats_interval_id
-WHERE rsi.start_time >= @start AND rsi.start_time < @end
+WHERE rsi.end_time > @start AND rsi.start_time < @end
 AND   ws.execution_type = 0
 " + WaitCategoryExclusion + @"
 GROUP BY DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0),
          ws.wait_category, ws.wait_category_desc
 ORDER BY bucket_hour, wait_ratio DESC;";
+
+    /// <summary>
+    /// Hourly wait stats for the ribbon chart, grouped by hour + category.
+    /// WaitRatio = SUM(total_query_wait_time_ms) / 3_600_000 (one hour in ms).
+    /// </summary>
+    public static async Task<List<WaitCategoryTimeSlice>> FetchGlobalWaitStatsRibbonAsync(
+        string connectionString, DateTime startUtc, DateTime endUtc,
+        CancellationToken ct = default)
+    {
+        const string sql = WaitRibbonSql;
 
         var rows = new List<WaitCategoryTimeSlice>();
         await using var conn = new SqlConnection(connectionString);

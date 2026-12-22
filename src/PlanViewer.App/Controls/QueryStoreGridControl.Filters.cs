@@ -34,6 +34,19 @@ public partial class QueryStoreGridControl : UserControl
         var isExecutionType = tag == "execution-type";
         SearchValuePanel.IsVisible = !isExecutionType;
         ExecutionTypePanel.IsVisible = isExecutionType;
+
+        // An example of what the chosen type takes. Query Text takes anything, so it says what is special.
+        SearchValueBox.PlaceholderText = tag switch
+        {
+            "query-id" or "plan-id" => "12345",
+            "query-hash" or "plan-hash" => "0x1A2B3C4D5E6F7A8B",
+            "module" => "dbo.MyProc",
+            "query-text" => "% _ [ ] are wildcards",
+            _ => "",
+        };
+        ToolTip.SetTip(SearchValueBox, tag == "query-text"
+            ? "%, _ and [ ] are LIKE wildcards. To search for [ ] and _ as text, tick \"Treat [ ] _ as literals\" in Server Filters."
+            : null);
     }
 
     /// <summary>
@@ -125,8 +138,9 @@ public partial class QueryStoreGridControl : UserControl
         // Also clear every accumulated server filter and its panel input, then re-fetch.
         _serverFilterState.Clear();
         ResetServerFilterPanelInputs();
+        DropPromotedColumnFilters();
         RebuildChips();
-        await FetchPlansForRangeAsync();
+        await FetchForUserChangeAsync();
     }
 
     private void SetupColumnHeaders()
@@ -154,6 +168,8 @@ public partial class QueryStoreGridControl : UserControl
         SetColumnFilterButton(cols[20], "TotalMemory",    "Total Memory (MB)");
         SetColumnFilterButton(cols[21], "AvgMemory",      "Avg Memory (MB)");
         SetColumnFilterButton(cols[22], "QueryText",      "Query Text");
+        // No filter button, but the sort arrow is written into a header's TextBlock.
+        cols[23].Header = new StackPanel { Children = { HeaderLabel("Execution Type") } };
     }
 
     private const int LastExecutedColumnIndex = 8;
@@ -172,7 +188,12 @@ public partial class QueryStoreGridControl : UserControl
         _columnLabels["LastExecuted"] = label;
         if (ResultsGrid.Columns[LastExecutedColumnIndex].Header is StackPanel header
             && header.Children.OfType<TextBlock>().LastOrDefault() is { } text)
+        {
             text.Text = label;
+            // The new text has no arrow. It goes back in through the one method that writes it (#906).
+            UpdateSortIndicators(ResultsGrid.Columns.FirstOrDefault(c =>
+                _sortedColumnTag != null && (c.Tag as string ?? c.SortMemberPath) == _sortedColumnTag));
+        }
     }
 
     private void SetColumnFilterButton(DataGridColumn col, string columnId, string label)
@@ -200,13 +221,7 @@ public partial class QueryStoreGridControl : UserControl
         btn.Click += ColumnFilter_Click;
         ToolTip.SetTip(btn, "Click to filter");
 
-        var text = new TextBlock
-        {
-            Text = label,
-            FontWeight = FontWeight.Bold,
-            VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
-            Margin = new Avalonia.Thickness(4, 0, 0, 0),
-        };
+        var text = HeaderLabel(label);
 
         var header = new StackPanel
         {
@@ -217,6 +232,14 @@ public partial class QueryStoreGridControl : UserControl
         header.Children.Add(text);
         col.Header = header;
     }
+
+    private static TextBlock HeaderLabel(string label) => new()
+    {
+        Text = label,
+        FontWeight = FontWeight.Bold,
+        VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+        Margin = new Avalonia.Thickness(4, 0, 0, 0),
+    };
 
     private void EnsureFilterPopup()
     {
@@ -330,7 +353,14 @@ public partial class QueryStoreGridControl : UserControl
         foreach (var (colId, state) in _activeFilters)
         {
             if (!state.IsActive) continue;
-            if (TextAccessors.TryGetValue(colId, out var textAcc))
+            if (colId == "LastExecuted" && ColumnFilterValue.IsComparison(state.Operator))
+            {
+                if (!ColumnFilterValue.TryReadDate(state.Value, out var date, out var precision)) continue;
+                // To the precision typed: "<= 2026-12-21" takes in the whole of that day.
+                var shown = row.LastExecutedShown.Ticks;
+                if (!MatchNumeric(shown - shown % precision.Ticks, state.Operator, date.Ticks)) return false;
+            }
+            else if (TextAccessors.TryGetValue(colId, out var textAcc))
             {
                 if (!MatchText(textAcc(row), state.Operator, state.Value)) return false;
             }

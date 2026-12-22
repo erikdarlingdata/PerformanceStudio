@@ -4,6 +4,9 @@ using PlanViewer.Core.Models;
 
 namespace PlanViewer.Core.Services;
 
+/// <summary>A plan that is over the whole retained-bytes budget by itself, so closing sessions cannot help.</summary>
+internal sealed class PlanTooLargeException(string message) : InvalidOperationException(message);
+
 internal sealed class PlanResourceBudget
 {
     internal const long DefaultMaxEstimatedRetainedBytes = 64L * 1024 * 1024;
@@ -76,7 +79,7 @@ internal sealed class PlanResourceBudget
     {
         lock (_syncRoot)
         {
-            if (_catalog.GetAllSessions().Count >= maxSessions)
+            if (_catalog.SessionCount >= maxSessions)
                 return RegisterOutcome.SessionLimit;
 
             if (!_catalog.TryRegister(session))
@@ -102,7 +105,7 @@ internal sealed class PlanResourceBudget
     {
         lock (_syncRoot)
         {
-            if (_catalog.GetAllSessions().Count >= maxSessions)
+            if (_catalog.SessionCount >= maxSessions)
                 throw SessionLimitReached(maxSessions);
         }
     }
@@ -151,15 +154,25 @@ internal sealed class PlanResourceBudget
                     closableBytes += bytes;
             }
 
-            return _catalog.GetAllSessions().Count - closable < maxSessions &&
+            return _catalog.SessionCount - closable < maxSessions &&
                 _reservedAndRetainedEstimate - closableBytes + estimate <= DefaultMaxEstimatedRetainedBytes;
         }
     }
 
     internal RetainedEstimateReservation ReserveRetainedEstimate(long bytes) =>
-        TryReserveRetainedEstimate(bytes)
-            ?? throw new InvalidOperationException(
-                $"Opening this plan would exceed the aggregate {DefaultMaxEstimatedRetainedBytes / (1024 * 1024)} MiB retained-analysis estimate budget. Close a session before opening another plan.");
+        TryReserveRetainedEstimate(bytes) ?? throw BudgetExceeded(bytes);
+
+    private static InvalidOperationException BudgetExceeded(long bytes)
+    {
+        const long mebibyte = 1024 * 1024;
+        const long limit = DefaultMaxEstimatedRetainedBytes / mebibyte;
+        // A plan that is over the whole budget by itself cannot be helped by closing sessions.
+        return bytes > DefaultMaxEstimatedRetainedBytes
+            ? new PlanTooLargeException(
+                $"This plan is too large to open: its retained-analysis estimate of {(bytes + mebibyte - 1) / mebibyte} MiB is over the {limit} MiB budget. Closing other sessions will not help.")
+            : new InvalidOperationException(
+                $"Opening this plan would exceed the aggregate {limit} MiB retained-analysis estimate budget. Close a session before opening another plan.");
+    }
 
     /// <summary>Reserves the bytes, or returns null when the budget has no room for them now.</summary>
     internal RetainedEstimateReservation? TryReserveRetainedEstimate(long bytes)

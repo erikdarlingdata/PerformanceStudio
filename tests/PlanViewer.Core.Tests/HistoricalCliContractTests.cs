@@ -31,9 +31,12 @@ public sealed class HistoricalCliContractTests
        Verified both ways: removing exactly the estimated_executions keys gives back #681's hash,
        e18af9cfcd1b2a58fd52114cc81f5d36c5de16032337e2f83d67113113c36f00, and removing those and the
        seven statistics keys together gives back the hash before either,
-       0eeb5da0bc69ceb162100f4326eee446e07234b4cc1b6660dda19221f951f01a. */
+       0eeb5da0bc69ceb162100f4326eee446e07234b4cc1b6660dda19221f951f01a.
+
+       Rolled a sixth time for #811: row_goal_plan is a TOP with no ORDER BY over a scan with no
+       predicate, so rule 24 "Top Above Scan" no longer reports it. */
     private const string ExpectedCompactOutputSha256 =
-        "86715ce5aaed53d288380521aff355061d2c58fd7e88c6c426ce5575b27b5676";
+        "b53c8df89fb9a22d97a1a7b5674bf393e14440742354a3d3e0c4f3f6d11018da";
 
     [Fact]
     public async Task AnalyzeCompact_PreservesHistoricalOutputBytes()

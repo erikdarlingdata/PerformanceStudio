@@ -1,6 +1,7 @@
 @page "/"
 @inject IJSRuntime JS
 @inject IPlanShareService ShareService
+@inject Microsoft.AspNetCore.Components.NavigationManager Navigation
 
 @if (result == null)
 {
@@ -17,8 +18,8 @@
 
             <div class="input-area">
                 <div class="input-tabs">
-                    <button class="tab @(activeTab == "paste" ? "active" : "")" @onclick='() => activeTab = "paste"'>Paste XML</button>
-                    <button class="tab @(activeTab == "upload" ? "active" : "")" @onclick='() => activeTab = "upload"'>Upload File</button>
+                    <button class="tab @(activeTab == "paste" ? "active" : "")" @onclick='() => SelectTab("paste")'>Paste XML</button>
+                    <button class="tab @(activeTab == "upload" ? "active" : "")" @onclick='() => SelectTab("upload")'>Upload File</button>
                 </div>
 
                 @if (activeTab == "paste")
@@ -47,9 +48,13 @@ else
     }
 
     <div class="toolbar">
-        <button class="back-btn" @onclick="Reset">New Plan</button>
+        @* A share that finishes after New Plan would put its link on the next plan's page, and a delete
+           that fails after it would put its error there with the delete token already gone. *@
+        <button class="back-btn" @onclick="Reset" disabled="@(isSharing || isDeleting)">New Plan</button>
         <button class="back-btn" @onclick="ExportHtml">Export HTML</button>
-        <button class="share-btn" @onclick="ShowShareDialog" disabled="@isSharing">Share</button>
+        @* One live share per page: a second one would replace the first link and its delete token. *@
+        <button class="share-btn" @onclick="ShowShareDialog" disabled="@(isSharing || deleteToken != null)"
+                title="@(deleteToken != null ? "Delete the current share before you share again." : null)">Share</button>
         <span class="toolbar-source">@sourceLabel</span>
         <span class="toolbar-plan-type @(result.Summary.HasActualStats ? "actual" : "estimated")">
             @(result.Summary.HasActualStats ? "Actual Plan" : "Estimated Plan")
@@ -131,7 +136,7 @@ else
     @if (result.Statements.Count > 1)
     {
         <div class="statement-tabs">
-            @foreach (var entry in SortedStatementIndexes)
+            @foreach (var entry in StatementTabOrder(result.Statements))
             {
                 var idx = entry;
                 var isActive = idx == activeStatement;
@@ -156,7 +161,7 @@ else
     }
 
     @* Insights panel *@
-    <InsightsPanel Stmt="ActiveStmt!" HasActualStats="result.Summary.HasActualStats" />
+    <InsightsPanel Stmt="ActiveStmt!" />
 
     @* Warnings strip *@
     @if (GetAllWarnings(ActiveStmt!).Count > 0)
@@ -238,6 +243,23 @@ else
         ? null
         : PlanStatements.EnumerateAll(parsedPlan).ElementAtOrDefault(activeStatement);
 
+    private void SelectTab(string tab)
+    {
+        // A message about one tab's input says nothing about the other's.
+        if (tab != activeTab)
+            errorMessage = null;
+        activeTab = tab;
+    }
+
+    /* An opened share link leaves ?share= in the address. Once the reader is on a plan of their own,
+       a reload must not replace it with the shared one. */
+    private void LeaveSharedAddress()
+    {
+        var withoutShare = Navigation.GetUriWithQueryParameter("share", (string?)null);
+        if (withoutShare != Navigation.Uri)
+            Navigation.NavigateTo(withoutShare, replace: true);
+    }
+
     private async Task AnalyzePasted()
     {
         if (string.IsNullOrWhiteSpace(planXml))
@@ -287,7 +309,8 @@ else
 
             if (parsedPlan.ParseError != null)
             {
-                errorMessage = $"Parse error: {parsedPlan.ParseError}";
+                errorMessage = PlanParseErrorMessage(xml, parsedPlan.ParseError);
+                parsedPlan = null;
                 isAnalyzing = false;
                 return;
             }
@@ -297,7 +320,7 @@ else
                there is one, so let it through and the page threw a NullReferenceException. */
             if (PlanStatements.NoStatementsMessage(parsedPlan) is { } noStatements)
             {
-                errorMessage = noStatements;
+                errorMessage = NoStatementsErrorMessage(xml, noStatements);
                 parsedPlan = null;
                 return;
             }
@@ -316,6 +339,8 @@ else
             textOutput = TextFormatter.Format(result, System.Globalization.CultureInfo.CurrentCulture);
             sourceLabel = source;
             isSharedView = false;
+            activeStatement = StatementTabOrder(result.Statements).FirstOrDefault();
+            LeaveSharedAddress();
         }
         catch (System.Xml.XmlException ex)
         {
@@ -345,6 +370,7 @@ else
         shareId = null;
         deleteToken = null;
         sharePhase = 0;
+        LeaveSharedAddress();
     }
 
     private async Task ExportHtml()
@@ -385,7 +411,7 @@ else
         }
         catch (Exception ex)
         {
-            errorMessage = ex is PlanShareException ? ex.Message : $"Share failed: {ex.Message}";
+            errorMessage = ex is PlanShareException ? ex.Message : PlanShareService.ShareFailedMessage;
         }
         finally
         {
@@ -409,7 +435,7 @@ else
         }
         catch (Exception ex)
         {
-            errorMessage = ex is PlanShareException ? ex.Message : $"Delete failed: {ex.Message}";
+            errorMessage = ex is PlanShareException ? ex.Message : PlanShareService.DeleteFailedMessage;
         }
         finally
         {
@@ -446,10 +472,12 @@ else
             textOutput = shared.Text;
             sourceLabel = "shared plan";
             isSharedView = true;
+            if (result != null)
+                activeStatement = StatementTabOrder(result.Statements).FirstOrDefault();
         }
         catch (Exception ex)
         {
-            errorMessage = ex is PlanShareException ? ex.Message : $"Failed to load shared plan: {ex.Message}";
+            errorMessage = ex is PlanShareException ? ex.Message : PlanShareService.LoadFailedMessage;
         }
         finally
         {
@@ -619,20 +647,5 @@ else
     }
 
     private bool IsRootNode => selectedNode != null && ActiveStmtPlan?.RootNode == selectedNode;
-
-    // Sort statement tabs: actual plans by elapsed time (desc), estimated by cost (desc)
-    private IEnumerable<int> SortedStatementIndexes
-    {
-        get
-        {
-            if (result == null) return Enumerable.Empty<int>();
-            var indexes = Enumerable.Range(0, result.Statements.Count);
-            // Keyed on whether any statement has an elapsed time, not on the plan being actual: an
-            // actual plan with no QueryTimeStats would otherwise sort every tab by 0, i.e. not at all.
-            if (result.Statements.Any(s => s.QueryTime != null))
-                return indexes.OrderByDescending(i => result.Statements[i].QueryTime?.ElapsedTimeMs ?? 0);
-            return indexes.OrderByDescending(i => result.Statements[i].EstimatedCost);
-        }
-    }
 
 }

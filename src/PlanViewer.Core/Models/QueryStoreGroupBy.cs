@@ -45,14 +45,45 @@ public class QueryStoreGroupedPlanRow
     /// </summary>
     public bool IsTopRepresentative { get; set; }
     public string ExecutionTypeDesc { get; set; } = "";
+
+    /// <summary>
+    /// On an intermediate row, how many children its group has on the server. Only the top 5 are sent.
+    /// </summary>
+    public long GroupChildCount { get; set; }
+
+    /// <summary>
+    /// On an intermediate row, how many plans are behind it. Only the top and the bottom one are sent
+    /// as leaf rows.
+    /// </summary>
+    public long PlanCount { get; set; }
 }
 
 /// <summary>
-/// Complete result of a grouped fetch. Contains intermediate-level rows (per plan_hash)
-/// and leaf-level rows (per query_id/plan_id).
+/// One plan behind a shown group, with the keys of the group row and of the child row that count it
+/// in their totals.
+/// </summary>
+public record QueryStoreGroupedPlanKey(
+    string ModuleName, string QueryHash, string QueryPlanHash, long PlanId);
+
+/// <summary>
+/// Complete result of a grouped fetch. Contains group-level totals, intermediate-level rows
+/// (per plan_hash or query_hash) and leaf-level rows (per query_id/plan_id).
 /// </summary>
 public class QueryStoreGroupedResult
 {
+    /// <summary>
+    /// Every plan behind the totals of the shown groups, their children included. A group's wait
+    /// profile is taken over these, as its totals are.
+    /// </summary>
+    public List<QueryStoreGroupedPlanKey> PlanKeys { get; set; } = new();
+
+    /// <summary>
+    /// Group rows: one per query_hash or module, with the totals of every plan of the group that
+    /// passed the filters. <see cref="IntermediateRows"/> holds the top 5 children only, so a
+    /// group's totals cannot be summed from them.
+    /// </summary>
+    public List<QueryStoreGroupedPlanRow> GroupRows { get; set; } = new();
+
     /// <summary>
     /// Intermediate rows: one per (query_hash, plan_hash) or (module, query_hash).
     /// These carry the aggregated metrics for that group.

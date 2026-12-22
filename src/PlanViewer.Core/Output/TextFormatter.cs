@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using PlanViewer.Core.Services;
 
 namespace PlanViewer.Core.Output;
 
@@ -72,11 +73,10 @@ public static class TextFormatter
             if (stmt.DegreeOfParallelism > 0)
             {
                 var dopLine = string.Create(provider, $"DOP: {stmt.DegreeOfParallelism}");
-                if (stmt.QueryTime != null && stmt.QueryTime.ElapsedTimeMs > 0
-                    && stmt.QueryTime.CpuTimeMs > 0 && stmt.DegreeOfParallelism > 1)
+                if (stmt.QueryTime != null && BenefitScorer.ParallelEfficiencyPercent(
+                        stmt.QueryTime.CpuTimeMs, stmt.QueryTime.ExternalWaitMs,
+                        stmt.QueryTime.ElapsedTimeMs, stmt.DegreeOfParallelism) is { } efficiency)
                 {
-                    var speedup = (double)stmt.QueryTime.CpuTimeMs / stmt.QueryTime.ElapsedTimeMs;
-                    var efficiency = Math.Clamp((speedup - 1.0) / (stmt.DegreeOfParallelism - 1.0) * 100.0, 0, 100);
                     dopLine += string.Create(provider, $" ({efficiency:N0}% efficient)");
                 }
                 writer.WriteLine(dopLine);
@@ -106,7 +106,6 @@ public static class TextFormatter
                 CollectNodeTimings(stmt.OperatorTree, nodeTimings, cancellationToken);
 
                 var topNodes = nodeTimings
-                    .Where(t => t.OwnCpuMs > 0 || t.OwnElapsedMs > 0)
                     .OrderByDescending(t => Math.Max(t.OwnCpuMs, t.OwnElapsedMs))
                     .Take(5)
                     .ToList();
@@ -168,7 +167,7 @@ public static class TextFormatter
                 foreach (var w in stmt.WaitStats.OrderByDescending(w => w.WaitTimeMs))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var benefitTag = benefitLookup.TryGetValue(w.WaitType, out var pct)
+                    var benefitTag = benefitLookup.TryGetValue(w.WaitType, out var pct) && MetricFormatter.ShowsBenefit(pct)
                         ? $" (up to {(pct >= 100 ? pct.ToString("N0", provider) : pct.ToString("N1", provider))}% benefit)"
                         : "";
                     writer.WriteLine(string.Create(provider, $"  {w.WaitType}: {w.WaitTimeMs:N0}ms{benefitTag}"));
@@ -182,7 +181,7 @@ public static class TextFormatter
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var sniff = p.SniffingIssue ? " [SNIFFING]" : "";
-                    writer.WriteLine($"  {p.Name} {p.DataType} = {p.CompiledValue ?? "?"}{sniff}");
+                    writer.WriteLine($"  {p.Name} {p.DataType} = {ParameterValue(p)}{sniff}");
                 }
             }
 
@@ -200,26 +199,27 @@ public static class TextFormatter
                 foreach (var w in sortedWarnings)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var benefitTag = w.MaxBenefitPercent.HasValue
-                        ? $" (up to {(w.MaxBenefitPercent.Value >= 100 ? w.MaxBenefitPercent.Value.ToString("N0", provider) : w.MaxBenefitPercent.Value.ToString("N1", provider))}% benefit)"
+                    var benefitTag = MetricFormatter.ShowsBenefit(w.MaxBenefitPercent)
+                        ? $" (up to {(w.MaxBenefitPercent!.Value >= 100 ? w.MaxBenefitPercent.Value.ToString("N0", provider) : w.MaxBenefitPercent.Value.ToString("N1", provider))}% benefit)"
                         : "";
                     var legacyTag = w.IsLegacy ? " [legacy]" : "";
-                    writer.WriteLine($"  [{w.Severity}] {w.Type}{SourceTag(w.Source)}{legacyTag}{SuppressedTag(w)}{benefitTag}: {EscapeNewlines(w.Message)}");
+                    writer.WriteLine($"  [{w.Severity}] {w.Type}{SourceTag(w.Source)}{legacyTag}{SuppressedTag(w)}{benefitTag}: {IndentContinuationLines(w.Message, writer.NewLine)}");
                     if (!string.IsNullOrEmpty(w.ActionableFix))
-                        writer.WriteLine($"    Fix: {EscapeNewlines(w.ActionableFix)}");
+                        writer.WriteLine($"    Fix: {IndentContinuationLines(w.ActionableFix, writer.NewLine)}");
                 }
             }
 
+            // Without the tree (--warnings-only), the operators' warnings are in OperatorWarnings.
+            var nodeWarnings = new List<WarningResult>();
             if (stmt.OperatorTree != null)
-            {
-                var nodeWarnings = new List<WarningResult>();
                 CollectNodeWarnings(stmt.OperatorTree, nodeWarnings, cancellationToken);
-                if (nodeWarnings.Count > 0)
-                {
-                    writer.WriteLine();
-                    writer.WriteLine("Operator warnings:");
-                    WriteGroupedOperatorWarnings(nodeWarnings, writer, provider, cancellationToken);
-                }
+            else if (stmt.OperatorWarnings != null)
+                nodeWarnings.AddRange(stmt.OperatorWarnings);
+            if (nodeWarnings.Count > 0)
+            {
+                writer.WriteLine();
+                writer.WriteLine("Operator warnings:");
+                WriteGroupedOperatorWarnings(nodeWarnings, writer, provider, cancellationToken);
             }
 
             if (stmt.MissingIndexes.Count > 0)
@@ -236,6 +236,19 @@ public static class TextFormatter
 
             writer.WriteLine();
         }
+    }
+
+    /// <summary>
+    /// Both values when the plan has both and they differ, otherwise the one it has. A local variable
+    /// has no compiled value, so an actual plan shows its runtime value. "?" when it has neither.
+    /// </summary>
+    private static string ParameterValue(ParameterResult p)
+    {
+        var compiled = string.IsNullOrEmpty(p.CompiledValue) ? null : p.CompiledValue;
+        var runtime = string.IsNullOrEmpty(p.RuntimeValue) ? null : p.RuntimeValue;
+        if (compiled != null && runtime != null && compiled != runtime)
+            return $"compiled {compiled}, runtime {runtime}";
+        return compiled ?? runtime ?? "?";
     }
 
     private static void WriteServerContext(
@@ -271,6 +284,8 @@ public static class TextFormatter
         // Hardware
         if (ctx.CpuCount > 0)
             writer.WriteLine(string.Create(provider, $"  Hardware: {ctx.CpuCount} CPUs, {ctx.PhysicalMemoryMB:N0} MB RAM"));
+        else if (ctx.HardwareNote != null)
+            writer.WriteLine($"  Hardware: {ctx.HardwareNote}");
 
         // Instance settings
         writer.WriteLine(string.Create(provider, $"  MAXDOP: {ctx.MaxDop}  |  Cost threshold: {ctx.CostThresholdForParallelism}  |  Max memory: {ctx.MaxServerMemoryMB:N0} MB"));
@@ -317,8 +332,12 @@ public static class TextFormatter
                 foreach (var sc in db.NonDefaultScopedConfigs)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    writer.WriteLine($"    {sc.Name} = {sc.Value}");
+                    writer.WriteLine($"    {sc.Describe()}");
                 }
+            }
+            else if (db.ScopedConfigsNote != null)
+            {
+                writer.WriteLine($"  Database scoped configs: {db.ScopedConfigsNote}");
             }
         }
 
@@ -374,28 +393,37 @@ public static class TextFormatter
             entries.Add((w.Severity, w.Operator ?? "?", data, explanation, w.MaxBenefitPercent, w.IsLegacy, w.Source, SuppressedTag(w)));
         }
 
-        // Group entries that share the same severity, type, and explanation
-        // Preserve the pre-sorted order (benefit desc, severity, type)
+        /* Entries that share a severity and an explanation are listed together. An entry with no
+           explanation shares nothing, so it is a group of its own, placed by its own benefit and severity.
+           Entries are already sorted (benefit desc, severity, type)
+           and keep that order inside a group. Groups go by their largest benefit, then severity, and
+           on a tie the group with no smaller entries goes first. */
         var grouped = entries
-            .GroupBy(e => (e.Severity, e.Explanation ?? ""))
+            .Select((Entry, Index) => (Entry, Index))
+            .GroupBy(
+                e => (e.Entry.Severity, Explanation: e.Entry.Explanation ?? "", Alone: e.Entry.Explanation == null ? e.Index : -1),
+                e => e.Entry)
+            .OrderByDescending(g => g.Max(e => e.Benefit ?? -1))
+            .ThenBy(g => g.Key.Severity switch { "Critical" => 0, "Warning" => 1, _ => 2 })
+            .ThenByDescending(g => g.Min(e => e.Benefit ?? -1))
             .ToList();
 
         foreach (var group in grouped)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var items = group.ToList();
-            if (items.Count > 1 && group.Key.Item2 != "")
+            if (items.Count > 1 && group.Key.Explanation != "")
             {
                 // Multiple operators with the same explanation — list compactly
                 foreach (var item in items)
                 {
                     var legacyTag = item.IsLegacy ? " [legacy]" : "";
-                    var benefitTag = item.Benefit.HasValue
-                        ? $" (up to {(item.Benefit.Value >= 100 ? item.Benefit.Value.ToString("N0", provider) : item.Benefit.Value.ToString("N1", provider))}% benefit)"
+                    var benefitTag = MetricFormatter.ShowsBenefit(item.Benefit)
+                        ? $" (up to {(item.Benefit!.Value >= 100 ? item.Benefit.Value.ToString("N0", provider) : item.Benefit.Value.ToString("N1", provider))}% benefit)"
                         : "";
-                    writer.WriteLine($"  [{item.Severity}] {item.Operator}{SourceTag(item.Source)}{legacyTag}{item.SuppressedTag}{benefitTag}: {EscapeNewlines(item.Data)}");
+                    writer.WriteLine($"  [{item.Severity}] {item.Operator}{SourceTag(item.Source)}{legacyTag}{item.SuppressedTag}{benefitTag}: {IndentContinuationLines(item.Data, writer.NewLine)}");
                 }
-                writer.WriteLine($"  -> {group.Key.Item2}");
+                writer.WriteLine($"  -> {group.Key.Explanation}");
             }
             else
             {
@@ -404,10 +432,10 @@ public static class TextFormatter
                 {
                     var full = item.Explanation != null ? $"{item.Data}. {item.Explanation}" : item.Data;
                     var legacyTag = item.IsLegacy ? " [legacy]" : "";
-                    var benefitTag = item.Benefit.HasValue
-                        ? $" (up to {(item.Benefit.Value >= 100 ? item.Benefit.Value.ToString("N0", provider) : item.Benefit.Value.ToString("N1", provider))}% benefit)"
+                    var benefitTag = MetricFormatter.ShowsBenefit(item.Benefit)
+                        ? $" (up to {(item.Benefit!.Value >= 100 ? item.Benefit.Value.ToString("N0", provider) : item.Benefit.Value.ToString("N1", provider))}% benefit)"
                         : "";
-                    writer.WriteLine($"  [{item.Severity}] {item.Operator}{SourceTag(item.Source)}{legacyTag}{item.SuppressedTag}{benefitTag}: {EscapeNewlines(full)}");
+                    writer.WriteLine($"  [{item.Severity}] {item.Operator}{SourceTag(item.Source)}{legacyTag}{item.SuppressedTag}{benefitTag}: {IndentContinuationLines(full, writer.NewLine)}");
                 }
             }
         }
@@ -434,11 +462,6 @@ public static class TextFormatter
     }
 
     /// <summary>
-    /// Replaces newlines with unit separator (U+001F) so multi-line warning messages
-    /// survive the top-level line split in AdviceContentBuilder.Build().
-    /// CreateWarningBlock splits on U+001F to restore the internal structure.
-    /// </summary>
-    /// <summary>
     /// #436: marks the warnings SQL Server itself put in the plan, so they read differently from our
     /// inferences. Only the engine's are tagged — they are the minority and the ones carrying extra
     /// authority, and tagging all of them would just be noise on every line.
@@ -451,10 +474,25 @@ public static class TextFormatter
         w.IsSuppressed
             ? string.IsNullOrWhiteSpace(w.SuppressionReason)
                 ? " [suppressed]"
-                : $" [suppressed: {EscapeNewlines(w.SuppressionReason)}]"
+                : $" [suppressed: {OneLine(w.SuppressionReason)}]"
             : "";
 
-    private static string EscapeNewlines(string text) => text.Replace('\n', '\x1F');
+    /// <summary>
+    /// What the second and later lines of a multi-line finding start with. It is deeper than any
+    /// line the report writes after a finding, so AdviceContentBuilder can tell where one ends.
+    /// </summary>
+    public const string ContinuationIndent = "      ";
+
+    /// <summary>
+    /// Gives a multi-line message real line breaks, with its later lines indented under the finding.
+    /// Every reader of this report (terminal, saved file, MCP, HTML export) shows the text as is.
+    /// </summary>
+    private static string IndentContinuationLines(string text, string newLine) =>
+        text.Replace("\r\n", "\n").Replace("\n", newLine + ContinuationIndent);
+
+    /// <summary>A suppression reason sits inside a finding's first line, so it stays on it.</summary>
+    private static string OneLine(string text) =>
+        string.Join(' ', text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
 
     private static void CollectNodeTimings(
         OperatorResult node,
@@ -472,18 +510,10 @@ public static class TextFormatter
             var ownCpu = node.OwnCpuMs ?? 0;
             var ownElapsed = node.OwnElapsedMs ?? 0;
 
-            // When CPU data is available, only include operators that did real CPU work.
-            // Row-mode elapsed with 0 CPU is a cumulative timing artifact, not real work.
-            if (node.ActualCpuMs.HasValue)
-            {
-                if (ownCpu > 0)
-                    timings.Add((node, ownCpu, ownElapsed));
-            }
-            else if (ownElapsed > 0)
-            {
-                // No CPU data (estimated plans) — fall back to elapsed only
-                timings.Add((node, 0, ownElapsed));
-            }
+            // Own elapsed with no own CPU counts too: the children are already subtracted, so it
+            // is time this operator spent waiting (a seek blocked on a lock, for one).
+            if (ownCpu > 0 || ownElapsed > 0)
+                timings.Add((node, ownCpu, ownElapsed));
         }
 
         foreach (var child in node.Children)

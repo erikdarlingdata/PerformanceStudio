@@ -9,6 +9,8 @@ using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.LogicalTree;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
@@ -32,6 +34,8 @@ public class StatementRow
     public int Index { get; set; }
     public string QueryText { get; set; } = "";
     public string FullQueryText { get; set; } = "";
+    /// <summary>False when the plan records no times for the statement: its CPU and Elapsed cells are empty.</summary>
+    public bool HasTimes { get; set; }
     public long CpuMs { get; set; }
     public long ElapsedMs { get; set; }
     public long UdfMs { get; set; }
@@ -42,8 +46,8 @@ public class StatementRow
 
     // Display helpers. The duration ladder this grid used to carry privately is now
     // MetricFormatter's, so the panels and tooltips scale the same numbers the same way.
-    public string CpuDisplay => MetricFormatter.FormatDuration(CpuMs);
-    public string ElapsedDisplay => MetricFormatter.FormatDuration(ElapsedMs);
+    public string CpuDisplay => HasTimes ? MetricFormatter.FormatDuration(CpuMs) : "";
+    public string ElapsedDisplay => HasTimes ? MetricFormatter.FormatDuration(ElapsedMs) : "";
     public string UdfDisplay => UdfMs > 0 ? MetricFormatter.FormatDuration(UdfMs) : "";
     public string CostDisplay => EstCost > 0 ? MetricFormatter.FormatCost(EstCost) : "";
 }
@@ -129,7 +133,22 @@ public partial class PlanViewerControl : UserControl
     private readonly ScaleTransform _zoomTransform;
 
     // Statement grid data
-    private List<PlanStatement>? _allStatements;
+    /// <summary>
+    /// The text to hand the user instead of the plan's copy of its statement, when that copy has been truncated
+    /// (#502). Null when the plan's copy is the one to use.
+    ///
+    /// <para>This is not the query editor's buffer. It is the text handed to <c>LoadPlan</c> at the moment the
+    /// plan was captured, which is null for a plan opened from a file and is the stored query for one opened
+    /// from Query Store. When it is taken is the reports' rule, <see cref="ResultMapper.RecoveredStatementText"/>,
+    /// over every statement of the plan. Rule 39 says on the plan that the text was cut short either way.</para>
+    ///
+    /// <para>Worked out once per load: the statement menu asks for it each time it opens.</para>
+    /// </summary>
+    private string? _recoveredStatementText;
+
+    /* Set when that text does not contain the plan's copy. Forced parameterization rewrote the plan's literals
+       to @0, @1, so the captured text holds the values with nothing to substitute. */
+    private bool _recoveredTextHasLiterals;
 
     // Pan state
     private bool _isPanning;
@@ -291,6 +310,11 @@ public partial class PlanViewerControl : UserControl
         // Same wheel contract as the session toolbar's scrolling row (see OnPlanToolbarWheel).
         PlanToolbarScroll.AddHandler(PointerWheelChangedEvent, OnPlanToolbarWheel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
 
+        /* A click anywhere on the plan leaves the focus in it, so the keys reach what holds it
+           (#952). Tab does not stop on the plan itself. */
+        Focusable = true;
+        KeyboardNavigation.SetIsTabStop(this, false);
+
         // Use Tunnel routing so Ctrl+wheel zoom fires before ScrollViewer consumes the event
         PlanScrollViewer.AddHandler(PointerWheelChangedEvent, PlanScrollViewer_PointerWheelChanged, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         // Use Tunnel routing so pan handlers fire before ScrollViewer consumes the events
@@ -328,7 +352,7 @@ public partial class PlanViewerControl : UserControl
         // Same text the Copy Query Text menu entry produces (#467) — Ctrl+C is that entry's
         // unlabelled twin, and handing the two of them different statements is its own bug report.
         Helpers.DataGridBehaviors.AttachCopyGuard(StatementsGrid,
-            item => item is StatementRow row ? RunnableStatementText(row.Statement) : null);
+            item => item is StatementRow row ? RunnableStatement(row.Statement).Text : null);
 
         /* Wire minimap resize grip (defined in AXAML, not in canvas).
 
@@ -494,16 +518,62 @@ public partial class PlanViewerControl : UserControl
     /// <summary>
     /// The database this plan came from, when that is a Query Store grid's own database picker
     /// (or a History control opened from one) rather than the session's toolbar — null for every
-    /// other plan tab (executed or pasted), which keep using the toolbar's database. A grid's picker is
+    /// other plan tab, whose database is in <see cref="Origin"/>. A grid's picker is
     /// independent of the toolbar's, so a plan pulled from one can be sitting on a different
-    /// database than DatabaseBox shows; Get Actual Plan (QuerySessionControl.Execution.cs) reads
-    /// this back to re-run such a plan against the database it actually came from, instead of
-    /// silently switching it to whatever the toolbar happens to show (E1). Set once, in
+    /// database than DatabaseBox shows (E1). Copy Repro names this database first; Get Actual Plan
+    /// runs on <see cref="Origin"/>, and reads this only for a tab without one. Set once, in
     /// QuerySessionControl.AddPlanTab, from the grid's <c>Database</c> at the moment the plan was
     /// opened — not kept in sync with the grid afterward, the same way <see cref="ConnectionString"/>
     /// is a snapshot rather than a live link back to the session.
     /// </summary>
     public string? SourceDatabase { get; set; }
+
+    /// <summary>
+    /// Where this tab's plan came from, as list_plans says it: file, pasted, estimated, executed
+    /// or query-store (#941). Set before <see cref="LoadPlan"/>.
+    /// </summary>
+    internal string PlanSource { get; set; } = "file";
+
+    /// <summary>
+    /// The database a run from a plan tab of its own ran in. Such a tab has no <see cref="Origin"/>.
+    /// </summary>
+    internal string? RunDatabase { get; set; }
+
+    /// <summary>
+    /// The name the Compare Plans picker shows for this tab. The tabs belong to the UI thread and MCP
+    /// calls arrive on others, so the read is made there. A UI thread that does not answer, a failed
+    /// read and a viewer that is in no tab all give the name last read, or null when none was.
+    /// </summary>
+    private string? CurrentPickerLabel() =>
+        UiThreadRead.TryRead(ReadPickerLabel, out var label) ? label : _keptPickerLabel;
+
+    /// <summary>Reads the name on the UI thread and keeps it. Never throws.</summary>
+    private string? ReadPickerLabel()
+    {
+        try
+        {
+            if (PickerLabelReader(this) is { } label)
+                _keptPickerLabel = label;
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Reading a plan tab's name failed: {ex.Message}");
+        }
+
+        return _keptPickerLabel;
+    }
+
+    private volatile string? _keptPickerLabel;
+
+    /// <summary>Reads this viewer's Compare Plans name. A test can set it to fail or to watch the reads.</summary>
+    internal Func<PlanViewerControl, string?> PickerLabelReader { get; set; } = MainWindow.PickerLabelFor;
+
+    /* A new plan tab loads before it goes into the strip, so this is where the name is first known. */
+    protected override void OnAttachedToLogicalTree(LogicalTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToLogicalTree(e);
+        ReadPickerLabel();
+    }
 
     /// <summary>
     /// Whether this viewer is living as a sub-tab inside a query session, rather than as a
@@ -556,11 +626,17 @@ public partial class PlanViewerControl : UserControl
     public void SetConnectionStatus(string serverName, string? database)
     {
         PlanServerLabel.Text = serverName;
-        PlanServerLabel.Foreground = FindBrushResource("SuccessBrush");
+        PlanServerLabel.BindBrush(TextBlock.ForegroundProperty, "SuccessBrush");
         PlanConnectButton.Content = AppIcons.MakeContent(AppIcons.Connect, "Reconnect");
         if (database != null)
             _planSelectedDatabase = database;
     }
+
+    /// <summary>The connection the toolbar is on, or null when the tab has none.</summary>
+    internal ServerConnection? PlanConnection => _planConnection;
+
+    /// <summary>The login service that goes with <see cref="PlanConnection"/>.</summary>
+    internal ICredentialService? PlanCredentials => _planCredentialService;
 
     /// <summary>
     /// Takes over a connection the ConnectionDialog just validated, for a standalone tab whose
@@ -578,10 +654,32 @@ public partial class PlanViewerControl : UserControl
         _planConnection = connection;
         SetConnectionStatus(connection.ServerName, database);
 
-        PlanDatabaseBox.ItemsSource = databases;
-        PlanDatabaseBox.IsEnabled = true;
+        ShowPlanDatabases(databases);
+    }
+
+    /// <summary>
+    /// Fills the toolbar's database picker for a new connection and puts it on
+    /// <see cref="_planSelectedDatabase"/>. The picker keeps its old selection over a new list
+    /// that holds it, and says so as if the user had picked it, so the list and the cleared
+    /// selection do not count as a pick (#888).
+    /// </summary>
+    private void ShowPlanDatabases(IReadOnlyList<string> databases)
+    {
+        _writingDatabaseList = true;
+        try
+        {
+            PlanDatabaseBox.ItemsSource = databases;
+            PlanDatabaseBox.IsEnabled = true;
+            PlanDatabaseBox.SelectedIndex = -1;
+        }
+        finally
+        {
+            _writingDatabaseList = false;
+        }
         SelectPlanDatabase();
     }
+
+    private bool _writingDatabaseList;
 
     // Events for MainWindow to wire up advice/repro actions
     public event EventHandler? HumanAdviceRequested;
@@ -630,8 +728,36 @@ public partial class PlanViewerControl : UserControl
     }
 
     /// <summary>
-    /// Navigates to a specific plan node by ID in the statement on screen: selects it, zooms to
-    /// show it, and scrolls to center it in the viewport.
+    /// Whether the viewer is in a window that is open. A viewer in a tab that is not selected is,
+    /// because it keeps its logical parents. One whose tab or detached window was closed is not.
+    /// </summary>
+    internal bool IsInOpenWindow => this.FindLogicalAncestorOfType<Window>() is { IsVisible: true };
+
+    /// <summary>
+    /// Selects each tab that holds the viewer, the window's and a query session's inside it, and
+    /// activates the window, out of the taskbar if it is minimized (#932). The logical tree,
+    /// because an unselected tab's content has no visual parent.
+    /// </summary>
+    private void BringForward()
+    {
+        foreach (var tab in this.GetLogicalAncestors().OfType<TabItem>().Reverse().ToList())
+        {
+            if (tab.Parent is TabControl strip)
+                strip.SelectedItem = tab;
+        }
+
+        if (this.FindLogicalAncestorOfType<Window>() is { } window)
+        {
+            if (window.WindowState == WindowState.Minimized)
+                window.WindowState = WindowState.Normal;
+
+            window.Activate();
+        }
+    }
+
+    /// <summary>
+    /// Navigates to a specific plan node by ID in the statement on screen: brings the viewer
+    /// forward, selects the node, zooms to show it, and scrolls to center it in the viewport.
     /// </summary>
     public void NavigateToNode(int nodeId)
     {
@@ -651,36 +777,19 @@ public partial class PlanViewerControl : UserControl
         if (targetBorder == null || targetNode == null)
             return;
 
-        // Activate the parent window so the plan viewer becomes visible
-        var topLevel = TopLevel.GetTopLevel(this);
-        if (topLevel is Window parentWindow)
-            parentWindow.Activate();
+        // The plan may be behind another tab or window.
+        BringForward();
 
         // Select the node (highlights it and shows properties)
         SelectNode(targetBorder, targetNode);
 
-        // Ensure zoom level makes the node comfortably visible
-        var viewWidth = PlanScrollViewer.Bounds.Width;
-        var viewHeight = PlanScrollViewer.Bounds.Height;
-        if (viewWidth <= 0 || viewHeight <= 0)
-            return;
-
-        // If the node is too small at the current zoom, zoom in so it's ~1/3 of the viewport
+        // If the node is too small at the current zoom, zoom in so it's ~1/4 of the viewport
         var nodeW = PlanLayoutEngine.NodeWidth;
         var nodeH = PlanLayoutEngine.GetNodeHeight(targetNode);
-        var minVisibleZoom = Math.Min(viewWidth / (nodeW * 4), viewHeight / (nodeH * 4));
-        if (_zoomLevel < minVisibleZoom)
-            SetZoom(Math.Min(minVisibleZoom, 1.0));
-
-        // Scroll to center the node in the viewport
-        var centerX = (targetNode.X + nodeW / 2) * _zoomLevel - viewWidth / 2;
-        var centerY = (targetNode.Y + nodeH / 2) * _zoomLevel - viewHeight / 2;
-        centerX = Math.Max(0, centerX);
-        centerY = Math.Max(0, centerY);
-
-        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        ScrollToNodeAfterLayout(targetNode, (viewWidth, viewHeight) =>
         {
-            PlanScrollViewer.Offset = new Vector(centerX, centerY);
+            var minVisibleZoom = Math.Min(viewWidth / (nodeW * 4), viewHeight / (nodeH * 4));
+            return _zoomLevel < minVisibleZoom ? Math.Min(minVisibleZoom, 1.0) : _zoomLevel;
         });
     }
 
@@ -694,6 +803,7 @@ public partial class PlanViewerControl : UserControl
         _label = label;
         _queryText = queryText;
         LastLoadError = null;
+        RunMessageBanner.IsVisible = false;
 
         // Query text stored for copy/repro but no longer shown in a
         // separate expander — it's already visible in the Statements grid.
@@ -747,6 +857,10 @@ public partial class PlanViewerControl : UserControl
            navigate to. Same traversal here so what the grid shows, what the session reports, and
            what the advice says are the same plan. */
         var everyStatement = PlanStatements.EnumerateAllWithContainer(_currentPlan).ToList();
+        _recoveredStatementText = ResultMapper.RecoveredStatementText(
+            everyStatement.Select(e => e.Statement).ToList(), queryText);
+        _recoveredTextHasLiterals = _recoveredStatementText != null
+            && !ResultMapper.ContainsPlanText(_recoveredStatementText, everyStatement[0].Statement);
 
         /* Only statements with a root node can render on the canvas. The same filter has always
            applied to the outer batch (where the parser's synthetic statement roots mean it
@@ -766,7 +880,6 @@ public partial class PlanViewerControl : UserControl
         PlanScrollViewer.IsVisible = true;
 
         // Always show statement grid — useful summary even for single-statement plans
-        _allStatements = allStatements.Select(e => e.Statement).ToList();
         PopulateStatementsGrid(allStatements);
         ShowStatementsPanel();
         StatementsGrid.SelectedIndex = 0;
@@ -787,14 +900,23 @@ public partial class PlanViewerControl : UserControl
                 CountNodeWarnings(s.RootNode, ref warningCount, ref criticalCount);
         }
 
-        const string sessionSource = "file";
+        /* #941: a plan from a file or a paste came from no server this app knows of, whatever
+           the toolbar is later connected to, so only the other sources name one. */
+        var fromServer = PlanSource is not ("file" or "pasted");
+        /* For a viewer that is in its tab already. */
+        ReadPickerLabel();
         PlanSessionManager.Instance.Register(new PlanViewer.Core.Models.PlanSession
         {
             SessionId = _mcpSessionId,
             Label = label,
-            Source = sessionSource,
+            LabelSource = CurrentPickerLabel,
+            KeptLabelSource = () => _keptPickerLabel,
+            Source = PlanSource,
+            ConnectionInfo = fromServer ? Origin?.Connection.ServerName ?? PlanConnection?.ServerName : null,
+            OriginDatabase = fromServer ? Origin?.Database ?? RunDatabase : null,
             Plan = _currentPlan,
             QueryText = queryText,
+            DatabaseName = SourceDatabase,
             StatementCount = everyStatement.Count,
             HasActualStats = PlanStatements.HasActualStats(everyStatement.Select(e => e.Statement)),
             WarningCount = warningCount,
@@ -828,6 +950,18 @@ public partial class PlanViewerControl : UserControl
         UpdatePlanButtons();
     }
 
+    /// <summary>
+    /// Shows a message over the plan about the run that captured it: a failure after some plans
+    /// came back (red), or a transaction that was rolled back.
+    /// </summary>
+    internal void ShowRunMessage(string message, bool isError)
+    {
+        RunMessageText.Text = message;
+        RunMessageText[!TextBlock.ForegroundProperty] =
+            new DynamicResourceExtension(isError ? "ErrorBrush" : "ForegroundBrush");
+        RunMessageBanner.IsVisible = true;
+    }
+
     public void Clear()
     {
         PlanSessionManager.Instance.Unregister(_mcpSessionId);
@@ -836,12 +970,16 @@ public partial class PlanViewerControl : UserControl
         _currentPlan = null;
         _currentStatement = null;
         _queryText = null;
+        _recoveredStatementText = null;
+        _recoveredTextHasLiterals = false;
         _selectedNodeBorder = null;
         _selectedNode = null;
         LastLoadError = null;
         ShowEmptyState("No Plan Loaded", null);
         InsightsPanel.IsVisible = false;
+        RunMessageBanner.IsVisible = false;
         CostText.Text = "";
+        ToolTip.SetTip(CostText, null);
         ConfigNoticeText.IsVisible = false;
         // The panel a fit closed belonged to the plan that is going, so it does not come back for the next one.
         _closedByFit = SidePanel.None;
@@ -883,19 +1021,35 @@ public partial class PlanViewerControl : UserControl
         if (_planCredentialService == null || _planConnectionStore == null) return;
 
         // Pass the current database so a reconnect comes back to it rather than master.
-        var dialog = new ConnectionDialog(_planCredentialService, _planConnectionStore, _planSelectedDatabase);
+        var dialog = new ConnectionDialog(_planCredentialService, _planConnectionStore, _planSelectedDatabase,
+            _planConnection?.ServerName, _planConnection);
         var topLevel = TopLevel.GetTopLevel(this);
         if (topLevel is not Window parentWindow) return;
 
         var result = await dialog.ShowDialog<bool?>(parentWindow);
         if (result != true || dialog.ResultConnection == null) return;
 
-        _planConnection = dialog.ResultConnection;
-        _planSelectedDatabase = dialog.ResultDatabase;
-        ConnectionString = _planConnection.GetConnectionString(_planCredentialService, _planSelectedDatabase);
+        UsePlanConnection(dialog.ResultConnection, dialog.ResultDatabase, dialog.ResultDatabases,
+            dialog.ResultCredentials!);
+    }
 
-        PlanServerLabel.Text = _planConnection.ServerName;
-        PlanServerLabel.Foreground = FindBrushResource("SuccessBrush");
+    /// <summary>
+    /// Moves the toolbar to a connection the dialog has just opened. Internal so a test can do it
+    /// without a dialog.
+    /// </summary>
+    internal void UsePlanConnection(ServerConnection connection, string? database,
+        IReadOnlyList<string> databases, ICredentialService credentials)
+    {
+        // A failed reconnect leaves the connection before it in place and working.
+        var stillOn = ConnectionString != null ? _planConnection : null;
+        var connectionString = TryBuildPlanConnectionString(connection, database, credentials, stillOn);
+        if (connectionString == null) return;
+
+        // The toolbar keeps the login this connection opened with, paired with its server.
+        _planCredentialService = credentials;
+        _planConnection = connection;
+        _planSelectedDatabase = database;
+        ConnectionString = connectionString;
         PlanConnectButton.Content = AppIcons.MakeContent(AppIcons.Connect, "Reconnect");
 
         /* The dialog only closes with true after it opened this connection and enumerated
@@ -904,9 +1058,43 @@ public partial class PlanViewerControl : UserControl
            again here through a second, hardcoded-master connection was a wasted round trip
            whose swallowed failure left a green toolbar over a dead database picker. Same
            hand-over QuerySessionControl's connect block takes. */
-        PlanDatabaseBox.ItemsSource = dialog.ResultDatabases;
-        PlanDatabaseBox.IsEnabled = true;
-        SelectPlanDatabase();
+        ShowPlanDatabases(databases);
+    }
+
+    /// <summary>
+    /// The connection string for <paramref name="database"/>, with the toolbar's label showing
+    /// the server, or null with the label showing why the stored login cannot be read. When
+    /// <paramref name="stillOn"/> is a connection the tab keeps despite the failure, the label
+    /// goes on naming it and the reason is in the tooltip. Otherwise the tab has no connection
+    /// string, and the label says so in the error colour. The callers are event handlers, where
+    /// an exception that escapes ends the app.
+    /// </summary>
+    private string? TryBuildPlanConnectionString(ServerConnection connection, string? database,
+        ICredentialService credentials, ServerConnection? stillOn)
+    {
+        try
+        {
+            var connectionString = connection.GetConnectionString(credentials, database);
+            PlanServerLabel.Text = connection.ServerName;
+            PlanServerLabel.BindBrush(TextBlock.ForegroundProperty, "SuccessBrush");
+            ToolTip.SetTip(PlanServerLabel, null);
+            return connectionString;
+        }
+        catch (Exception ex)
+        {
+            if (stillOn != null)
+            {
+                PlanServerLabel.Text = $"{stillOn.ServerName} (reconnect failed)";
+            }
+            else
+            {
+                PlanServerLabel.Text = $"{connection.ServerName}: {ex.Message}";
+                PlanServerLabel.BindBrush(TextBlock.ForegroundProperty, "ErrorBrush");
+            }
+
+            ToolTip.SetTip(PlanServerLabel, ex.Message);
+            return null;
+        }
     }
 
     /// <summary>
@@ -930,10 +1118,12 @@ public partial class PlanViewerControl : UserControl
 
     private void PlanDatabase_SelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
+        if (_writingDatabaseList) return;
         if (_planConnection == null || _planCredentialService == null || PlanDatabaseBox.SelectedItem == null) return;
 
         _planSelectedDatabase = PlanDatabaseBox.SelectedItem.ToString();
-        ConnectionString = _planConnection.GetConnectionString(_planCredentialService, _planSelectedDatabase);
+        ConnectionString = TryBuildPlanConnectionString(
+            _planConnection, _planSelectedDatabase, _planCredentialService, stillOn: null);
     }
 
     #endregion

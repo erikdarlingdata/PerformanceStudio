@@ -146,6 +146,20 @@ public sealed class McpSmokeTests
                 new Dictionary<string, object?> { ["id"] = id },
                 cancellationToken: cancellationToken);
             Assert.False(summary.IsError);
+
+            await File.WriteAllTextAsync(
+                Path.Combine(plansRoot, "too_large.sqlplan"),
+                PlanResourceBudgetTests.PlanXmlOverTheWholeBudget(),
+                cancellationToken);
+            var tooLarge = await client.CallToolAsync(
+                "plan_open",
+                new Dictionary<string, object?> { ["path"] = "too_large.sqlplan" },
+                cancellationToken: cancellationToken);
+            Assert.True(tooLarge.IsError);
+            Assert.Contains(
+                "plan_too_large",
+                string.Join("\n", tooLarge.Content.OfType<TextContentBlock>().Select(block => block.Text)),
+                StringComparison.Ordinal);
         }
         finally
         {

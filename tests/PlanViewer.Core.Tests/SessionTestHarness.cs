@@ -191,7 +191,7 @@ internal static class SessionHarness
 
     /// <summary>The connection string the toolbar last built, off the session's own field.</summary>
     internal static string? ConnectionString(QuerySessionControl session) =>
-        (string?)GetField(session, "_connectionString");
+        session.ConnectionString;
 
     /// <summary>
     /// Calls the session's private <c>InvalidateOverviewView</c>, which is the last line of the
@@ -245,10 +245,9 @@ internal static class SessionHarness
         (CancellationTokenSource?)GetField(overview, "_runningCts");
 
     /// <summary>
-    /// Stands in for the refresh a load hands the token to when it puts data on the time slicer:
-    /// cancels the load that is running, and installs a fresh token as both the current one and the
-    /// running one. Loading the slicer does this for real, but the refresh it starts goes on to a
-    /// server, and a test has no way to hold that open without one.
+    /// Stands in for the refresh a range change starts while a load reads its metrics: cancels the
+    /// load that is running, and installs a fresh token as both the current one and the running
+    /// one. The real refresh goes on to a server.
     /// </summary>
     internal static CancellationTokenSource PlantOverviewRefresh(QueryStoreOverviewControl overview)
     {

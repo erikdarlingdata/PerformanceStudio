@@ -1,10 +1,13 @@
 using System.Collections.Generic;
+using System.Linq;
 using PlanViewer.Core.Services;
 
 namespace PlanViewer.Core.Tests;
 
 public class DdlScripterTests
 {
+    private static readonly TableName T = new(null, "dbo", "T");
+
     private static IndexInfo Index(
         string name,
         string type,
@@ -27,47 +30,29 @@ public class DdlScripterTests
             FilterDefinition = filter,
             RowCount = 1000,
             SizeMB = 1.5,
-            DataCompression = compression,
+            Partitions = compression == "NONE" ? [] : [new PartitionCompression(1, compression)],
             FillFactor = fillFactor,
             PartitionScheme = partitionScheme,
             PartitionColumn = partitionColumn
         };
 
-    private static ColumnInfo Column(
-        string name,
-        string dataType,
-        bool nullable = false,
-        bool identity = false,
-        bool computed = false,
-        string? defaultValue = null,
-        string? computedDef = null) => new()
-        {
-            OrdinalPosition = 1,
-            ColumnName = name,
-            DataType = dataType,
-            IsNullable = nullable,
-            IsIdentity = identity,
-            IsComputed = computed,
-            DefaultValue = defaultValue,
-            ComputedDefinition = computedDef,
-            IdentitySeed = 1,
-            IdentityIncrement = 1
-        };
+    private static string Table(TableName name) => DdlScripter.FormatTable(
+        name, new TableDefinition { Columns = [new TableColumn { Name = "A", TypeName = "int" }] });
 
     [Fact]
     public void FormatIndexes_NoIndexes_ReturnsComment()
     {
-        var sql = DdlScripter.FormatIndexes("dbo.T", new List<IndexInfo>());
+        var sql = DdlScripter.FormatIndexes(T, new List<IndexInfo>());
         Assert.Equal("-- No indexes found on dbo.T", sql);
     }
 
     [Fact]
     public void FormatIndexes_EndsAtTheLastSemicolonWithNoBlankLines()
     {
-        var one = DdlScripter.FormatIndexes("dbo.T", new[] { Index("IX_T", "NONCLUSTERED", "A") });
+        var one = DdlScripter.FormatIndexes(T, new[] { Index("IX_T", "NONCLUSTERED", "A") });
         Assert.EndsWith(";", one);
 
-        var two = DdlScripter.FormatIndexes("dbo.T", new[] { Index("IX_T", "NONCLUSTERED", "A"), Index("PK_T", "CLUSTERED", "Id", isPrimaryKey: true) });
+        var two = DdlScripter.FormatIndexes(T, new[] { Index("IX_T", "NONCLUSTERED", "A"), Index("PK_T", "CLUSTERED", "Id", isPrimaryKey: true) });
         Assert.EndsWith(";", two);
         // The blank line between two indexes stays.
         var nl = System.Environment.NewLine;
@@ -77,7 +62,7 @@ public class DdlScripterTests
     [Fact]
     public void FormatIndexes_ClusteredPrimaryKey_EmitsAlterTableConstraint()
     {
-        var sql = DdlScripter.FormatIndexes("dbo.T", new[] { Index("PK_T", "CLUSTERED", "Id", isPrimaryKey: true) });
+        var sql = DdlScripter.FormatIndexes(T, new[] { Index("PK_T", "CLUSTERED", "Id", isPrimaryKey: true) });
 
         Assert.Contains("ALTER TABLE [dbo].[T]", sql);
         Assert.Contains("ADD CONSTRAINT [PK_T]", sql);
@@ -88,7 +73,7 @@ public class DdlScripterTests
     public void FormatIndexes_NonClustered_EmitsIncludeFilterAndOptions()
     {
         var ix = Index("IX_T", "NONCLUSTERED", "A, B", includeColumns: "C, D", filter: "[A] > 0", fillFactor: 90);
-        var sql = DdlScripter.FormatIndexes("dbo.T", new[] { ix });
+        var sql = DdlScripter.FormatIndexes(T, new[] { ix });
 
         Assert.Contains("CREATE NONCLUSTERED INDEX [IX_T]", sql);
         Assert.Contains("INCLUDE (C, D)", sql);
@@ -99,7 +84,7 @@ public class DdlScripterTests
     [Fact]
     public void FormatIndexes_Columnstore_EmitsColumnstoreCreate()
     {
-        var sql = DdlScripter.FormatIndexes("dbo.T", new[] { Index("CCI_T", "CLUSTERED COLUMNSTORE", "") });
+        var sql = DdlScripter.FormatIndexes(T, new[] { Index("CCI_T", "CLUSTERED COLUMNSTORE", "") });
         Assert.Contains("CREATE CLUSTERED COLUMNSTORE INDEX [CCI_T]", sql);
     }
 
@@ -109,7 +94,7 @@ public class DdlScripterTests
         // The catalog marks every column of a columnstore index as an included column,
         // so key_columns is empty and the column list is in IncludeColumns.
         var ix = Index("NCCI_T", "NONCLUSTERED COLUMNSTORE", "", includeColumns: "[A], [B]");
-        var sql = DdlScripter.FormatIndexes("dbo.T", new[] { ix });
+        var sql = DdlScripter.FormatIndexes(T, new[] { ix });
 
         Assert.Contains("CREATE NONCLUSTERED COLUMNSTORE INDEX [NCCI_T] ON [dbo].[T]", sql);
         Assert.Contains("([A], [B])", sql);
@@ -120,7 +105,7 @@ public class DdlScripterTests
     {
         var ix = Index("NCCI_T", "NONCLUSTERED COLUMNSTORE", "",
             includeColumns: "[A], [B]", filter: "([A]>(0))", compression: "COLUMNSTORE_ARCHIVE");
-        var sql = DdlScripter.FormatIndexes("dbo.T", new[] { ix });
+        var sql = DdlScripter.FormatIndexes(T, new[] { ix });
 
         Assert.Contains("WHERE ([A]>(0))", sql);
         Assert.Contains("WITH (DATA_COMPRESSION = COLUMNSTORE_ARCHIVE)", sql);
@@ -134,7 +119,7 @@ public class DdlScripterTests
     public void FormatIndexes_NonclusteredColumnstore_DefaultCompressionAddsNoOptions()
     {
         var ix = Index("NCCI_T", "NONCLUSTERED COLUMNSTORE", "", includeColumns: "[A]", compression: "COLUMNSTORE");
-        var sql = DdlScripter.FormatIndexes("dbo.T", new[] { ix });
+        var sql = DdlScripter.FormatIndexes(T, new[] { ix });
 
         Assert.DoesNotContain("WITH (", sql);
         Assert.DoesNotContain("WHERE", sql);
@@ -144,7 +129,7 @@ public class DdlScripterTests
     public void FormatIndexes_ClusteredColumnstore_ArchiveCompressionKeptNoColumnList()
     {
         var ix = Index("CCI_T", "CLUSTERED COLUMNSTORE", "", includeColumns: "[A], [B]", compression: "COLUMNSTORE_ARCHIVE");
-        var sql = DdlScripter.FormatIndexes("dbo.T", new[] { ix });
+        var sql = DdlScripter.FormatIndexes(T, new[] { ix });
 
         Assert.Contains("CREATE CLUSTERED COLUMNSTORE INDEX [CCI_T] ON [dbo].[T]", sql);
         Assert.Contains("WITH (DATA_COMPRESSION = COLUMNSTORE_ARCHIVE)", sql);
@@ -154,7 +139,7 @@ public class DdlScripterTests
     [Fact]
     public void FormatIndexes_ObjectNamePartsAreBracketedAndEscaped()
     {
-        var sql = DdlScripter.FormatIndexes("my schema.T]; DROP TABLE x; --", new[] { Index("IX_T", "NONCLUSTERED", "A") });
+        var sql = DdlScripter.FormatIndexes(new TableName(null, "my schema", "T]; DROP TABLE x; --"), new[] { Index("IX_T", "NONCLUSTERED", "A") });
 
         Assert.Contains("ON [my schema].[T]]; DROP TABLE x; --]", sql);
         Assert.DoesNotContain("[T];", sql);
@@ -163,7 +148,7 @@ public class DdlScripterTests
     [Fact]
     public void FormatIndexes_ObjectNameWithLineBreak_CannotEscapeTheCommentLine()
     {
-        var name = "dbo.T\r\nDROP TABLE dbo.X;\u2028DROP TABLE dbo.Y;";
+        var name = new TableName(null, "dbo", "T\r\nDROP TABLE dbo.X;\u2028DROP TABLE dbo.Y;");
         var sql = DdlScripter.FormatIndexes(name, new[] { Index("IX_T", "NONCLUSTERED", "A") });
 
         // The comment line holds the whole name on one line; the name in the statement is bracketed.
@@ -175,7 +160,7 @@ public class DdlScripterTests
     [Fact]
     public void FormatIndexes_NoIndexes_NameWithLineBreak_StaysOneCommentLine()
     {
-        var sql = DdlScripter.FormatIndexes("dbo.T\nDROP TABLE dbo.X", new List<IndexInfo>());
+        var sql = DdlScripter.FormatIndexes(new TableName(null, "dbo", "T\nDROP TABLE dbo.X"), new List<IndexInfo>());
 
         Assert.Equal("-- No indexes found on dbo.T DROP TABLE dbo.X", sql);
     }
@@ -185,7 +170,7 @@ public class DdlScripterTests
     {
         // These scripts exist to be copy/pasted and executed, so a ']' in a catalog
         // name must not be able to close the identifier early and start new T-SQL.
-        var sql = DdlScripter.FormatIndexes("dbo.T", new[] { Index("IX] ; DROP TABLE dbo.T --", "NONCLUSTERED", "A") });
+        var sql = DdlScripter.FormatIndexes(T, new[] { Index("IX] ; DROP TABLE dbo.T --", "NONCLUSTERED", "A") });
 
         Assert.Contains("[IX]] ; DROP TABLE dbo.T --]", sql);
         Assert.DoesNotContain("[IX] ; DROP TABLE dbo.T --]", sql);
@@ -196,54 +181,153 @@ public class DdlScripterTests
     {
         // Catalog names are always raw, so a leading '[' is part of the name, not
         // pre-quoting — escaping it is what keeps a crafted name inert.
-        var sql = DdlScripter.FormatIndexes("dbo.T", new[] { Index("[IX_T]", "NONCLUSTERED", "A") });
+        var sql = DdlScripter.FormatIndexes(T, new[] { Index("[IX_T]", "NONCLUSTERED", "A") });
 
         Assert.Contains("[[IX_T]]]", sql);
     }
 
     [Fact]
-    public void FormatColumns_NoColumns_ReturnsComment()
+    public void QueryEditorName_IsBracketedOnce()
     {
-        var sql = DdlScripter.FormatColumns("dbo.T", new List<ColumnInfo>(), new List<IndexInfo>());
-        Assert.Equal("-- No columns found for dbo.T", sql);
+        var sql = "SELECT * FROM [dbo].[Users];";
+        var resolved = SqlObjectResolver.Resolve(sql, sql.IndexOf("Users", System.StringComparison.Ordinal))!;
+        var ix = Index("IX_U", "NONCLUSTERED", "[A]");
+
+        var indexes = DdlScripter.FormatIndexes(resolved.ScriptName, new[] { ix });
+        var table = Table(resolved.ScriptName);
+
+        Assert.Contains("-- Indexes on dbo.Users", indexes);
+        Assert.Contains("ON [dbo].[Users]", indexes);
+        Assert.Contains("CREATE TABLE [dbo].[Users]", table);
+    }
+
+    [Theory]
+    [InlineData("SELECT * FROM [odd].[a]]b.c];", "[odd].[a]]b.c]")]
+    [InlineData("SELECT * FROM other..Users;", "[other]..[Users]")]
+    [InlineData("SELECT * FROM other.dbo.Users;", "[other].[dbo].[Users]")]
+    [InlineData("SELECT * FROM Users;", "[Users]")]
+    public void QueryEditorName_KeepsItsParts(string sql, string expected)
+    {
+        var resolved = SqlObjectResolver.Resolve(sql, sql.Length - 3)!;
+
+        var script = Table(resolved.ScriptName);
+
+        Assert.StartsWith("CREATE TABLE " + expected + System.Environment.NewLine, script);
     }
 
     [Fact]
-    public void FormatColumns_TableWithColumnsAndPrimaryKey()
+    public void PlanName_WithADotAndABracketInIt_StaysOnePart()
     {
-        var cols = new[]
+        var name = SchemaQueryService.TableNameFromPlan("dbo", "dbo.a.b]c");
+
+        var sql = DdlScripter.FormatIndexes(name, new[] { Index("IX", "NONCLUSTERED", "[A]") });
+
+        Assert.Contains("ON [dbo].[a.b]]c]", sql);
+    }
+
+    private static IndexInfo Special(
+        string name, string type, string key, int? xmlType = null, string? xmlSecondary = null,
+        string? xmlPrimary = null, string? tessellation = null, double[]? box = null,
+        string[]? grids = null, int? cells = null, int? buckets = null,
+        bool primaryKey = false, bool unique = false, bool constraint = false, string? durability = null) => new()
         {
-            Column("Id", "int", identity: true),
-            Column("Name", "nvarchar(50)", nullable: true)
+            IndexName = name, IndexType = type, IsUnique = unique, IsPrimaryKey = primaryKey,
+            KeyColumns = key, IncludeColumns = "", FilterDefinition = null, RowCount = 1, SizeMB = 0,
+            XmlIndexType = xmlType, XmlSecondaryType = xmlSecondary,
+            XmlPrimaryIndexName = xmlPrimary, SpatialTessellation = tessellation, BoundingBox = box,
+            GridLevels = grids, CellsPerObject = cells, BucketCount = buckets,
+            IsUniqueConstraint = constraint, MemoryOptimizedDurability = durability
         };
-        var pk = Index("PK_T", "CLUSTERED", "Id", isPrimaryKey: true);
 
-        var sql = DdlScripter.FormatColumns("dbo.T", cols, new[] { pk });
+    /// <summary>The script without its comment lines and line breaks.</summary>
+    private static string Statements(string sql) => string.Join(" ",
+        sql.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0 && !l.StartsWith("--")));
 
-        Assert.Contains("CREATE TABLE [dbo].[T]", sql);
-        Assert.Contains("[Id] int IDENTITY(1, 1) NOT NULL", sql);
-        Assert.Contains("[Name] nvarchar(50) NULL", sql);
-        Assert.Contains("CONSTRAINT [PK_T]", sql);
-        Assert.Contains("PRIMARY KEY CLUSTERED (Id)", sql);
+    [Fact]
+    public void FormatIndexes_XmlIndexes_PrimaryIsWrittenFirst()
+    {
+        var sql = DdlScripter.FormatIndexes(T, new[]
+        {
+            Special("sx", "XML", "[x]", xmlType: 1, xmlSecondary: "PATH", xmlPrimary: "px"),
+            Special("px", "XML", "[x]", xmlType: 0)
+        });
+
+        Assert.Equal(
+            "CREATE PRIMARY XML INDEX [px] ON [dbo].[T] ([x]); " +
+            "CREATE XML INDEX [sx] ON [dbo].[T] ([x]) USING XML INDEX [px] FOR PATH;",
+            Statements(sql));
     }
 
     [Fact]
-    public void FormatColumns_ObjectNameAndNoColumnsComment_AreSafe()
+    public void FormatIndexes_SpatialIndexes()
     {
-        var cols = new[] { Column("Id", "int") };
-        var sql = DdlScripter.FormatColumns("dbo.T]\r\nDROP TABLE x", cols, new List<IndexInfo>());
-        Assert.Contains("CREATE TABLE [dbo].[T]]\r\nDROP TABLE x]", sql);
+        var sql = DdlScripter.FormatIndexes(T, new[]
+        {
+            Special("sp", "SPATIAL", "[g]", tessellation: "GEOMETRY_GRID", box: new[] { 0, 0, 100.5, 200 },
+                grids: new[] { "LOW", "MEDIUM", "HIGH", "LOW" }, cells: 32),
+            Special("sg", "SPATIAL", "[gg]", tessellation: "GEOGRAPHY_AUTO_GRID", cells: 12)
+        });
 
-        var none = DdlScripter.FormatColumns("dbo.T\r\nDROP TABLE x", new List<ColumnInfo>(), new List<IndexInfo>());
-        Assert.Equal("-- No columns found for dbo.T  DROP TABLE x", none);
+        Assert.Equal(
+            "CREATE SPATIAL INDEX [sp] ON [dbo].[T] ([g]) USING GEOMETRY_GRID " +
+            "WITH (BOUNDING_BOX = (0, 0, 100.5, 200), GRIDS = (LEVEL_1 = LOW, LEVEL_2 = MEDIUM, LEVEL_3 = HIGH, LEVEL_4 = LOW), CELLS_PER_OBJECT = 32); " +
+            "CREATE SPATIAL INDEX [sg] ON [dbo].[T] ([gg]) USING GEOGRAPHY_AUTO_GRID WITH (CELLS_PER_OBJECT = 12);",
+            Statements(sql));
     }
 
     [Fact]
-    public void FormatColumns_ComputedColumn_EmitsAsExpression()
+    public void FormatIndexes_HashIndexes()
     {
-        var cols = new[] { Column("Total", "int", computed: true, computedDef: "([A] + [B])") };
-        var sql = DdlScripter.FormatColumns("dbo.T", cols, new List<IndexInfo>());
+        var sql = DdlScripter.FormatIndexes(T, new[]
+        {
+            Special("pk", "NONCLUSTERED HASH", "[id]", buckets: 1024, primaryKey: true, unique: true),
+            Special("hx", "NONCLUSTERED HASH", "[a]", buckets: 128),
+            Special("ux", "NONCLUSTERED HASH", "[b]", buckets: 64, unique: true),
+            Special("uq", "NONCLUSTERED HASH", "[c]", buckets: 64, unique: true, constraint: true)
+        });
 
-        Assert.Contains("[Total] AS ([A] + [B])", sql);
+        Assert.Equal(
+            "ALTER TABLE [dbo].[T] ADD CONSTRAINT [pk] PRIMARY KEY NONCLUSTERED HASH ([id]) WITH (BUCKET_COUNT = 1024); " +
+            "ALTER TABLE [dbo].[T] ADD INDEX [hx] NONCLUSTERED HASH ([a]) WITH (BUCKET_COUNT = 128); " +
+            "ALTER TABLE [dbo].[T] ADD INDEX [ux] UNIQUE NONCLUSTERED HASH ([b]) WITH (BUCKET_COUNT = 64); " +
+            "ALTER TABLE [dbo].[T] ADD CONSTRAINT [uq] UNIQUE NONCLUSTERED HASH ([c]) WITH (BUCKET_COUNT = 64);",
+            Statements(sql));
+    }
+
+    [Fact]
+    public void FormatIndexes_MemoryOptimizedTable_AddsEveryIndexThroughAlterTable()
+    {
+        const string durable = "SCHEMA_AND_DATA";
+        var sql = DdlScripter.FormatIndexes(T, new[]
+        {
+            Special("cc", "CLUSTERED COLUMNSTORE", "", durability: durable),
+            Special("pk", "NONCLUSTERED", "[id]", primaryKey: true, unique: true, durability: durable),
+            Special("ix", "NONCLUSTERED", "[a], [b] DESC", durability: durable),
+            Special("ux", "NONCLUSTERED", "[c]", unique: true, durability: durable),
+            Special("uq", "NONCLUSTERED", "[d]", unique: true, constraint: true, durability: durable)
+        });
+
+        Assert.Equal(
+            "ALTER TABLE [dbo].[T] ADD CONSTRAINT [pk] PRIMARY KEY NONCLUSTERED ([id]); " +
+            "ALTER TABLE [dbo].[T] ADD INDEX [ix] NONCLUSTERED ([a], [b] DESC); " +
+            "ALTER TABLE [dbo].[T] ADD INDEX [ux] UNIQUE NONCLUSTERED ([c]); " +
+            "ALTER TABLE [dbo].[T] ADD CONSTRAINT [uq] UNIQUE NONCLUSTERED ([d]); " +
+            "ALTER TABLE [dbo].[T] ADD INDEX [cc] CLUSTERED COLUMNSTORE;",
+            Statements(sql));
+    }
+
+    [Theory]
+    [InlineData("XML", 2, "-- ix is a selective XML index. This script does not create it.")]
+    [InlineData("VECTOR", null, "-- ix is a VECTOR index. This script does not create it.")]
+    // Details not read: a secondary XML index with no primary name or type, a spatial and a hash index.
+    [InlineData("XML", 1, "-- ix is a XML index. This script does not create it.")]
+    [InlineData("SPATIAL", null, "-- ix is a SPATIAL index. This script does not create it.")]
+    [InlineData("NONCLUSTERED HASH", null, "-- ix is a NONCLUSTERED HASH index. This script does not create it.")]
+    public void FormatIndexes_IndexItCannotScript_IsNamedAndNotCreated(string type, int? xmlType, string expected)
+    {
+        var sql = DdlScripter.FormatIndexes(T, new[] { Special("ix", type, "[x]", xmlType: xmlType) });
+
+        Assert.Contains(expected, sql);
+        Assert.Equal("", Statements(sql));
     }
 }

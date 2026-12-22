@@ -498,6 +498,9 @@ public sealed class PlanOperations
             var statementText = Truncate(statement.StatementText, 100);
             VisitOperators(statement.OperatorTree, cancellationToken, node =>
             {
+                // The statement at the top of the tree (node_id -1) is not an operator (#941).
+                if (node.NodeId < 0)
+                    return;
                 var candidate = new RankedOperator(node, statementText);
                 hasActuals |= node.ActualElapsedMs > 0;
                 if (IsEligibleForOwnTimeRanking(node))
@@ -515,23 +518,24 @@ public sealed class PlanOperations
         return new ExpensiveOperatorsResult
         {
             SessionId = session.SessionId,
-            RankedBy = hasActuals ? "own_time_ms" : "cost_percent",
+            RankedBy = hasActuals ? "own_time_ms" : "estimated_cost",
             Operators = ranked.Select(item => new ExpensiveOperatorItem
             {
                 NodeId = item.Node.NodeId,
                 PhysicalOp = item.Node.PhysicalOp,
                 LogicalOp = item.Node.LogicalOp,
                 CostPercent = item.Node.CostPercent,
+                EstimatedCost = item.Node.EstimatedCost,
                 EstimatedRows = item.Node.EstimatedRows,
                 ExpectedRows = item.Node.ExpectedRows,
-                ActualRows = item.Node.ActualRows ?? 0,
+                ActualRows = item.Node.ActualRows,
                 ActualExecutions = item.Node.ActualExecutions,
-                ActualElapsedMs = item.Node.ActualElapsedMs ?? 0,
-                ActualCpuMs = item.Node.ActualCpuMs ?? 0,
-                OwnElapsedMs = item.Node.OwnElapsedMs ?? 0,
-                OwnCpuMs = item.Node.OwnCpuMs ?? 0,
-                LogicalReads = item.Node.ActualLogicalReads ?? 0,
-                PhysicalReads = item.Node.ActualPhysicalReads ?? 0,
+                ActualElapsedMs = item.Node.ActualElapsedMs,
+                ActualCpuMs = item.Node.ActualCpuMs,
+                OwnElapsedMs = item.Node.OwnElapsedMs,
+                OwnCpuMs = item.Node.OwnCpuMs,
+                LogicalReads = item.Node.ActualLogicalReads,
+                PhysicalReads = item.Node.ActualPhysicalReads,
                 ObjectName = useBareObjectNames ? item.Node.BareObjectName : item.Node.ObjectName,
                 Statement = item.Statement
             }).ToList(),
@@ -752,15 +756,9 @@ public sealed class PlanOperations
     }
 
     // Same inclusion rule as the "Expensive operators" list in TextFormatter.CollectNodeTimings:
-    // exchanges are skipped; with CPU data only nodes with own CPU count, otherwise own elapsed.
-    private static bool IsEligibleForOwnTimeRanking(OperatorResult node)
-    {
-        if (node.PhysicalOp == "Parallelism")
-            return false;
-        return node.ActualCpuMs.HasValue
-            ? (node.OwnCpuMs ?? 0) > 0
-            : (node.OwnElapsedMs ?? 0) > 0;
-    }
+    // exchanges are skipped, and a node counts with own CPU or own elapsed (a wait uses no CPU).
+    private static bool IsEligibleForOwnTimeRanking(OperatorResult node) =>
+        node.PhysicalOp != "Parallelism" && OwnTimeScore(node) > 0;
 
     private static long OwnTimeScore(OperatorResult node) =>
         Math.Max(node.OwnCpuMs ?? 0, node.OwnElapsedMs ?? 0);
@@ -771,14 +769,16 @@ public sealed class PlanOperations
         int maximum,
         bool rankByActuals)
     {
+        // Estimated plans rank by the operator's own cost, which compares across statements.
+        // CostPercent is a share of its own statement and does not.
         var candidateScore = rankByActuals
             ? OwnTimeScore(candidate.Node)
-            : candidate.Node.CostPercent;
+            : candidate.Node.EstimatedCost;
         var insertAt = 0;
         while (insertAt < ranked.Count)
         {
             var item = ranked[insertAt];
-            var score = rankByActuals ? OwnTimeScore(item.Node) : item.Node.CostPercent;
+            var score = rankByActuals ? OwnTimeScore(item.Node) : item.Node.EstimatedCost;
             if (candidateScore > score)
             {
                 break;
@@ -856,6 +856,8 @@ public sealed class PlanOperations
         SessionId = session.SessionId,
         Label = session.Label,
         Source = session.Source,
+        Server = session.ConnectionInfo,
+        Database = session.ListedDatabase,
         StatementCount = session.StatementCount,
         WarningCount = session.WarningCount,
         CriticalWarningCount = session.CriticalWarningCount,

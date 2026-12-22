@@ -58,9 +58,10 @@ public static class QueryStoreOverviewService
     }
 
     /// <summary>
-    /// Fetches aggregated metrics for active Query Store databases in parallel.
+    /// Fetches aggregated metrics for active Query Store databases in parallel. A database that
+    /// could not be read gets no row, which would read as zero load: it is in Errors instead.
     /// </summary>
-    public static async Task<List<DatabaseMetrics>> FetchAllMetricsAsync(
+    public static async Task<(List<DatabaseMetrics> Metrics, List<(string Database, string Error)> Errors)> FetchAllMetricsAsync(
         string masterConnectionString,
         List<string> activeDatabases,
         DateTime startUtc,
@@ -69,6 +70,7 @@ public static class QueryStoreOverviewService
         CancellationToken ct = default)
     {
         var results = new ConcurrentBag<DatabaseMetrics>();
+        var errors = new ConcurrentBag<(string Database, string Error)>();
         var semaphore = new SemaphoreSlim(maxDegreeOfParallelism);
 
         var tasks = activeDatabases.Select(async db =>
@@ -85,7 +87,7 @@ public static class QueryStoreOverviewService
                 if (ct.IsCancellationRequested)
                     throw new OperationCanceledException(ex.Message, ex, ct);
 
-                results.Add(new DatabaseMetrics { DatabaseName = db });
+                errors.Add((db, ex.Message));
             }
             finally
             {
@@ -94,13 +96,14 @@ public static class QueryStoreOverviewService
         });
 
         await Task.WhenAll(tasks);
-        return results.OrderBy(r => r.DatabaseName).ToList();
+        return (results.OrderBy(r => r.DatabaseName).ToList(), errors.ToList());
     }
 
     /// <summary>
-    /// Fetches time slice data for active Query Store databases in parallel.
+    /// Fetches time slice data for active Query Store databases in parallel. A database that could
+    /// not be read is in Errors.
     /// </summary>
-    public static async Task<List<DatabaseTimeSlice>> FetchAllTimeSlicesAsync(
+    public static async Task<(List<DatabaseTimeSlice> Slices, List<(string Database, string Error)> Errors)> FetchAllTimeSlicesAsync(
         string masterConnectionString,
         List<string> activeDatabases,
         int daysBack = 30,
@@ -108,6 +111,7 @@ public static class QueryStoreOverviewService
         CancellationToken ct = default)
     {
         var results = new ConcurrentBag<DatabaseTimeSlice>();
+        var errors = new ConcurrentBag<(string Database, string Error)>();
         var semaphore = new SemaphoreSlim(maxDegreeOfParallelism);
 
         var tasks = activeDatabases.Select(async db =>
@@ -119,7 +123,14 @@ public static class QueryStoreOverviewService
                 foreach (var s in slices)
                     results.Add(s);
             }
-            catch (Exception) when (!ct.IsCancellationRequested) { /* skip database on error */ }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // The token decides as well as the type, as in FetchAllStatesAsync (#628).
+                if (ct.IsCancellationRequested)
+                    throw new OperationCanceledException(ex.Message, ex, ct);
+
+                errors.Add((db, ex.Message));
+            }
             finally
             {
                 semaphore.Release();
@@ -127,7 +138,7 @@ public static class QueryStoreOverviewService
         });
 
         await Task.WhenAll(tasks);
-        return results.OrderBy(r => r.IntervalStartUtc).ToList();
+        return (results.OrderBy(r => r.IntervalStartUtc).ToList(), errors.ToList());
     }
 
     /// <summary>
@@ -289,12 +300,8 @@ FROM sys.database_query_store_options;";
             : QueryStoreState.ReadOnlyReplica;
     }
 
-    private static async Task<DatabaseMetrics> FetchDatabaseMetricsAsync(
-        string masterConnectionString, string database,
-        DateTime startUtc, DateTime endUtc, CancellationToken ct)
-    {
-        var connStr = BuildDbConnectionString(masterConnectionString, database);
-        const string sql = @"
+    /// <summary>One database's totals over a range.</summary>
+    internal const string DatabaseMetricsSql = @"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 SELECT
     SUM(rs.avg_cpu_time * rs.count_executions) / 1000.0,
@@ -307,7 +314,14 @@ SELECT
 FROM sys.query_store_runtime_stats rs
 JOIN sys.query_store_runtime_stats_interval rsi
     ON rs.runtime_stats_interval_id = rsi.runtime_stats_interval_id
-WHERE rsi.start_time >= @start AND rsi.start_time < @end;";
+WHERE rsi.end_time > @start AND rsi.start_time < @end;";
+
+    private static async Task<DatabaseMetrics> FetchDatabaseMetricsAsync(
+        string masterConnectionString, string database,
+        DateTime startUtc, DateTime endUtc, CancellationToken ct)
+    {
+        var connStr = BuildDbConnectionString(masterConnectionString, database);
+        const string sql = DatabaseMetricsSql;
 
         await using var conn = new SqlConnection(connStr);
         await conn.OpenAsync(ct);
@@ -330,11 +344,8 @@ WHERE rsi.start_time >= @start AND rsi.start_time < @end;";
         return metrics;
     }
 
-    private static async Task<List<DatabaseTimeSlice>> FetchDatabaseTimeSlicesAsync(
-        string masterConnectionString, string database, int daysBack, CancellationToken ct)
-    {
-        var connStr = BuildDbConnectionString(masterConnectionString, database);
-        const string sql = @"
+    /// <summary>One database's hourly buckets for the overview's slicer.</summary>
+    internal const string DatabaseTimeSlicesSql = @"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 SELECT
     DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0) AS bucket_hour,
@@ -344,13 +355,20 @@ SELECT
     SUM(rs.avg_logical_io_writes * rs.count_executions),
     SUM(rs.avg_physical_io_reads * rs.count_executions),
     SUM(rs.avg_query_max_used_memory * rs.count_executions) * 8.0 / 1024.0,
-    SUM(rs.count_executions)
+    SUM(rs.count_executions),
+    MIN(DATEDIFF(MINUTE, rsi.start_time, rsi.end_time))
 FROM sys.query_store_runtime_stats rs
 JOIN sys.query_store_runtime_stats_interval rsi
     ON rs.runtime_stats_interval_id = rsi.runtime_stats_interval_id
-WHERE rsi.start_time >= DATEADD(DAY, -@daysBack, GETUTCDATE())
+WHERE rsi.end_time > DATEADD(DAY, -@daysBack, GETUTCDATE())
 GROUP BY DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0)
 ORDER BY bucket_hour;";
+
+    private static async Task<List<DatabaseTimeSlice>> FetchDatabaseTimeSlicesAsync(
+        string masterConnectionString, string database, int daysBack, CancellationToken ct)
+    {
+        var connStr = BuildDbConnectionString(masterConnectionString, database);
+        const string sql = DatabaseTimeSlicesSql;
 
         var rows = new List<DatabaseTimeSlice>();
         await using var conn = new SqlConnection(connStr);
@@ -372,6 +390,7 @@ ORDER BY bucket_hour;";
                 TotalPhysicalReads = reader.GetDouble(5),
                 TotalMemory = reader.GetDouble(6),
                 TotalExecutions = reader.GetInt64(7),
+                IntervalMinutes = reader.IsDBNull(8) ? null : reader.GetInt32(8),
             });
         }
         return rows;
@@ -389,7 +408,7 @@ SELECT
 FROM sys.query_store_wait_stats ws
 JOIN sys.query_store_runtime_stats_interval rsi
     ON ws.runtime_stats_interval_id = rsi.runtime_stats_interval_id
-WHERE rsi.start_time >= @start AND rsi.start_time < @end
+WHERE rsi.end_time > @start AND rsi.start_time < @end
 AND   ws.execution_type = 0
 " + QueryStoreService.WaitCategoryExclusion + @"
 GROUP BY DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0)

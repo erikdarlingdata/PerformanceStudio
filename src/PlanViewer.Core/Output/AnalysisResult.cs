@@ -151,6 +151,16 @@ public class StatementResult
     [JsonPropertyName("operator_tree")]
     public OperatorResult? OperatorTree { get; set; }
 
+    /// <summary>
+    /// The warnings of the statement's operators, in plan order, each with its node_id and operator. Set
+    /// only when the operator tree is left out (the command line's --warnings-only), so that leaving out
+    /// the tree does not lose them. Null everywhere else, where they are in <see cref="OperatorTree"/>,
+    /// and then the key is not written.
+    /// </summary>
+    [JsonPropertyName("operator_warnings")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<WarningResult>? OperatorWarnings { get; set; }
+
     // Plan features
     [JsonPropertyName("plan_guide")]
     public string? PlanGuide { get; set; }
@@ -280,6 +290,7 @@ public class MemoryGrantResult
     /// Optimizer's pre-execution "desired" grant (parallel-adjusted).
     /// Non-zero on estimated plans; pairs with DesiredKB serial-required as fallback
     /// when no runtime-granted memory exists (#215 E6).
+    /// When the plan records only the serial desired figure, this is that figure.
     /// </summary>
     [JsonPropertyName("desired_kb")]
     public long DesiredKB { get; set; }
@@ -627,11 +638,19 @@ public class ServerContextResult
     [JsonPropertyName("is_azure")]
     public bool IsAzure { get; set; }
 
+    /* 0 means unknown (sys.dm_os_sys_info needs VIEW SERVER STATE), so the key is left out. */
     [JsonPropertyName("cpu_count")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int CpuCount { get; set; }
 
     [JsonPropertyName("physical_memory_mb")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public long PhysicalMemoryMB { get; set; }
+
+    /* Present only when the hardware read failed. */
+    [JsonPropertyName("hardware_note")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? HardwareNote { get; set; }
 
     [JsonPropertyName("max_dop")]
     public int MaxDop { get; set; }
@@ -680,6 +699,12 @@ public class DatabaseContextResult
 
     [JsonPropertyName("non_default_scoped_configs")]
     public List<ScopedConfigResult> NonDefaultScopedConfigs { get; set; } = new();
+
+    /* Present only when the scoped settings could not be read: the empty list above then
+       does not mean that all of them are at their defaults. */
+    [JsonPropertyName("non_default_scoped_configs_note")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ScopedConfigsNote { get; set; }
 }
 
 public class ScopedConfigResult
@@ -692,4 +717,13 @@ public class ScopedConfigResult
 
     [JsonPropertyName("value_for_secondary")]
     public string? ValueForSecondary { get; set; }
+
+    /// <summary>
+    /// The setting as a line of a report. A different value on the secondaries is labelled, so
+    /// that it cannot be read as the primary's.
+    /// </summary>
+    public string Describe() =>
+        ValueForSecondary == null || ValueForSecondary == Value
+            ? $"{Name} = {Value}"
+            : $"{Name} = {Value} (secondary: {ValueForSecondary})";
 }

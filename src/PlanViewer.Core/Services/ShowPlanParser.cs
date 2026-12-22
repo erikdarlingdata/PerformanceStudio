@@ -441,10 +441,10 @@ public static partial class ShowPlanParser
                 {
                     psp.Statistics.Add(new OptimizerStatsUsageItem
                     {
-                        StatisticsName = statEl.Attribute("Statistics")?.Value?.Replace("[", "").Replace("]", "") ?? "",
-                        TableName = statEl.Attribute("Table")?.Value?.Replace("[", "").Replace("]", "") ?? "",
-                        DatabaseName = statEl.Attribute("Database")?.Value?.Replace("[", "").Replace("]", ""),
-                        SchemaName = statEl.Attribute("Schema")?.Value?.Replace("[", "").Replace("]", ""),
+                        StatisticsName = UnbracketName(statEl.Attribute("Statistics")?.Value),
+                        TableName = UnbracketName(statEl.Attribute("Table")?.Value),
+                        DatabaseName = UnbracketOptional(statEl.Attribute("Database")?.Value),
+                        SchemaName = UnbracketOptional(statEl.Attribute("Schema")?.Value),
                         ModificationCount = ParseLong(statEl.Attribute("ModificationCount")?.Value),
                         SamplingPercent = ParseDouble(statEl.Attribute("SamplingPercent")?.Value),
                         LastUpdate = statEl.Attribute("LastUpdate")?.Value
@@ -801,11 +801,11 @@ public static partial class ShowPlanParser
             {
                 stmt.StatsUsage.Add(new OptimizerStatsUsageItem
                 {
-                    StatisticsName = statEl.Attribute("Statistics")?.Value?.Replace("[", "").Replace("]", "") ?? "",
+                    StatisticsName = UnbracketName(statEl.Attribute("Statistics")?.Value),
                     // A temp table's statistic names the table the padded internal way an operator's Object does.
-                    TableName = CleanTempTableName(statEl.Attribute("Table")?.Value?.Replace("[", "").Replace("]", "") ?? ""),
-                    DatabaseName = statEl.Attribute("Database")?.Value?.Replace("[", "").Replace("]", ""),
-                    SchemaName = statEl.Attribute("Schema")?.Value?.Replace("[", "").Replace("]", ""),
+                    TableName = CleanTempTableName(UnbracketName(statEl.Attribute("Table")?.Value)),
+                    DatabaseName = UnbracketOptional(statEl.Attribute("Database")?.Value),
+                    SchemaName = UnbracketOptional(statEl.Attribute("Schema")?.Value),
                     ModificationCount = ParseLong(statEl.Attribute("ModificationCount")?.Value),
                     SamplingPercent = ParseDouble(statEl.Attribute("SamplingPercent")?.Value),
                     LastUpdate = statEl.Attribute("LastUpdate")?.Value
@@ -897,10 +897,10 @@ public static partial class ShowPlanParser
         {
             foreach (var objEl in ivInfoEl.Elements(Ns + "Object"))
             {
-                var db = objEl.Attribute("Database")?.Value?.Replace("[", "").Replace("]", "");
-                var schema = objEl.Attribute("Schema")?.Value?.Replace("[", "").Replace("]", "");
-                var table = objEl.Attribute("Table")?.Value?.Replace("[", "").Replace("]", "");
-                var index = objEl.Attribute("Index")?.Value?.Replace("[", "").Replace("]", "");
+                var db = UnbracketOptional(objEl.Attribute("Database")?.Value);
+                var schema = UnbracketOptional(objEl.Attribute("Schema")?.Value);
+                var table = UnbracketOptional(objEl.Attribute("Table")?.Value);
+                var index = UnbracketOptional(objEl.Attribute("Index")?.Value);
                 var parts = new List<string>();
                 if (!string.IsNullOrEmpty(db)) parts.Add(db);
                 if (!string.IsNullOrEmpty(schema)) parts.Add(schema);

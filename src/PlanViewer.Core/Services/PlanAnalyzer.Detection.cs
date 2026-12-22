@@ -125,14 +125,16 @@ public static partial class PlanAnalyzer
 
     /// <summary>
     /// Returns true for rowstore scan operators (Index Scan, Clustered Index Scan,
-    /// Table Scan). Excludes columnstore scans, spools, and constant scans.
+    /// Table Scan). Excludes columnstore scans, spools, and constant scans. A columnstore scan
+    /// can carry a rowstore operator name, so the Storage attribute is read too (#811).
     /// </summary>
     private static bool IsRowstoreScan(PlanNode node)
     {
         return node.PhysicalOp.Contains("Scan", StringComparison.OrdinalIgnoreCase) &&
                !node.PhysicalOp.Contains("Spool", StringComparison.OrdinalIgnoreCase) &&
                !node.PhysicalOp.Contains("Constant", StringComparison.OrdinalIgnoreCase) &&
-               !node.PhysicalOp.Contains("Columnstore", StringComparison.OrdinalIgnoreCase);
+               !node.PhysicalOp.Contains("Columnstore", StringComparison.OrdinalIgnoreCase) &&
+               !string.Equals(node.StorageType, "ColumnStore", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -208,8 +210,11 @@ public static partial class PlanAnalyzer
 
         // ObjectName is "schema.table" (a table variable's has no schema, so it's just "@tv");
         // the owner a predicate names is always the bare table, never schema-qualified (#564).
-        var dot = node.ObjectName.LastIndexOf('.');
-        var table = dot >= 0 ? node.ObjectName[(dot + 1)..] : node.ObjectName;
+        // Either part can have a dot in it, so the schema is cut off by its length.
+        var table = !string.IsNullOrEmpty(node.SchemaName)
+            && node.ObjectName.StartsWith(node.SchemaName + ".", StringComparison.Ordinal)
+                ? node.ObjectName[(node.SchemaName.Length + 1)..]
+                : node.ObjectName;
 
         return new ScanIdentity(node.ObjectAlias, table, IsTableVariable(node), CollectBareOuterReferences(node));
     }
@@ -274,7 +279,7 @@ public static partial class PlanAnalyzer
     {
         // CASE expression in predicate — check first because CASE bodies
         // often contain CONVERT_IMPLICIT that isn't the root cause
-        if (CaseInPredicateRegex.IsMatch(predicate))
+        if (CaseReadsColumn(predicate, identity))
             return "CASE expression in predicate";
 
         // CONVERT_IMPLICIT — most common non-SARGable pattern, but only when it converts the
@@ -315,6 +320,46 @@ public static partial class PlanAnalyzer
             return "Leading wildcard LIKE pattern";
 
         return null;
+    }
+
+    /// <summary>
+    /// Whether any CASE in a predicate has a column inside it (#811). A CASE built only from
+    /// parameters and constants is worked out once, and the column it is compared to still seeks.
+    /// </summary>
+    private static bool CaseReadsColumn(string predicate, ScanIdentity? identity)
+    {
+        // Where the last CASE read ends: a CASE nested inside it was checked as part of it.
+        var readUpTo = 0;
+
+        foreach (Match match in CaseInPredicateRegex.Matches(predicate))
+        {
+            if (match.Index < readUpTo)
+                continue;
+
+            var depth = 0;
+            var end = -1;
+            for (var token = CaseTokenRegex.Match(predicate, match.Index); token.Success; token = token.NextMatch())
+            {
+                var keyword = token.Groups[1].Value;
+                if (keyword.Length == 0)
+                    continue; // a string literal or a bracketed name
+
+                depth += keyword.Equals("CASE", StringComparison.OrdinalIgnoreCase) ? 1 : -1;
+                if (depth == 0)
+                {
+                    end = token.Index + token.Length;
+                    break;
+                }
+            }
+
+            // No END means the text was cut off and what it reads is unknown: keep the finding.
+            if (end < 0 || IsColumnReference(predicate[match.Index..end], identity))
+                return true;
+
+            readUpTo = end;
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -435,7 +480,7 @@ public static partial class PlanAnalyzer
             var parts = NamePartRegex.Matches(name);
             if (parts.Count >= 2)
             {
-                var owner = StripBrackets(parts[^2].Value);
+                var owner = ShowPlanParser.UnbracketName(parts[^2].Value);
 
                 if (PrecededByAs(text, match.Index))
                 {
@@ -467,7 +512,7 @@ public static partial class PlanAnalyzer
                 continue; // an optimizer-generated expression, not an actual column: [Expr1003]
 
             if (scan.IsTableVariable && string.IsNullOrEmpty(scan.Alias) &&
-                !scan.BareOuterReferences.Contains(StripBrackets(name)))
+                !scan.BareOuterReferences.Contains(ShowPlanParser.UnbracketName(name)))
                 return true; // a bare name — this unaliased table variable's own column (#561)
         }
 
@@ -490,14 +535,6 @@ public static partial class PlanAnalyzer
     /// </summary>
     private static bool PrecededByAs(string text, int index) =>
         index >= 4 && text.AsSpan(index - 4, 4).Equals(" as ", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// Strips the brackets off one bracket part matched by <see cref="NamePartRegex"/> — never a
-    /// whole dotted chain, so a plain Replace is enough; a "]]"-escaped literal bracket (which
-    /// FormatColumnRef, elsewhere, does not unescape either) passes through unchanged.
-    /// </summary>
-    private static string StripBrackets(string bracketPart) =>
-        bracketPart.Replace("[", "").Replace("]", "");
 
     /// <summary>
     /// Returns the text between the parenthesis at <paramref name="openParenIndex"/> and its match,

@@ -47,11 +47,9 @@ public class TabStripLayoutTests
 
                 var tabs = window.FindControl<TabControl>("MainTabControl")!;
 
-                /* Height before overflow, to compare against height after it. Under the app's
-                   overlay scrollbars an Auto rail spans the content instead of taking a row of
-                   its own, so constant height is exactly what this asserts -- if the scrollbars
-                   ever go back to non-overlay, an Auto rail would grow the strip at the overflow
-                   boundary and this test is what says so. */
+                /* Height before overflow, to compare against height after it. The strip's rail is
+                   not an overlay (#924), so it takes a row of its own, and only once the tabs
+                   overflow. */
                 var strip = window.GetVisualDescendants().OfType<ScrollViewer>()
                     .First(sv => sv.Name == "TabStripScroll");
                 var heightBeforeOverflow = strip.Bounds.Height;
@@ -112,8 +110,10 @@ public class TabStripLayoutTests
                 Assert.True(strip.Extent.Width > strip.Viewport.Width,
                     $"the strip should overflow and scroll: extent {strip.Extent.Width} viewport {strip.Viewport.Width}");
 
-                // ...and overflowing must not have changed how much room the strip takes
-                Assert.Equal(heightBeforeOverflow, strip.Bounds.Height);
+                // ...and overflowing adds the rail's row and nothing else
+                var rail = strip.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ScrollBar>()
+                    .Single(b => b.Name == "PART_HorizontalScrollBar");
+                Assert.Equal(heightBeforeOverflow + rail.Bounds.Height, strip.Bounds.Height);
             }
             finally
             {

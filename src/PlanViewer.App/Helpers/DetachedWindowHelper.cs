@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -13,6 +14,21 @@ namespace PlanViewer.App.Helpers;
 /// </summary>
 internal static class DetachedWindowHelper
 {
+	private const string ToolbarName = "RedockToolbar";
+
+	/// <summary>
+	/// Takes the Re-dock button off a window <see cref="ShowDetached"/> made, for content whose
+	/// home has gone. The window and its content stay.
+	/// </summary>
+	public static void RemoveRedock(Window window)
+	{
+		if (window.Content is DockPanel wrapper
+			&& wrapper.Children.FirstOrDefault(c => c.Name == ToolbarName) is { } toolbar)
+		{
+			toolbar.IsVisible = false;
+		}
+	}
+
 	/// <summary>
 	/// Creates and shows a detached window for the given content.
 	/// </summary>
@@ -58,6 +74,7 @@ internal static class DetachedWindowHelper
 
 		var toolbar = new StackPanel
 		{
+			Name = ToolbarName,
 			Orientation = Orientation.Horizontal,
 			HorizontalAlignment = HorizontalAlignment.Right,
 			Children = { redockBtn }
@@ -160,6 +177,10 @@ internal static class DetachedWindowHelper
 
 			onClosing?.Invoke(content);
 		};
+
+		// The content has dialogs of its own here too (#952).
+		FocusReturn.Attach(detachedWindow, () => content);
+		FocusReturn.TakeOnOpen(detachedWindow, content);
 
 		detachedWindow.Show();
 		return detachedWindow;

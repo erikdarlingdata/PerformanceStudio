@@ -338,8 +338,10 @@ public partial class PlanViewerControl : UserControl
             CollectTableVariableNames(rootNode, tableVarNames);
 
         /* Names the statement reads, minus system functions (@@ROWCOUNT), literals, quoted names
-           and comments, which the shared scan skips */
-        foreach (var varName in ParameterSubstitution.FindVariableNames(queryText))
+           and comments, which the shared scan skips, and the names an EXECUTE puts in front of "=",
+           which are the procedure's parameters or take its return code */
+        var withoutExecNames = ExternalVariables.BlankExecAssignmentTargets(queryText);
+        foreach (var varName in ParameterSubstitution.FindVariableNames(withoutExecNames))
         {
             if (extractedNames.Contains(varName))
                 continue;

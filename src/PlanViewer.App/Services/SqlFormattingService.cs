@@ -1,6 +1,8 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
+using PlanViewer.Core.Services;
 
 namespace PlanViewer.App.Services;
 
@@ -20,6 +22,85 @@ internal static class SqlFormattingService
     {
         settings ??= new SqlFormatSettings();
 
+        var goLines = SqlBatchSplitter.GoLines(sql);
+        return goLines.Count == 0 ? FormatBatch(sql, settings) : FormatBatches(sql, goLines, settings);
+    }
+
+    /// <summary>
+    /// Formats the text between the GO lines one stretch at a time and keeps each GO line as
+    /// written: GO is a client-tool command, and the parser does not know the count after it.
+    /// A block that GO 0 skips stays as written too. With a parse error anywhere, the whole text
+    /// comes back unchanged, and each error is placed by its line and offset in the whole text.
+    /// </summary>
+    private static (string formattedText, IList<ParseError>? errors, int commentCount) FormatBatches(
+        string sql, IReadOnlyList<(int Start, int End, int Repeat)> goLines, SqlFormatSettings settings)
+    {
+        var blocks = new List<string>();
+        var allErrors = new List<ParseError>();
+        var commentCount = 0;
+        var start = 0;
+
+        for (var i = 0; i <= goLines.Count; i++)
+        {
+            var last = i == goLines.Count;
+            var segment = sql[start..(last ? sql.Length : goLines[i].Start)];
+            var block = new List<string>(2);
+
+            if (!string.IsNullOrWhiteSpace(segment))
+            {
+                if (!last && goLines[i].Repeat == 0)
+                {
+                    block.Add(segment.Trim('\r', '\n'));
+                }
+                else
+                {
+                    var (formatted, errors, comments) = FormatBatch(segment, settings);
+                    if (errors != null)
+                    {
+                        var linesBefore = CountLineBreaks(sql, start);
+                        foreach (var e in errors)
+                        {
+                            allErrors.Add(new ParseError(
+                                e.Number, e.Offset + start, e.Line + linesBefore, e.Column, e.Message));
+                        }
+                    }
+                    commentCount += comments;
+                    if (!string.IsNullOrWhiteSpace(formatted))
+                        block.Add(formatted.TrimEnd());
+                }
+            }
+
+            if (!last)
+            {
+                block.Add(sql[goLines[i].Start..goLines[i].End].Trim());
+                start = goLines[i].End;
+            }
+
+            if (block.Count > 0)
+                blocks.Add(string.Join(Environment.NewLine, block));
+        }
+
+        if (allErrors.Count > 0)
+            return (sql, allErrors, 0);
+
+        var text = string.Join(Environment.NewLine + Environment.NewLine, blocks) + TrailingLineBreak(sql);
+        return (text, null, commentCount);
+    }
+
+    private static int CountLineBreaks(string text, int end)
+    {
+        var count = 0;
+        for (var i = 0; i < end; i++)
+        {
+            if (text[i] == '\n' || (text[i] == '\r' && (i + 1 >= text.Length || text[i + 1] != '\n')))
+                count++;
+        }
+        return count;
+    }
+
+    private static (string formattedText, IList<ParseError>? errors, int commentCount) FormatBatch(
+        string sql, SqlFormatSettings settings)
+    {
         var parser = GetParser(settings.SqlVersion);
 
         using var reader = new StringReader(sql);

@@ -42,9 +42,12 @@ public static class ConfirmationDialog
             Theme = (Avalonia.Styling.ControlTheme)owner.FindResource("AppButton")!
         };
 
+        /* Escape is Cancel. No default button, and Cancel has the first focus: these confirmations
+           run SQL or overwrite a file, so a stray Enter must cancel. */
         var cancelBtn = new Button
         {
             Content = "Cancel",
+            IsCancel = true,
             Height = 32,
             MinWidth = 80,
             Padding = new Avalonia.Thickness(16, 0),
@@ -73,7 +76,8 @@ public static class ConfirmationDialog
         {
             Title = title,
             Width = 460,
-            Height = 260,
+            // Grows with its message, so that the buttons stay in view.
+            SizeToContent = SizeToContent.Height,
             MinWidth = 460,
             MinHeight = 260,
             Icon = owner.Icon,
@@ -85,6 +89,7 @@ public static class ConfirmationDialog
 
         okBtn.Click += (_, _) => { result = true; dialog.Close(); };
         cancelBtn.Click += (_, _) => dialog.Close();
+        dialog.Opened += (_, _) => cancelBtn.Focus();
 
         await dialog.ShowDialog(owner);
         return result;

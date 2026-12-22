@@ -22,9 +22,9 @@ public static partial class ShowPlanParser
             {
                 var mi = new MissingIndex
                 {
-                    Database = indexEl.Attribute("Database")?.Value?.Replace("[", "").Replace("]", "") ?? "",
-                    Schema = indexEl.Attribute("Schema")?.Value?.Replace("[", "").Replace("]", "") ?? "",
-                    Table = CleanTempTableName(indexEl.Attribute("Table")?.Value?.Replace("[", "").Replace("]", "") ?? ""),
+                    Database = UnbracketName(indexEl.Attribute("Database")?.Value),
+                    Schema = UnbracketName(indexEl.Attribute("Schema")?.Value),
+                    Table = CleanTempTableName(UnbracketName(indexEl.Attribute("Table")?.Value)),
                     Impact = impact
                 };
 
@@ -32,7 +32,7 @@ public static partial class ShowPlanParser
                 {
                     var usage = colGroup.Attribute("Usage")?.Value ?? "";
                     var cols = colGroup.Elements(Ns + "Column")
-                        .Select(c => c.Attribute("Name")?.Value?.Replace("[", "").Replace("]", "") ?? "")
+                        .Select(c => UnbracketName(c.Attribute("Name")?.Value))
                         .Where(s => !string.IsNullOrEmpty(s))
                         .ToList();
 
@@ -47,11 +47,12 @@ public static partial class ShowPlanParser
                 var keyCols = mi.EqualityColumns.Concat(mi.InequalityColumns).ToList();
                 if (keyCols.Count > 0)
                 {
-                    var quotedKeyCols = keyCols.Select(c => $"[{c}]");
-                    var create = $"CREATE NONCLUSTERED INDEX [{mi.Table}_{string.Join("_", keyCols.Take(3))}]\nON [{mi.Schema}].[{mi.Table}] ({string.Join(", ", quotedKeyCols)})";
+                    var quotedKeyCols = keyCols.Select(BracketName);
+                    var indexName = $"{mi.Table}_{string.Join("_", keyCols.Take(3))}";
+                    var create = $"CREATE NONCLUSTERED INDEX {BracketName(indexName)}\nON {BracketName(mi.Schema)}.{BracketName(mi.Table)} ({string.Join(", ", quotedKeyCols)})";
                     if (mi.IncludeColumns.Count > 0)
                     {
-                        var quotedIncludes = mi.IncludeColumns.Select(c => $"[{c}]");
+                        var quotedIncludes = mi.IncludeColumns.Select(BracketName);
                         create += $"\nINCLUDE ({string.Join(", ", quotedIncludes)})";
                     }
                     create += ";";
@@ -112,10 +113,10 @@ public static partial class ShowPlanParser
                 var unmatchedDetails = new List<string>();
                 foreach (var paramEl in unmatchedEl.Elements(Ns + "Parameterization"))
                 {
-                    var db = paramEl.Attribute("Database")?.Value?.Replace("[", "").Replace("]", "");
-                    var schema = paramEl.Attribute("Schema")?.Value?.Replace("[", "").Replace("]", "");
-                    var table = paramEl.Attribute("Table")?.Value?.Replace("[", "").Replace("]", "");
-                    var index = paramEl.Attribute("Index")?.Value?.Replace("[", "").Replace("]", "");
+                    var db = UnbracketOptional(paramEl.Attribute("Database")?.Value);
+                    var schema = UnbracketOptional(paramEl.Attribute("Schema")?.Value);
+                    var table = UnbracketOptional(paramEl.Attribute("Table")?.Value);
+                    var index = UnbracketOptional(paramEl.Attribute("Index")?.Value);
                     var parts = new List<string>();
                     if (!string.IsNullOrEmpty(db)) parts.Add(db);
                     if (!string.IsNullOrEmpty(schema)) parts.Add(schema);

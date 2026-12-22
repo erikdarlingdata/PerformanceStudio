@@ -237,8 +237,9 @@ public class AdviceCardsTests
             Assert.Contains("SQL Server 16.0.4222.2", text);
             Assert.Contains("1 statement", text);
             // The fixture's one finding is an Info-grade Key Lookup (#678), so the strip counts it
-            // among the non-critical warnings and shows no critical chip at all.
-            Assert.Contains("1 warning", text);
+            // as info and shows no warning or critical chip at all (#917).
+            Assert.Contains("1 info", text);
+            Assert.DoesNotContain("1 warning", text);
             Assert.DoesNotContain("critical", text);
             Assert.Contains("actual stats", text);
             // The warning-type taxonomy, now a tag rather than a list to work through.

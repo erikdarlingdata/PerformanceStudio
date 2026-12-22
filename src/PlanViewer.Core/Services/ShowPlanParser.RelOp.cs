@@ -75,16 +75,11 @@ public static partial class ShowPlanParser
         if (outputList != null)
         {
             var cols = outputList.Elements(Ns + "ColumnReference")
-                .Select(c =>
-                {
-                    var col = c.Attribute("Column")?.Value ?? "";
-                    var tbl = c.Attribute("Table")?.Value ?? "";
-                    return string.IsNullOrEmpty(tbl) ? col : $"{tbl}.{col}";
-                })
+                .Select(c => FormatColumnRef(c))
                 .Where(s => !string.IsNullOrEmpty(s));
             var colList = string.Join(", ", cols);
             if (!string.IsNullOrEmpty(colList))
-                node.OutputColumns = colList.Replace("[", "").Replace("]", "");
+                node.OutputColumns = colList;
         }
 
         // Warnings
@@ -156,10 +151,10 @@ public static partial class ShowPlanParser
         var objEl = ScopedDescendants(physicalOpEl, Ns + "Object").FirstOrDefault();
         if (objEl != null)
         {
-            var db = objEl.Attribute("Database")?.Value?.Replace("[", "").Replace("]", "");
-            var schema = objEl.Attribute("Schema")?.Value?.Replace("[", "").Replace("]", "");
-            var table = CleanTempTableName(objEl.Attribute("Table")?.Value?.Replace("[", "").Replace("]", "") ?? "");
-            var index = objEl.Attribute("Index")?.Value?.Replace("[", "").Replace("]", "");
+            var db = UnbracketOptional(objEl.Attribute("Database")?.Value);
+            var schema = UnbracketOptional(objEl.Attribute("Schema")?.Value);
+            var table = CleanTempTableName(UnbracketName(objEl.Attribute("Table")?.Value));
+            var index = UnbracketOptional(objEl.Attribute("Index")?.Value);
 
             node.DatabaseName = db;
             node.SchemaName = schema;
@@ -180,8 +175,8 @@ public static partial class ShowPlanParser
             node.FullObjectName = !string.IsNullOrEmpty(fullName) ? fullName : null;
 
             node.StorageType = objEl.Attribute("Storage")?.Value;
-            node.ServerName = objEl.Attribute("Server")?.Value?.Replace("[", "").Replace("]", "");
-            node.ObjectAlias = objEl.Attribute("Alias")?.Value?.Replace("[", "").Replace("]", "");
+            node.ServerName = UnbracketOptional(objEl.Attribute("Server")?.Value);
+            node.ObjectAlias = UnbracketOptional(objEl.Attribute("Alias")?.Value);
             node.IndexKind = objEl.Attribute("IndexKind")?.Value;
             node.FilteredIndex = objEl.Attribute("Filtered")?.Value is "true" or "1";
             node.TableReferenceId = (int)ParseDouble(objEl.Attribute("TableReferenceId")?.Value);
@@ -197,7 +192,7 @@ public static partial class ShowPlanParser
             node.NonClusteredIndexCount = ncObjects.Count;
             foreach (var ncObj in ncObjects)
             {
-                var ixName = ncObj.Attribute("Index")?.Value?.Replace("[", "").Replace("]", "");
+                var ixName = UnbracketOptional(ncObj.Attribute("Index")?.Value);
                 if (!string.IsNullOrEmpty(ixName))
                     node.NonClusteredIndexNames.Add(ixName);
             }
@@ -315,7 +310,7 @@ public static partial class ShowPlanParser
             var obParts = orderByEl.Elements(Ns + "OrderByColumn")
                 .Select(obc =>
                 {
-                    var ascending = obc.Attribute("Ascending")?.Value != "false";
+                    var ascending = obc.Attribute("Ascending")?.Value is not ("false" or "False" or "0");
                     var colRef = obc.Element(Ns + "ColumnReference");
                     var name = colRef != null ? FormatColumnRef(colRef) : "";
                     return string.IsNullOrEmpty(name) ? "" : $"{name} {(ascending ? "ASC" : "DESC")}";
@@ -447,44 +442,7 @@ public static partial class ShowPlanParser
 
         // Eager Index Spool — suggest CREATE INDEX from SeekPredicateNew + OutputList
         if (node.LogicalOp == "Eager Spool")
-        {
-            var spoolSeek = physicalOpEl.Element(Ns + "SeekPredicateNew")
-                         ?? physicalOpEl.Element(Ns + "SeekPredicate");
-            if (spoolSeek != null)
-            {
-                var rangeCols = spoolSeek.Descendants(Ns + "RangeColumns")
-                    .SelectMany(rc => rc.Elements(Ns + "ColumnReference"));
-
-                var keyColumns = new List<string>();
-                string? tblSchema = null;
-                string? tblName = null;
-
-                foreach (var col in rangeCols)
-                {
-                    var colName = col.Attribute("Column")?.Value;
-                    if (!string.IsNullOrEmpty(colName))
-                        keyColumns.Add(colName);
-                    tblSchema ??= col.Attribute("Schema")?.Value?.Replace("[", "").Replace("]", "");
-                    tblName ??= col.Attribute("Table")?.Value?.Replace("[", "").Replace("]", "");
-                }
-
-                if (keyColumns.Count > 0 && !string.IsNullOrEmpty(tblName))
-                {
-                    var includeCols = relOpEl.Element(Ns + "OutputList")?.Elements(Ns + "ColumnReference")
-                        .Select(c => c.Attribute("Column")?.Value)
-                        .Where(c => !string.IsNullOrEmpty(c) && !keyColumns.Contains(c))
-                        .ToList() ?? new List<string?>();
-
-                    var prefix = !string.IsNullOrEmpty(tblSchema) ? $"{tblSchema}.{tblName}" : tblName;
-                    var keyStr = string.Join(", ", keyColumns);
-                    var sql = $"CREATE INDEX [{string.Join("_", keyColumns)}] ON {prefix} ({keyStr})";
-                    if (includeCols.Count > 0)
-                        sql += $" INCLUDE ({string.Join(", ", includeCols)})";
-                    sql += ";";
-                    node.SuggestedIndex = sql;
-                }
-            }
-        }
+            node.SuggestedIndex = SuggestSpoolIndex(relOpEl, physicalOpEl);
 
         // Wave 3.9: Update DMLRequestSort + ActionColumn
         node.DMLRequestSort = physicalOpEl.Attribute("DMLRequestSort")?.Value is "true" or "1";
@@ -499,9 +457,6 @@ public static partial class ShowPlanParser
             var so = setPredicateEl.Descendants(Ns + "ScalarOperator").FirstOrDefault();
             node.SetPredicate = so?.Attribute("ScalarString")?.Value;
         }
-
-        // ActualJoinType from runtime info on adaptive joins
-        node.ActualJoinType = physicalOpEl.Attribute("ActualJoinType")?.Value;
 
         // XSD gap: ForceSeekColumnCount (IndexScan)
         node.ForceSeekColumnCount = (int)ParseDouble(physicalOpEl.Attribute("ForceSeekColumnCount")?.Value);
@@ -578,7 +533,7 @@ public static partial class ShowPlanParser
         {
             var udfRef = new ScalarUdfReference
             {
-                FunctionName = udfEl.Attribute("FunctionName")?.Value?.Replace("[", "").Replace("]", "") ?? "",
+                FunctionName = UnbracketMultiPart(udfEl.Attribute("FunctionName")?.Value ?? ""),
                 IsClrFunction = udfEl.Attribute("IsClrFunction")?.Value is "true" or "1"
             };
             var clrEl = udfEl.Element(Ns + "CLRFunction");
@@ -604,10 +559,10 @@ public static partial class ShowPlanParser
         {
             foreach (var ivObjEl in opIvInfoEl.Elements(Ns + "Object"))
             {
-                var ivDb = ivObjEl.Attribute("Database")?.Value?.Replace("[", "").Replace("]", "");
-                var ivSchema = ivObjEl.Attribute("Schema")?.Value?.Replace("[", "").Replace("]", "");
-                var ivTable = ivObjEl.Attribute("Table")?.Value?.Replace("[", "").Replace("]", "");
-                var ivIndex = ivObjEl.Attribute("Index")?.Value?.Replace("[", "").Replace("]", "");
+                var ivDb = UnbracketOptional(ivObjEl.Attribute("Database")?.Value);
+                var ivSchema = UnbracketOptional(ivObjEl.Attribute("Schema")?.Value);
+                var ivTable = UnbracketOptional(ivObjEl.Attribute("Table")?.Value);
+                var ivIndex = UnbracketOptional(ivObjEl.Attribute("Index")?.Value);
                 var ivParts = new List<string>();
                 if (!string.IsNullOrEmpty(ivDb)) ivParts.Add(ivDb);
                 if (!string.IsNullOrEmpty(ivSchema)) ivParts.Add(ivSchema);
@@ -701,6 +656,7 @@ public static partial class ShowPlanParser
             long totalUdfCpu = 0, maxUdfElapsed = 0;
             long totalInputMemoryGrant = 0, totalOutputMemoryGrant = 0, totalUsedMemoryGrant = 0;
             string? actualExecMode = null;
+            string? actualJoinType = null;
             // Whether any thread carries ActualRowsRead: older builds write none, and a sum of 0 cannot
             // say whether the scan read nothing or the plan never recorded it.
             var hasRowsRead = false;
@@ -742,6 +698,11 @@ public static partial class ShowPlanParser
 
                 actualExecMode ??= thread.Attribute("ActualExecutionMode")?.Value;
 
+                // An adaptive join reports the join it ran on each thread. A thread that did no work
+                // may not have it, or may not agree, so only a thread that ran is asked.
+                if (ParseLong(thread.Attribute("ActualExecutions")?.Value) > 0)
+                    actualJoinType ??= thread.Attribute("ActualJoinType")?.Value;
+
                 var elapsed = ParseLong(thread.Attribute("ActualElapsedms")?.Value);
                 if (elapsed > maxElapsed) maxElapsed = elapsed;
 
@@ -769,6 +730,7 @@ public static partial class ShowPlanParser
             node.ActualLobPhysicalReads = totalLobPhysicalReads;
             node.ActualLobReadAheads = totalLobReadAheads;
             node.ActualExecutionMode = actualExecMode;
+            node.ActualJoinType = actualJoinType;
             node.ActualSegmentReads = totalSegmentReads;
             node.ActualSegmentSkips = totalSegmentSkips;
             node.UdfCpuTimeMs = totalUdfCpu;
@@ -809,6 +771,88 @@ public static partial class ShowPlanParser
                 });
             }
         }
+    }
+
+    /// <summary>
+    /// The CREATE INDEX that would replace an Eager Index Spool, or null when there is none to write.
+    /// Equality columns come before range columns and each column is listed once: a range seek names
+    /// its column in both StartRange and EndRange, and SQL Server refuses a repeated key column.
+    /// </summary>
+    private static string? SuggestSpoolIndex(XElement relOpEl, XElement spoolEl)
+    {
+        var seek = spoolEl.Element(Ns + "SeekPredicateNew") ?? spoolEl.Element(Ns + "SeekPredicate");
+        if (seek == null) return null;
+
+        if (SpoolBaseTable(spoolEl) is not { } table) return null;
+
+        // Expr1003 and another table's column are not columns of the table the index is on.
+        bool IsTableColumn(XElement colRef)
+        {
+            var read = TableIdentity(colRef);
+            return read.Table == table.Table && read.Alias == table.Alias
+                && !string.IsNullOrEmpty(colRef.Attribute("Column")?.Value);
+        }
+
+        var seekColumns = ScopedDescendants(seek, Ns + "RangeColumns")
+            .OrderBy(rc => rc.Parent?.Name == Ns + "Prefix" ? 0 : 1)
+            .Elements(Ns + "ColumnReference")
+            .ToList();
+        if (seekColumns.Count == 0 || !seekColumns.All(IsTableColumn)) return null;
+
+        var keyColumns = seekColumns.Select(c => c.Attribute("Column")!.Value).Distinct().ToList();
+        var includeColumns = (relOpEl.Element(Ns + "OutputList")?.Elements(Ns + "ColumnReference")
+                ?? Enumerable.Empty<XElement>())
+            .Where(IsTableColumn)
+            .Select(c => c.Attribute("Column")!.Value)
+            .Except(keyColumns)
+            .ToList();
+
+        // An identifier holds 128 characters.
+        var indexName = string.Join("_", keyColumns);
+        if (indexName.Length > 128) indexName = indexName[..128];
+
+        // A temp table keeps its schema: SQL Server ignores the schema name on one, so [dbo].[#t] runs
+        // in the session that owns the table (checked on SQL Server 2016 and 2022).
+        var target = string.IsNullOrEmpty(table.Schema)
+            ? BracketName(table.Table)
+            : $"{BracketName(table.Schema)}.{BracketName(table.Table)}";
+        var sql = $"CREATE INDEX {BracketName(indexName)} ON {target} ({string.Join(", ", keyColumns.Select(BracketName))})";
+        if (includeColumns.Count > 0)
+            sql += $" INCLUDE ({string.Join(", ", includeColumns.Select(BracketName))})";
+        return sql + ";";
+    }
+
+    /// <summary>
+    /// The one table a spool's input reads, or null when the input is not one table that can take an
+    /// index: a join, a table function, a remote query, another spool, a table variable or a system table.
+    /// </summary>
+    private static (string Database, string Schema, string Table, string Alias)? SpoolBaseTable(XElement spoolEl)
+    {
+        (string Database, string Schema, string Table, string Alias)? found = null;
+
+        foreach (var relOp in spoolEl.Descendants(Ns + "RelOp"))
+        {
+            var op = GetOperatorElement(relOp);
+            if (op?.Name == Ns + "TableScan" || op?.Name == Ns + "IndexScan")
+            {
+                var objEl = op.Element(Ns + "Object");
+                if (objEl == null) return null;
+
+                // A key lookup reads the same table reference as its seek, so it counts once.
+                var read = TableIdentity(objEl);
+                if (found != null && found != read) return null;
+                found = read;
+            }
+            else if (op?.Name != Ns + "ConstantScan" && !relOp.Descendants(Ns + "RelOp").Any())
+            {
+                return null;
+            }
+        }
+
+        if (found is not { } table || table.Table.Length == 0 || table.Table.StartsWith('@') || table.Schema == "sys")
+            return null;
+
+        return table;
     }
 
     private static XElement? GetOperatorElement(XElement relOpEl)

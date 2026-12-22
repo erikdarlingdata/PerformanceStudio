@@ -13,8 +13,10 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
+using Avalonia.Threading;
 using AvaloniaEdit;
 using AvaloniaEdit.CodeCompletion;
+using AvaloniaEdit.Document;
 using AvaloniaEdit.TextMate;
 using Microsoft.Data.SqlClient;
 using PlanViewer.App.Dialogs;
@@ -59,6 +61,40 @@ public partial class QuerySessionControl : UserControl
 
         _textMateInstallation.Dispose();
         SetupSyntaxHighlighting();
+    }
+
+    private bool _recolourPosted;
+
+    /// <summary>
+    /// The highlighter redraws only inside the lines that were visible at the last finished layout,
+    /// so it drops colours that are ready while the layout is still building the lines of a paste.
+    /// After an edit that brings in several lines, this tokenizes the visible ones once more, after
+    /// the layout, which redraws them.
+    /// </summary>
+    private void OnEditorDocumentChanged(object? sender, DocumentChangeEventArgs e)
+    {
+        if (_recolourPosted || !BringsInLines(e.InsertedText.Text)) return;
+
+        _recolourPosted = true;
+        // Background runs after the layout pass, so the visible lines are the new ones by then.
+        Dispatcher.UIThread.Post(() =>
+        {
+            _recolourPosted = false;
+            _textMateInstallation?.EditorModel.InvalidateViewPortLines();
+        }, DispatcherPriority.Background);
+    }
+
+    /// <summary>
+    /// Whether the inserted text holds two line breaks, or one with text around it. A lone carriage
+    /// return is a line break too. Enter, with whatever indentation comes with it, does not count.
+    /// </summary>
+    private static bool BringsInLines(string inserted)
+    {
+        var text = inserted.ReplaceLineEndings("\n");
+        var first = text.IndexOf('\n');
+        if (first < 0) return false;
+
+        return text.IndexOf('\n', first + 1) >= 0 || !string.IsNullOrWhiteSpace(text);
     }
 
     private void SetupEditorContextMenu()
@@ -111,6 +147,8 @@ public partial class QuerySessionControl : UserControl
             var text = GetCurrentBatch();
             if (!string.IsNullOrWhiteSpace(text))
                 await CaptureAndShowPlan(estimated: false, queryTextOverride: text);
+            else
+                SetStatus("There is no batch to run at the cursor");
         };
 
         // Schema lookup items
@@ -173,7 +211,8 @@ public partial class QuerySessionControl : UserControl
         // Update headers to show the object name
         if (hasObject)
         {
-            var name = _contextMenuObject!.FullName;
+            // A header takes an underscore as an access key, so each one is doubled
+            var name = _contextMenuObject!.FullName.Replace("_", "__");
             _showIndexesItem.Header = $"Show Indexes — {name}";
             _showTableDefItem.Header = $"Show Table Definition — {name}";
             _showObjectDefItem.Header = $"Show Object Definition — {name}";
@@ -249,10 +288,50 @@ public partial class QuerySessionControl : UserControl
         QueryEditor.Focus();
     }
 
+    /// <summary>
+    /// Whether a Query Store view is what the session shows, and with <paramref name="refresh"/>
+    /// reads it again unless it is reading already.
+    /// </summary>
+    private bool RefreshShownView(bool refresh)
+    {
+        var shown = _surface switch
+        {
+            SessionSurface.Documents => SelectedDocument?.Content as Control,
+            SessionSurface.Overview => OverviewHost.Content as Control,
+            _ => null,
+        };
+
+        switch (shown)
+        {
+            case QueryStoreGridControl grid:
+                if (refresh)
+                    grid.Refresh();
+                return true;
+            case QueryStoreHistoryControl history:
+                if (refresh)
+                    history.Refresh();
+                return true;
+            case QueryStoreOverviewControl overview:
+                // Through the session, which reports the load on its status strip.
+                if (refresh && !overview.IsLoading)
+                    _ = ShowOverviewAsync();
+                return true;
+            default:
+                return false;
+        }
+    }
+
     private void OnKeyDown(object? sender, KeyEventArgs e)
     {
+        /* F5 in a Query Store view reads that view again. The editor is covered there, so its
+           script must not run (#967). Decided by what is on screen: the focus may be on the tab's
+           header or the toolbar. With a modifier it does nothing at all. */
+        if (e.Key == Key.F5 && RefreshShownView(refresh: e.KeyModifiers == KeyModifiers.None))
+        {
+            e.Handled = true;
+        }
         // F5 or Ctrl+E → Execute (actual plan)
-        if ((e.Key == Key.F5 || (e.Key == Key.E && e.KeyModifiers == KeyModifiers.Control))
+        else if ((e.Key == Key.F5 || (e.Key == Key.E && e.KeyModifiers == KeyModifiers.Control))
             && ExecuteButton.IsEnabled)
         {
             Execute_Click(this, new RoutedEventArgs());
@@ -289,10 +368,8 @@ public partial class QuerySessionControl : UserControl
            session, and cancelling the current run for all of them meant a keystroke on a finished
            plan, a Query Store grid or the Overview reached past its own tab and stopped a capture
            running somewhere else. */
-        else if (e.Key == Key.Escape && EscapeBelongsToCurrentRun()
-                 && _executionCts is { IsCancellationRequested: false } run)
+        else if (e.Key == Key.Escape && EscapeBelongsToCurrentRun() && CancelRunningRun())
         {
-            run.Cancel();
             e.Handled = true;
         }
         /* Ctrl+F4 → close the document being looked at.
@@ -366,50 +443,45 @@ public partial class QuerySessionControl : UserControl
 
     private void SyncZoomDropdown()
     {
-        // Find the closest matching zoom level
+        /* A preset is selected only when the font is at its size. Any other size shows its own
+           percentage of 13 (100%) with nothing selected, so that every preset can be picked. */
         var fontSize = (int)Math.Round(QueryEditor.FontSize);
-        int bestIdx = 2; // default 100%
-        int bestDist = int.MaxValue;
+        int match = -1;
 
         for (int i = 0; i < ZoomBox.Items.Count; i++)
         {
             if (ZoomBox.Items[i] is ComboBoxItem item && item.Tag is string tagStr
-                && int.TryParse(tagStr, out var size))
+                && int.TryParse(tagStr, out var size) && size == fontSize)
             {
-                var dist = Math.Abs(size - fontSize);
-                if (dist < bestDist) { bestDist = dist; bestIdx = i; }
+                match = i;
+                break;
             }
         }
 
+        ZoomBox.PlaceholderText = $"{Math.Round(fontSize * 100 / 13.0)}%";
         ZoomBox.SelectionChanged -= Zoom_SelectionChanged;
-        ZoomBox.SelectedIndex = bestIdx;
+        ZoomBox.SelectedIndex = match;
         ZoomBox.SelectionChanged += Zoom_SelectionChanged;
     }
 
     /// <summary>True while the keyword completion list is open.</summary>
     internal bool IsCompletionOpen => _completionWindow != null;
 
+    /// <summary>
+    /// Only Tab and Enter accept a suggestion, and the list takes those keys itself. A character that
+    /// cannot be part of a word closes the list and is typed as it is: "ord" and a space is an alias,
+    /// not ORDER, and "sys." is a qualifier, not SYSDATETIME (#744, #823). AvaloniaEdit closes a list
+    /// that matches nothing by itself, so this is for a list that the character would leave open.
+    /// </summary>
     internal void OnTextEntering(object? sender, TextInputEventArgs e)
     {
         if (_completionWindow == null || string.IsNullOrEmpty(e.Text)) return;
 
         var ch = e.Text[0];
-
-        // A "." starts a qualifier (sys.objects, dbo.Orders), never a pick from the keyword
-        // list: close the list and let the typed text stand. Committing here turned
-        // "sys." into "SYSDATETIME." with SYSDATETIME on top of the list (#744).
-        if (ch == '.')
+        if (!char.IsLetterOrDigit(ch) && ch != '_')
         {
             _completionWindow.Close();
             _completionWindow = null;
-            return;
-        }
-
-        // If the user types any other non-identifier character, let the completion window
-        // decide whether to commit (it handles Tab/Enter/Space automatically)
-        if (!char.IsLetterOrDigit(ch) && ch != '_')
-        {
-            _completionWindow.CompletionList.RequestInsertion(e);
         }
     }
 
@@ -456,8 +528,13 @@ public partial class QuerySessionControl : UserControl
 
         // Words in a comment or a string are prose and data, not keywords being typed. Checked
         // last so the scan over the text before the caret only runs when a list would open.
+        // Only the text from the start of the caret's line is scanned; the start of the line is
+        // answered from the same cache the GO colouring keeps.
         var caret = QueryEditor.CaretOffset;
-        if (SqlEditorText.ContextAt(QueryEditor.Document.GetText(0, caret), caret) != SqlCaretContext.Code)
+        var document = QueryEditor.Document;
+        var lineStart = document.GetLineByOffset(caret).Offset;
+        var atLineStart = _batchSeparatorColorizer.LineStartContexts.StateAtLineStart(document, lineStart);
+        if (SqlEditorText.Scan(atLineStart, document.GetText(lineStart, caret - lineStart)).Mode != SqlCaretContext.Code)
             return;
 
         _completionWindow = new CompletionWindow(QueryEditor.TextArea);
@@ -489,21 +566,28 @@ public partial class QuerySessionControl : UserControl
 
     /// <summary>
     /// The batch the caret is in, cut by the same splitter the executors use, so a GO inside a
-    /// comment or a string is not a boundary and "GO 5" is one. A caret on a batch's GO line, or
-    /// in blank space after it, belongs to that batch; one past the last batch gets the last.
+    /// comment or a string is not a boundary and "GO 5" is one. A caret on a batch's own lines or
+    /// on its GO line belongs to that batch, the end of a GO line with no line break after it
+    /// included. A caret on any line after a GO line, the empty last line too, belongs to the next
+    /// batch. Null when that batch has nothing to run: nothing but blanks after the last GO, a
+    /// GO 0 block, or the second of two GO lines. A neighbour never runs in its place (#829, #853).
     /// </summary>
     internal static string? CurrentBatchAt(string text, int caretOffset)
     {
-        var batches = SqlBatchSplitter.Split(text);
+        var batches = SqlBatchSplitter.SplitWithSkipped(text);
         if (batches.Count == 0) return null;
 
-        foreach (var batch in batches)
-        {
-            if (caretOffset <= batch.SeparatorEndOffset)
-                return batch.Text;
-        }
+        /* Exclusive: the offset just past a GO line is the next line's first column. */
+        var index = 0;
+        while (index < batches.Count - 1 && caretOffset >= batches[index].SeparatorEndOffset)
+            index++;
 
-        return batches[^1].Text;
+        /* With no line break after the last GO, the end of the text is still on that GO line. */
+        if (index > 0 && index == batches.Count - 1 && batches[index].Text.Length == 0
+            && text[batches[index].StartOffset - 1] is not ('\r' or '\n'))
+            index--;
+
+        return batches[index].Text.Length == 0 ? null : batches[index].Text;
     }
 
     /// <summary>How long an ordinary message — progress, or something that worked — stays up.</summary>
@@ -519,7 +603,7 @@ public partial class QuerySessionControl : UserControl
     private void SetStatus(string text, bool autoClear = true) =>
         ShowStatus(text, isError: false, autoClear ? StatusClearDelay : null);
 
-    /// <summary>A note about a save that did something the user should know about (an encoding change). Stays up as long as an error would.</summary>
+    /// <summary>A note about the session's file that the user should know about (an encoding change on save, a change on disk). Stays up as long as an error would.</summary>
     internal void ShowSaveNotice(string text) =>
         ShowStatus(text, isError: false, ErrorStatusClearDelay);
 

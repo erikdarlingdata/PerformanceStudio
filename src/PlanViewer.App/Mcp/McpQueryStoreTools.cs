@@ -74,6 +74,8 @@ public sealed class McpQueryStoreTools
         "Uses the application's built-in Query Store query: no arbitrary SQL is executed. " +
         "Each fetched plan is automatically loaded into the application for further analysis " +
         "with analyze_plan, get_plan_warnings, etc. Returns summary stats and session IDs. " +
+        "Each plan has its total and per-execution average CPU, duration, logical reads, logical writes, " +
+        "physical reads and memory used (in MB). " +
         "When the application is full, the oldest plans an earlier call loaded are closed to make room " +
         "and their ids are listed in evicted_session_ids; plans opened in the application's tabs are never closed. " +
         "Optional filters narrow results server-side by query_id, plan_id, query_hash, " +
@@ -87,15 +89,15 @@ public sealed class McpQueryStoreTools
         [Description("Server name from get_connections.")] string connection_name,
         [Description("Database name to query.")] string database,
         CancellationToken cancellationToken,
-        [Description("Number of top queries to return. Default 10, max 50.")] int top = 10,
+        [TopWithinSessionLimit(PlanOperations.DefaultMaxSessions)] int top = 10,
         [Description("Ranking metric: cpu, avg-cpu, duration, avg-duration, reads, avg-reads, " +
             "writes, avg-writes, physical-reads, avg-physical-reads, memory, avg-memory, executions. " +
             "Default: cpu.")] string order_by = "cpu",
         [Description("Hours of history to include. Default 24, max 168.")] int hours_back = 24,
         [Description("Filter by Query Store query ID. Returns every plan of that query in the time window, not only its top plan.")] long? query_id = null,
         [Description("Filter by Query Store plan ID.")] long? plan_id = null,
-        [Description("Filter by query hash (hex, e.g. 0x1AB2C3D4).")] string? query_hash = null,
-        [Description("Filter by query plan hash (hex, e.g. 0x1AB2C3D4).")] string? plan_hash = null,
+        [Description("Filter by query hash: 16 hex digits, with or without 0x, e.g. 0x1AB2C3D4E5F60718.")] string? query_hash = null,
+        [Description("Filter by query plan hash: 16 hex digits, with or without 0x, e.g. 0x1AB2C3D4E5F60718.")] string? plan_hash = null,
         [Description("Filter by module name (schema.name, supports % wildcards).")] string? module = null,
         [Description("Filter to queries whose SQL text contains this string. Matched with SQL LIKE (auto-wrapped in %); % _ [ ] act as wildcards.")] string? query_text_search = null,
         [Description("Exclude queries whose SQL text contains this string. Matched with SQL LIKE (auto-wrapped in %); % _ [ ] act as wildcards. Inverse of query_text_search.")] string? query_text_search_not = null,
@@ -117,8 +119,9 @@ public sealed class McpQueryStoreTools
         try
         {
             // Validate parameters
-            if (top < 1 || top > 50)
-                return "Invalid top value. Must be between 1 and 50.";
+            /* Every plan returned is opened as a session, so a larger number could not all load. */
+            if (top < 1 || top > PlanOperations.DefaultMaxSessions)
+                return $"Invalid top value. Must be between 1 and {PlanOperations.DefaultMaxSessions}.";
             if (hours_back < 1 || hours_back > 168)
                 return "Invalid hours_back value. Must be between 1 and 168.";
             /* The query lowercases order_by and ranks by CPU for a value it does not know, so a
@@ -127,6 +130,21 @@ public sealed class McpQueryStoreTools
             if (!QueryStoreService.IsKnownOrderBy(order_by))
                 return $"Invalid order_by value '{McpHelpers.Truncate(order_by, 64)}'. " +
                     $"Must be one of: {string.Join(", ", QueryStoreService.OrderByValues)}.";
+
+            /* The query converts a hash to binary(8), so a value it cannot convert is refused here, by
+               argument name (#941). */
+            if (!string.IsNullOrWhiteSpace(query_hash))
+            {
+                if (!QueryStoreFilter.TryNormalizeHash(query_hash, out var hash))
+                    return BadHashMessage("query_hash");
+                query_hash = hash;
+            }
+            if (!string.IsNullOrWhiteSpace(plan_hash))
+            {
+                if (!QueryStoreFilter.TryNormalizeHash(plan_hash, out var hash))
+                    return BadHashMessage("plan_hash");
+                plan_hash = hash;
+            }
 
             var conn = FindConnection(connectionStore, connection_name);
             if (conn == null)
@@ -185,9 +203,7 @@ public sealed class McpQueryStoreTools
                 .CheckEnabledAsync(connectionString, cancellationToken)
                 .ConfigureAwait(false);
             if (!enabled)
-                return readOnlyReplica
-                    ? $"[{database}] is a read-only replica with no Query Store data to read (state: {state ?? "unknown"}). Enable Query Store on the primary replica."
-                    : $"Query Store is not enabled on [{database}]. State: {state ?? "unknown"}.";
+                return NotEnabledMessage(database, state, readOnlyReplica);
 
             // Fetch plans using the app's built-in query
             var plans = await QueryStoreService.FetchTopPlansAsync(
@@ -255,7 +271,7 @@ public sealed class McpQueryStoreTools
                         label,
                         parsed,
                         qsPlan.QueryText,
-                        conn.ServerName);
+                        conn.ServerName, database);
                     AdmitMcpSession(
                         sessionManager,
                         operations,
@@ -265,29 +281,8 @@ public sealed class McpQueryStoreTools
                         evictedSessionIds,
                         cancellationToken);
 
-                    return new
-                    {
-                        session_id = sessionId,
-                        query_id = qsPlan.QueryId,
-                        plan_id = qsPlan.PlanId,
-                        query_hash = qsPlan.QueryHash,
-                        query_plan_hash = qsPlan.QueryPlanHash,
-                        module_name = string.IsNullOrEmpty(qsPlan.ModuleName) ? (string?)null : qsPlan.ModuleName,
-                        label,
-                        query_text = McpHelpers.Truncate(qsPlan.QueryText, 500),
-                        executions = qsPlan.CountExecutions,
-                        total_cpu_ms = qsPlan.TotalCpuTimeUs / 1000.0,
-                        avg_cpu_ms = qsPlan.AvgCpuTimeUs / 1000.0,
-                        total_duration_ms = qsPlan.TotalDurationUs / 1000.0,
-                        avg_duration_ms = qsPlan.AvgDurationUs / 1000.0,
-                        total_logical_reads = qsPlan.TotalLogicalIoReads,
-                        avg_logical_reads = qsPlan.AvgLogicalIoReads,
-                        warning_count = session.WarningCount,
-                        missing_index_count = session.MissingIndexCount,
-                        last_executed_utc = qsPlan.LastExecutedUtc.ToString("yyyy-MM-dd HH:mm:ss"),
-                        loaded = true,
-                        load_error = (string?)null
-                    };
+                    return PlanRow(
+                        qsPlan, sessionId, label, session.WarningCount, session.MissingIndexCount, loadError: null);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -296,29 +291,9 @@ public sealed class McpQueryStoreTools
                 catch (Exception ex)
                 {
                     // Return bounded failure context without exposing a stack trace.
-                    return new
-                    {
-                        session_id = (string)"",
-                        query_id = qsPlan.QueryId,
-                        plan_id = qsPlan.PlanId,
-                        query_hash = qsPlan.QueryHash,
-                        query_plan_hash = qsPlan.QueryPlanHash,
-                        module_name = string.IsNullOrEmpty(qsPlan.ModuleName) ? (string?)null : qsPlan.ModuleName,
-                        label,
-                        query_text = McpHelpers.Truncate(qsPlan.QueryText, 500),
-                        executions = qsPlan.CountExecutions,
-                        total_cpu_ms = qsPlan.TotalCpuTimeUs / 1000.0,
-                        avg_cpu_ms = qsPlan.AvgCpuTimeUs / 1000.0,
-                        total_duration_ms = qsPlan.TotalDurationUs / 1000.0,
-                        avg_duration_ms = qsPlan.AvgDurationUs / 1000.0,
-                        total_logical_reads = qsPlan.TotalLogicalIoReads,
-                        avg_logical_reads = qsPlan.AvgLogicalIoReads,
-                        warning_count = 0,
-                        missing_index_count = 0,
-                        last_executed_utc = qsPlan.LastExecutedUtc.ToString("yyyy-MM-dd HH:mm:ss"),
-                        loaded = false,
-                        load_error = McpHelpers.Truncate(ex.Message, 512)
-                    };
+                    return PlanRow(
+                        qsPlan, "", label, warningCount: 0, missingIndexCount: 0,
+                        loadError: McpHelpers.Truncate(ex.Message, 512));
                 }
             }).ToList();
 
@@ -351,6 +326,50 @@ public sealed class McpQueryStoreTools
             return McpHelpers.FormatError("get_query_store_top", ex);
         }
     }
+
+    /// <summary>
+    /// One plan of the answer, opened (<paramref name="loadError"/> null) or not. It carries the total
+    /// and the average behind every order_by value. Memory is the memory used, which Query Store keeps
+    /// in 8 KB pages, given in MB as the application's grid shows it.
+    /// </summary>
+    internal static object PlanRow(
+        QueryStorePlan qsPlan,
+        string sessionId,
+        string label,
+        int warningCount,
+        int missingIndexCount,
+        string? loadError) => new
+    {
+        session_id = sessionId,
+        query_id = qsPlan.QueryId,
+        plan_id = qsPlan.PlanId,
+        query_hash = qsPlan.QueryHash,
+        query_plan_hash = qsPlan.QueryPlanHash,
+        module_name = string.IsNullOrEmpty(qsPlan.ModuleName) ? null : qsPlan.ModuleName,
+        label,
+        query_text = McpHelpers.Truncate(qsPlan.QueryText, 500),
+        executions = qsPlan.CountExecutions,
+        total_cpu_ms = qsPlan.TotalCpuTimeUs / 1000.0,
+        avg_cpu_ms = qsPlan.AvgCpuTimeUs / 1000.0,
+        total_duration_ms = qsPlan.TotalDurationUs / 1000.0,
+        avg_duration_ms = qsPlan.AvgDurationUs / 1000.0,
+        total_logical_reads = qsPlan.TotalLogicalIoReads,
+        avg_logical_reads = qsPlan.AvgLogicalIoReads,
+        total_logical_writes = qsPlan.TotalLogicalIoWrites,
+        avg_logical_writes = qsPlan.AvgLogicalIoWrites,
+        total_physical_reads = qsPlan.TotalPhysicalIoReads,
+        avg_physical_reads = qsPlan.AvgPhysicalIoReads,
+        total_memory_mb = qsPlan.TotalMemoryGrantPages * 8.0 / 1024.0,
+        avg_memory_mb = qsPlan.AvgMemoryGrantPages * 8.0 / 1024.0,
+        warning_count = warningCount,
+        missing_index_count = missingIndexCount,
+        last_executed_utc = qsPlan.LastExecutedUtc.ToString("yyyy-MM-dd HH:mm:ss"),
+        loaded = loadError is null,
+        load_error = loadError
+    };
+
+    private static string BadHashMessage(string argument) =>
+        $"Invalid {argument} value. Use 16 hex digits, with or without 0x, such as 0x1AB2C3D4E5F60718.";
 
     internal const string EvictedNote =
         "The application keeps a limited number of plans open. To make room for these plans it closed " +
@@ -386,6 +405,15 @@ public sealed class McpQueryStoreTools
         return names;
     }
 
+    /// <summary>The answer for a database whose Query Store cannot be read.</summary>
+    internal static string NotEnabledMessage(string database, string? state, bool readOnlyReplica)
+    {
+        var named = !string.IsNullOrEmpty(state);
+        return readOnlyReplica
+            ? $"[{database}] is a read-only replica with no Query Store data to read{(named ? $" (state: {state})" : "")}. Enable Query Store on the primary replica."
+            : $"Query Store is not enabled on [{database}].{(named ? $" State: {state}." : "")}";
+    }
+
     /// <summary>
     /// The answer for a fetch that returned no plans. With a filter in play the window may well hold
     /// data that the filter excludes, so the message says that no query matched and names the filters,
@@ -404,6 +432,10 @@ public sealed class McpQueryStoreTools
         "No room to open this plan: the open plans in the application (its own tabs and " +
         "the plans from this call) fill the session limit or the memory budget. " +
         "Close plans in the application, or ask for fewer plans.";
+
+    internal const string HeldByAnotherLoadMessage =
+        "No room to open this plan: another Query Store load running at the same time as this one " +
+        "holds the room. Try again when it ends.";
 
     internal const string PlanTooLargeMessage =
         "This plan is too large to open: its XML is over the size limit for a plan.";
@@ -450,7 +482,7 @@ public sealed class McpQueryStoreTools
             switch (result)
             {
                 case PlanOperations.PlanAdmissionResult.Admitted:
-                    sessionManager.MarkMcpOwned(session.SessionId);
+                    sessionManager.MarkMcpOwned(session.SessionId, evictCeiling);
                     return;
 
                 case PlanOperations.PlanAdmissionResult.TooLargeForBudget:
@@ -465,7 +497,15 @@ public sealed class McpQueryStoreTools
                     var evictable = sessionManager.GetEvictableMcpSessions(evictCeiling);
                     var estimate = PlanOperations.EstimateSnapshotBytes(session, sourceBytes, cancellationToken);
                     if (evictable.Count == 0 || !operations.CanMakeRoomByClosing(evictable, estimate))
-                        throw new InvalidOperationException(NoRoomMessage);
+                    {
+                        /* When the plans of a load running beside this one are what is in the way, the
+                           user has nothing to close: the same call gets in once that load ends (#941). */
+                        var beside = sessionManager.GetMcpSessionsOpenedBeside(evictCeiling);
+                        throw new InvalidOperationException(
+                            beside.Count > 0 && operations.CanMakeRoomByClosing(evictable.Concat(beside), estimate)
+                                ? HeldByAnotherLoadMessage
+                                : NoRoomMessage);
+                    }
 
                     var closed = sessionManager.EvictOldestMcpOwned(operations, evictCeiling);
                     if (closed is null)
@@ -482,7 +522,8 @@ public sealed class McpQueryStoreTools
         string label,
         ParsedPlan parsed,
         string? queryText,
-        string connectionInfo)
+        string connectionInfo,
+        string? database = null)
     {
         /* Query Store keeps the full query_sql_text, so a statement past the showplan cap gets its
            complete text in the analysis the same way a session-captured plan does (#502). */
@@ -494,9 +535,6 @@ public sealed class McpQueryStoreTools
            Store EXEC plan registered statement_count 1 and warning_count 0 alongside an analysis
            full of findings. The counts now come from that analysis's own summary: one source, and
            nothing left to disagree with what an MCP client reads. */
-        var executableStatement = Core.Services.PlanStatements.EnumerateAll(parsed)
-            .FirstOrDefault(statement => statement.RootNode is not null);
-
         var session = new PlanSession
         {
             SessionId = sessionId,
@@ -505,7 +543,7 @@ public sealed class McpQueryStoreTools
             Plan = parsed,
             Analysis = analysis,
             RawPlanXml = parsed.RawXml,
-            DatabaseName = executableStatement?.RootNode?.DatabaseName,
+            DatabaseName = database,
             QueryText = queryText,
             ConnectionInfo = connectionInfo,
             StatementCount = analysis.Summary.TotalStatements,
@@ -540,3 +578,10 @@ public sealed class McpQueryStoreTools
         return $"Connection '{name}' not found. Available: {available}";
     }
 }
+
+/// <summary>
+/// The description of <c>get_query_store_top</c>'s <c>top</c>. An attribute argument cannot build a
+/// string from a number, so the limit is handed over and the text made here.
+/// </summary>
+internal sealed class TopWithinSessionLimitAttribute(int limit)
+    : DescriptionAttribute($"Number of top queries to return. Default 10, max {limit}.");

@@ -337,7 +337,7 @@ public class ComparePlansAvailabilityTests
             .OfType<TabItem>()
             .Select(tab => tab.Content)
             .OfType<DockPanel>()
-            .SelectMany(dock => dock.Children.OfType<StackPanel>())
+            .Select(dock => PlanViewer.App.MainWindow.PlanToolbarRow(dock)!)
             .SelectMany(toolbar => toolbar.Children.OfType<Button>())
             .Where(button => button.Name == "ComparePlansButton");
 

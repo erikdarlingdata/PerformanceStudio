@@ -184,11 +184,58 @@ public class PlanShareServiceTests
     [Fact]
     public async Task Delete_ThrowsTheUserFacingMessage_WhenTheServerRefuses()
     {
-        var handler = new StubHandler(() => Reply(HttpStatusCode.NotFound));
+        var handler = new StubHandler(() => Reply(HttpStatusCode.TooManyRequests));
         var service = new PlanShareService(new HttpClient(handler));
 
         var ex = await Assert.ThrowsAsync<PlanShareException>(() => service.DeleteAsync("abc12345", "token"));
 
         Assert.Equal("Failed to delete shared plan.", ex.Message);
+    }
+
+    // Expired or already removed: there is nothing left to delete, so the page can drop the link (#882)
+    [Fact]
+    public async Task Delete_CountsAShareThatIsGoneAsDeleted()
+    {
+        var handler = new StubHandler(() => Reply(HttpStatusCode.NotFound));
+        var service = new PlanShareService(new HttpClient(handler));
+
+        await service.DeleteAsync("abc12345", "token");
+
+        Assert.Equal(HttpMethod.Delete, handler.Method);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DeleteAndLoad_ShowTheShareMessage_WhenTheServiceCannotBeReached(bool timedOut)
+    {
+        Exception failure = timedOut ? new TaskCanceledException() : new HttpRequestException("TypeError: Failed to fetch");
+        var service = new PlanShareService(new HttpClient(new ThrowingHandler(failure)));
+
+        var delete = await Assert.ThrowsAsync<PlanShareException>(() => service.DeleteAsync("abc12345", "token"));
+        var load = await Assert.ThrowsAsync<PlanShareException>(() => service.LoadAsync("abc12345"));
+
+        Assert.Equal(PlanShareService.UnreachableMessage, delete.Message);
+        Assert.Equal(PlanShareService.UnreachableMessage, load.Message);
+    }
+
+    // A proxy's or captive portal's page sent with a success status, or JSON of some other shape
+    [Theory]
+    [InlineData("<!DOCTYPE html><html><body>Sign in</body></html>")]
+    [InlineData("{}")]
+    [InlineData("[]")]
+    [InlineData("{\"id\":1,\"delete_token\":2,\"result\":3,\"text\":4}")]
+    [InlineData("{\"result\":null,\"text\":null}")]
+    [InlineData("{\"id\":null,\"delete_token\":null}")]
+    [InlineData("{\"id\":\"\",\"delete_token\":\"\"}")]
+    public async Task ShareAndLoad_ShowAPlainMessage_WhenTheReplyCannotBeRead(string body)
+    {
+        var handler = new StubHandler(() => Reply(HttpStatusCode.OK, body, "text/html"));
+
+        var share = await Assert.ThrowsAsync<PlanShareException>(() => Share(handler));
+        var load = await Assert.ThrowsAsync<PlanShareException>(() => new PlanShareService(new HttpClient(handler)).LoadAsync("abc12345"));
+
+        Assert.Equal("Failed to share the plan. Try again later.", share.Message);
+        Assert.Equal("Failed to load shared plan.", load.Message);
     }
 }

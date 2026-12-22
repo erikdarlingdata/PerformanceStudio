@@ -30,11 +30,14 @@ public partial class QueryStoreGridControl : UserControl
     {
         try
         {
-            var sliceData = await QueryStoreService.FetchTimeSliceDataAsync(
-                _connectionString, metric, _slicerDaysBack, ct);
+            var sliceData = await FetchTimeSlicesAsync(metric, ct);
             if (ct.IsCancellationRequested) return;
             if (sliceData.Count > 0)
-                TimeRangeSlicer.LoadData(sliceData, metric, preserveStart, preserveEnd);
+            {
+                _loadingSlicer = true;
+                try { TimeRangeSlicer.LoadData(sliceData, metric, preserveStart, preserveEnd); }
+                finally { _loadingSlicer = false; }
+            }
             else
                 StatusText.Text = "No time-slicer data available.";
         }
@@ -44,7 +47,7 @@ public partial class QueryStoreGridControl : UserControl
             /* The caller's cancel path decides what a cancel looks like ("Cancelled." in
                Fetch_Click), so a cancel has to reach it as an OperationCanceledException. SqlClient
                reports one that lands while the server is still running the query as a SqlException,
-               which used to stop here and show as "Slicer: A severe error occurred..." (#628). */
+               which the handler below would show as "Slicer: A severe error occurred..." (#628). */
             throw new OperationCanceledException(ex.Message, ex, ct);
         }
         catch (Exception ex)
@@ -54,6 +57,18 @@ public partial class QueryStoreGridControl : UserControl
         }
     }
 
+    private System.Threading.Tasks.Task<List<QueryStoreTimeSlice>> FetchTimeSlicesAsync(
+        string metric, CancellationToken ct) =>
+        TimeSliceFetcher?.Invoke(_connectionString, ct)
+            ?? QueryStoreService.FetchTimeSliceDataAsync(_connectionString, metric, _slicerDaysBack, ct);
+
+    private System.Threading.Tasks.Task<List<(long PlanId, WaitCategoryTotal Wait)>> FetchPlanWaitsAsync(
+        DateTime startUtc, DateTime endUtc, IReadOnlyList<long> planIds,
+        IDictionary<long, double>? planDurationsMs, CancellationToken ct) =>
+        PlanWaitsFetcher?.Invoke(planIds, planDurationsMs, ct)
+            ?? QueryStoreService.FetchPlanWaitStatsAsync(
+                _connectionString, startUtc, endUtc, planIds, ct, planDurationsMs);
+
     /// <summary>
     /// Fetches global bar + ribbon wait stats (independent of grid plan IDs).
     /// Shows loading indicator on the wait stats panel.
@@ -61,24 +76,29 @@ public partial class QueryStoreGridControl : UserControl
     private async System.Threading.Tasks.Task FetchGlobalWaitStatsOnlyAsync(
         DateTime startUtc, DateTime endUtc, CancellationToken ct)
     {
+        var read = ++_chartWaitReads;
         WaitStatsProfile.SetLoading(true);
         try
         {
             // Global (bar)
-            var globalWaits = await QueryStoreService.FetchGlobalWaitStatsAsync(
-                _connectionString, startUtc, endUtc, ct);
+            var globalWaits = await (GlobalWaitsFetcher?.Invoke(_connectionString, ct)
+                ?? QueryStoreService.FetchGlobalWaitStatsAsync(_connectionString, startUtc, endUtc, ct));
             if (ct.IsCancellationRequested) { return; }
             var globalProfile = QueryStoreService.BuildWaitProfile(globalWaits);
             WaitStatsProfile.SetBarProfile(globalProfile);
 
             // Global (ribbon) — fetched lazily, data ready for toggle
-            var ribbonData = await QueryStoreService.FetchGlobalWaitStatsRibbonAsync(
-                _connectionString, startUtc, endUtc, ct);
+            var ribbonData = await (RibbonFetcher?.Invoke(_connectionString, ct)
+                ?? QueryStoreService.FetchGlobalWaitStatsRibbonAsync(_connectionString, startUtc, endUtc, ct));
             if (ct.IsCancellationRequested) { return; }
             WaitStatsProfile.SetRibbonData(ribbonData);
+            if (read == _chartWaitReads) AddToStatus(ChartWaitsRead, null);
         }
-        catch (OperationCanceledException) { }
-        catch (Exception) { }
+        catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct)) { }
+        catch (Exception ex)
+        {
+            if (read == _chartWaitReads) AddToStatus(ChartWaitsRead, ex.Message);
+        }
         finally
         {
             // The loading state belongs to the newest fetch (see FetchPlansForRangeAsync).
@@ -93,11 +113,11 @@ public partial class QueryStoreGridControl : UserControl
     private async System.Threading.Tasks.Task FetchPerPlanWaitStatsAsync(
         DateTime startUtc, DateTime endUtc, CancellationToken ct)
     {
+        var read = ++_planWaitReads;
         try
         {
             var visiblePlanIds = _rows.Select(r => r.PlanId).ToList();
-            var planWaits = await QueryStoreService.FetchPlanWaitStatsAsync(
-                _connectionString, startUtc, endUtc, visiblePlanIds, ct);
+            var planWaits = await FetchPlanWaitsAsync(startUtc, endUtc, visiblePlanIds, null, ct);
             if (ct.IsCancellationRequested) { return; }
 
             var byPlan = planWaits
@@ -112,9 +132,13 @@ public partial class QueryStoreGridControl : UserControl
                     row.WaitProfile = null;
             }
             UpdateWaitBarMode();
+            if (read == _planWaitReads) AddToStatus(PlanWaitsRead, null);
         }
-        catch (OperationCanceledException) { }
-        catch (Exception) { }
+        catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct)) { }
+        catch (Exception ex)
+        {
+            if (read == _planWaitReads) AddToStatus(PlanWaitsRead, ex.Message);
+        }
     }
 
     /// <summary>
@@ -192,17 +216,29 @@ public partial class QueryStoreGridControl : UserControl
         if (waitProfileCol != null)
             waitProfileCol.IsVisible = !collapsed;
 
-        if (!collapsed && _waitStatsSupported && _slicerStartUtc.HasValue && _slicerEndUtc.HasValue)
+        /* Only with a slicer on screen: after a database switch it is empty until the next fetch,
+           and the range kept for that fetch is not yet this database's. */
+        if (!collapsed && _waitStatsSupported && TimeRangeSlicer.SelectionStart != null
+            && _slicerStartUtc.HasValue && _slicerEndUtc.HasValue)
         {
             // Re-fetch wait stats when expanding — reuse the shared CTS
-            var ct = _fetchCts?.Token ?? CancellationToken.None;
+            var ct = _fetchCts.Token;
             _ = FetchWaitStatsAsync(_slicerStartUtc.Value, _slicerEndUtc.Value, ct);
         }
     }
 
     private void WaitStatsChevron_Click(object? sender, RoutedEventArgs e)
     {
-        if (WaitStatsProfile.IsCollapsed)
+        _waitPanelClosedByUser = !WaitStatsProfile.IsCollapsed;
+        SetWaitPanelOpen(!_waitPanelClosedByUser);
+    }
+
+    /// <summary>The user closed the panel, which a switch to another database must not undo.</summary>
+    private bool _waitPanelClosedByUser;
+
+    private void SetWaitPanelOpen(bool open)
+    {
+        if (open)
         {
             WaitStatsProfile.Expand();
             WaitStatsChevronButton.Content = "»";
@@ -216,6 +252,20 @@ public partial class QueryStoreGridControl : UserControl
             SlicerRow.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
             SlicerRow.ColumnDefinitions[2].Width = new GridLength(0);
         }
+    }
+
+    /// <summary>
+    /// Shows or hides the wait panel, its chevron and the wait column for the database shown:
+    /// all of them hidden where wait stats are not captured.
+    /// </summary>
+    private void ShowWaitStatsSupport()
+    {
+        WaitStatsChevronButton.IsVisible = _waitStatsSupported;
+        WaitStatsSplitter.IsVisible = _waitStatsSupported;
+        // Opening or closing the panel sets the column through OnWaitStatsCollapsedChanged.
+        SetWaitPanelOpen(_waitStatsSupported && !_waitPanelClosedByUser);
+        if (!_waitStatsSupported)
+            SlicerRow.ColumnDefinitions[0].Width = new GridLength(2, GridUnitType.Star);
     }
 
     private void WaitModeToggle_Click(object? sender, RoutedEventArgs e)

@@ -45,10 +45,22 @@ internal static class ScratchBufferStore
     private const string BufferExtension = ".sql";
 
     /// <summary>
-    /// How long an unreferenced buffer survives the startup sweep. Three days spans a long
-    /// weekend of not reopening Studio after a crash — see the age-gate comment in
-    /// <see cref="SweepAllExcept"/>. Internal so the sweep tests can backdate past it
-    /// instead of hardcoding a sibling value that drifts.
+    /// What a buffer's marker file adds to the buffer's name. The marker's time is when a start
+    /// first found the buffer unreferenced, which is where its grace period starts.
+    /// </summary>
+    private const string OrphanMarkerExtension = ".orphaned";
+
+    /// <summary>
+    /// Present while a start is opening buffers that no list names (see
+    /// <see cref="TryBeginUnlistedRestore"/>).
+    /// </summary>
+    private const string UnlistedRestoreFlagName = "restoring.flag";
+
+    /// <summary>
+    /// How long an unreferenced buffer survives the startup sweep, counted from the first start
+    /// that found it unreferenced. Three days spans a long weekend of not reopening Studio after
+    /// a crash — see the grace-period comment in <see cref="SweepAllExcept"/>. Internal so the
+    /// sweep tests can backdate past it instead of hardcoding a sibling value that drifts.
     /// </summary>
     internal static readonly TimeSpan OrphanGracePeriod = TimeSpan.FromDays(3);
 
@@ -73,6 +85,73 @@ internal static class ScratchBufferStore
     internal static string BufferPathFor(Guid id) =>
         Path.Combine(AppSettingsService.ScratchDirectory, id.ToString("N") + BufferExtension);
 
+    /// <summary>Where the marker of an unreferenced buffer lives, beside the buffer.</summary>
+    internal static string OrphanMarkerPathFor(Guid id) => BufferPathFor(id) + OrphanMarkerExtension;
+
+    /// <summary>
+    /// Every buffer in the scratch directory, oldest write first. For a start that does not know
+    /// the saved tab list and so opens them all (#813).
+    /// </summary>
+    internal static List<Guid> ListBuffers()
+    {
+        var found = new List<(Guid Id, DateTime Written)>();
+        try
+        {
+            foreach (var file in new DirectoryInfo(AppSettingsService.ScratchDirectory).EnumerateFiles())
+            {
+                if (file.Extension.Equals(BufferExtension, StringComparison.OrdinalIgnoreCase)
+                    && Guid.TryParseExact(Path.GetFileNameWithoutExtension(file.Name), "N", out var id))
+                {
+                    found.Add((id, file.LastWriteTimeUtc));
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // No directory, or one that cannot be listed: what was found so far is what there is.
+        }
+
+        return found.OrderBy(f => f.Written).Select(f => f.Id).ToList();
+    }
+
+    /// <summary>
+    /// The crash-loop guard for opening unlisted buffers. A listed buffer is off the saved list
+    /// before it is read, but these are found on disk, and with a settings file that stays locked
+    /// nothing records that they were tried. False when an earlier start began this and never
+    /// finished, so that one buffer that takes the app down does so once.
+    /// </summary>
+    internal static bool TryBeginUnlistedRestore()
+    {
+        var flag = Path.Combine(AppSettingsService.ScratchDirectory, UnlistedRestoreFlagName);
+        try
+        {
+            if (File.Exists(flag))
+                return false;
+
+            if (Directory.Exists(AppSettingsService.ScratchDirectory))
+                File.WriteAllBytes(flag, []);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // No flag, no guard. Opening the buffers still matters more.
+        }
+
+        return true;
+    }
+
+    /// <summary>Removes the flag of <see cref="TryBeginUnlistedRestore"/>, if it is there.</summary>
+    internal static void EndUnlistedRestore()
+    {
+        try
+        {
+            File.Delete(Path.Combine(AppSettingsService.ScratchDirectory, UnlistedRestoreFlagName));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Nothing to remove, or stuck: the sweep collects it by age.
+        }
+    }
+
     /// <summary>
     /// Writes a buffer's content. Atomic for the same reason every other write in this app's
     /// profile is (#495): the buffer may be the only copy of the user's typing, and a crash
@@ -94,6 +173,7 @@ internal static class ScratchBufferStore
         try
         {
             File.Delete(BufferPathFor(id));
+            File.Delete(OrphanMarkerPathFor(id));
         }
         catch
         {
@@ -102,13 +182,15 @@ internal static class ScratchBufferStore
     }
 
     /// <summary>
-    /// Deletes every file in the scratch directory that is not one of the referenced
-    /// buffers. Run once at startup, after the saved tab list has been read (#496): a clean
-    /// close deletes each buffer at the moment the user chooses its fate, so anything left
-    /// unreferenced is debris — a buffer whose entry a crash-window skew lost, an
-    /// <c>AtomicFile</c> <c>.tmp</c> stranded by a crash mid-write, a buffer a poisoned
-    /// restore skipped. Matching on the exact expected file name (not the GUID stem) is
-    /// what lets the sweep collect those <c>.tmp</c> siblings too.
+    /// Clears the scratch directory of what nothing refers to any more. Run once at startup,
+    /// after the saved tab list has been read (#496), and only when it could be read: an empty
+    /// list from a settings file that was locked or did not parse says nothing about which
+    /// buffers are wanted (#813). A clean close deletes each buffer at the moment the user
+    /// chooses its fate, so anything left unreferenced is debris or a crash bystander — a
+    /// buffer whose entry a crash-window skew lost, an <c>AtomicFile</c> <c>.tmp</c> stranded
+    /// by a crash mid-write, a buffer a poisoned restore skipped. Matching on the exact
+    /// expected file name (not the GUID stem) is what lets the sweep collect those
+    /// <c>.tmp</c> siblings too.
     /// </summary>
     internal static void SweepAllExcept(IReadOnlyCollection<Guid> referenced)
     {
@@ -128,33 +210,72 @@ internal static class ScratchBufferStore
             .Select(id => id.ToString("N") + BufferExtension)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        /* Age gate (#496 review): an unreferenced buffer is USUALLY debris, but two crash
-           shapes make a fresh one innocent — a buffer written moments before a crash in
-           the buffer-then-list gap, and every bystander stranded when a mid-restore crash
-           left the poison-cleared list empty. Only files past the grace period die, which
-           turns "the sweep destroyed never-chosen content" into "an orphan lingered a few
-           days as a recognizable .sql a person can still recover by hand" — the reason
-           buffers carry that extension. The gate costs nothing on the paths that matter:
-           chosen deletions (Don't Save, Save) delete directly and never come through here,
-           and referenced buffers are never candidates at all. */
+        /* Grace period (#496 review, #813): an unreferenced buffer is USUALLY debris, but two
+           crash shapes make one innocent — a buffer written moments before a crash in the
+           buffer-then-list gap, and every bystander stranded when a mid-restore crash left the
+           poison-cleared list empty. A buffer is deleted only after it has stayed unreferenced
+           for the whole grace period, which turns "the sweep destroyed never-chosen content"
+           into "an orphan lingered a few days as a recognizable .sql a person can still recover
+           by hand" — the reason buffers carry that extension. The period starts when a start
+           first sees the buffer unreferenced, not at its last write: a buffer untouched for a
+           week can be an open tab that was lost a moment ago. Chosen deletions (Don't Save,
+           Save) delete directly and never come through here. */
         var cutoff = DateTime.UtcNow - OrphanGracePeriod;
 
         foreach (var file in files)
         {
-            if (keep.Contains(Path.GetFileName(file)))
-                continue;
+            var name = Path.GetFileName(file);
 
             try
             {
-                if (File.GetLastWriteTimeUtc(file) >= cutoff)
+                if (name.EndsWith(OrphanMarkerExtension, StringComparison.OrdinalIgnoreCase))
+                {
+                    // A marker has nothing to time once its buffer is gone or referenced again.
+                    var buffer = file[..^OrphanMarkerExtension.Length];
+                    if (!File.Exists(buffer) || keep.Contains(Path.GetFileName(buffer)))
+                        File.Delete(file);
+                }
+                else if (keep.Contains(name))
+                {
                     continue;
-
-                File.Delete(file);
+                }
+                else if (name.EndsWith(BufferExtension, StringComparison.OrdinalIgnoreCase))
+                {
+                    SweepOrphanBuffer(file, cutoff);
+                }
+                else if (File.GetLastWriteTimeUtc(file) < cutoff)
+                {
+                    // Not a buffer (a stranded .tmp): its own age is what counts.
+                    File.Delete(file);
+                }
             }
             catch
             {
                 // Locked or otherwise stuck — the next startup's sweep gets another turn.
             }
         }
+    }
+
+    /// <summary>
+    /// Starts the clock on an unreferenced buffer, or deletes it and its marker once the clock
+    /// has run out.
+    /// </summary>
+    private static void SweepOrphanBuffer(string buffer, DateTime cutoff)
+    {
+        var marker = buffer + OrphanMarkerExtension;
+
+        // A buffer written after its marker was in use since, so that marker's time is stale.
+        if (!File.Exists(marker) || File.GetLastWriteTimeUtc(marker) < File.GetLastWriteTimeUtc(buffer))
+        {
+            File.WriteAllBytes(marker, []);
+            File.SetLastWriteTimeUtc(marker, DateTime.UtcNow);
+            return;
+        }
+
+        if (File.GetLastWriteTimeUtc(marker) >= cutoff)
+            return;
+
+        File.Delete(buffer);
+        File.Delete(marker);
     }
 }

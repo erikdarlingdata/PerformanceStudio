@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.CommandLine.Parsing;
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Data.SqlClient;
@@ -42,7 +43,7 @@ public static class AnalyzeCommand
 
         var warningsOnlyOption = new Option<bool>("--warnings-only")
         {
-            Description = "Only output warnings and missing indexes, skip operator tree"
+            Description = "Skip the operator tree. Operator warnings are still listed (operator_warnings in JSON)"
         };
 
         // Live execution options
@@ -71,10 +72,8 @@ public static class AnalyzeCommand
             Description = "Use estimated plan (SET SHOWPLAN XML ON) instead of actual plan"
         };
 
-        var authOption = new Option<string?>("--auth")
-        {
-            Description = "Authentication type: windows, sql, entra (default: auto-detect)"
-        };
+        var authOption = CliConnectionResolver.CreateAuthOption(
+            "Authentication type: windows, sql, entra (default: auto-detect)");
 
         var trustCertOption = new Option<bool>("--trust-cert")
         {
@@ -174,14 +173,16 @@ public static class AnalyzeCommand
                 return;
             }
 
-            var settings = env.Fill(new ConnectionSettings(server, database, login, trustCert));
+            var commandLineLogin = login;
+            var settings = env.Fill(
+                new ConnectionSettings(server, database, login, trustCert), CliConnectionResolver.UsesLogin(auth));
             (server, database, login, trustCert) = settings;
 
             // Resolve password from --password-stdin, --password, or PLANVIEW_PASSWORD
             // (in that order). --stdin for plan XML conflicts with --password-stdin.
             if (!PasswordResolver.TryResolve(
                     passwordInline, passwordStdin, stdin,
-                    () => env.PasswordFor(settings),
+                    () => CliConnectionResolver.UsesPassword(auth) ? env.PasswordFor(settings) : null,
                     out var password))
             {
                 Environment.ExitCode = 1;
@@ -193,6 +194,46 @@ public static class AnalyzeCommand
                 Console.Error.WriteLine(envNotice);
             foreach (var envWarning in env.Warnings)
                 Console.Error.WriteLine(envWarning);
+
+            bool Given(Option option) => parseResult.GetResult(option) is OptionResult { Implicit: false };
+
+            if (server != null)
+            {
+                if (CliConnectionResolver.UnusedOptionsNote(auth, commandLineLogin, passwordInline, passwordStdin) is { } unusedNote)
+                    Console.Error.WriteLine(unusedNote);
+                foreach (var note in CliConnectionResolver.PasswordWithoutLoginNotes(auth, login, passwordInline, passwordStdin))
+                    Console.Error.WriteLine(note);
+                if (stdin)
+                    Console.Error.WriteLine("Note: --stdin is ignored with --server.");
+                if (file != null && !string.IsNullOrEmpty(query))
+                    Console.Error.WriteLine("Note: the file is not read, because --query was given.");
+                else if (file is { Exists: true } && file.Extension.Equals(".sqlplan", StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (var option in new Option[] { outputDirOption, estimatedOption, trustCertOption, timeoutOption })
+                    {
+                        if (Given(option))
+                            Console.Error.WriteLine($"Note: {option.Name} is ignored for a .sqlplan file.");
+                    }
+                }
+            }
+            else
+            {
+                var serverOnly = new Option[]
+                {
+                    databaseOption, queryOption, outputDirOption, estimatedOption, authOption,
+                    trustCertOption, timeoutOption, loginOption, passwordOption, passwordStdinOption
+                };
+                foreach (var option in serverOnly)
+                {
+                    if (Given(option))
+                        Console.Error.WriteLine($"Note: {option.Name} is ignored without --server.");
+                }
+                if (stdin && file != null)
+                    Console.Error.WriteLine("Note: the file is not read, because --stdin was given.");
+            }
+
+            if (compact && output == "text")
+                Console.Error.WriteLine("Note: --compact is ignored with --output text.");
 
             if (server != null)
             {
@@ -242,7 +283,10 @@ public static class AnalyzeCommand
         {
             if (stdin || (file == null && Console.IsInputRedirected))
             {
-                planXml = await PlanXml.ReadLimitedAsync(Console.In);
+                // Piped bytes get the same encoding detection as a file. Typed text stays with the console.
+                planXml = Console.IsInputRedirected
+                    ? await PlanXml.ReadStreamAsync(Console.OpenStandardInput())
+                    : await PlanXml.ReadLimitedAsync(Console.In);
                 source = "stdin";
             }
             else if (file != null)
@@ -252,7 +296,16 @@ public static class AnalyzeCommand
                     // A directory is not a plan, and without --server there is no use for its .sql files.
                     Console.Error.WriteLine(Directory.Exists(file.FullName)
                         ? DirectoryWithoutServerMessage(file.FullName)
-                        : $"File not found: {file.FullName}");
+                        : TerminalText.Safe($"File not found: {file.FullName}"));
+                    Environment.ExitCode = 1;
+                    return;
+                }
+
+                // A query is not plan XML, so say what a .sql file needs rather than fail to parse it.
+                if (file.Extension.Equals(".sql", StringComparison.OrdinalIgnoreCase))
+                {
+                    Console.Error.WriteLine(TerminalText.Safe(
+                        $"{file.FullName} is a .sql file. A .sql file needs --server and --database to capture its plan."));
                     Environment.ExitCode = 1;
                     return;
                 }
@@ -306,14 +359,11 @@ public static class AnalyzeCommand
         var result = ResultMapper.Map(plan, source);
 
         if (warningsOnly)
-        {
-            foreach (var stmt in result.Statements)
-                stmt.OperatorTree = null;
-        }
+            PlanAnalysisRunner.KeepWarningsOnly(result);
 
         if (output == "text")
         {
-            TextFormatter.WriteText(result, TerminalText.ForTerminal(Console.Out, Console.IsOutputRedirected));
+            CliTextReport.Write(result, TerminalText.ForTerminal(Console.Out, Console.IsOutputRedirected));
         }
         else
         {
@@ -336,6 +386,18 @@ public static class AnalyzeCommand
     #endregion
 
     #region Live Execution
+
+    /// <summary>
+    /// The text of one .sql file. A file that is not UTF-8 is read with the ANSI code page, and a
+    /// line on <paramref name="error"/> says which, because the code page is the machine's choice.
+    /// </summary>
+    internal static async Task<string> ReadSqlFileAsync(string path, TextWriter error)
+    {
+        var (text, ansi) = await SqlFileText.ReadAsync(path);
+        if (ansi != null)
+            error.WriteLine(TerminalText.Safe($"{path} is not UTF-8. It is read with code page {ansi.CodePage}."));
+        return text;
+    }
 
     private static async Task RunLiveAsync(
         FileInfo? fileOrDir, string server, string? database, string? query,
@@ -360,28 +422,14 @@ public static class AnalyzeCommand
 
         // Build connection string
         string connectionString;
-        if (!string.IsNullOrEmpty(login))
+        try
         {
-            // Direct login/password — bypass credential store entirely
-            connectionString = ConnectionHelper.BuildConnectionString(server, database, login, password ?? "", trustCert, multipleActiveResultSets: true);
+            connectionString = CliConnectionResolver.BuildConnectionString(
+                server, database, auth, login, password, trustCert, credentialService, multipleActiveResultSets: true);
         }
-        else if (credentialService != null)
+        catch (Exception ex)
         {
-            try
-            {
-                var connection = CliConnectionResolver.BuildServerConnection(server, auth, trustCert, credentialService);
-                connectionString = connection.GetConnectionString(credentialService, database);
-            }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine(TerminalText.Safe(ex.Message));
-                Environment.ExitCode = 1;
-                return;
-            }
-        }
-        else
-        {
-            Console.Error.WriteLine("No credentials provided. " + CredentialCommand.NoStoreMessage);
+            Console.Error.WriteLine(TerminalText.Safe(ex.Message));
             Environment.ExitCode = 1;
             return;
         }
@@ -427,7 +475,7 @@ public static class AnalyzeCommand
             {
                 try
                 {
-                    var sqlText = await File.ReadAllTextAsync(sqlFile);
+                    var sqlText = await ReadSqlFileAsync(sqlFile, Console.Error);
                     sqlInputs.Add((Path.GetFileNameWithoutExtension(sqlFile), sqlText));
                 }
                 catch (Exception ex) when (FileReadError.Is(ex))
@@ -456,7 +504,7 @@ public static class AnalyzeCommand
             string text;
             try
             {
-                text = await File.ReadAllTextAsync(fileOrDir.FullName);
+                text = await ReadSqlFileAsync(fileOrDir.FullName, Console.Error);
             }
             catch (Exception ex) when (FileReadError.Is(ex))
             {
@@ -468,7 +516,7 @@ public static class AnalyzeCommand
         }
         else
         {
-            Console.Error.WriteLine($"File or directory not found: {fileOrDir.FullName}");
+            Console.Error.WriteLine(TerminalText.Safe($"File or directory not found: {fileOrDir.FullName}"));
             Environment.ExitCode = 1;
             return;
         }
@@ -497,11 +545,12 @@ public static class AnalyzeCommand
 
             try
             {
-                Console.Error.Write($"{label} ... ");
+                Console.Error.Write($"{TerminalText.Safe(label)} ... ");
                 var sw = Stopwatch.StartNew();
 
                 // Capture plan
                 string? planXml;
+                var rolledBack = false;
                 if (estimated)
                 {
                     planXml = await EstimatedPlanExecutor.GetEstimatedPlanAsync(
@@ -513,7 +562,8 @@ public static class AnalyzeCommand
                         connectionString, database, sqlText,
                         planXml: null, isolationLevel: null,
                         isAzureSqlDb: isAzure, timeoutSeconds: timeout,
-                        CancellationToken.None);
+                        CancellationToken.None,
+                        transactionRolledBack: () => rolledBack = true);
                 }
 
                 sw.Stop();
@@ -521,6 +571,7 @@ public static class AnalyzeCommand
                 if (string.IsNullOrEmpty(planXml))
                 {
                     Console.Error.WriteLine($"NO PLAN ({sw.Elapsed.TotalSeconds:F1}s)");
+                    if (rolledBack) Console.Error.WriteLine(ActualPlanExecutor.OpenTransactionRolledBack);
                     errors++;
                     continue;
                 }
@@ -541,8 +592,12 @@ public static class AnalyzeCommand
                     result, outDir, name, outputFormat, compact ? CompactJsonOptions : JsonOptions, warningsOnly);
 
                 Console.Error.WriteLine($"OK ({sw.Elapsed.TotalSeconds:F1}s)");
+                if (rolledBack) Console.Error.WriteLine(ActualPlanExecutor.OpenTransactionRolledBack);
             }
-            catch (SqlException ex)
+            catch (Exception ex) when (ex is SqlException or CaptureFailedException
+                {
+                    InnerException: SqlException or BatchExecutionException { InnerException: SqlException }
+                })
             {
                 Console.Error.WriteLine($"SQL ERROR: {TerminalText.Safe(ex.Message)}");
                 errors++;
@@ -560,7 +615,7 @@ public static class AnalyzeCommand
             Console.Error.WriteLine();
             Console.Error.WriteLine($"Processed {total} files: {total - errors} succeeded, {errors} failed");
         }
-        Console.Error.WriteLine($"Output: {outDir}");
+        Console.Error.WriteLine(TerminalText.Safe($"Output: {outDir}"));
 
         if (errors > 0)
             Environment.ExitCode = 1;

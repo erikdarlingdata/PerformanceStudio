@@ -85,12 +85,14 @@ public static class CredentialCommand
             {
                 Console.Error.WriteLine(
                     "Warning: --password is visible in process listings and shell history. " +
-                    "Prefer piping the password into stdin (e.g. `echo hunter2 | planview credential add ...`).");
+                    "Prefer leaving --password out and typing it at the prompt. A pipe hides it from process listings, " +
+                    "but not from shell history; put no space before the pipe " +
+                    "(e.g. `echo hunter2| planview credential add ...`).");
                 password = passwordArg;
             }
             else if (Console.IsInputRedirected)
             {
-                password = Console.In.ReadLine() ?? "";
+                password = PasswordResolver.ReadPiped(Console.In, Console.Error);
             }
             else
             {
@@ -170,14 +172,18 @@ public static class CredentialCommand
         cmd.SetAction(parseResult =>
         {
             var server = parseResult.GetValue(serverArg)!;
-            if (credentialService.CredentialExists(server))
+            if (!credentialService.CredentialExists(server))
             {
-                credentialService.DeleteCredential(server);
+                Console.Error.WriteLine($"No credential found for {server}");
+                Environment.ExitCode = 1;
+            }
+            else if (credentialService.DeleteCredential(server))
+            {
                 Console.WriteLine($"Credential removed for {server}");
             }
             else
             {
-                Console.Error.WriteLine($"No credential found for {server}");
+                Console.Error.WriteLine($"Failed to remove credential for {server}");
                 Environment.ExitCode = 1;
             }
         });

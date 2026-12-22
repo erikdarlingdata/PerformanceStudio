@@ -18,8 +18,27 @@ namespace PlanViewer.App.Controls;
 
 public partial class QueryStoreHistoryControl : UserControl
 {
+	/// <summary>F5: reads the range on screen again, unless a load is running.</summary>
+	internal void Refresh()
+	{
+		if (_runningLoad == null)
+			_ = LoadHistoryAsync();
+	}
+
+	/// <summary>F5 for a window that holds this control alone, with no session to hear the key.</summary>
+	internal void OnWindowKeyDown(object? sender, KeyEventArgs e)
+	{
+		if (e.Key != Key.F5 || e.KeyModifiers != KeyModifiers.None)
+			return;
+
+		Refresh();
+		e.Handled = true;
+	}
+
 	private async System.Threading.Tasks.Task LoadHistoryAsync()
 	{
+		// Cleared first: the load being replaced must not take its cancel for the user's.
+		_runningLoad = null;
 		_fetchCts?.Cancel();
 		_fetchCts?.Dispose();
 		var thisLoad = new CancellationTokenSource();
@@ -32,23 +51,31 @@ public partial class QueryStoreHistoryControl : UserControl
 
 		try
 		{
-			if (_useFullHistory)
+			List<QueryStoreHistoryRow> rows;
+			if (HistoryFetcher != null)
 			{
-				_historyData = await QueryStoreService.FetchAggregateHistoryAsync(
+				rows = await HistoryFetcher(ct);
+			}
+			else if (_useFullHistory)
+			{
+				rows = await QueryStoreService.FetchAggregateHistoryAsync(
 					_connectionString, _queryHash, _maxHoursBack, ct);
 			}
 			else if (_slicerStartUtc.HasValue && _slicerEndUtc.HasValue)
 			{
-				_historyData = await QueryStoreService.FetchAggregateHistoryAsync(
+				rows = await QueryStoreService.FetchAggregateHistoryAsync(
 					_connectionString, _queryHash, ct: ct,
 					startUtc: _slicerStartUtc.Value, endUtc: _slicerEndUtc.Value);
 			}
 			else
 			{
-				_historyData = await QueryStoreService.FetchAggregateHistoryAsync(
+				rows = await QueryStoreService.FetchAggregateHistoryAsync(
 					_connectionString, _queryHash, _maxHoursBack, ct);
 			}
 
+			// A result that arrives after its load was replaced or cancelled is not put on screen.
+			ct.ThrowIfCancellationRequested();
+			_historyData = rows;
 			ShowLoadedHistory();
 		}
 		catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct))
@@ -61,10 +88,12 @@ public partial class QueryStoreHistoryControl : UserControl
 			   it (the Cancel button, a detach) leaves no other load, so it is still reported. */
 			if (!IsSupersededLoad(thisLoad))
 				StatusText.Text = "Cancelled.";
+			ReturnToShownRange(thisLoad);
 		}
 		catch (Exception ex)
 		{
 			StatusText.Text = ex.Message;
+			ReturnToShownRange(thisLoad);
 		}
 		finally
 		{
@@ -74,6 +103,20 @@ public partial class QueryStoreHistoryControl : UserControl
 			if (!IsSupersededLoad(thisLoad))
 				LoadingPanel.IsVisible = false;
 		}
+	}
+
+	/// <summary>
+	/// After a load that did not finish, lights the button of the range still on screen, which also
+	/// lets the user press the other one again. Only the running load does this: one that a newer
+	/// load replaced, or that a detach cut off, leaves the range the user asked for.
+	/// </summary>
+	private void ReturnToShownRange(CancellationTokenSource load)
+	{
+		if (!ReferenceEquals(_runningLoad, load) || _shownFullHistory is not { } shown)
+			return;
+
+		_useFullHistory = shown;
+		UpdateRangeButtons();
 	}
 
 	/// <summary>
@@ -89,6 +132,7 @@ public partial class QueryStoreHistoryControl : UserControl
 		foreach (var row in _historyData)
 			row.ServerOffset = _serverOffset;
 
+		_shownFullHistory = _useFullHistory;
 		ApplyTimeZoneHeaders();
 		ClearChartSelection();
 
@@ -98,12 +142,8 @@ public partial class QueryStoreHistoryControl : UserControl
 
 		if (_historyData.Count > 0)
 		{
-			var planCount = _historyData.Select(r => r.QueryPlanHash).Distinct().Count();
-			var totalExec = _historyData.Sum(r => r.CountExecutions);
-			var first = TimeDisplayHelper.ConvertForDisplay(_historyData.Min(r => r.IntervalStartUtc), _serverOffset.Minutes);
-			var last = TimeDisplayHelper.ConvertForDisplay(_historyData.Max(r => r.IntervalStartUtc), _serverOffset.Minutes);
-			StatusText.Text = FormatHistoryStatus(_historyData.Count, planCount, totalExec, first, last);
-				_dataSummaryText = StatusText.Text;
+			_dataSummaryText = SummarizeHistory();
+			StatusText.Text = _dataSummaryText;
 		}
 		else
 		{
@@ -112,6 +152,46 @@ public partial class QueryStoreHistoryControl : UserControl
 
 		UpdateChart();
 		PopulateLegendPanel();
+	}
+
+	/// <summary>The status strip's summary of the rows on screen, in the current display mode.</summary>
+	private string SummarizeHistory()
+	{
+		// There is one row for each plan and interval, so the rows are not the intervals.
+		var intervalCount = _historyData.Select(r => r.IntervalStartUtc).Distinct().Count();
+		var planCount = _historyData.Select(r => r.QueryPlanHash).Distinct().Count();
+		var totalExec = _historyData.Sum(r => r.CountExecutions);
+		var first = TimeDisplayHelper.ConvertForDisplay(_historyData.Min(r => r.IntervalStartUtc), _serverOffset);
+		var last = TimeDisplayHelper.ConvertForDisplay(_historyData.Max(r => r.IntervalStartUtc), _serverOffset);
+		// The zone is named for UTC and Server, as the time slicer names it. Local carries none.
+		return FormatHistoryStatus(intervalCount, planCount, totalExec, first, last) + TimeDisplayHelper.Suffix;
+	}
+
+	/// <summary>
+	/// Brings an open History to a new display mode without fetching again: the headers, the rows,
+	/// the status summary and the chart's time axis. The rows stay bound, so a sort and the scroll
+	/// position stay, and the chart selection is drawn again at its new times.
+	/// </summary>
+	private void ShowTimeDisplayMode()
+	{
+		ApplyTimeZoneHeaders();
+		if (_historyData.Count == 0)
+			return;
+
+		foreach (var row in _historyData)
+			row.NotifyTimeDisplayChanged();
+
+		// A progress or error message on the strip is left alone.
+		var showingSummary = StatusText.Text == _dataSummaryText;
+		_dataSummaryText = SummarizeHistory();
+		if (showingSummary)
+			StatusText.Text = _dataSummaryText;
+
+		if (_tooltip != null)
+			_tooltip.IsOpen = false;
+
+		UpdateChart();
+		HighlightDotsOnChart(_selectedRowIndices);
 	}
 
 	/// <summary>

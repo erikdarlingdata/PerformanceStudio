@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using PlanViewer.Core.Models;
 using PlanViewer.Core.Services;
 
@@ -54,15 +55,8 @@ public static class ResultMapper
         /* #502 follow-up: the plan's own copy of the statement stops at SQL Server's 4,000-character
            showplan cap, and every advice surface — Advice for Humans, Advice for Robots, the MCP
            tools — reads its statement text from this mapping, so this is where the query the session
-           actually ran goes back in. Single-statement plans only, same reasoning as the viewer's
-           PlanOrCapturedStatementText: the captured text is the whole batch and showplan records no
-           statement offsets, so with more than one statement there is no way to say which slice
-           belongs to which row, and a confidently wrong query is worse than a short one. */
-        var recoveredFullText = statements.Count == 1
-            && statements[0].IsTextTruncated
-            && !string.IsNullOrEmpty(capturedQueryText)
-                ? capturedQueryText
-                : null;
+           actually ran goes back in. */
+        var recoveredFullText = RecoveredStatementText(statements, capturedQueryText);
 
         foreach (var stmt in statements)
         {
@@ -83,6 +77,7 @@ public static class ResultMapper
                 IsAzure = metadata.IsAzure,
                 CpuCount = metadata.CpuCount,
                 PhysicalMemoryMB = metadata.PhysicalMemoryMB,
+                HardwareNote = metadata.HardwareUnavailable ? ServerMetadata.NotReadNote : null,
                 MaxDop = metadata.MaxDop,
                 CostThresholdForParallelism = metadata.CostThresholdForParallelism,
                 MaxServerMemoryMB = metadata.MaxServerMemoryMB
@@ -101,7 +96,8 @@ public static class ResultMapper
                     AutoCreateStats = dbm.IsAutoCreateStatsOn,
                     AutoUpdateStats = dbm.IsAutoUpdateStatsOn,
                     AutoUpdateStatsAsync = dbm.IsAutoUpdateStatsAsyncOn,
-                    ParameterizationForced = dbm.IsParameterizationForced
+                    ParameterizationForced = dbm.IsParameterizationForced,
+                    ScopedConfigsNote = dbm.ScopedConfigsUnavailable ? ServerMetadata.NotReadNote : null
                 };
 
                 foreach (var sc in dbm.NonDefaultScopedConfigs)
@@ -117,6 +113,124 @@ public static class ResultMapper
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// The captured query, when it is the longer copy of the plan's only statement and the plan cut
+    /// that statement short. Null otherwise. The reports and the viewer's Copy Query Text and Open in
+    /// Query Editor all ask this.
+    ///
+    /// <para>Single-statement plans only: the captured text is the whole batch and showplan records
+    /// no statement offsets, so with more than one statement there is no way to say which slice
+    /// belongs to which row, and a confidently wrong query is worse than a short one. And only when
+    /// the captured text holds the plan's short copy: an actual plan of EXEC dbo.p can be just the
+    /// one statement inside the procedure, and the caller's EXEC is not it.</para>
+    /// </summary>
+    /// <param name="statements">Every statement of the plan, procedure and function bodies included.</param>
+    /// <param name="capturedQueryText">The text the plan was captured from, when there is one.</param>
+    public static string? RecoveredStatementText(IReadOnlyList<PlanStatement> statements, string? capturedQueryText) =>
+        statements.Count == 1
+            && statements[0].IsTextTruncated
+            && !string.IsNullOrEmpty(capturedQueryText)
+            && HoldsStatement(capturedQueryText, statements[0])
+                ? capturedQueryText
+                : null;
+
+    /// <summary>
+    /// <paramref name="sourceText"/> with the parameter values put back, except for a name the text
+    /// declares itself. That name is a variable of that text, and its value written over it would
+    /// turn "DECLARE @id int = 5" into "DECLARE 5 int = 5".
+    /// </summary>
+    public static ParameterSubstitutionResult SubstituteParameters(string sourceText, IReadOnlyList<PlanParameter> parameters)
+    {
+        var declared = DeclaredVariables(sourceText);
+        return ParameterSubstitution.Apply(
+            sourceText,
+            declared.Count == 0
+                ? parameters
+                : parameters.Where(p => !declared.Contains(p.Name)).ToList());
+    }
+
+    /// <summary>Whether <paramref name="captured"/> contains the plan's copy of the statement, whitespace aside.</summary>
+    public static bool ContainsPlanText(string captured, PlanStatement statement)
+    {
+        static string Flatten(string text) =>
+            string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+        return Flatten(captured).Contains(Flatten(statement.StatementText), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="captured"/> is the longer copy of the statement's truncated text:
+    /// it contains that text, whitespace aside. Forced parameterization rewrites the plan's text,
+    /// so it is not contained; its @0, @1 names mark a statement of the batch itself (the server
+    /// does not apply it inside a procedure), as long as the batch runs nothing else.
+    /// </summary>
+    private static bool HoldsStatement(string captured, PlanStatement statement)
+    {
+        if (ContainsPlanText(captured, statement))
+            return true;
+
+        return captured.Length >= statement.StatementText.Length
+            && statement.Parameters.Count > 0
+            && statement.Parameters.All(p => ForcedParameterName.IsMatch(p.Name))
+            && !ExecKeyword.IsMatch(PlanAnalyzer.MaskCommentsAndLiterals(captured));
+    }
+
+    private static readonly Regex ForcedParameterName = new(@"^@\d+$");
+    private static readonly Regex ExecKeyword = new(@"\bEXEC(UTE)?\b", RegexOptions.IgnoreCase);
+
+    private static readonly Regex SqlToken = new(
+        @"\[(?:[^\]]|\]\])*\]|""(?:[^""]|"""")*""|[@#$\w]+|\S");
+
+    private static readonly HashSet<string> StatementKeywords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ALTER", "BEGIN", "CREATE", "DECLARE", "DELETE", "DROP", "EXEC", "EXECUTE", "IF", "INSERT",
+        "MERGE", "PRINT", "RETURN", "SELECT", "SET", "TRUNCATE", "UPDATE", "USE", "WHILE", "WITH"
+    };
+
+    /// <summary>The variable names that the DECLARE statements in <paramref name="text"/> declare.</summary>
+    private static HashSet<string> DeclaredVariables(string text)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var inDeclare = false;
+        var expectName = false;
+        var depth = 0;
+
+        foreach (Match match in SqlToken.Matches(PlanAnalyzer.MaskCommentsAndLiterals(text)))
+        {
+            var token = match.Value;
+            if (expectName)
+            {
+                expectName = false;
+                if (token.StartsWith('@'))
+                {
+                    names.Add(token);
+                    continue;
+                }
+                inDeclare = false;
+            }
+
+            if (inDeclare)
+            {
+                if (token == "(")
+                    depth++;
+                else if (token == ")")
+                    depth--;
+                else if (depth == 0 && token == ",")
+                    expectName = true;
+                else if (depth == 0 && (token == ";" || StatementKeywords.Contains(token)))
+                    inDeclare = false;
+            }
+
+            if (!inDeclare && token.Equals("DECLARE", StringComparison.OrdinalIgnoreCase))
+            {
+                inDeclare = expectName = true;
+                depth = 0;
+            }
+        }
+
+        return names;
     }
 
     private static StatementResult MapStatement(
@@ -138,7 +252,7 @@ public static class ResultMapper
            plan's truncated copy in the OUTPUT only, and Rule 39 plus the properties panel keep
            reporting what the plan itself records. */
         var sourceText = recoveredFullText ?? stmt.StatementText;
-        var runnable = ParameterSubstitution.Apply(sourceText, stmt.Parameters);
+        var runnable = SubstituteParameters(sourceText, stmt.Parameters);
 
         var result = new StatementResult
         {
@@ -176,7 +290,7 @@ public static class ResultMapper
                 GrantWaitMs = stmt.MemoryGrant.GrantWaitTimeMs,
                 FeedbackAdjusted = stmt.MemoryGrant.IsMemoryGrantFeedbackAdjusted,
                 EstimatedAvailableMemoryGrantKB = stmt.HardwareProperties?.EstimatedAvailableMemoryGrant ?? 0,
-                DesiredKB = stmt.MemoryGrant.DesiredMemoryKB,
+                DesiredKB = stmt.MemoryGrant.EstimatedDesiredMemoryKB,
                 SerialRequiredKB = stmt.MemoryGrant.SerialRequiredMemoryKB
             };
         }

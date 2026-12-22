@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using System.Linq;
 using Avalonia.Controls;
@@ -72,11 +73,43 @@ public class StatementParameterMenuTests
         });
     }
 
-    private static PlanViewerControl LoadPlan(string planFileName)
+    /// <summary>
+    /// #948: SQL Server adds PLAN PER VALUE to the text of a plan variant, and refuses a query that holds it.
+    /// </summary>
+    [Fact]
+    public void OpenInQueryEditor_LeavesOutTheHintOfAPlanVariant()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var viewer = LoadPlan("forced_parameterization_plan.sqlplan", xml => xml.Replace(
+                "&gt;=@6\"",
+                "&gt;=@6 OPTION (PLAN PER VALUE(ObjectID = 1, QueryVariantID = 3, "
+                    + "predicate_range([db].[TimeCard].[Perms].[AuthUserId] = @0, 100.0, 1000.0)))\""));
+            var grid = OpenStatementMenu(viewer);
+
+            string? opened = null;
+            viewer.OpenInEditorRequested += (_, text) => opened = text;
+
+            MenuItemNamed(grid, "OpenStatementInEditorItem")
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+
+            Assert.NotNull(opened);
+            Assert.DoesNotContain("OPTION", opened);
+            Assert.Contains("[t].[StatusId] in (5,6,7,8,9)", opened);
+        });
+    }
+
+    private static PlanViewerControl LoadPlan(string planFileName, Func<string, string>? change = null)
     {
         var path = Path.Combine("Plans", planFileName);
         Assert.True(File.Exists(path), $"Test plan not found: {path}");
         var xml = File.ReadAllText(path).Replace("encoding=\"utf-16\"", "encoding=\"utf-8\"");
+        if (change != null)
+        {
+            var changed = change(xml);
+            Assert.NotEqual(xml, changed);
+            xml = changed;
+        }
 
         var viewer = new PlanViewerControl();
         Assert.True(viewer.LoadPlan(xml, planFileName), $"Plan failed to load: {viewer.LastLoadError}");

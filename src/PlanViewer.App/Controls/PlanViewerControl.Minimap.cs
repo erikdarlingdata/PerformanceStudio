@@ -297,16 +297,7 @@ public partial class PlanViewerControl : UserControl
     {
         if (!MinimapPanel.IsVisible) return;
 
-        // Reset previous selection highlight
-        if (_minimapSelectedNode != null)
-        {
-            var prevNode = _minimapNodeMap.GetValueOrDefault(_minimapSelectedNode);
-            _minimapSelectedNode.BorderBrush = prevNode is { IsExpensive: true }
-                ? OrangeRedBrush
-                : _minimapNodeBorderBrushCache;
-            _minimapSelectedNode.BorderThickness = new Thickness(0.5);
-            _minimapSelectedNode = null;
-        }
+        ClearMinimapSelection();
 
         // Find and highlight the new node
         foreach (var (border, n) in _minimapNodeMap)
@@ -319,6 +310,19 @@ public partial class PlanViewerControl : UserControl
                 break;
             }
         }
+    }
+
+    private void ClearMinimapSelection()
+    {
+        if (_minimapSelectedNode == null)
+            return;
+
+        var node = _minimapNodeMap.GetValueOrDefault(_minimapSelectedNode);
+        _minimapSelectedNode.BorderBrush = node is { IsExpensive: true }
+            ? OrangeRedBrush
+            : _minimapNodeBorderBrushCache;
+        _minimapSelectedNode.BorderThickness = new Thickness(0.5);
+        _minimapSelectedNode = null;
     }
 
     private void MinimapCanvas_PointerPressed(object? sender, PointerPressedEventArgs e)
@@ -414,47 +418,11 @@ public partial class PlanViewerControl : UserControl
         return null;
     }
 
-    private void CenterOnNode(PlanNode node)
-    {
-        var nodeW = PlanLayoutEngine.NodeWidth;
-        var nodeH = PlanLayoutEngine.GetNodeHeight(node);
-        var viewW = PlanScrollViewer.Bounds.Width;
-        var viewH = PlanScrollViewer.Bounds.Height;
-        var centerX = (node.X + nodeW / 2) * _zoomLevel - viewW / 2;
-        var centerY = (node.Y + nodeH / 2) * _zoomLevel - viewH / 2;
-        centerX = Math.Max(0, centerX);
-        centerY = Math.Max(0, centerY);
-
-        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-        {
-            PlanScrollViewer.Offset = new Vector(centerX, centerY);
-        });
-    }
+    private void CenterOnNode(PlanNode node) => ScrollToNodeAfterLayout(node);
 
     private void ZoomToNode(PlanNode node)
     {
-        var viewW = PlanScrollViewer.Bounds.Width;
-        var viewH = PlanScrollViewer.Bounds.Height;
-        if (viewW <= 0 || viewH <= 0) return;
-
-        var nodeW = PlanLayoutEngine.NodeWidth;
-        var nodeH = PlanLayoutEngine.GetNodeHeight(node);
-
-        // Zoom so the node takes about 1/3 of the viewport
-        var fitZoom = Math.Min(viewW / (nodeW * 3), viewH / (nodeH * 3));
-        fitZoom = Math.Max(MinZoom, Math.Min(MaxZoom, fitZoom));
-        SetZoom(fitZoom);
-
-        // Center on the node
-        var centerX = (node.X + nodeW / 2) * _zoomLevel - viewW / 2;
-        var centerY = (node.Y + nodeH / 2) * _zoomLevel - viewH / 2;
-
-        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-        {
-            PlanScrollViewer.Offset = new Vector(Math.Max(0, centerX), Math.Max(0, centerY));
-        });
-
-        // Also select the node in the plan
+        // Select first: that opens the Properties panel, and the jump is worked out for the view that leaves.
         foreach (var (border, n) in _nodeBorderMap)
         {
             if (n == node)
@@ -463,6 +431,13 @@ public partial class PlanViewerControl : UserControl
                 break;
             }
         }
+
+        var nodeW = PlanLayoutEngine.NodeWidth;
+        var nodeH = PlanLayoutEngine.GetNodeHeight(node);
+
+        // Zoom so the node takes about 1/3 of the viewport
+        ScrollToNodeAfterLayout(node, (viewW, viewH) =>
+            Math.Max(MinZoom, Math.Min(MaxZoom, Math.Min(viewW / (nodeW * 3), viewH / (nodeH * 3)))));
     }
 
     /* Resize drags are measured against this control, NOT against MinimapPanel.

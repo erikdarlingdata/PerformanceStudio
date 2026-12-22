@@ -277,7 +277,7 @@ pre.query-text, pre.text-output {
         WriteRuntimeCard(sb, stmt);
         WriteMissingIndexCard(sb, stmt);
         WriteParametersCard(sb, stmt);
-        WriteWaitStatsCard(sb, stmt, result.Summary.HasActualStats);
+        WriteWaitStatsCard(sb, stmt, PlanStatements.HasActualStats(stmt));
         sb.AppendLine("</div>");
 
         // Warnings
@@ -303,7 +303,7 @@ pre.query-text, pre.text-output {
 
     private static void WriteRuntimeCard(StringBuilder sb, StatementResult stmt)
     {
-        var isEstimated = stmt.QueryTime == null;
+        var isEstimated = !PlanStatements.HasActualStats(stmt);
         var hasSpill = HasSpillInTree(stmt.OperatorTree);
         sb.AppendLine("<div class=\"card runtime\">");
         sb.AppendLine($"<h3>{(isEstimated ? "Predicted Runtime" : "Runtime")}</h3>");
@@ -468,7 +468,7 @@ pre.query-text, pre.text-output {
             foreach (var w in stmt.WaitStats.OrderByDescending(w => w.WaitTimeMs))
             {
                 var barPct = maxWait > 0 ? (double)w.WaitTimeMs / maxWait * 100 : 0;
-                var benefitTag = benefitLookup.TryGetValue(w.WaitType, out var pct)
+                var benefitTag = benefitLookup.TryGetValue(w.WaitType, out var pct) && MetricFormatter.ShowsBenefit(pct)
                     ? $" <span class=\"warn-benefit\">up to {(pct >= 100 ? pct.ToString("N0") : pct.ToString("N1"))}%</span>"
                     : "";
                 sb.AppendLine("<div class=\"wait-row\">");
@@ -480,7 +480,12 @@ pre.query-text, pre.text-output {
         }
         else
         {
-            sb.AppendLine($"<div class=\"card-empty\">{(hasActualStats ? "No waits recorded" : "Estimated plan: no wait stats")}</div>");
+            /* An actual plan with no QueryTimeStats may come from a server that records no waits,
+               so it does not say that none were recorded. */
+            var empty = !hasActualStats ? "Estimated plan: no wait stats"
+                : stmt.QueryTime != null ? "No waits recorded"
+                : "No wait stats in this plan";
+            sb.AppendLine($"<div class=\"card-empty\">{empty}</div>");
         }
         sb.AppendLine("</div>");
         sb.AppendLine("</details>");
@@ -526,8 +531,8 @@ pre.query-text, pre.text-output {
                 sb.AppendLine("<span class=\"warn-legacy\" title=\"Legacy rule: predates the benefit-scoring framework\">legacy</span>");
             if (w.IsSuppressed)
                 sb.AppendLine($"<span class=\"warn-suppressed\" title=\"Suppressed in .planview.json\">suppressed{(string.IsNullOrWhiteSpace(w.SuppressionReason) ? "" : ": " + Encode(w.SuppressionReason))}</span>");
-            if (w.MaxBenefitPercent.HasValue)
-                sb.AppendLine($"<span class=\"warn-benefit\">up to {(w.MaxBenefitPercent.Value >= 100 ? w.MaxBenefitPercent.Value.ToString("N0") : w.MaxBenefitPercent.Value.ToString("N1"))}% benefit</span>");
+            if (MetricFormatter.ShowsBenefit(w.MaxBenefitPercent))
+                sb.AppendLine($"<span class=\"warn-benefit\">up to {(w.MaxBenefitPercent!.Value >= 100 ? w.MaxBenefitPercent.Value.ToString("N0") : w.MaxBenefitPercent.Value.ToString("N1"))}% benefit</span>");
             sb.AppendLine($"<span class=\"warn-msg\">{Encode(w.Message)}</span>");
             if (!string.IsNullOrEmpty(w.ActionableFix))
                 sb.AppendLine($"<span class=\"warn-fix\">{Encode(w.ActionableFix)}</span>");

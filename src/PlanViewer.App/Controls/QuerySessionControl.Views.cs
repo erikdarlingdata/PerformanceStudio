@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using PlanViewer.App.Helpers;
+using PlanViewer.Core.Services;
 
 namespace PlanViewer.App.Controls;
 
@@ -193,7 +194,7 @@ public partial class QuerySessionControl : UserControl
     private QueryStoreOverviewControl BuildOverviewView()
     {
         var supportsWaitStats = _serverMetadata?.SupportsQueryStoreWaitStats ?? false;
-        var overview = new QueryStoreOverviewControl(_serverConnection!, _credentialService, _serverOffset,
+        var overview = new QueryStoreOverviewControl(_serverConnection!, _sessionCredentials, _serverOffset,
             supportsWaitStats: supportsWaitStats);
 
         overview.DrillDownRequested += async (_, args) =>

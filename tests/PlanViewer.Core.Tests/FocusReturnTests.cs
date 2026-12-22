@@ -1,0 +1,392 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using PlanViewer.App;
+using PlanViewer.App.Controls;
+using PlanViewer.App.Dialogs;
+
+namespace PlanViewer.Core.Tests;
+
+/// <summary>
+/// The keys are heard where the focus is, so a menu or a dialog that goes away has to leave the
+/// focus where it found it (#952). Every key and click here goes through the window, the way a
+/// real one does.
+/// </summary>
+public class FocusReturnTests
+{
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void ClosingSettingsGivesTheFocusBack(bool onAPlan, bool byItsButton)
+    {
+        WithSession((window, session) =>
+        {
+            var viewer = onAPlan ? OpenPlan(session) : null;
+            if (viewer == null)
+                session.QueryEditor.TextArea.Focus();
+            else
+                viewer.Focusable = true;
+            viewer?.Focus();
+            Dispatcher.UIThread.RunJobs();
+            var before = Focused(window);
+
+            Click(window, MenuBarItem(window, "_Settings"));
+            var dialog = Assert.IsType<SettingsWindow>(Assert.Single(window.OwnedWindows));
+
+            CloseAsWindowsDoes(window, dialog, () =>
+            {
+                if (byItsButton)
+                    Click(dialog, dialog.FindControl<Button>("CancelButton")!);
+                else
+                    Press(dialog, PhysicalKey.Escape);
+            });
+
+            Assert.Empty(window.OwnedWindows);
+            Assert.Same(before, Focused(window));
+
+            if (onAPlan)
+            {
+                Press(window, PhysicalKey.F4, RawInputModifiers.Control);
+                Assert.Empty(SessionHarness.Documents(session));
+            }
+            else
+            {
+                window.KeyTextInput("x");
+                Assert.Equal("x", session.QueryEditor.Text);
+            }
+        });
+    }
+
+    [Fact]
+    public void ADialogThatOutlivesWhatHadTheFocusLeavesItOnTheFrontTab()
+    {
+        WithSession((window, session) =>
+        {
+            session.QueryEditor.TextArea.Focus();
+            Click(window, MenuBarItem(window, "_Settings"));
+            var dialog = Assert.Single(window.OwnedWindows);
+
+            var viewer = OpenPlanTab(window);
+
+            CloseAsWindowsDoes(window, dialog, () => Press(dialog, PhysicalKey.Escape));
+
+            AssertFocusWithin(window, viewer);
+        });
+    }
+
+    /// <summary>The advice, comparison and schema windows are owned too, and stay open beside it.</summary>
+    [Fact]
+    public void AnOpenWindowThatIsNoDialogDoesNotKeepTheFocusAway()
+    {
+        WithSession((window, session) =>
+        {
+            var advice = new Window();
+            advice.Show(window);
+            Dispatcher.UIThread.RunJobs();
+            window.Activate();
+            session.QueryEditor.TextArea.Focus();
+
+            Click(window, MenuBarItem(window, "_Settings"));
+            var dialog = window.OwnedWindows.OfType<SettingsWindow>().Single();
+
+            CloseAsWindowsDoes(window, dialog, () => Press(dialog, PhysicalKey.Escape));
+
+            Assert.True(advice.IsVisible);
+            Assert.Same(session.QueryEditor.TextArea, Focused(window));
+        });
+    }
+
+    [Fact]
+    public void ADetachedQueryWindowGetsItsFocusBackToo()
+    {
+        WithSession((window, session) =>
+        {
+            var tabs = window.FindControl<TabControl>("MainTabControl")!;
+            var detached = window.DetachTabToWindow((TabItem)tabs.SelectedItem!)!;
+            try
+            {
+                Dispatcher.UIThread.RunJobs();
+                session.QueryEditor.TextArea.Focus();
+
+                var cancel = new Button { IsCancel = true };
+                var dialog = new Window { Content = cancel };
+                cancel.Click += (_, _) => dialog.Close();
+                _ = dialog.ShowDialog(detached);
+                Dispatcher.UIThread.RunJobs();
+
+                CloseAsWindowsDoes(detached, dialog, () => Press(dialog, PhysicalKey.Escape));
+
+                AssertFocusWithin(detached, session.QueryEditor);
+            }
+            finally
+            {
+                detached.Close();
+                Dispatcher.UIThread.RunJobs();
+            }
+        });
+    }
+
+    [Fact]
+    public void EscapeOutOfTheFileMenuGoesBackToTheEditor()
+    {
+        WithSession((window, session) =>
+        {
+            session.QueryEditor.TextArea.Focus();
+
+            Click(window, MenuBarItem(window, "_File"));
+            Assert.True(MainMenu(window).IsOpen);
+
+            Press(window, PhysicalKey.Escape);
+
+            Assert.False(MainMenu(window).IsOpen);
+            Assert.Same(session.QueryEditor.TextArea, Focused(window));
+        });
+    }
+
+    /// <summary>
+    /// Another window has the keyboard by then. The focus is the app's, so taking it back here
+    /// would send that window's keys to the editor.
+    /// </summary>
+    [Fact]
+    public void AWindowThatIsNotActiveTakesTheFocusBackOnlyWhenItIsAgain()
+    {
+        WithSession((window, session) =>
+        {
+            session.QueryEditor.TextArea.Focus();
+            Click(window, MenuBarItem(window, "_File"));
+            Assert.True(MainMenu(window).IsOpen);
+
+            // It closes its open menu too. Headless never raises it for a window that stays open.
+            Raise(window, "Deactivated");
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.False(MainMenu(window).IsOpen);
+            Assert.NotSame(session.QueryEditor.TextArea, Focused(window));
+
+            Raise(window, "Activated");
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Same(session.QueryEditor.TextArea, Focused(window));
+        });
+    }
+
+    [Fact]
+    public void AltThenEscapeGoesBackToTheEditor()
+    {
+        WithSession((window, session) =>
+        {
+            session.QueryEditor.TextArea.Focus();
+
+            PressAlt(window);
+            Assert.Same(MenuBarItem(window, "_File"), Focused(window));
+
+            Press(window, PhysicalKey.Escape);
+
+            Assert.Same(session.QueryEditor.TextArea, Focused(window));
+        });
+    }
+
+    [Fact]
+    public void TheMenuStillWorksByKeyboardAndTheSecondEscapeLeavesIt()
+    {
+        WithSession((window, session) =>
+        {
+            session.QueryEditor.TextArea.Focus();
+            var file = MenuBarItem(window, "_File");
+
+            PressAlt(window);
+            Press(window, PhysicalKey.ArrowDown);
+            Assert.True(file.IsSubMenuOpen);
+            Assert.Same(file.Items.OfType<MenuItem>().First(), Focused(window));
+
+            // Out of the submenu, to the bar.
+            Press(window, PhysicalKey.Escape);
+            Assert.True(MainMenu(window).IsOpen);
+            Assert.Same(file, Focused(window));
+
+            Press(window, PhysicalKey.ArrowRight);
+            Assert.Same(MenuBarItem(window, "_Settings"), Focused(window));
+
+            Press(window, PhysicalKey.Escape);
+            Assert.Same(session.QueryEditor.TextArea, Focused(window));
+        });
+    }
+
+    [Fact]
+    public void AMenuCommandThatMovesTheFocusKeepsItsResult()
+    {
+        WithSession((window, session) =>
+        {
+            session.QueryEditor.TextArea.Focus();
+
+            PressAlt(window);
+            Press(window, PhysicalKey.ArrowDown);
+            Press(window, PhysicalKey.Enter); // New Query
+
+            var opened = SessionToolbarLayoutTests.Session(window);
+            Assert.NotSame(session, opened);
+            Assert.Same(opened.QueryEditor.TextArea, Focused(window));
+        });
+    }
+
+    [Fact]
+    public void EscapeOutOfTheMenuOverAPlanFileGivesThePlanTheFocus()
+    {
+        WithSession((window, _) =>
+        {
+            var viewer = OpenPlanTab(window);
+
+            PressAlt(window);
+            Press(window, PhysicalKey.Escape);
+
+            AssertFocusWithin(window, viewer);
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AClickOnTheEmptyPartOfAPlanGivesItTheFocus(bool inAFileTab)
+    {
+        WithSession((window, session) =>
+        {
+            var viewer = inAFileTab ? OpenPlanTab(window) : OpenPlan(session);
+            MenuBarItem(window, "_Help").Focus();
+            Dispatcher.UIThread.RunJobs();
+            var canvas = viewer.FindControl<ScrollViewer>("PlanScrollViewer")!;
+            window.CaptureRenderedFrame();
+
+            /* Clear of the nodes, which start at the top left, and of the minimap toggle and the
+               scroll bars at the far edges. */
+            ClickAt(window, canvas, new Point(canvas.Bounds.Width * 0.75, canvas.Bounds.Height * 0.75));
+
+            Assert.Same(viewer, Focused(window));
+            Assert.DoesNotContain(":focus-visible", viewer.Classes);
+        });
+    }
+
+    private static void WithSession(Action<MainWindow, QuerySessionControl> body) =>
+        HeadlessUi.Run(() =>
+        {
+            var (window, session) = SessionHarness.NewSession();
+            try
+            {
+                Dispatcher.UIThread.RunJobs();
+                body(window, session);
+            }
+            finally
+            {
+                foreach (var dialog in window.OwnedWindows.ToArray())
+                    dialog.Close();
+                ChromeTestCleanup.PutAway(window);
+            }
+        });
+
+    private static PlanViewerControl OpenPlan(QuerySessionControl session)
+    {
+        var document = SessionHarness.OpenPlanDocuments(session).Single();
+        Dispatcher.UIThread.RunJobs();
+        return (PlanViewerControl)document.Content!;
+    }
+
+    /// <summary>Opens a plan file in a tab of the window's own, the way a dropped file does.</summary>
+    private static PlanViewerControl OpenPlanTab(MainWindow window)
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Plans", "row_goal_plan.sqlplan");
+        typeof(MainWindow).GetMethod("OpenFileByExtension", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(window, [path]);
+        Dispatcher.UIThread.RunJobs();
+
+        var tab = (TabItem)window.FindControl<TabControl>("MainTabControl")!.SelectedItem!;
+        return ((DockPanel)tab.Content!).Children.OfType<PlanViewerControl>().Single();
+    }
+
+    /// <summary>
+    /// Windows activates the owner while a dialog is still being destroyed, before Avalonia hears
+    /// that the dialog closed, and does not activate it again. Headless activates it only after.
+    /// </summary>
+    private static void CloseAsWindowsDoes(Window owner, Window dialog, Action close)
+    {
+        var platform = typeof(TopLevel)
+            .GetProperty("PlatformImpl", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!
+            .GetValue(owner)!;
+        var activated = platform.GetType().GetProperty("Activated")!;
+        var handler = (Action)activated.GetValue(platform)!;
+
+        dialog.Closing += (_, _) =>
+        {
+            handler();
+            activated.SetValue(platform, null);
+        };
+
+        try
+        {
+            close();
+            Dispatcher.UIThread.RunJobs();
+        }
+        finally
+        {
+            activated.SetValue(platform, handler);
+        }
+    }
+
+    /// <summary>Raises what the platform tells a window: Activated or Deactivated.</summary>
+    private static void Raise(Window window, string platformEvent)
+    {
+        var platform = typeof(TopLevel)
+            .GetProperty("PlatformImpl", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!
+            .GetValue(window)!;
+        ((Action)platform.GetType().GetProperty(platformEvent)!.GetValue(platform)!)();
+    }
+
+    private static Menu MainMenu(Window window) =>
+        window.GetVisualDescendants().OfType<Menu>().First();
+
+    private static MenuItem MenuBarItem(Window window, string header) =>
+        MainMenu(window).Items.OfType<MenuItem>().Single(item => item.Header as string == header);
+
+    private static void Click(Window window, Control control)
+    {
+        window.CaptureRenderedFrame();
+        ClickAt(window, control, new Point(control.Bounds.Width / 2, control.Bounds.Height / 2));
+    }
+
+    private static void ClickAt(Window window, Control control, Point point)
+    {
+        var at = control.TranslatePoint(point, window)!.Value;
+        window.MouseDown(at, MouseButton.Left);
+        window.MouseUp(at, MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static void Press(Window window, PhysicalKey key,
+        RawInputModifiers modifiers = RawInputModifiers.None)
+    {
+        window.KeyPressQwerty(key, modifiers);
+        // A dialog the press closed has no window left to hear the release.
+        if (window.IsVisible)
+            window.KeyReleaseQwerty(key, modifiers);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static void PressAlt(Window window)
+    {
+        window.KeyPressQwerty(PhysicalKey.AltLeft, RawInputModifiers.Alt);
+        window.KeyReleaseQwerty(PhysicalKey.AltLeft, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static object? Focused(Window window) => window.FocusManager!.GetFocusedElement();
+
+    private static void AssertFocusWithin(Window window, Control part) =>
+        Assert.True(part.IsKeyboardFocusWithin, $"the focus is on {Focused(window)?.GetType().Name ?? "nothing"}");
+}

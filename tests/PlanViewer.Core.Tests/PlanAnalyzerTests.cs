@@ -1105,13 +1105,12 @@ public class PlanAnalyzerTests
     // ---------------------------------------------------------------
 
     [Fact]
-    public void Rule12e_NonSargable_CaseInPredicate()
+    public void Rule12e_CaseBuiltFromParametersOnly_DoesNotWarn()
     {
+        // The CASE holds only getdate() and parameters, so the column it is compared to still seeks (#811).
         var plan = PlanTestHelper.LoadAndAnalyze("case_predicate_plan.sqlplan");
-        var warnings = PlanTestHelper.WarningsOfType(plan, "Non-SARGable Predicate");
 
-        Assert.NotEmpty(warnings);
-        Assert.Contains(warnings, w => w.Message.Contains("CASE expression"));
+        Assert.Empty(PlanTestHelper.WarningsOfType(plan, "Non-SARGable Predicate"));
     }
 
     // ---------------------------------------------------------------
@@ -2047,10 +2046,8 @@ public class PlanAnalyzerTests
         Assert.DoesNotContain("MAXDOP is set to 0", warnings[0].Message);
     }
 
-    [Theory]
-    [InlineData(2)]
-    [InlineData(0)]
-    public void Rule38_StandardEdition_Dop2_BatchMode_MaxDop0_TwoOrUnknownCpus_NoWarning(int cpuCount)
+    [Fact]
+    public void Rule38_StandardEdition_Dop2_BatchMode_MaxDop0_TwoCpus_NoWarning()
     {
         var stmt = BuildBatchModeDop2Statement();
         var plan = BuildSyntheticPlan(stmt);
@@ -2058,7 +2055,46 @@ public class PlanAnalyzerTests
         {
             Edition = "Standard Edition (64-bit)",
             MaxDop = 0,
-            CpuCount = cpuCount
+            CpuCount = 2
+        };
+        PlanAnalyzer.Analyze(plan, serverMetadata: metadata);
+
+        Assert.DoesNotContain(stmt.PlanWarnings, w => w.WarningType == "Standard Edition DOP Limitation");
+    }
+
+    [Fact]
+    public void Rule38_StandardEdition_Dop2_BatchMode_MaxDop0_UnknownCpus_EmitsInfo()
+    {
+        // The hardware was not read, so nothing says whether the cap bites: the same message as
+        // with no server context.
+        var stmt = BuildBatchModeDop2Statement();
+        var plan = BuildSyntheticPlan(stmt);
+        var metadata = new ServerMetadata
+        {
+            Edition = "Standard Edition (64-bit)",
+            MaxDop = 0,
+            HardwareUnavailable = true
+        };
+        PlanAnalyzer.Analyze(plan, serverMetadata: metadata);
+
+        var warning = Assert.Single(
+            stmt.PlanWarnings, w => w.WarningType == "Standard Edition DOP Limitation");
+        Assert.Equal(PlanWarningSeverity.Info, warning.Severity);
+        Assert.Contains("If this server runs Standard Edition", warning.Message);
+    }
+
+    [Theory]
+    [InlineData("Enterprise Edition (64-bit)")]
+    [InlineData("Developer Edition (64-bit)")]
+    public void Rule38_OtherEdition_Dop2_BatchMode_MaxDop0_UnknownCpus_Silent(string edition)
+    {
+        var stmt = BuildBatchModeDop2Statement();
+        var plan = BuildSyntheticPlan(stmt);
+        var metadata = new ServerMetadata
+        {
+            Edition = edition,
+            MaxDop = 0,
+            HardwareUnavailable = true
         };
         PlanAnalyzer.Analyze(plan, serverMetadata: metadata);
 

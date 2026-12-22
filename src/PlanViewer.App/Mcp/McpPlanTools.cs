@@ -23,7 +23,11 @@ public sealed class McpPlanTools
 {
     [McpServerTool(Name = "list_plans")]
     [Description("Lists all execution plans currently loaded in the application. Returns session IDs, labels, " +
-        "statement counts, warning counts, and source type. Use this first to discover available plans.")]
+        "statement counts, warning counts, and source type (file, pasted, estimated, executed or query-store). " +
+        "Label is the name the app's Compare Plans picker shows. server is where the plan came from, null when unknown. " +
+        "database is the one get_repro_script puts in its USE statement: a Query Store plan's own, else the one the " +
+        "plan's object references name. When the plan names none it is the database the plan was run in. It is null " +
+        "when unknown, or when the plan names several. Use this first to discover available plans.")]
     public static string ListPlans(PlanSessionManager sessionManager)
     {
         var sessions = sessionManager.GetAllSessions();
@@ -243,14 +247,15 @@ public sealed class McpPlanTools
     }
 
     [McpServerTool(Name = "get_expensive_operators")]
-    [Description("Returns the top N most expensive operators from a loaded plan, ranked by cost percentage " +
-        "for estimated plans, or by own (self) time for actual plans: children subtracted, the larger of own CPU " +
+    [Description("Returns the top N most expensive operators from a loaded plan, ranked by each operator's " +
+        "own estimated cost (estimated_cost) across every statement for estimated plans, where cost_percent is only the " +
+        "share of the operator's own statement, or by own (self) time for actual plans: children subtracted, the larger of own CPU " +
         "and own elapsed (own_time_ms), with exchange (Parallelism) operators excluded. actual_elapsed_ms and " +
         "actual_cpu_ms are cumulative in row mode; use own_elapsed_ms and own_cpu_ms for the operator's own work. " +
         "estimated_rows is the optimizer's estimate for one execution and actual_rows is the total across every " +
         "execution, so set actual_rows beside expected_rows, the estimate times actual_executions on the inner side " +
         "of a Nested Loops join and the estimate itself everywhere else; expected_rows and actual_executions are null " +
-        "without runtime statistics. On an estimated plan, an operator whose own cost cannot be told (its subtree cost is " +
+        "without runtime statistics, as is every actual and own number: null means the plan did not measure it. On an estimated plan, an operator whose own cost cannot be told (its subtree cost is " +
         "capped at the statement cost, or a child's is) is never ranked; not_ranked_cost_unknown lists it with the reason. " +
         "Useful for quickly finding bottleneck operators.")]
     public static string GetExpensiveOperators(
@@ -299,7 +304,8 @@ public sealed class McpPlanTools
 
     [McpServerTool(Name = "compare_plans")]
     [Description("Compares two loaded plans side by side. Returns differences in cost, DOP, warnings, " +
-        "memory grants, runtime stats, and operator shapes.")]
+        "memory grants, runtime stats, and operator shapes. The answer starts with a headline, " +
+        "and shows both texts when two different statements were paired.")]
     public static string ComparePlans(
         PlanSessionManager sessionManager,
         [Description("Session ID of the first plan (from list_plans).")] string session_id_a,
@@ -317,7 +323,8 @@ public sealed class McpPlanTools
         {
             var resultA = GetAnalysisSnapshot(sessionA);
             var resultB = GetAnalysisSnapshot(sessionB);
-            return ComparisonFormatter.Compare(resultA, resultB, sessionA.Label, sessionB.Label);
+            var labels = PlanSessionManager.ReadLabels([sessionA, sessionB]);
+            return ComparisonFormatter.Compare(resultA, resultB, labels[0], labels[1]);
         }
         catch (Exception ex)
         {
@@ -326,13 +333,18 @@ public sealed class McpPlanTools
     }
 
     [McpServerTool(Name = "get_repro_script")]
-    [Description("Generates a paste-ready T-SQL reproduction script from a loaded plan. " +
-        "Extracts parameters, SET options, and database context into a runnable sp_executesql call. " +
-        "The script embeds the plan's query text, so running it runs whatever the plan says.")]
+    [Description("Generates a T-SQL reproduction script from a loaded plan. " +
+        "The script is several batches separated by GO lines: the database context and SET options, then the query, " +
+        "as a sp_executesql call when the plan has its parameters. " +
+        "Run it in a client that splits at GO, such as SSMS or sqlcmd: the server rejects GO sent as text. " +
+        "The script embeds the plan's query text, so running it runs whatever the plan says. " +
+        "A plan with several statements returns a script for each, or for the one named by statement.")]
     public static string GetReproScript(
         PlanSessionManager sessionManager,
-        [Description("The session_id from list_plans.")] string session_id) =>
-        GetReproScript(sessionManager, session_id, TimeProvider.System);
+        [Description("The session_id from list_plans.")] string session_id,
+        [Description("Which statement, counting from 1 over the statements that have a query plan. Omit for all of them.")]
+        int? statement = null) =>
+        GetReproScript(sessionManager, session_id, TimeProvider.System, statement);
 
     /// <summary>
     /// get_repro_script with the clock its Generated: line reads, so a test can hold or move the
@@ -341,7 +353,8 @@ public sealed class McpPlanTools
     internal static string GetReproScript(
         PlanSessionManager sessionManager,
         string session_id,
-        TimeProvider clock)
+        TimeProvider clock,
+        int? statementNumber = null)
     {
         var session = sessionManager.GetSession(session_id);
         if (session == null)
@@ -349,31 +362,65 @@ public sealed class McpPlanTools
 
         try
         {
-            var statement = GetAnalysisSnapshot(session).Statements
-                .FirstOrDefault(candidate => candidate.OperatorTree is not null);
+            var planXml = GetRawPlanXml(session);
+            var (statements, total) = ReproStatements.Read(planXml);
 
-            if (statement is null)
-                return "No executable statement found in this plan.";
+            if (statementNumber < 1 || statementNumber > Math.Max(statements.Count, 1))
+                return $"statement must be from 1 to {statements.Count}: that is how many statements in this plan have a query plan.";
 
-            /* #482: the parameterized form on purpose. ReproScriptBuilder wraps this body in
-               sp_executesql with a parameter list read out of the same plan, so a body that already
-               has the literals inlined would declare parameters that appear nowhere in it — and the
-               plan it produced would be the constant-folded one, not the parameterized compile the
-               repro script exists to reproduce. Falls through to StatementText, which is the same
-               string whenever nothing was substituted. */
-            var queryText = session.QueryText
-                ?? statement.ParameterizedStatementText
-                ?? statement.StatementText
-                ?? "";
-            var databaseName = session.DatabaseName ?? statement.OperatorTree?.DatabaseName;
+            var count = $"-- This plan has {total} statements, {statements.Count} with a query plan.";
 
-            return ReproScriptBuilder.BuildReproScript(
-                queryText, databaseName, GetRawPlanXml(session), null, clock: clock);
+            /* One statement to script, or a tab's own query text, which holds them all. */
+            if (statements.Count <= 1 || (statementNumber is null && session.QueryText is not null))
+            {
+                var statement = GetAnalysisSnapshot(session).Statements
+                    .FirstOrDefault(candidate => candidate.OperatorTree is not null);
+
+                if (statement is null)
+                    return "No executable statement found in this plan.";
+
+                /* #482: the parameterized form on purpose. ReproScriptBuilder wraps this body in
+                   sp_executesql with a parameter list read out of the same plan, so a body that already
+                   has the literals inlined would declare parameters that appear nowhere in it — and the
+                   plan it produced would be the constant-folded one, not the parameterized compile the
+                   repro script exists to reproduce. Falls through to StatementText, which is the same
+                   string whenever nothing was substituted. */
+                var queryText = session.QueryText
+                    ?? statement.ParameterizedStatementText
+                    ?? statement.StatementText
+                    ?? "";
+
+                var script = BuildScript(session, queryText, planXml, clock);
+                return total <= 1
+                    ? script
+                    : $"{count} The script is for {(session.QueryText is null ? "the one with a query plan" : "the whole query text")}.{Environment.NewLine}{script}";
+            }
+
+            if (statementNumber is int picked)
+            {
+                var one = statements[picked - 1];
+                return $"{count} This is statement {picked} of those.{Environment.NewLine}" +
+                    BuildScript(session, one.Text, one.PlanXml, clock);
+            }
+
+            /* Each script in its own batch: they can declare the same names. */
+            var scripts = statements.Select(one => BuildScript(session, one.Text, one.PlanXml, clock));
+            return $"{count} A script for each follows, one batch each. Pass statement to get one.{Environment.NewLine}" +
+                string.Join($"GO{Environment.NewLine}{Environment.NewLine}", scripts);
         }
         catch (Exception ex)
         {
             return McpHelpers.FormatError("get_repro_script", ex);
         }
+    }
+
+    /* A Query Store session knows its database. Otherwise the plan's object references say it. */
+    private static string BuildScript(PlanSession session, string queryText, string? planXml, TimeProvider clock)
+    {
+        var (planDatabase, databaseNote) = PlanDatabase.Find(planXml);
+        return ReproScriptBuilder.BuildReproScript(
+            queryText, session.DatabaseName ?? planDatabase, planXml, null,
+            clock: clock, databaseNote: databaseNote);
     }
 
     private static AnalysisResult GetAnalysisSnapshot(PlanSession session) =>
@@ -390,8 +437,7 @@ public sealed class McpPlanTools
             return $"Session '{sessionId}' was closed to make room for newer Query Store plans. " +
                 "Fetch the plan again with get_query_store_top, then use the new session_id.";
 
-        var available = sessionManager.GetAllSessions();
-        if (available.Count == 0)
+        if (sessionManager.SessionCount == 0)
             return "No plans are currently loaded in the application.";
         return $"Session '{sessionId}' not found. Use list_plans to see available sessions.";
     }

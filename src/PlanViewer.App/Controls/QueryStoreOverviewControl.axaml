@@ -115,6 +115,12 @@
             <Setter Property="VerticalAlignment" Value="Center"/>
             <Setter Property="Margin" Value="0,0,5,0"/>
         </Style>
+        <Style Selector="TextBlock.legendNote">
+            <Setter Property="FontSize" Value="10"/>
+            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="0,0,14,2"/>
+        </Style>
         <Style Selector="TextBlock.legendLabel">
             <Setter Property="FontSize" Value="10"/>
             <Setter Property="Foreground" Value="{DynamicResource ForegroundMutedBrush}"/>
@@ -207,8 +213,10 @@
                 <Grid RowDefinitions="Auto,*" Margin="8,6">
                     <TextBlock x:Name="StatesHeadline" Grid.Row="0" Classes="statesHeadline"
                                Text="Query Store state unknown"/>
+                    <!-- AllowAutoHide off gives the scrollbar a strip of its own when there is one, so it
+                         does not cover the states at the right edge (#911). The same below. -->
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
-                                  HorizontalScrollBarVisibility="Disabled">
+                                  HorizontalScrollBarVisibility="Disabled" AllowAutoHide="False">
                         <StackPanel x:Name="StatesList"/>
                     </ScrollViewer>
                 </Grid>
@@ -240,13 +248,18 @@
         </Grid>
 
         <!-- Row 2: the legend every card shares, and the Total/Avg switch for all of them -->
-        <Grid Grid.Row="2" Margin="10,0,10,6" ColumnDefinitions="*,Auto">
+        <Grid Grid.Row="2" Margin="10,0,10,6" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
             <!-- Wraps rather than scrolls. At the top of MultiQsTopDbCount this is 21 entries, and
                  a horizontal scroller with its rail hidden would leave the overflow reachable only
                  by a mouse wheel nothing on screen suggests using. The row is Auto-height, so a
                  second line costs the cards a line and hides nothing. -->
             <WrapPanel x:Name="DatabaseLegend" Grid.Column="0" Orientation="Horizontal"
                        VerticalAlignment="Center"/>
+
+            <!-- The databases a fetch could not read, which have no bar and are in no total -->
+            <TextBlock x:Name="UnreadNotice" Grid.Row="1" Grid.ColumnSpan="2" IsVisible="False"
+                       FontSize="11" Foreground="{DynamicResource WarningBrush}"
+                       TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"/>
 
             <!-- No GroupName. Avalonia groups an ungrouped RadioButton by its PARENT, which is this
                  StackPanel and is therefore per instance; a named group is process-wide across
@@ -278,7 +291,7 @@
              it would without it. -->
         <ScrollViewer Grid.Row="3" Margin="10,0,10,10"
                       VerticalScrollBarVisibility="Auto"
-                      HorizontalScrollBarVisibility="Disabled">
+                      HorizontalScrollBarVisibility="Disabled" AllowAutoHide="False">
             <Grid x:Name="MetricsGrid"/>
         </ScrollViewer>
     </Grid>

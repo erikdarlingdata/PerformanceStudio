@@ -7,7 +7,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
@@ -28,6 +30,15 @@ namespace PlanViewer.App;
 
 public partial class MainWindow : Window
 {
+    /// <summary>The row of commands in a plan tab's content, inside the scroller its overflow
+    /// needs.</summary>
+    internal static StackPanel? PlanToolbarRow(DockPanel content) =>
+        content.Children.OfType<DockPanel>()
+            .SelectMany(bar => bar.Children.OfType<ScrollViewer>())
+            .Select(scroll => scroll.Content)
+            .OfType<StackPanel>()
+            .FirstOrDefault();
+
     /// <summary>
     /// Wraps a loaded plan in the toolbar a window-level plan tab shows above it.
     ///
@@ -157,11 +168,11 @@ public partial class MainWindow : Window
             if (viewer.CurrentPlan == null) return;
             var queryText = GetQueryTextFromPlan(viewer);
             var planXml = viewer.RawXml;
-            var database = ExtractDatabaseFromPlanXml(planXml);
+            var (planDatabase, databaseNote) = PlanDatabase.Find(planXml);
 
             var reproScript = ReproScriptBuilder.BuildReproScript(
-                queryText, database, planXml,
-                isolationLevel: null, source: "Performance Studio");
+                queryText, viewer.SourceDatabase ?? planDatabase, planXml,
+                isolationLevel: null, source: "Performance Studio", databaseNote: databaseNote);
 
             copyReproLabel.Text = await ClipboardHelper.TrySetTextAsync(this, reproScript)
                 ? "Copied!"
@@ -224,30 +235,95 @@ public partial class MainWindow : Window
             Theme = (Avalonia.Styling.ControlTheme)this.FindResource("AppButton")!
         };
         ToolTip.SetTip(queryStoreBtn, "Open a Query Store session");
-        queryStoreBtn.Click += (_, _) =>
-        {
-            _queryCounter++;
-            var session = new QuerySessionControl(_credentialService, _connectionStore);
-            var tab = CreateTab($"Query {_queryCounter}", session);
-            MainTabControl.Items.Add(tab);
-            MainTabControl.SelectedItem = tab;
-            UpdateEmptyOverlay();
-            session.TriggerQueryStore();
-        };
+        queryStoreBtn.Click += async (_, _) => await OpenQueryStoreForPlanAsync(viewer);
 
         var toolbar = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Margin = new Avalonia.Thickness(8, 6),
             Children = { humanBtn, robotBtn, compareBtn, separator1, copyReproBtn, getActualPlanBtn, separator2, queryStoreBtn }
         };
 
+        /* The same overflow as the session's and the viewer's rows: what does not fit moves into
+           the chevron menu (#944). The chevron is docked outside the scroller. */
+        var chevron = new Button
+        {
+            Content = AppIcons.MakeIcon(AppIcons.More),
+            IsVisible = false,
+            Width = 28,
+            Height = 28,
+            Padding = new Avalonia.Thickness(0),
+            Margin = new Avalonia.Thickness(4, 0, 0, 0),
+            Theme = (Avalonia.Styling.ControlTheme)this.FindResource("AppButton")!
+        };
+        AutomationProperties.SetName(chevron, "More commands");
+        ToolTip.SetTip(chevron, "More commands");
+        DockPanel.SetDock(chevron, Dock.Right);
+
+        var scroll = new ScrollViewer
+        {
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = toolbar
+        };
+
+        var bar = new DockPanel
+        {
+            Margin = new Avalonia.Thickness(8, 6),
+            Children = { chevron, scroll }
+        };
+
+        // In the order they leave the row: the end of it first.
+        ToolbarOverflow.Attach(scroll, chevron, new MenuFlyout(),
+        [
+            new(queryStoreBtn, AppIcons.QueryStore, "Query Store", separator2),
+            new(getActualPlanBtn, AppIcons.RunRepro, "Run Repro"),
+            new(copyReproBtn, AppIcons.CopyRepro, "Copy Repro", separator1),
+            new(compareBtn, AppIcons.Compare, "Compare Plans"),
+            new(robotBtn, AppIcons.RobotAdvice, "Robot Advice"),
+            new(humanBtn, AppIcons.HumanAdvice, "Human Advice")
+        ]);
+
         var panel = new DockPanel();
-        DockPanel.SetDock(toolbar, Dock.Top);
-        panel.Children.Add(toolbar);
+        DockPanel.SetDock(bar, Dock.Top);
+        panel.Children.Add(bar);
         panel.Children.Add(viewer);
 
         return panel;
+    }
+
+    /// <summary>
+    /// Sees the query tab Query Store makes for a plan before it connects. A test uses it to
+    /// replace the tab's fetchers, so that no server is needed.
+    /// </summary>
+    internal Action<QuerySessionControl>? PlanQueryStoreSessionCreated { get; set; }
+
+    /// <summary>
+    /// Opens Query Store from a plan tab: asks for the connection first, and adds the query tab
+    /// that holds it only when there is one, so that Cancel leaves nothing behind.
+    /// </summary>
+    private async Task OpenQueryStoreForPlanAsync(PlanViewerControl viewer)
+    {
+        // The plan's own database is the default, as it is for Get Actual Plan.
+        var planDatabase = viewer.SourceDatabase ?? PlanDatabase.Find(viewer.RawXml).Name;
+        var dialog = new Dialogs.ConnectionDialog(
+            viewer.PlanCredentials ?? _credentialService, _connectionStore, planDatabase,
+            currentConnection: viewer.PlanConnection);
+        var result = await dialog.ShowDialog<bool?>(this);
+        if (result != true || dialog.ResultConnection == null)
+            return;
+
+        _queryCounter++;
+        var session = new QuerySessionControl(_credentialService, _connectionStore);
+        PlanQueryStoreSessionCreated?.Invoke(session);
+        var tab = CreateTab($"Query {_queryCounter}", session);
+        MainTabControl.Items.Add(tab);
+        MainTabControl.SelectedItem = tab;
+        UpdateEmptyOverlay();
+
+        // A login that cannot be read leaves the tab with the reason on its status line.
+        if (await session.UseConnectionAsync(dialog.ResultConnection, dialog.ResultDatabase,
+                dialog.ResultDatabases, dialog.ResultCredentials))
+            session.TriggerQueryStore();
     }
 
     private void ShowAdviceWindow(string title, string content, AnalysisResult? analysis = null, PlanViewerControl? sourceViewer = null)
@@ -273,20 +349,16 @@ public partial class MainWindow : Window
         {
             ItemsSource = items,
             SelectedIndex = 0,
-            Width = 250,
             Height = 28,
-            FontSize = 12,
-            Margin = new Avalonia.Thickness(8, 0, 0, 0)
+            FontSize = 12
         };
 
         var comboB = new ComboBox
         {
             ItemsSource = items,
             SelectedIndex = items.Count > 1 ? 1 : 0,
-            Width = 250,
             Height = 28,
-            FontSize = 12,
-            Margin = new Avalonia.Thickness(8, 0, 0, 0)
+            FontSize = 12
         };
 
         var compareBtn = new Button
@@ -322,26 +394,9 @@ public partial class MainWindow : Window
         comboB.SelectionChanged += (_, _) => UpdateCompareEnabled();
         UpdateCompareEnabled();
 
-        var rowA = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Margin = new Avalonia.Thickness(0, 0, 0, 8),
-            Children =
-            {
-                new TextBlock { Text = "Plan A:", VerticalAlignment = VerticalAlignment.Center, FontSize = 13, Width = 55 },
-                comboA
-            }
-        };
-
-        var rowB = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Children =
-            {
-                new TextBlock { Text = "Plan B:", VerticalAlignment = VerticalAlignment.Center, FontSize = 13, Width = 55 },
-                comboB
-            }
-        };
+        var rowA = Dialogs.PlanPickerRow.Create("Plan A:", comboA);
+        rowA.Margin = new Avalonia.Thickness(0, 0, 0, 8);
+        var rowB = Dialogs.PlanPickerRow.Create("Plan B:", comboB);
 
         var buttonPanel = new StackPanel
         {
@@ -366,7 +421,7 @@ public partial class MainWindow : Window
         var dialog = new Window
         {
             Title = "Compare Plans",
-            Width = 420,
+            Width = 520,
             Height = 220,
             MinWidth = 420,
             MinHeight = 220,
@@ -394,30 +449,31 @@ public partial class MainWindow : Window
         };
 
         cancelBtn.Click += (_, _) => dialog.Close();
+        compareBtn.IsDefault = true;
+        cancelBtn.IsCancel = true;
 
         dialog.ShowDialog(this);
     }
 
     /// <summary>
-    /// Extracts the database name from plan XML's StmtSimple DatabaseContext attribute.
+    /// What the Get Actual Plan confirmation says the query will run against: always the database,
+    /// and the plan's own when that is a different one.
     /// </summary>
-    private static string? ExtractDatabaseFromPlanXml(string? planXml)
+    internal static string GetActualPlanTarget(string server, string? database, string? planDatabase)
     {
-        if (string.IsNullOrEmpty(planXml)) return null;
+        if (string.IsNullOrEmpty(database)) return server;
 
-        try
-        {
-            var doc = PlanXml.Parse(planXml);
-            XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
-            var stmt = doc.Descendants(ns + "StmtSimple").FirstOrDefault();
-            var dbContext = stmt?.Attribute("DatabaseContext")?.Value;
-            if (!string.IsNullOrEmpty(dbContext))
-                return dbContext.Trim('[', ']');
-        }
-        catch { }
-
-        return null;
+        var target = $"{server}, database [{database}]";
+        return string.IsNullOrEmpty(planDatabase) || planDatabase.Equals(database, StringComparison.OrdinalIgnoreCase)
+            ? target
+            : $"{target}\n\nThe plan came from database [{planDatabase}].";
     }
+
+    /// <summary>What Run Repro asks before it runs the query of a plan file.</summary>
+    internal static string GetActualPlanConfirmation(string target, string queryText) =>
+        $"This will execute the query stored in this plan file against:\n\n{target}\n\n" +
+        "The query text comes from the plan file, not from you. Review it first if the file did not originate on this machine.\n\n" +
+        $"It runs with SET STATISTICS XML ON. {RunWarning.For(queryText)}\n\nContinue?";
 
     /// <summary>
     /// Prompts for a connection, then executes the query from the plan to get an actual plan.
@@ -432,32 +488,44 @@ public partial class MainWindow : Window
         }
 
         // Show connection dialog
-        var dialog = new Dialogs.ConnectionDialog(_credentialService, _connectionStore);
+        /* The plan's own database is the dialog's default (#810). The dialog always returns a
+           database, so a fallback after it closed never applied and the query ran in master. */
+        var planDatabase = viewer.SourceDatabase ?? PlanDatabase.Find(viewer.RawXml).Name;
+        var dialog = new Dialogs.ConnectionDialog(
+            viewer.PlanCredentials ?? _credentialService, _connectionStore, planDatabase,
+            currentConnection: viewer.PlanConnection);
         var result = await dialog.ShowDialog<bool?>(this);
         if (result != true || dialog.ResultConnection == null)
             return;
 
-        var database = dialog.ResultDatabase ?? ExtractDatabaseFromPlanXml(viewer.RawXml);
+        var database = dialog.ResultDatabase;
 
         /* Confirm before running it. The query session asks first; this path did
            not, and it is the riskier of the two: the SQL comes out of a .sqlplan
            the user opened rather than something they typed, and plan files get
            emailed around. Name the target so "which server was that?" is answered
            before the query runs, not after. */
-        var target = string.IsNullOrEmpty(database)
-            ? dialog.ResultConnection.ServerName
-            : $"{dialog.ResultConnection.ServerName}, database [{database}]";
+        var target = GetActualPlanTarget(dialog.ResultConnection.ServerName, database, planDatabase);
 
         var confirmed = await Dialogs.ConfirmationDialog.ShowAsync(
             this,
             "Get Actual Plan",
-            $"This will execute the query stored in this plan file against:\n\n{target}\n\n" +
-            "The query text comes from the plan file, not from you. Review it first if the file did not originate on this machine.\n\n" +
-            "It runs with SET STATISTICS XML ON and all data results are discarded.\n\nContinue?");
+            GetActualPlanConfirmation(target, queryText));
 
         if (!confirmed) return;
 
-        var connectionString = dialog.ResultConnection.GetConnectionString(_credentialService, database);
+        string connectionString;
+        try
+        {
+            connectionString = dialog.ResultConnection.GetConnectionString(dialog.ResultCredentials, database);
+        }
+        catch (Exception ex)
+        {
+            // The login cannot be read. This runs in an event handler, so nothing above catches.
+            ShowError(ex.Message);
+            return;
+        }
+
         var isAzure = dialog.ResultConnection.ServerName.Contains(".database.windows.net",
                           StringComparison.OrdinalIgnoreCase) ||
                       dialog.ResultConnection.ServerName.Contains(".database.azure.com",
@@ -478,7 +546,7 @@ public partial class MainWindow : Window
                 metadata = await ServerMetadataService.FetchServerMetadataAsync(
                     connectionString, isAzure);
                 metadata.Database = await ServerMetadataService.FetchDatabaseMetadataAsync(
-                    connectionString, metadata.SupportsScopedConfigs);
+                    connectionString, metadata);
             }
             catch { /* Non-fatal — advice will just lack server context */ }
 
@@ -486,10 +554,20 @@ public partial class MainWindow : Window
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
 
-            var actualPlanXml = await ActualPlanExecutor.ExecuteForActualPlanAsync(
-                connectionString, database, queryText,
-                viewer.RawXml, isolationLevel: null,
-                isAzureSqlDb: isAzure, timeoutSeconds: 0, cts.Token);
+            var rolledBack = false;
+            string? actualPlanXml, failure = null;
+            try
+            {
+                actualPlanXml = await ActualPlanExecutor.ExecuteForActualPlanAsync(
+                    connectionString, database, queryText,
+                    viewer.RawXml, isolationLevel: null,
+                    isAzureSqlDb: isAzure, timeoutSeconds: 0, cts.Token,
+                    transactionRolledBack: () => rolledBack = true);
+            }
+            catch (CaptureFailedException ex) when (ex.PlanXml != null && !cts.IsCancellationRequested)
+            {
+                (actualPlanXml, failure) = (ex.PlanXml, ex.Message);
+            }
 
             sw.Stop();
 
@@ -500,7 +578,8 @@ public partial class MainWindow : Window
 
             if (string.IsNullOrEmpty(actualPlanXml))
             {
-                progress.ShowOutcome($"No actual plan returned ({sw.Elapsed.TotalSeconds:F1}s).");
+                progress.ShowOutcome($"No actual plan returned ({sw.Elapsed.TotalSeconds:F1}s)."
+                    + (rolledBack ? " " + ActualPlanExecutor.OpenTransactionRolledBack : ""));
                 return;
             }
 
@@ -511,12 +590,18 @@ public partial class MainWindow : Window
             // (Show Indexes, Show Table Definition) remain available on the
             // new plan tab.
             actualViewer.ConnectionString = connectionString;
-            actualViewer.SetConnectionServices(_credentialService, _connectionStore);
+            actualViewer.SetConnectionServices(dialog.ResultCredentials, _connectionStore);
             /* Adopt, not just paint: this tab's toolbar is visible, and status alone left the
                database picker disabled and empty under a green server label. The dialog already
                enumerated the databases this login can see. */
             actualViewer.AdoptConnection(dialog.ResultConnection, database, dialog.ResultDatabases);
+            actualViewer.PlanSource = "executed";
+            actualViewer.RunDatabase = database;
             actualViewer.LoadPlan(actualPlanXml, "Actual Plan", queryText);
+            if (failure != null)
+                actualViewer.ShowRunMessage(failure, isError: true);
+            else if (rolledBack)
+                actualViewer.ShowRunMessage(ActualPlanExecutor.OpenTransactionRolledBack, isError: false);
 
             tab.Content = CreatePlanTabContent(actualViewer);
         }

@@ -1,0 +1,303 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Microsoft.SqlServer.TransactSql.ScriptDom;
+using PlanViewer.Core.Services;
+
+namespace PlanViewer.Core.Tests;
+
+// The Query Store queries run against a live server, so these tests parse the generated T-SQL and
+// work out, for sample values, which intervals its WHERE clauses keep and which plan its
+// ROW_NUMBER puts first (#837).
+public class QueryStoreTimeWindowTests
+{
+    private static readonly DateTime Now = new(2026, 6, 15, 12, 0, 0, DateTimeKind.Utc);
+
+    // The window asked for: 10:00 to Now, as a range and as "the last 2 hours".
+    private static readonly DateTime From = Now.AddHours(-2);
+
+    private sealed record Reader(string Sql, Dictionary<string, object> Variables, DateTime From);
+
+    private static Reader Range(string sql, string start = "@rangeStart", string end = "@rangeEnd") =>
+        new(sql, new Dictionary<string, object> { [start] = From, [end] = Now }, From);
+
+    private static Reader Open(string sql, string variable, int back, DateTime from) =>
+        new(sql, new Dictionary<string, object> { [variable] = back }, from);
+
+    private static Reader ReaderFor(string name) => name switch
+    {
+        "top plans" => Range(QueryStoreService.BuildTopPlansSql(25, "cpu", 24, null, From, Now).Sql),
+        "by query hash" => Range(QueryStoreService.BuildGroupedByQueryHashSql(25, "cpu", null, From, Now).Sql),
+        "by module" => Range(QueryStoreService.BuildGroupedByModuleSql(25, "cpu", null, From, Now).Sql),
+        "history" => Range(QueryStoreService.BuildAggregateHistorySql(
+            QueryStoreService.AggregateHistoryTimeFilter(hasRange: true))),
+        "wait totals" => Range(QueryStoreService.GlobalWaitStatsSql, "@start", "@end"),
+        "plan waits" => Range(QueryStoreService.BuildPlanWaitStatsSql(filterByPlanIds: false), "@start", "@end"),
+        "wait ribbon" => Range(QueryStoreService.WaitRibbonSql, "@start", "@end"),
+        "overview totals" => Range(QueryStoreOverviewService.DatabaseMetricsSql, "@start", "@end"),
+        "overview waits" => Range(QueryStoreOverviewService.DatabaseWaitAmountSql, "@start", "@end"),
+
+        "top plans, hours back" => Open(
+            QueryStoreService.BuildTopPlansSql(25, "cpu", 2, null, null, null).Sql, "@hoursBack", 2, From),
+        "history, hours back" => Open(
+            QueryStoreService.BuildAggregateHistorySql(QueryStoreService.AggregateHistoryTimeFilter(hasRange: false)),
+            "@hoursBack", 2, From),
+        "by query hash, last day" => Open(
+            QueryStoreService.BuildGroupedByQueryHashSql(25, "cpu", null, null, null).Sql,
+            "@unused", 0, Now.AddHours(-24)),
+        "by module, last day" => Open(
+            QueryStoreService.BuildGroupedByModuleSql(25, "cpu", null, null, null).Sql,
+            "@unused", 0, Now.AddHours(-24)),
+        "slicer" => Open(QueryStoreService.TimeSliceSql, "@daysBack", 30, Now.AddDays(-30)),
+        "overview slicer" => Open(
+            QueryStoreOverviewService.DatabaseTimeSlicesSql, "@daysBack", 30, Now.AddDays(-30)),
+        _ => throw new ArgumentOutOfRangeException(nameof(name)),
+    };
+
+    public static TheoryData<string> RangeReaders => new()
+    {
+        "top plans", "by query hash", "by module", "history", "wait totals", "plan waits",
+        "wait ribbon", "overview totals", "overview waits",
+    };
+
+    public static TheoryData<string> OpenReaders => new()
+    {
+        "top plans, hours back", "history, hours back", "by query hash, last day",
+        "by module, last day", "slicer", "overview slicer",
+    };
+
+    [Theory]
+    [MemberData(nameof(RangeReaders))]
+    [MemberData(nameof(OpenReaders))]
+    public void AnIntervalCountsWhenItOverlapsTheWindow(string name)
+    {
+        var reader = ReaderFor(name);
+        var from = reader.From;
+
+        // Hourly intervals around a window on whole hours: the same ones as before.
+        AssertKept(reader, from.AddHours(-2), from.AddHours(-1), false);
+        AssertKept(reader, from.AddHours(-1), from, false); // ends exactly at the start
+        AssertKept(reader, from, from.AddHours(1), true);
+
+        // Open when the window began, and a day-long interval around its start.
+        AssertKept(reader, from.AddMinutes(-30), from.AddMinutes(30), true);
+        AssertKept(reader, from.AddHours(-23), from.AddHours(1), true);
+        AssertKept(reader, from.AddMinutes(-1439), from.AddMinutes(1), true);
+    }
+
+    [Theory]
+    [MemberData(nameof(RangeReaders))]
+    public void AnIntervalThatStartsAtTheEndOfARangeIsOut(string name)
+    {
+        var reader = ReaderFor(name);
+
+        AssertKept(reader, Now.AddHours(-1), Now, true);
+        AssertKept(reader, Now, Now.AddHours(1), false);
+    }
+
+    private static void AssertKept(Reader reader, DateTime start, DateTime end, bool expected)
+    {
+        var clauses = Collect<WhereClause>(Parse(reader.Sql))
+            .Select(where => Collect<BooleanComparisonExpression>(where.SearchCondition)
+                .Where(c => IsIntervalTime(c.FirstExpression))
+                .ToList())
+            .Where(comparisons => comparisons.Count > 0)
+            .ToList();
+
+        Assert.NotEmpty(clauses);
+        foreach (var comparisons in clauses)
+        {
+            var kept = comparisons.All(c => Holds(c, reader, start, end));
+            Assert.True(kept == expected, $"interval {start:HH:mm} to {end:HH:mm} from {start:yyyy-MM-dd}: kept {kept}");
+        }
+    }
+
+    // ── The plan that stands for its query ──────────────────────────────────
+
+    [Theory]
+    [InlineData("cpu", "total_cpu_us", 1)]
+    [InlineData("executions", "total_executions", 1)]
+    [InlineData("avg-cpu", "total_cpu_us", 2)]
+    [InlineData("avg-duration", "total_duration_us", 2)]
+    [InlineData("avg-reads", "total_reads", 2)]
+    [InlineData("avg-writes", "total_writes", 2)]
+    [InlineData("avg-physical-reads", "total_physical_reads", 2)]
+    [InlineData("avg-memory", "total_memory_pages", 2)]
+    public void TheOnePlanPerQueryIsPickedByTheMetricThatRanks(string orderBy, string column, long expectedPlan)
+    {
+        var sql = QueryStoreService.BuildTopPlansSql(25, orderBy, 24, null, null, null).Sql;
+
+        var rowNumber = Assert.Single(Collect<FunctionCall>(Parse(sql)),
+            f => string.Equals(f.FunctionName.Value, "ROW_NUMBER", StringComparison.OrdinalIgnoreCase));
+        var order = rowNumber.OverClause.OrderByClause.OrderByElements;
+        Assert.Equal(SortOrder.Descending, order[0].SortOrder);
+
+        // Plan 1 ran often and has the larger total. Plan 2 ran twice and has the larger average.
+        var plans = new[]
+        {
+            (Id: 1L, Executions: 1000.0, Total: 1_000_000.0),
+            (Id: 2L, Executions: 2.0, Total: 100_000.0),
+        };
+        var first = plans
+            .OrderByDescending(p => Number(order[0].Expression, name =>
+                name == "total_executions" ? p.Executions
+                : name == column ? p.Total
+                : 0.0))
+            .First();
+
+        Assert.Equal(expectedPlan, first.Id);
+    }
+
+    [Theory]
+    [InlineData("avg-cpu", "total_cpu_us")]
+    [InlineData("avg-duration", "total_duration_us")]
+    [InlineData("avg-reads", "total_reads")]
+    [InlineData("avg-writes", "total_writes")]
+    [InlineData("avg-physical-reads", "total_physical_reads")]
+    [InlineData("avg-memory", "total_memory_pages")]
+    public void EqualAveragesGoToTheLowerPlanIdAndAPlanThatNeverRanIsLast(string orderBy, string column)
+    {
+        var sql = QueryStoreService.BuildTopPlansSql(25, orderBy, 24, null, null, null).Sql;
+
+        var rowNumber = Assert.Single(Collect<FunctionCall>(Parse(sql)),
+            f => string.Equals(f.FunctionName.Value, "ROW_NUMBER", StringComparison.OrdinalIgnoreCase));
+
+        // Plans 1 and 2 average 100. Plan 3 has no executions: without the NULLIF it would divide
+        // by zero, which here puts it first.
+        var plans = new[]
+        {
+            (Id: 3L, Executions: 0.0, Total: 5_000_000.0),
+            (Id: 2L, Executions: 20.0, Total: 2_000.0),
+            (Id: 1L, Executions: 10.0, Total: 1_000.0),
+        };
+
+        var ranked = plans.OrderBy(_ => 0);
+        foreach (var element in rowNumber.OverClause.OrderByClause.OrderByElements)
+        {
+            double? Key((long Id, double Executions, double Total) p) => Number(element.Expression, name =>
+                name == "plan_id" ? p.Id
+                : name == "total_executions" ? p.Executions
+                : name == column ? p.Total
+                : 0.0);
+
+            // A null key sorts last going down, as NULL does in SQL Server.
+            ranked = element.SortOrder == SortOrder.Descending ? ranked.ThenByDescending(Key) : ranked.ThenBy(Key);
+        }
+
+        Assert.Equal(new[] { 1L, 2L, 3L }, ranked.Select(p => p.Id));
+    }
+
+    [Theory]
+    [InlineData("cpu")]
+    [InlineData("avg-duration")]
+    public void PlanIdSettlesATie(string orderBy)
+    {
+        var script = Parse(QueryStoreService.BuildTopPlansSql(25, orderBy, 24, null, null, null).Sql);
+
+        var rowNumber = Assert.Single(Collect<FunctionCall>(script),
+            f => string.Equals(f.FunctionName.Value, "ROW_NUMBER", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("plan_id", LastName(rowNumber.OverClause.OrderByClause));
+
+        // The TOP that chooses the queries, and the order they come back in.
+        var orders = Collect<QuerySpecification>(script)
+            .Where(q => q.OrderByClause != null)
+            .Select(q => LastName(q.OrderByClause))
+            .ToList();
+        Assert.Equal(new[] { "plan_id", "plan_id" }, orders);
+    }
+
+    // ── Reading the parsed SQL ──────────────────────────────────────────────
+
+    internal static TSqlFragment Parse(string sql)
+    {
+        var script = new TSql160Parser(initialQuotedIdentifiers: true).Parse(new StringReader(sql), out var errors);
+        Assert.Empty(errors);
+        return script;
+    }
+
+    private sealed class Collector<T> : TSqlFragmentVisitor where T : TSqlFragment
+    {
+        public readonly List<T> Found = new();
+
+        public override void Visit(TSqlFragment fragment)
+        {
+            if (fragment is T found)
+                Found.Add(found);
+        }
+    }
+
+    private static List<T> Collect<T>(TSqlFragment fragment) where T : TSqlFragment
+    {
+        var collector = new Collector<T>();
+        fragment.Accept(collector);
+        return collector.Found;
+    }
+
+    private static string ColumnName(ColumnReferenceExpression column) =>
+        column.MultiPartIdentifier.Identifiers[^1].Value;
+
+    private static string LastName(OrderByClause order) =>
+        ColumnName((ColumnReferenceExpression)order.OrderByElements[^1].Expression);
+
+    private static bool IsIntervalTime(ScalarExpression expression) =>
+        expression is ColumnReferenceExpression column
+        && ColumnName(column) is "start_time" or "end_time" or "first_execution_time";
+
+    private static bool Holds(BooleanComparisonExpression comparison, Reader reader, DateTime start, DateTime end)
+    {
+        // first_execution_time at its earliest, which is the start of the row's interval.
+        var left = ColumnName((ColumnReferenceExpression)comparison.FirstExpression) == "end_time" ? end : start;
+        var right = (DateTime)Value(comparison.SecondExpression, reader);
+
+        return comparison.ComparisonType switch
+        {
+            BooleanComparisonType.GreaterThan => left > right,
+            BooleanComparisonType.GreaterThanOrEqualTo => left >= right,
+            BooleanComparisonType.LessThan => left < right,
+            BooleanComparisonType.LessThanOrEqualTo => left <= right,
+            _ => throw new NotSupportedException(comparison.ComparisonType.ToString()),
+        };
+    }
+
+    private static object Value(ScalarExpression expression, Reader reader)
+    {
+        switch (expression)
+        {
+            case VariableReference variable:
+                return reader.Variables[variable.Name];
+            case IntegerLiteral literal:
+                return int.Parse(literal.Value);
+            case UnaryExpression { UnaryExpressionType: UnaryExpressionType.Negative } negative:
+                return -(int)Value(negative.Expression, reader);
+            case BinaryExpression { BinaryExpressionType: BinaryExpressionType.Subtract } minus:
+                return (int)Value(minus.FirstExpression, reader) - (int)Value(minus.SecondExpression, reader);
+            case FunctionCall call when call.FunctionName.Value.Equals("GETUTCDATE", StringComparison.OrdinalIgnoreCase):
+                return Now;
+            case FunctionCall call when call.FunctionName.Value.Equals("DATEADD", StringComparison.OrdinalIgnoreCase):
+                var part = ((IdentifierLiteral)call.Parameters[0]).Value.ToUpperInvariant();
+                var number = (int)Value(call.Parameters[1], reader);
+                var date = (DateTime)Value(call.Parameters[2], reader);
+                return part switch
+                {
+                    "HOUR" => date.AddHours(number),
+                    "DAY" => date.AddDays(number),
+                    _ => throw new NotSupportedException(part),
+                };
+            default:
+                throw new NotSupportedException(expression.GetType().Name);
+        }
+    }
+
+    private static double? Number(ScalarExpression expression, Func<string, double> column) => expression switch
+    {
+        ColumnReferenceExpression reference => column(ColumnName(reference)),
+        IntegerLiteral literal => int.Parse(literal.Value),
+        NullIfExpression nullIf => Number(nullIf.FirstExpression, column) == Number(nullIf.SecondExpression, column)
+            ? null
+            : Number(nullIf.FirstExpression, column),
+        BinaryExpression { BinaryExpressionType: BinaryExpressionType.Divide } divide =>
+            Number(divide.FirstExpression, column) / Number(divide.SecondExpression, column),
+        _ => throw new NotSupportedException(expression.GetType().Name),
+    };
+}

@@ -295,7 +295,8 @@ public partial class MainWindow : Window
     /// sites, because WHICH moments may call this is the entire design of #496:
     /// <list type="bullet">
     /// <item>Don't Save answered at any #462/#469/#477 prompt — they chose
-    /// (<see cref="ResolveCloseChoiceAsync"/>).</item>
+    /// (<see cref="ResolveCloseChoiceAsync"/>; in the close walk, only once the whole walk has
+    /// succeeded, see <see cref="ConfirmAllUnsavedWorkAsync"/>).</item>
     /// <item>A save that succeeded — the content lives in a real file now
     /// (<see cref="SaveQueryToPath"/>).</item>
     /// <item>A scratch tab or window closed with nothing unsaved in it — nothing left to
@@ -342,7 +343,11 @@ public partial class MainWindow : Window
     /// (the session that would re-list it is never created), and its file is swept rather
     /// than left to fail again at every start.
     /// </summary>
-    private bool TryRestoreScratchTab(Guid id)
+    /// <param name="listed">
+    /// False for a buffer found on disk with no list to name it (#813). One that cannot be
+    /// read is then left where it is: it may be the only copy of that text.
+    /// </param>
+    private bool TryRestoreScratchTab(Guid id, bool listed = true)
     {
         string text;
         try
@@ -351,7 +356,8 @@ public partial class MainWindow : Window
         }
         catch
         {
-            ScratchBufferStore.TryDelete(id);
+            if (listed)
+                ScratchBufferStore.TryDelete(id);
             return false;
         }
 

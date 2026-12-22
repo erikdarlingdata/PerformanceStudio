@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -24,12 +25,54 @@ namespace PlanViewer.App.Controls;
 
 public partial class QueryStoreGridControl : UserControl
 {
+    /* ── The Select All / Select None button ────────────────────────────────
+       Select All ticks the rows in view. Select None unticks every row, those a filter or a
+       collapsed group hides too (#907). The click and the text go by the same test: there is a tick
+       somewhere and no row in view is left to tick. Ticks change by hand, by the click and by a
+       fetch, and the rows in view by a fetch, a filter, a sort, an expanded group and a database
+       switch. Both are watched here rather than named at each of those places. */
+
+    private bool _selectToggleTextQueued;
+
+    private bool NextClickUnticks => _rows.Any(r => r.IsSelected) && _filteredRows.All(r => r.IsSelected);
+
+    private void WatchSelection()
+    {
+        _filteredRows.CollectionChanged += (_, _) => QueueSelectToggleText();
+        // Every row, in view or not, comes in through _rows.
+        _rows.CollectionChanged += (_, e) =>
+        {
+            if (e.NewItems is null) return;
+            foreach (QueryStoreRow row in e.NewItems)
+                row.PropertyChanged += OnRowPropertyChanged;
+        };
+    }
+
+    private void OnRowPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(QueryStoreRow.IsSelected))
+            QueueSelectToggleText();
+    }
+
+    /// <summary>Asks for one look at the rows, however many ticks or rows change before it runs.</summary>
+    private void QueueSelectToggleText()
+    {
+        if (_selectToggleTextQueued) return;
+        _selectToggleTextQueued = true;
+        Avalonia.Threading.Dispatcher.UIThread.Post(UpdateSelectToggleText);
+    }
+
+    private void UpdateSelectToggleText()
+    {
+        _selectToggleTextQueued = false;
+        SelectToggleButton.Content = NextClickUnticks ? "Select None" : "Select All";
+    }
+
     private void SelectToggle_Click(object? sender, RoutedEventArgs e)
     {
-        var allSelected = _filteredRows.Count > 0 && _filteredRows.All(r => r.IsSelected);
-        foreach (var row in _filteredRows)
-            row.IsSelected = !allSelected;
-        SelectToggleButton.Content = allSelected ? "Select All" : "Select None";
+        var untick = NextClickUnticks;
+        foreach (var row in untick ? _rows : _filteredRows)
+            row.IsSelected = !untick;
     }
 
     private void LoadSelected_Click(object? sender, RoutedEventArgs e)
@@ -125,6 +168,7 @@ public partial class QueryStoreGridControl : UserControl
             slicerStartUtc: _slicerStartUtc,
             slicerEndUtc: _slicerEndUtc,
             slicerDaysBack: _slicerDaysBack);
+        control.Origin = Origin; // a plan loaded from it runs where this grid reads (#819)
 
         var shortHash = row.QueryHash.Length > 8 ? row.QueryHash[..8] + "…" : row.QueryHash;
 
@@ -156,7 +200,8 @@ public partial class QueryStoreGridControl : UserControl
         var row = ResultsGrid.SelectedItem as QueryStoreRow;
         var hasRow = row != null;
 
-        ViewHistoryItem.IsEnabled = hasRow;
+        // A module row has no query hash, and a History is one query hash's.
+        ViewHistoryItem.IsEnabled = hasRow && !string.IsNullOrEmpty(row!.QueryHash);
         // Grouped parent rows have no id of their own, so there is nothing to copy — same
         // rule the hash and module items already follow when their value is missing.
         CopyQueryIdItem.IsEnabled = hasRow && row!.QueryId > 0;
@@ -202,8 +247,39 @@ public partial class QueryStoreGridControl : UserControl
     }
 
     /// <summary>One results row as a tab-separated line, shared by Copy Row and Ctrl+C.</summary>
-    private static string FormatRowForClipboard(QueryStoreRow row) =>
-        $"{row.QueryIdDisplay}\t{row.PlanIdDisplay}\t{row.QueryHash}\t{row.QueryPlanHash}\t{row.ModuleName}\t{row.LastExecutedLocal}\t{row.ExecsDisplay}\t{row.TotalCpuDisplay}\t{row.AvgCpuDisplay}\t{row.TotalDurDisplay}\t{row.AvgDurDisplay}\t{row.TotalReadsDisplay}\t{row.AvgReadsDisplay}\t{row.TotalWritesDisplay}\t{row.AvgWritesDisplay}\t{row.TotalPhysReadsDisplay}\t{row.AvgPhysReadsDisplay}\t{row.TotalMemDisplay}\t{row.AvgMemDisplay}\t{row.FullQueryText}";
+    private static string FormatRowForClipboard(QueryStoreRow row) => string.Join('\t', new[]
+    {
+        row.QueryIdDisplay, row.PlanIdDisplay, row.QueryHash, row.QueryPlanHash, row.ModuleName,
+        row.LastExecutedLocal, row.ExecsDisplay, row.TotalCpuDisplay, row.AvgCpuDisplay,
+        row.TotalDurDisplay, row.AvgDurDisplay, row.TotalReadsDisplay, row.AvgReadsDisplay,
+        row.TotalWritesDisplay, row.AvgWritesDisplay, row.TotalPhysReadsDisplay, row.AvgPhysReadsDisplay,
+        row.TotalMemDisplay, row.AvgMemDisplay, row.FullQueryText, row.ExecutionTypeDesc,
+    }.Select(QuoteForClipboard));
+
+    /// <summary>
+    /// A tab or a line break inside a value would start a new cell or row where it is pasted. Such a
+    /// value, and one with a double quote, is wrapped in quotes with its own quotes doubled, as a
+    /// CSV or TSV file has it.
+    /// </summary>
+    private static string QuoteForClipboard(string value)
+    {
+        var cell = KeepAsText(value);
+        return cell.IndexOfAny(['\t', '\r', '\n', '"']) < 0 ? cell : $"\"{cell.Replace("\"", "\"\"")}\"";
+    }
+
+    /// <summary>
+    /// A spreadsheet reads a pasted cell that starts with one of <c>= + - @</c> as a formula, and
+    /// looks past leading white space. Query text often starts with a comment, so such a cell gets
+    /// the apostrophe that marks text there. A number stays a number.
+    /// </summary>
+    private static string KeepAsText(string value)
+    {
+        var start = value.AsSpan().TrimStart();
+        return start.Length > 0 && start[0] is '=' or '+' or '-' or '@'
+            && !double.TryParse(start, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.CurrentCulture, out _)
+                ? "'" + value
+                : value;
+    }
 
     private System.Threading.Tasks.Task SetClipboardTextAsync(string text)
         => ClipboardHelper.TrySetTextAsync(this, text);

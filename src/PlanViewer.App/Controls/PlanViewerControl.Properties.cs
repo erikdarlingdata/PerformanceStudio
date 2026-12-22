@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -563,23 +564,7 @@ public partial class PlanViewerControl : UserControl
 
             // === Statement Memory Grant ===
             if (s.MemoryGrant != null)
-            {
-                var mg = s.MemoryGrant;
-                AddPropertySection("Memory Grant Info");
-                AddPropertyRow("Granted", $"{mg.GrantedMemoryKB:N0} KB");
-                AddPropertyRow("Max Used", $"{mg.MaxUsedMemoryKB:N0} KB");
-                AddPropertyRow("Requested", $"{mg.RequestedMemoryKB:N0} KB");
-                AddPropertyRow("Desired", $"{mg.DesiredMemoryKB:N0} KB");
-                AddPropertyRow("Required", $"{mg.RequiredMemoryKB:N0} KB");
-                AddPropertyRow("Serial Required", $"{mg.SerialRequiredMemoryKB:N0} KB");
-                AddPropertyRow("Serial Desired", $"{mg.SerialDesiredMemoryKB:N0} KB");
-                if (mg.GrantWaitTimeMs > 0)
-                    AddPropertyRow("Grant Wait Time", $"{mg.GrantWaitTimeMs:N0} ms");
-                if (mg.LastRequestedMemoryKB > 0)
-                    AddPropertyRow("Last Requested", $"{mg.LastRequestedMemoryKB:N0} KB");
-                if (!string.IsNullOrEmpty(mg.IsMemoryGrantFeedbackAdjusted))
-                    AddPropertyRow("Feedback Adjusted", mg.IsMemoryGrantFeedbackAdjusted);
-            }
+                AddMemoryGrantSection(s.MemoryGrant);
 
             // === Statement Info ===
             AddPropertySection("Statement Info");
@@ -770,7 +755,7 @@ public partial class PlanViewerControl : UserControl
                         : stat.StatisticsName;
                     var statDetail = $"Modified: {stat.ModificationCount:N0}, Sampled: {stat.SamplingPercent:F1}%";
                     if (!string.IsNullOrEmpty(stat.LastUpdate))
-                        statDetail += $", Updated: {stat.LastUpdate}";
+                        statDetail += $", Updated: {FormatStatisticsUpdate(stat.LastUpdate)}";
                     AddPropertyRow(statLabel, statDetail);
                 }
             }
@@ -861,8 +846,8 @@ public partial class PlanViewerControl : UserControl
                     var warnPanel = new StackPanel { Margin = new Thickness(10, 2, 10, 2) };
                     var legacyTag = (w.IsLegacy ? " [legacy]" : "") + SuppressedWarningTag(w);
                     var sourceTag = WarningSourceTag(w);
-                    var planWarnHeader = w.MaxBenefitPercent.HasValue
-                        ? $"\u26A0 {w.WarningType}{sourceTag}{legacyTag}: up to {FormatBenefitPercent(w.MaxBenefitPercent.Value)}% benefit"
+                    var planWarnHeader = MetricFormatter.ShowsBenefit(w.MaxBenefitPercent)
+                        ? $"\u26A0 {w.WarningType}{sourceTag}{legacyTag}: up to {FormatBenefitPercent(w.MaxBenefitPercent!.Value)}% benefit"
                         : $"\u26A0 {w.WarningType}{sourceTag}{legacyTag}";
                     var planWarnHeaderBlock = new TextBlock
                     {
@@ -941,8 +926,8 @@ public partial class PlanViewerControl : UserControl
                              .ThenBy(x => x.Warning.WarningType))
                 {
                     var opWarnPanel = new StackPanel { Margin = new Thickness(10, 2, 10, 2) };
-                    var opBenefit = w.MaxBenefitPercent.HasValue
-                        ? $": up to {FormatBenefitPercent(w.MaxBenefitPercent.Value)}% benefit"
+                    var opBenefit = MetricFormatter.ShowsBenefit(w.MaxBenefitPercent)
+                        ? $": up to {FormatBenefitPercent(w.MaxBenefitPercent!.Value)}% benefit"
                         : "";
                     var opHeaderText =
                         $"\u26A0 {w.WarningType}{WarningSourceTag(w)}{(w.IsLegacy ? " [legacy]" : "")}{SuppressedWarningTag(w)}{opBenefit}";
@@ -960,6 +945,7 @@ public partial class PlanViewerControl : UserControl
                         Text = OperatorOriginLabel(originNode),
                         FontSize = 11,
                         Foreground = SectionHeaderBrush,
+                        TextWrapping = TextWrapping.Wrap,
                         Margin = new Thickness(16, 0, 0, 0)
                     });
                     operatorWarningsPanel.Children.Add(opWarnPanel);
@@ -1023,8 +1009,8 @@ public partial class PlanViewerControl : UserControl
                 var warnPanel = new StackPanel { Margin = new Thickness(10, 2, 10, 2) };
                 var nodeLegacyTag = (w.IsLegacy ? " [legacy]" : "") + SuppressedWarningTag(w);
                 var nodeSourceTag = WarningSourceTag(w);
-                var nodeWarnHeader = w.MaxBenefitPercent.HasValue
-                    ? $"\u26A0 {w.WarningType}{nodeSourceTag}{nodeLegacyTag}: up to {FormatBenefitPercent(w.MaxBenefitPercent.Value)}% benefit"
+                var nodeWarnHeader = MetricFormatter.ShowsBenefit(w.MaxBenefitPercent)
+                    ? $"\u26A0 {w.WarningType}{nodeSourceTag}{nodeLegacyTag}: up to {FormatBenefitPercent(w.MaxBenefitPercent!.Value)}% benefit"
                     : $"\u26A0 {w.WarningType}{nodeSourceTag}{nodeLegacyTag}";
                 warnPanel.Children.Add(new TextBlock
                 {
@@ -1096,6 +1082,15 @@ public partial class PlanViewerControl : UserControl
         PropertiesPanel.IsVisible = true;
     }
 
+    /// <summary>
+    /// A statistics update time as the Query Store grid writes times. The plan gives the server's
+    /// local time with no zone, so nothing is converted. Text that is no date stays as it is.
+    /// </summary>
+    private static string FormatStatisticsUpdate(string value) =>
+        DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var updated)
+            ? updated.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
+            : value;
+
     private void PropertiesFilter_TextChanged(object? sender, TextChangedEventArgs e)
         => ApplyPropertiesFilter();
 
@@ -1122,6 +1117,7 @@ public partial class PlanViewerControl : UserControl
     {
         var filter = PropertiesFilterBox.Text?.Trim() ?? "";
 
+        var anySection = false;
         foreach (var section in _propertySections)
         {
             var sectionMatches = filter.Length == 0
@@ -1138,7 +1134,10 @@ public partial class PlanViewerControl : UserControl
             }
 
             section.Expander.IsVisible = anyVisible;
+            anySection |= anyVisible;
         }
+
+        PropertiesNoMatchText.IsVisible = filter.Length > 0 && !anySection;
     }
 
     /// <summary>
@@ -1309,9 +1308,11 @@ public partial class PlanViewerControl : UserControl
     /// </summary>
     private static (bool IsSkewed, long MaxRows, long MinRows) ThreadRowSkew(PlanNode node)
     {
+        // A serial operator in a parallel plan records threads too, and has no split to be uneven (#917, as rule 8).
+        if (!node.Parallel) return (false, 0, 0);
+
         // Thread 0 is the coordinator and normally moves no rows in a parallel operator.
         var workers = node.PerThreadStats.Where(t => t.ThreadId > 0).ToList();
-        if (workers.Count < 2) workers = node.PerThreadStats;
         if (workers.Count < 2) return (false, 0, 0);
 
         var maxRows = workers.Max(t => t.ActualRows);
@@ -1630,6 +1631,41 @@ public partial class PlanViewerControl : UserControl
         ClosePropertiesPanel();
     }
 
+    /// <summary>
+    /// The statement's memory grant, without the values the plan does not have: a zero row is left out, and the section
+    /// with it when every row is. "Max Used" stays at zero when memory was granted and the plan reports what was used, since
+    /// none of a real grant being used is worth knowing.
+    /// </summary>
+    private void AddMemoryGrantSection(MemoryGrantInfo grant)
+    {
+        var rows = new List<(string Label, string Value)>();
+        void AddKB(string label, long kb, bool evenWhenZero = false)
+        {
+            if (kb > 0 || evenWhenZero)
+                rows.Add((label, $"{kb:N0} KB"));
+        }
+
+        AddKB("Granted", grant.GrantedMemoryKB);
+        AddKB("Max Used", grant.MaxUsedMemoryKB, evenWhenZero: grant.HasMaxUsedMemory && grant.GrantedMemoryKB > 0);
+        AddKB("Requested", grant.RequestedMemoryKB);
+        AddKB("Desired", grant.DesiredMemoryKB);
+        AddKB("Required", grant.RequiredMemoryKB);
+        AddKB("Serial Required", grant.SerialRequiredMemoryKB);
+        AddKB("Serial Desired", grant.SerialDesiredMemoryKB);
+        if (grant.GrantWaitTimeMs > 0)
+            rows.Add(("Grant Wait Time", $"{grant.GrantWaitTimeMs:N0} ms"));
+        AddKB("Last Requested", grant.LastRequestedMemoryKB);
+        if (!string.IsNullOrEmpty(grant.IsMemoryGrantFeedbackAdjusted))
+            rows.Add(("Feedback Adjusted", grant.IsMemoryGrantFeedbackAdjusted));
+
+        if (rows.Count == 0)
+            return;
+
+        AddPropertySection("Memory Grant Info");
+        foreach (var (label, value) in rows)
+            AddPropertyRow(label, value);
+    }
+
     /// <summary>Hides the Properties panel and keeps the operator selected, so the panel can come back showing it.</summary>
     private void HidePropertiesPanel()
     {
@@ -1657,6 +1693,9 @@ public partial class PlanViewerControl : UserControl
             _selectedNodeBorder.BorderThickness = _selectedNodeOriginalThickness;
             _selectedNodeBorder = null;
         }
+        // The minimap marks the same operator, and would mark it again the next time it is drawn.
+        _selectedNode = null;
+        ClearMinimapSelection();
         FitSidePanels();
     }
 

@@ -178,6 +178,16 @@ public partial class QueryStoreOverviewControl : UserControl
     {
         DatabaseLegend.Children.Clear();
 
+        // With databases left over, say how the named ones were picked: it is not by each card's own measure (#911).
+        if (hasOthers)
+        {
+            DatabaseLegend.Children.Add(new TextBlock
+            {
+                Text = $"Top {topDbs.Count} databases by total CPU",
+                Classes = { "legendNote" }
+            });
+        }
+
         foreach (var db in topDbs)
             DatabaseLegend.Children.Add(BuildLegendEntry(db, _dbColorMap.GetValueOrDefault(db, OthersColor)));
 
@@ -231,7 +241,10 @@ public partial class QueryStoreOverviewControl : UserControl
         {
             content.Children.Add(new TextBlock
             {
-                Text = "No activity in range",
+                /* No rows because nothing could be read is not the same as nothing having run. A
+                   database that was read has a row even when idle (zeros), so idle ones never
+                   count as unread here. */
+                Text = rows.Count == 0 && _unreadMetrics.Count > 0 ? "Not read" : "No activity in range",
                 Classes = { "cardEmpty" }
             });
 

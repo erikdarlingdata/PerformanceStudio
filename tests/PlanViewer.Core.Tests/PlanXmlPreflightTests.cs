@@ -249,6 +249,115 @@ public sealed class PlanXmlPreflightTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpenAsync_ReadsAUtf8PlanThatDeclaresUtf16(bool byteOrderMark)
+    {
+        var source = await File.ReadAllTextAsync(
+            Path.Combine("Plans", "row_goal_plan.sqlplan"),
+            TestContext.Current.CancellationToken);
+        var xml = source.Replace("encoding=\"utf-8\"", "encoding=\"utf-16\"", StringComparison.Ordinal);
+        Assert.Contains("encoding=\"utf-16\"", xml, StringComparison.Ordinal);
+        var path = Path.Combine(Path.GetTempPath(), $"preflight-declared-utf16-{Guid.NewGuid():N}.sqlplan");
+        try
+        {
+            await File.WriteAllTextAsync(path, xml, new UTF8Encoding(byteOrderMark), TestContext.Current.CancellationToken);
+            var operations = new PlanOperations(new InMemoryPlanCatalog());
+
+            var opened = await operations.OpenAsync(path, TestContext.Current.CancellationToken);
+
+            Assert.True(opened.StatementCount > 0);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task OpenAsync_ReadsAUtf16PlanWithAByteOrderMark()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var path = await WriteUtf16PlanAsync(byteOrderMark: true);
+        try
+        {
+            var bytes = await File.ReadAllBytesAsync(path, cancellationToken);
+            Assert.Equal(new byte[] { 0xFF, 0xFE }, bytes[..2]);
+            await using (var utf8 = OpenPlan(Path.Combine("Plans", "row_goal_plan.sqlplan")))
+            await using (var utf16 = OpenPlan(path))
+            {
+                var expected = await PlanXmlPreflight.ValidateAsync(utf8, cancellationToken);
+                var actual = await PlanXmlPreflight.ValidateAsync(utf16, cancellationToken);
+
+                Assert.Equal(expected.StatementCount, actual.StatementCount);
+                Assert.Equal(expected.OperatorCount, actual.OperatorCount);
+                Assert.Equal(expected.ElementCount, actual.ElementCount);
+                Assert.Equal(expected.AttributeCount, actual.AttributeCount);
+                Assert.Equal(SHA256.HashData(bytes), actual.ContentHash);
+            }
+            var operations = new PlanOperations(new InMemoryPlanCatalog());
+
+            var opened = await operations.OpenAsync(path, cancellationToken);
+
+            Assert.True(opened.StatementCount > 0);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>
+    /// Only a byte order mark says a file is UTF-16: without one the preflight reads it as UTF-8, as the
+    /// full read does, and refuses it before anything is parsed.
+    /// </summary>
+    [Fact]
+    public async Task OpenAsync_RefusesAUtf16PlanWithoutAByteOrderMark()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var path = await WriteUtf16PlanAsync(byteOrderMark: false);
+        try
+        {
+            var bytes = await File.ReadAllBytesAsync(path, cancellationToken);
+            Assert.Equal(new byte[] { (byte)'<', 0 }, bytes[..2]);
+            await using (var stream = OpenPlan(path))
+            {
+                await Assert.ThrowsAsync<InvalidDataException>(
+                    () => PlanXmlPreflight.ValidateAsync(stream, cancellationToken));
+            }
+            var operations = new PlanOperations(new InMemoryPlanCatalog());
+
+            var error = await Assert.ThrowsAsync<InvalidDataException>(
+                () => operations.OpenAsync(path, cancellationToken));
+
+            Assert.Contains("Could not parse plan XML", error.Message, StringComparison.Ordinal);
+            Assert.Equal(0, operations.RetainedEstimateBytes);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>A small plan saved as SSMS saves one: UTF-16, declaring utf-16.</summary>
+    private static async Task<string> WriteUtf16PlanAsync(bool byteOrderMark)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var source = await File.ReadAllTextAsync(
+            Path.Combine("Plans", "row_goal_plan.sqlplan"),
+            cancellationToken);
+        var xml = source.Replace("encoding=\"utf-8\"", "encoding=\"utf-16\"", StringComparison.Ordinal);
+        Assert.Contains("encoding=\"utf-16\"", xml, StringComparison.Ordinal);
+        var path = Path.Combine(Path.GetTempPath(), $"preflight-utf16-{Guid.NewGuid():N}.sqlplan");
+        await File.WriteAllTextAsync(
+            path,
+            xml,
+            new UnicodeEncoding(bigEndian: false, byteOrderMark),
+            cancellationToken);
+        return path;
+    }
+
     private static FileStream OpenPlan(string path) => new(
         path,
         FileMode.Open,

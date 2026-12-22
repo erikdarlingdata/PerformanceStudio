@@ -55,6 +55,39 @@ public static class PlanAnalysisRunner
         }
     }
 
+    /// <summary>
+    /// What --warnings-only does to a result: each statement's operator tree goes, and the warnings that
+    /// were on its operators move to <see cref="StatementResult.OperatorWarnings"/>. The summary counts
+    /// them, so dropping them with the tree would report warnings that the output does not list.
+    /// </summary>
+    public static void KeepWarningsOnly(AnalysisResult result)
+    {
+        foreach (var statement in result.Statements)
+        {
+            if (statement.OperatorTree is not { } root)
+            {
+                // No operators, so none to move. The key is still written, as for every other statement.
+                statement.OperatorWarnings = [];
+                continue;
+            }
+
+            var warnings = new List<WarningResult>();
+            // A stack of its own, not recursion: a plan can nest about 1,000 operators deep (#589).
+            var pending = new Stack<OperatorResult>();
+            pending.Push(root);
+            while (pending.Count > 0)
+            {
+                var node = pending.Pop();
+                warnings.AddRange(node.Warnings);
+                for (var i = node.Children.Count - 1; i >= 0; i--)
+                    pending.Push(node.Children[i]);
+            }
+
+            statement.OperatorWarnings = warnings;
+            statement.OperatorTree = null;
+        }
+    }
+
     /// <summary>The values --output accepts.</summary>
     public static readonly IReadOnlyList<string> OutputFormats = new[] { "json", "text", "both" };
 
@@ -83,7 +116,7 @@ public static class PlanAnalysisRunner
             if (value is not null && !OutputFormats.Contains(value.ToLowerInvariant()))
             {
                 result.AddError(
-                    $"Argument '{value}' not recognized for --output. Must be one of: {string.Join(", ", OutputFormats)}");
+                    $"Argument '{TerminalText.Safe(value)}' not recognized for --output. Must be one of: {string.Join(", ", OutputFormats)}");
             }
         });
         return option;
@@ -98,8 +131,8 @@ public static class PlanAnalysisRunner
 
     /// <summary>
     /// Writes {label}.analysis.json and/or {label}.analysis.txt into outDir per
-    /// outputFormat ("json", "text", or "both"), honoring warningsOnly (which
-    /// drops operator trees from the serialized output). Refuses any other format
+    /// outputFormat ("json", "text", or "both"), honoring warningsOnly (see
+    /// <see cref="KeepWarningsOnly"/>). Refuses any other format
     /// before it writes anything or changes the result, so a caller that did not go
     /// through <see cref="CreateOutputOption"/> cannot get an empty run that looks fine.
     /// </summary>
@@ -115,10 +148,7 @@ public static class PlanAnalysisRunner
         }
 
         if (warningsOnly)
-        {
-            foreach (var stmt in result.Statements)
-                stmt.OperatorTree = null;
-        }
+            KeepWarningsOnly(result);
 
         if (outputFormat == "json" || outputFormat == "both")
         {
@@ -130,7 +160,7 @@ public static class PlanAnalysisRunner
         {
             var txtPath = Path.Combine(outDir, $"{label}.analysis.txt");
             using var writer = new StreamWriter(txtPath);
-            TextFormatter.WriteText(result, writer);
+            CliTextReport.Write(result, writer);
         }
     }
 }

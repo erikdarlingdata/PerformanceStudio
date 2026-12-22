@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
+using Avalonia.LogicalTree;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
@@ -93,8 +94,14 @@ public partial class MainWindow : Window
         AddHandler(DragDrop.DropEvent, OnDrop);
         AddHandler(DragDrop.DragOverEvent, OnDragOver);
 
+        FocusReturn.Attach(this, () => (MainTabControl.SelectedItem as TabItem)?.Content as Control, MainMenu);
+
         // Track tab changes to update empty overlay
-        MainTabControl.SelectionChanged += (_, _) => UpdateEmptyOverlay();
+        MainTabControl.SelectionChanged += (_, _) =>
+        {
+            UpdateEmptyOverlay();
+            UpdateSaveQueryState();
+        };
 
         /* #447: one subscription rather than a call at each of the sixteen places that add or
            remove a tab. Compare Plans depends on how many plans exist across the WHOLE window, so
@@ -118,6 +125,7 @@ public partial class MainWindow : Window
         TabContentWatcher.Watch(MainTabControl, () =>
         {
             RefreshComparePlanAvailability();
+            UpdateSaveQueryState();
             RequestSessionPersist();
         });
 
@@ -182,7 +190,7 @@ public partial class MainWindow : Window
         }, RoutingStrategies.Tunnel);
 
         // Accept command-line argument or restore previously open plans
-        OpenFromStartupArgs(Environment.GetCommandLineArgs());
+        OpenFromStartupArgs(SingleInstance.StartupArguments ?? []);
 
         // Start MCP server if enabled in settings.
         // Not in the test host (#451): this reads the user's real ~/.planview settings and,
@@ -193,7 +201,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Routes the file handed over on the command line — a double-clicked file association, or
+    /// Routes the files handed over on the command line — a double-clicked file association, or
     /// "PerformanceStudio.exe path" from a shell. Split from the constructor so the routing can
     /// be tested with an argv of the test's choosing.
     ///
@@ -228,7 +236,8 @@ public partial class MainWindow : Window
            this only changes the cold start. The restore's new-tab fallback stays out of the
            way when a file is about to open — a stray empty scratch tab beside the file the
            user asked for is nobody's intent. */
-        var hasFileArg = args.Length > 1 && File.Exists(args[1]);
+        var files = args.Skip(1).Where(File.Exists).ToList();
+        var hasFileArg = files.Count > 0;
 
         if (SingleInstance.IsSecondaryInstance)
         {
@@ -247,8 +256,9 @@ public partial class MainWindow : Window
             RestoreOpenPlans(createFallbackTab: !hasFileArg);
         }
 
-        if (hasFileArg)
-            OpenFileByExtension(args[1]);
+        // In the order given, so the last one is the one selected.
+        foreach (var file in files)
+            OpenFileByExtension(file);
     }
 
     private void StartPipeServer()
@@ -256,43 +266,44 @@ public partial class MainWindow : Window
         PipeServerStarted = true;
 
         var token = _pipeCts.Token;
-        Task.Run(async () =>
+        Task.Run(() => SingleInstance.ListenAsync(
+            () => SingleInstance.CreatePipeServer(),
+            ReceivePipeLine,
+            SingleInstance.PipeReadLimit,
+            token,
+            // Off Windows the pipe is a socket file, which can be removed under a running window.
+            socketFile: () => SingleInstance.PipeAddress(SingleInstance.PipeName)), token);
+    }
+
+    /// <summary>
+    /// Takes one line from the pipe, on the listener's task. It queues the work for the UI
+    /// thread and does not wait for it, so the next sender is taken while a plan loads or the
+    /// window is still starting. The queue keeps the order of arrival, and a line that comes
+    /// while the constructor restores the session is acted on after it.
+    /// </summary>
+    internal Task ReceivePipeLine(string? line)
+    {
+        /* Classified out here rather than inside the UI dispatch on purpose:
+           Classify calls File.Exists, and a dead UNC path can block for
+           seconds — that wait belongs on this pipe task, not the dispatcher. */
+        var kind = SingleInstance.Classify(line);
+        if (kind != SingleInstance.PipeMessage.Ignore)
         {
-            while (!token.IsCancellationRequested)
+            Dispatcher.UIThread.Post(() =>
             {
+                // Nothing awaits this, so an exception here would end the app.
                 try
                 {
-                    using var server = SingleInstance.CreatePipeServer();
-
-                    await server.WaitForConnectionAsync(token);
-
-                    using var reader = new StreamReader(server);
-                    var line = await reader.ReadLineAsync();
-
-                    /* Classified out here rather than inside the UI dispatch on purpose:
-                       Classify calls File.Exists, and a dead UNC path can block for
-                       seconds — that wait belongs on this pipe task, not the dispatcher. */
-                    var kind = SingleInstance.Classify(line);
-                    if (kind != SingleInstance.PipeMessage.Ignore)
-                    {
-                        await Dispatcher.UIThread.InvokeAsync(() =>
-                            DispatchPipeMessage(kind, line!));
-                    }
+                    DispatchPipeMessage(kind, line!);
                 }
-                catch (OperationCanceledException)
+                catch (Exception ex)
                 {
-                    break;
+                    CrashLogger.Write("MainWindow.ReceivePipeLine", ex);
                 }
-                catch
-                {
-                    // Pipe error (e.g. another instance already holds the single
-                    // server slot). Back off before retrying so we don't spin at
-                    // 100% CPU recreating the listener in a tight loop.
-                    try { await Task.Delay(1000, token); }
-                    catch (OperationCanceledException) { break; }
-                }
-            }
-        }, token);
+            });
+        }
+
+        return Task.CompletedTask;
     }
 
     /// <summary>
@@ -480,6 +491,10 @@ public partial class MainWindow : Window
         base.OnClosed(e);
     }
 
+    /* Only a query tab has text to save. Ctrl+S elsewhere finds none and does nothing. */
+    private void UpdateSaveQueryState() =>
+        SaveQueryMenuItem.IsEnabled = MainTabControl.SelectedItem is TabItem { Content: QuerySessionControl };
+
     private void UpdateEmptyOverlay()
     {
         EmptyOverlay.IsVisible = MainTabControl.Items.Count == 0;
@@ -662,7 +677,8 @@ public partial class MainWindow : Window
     /// from the same window for the same reason.
     /// </summary>
     /// <returns>Whether the close may proceed.</returns>
-    private async Task<bool> ConfirmDetachedCloseAsync(QuerySessionControl session, Window owner)
+    private async Task<bool> ConfirmDetachedCloseAsync(
+        QuerySessionControl session, Window owner, List<(QuerySessionControl Session, string Text)>? discards = null)
     {
         // The shutdown walk works from a snapshot, and a save taken during it settles more than
         // its own entry. Same early out ConfirmCloseAsync has, for the same reason.
@@ -673,7 +689,7 @@ public partial class MainWindow : Window
 
         var choice = await UnsavedChangesDialog.ShowAsync(owner, owner.Title ?? "this query");
 
-        return await ResolveCloseChoiceAsync(choice, tab: null, session, owner.StorageProvider);
+        return await ResolveCloseChoiceAsync(choice, tab: null, session, owner.StorageProvider, discards);
     }
 
     /// <summary>
@@ -743,7 +759,8 @@ public partial class MainWindow : Window
     /// Asks about a tab if it needs asking about. Returns whether the close may proceed —
     /// false means the user cancelled, or a save they asked for failed.
     /// </summary>
-    private async Task<bool> ConfirmCloseAsync(TabItem tab)
+    private async Task<bool> ConfirmCloseAsync(
+        TabItem tab, List<(QuerySessionControl Session, string Text)>? discards = null)
     {
         if (!HasUnsavedChanges(tab))
             return true;
@@ -753,7 +770,7 @@ public partial class MainWindow : Window
         MainTabControl.SelectedItem = tab; // show what is being asked about
         var choice = await UnsavedChangesDialog.ShowAsync(this, GetTabLabel(tab));
 
-        return await ResolveCloseChoiceAsync(choice, tab, session, storage: null);
+        return await ResolveCloseChoiceAsync(choice, tab, session, storage: null, discards);
     }
 
     /// <summary>
@@ -770,9 +787,15 @@ public partial class MainWindow : Window
     /// The picker a Save As should come off of — the detached window's own, so the dialog
     /// lands where the user is looking (#473). Null means this window's.
     /// </param>
+    /// <param name="discards">
+    /// Given by the close walk, which can still be cancelled after this answer: a Don't Save is
+    /// noted here, with the text it was about, and the walk drops the buffer once every answer
+    /// is in. Null drops at once, which is right for one tab or window closing on its own.
+    /// </param>
     /// <returns>Whether the close may proceed.</returns>
     internal async Task<bool> ResolveCloseChoiceAsync(
-        UnsavedChangesChoice choice, TabItem? tab, QuerySessionControl session, IStorageProvider? storage)
+        UnsavedChangesChoice choice, TabItem? tab, QuerySessionControl session, IStorageProvider? storage,
+        List<(QuerySessionControl Session, string Text)>? discards = null)
     {
         switch (DecideClose(choice, session.SourceFilePath != null))
         {
@@ -786,12 +809,16 @@ public partial class MainWindow : Window
                    at the next start and the prompt's answer would mean nothing. File-backed
                    sessions pass through untouched (no buffer to drop); their discarded
                    edits were never persisted anywhere — the scope fence. */
-                DropScratchBuffer(session);
+                if (discards == null)
+                    DropScratchBuffer(session);
+                else
+                    discards.Add((session, session.QueryEditor.Text));
                 return true;
 
             case CloseAction.SaveInPlace:
                 // SaveQueryToPath retires any scratch buffer itself — content saved is content chosen.
-                return SaveQueryToPath(tab, session, session.SourceFilePath!);
+                // Asks first if the file changed on disk; Cancel there is "not saved", and the close stops.
+                return await SaveQueryAskingAsync(tab, session, session.SourceFilePath!);
 
             default: // SaveAs — DecideClose sends a scratch session's Save here, since it has no path yet.
                 return await SaveQueryAsync(tab, session, storage);
@@ -927,14 +954,26 @@ public partial class MainWindow : Window
     /// <returns>False the moment anyone answers Cancel, or a save they asked for fails.</returns>
     internal async Task<bool> ConfirmAllUnsavedWorkAsync()
     {
+        /* A Don't Save answered early in the walk takes effect only when the whole walk has
+           succeeded (#813). Dropping the buffer at the answer left a tab that a later Cancel kept
+           open with no crash protection until its next edit. */
+        var discards = new List<(QuerySessionControl Session, string Text)>();
+
         foreach (var work in UnsavedWorkOnClose())
         {
             var mayClose = work.Tab != null
-                ? await ConfirmCloseAsync(work.Tab)
-                : await ConfirmDetachedCloseAsync(work.Session, work.Owner);
+                ? await ConfirmCloseAsync(work.Tab, discards)
+                : await ConfirmDetachedCloseAsync(work.Session, work.Owner, discards);
 
             if (!mayClose)
                 return false;
+        }
+
+        foreach (var (session, text) in discards)
+        {
+            // Text typed after the answer (another window's prompt does not block this one) was not part of it.
+            if (session.QueryEditor.Text == text)
+                DropScratchBuffer(session);
         }
 
         return true;
@@ -1020,16 +1059,44 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (content is not DockPanel dock) return;
+        if (content is not DockPanel dock || PlanToolbarRow(dock) is not { } toolbar) return;
 
-        foreach (var toolbar in dock.Children.OfType<StackPanel>())
+        foreach (var button in toolbar.Children.OfType<Button>())
         {
-            foreach (var button in toolbar.Children.OfType<Button>())
-            {
-                if (button.Name == ComparePlansButtonState.Name)
-                    ComparePlansButtonState.Apply(button, comparable);
-            }
+            if (button.Name == ComparePlansButtonState.Name)
+                ComparePlansButtonState.Apply(button, comparable);
         }
+    }
+
+    /// <summary>The Compare Plans picker's name for a plan in a query tab.</summary>
+    private static string SessionPlanLabel(string sessionLabel, string planLabel) => $"{sessionLabel} > {planLabel}";
+
+    /// <summary>
+    /// The picker's name for <paramref name="viewer"/>'s plan, also for one in a detached window,
+    /// which the picker does not list and whose window title stands for the tab. Null while the
+    /// viewer is in no tab and no window.
+    /// </summary>
+    internal static string? PickerLabelFor(PlanViewerControl viewer)
+    {
+        if (viewer.FindLogicalAncestorOfType<QuerySessionControl>() is { } session)
+        {
+            var planLabel = HomeLabel(viewer);
+            var sessionLabel = HomeLabel(session);
+            return planLabel == null || sessionLabel == null ? null : SessionPlanLabel(sessionLabel, planLabel);
+        }
+
+        return HomeLabel(viewer);
+    }
+
+    /// <summary>The header of the nearest tab around <paramref name="content"/>, or its window's title.</summary>
+    private static string? HomeLabel(Control content)
+    {
+        for (var parent = content.GetLogicalParent(); parent != null; parent = parent.GetLogicalParent())
+        {
+            if (parent is TabItem tab) return GetTabLabel(tab);
+            if (parent is Window window) return window is MainWindow ? null : window.Title;
+        }
+        return null;
     }
 
     internal List<(string label, PlanViewerControl viewer)> CollectAllPlanTabs()
@@ -1057,7 +1124,7 @@ public partial class MainWindow : Window
                 var sessionLabel = GetTabLabel(tab);
                 foreach (var (planLabel, viewer) in session.GetPlanTabs())
                 {
-                    entries.Add(($"{sessionLabel} > {planLabel}", viewer));
+                    entries.Add((SessionPlanLabel(sessionLabel, planLabel), viewer));
                 }
             }
         }

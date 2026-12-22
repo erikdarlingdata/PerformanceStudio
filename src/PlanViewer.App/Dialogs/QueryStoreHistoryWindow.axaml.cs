@@ -1,6 +1,7 @@
 using System;
 using Avalonia.Controls;
 using PlanViewer.App.Controls;
+using PlanViewer.App.Helpers;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Services;
 
@@ -36,6 +37,8 @@ public partial class QueryStoreHistoryWindow : Window
 		control.ShowCloseButton(true);
 		Content = control;
 		HistoryControlInstance = control;
+		KeyDown += control.OnWindowKeyDown;
+		FocusReturn.TakeOnOpen(this, control);
 
 		Title = control.HeadingText;
 	}

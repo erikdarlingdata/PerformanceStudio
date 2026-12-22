@@ -8,6 +8,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace PlanViewer.Core.Services;
 
@@ -20,7 +21,8 @@ namespace PlanViewer.Core.Services;
 /// <param name="EndOffset">Offset just past the batch's last character, before the GO line.</param>
 /// <param name="SeparatorEndOffset">
 /// Offset just past the GO line that ends the batch, or the script length for the last batch.
-/// A caret anywhere from <paramref name="StartOffset"/> to here belongs to this batch.
+/// A caret from <paramref name="StartOffset"/> up to, not including, here belongs to this batch:
+/// this offset is the first of the next line.
 /// </param>
 /// <param name="StartLine">1-based line of the batch's first character.</param>
 public sealed record SqlBatch(
@@ -60,7 +62,27 @@ public static class SqlBatchSplitter
 {
     private enum Mode { Normal, LineComment, BlockComment, SingleQuote, DoubleQuote, Bracket }
 
-    public static IReadOnlyList<SqlBatch> Split(string? script)
+    public static IReadOnlyList<SqlBatch> Split(string? script) => Split(script, keepSkipped: false);
+
+    /// <summary>
+    /// The same cut, with the stretches that <see cref="Split(string?)"/> drops (blank ones and
+    /// GO 0 blocks) kept in place with an empty text, so that every offset has its own entry.
+    /// </summary>
+    internal static IReadOnlyList<SqlBatch> SplitWithSkipped(string? script) => Split(script, keepSkipped: true);
+
+    /// <summary>
+    /// The GO lines that <see cref="Split(string?)"/> cuts at, in order: where each starts, where
+    /// its text ends (before the line break) and the count on it.
+    /// </summary>
+    internal static IReadOnlyList<(int Start, int End, int Repeat)> GoLines(string? script)
+    {
+        var goLines = new List<(int Start, int End, int Repeat)>();
+        Split(script, keepSkipped: false, goLines);
+        return goLines;
+    }
+
+    private static IReadOnlyList<SqlBatch> Split(string? script, bool keepSkipped,
+        List<(int Start, int End, int Repeat)>? goLines = null)
     {
         var batches = new List<SqlBatch>();
         if (string.IsNullOrEmpty(script)) return batches;
@@ -81,7 +103,8 @@ public static class SqlBatchSplitter
                 if (TryParseGo(script.AsSpan(i, lineEnd - i), out var repeat))
                 {
                     var next = SkipLineBreak(script, lineEnd);
-                    Add(batches, script, batchStart, i, next, repeat, batchStartLine);
+                    goLines?.Add((i, lineEnd, repeat));
+                    Add(batches, script, batchStart, i, next, repeat, batchStartLine, keepSkipped);
                     if (next > lineEnd) line++;
                     batchStart = next;
                     batchStartLine = line;
@@ -139,16 +162,19 @@ public static class SqlBatchSplitter
             i++;
         }
 
-        Add(batches, script, batchStart, script.Length, script.Length, 1, batchStartLine);
+        Add(batches, script, batchStart, script.Length, script.Length, 1, batchStartLine, keepSkipped);
         return batches;
     }
 
     private static void Add(List<SqlBatch> batches, string script, int start, int end,
-        int separatorEnd, int repeat, int startLine)
+        int separatorEnd, int repeat, int startLine, bool keepSkipped)
     {
-        if (repeat < 1) return; /* GO 0 runs nothing */
         var text = script.Substring(start, end - start);
-        if (string.IsNullOrWhiteSpace(text)) return;
+        if (repeat < 1 || string.IsNullOrWhiteSpace(text)) /* GO 0 runs nothing */
+        {
+            if (keepSkipped) batches.Add(new SqlBatch("", repeat, start, end, separatorEnd, startLine));
+            return;
+        }
 
         /* Trim the leading blank lines out of the span, so StartLine and the offsets point at
            the first real character. */
@@ -220,5 +246,33 @@ public sealed class BatchExecutionException : Exception
         BatchNumber = batchNumber;
         BatchCount = batchCount;
         FirstLine = batch.FirstLine;
+    }
+}
+
+/// <summary>
+/// The statements sent ahead of a script's batches (USE, SET options) failed. The message names
+/// the statement, then carries the server's own message; the server's exception is the inner one.
+/// </summary>
+public sealed class SessionSetupException : Exception
+{
+    public string Statement { get; }
+
+    /// <param name="settings">What was sent, one statement to a line.</param>
+    /// <param name="lineNumber">The line the server blames, or 0 when it names none.</param>
+    /// <param name="inner">The server's exception.</param>
+    public SessionSetupException(string settings, int lineNumber, Exception inner)
+        : base($"Session setup failed ({StatementAt(settings, lineNumber)}): {inner.Message}", inner)
+    {
+        Statement = StatementAt(settings, lineNumber);
+    }
+
+    /* The blamed line. Without one, every statement that was sent. */
+    private static string StatementAt(string settings, int lineNumber)
+    {
+        var lines = settings.Split('\n');
+        if (lineNumber >= 1 && lineNumber <= lines.Length && !string.IsNullOrWhiteSpace(lines[lineNumber - 1]))
+            return lines[lineNumber - 1].Trim();
+
+        return string.Join(" ", lines.Select(l => l.Trim()).Where(l => l.Length > 0));
     }
 }

@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using System.Text.RegularExpressions;
+using Microsoft.SqlServer.TransactSql.ScriptDom;
 using PlanViewer.Core.Models;
 using PlanViewer.Core.Services;
 
@@ -56,14 +58,52 @@ public class QueryStoreSqlFixTests
         Assert.Contains("SUM(rs.avg_duration * rs.count_executions) / 1000.0", sql);
 
         // One denominator per plan: the wait sum is divided by the derived table's figure.
-        Assert.Contains("SUM(ws.total_query_wait_time_ms) / d.total_duration_ms", sql);
+        Assert.Contains("total_wait_ms = SUM(ws.total_query_wait_time_ms)", sql);
+        Assert.Contains("1.0 * w.total_wait_ms / d.total_duration_ms", sql);
         Assert.Contains("GROUP BY rs.plan_id", sql);
-        Assert.Contains("GROUP BY ws.plan_id, ws.wait_category, ws.wait_category_desc, d.total_duration_ms", sql);
+        Assert.Contains("GROUP BY ws.plan_id, ws.wait_category, ws.wait_category_desc )", sql);
 
-        // The wait rows are no longer joined to runtime stats directly, so a plan's regular
-        // and aborted rows in one interval cannot multiply the wait rows.
+        // The wait rows are not joined to runtime stats directly, so a plan's regular and
+        // aborted rows in one interval cannot multiply the wait rows.
         Assert.DoesNotContain("JOIN sys.query_store_runtime_stats rs ON", sql);
         Assert.Single(Regex.Matches(sql, @"rs\.avg_duration"));
+    }
+
+    [Fact]
+    public void PlanWaitRatio_ReturnsTheDurationOfAPlanThatNeverWaited()
+    {
+        var sql = Flatten(QueryStoreService.BuildPlanWaitStatsSql(filterByPlanIds: false, includeDurations: true));
+
+        // The durations drive the join, so a plan without wait rows keeps its row.
+        Assert.Matches(@"GROUP BY rs\.plan_id \) d /\*.*?\*/ LEFT JOIN \(", sql);
+        Assert.Contains("SELECT d.plan_id,", sql);
+    }
+
+    /// <summary>A caller that does not ask for durations has no use for a plan that never waited.</summary>
+    [Theory]
+    [InlineData(false, QualifiedJoinType.Inner)]
+    [InlineData(true, QualifiedJoinType.LeftOuter)]
+    public void PlanWaitRatio_ReturnsAPlanThatNeverWaitedOnlyWhenDurationsAreAsked(
+        bool includeDurations, QualifiedJoinType expected)
+    {
+        var script = QueryStoreTimeWindowTests.Parse(
+            QueryStoreService.BuildPlanWaitStatsSql(filterByPlanIds: false, includeDurations));
+        var finder = new DurationToWaitJoin();
+        script.Accept(finder);
+
+        Assert.Equal(expected, Assert.Single(finder.Found).QualifiedJoinType);
+    }
+
+    /// <summary>The join of the duration table to the wait table: both of its sides are derived tables.</summary>
+    private sealed class DurationToWaitJoin : TSqlFragmentVisitor
+    {
+        public readonly List<QualifiedJoin> Found = new();
+
+        public override void Visit(QualifiedJoin join)
+        {
+            if (join.FirstTableReference is QueryDerivedTable && join.SecondTableReference is QueryDerivedTable)
+                Found.Add(join);
+        }
     }
 
     [Fact]
@@ -73,8 +113,8 @@ public class QueryStoreSqlFixTests
 
         Assert.Contains("AND rs.execution_type = 0", sql);
         Assert.Contains("AND ws.execution_type = 0", sql);
-        Assert.Contains("rsi2.start_time >= @start AND rsi2.start_time < @end", sql);
-        Assert.Contains("rsi.start_time >= @start AND rsi.start_time < @end", sql);
+        Assert.Contains("rsi2.end_time > @start AND rsi2.start_time < @end", sql);
+        Assert.Contains("rsi.end_time > @start AND rsi.start_time < @end", sql);
         Assert.Contains(QueryStoreService.WaitCategoryExclusion, sql);
     }
 

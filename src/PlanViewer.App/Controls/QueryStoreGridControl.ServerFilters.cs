@@ -47,6 +47,11 @@ public partial class QueryStoreGridControl : UserControl
         MinExecBox.Value = minExecutions;
         MinCpuBox.Value = minCpuMs;
         MinDurBox.Value = minDurationMs;
+        /* A promoted column filter goes with its threshold: once the box is empty, or says another
+           number, it would hide rows nothing on screen explains. */
+        DropPromotedColumnFilterUnless("Executions", minExecutions);
+        DropPromotedColumnFilterUnless("AvgCpu", minCpuMs);
+        DropPromotedColumnFilterUnless("AvgDuration", minDurationMs);
         _serverFilterState.SetMinExecutions(minExecutions);
         _serverFilterState.SetMinCpuMs(minCpuMs);
         _serverFilterState.SetMinDurationMs(minDurationMs);
@@ -59,7 +64,7 @@ public partial class QueryStoreGridControl : UserControl
         _serverFilterState.SetIgnorePlanIds(ignorePlanIds);
 
         RebuildChips();
-        await FetchPlansForRangeAsync();
+        await FetchForUserChangeAsync();
     }
 
     /// <summary>Clears all server filters, resets the panel inputs, and re-fetches.</summary>
@@ -67,10 +72,9 @@ public partial class QueryStoreGridControl : UserControl
     {
         _serverFilterState.Clear();
         ResetServerFilterPanelInputs();
-        foreach (var columnId in _promotedColumnFilters.Keys.ToList())
-            DropPromotedColumnFilter(columnId);
+        DropPromotedColumnFilters();
         RebuildChips();
-        await FetchPlansForRangeAsync();
+        await FetchForUserChangeAsync();
     }
 
     /// <summary>Removes the single criterion behind the clicked chip, clears its matching panel input, and re-fetches.</summary>
@@ -83,7 +87,7 @@ public partial class QueryStoreGridControl : UserControl
             if (ColumnForPromotedKind(kind) is { } columnId)
                 DropPromotedColumnFilter(columnId);
             RebuildChips();
-            await FetchPlansForRangeAsync();
+            await FetchForUserChangeAsync();
         }
     }
 
@@ -113,6 +117,22 @@ public partial class QueryStoreGridControl : UserControl
             _activeFilters.Remove(columnId);
             UpdateFilterButtonStyles();
         }
+    }
+
+    private void DropPromotedColumnFilters()
+    {
+        foreach (var columnId in _promotedColumnFilters.Keys.ToList())
+            DropPromotedColumnFilter(columnId);
+    }
+
+    /// <summary>Drops the column filter promoted on this column unless the box still holds the
+    /// threshold it was promoted as ("&gt; 0.5" is a box saying 0).</summary>
+    private void DropPromotedColumnFilterUnless(string columnId, long? boxValue)
+    {
+        if (_promotedColumnFilters.TryGetValue(columnId, out var promoted)
+            && !(double.TryParse(promoted.Value, out var typed)
+                 && boxValue == QueryStoreServerFilterState.FloorThreshold(typed)))
+            DropPromotedColumnFilter(columnId);
     }
 
     /// <summary>Reprojects the active criteria to chips and shows the strip only when at least one is active.</summary>
@@ -290,7 +310,7 @@ public partial class QueryStoreGridControl : UserControl
         }
 
         RebuildChips();
-        await FetchPlansForRangeAsync();
+        await FetchForUserChangeAsync();
     }
 
     /// <summary>

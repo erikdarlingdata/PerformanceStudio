@@ -144,8 +144,8 @@ public static class PlanStatements
     /// <summary>
     /// Whether <paramref name="statement"/> carries runtime figures: a QueryTimeStats element, or
     /// at least one operator with RunTimeInformation. The operator test is by presence, not by a
-    /// value above zero, because an actual plan from before SQL Server 2016, or a last-actual plan
-    /// from sys.dm_exec_query_plan_stats, has per-operator figures and no QueryTimeStats, and an
+    /// value above zero, because an actual plan from before SQL Server 2016 can have per-operator
+    /// figures and no QueryTimeStats, and an
     /// actual plan whose operators all read zero rows is still an actual plan.
     ///
     /// <para>This is the one definition of "actual plan": the analysis summary's flag and the
@@ -164,6 +164,31 @@ public static class PlanStatements
         while (pending.TryPop(out var node))
         {
             if (node.HasActualStats)
+                return true;
+            foreach (var child in node.Children)
+                pending.Push(child);
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The same test for a mapped statement, which is all the HTML export and the web viewer have.
+    /// ResultMapper gives an operator its actual figures exactly when the parser found
+    /// RunTimeInformation on it, so the two answers agree.
+    /// </summary>
+    public static bool HasActualStats(StatementResult statement)
+    {
+        if (statement.QueryTime != null)
+            return true;
+
+        var pending = new Stack<OperatorResult>();
+        if (statement.OperatorTree != null)
+            pending.Push(statement.OperatorTree);
+
+        while (pending.TryPop(out var node))
+        {
+            if (node.ActualRows != null)
                 return true;
             foreach (var child in node.Children)
                 pending.Push(child);

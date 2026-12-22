@@ -166,6 +166,10 @@ public static class BenefitScorer
                     }
                     break;
 
+                case "UDF Execution": // Rule 4, timing recorded on the statement only
+                    ScoreUdfWarning(warning, stmt.QueryUdfElapsedTimeMs, elapsedMs);
+                    break;
+
                     // Rules that cannot be quantified: leave MaxBenefitPercent as null
                     // Rule 18 (Compile Memory Exceeded), Rule 20 (Local Variables),
                     // Rule 27 (Optimize For Unknown)
@@ -197,7 +201,7 @@ public static class BenefitScorer
 
             if (warning.WarningType == "UDF Execution") // Rule 4
             {
-                ScoreUdfWarning(warning, node, elapsedMs);
+                ScoreUdfWarning(warning, node.UdfElapsedTimeMs, elapsedMs);
             }
             else if (warning.WarningType == "Filter Operator") // Rule 1
             {
@@ -239,11 +243,11 @@ public static class BenefitScorer
     /// <summary>
     /// Rule 4: UDF Execution — benefit is UDF elapsed time / statement elapsed.
     /// </summary>
-    private static void ScoreUdfWarning(PlanWarning warning, PlanNode node, long stmtElapsedMs)
+    private static void ScoreUdfWarning(PlanWarning warning, long udfElapsedMs, long stmtElapsedMs)
     {
-        if (stmtElapsedMs > 0 && node.UdfElapsedTimeMs > 0)
+        if (stmtElapsedMs > 0 && udfElapsedMs > 0)
         {
-            var benefit = (double)node.UdfElapsedTimeMs / stmtElapsedMs * 100;
+            var benefit = (double)udfElapsedMs / stmtElapsedMs * 100;
             warning.MaxBenefitPercent = Math.Round(Math.Min(100, benefit), 1);
         }
     }
@@ -602,7 +606,7 @@ public static class BenefitScorer
         var relevant = new List<OperatorWaitProfile>();
         foreach (var p in profiles)
         {
-            if (IsOperatorRelevantForCategory(p, category))
+            if (IsOperatorRelevantForWait(p, wait.WaitType, category))
                 relevant.Add(p);
         }
 
@@ -670,13 +674,33 @@ public static class BenefitScorer
         => WaitStatsConfig.IsExternal(waitType);
 
     /// <summary>
-    /// Determines if an operator is relevant for a given wait category.
+    /// How much of its DOP a statement used, 0 to 100: the speedup (CPU time over elapsed time) above
+    /// one thread, as a share of DOP minus one. External waits are taken out of the CPU time first,
+    /// because their time counts as CPU without doing the query's work. Null when the plan cannot say:
+    /// serial, or no CPU or elapsed time. The Plan Insights panel, the text report and the Advice
+    /// window all print this figure.
     /// </summary>
-    private static bool IsOperatorRelevantForCategory(OperatorWaitProfile profile, string category)
+    public static double? ParallelEfficiencyPercent(long cpuMs, long externalWaitMs, long elapsedMs, int dop)
+    {
+        if (dop <= 1 || elapsedMs <= 0 || cpuMs <= 0)
+            return null;
+
+        var speedup = (double)Math.Max(0, cpuMs - externalWaitMs) / elapsedMs;
+        return Math.Clamp((speedup - 1.0) / (dop - 1.0) * 100.0, 0, 100);
+    }
+
+    /// <summary>
+    /// Determines if an operator is relevant for a wait of the given type and category.
+    /// The IO_COMPLETION waits come from spills as much as from reads (<see cref="PlanAnalyzer.GetWaitLabel"/>),
+    /// so an operator that spills counts for them; the other I/O waits need physical reads.
+    /// </summary>
+    private static bool IsOperatorRelevantForWait(OperatorWaitProfile profile, string waitType, string category)
     {
         return category switch
         {
-            "I/O" => profile.HasPhysicalReads,
+            "I/O" => profile.HasPhysicalReads
+                     || (profile.HasSpill
+                         && waitType.Contains("IO_COMPLETION", StringComparison.OrdinalIgnoreCase)),
             "CPU" => profile.HasCpuWork,
             "Parallelism" => profile.IsExchange,
             "Hash" => profile.IsHashOperator,
@@ -725,6 +749,7 @@ public static class BenefitScorer
                     IsExchange = node.PhysicalOp == "Parallelism",
                     IsHashOperator = node.PhysicalOp.StartsWith("Hash", StringComparison.OrdinalIgnoreCase),
                     IsSortOperator = node.PhysicalOp.StartsWith("Sort", StringComparison.OrdinalIgnoreCase),
+                    HasSpill = node.Warnings.Any(w => w.SpillDetails != null),
                     HasTempDbActivity = node.Warnings.Any(w => w.SpillDetails != null)
                                      || node.PhysicalOp.Contains("Spool", StringComparison.OrdinalIgnoreCase)
                 });
@@ -777,6 +802,8 @@ public static class BenefitScorer
         public bool IsExchange { get; init; }
         public bool IsHashOperator { get; init; }
         public bool IsSortOperator { get; init; }
+        public bool HasSpill { get; init; }
+        /// <summary>A spill, or a spool, which writes to tempdb without spilling.</summary>
         public bool HasTempDbActivity { get; init; }
     }
 }

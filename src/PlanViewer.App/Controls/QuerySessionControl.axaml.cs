@@ -34,6 +34,9 @@ namespace PlanViewer.App.Controls;
 public partial class QuerySessionControl : UserControl
 {
     private readonly ICredentialService _credentialService;
+    /* What the current connection reads its login through: it holds the login the connection
+       opened with until the session connects again. A reconnect shows it in the dialog. */
+    private ICredentialService _sessionCredentials;
     private readonly ConnectionStore _connectionStore;
 
     /// <summary>
@@ -70,6 +73,13 @@ public partial class QuerySessionControl : UserControl
     public Encoding? SourceFileEncoding { get; set; }
 
     /// <summary>
+    /// SHA-256 of the bytes of <see cref="SourceFilePath"/> as this session last read or wrote
+    /// them, or null with no file behind it. Compared with the disk to see a change made outside
+    /// the app: the bytes and not the time, so a file that was only touched does not count.
+    /// </summary>
+    internal byte[]? SourceFileHash { get; set; }
+
+    /// <summary>
     /// The editor text as of the last load or save. A new session starts empty, so a
     /// never-saved scratch tab with anything typed into it is dirty too (#462).
     /// </summary>
@@ -104,6 +114,9 @@ public partial class QuerySessionControl : UserControl
 
     private ServerConnection? _serverConnection;
     private string? _connectionString;
+
+    /// <summary>What the session connects with, or null when it has no connection.</summary>
+    internal string? ConnectionString => _connectionString;
     private string? _selectedDatabase;
 
     /// <summary>
@@ -150,6 +163,7 @@ public partial class QuerySessionControl : UserControl
     public QuerySessionControl(ICredentialService credentialService, ConnectionStore connectionStore)
     {
         _credentialService = credentialService;
+        _sessionCredentials = credentialService;
         _connectionStore = connectionStore;
         InitializeComponent();
 
@@ -169,9 +183,9 @@ public partial class QuerySessionControl : UserControl
 
            The order is the order they LEAVE: Format first, then backwards along the row. It is
            deliberately the reverse of the XAML's, because what the row gives up is always its tail.
-           Connect, the server label, the database picker, Actual Plan and Est Plan are not in this
-           list at all — a query editor whose toolbar can lose the button that runs the query is not
-           a query editor, and the two plan verbs carry no icon to put in a menu anyway. */
+           Est Plan and then Actual Plan leave last, so that neither is ever cut by the edge of a
+           row too narrow for it (#944). F5 (outside a Query Store view), Ctrl+E and Ctrl+L
+           run them from the row or the menu. Connect, the server label and the database picker are not in this list. */
         var collapsible = new List<Helpers.ToolbarOverflow.Item>();
 
         void Collapsible(Button button, StreamGeometry icon, string label, Border? groupSeparator = null)
@@ -189,12 +203,22 @@ public partial class QuerySessionControl : UserControl
         Collapsible(RobotAdviceButton, Helpers.AppIcons.RobotAdvice, "Robot Advice");
         Collapsible(HumanAdviceButton, Helpers.AppIcons.HumanAdvice, "Human Advice", AdviceGroupSeparator);
 
+        // Text only, on the row and in the menu.
+        collapsible.Add(new Helpers.ToolbarOverflow.Item(ExecuteEstButton, null, "Est Plan"));
+        collapsible.Add(new Helpers.ToolbarOverflow.Item(ExecuteButton, null, "Actual Plan", ExecuteGroupSeparator));
+
         Overflow = Helpers.ToolbarOverflow.Attach(
             ToolbarScroll, ToolbarOverflowButton, new MenuFlyout(), collapsible);
 
         // Initialize editor with empty text so the document is ready
         QueryEditor.Text = "";
         ZoomBox.SelectedIndex = 2; // 100%
+        // The theme draws a placeholder at half strength. Here it is the editor's real size.
+        ZoomBox.TemplateApplied += (_, e) =>
+        {
+            if (e.NameScope.Find<TextBlock>("PlaceholderTextBlock") is { } placeholder)
+                placeholder.Opacity = 1;
+        };
 
         SetupSyntaxHighlighting();
         SetupEditorContextMenu();
@@ -206,7 +230,7 @@ public partial class QuerySessionControl : UserControl
         SetupViewBar();
         ApplySurface();
 
-        // Keybindings: F5/Ctrl+E for Execute, Ctrl+L for Estimated Plan
+        // Keybindings: F5/Ctrl+E for Execute, Ctrl+L for Estimated Plan. F5 refreshes in a Query Store view.
         KeyDown += OnKeyDown;
 
         // Ctrl+mousewheel for font zoom — use Tunnel so it fires before ScrollViewer consumes scroll-down
@@ -228,6 +252,11 @@ public partial class QuerySessionControl : UserControl
         QueryEditor.TextArea.TextEntered += OnTextEntered;
         QueryEditor.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, OnEditorEnterPreview,
             Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        QueryEditor.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, OnEditorEscapePreview,
+            Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        RunCancelButton.Content = Helpers.AppIcons.MakeContent(Helpers.AppIcons.Stop, "Cancel");
+
+        QueryEditor.Document.Changed += OnEditorDocumentChanged;
 
         // #462: every edit is a chance for the tab's modified marker to change, in both
         // directions — an undo back to the saved text clears it again.
@@ -239,7 +268,7 @@ public partial class QuerySessionControl : UserControl
             RefreshEmptyState();
         };
 
-        // Focus the editor when the control is attached to the visual tree
+        // Focus the editor, or the plan or view in its place, when the control is attached to the visual tree
         // Re-install TextMate if it was disposed on detach (tab switching disposes it)
         AttachedToVisualTree += (_, _) =>
         {
@@ -252,7 +281,7 @@ public partial class QuerySessionControl : UserControl
                same in a real window on Avalonia 11 and 12, invisible headlessly because no
                arbitration runs there). One Loaded-priority hop later the layout pass is done and
                the editor's claim sticks. */
-            Dispatcher.UIThread.Post(FocusEditor, DispatcherPriority.Loaded);
+            Dispatcher.UIThread.Post(FocusShown, DispatcherPriority.Loaded);
 
             /* The empty state's recent plans come off the owning window, which a session built
                moments ago cannot see yet. Attaching is when it can. */
@@ -343,9 +372,11 @@ public partial class QuerySessionControl : UserControl
 
 
     private bool IsAzureConnection =>
-        _serverConnection != null &&
-        (_serverConnection.ServerName.Contains(".database.windows.net", StringComparison.OrdinalIgnoreCase) ||
-         _serverConnection.ServerName.Contains(".database.azure.com", StringComparison.OrdinalIgnoreCase));
+        _serverConnection != null && IsAzureServer(_serverConnection);
+
+    private static bool IsAzureServer(ServerConnection connection) =>
+        connection.ServerName.Contains(".database.windows.net", StringComparison.OrdinalIgnoreCase) ||
+        connection.ServerName.Contains(".database.azure.com", StringComparison.OrdinalIgnoreCase);
 
 
     internal (AnalysisResult? Analysis, PlanViewerControl? Viewer) GetCurrentAnalysisWithViewer()

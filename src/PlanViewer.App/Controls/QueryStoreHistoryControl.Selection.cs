@@ -128,7 +128,7 @@ public partial class QueryStoreHistoryControl : UserControl
 			for (int i = 0; i < _historyData.Count; i++)
 			{
 				var row = _historyData[i];
-				var displayTime = TimeDisplayHelper.ConvertForDisplay(row.IntervalStartUtc, _serverOffset.Minutes);
+				var displayTime = TimeDisplayHelper.ConvertForDisplay(row.IntervalStartUtc, _serverOffset);
 				if (row.QueryPlanHash == bestPlanHash &&
 					Math.Abs((displayTime - clickedTime).TotalMinutes) < 1)
 				{
@@ -164,7 +164,7 @@ public partial class QueryStoreHistoryControl : UserControl
 		for (int i = 0; i < _historyData.Count; i++)
 		{
 			var row = _historyData[i];
-			var xVal = TimeDisplayHelper.ConvertForDisplay(row.IntervalStartUtc, _serverOffset.Minutes).ToOADate();
+			var xVal = TimeDisplayHelper.ConvertForDisplay(row.IntervalStartUtc, _serverOffset).ToOADate();
 			var yVal = GetMetricValue(row, tag);
 
 			if (xVal >= x1 && xVal <= x2 && yVal >= y1 && yVal <= y2)
@@ -238,8 +238,10 @@ public partial class QueryStoreHistoryControl : UserControl
 			if (found && _tooltipText != null && _tooltip != null)
 			{
 				var time = DateTime.FromOADate(bestPoint.X);
-				var metricLabel = (MetricSelector.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "";
-				_tooltipText.Text = $"{bestLabel}\n{metricLabel}: {bestPoint.Y:N2}\n{time:MM/dd HH:mm}";
+				var metric = MetricSelector.SelectedItem as ComboBoxItem;
+				var metricLabel = metric?.Content?.ToString() ?? "";
+				var metricValue = FormatMetricValue(metric?.Tag?.ToString() ?? "", bestPoint.Y);
+				_tooltipText.Text = $"{bestLabel}\n{metricLabel}: {metricValue}\n{time:MM/dd HH:mm}{TimeDisplayHelper.Suffix}";
 				_tooltip.IsOpen = true;
 			}
 			else

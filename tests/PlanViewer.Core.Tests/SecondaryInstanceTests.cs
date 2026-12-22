@@ -95,6 +95,31 @@ public class SecondaryInstanceTests
         });
     }
 
+    /// <summary>A launch that gave up waiting for a busy owner is a secondary with its files (#923).</summary>
+    [Fact]
+    public void ASecondaryOpensEveryFileItWasGiven()
+    {
+        AsSecondaryOverOwnerSession((window, owner) =>
+        {
+            var first = TempSql("SELECT 1 AS first_given;");
+            var second = TempSql("SELECT 2 AS second_given;");
+            try
+            {
+                window.OpenFromStartupArgs(new[] { "PerformanceStudio.exe", first, second });
+
+                var sessions = Sessions(window).ToList();
+                Assert.Single(sessions, s => s.SourceFilePath == first);
+                Assert.Single(sessions, s => s.SourceFilePath == second);
+                Assert.DoesNotContain(sessions, s => s.SourceFilePath == owner.SqlPath);
+            }
+            finally
+            {
+                File.Delete(first);
+                File.Delete(second);
+            }
+        });
+    }
+
     [Fact]
     public void ScratchTabsInASecondaryNeverTouchTheSavedListOrTheBufferFolder()
     {
@@ -230,12 +255,13 @@ public class SecondaryInstanceTests
     public void ANewInstanceLaunchBesideAnOwnerRunsAsASecondary()
     {
         var name = UniqueMutexName();
-        using var runningOwner = new Mutex(initiallyOwned: true, name, out var held);
-        Assert.True(held);
+        using var own = new OwnFolder();
+        using var runningOwner = SingleInstance.TryClaimSlot(name, own.Path);
+        Assert.NotNull(runningOwner);
 
         try
         {
-            PlanViewer.App.Program.ClaimSlotForNewInstance(name);
+            PlanViewer.App.Program.ClaimSlotForNewInstance(name, own.Path);
 
             Assert.True(SingleInstance.IsSecondaryInstance);
         }
@@ -249,6 +275,7 @@ public class SecondaryInstanceTests
     public void ANewInstanceLaunchWithNoOtherOwnerClaimsTheSlotAndRestoresNormally()
     {
         var name = UniqueMutexName();
+        using var own = new OwnFolder();
 
         HeadlessUi.Run(() =>
         {
@@ -256,14 +283,14 @@ public class SecondaryInstanceTests
             MainWindow? window = null;
             try
             {
-                PlanViewer.App.Program.ClaimSlotForNewInstance(name);
+                PlanViewer.App.Program.ClaimSlotForNewInstance(name, own.Path);
 
                 Assert.False(SingleInstance.IsSecondaryInstance, "the slot was free, so this launch owns it");
 
                 /* And it holds the slot now: the next launch finds the name taken and hands its
                    work over, which is the whole point of claiming it. */
-                using (var probe = new Mutex(initiallyOwned: false, name, out var created))
-                    Assert.False(created);
+                using (var second = SingleInstance.TryClaimSlot(name, own.Path))
+                    Assert.Null(second);
 
                 window = new MainWindow();
                 window.Show();
@@ -330,9 +357,10 @@ public class SecondaryInstanceTests
             try
             {
                 var name = UniqueMutexName();
-                using var runningOwner = new Mutex(initiallyOwned: true, name, out var held);
-                Assert.True(held);
-                PlanViewer.App.Program.ClaimSlotForNewInstance(name);
+                using var own = new OwnFolder();
+                using var runningOwner = SingleInstance.TryClaimSlot(name, own.Path);
+                Assert.NotNull(runningOwner);
+                PlanViewer.App.Program.ClaimSlotForNewInstance(name, own.Path);
                 Assert.True(SingleInstance.IsSecondaryInstance, "the slot is held, so this launch is a secondary");
 
                 try
@@ -406,6 +434,11 @@ public class SecondaryInstanceTests
         File.SetLastWriteTimeUtc(
             ScratchBufferStore.BufferPathFor(orphanId),
             DateTime.UtcNow - ScratchBufferStore.OrphanGracePeriod - TimeSpan.FromDays(1));
+        // And an earlier start saw it unreferenced long enough ago: the grace period is over.
+        File.WriteAllText(ScratchBufferStore.OrphanMarkerPathFor(orphanId), "");
+        File.SetLastWriteTimeUtc(
+            ScratchBufferStore.OrphanMarkerPathFor(orphanId),
+            DateTime.UtcNow - ScratchBufferStore.OrphanGracePeriod - TimeSpan.FromHours(1));
 
         var settings = AppSettingsService.Load();
         settings.OpenTabs.Clear();

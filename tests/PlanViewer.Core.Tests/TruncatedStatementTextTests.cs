@@ -26,6 +26,10 @@ public class TruncatedStatementTextTests
 {
     private const string CapturedQuery = "SELECT 'the full query the session actually ran';";
 
+    // The advice recovers a statement only from a text that holds the plan's short copy (#835).
+    private static readonly string CapturedLongQuery =
+        new string('x', PlanStatement.TruncationLengthThreshold) + " -- the rest of the query";
+
     // ---------------------------------------------------------------
     // Rule 39: say so on the plan
     // ---------------------------------------------------------------
@@ -69,9 +73,12 @@ public class TruncatedStatementTextTests
     {
         HeadlessUi.Run(() =>
         {
-            var viewer = LoadPlan("isnull_plan.sqlplan", Truncated, CapturedQuery);
+            var shortCopy = LoadPlan("isnull_plan.sqlplan", Truncated, queryText: null)
+                .CurrentPlan!.Batches[0].Statements[0].StatementText;
+            var captured = shortCopy + " -- the rest of the query";
+            var viewer = LoadPlan("isnull_plan.sqlplan", Truncated, captured);
 
-            Assert.Equal(CapturedQuery, OpenInEditorText(viewer));
+            Assert.Equal(captured, OpenInEditorText(viewer));
         });
     }
 
@@ -154,12 +161,12 @@ public class TruncatedStatementTextTests
     public void Advice_SingleTruncatedStatement_ShowsTheCapturedQuery()
     {
         var result = ResultMapper.Map(
-            SingleTruncatedPlan(), "query editor", capturedQueryText: CapturedQuery);
+            SingleTruncatedPlan(), "query editor", capturedQueryText: CapturedLongQuery);
 
-        Assert.Equal(CapturedQuery, Assert.Single(result.Statements).StatementText);
+        Assert.Equal(CapturedLongQuery, Assert.Single(result.Statements).StatementText);
 
         // The reported symptom, end to end: the Advice for Humans text carries the whole query.
-        Assert.Contains(CapturedQuery, TextFormatter.Format(result));
+        Assert.Contains(CapturedLongQuery, TextFormatter.Format(result));
     }
 
     /// <summary>
@@ -172,7 +179,7 @@ public class TruncatedStatementTextTests
     {
         var plan = SingleTruncatedPlan();
 
-        var recovered = ResultMapper.Map(plan, "query editor", capturedQueryText: CapturedQuery);
+        var recovered = ResultMapper.Map(plan, "query editor", capturedQueryText: CapturedLongQuery);
         var warning = Assert.Single(recovered.Statements[0].Warnings, w => w.Type == "Truncated Query Text");
         Assert.Contains("complete query", warning.Message);
 
@@ -194,9 +201,9 @@ public class TruncatedStatementTextTests
         });
         PlanAnalyzer.Analyze(plan);
 
-        var result = ResultMapper.Map(plan, "query editor", capturedQueryText: CapturedQuery);
+        var result = ResultMapper.Map(plan, "query editor", capturedQueryText: CapturedLongQuery);
 
-        Assert.All(result.Statements, s => Assert.NotEqual(CapturedQuery, s.StatementText));
+        Assert.All(result.Statements, s => Assert.NotEqual(CapturedLongQuery, s.StatementText));
 
         // Rule 39 fires per statement; none of them may claim the text was recovered.
         var warnings = result.Statements.SelectMany(s => s.Warnings)
@@ -224,9 +231,9 @@ public class TruncatedStatementTextTests
         });
         PlanAnalyzer.Analyze(plan);
 
-        var result = ResultMapper.Map(plan, "query editor", capturedQueryText: CapturedQuery);
+        var result = ResultMapper.Map(plan, "query editor", capturedQueryText: CapturedLongQuery);
 
-        Assert.NotEqual(CapturedQuery, Assert.Single(result.Statements).StatementText);
+        Assert.NotEqual(CapturedLongQuery, Assert.Single(result.Statements).StatementText);
     }
 
     /// <summary>
@@ -237,7 +244,12 @@ public class TruncatedStatementTextTests
     [Fact]
     public void Advice_RecoveredQuery_StillGetsParameterValuesSubstituted()
     {
-        var stmt = StatementOfLength(PlanStatement.TruncationLengthThreshold);
+        var stmt = new PlanStatement
+        {
+            StatementText = "SELECT c FROM t WHERE id = @p AND name = '"
+                + new string('x', PlanStatement.TruncationLengthThreshold),
+            StatementType = "SELECT"
+        };
         stmt.Parameters.Add(new PlanParameter
         {
             Name = "@p", CompiledValue = "(5)"
@@ -246,12 +258,12 @@ public class TruncatedStatementTextTests
         plan.Batches.Add(new PlanBatch { Statements = { stmt } });
         PlanAnalyzer.Analyze(plan);
 
-        var captured = "SELECT c FROM t WHERE id = @p;";
+        var captured = stmt.StatementText + "';";
         var result = ResultMapper.Map(plan, "query editor", capturedQueryText: captured);
 
         var mapped = Assert.Single(result.Statements);
         // ParameterSubstitution unwraps showplan's "(5)" to the bare literal.
-        Assert.Equal("SELECT c FROM t WHERE id = 5;", mapped.StatementText);
+        Assert.Equal(captured.Replace("@p", "5"), mapped.StatementText);
         Assert.Equal(captured, mapped.ParameterizedStatementText);
     }
 

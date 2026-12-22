@@ -166,14 +166,10 @@ internal static partial class AdviceContentBuilder
 
         // Parallel efficiency
         var dop = stmt.DegreeOfParallelism;
-        if (dop > 1 && stmt.QueryTime != null && stmt.QueryTime.ElapsedTimeMs > 0)
+        if (stmt.QueryTime != null && BenefitScorer.ParallelEfficiencyPercent(
+                stmt.QueryTime.CpuTimeMs, stmt.QueryTime.ExternalWaitMs,
+                stmt.QueryTime.ElapsedTimeMs, dop) is { } efficiency)
         {
-            var cpuMs = (double)stmt.QueryTime.CpuTimeMs;
-            var elapsedMs = (double)stmt.QueryTime.ElapsedTimeMs;
-            // efficiency = (cpu/elapsed - 1) / (dop - 1) * 100, clamped 0-100
-            var ratio = cpuMs / elapsedMs;
-            var efficiency = (ratio - 1.0) / (dop - 1.0) * 100.0;
-            efficiency = Math.Clamp(efficiency, 0, 100);
             var effBrush = efficiency < 50 ? CriticalBrush : (efficiency < 75 ? WarningBrush : InfoBrush);
             items.Add(($"\u26A0 {efficiency:F0}% parallel efficiency (DOP {dop})", effBrush));
         }
@@ -223,11 +219,14 @@ internal static partial class AdviceContentBuilder
             }
         }
 
-        // Warning counts by severity
-        var criticalCount = stmt.Warnings.Count(w => !w.IsSuppressed &&
-            w.Severity.Equals("Critical", StringComparison.OrdinalIgnoreCase));
-        var warningCount = stmt.Warnings.Count(w => !w.IsSuppressed &&
-            w.Severity.Equals("Warning", StringComparison.OrdinalIgnoreCase));
+        /* Warning counts by severity, from the list the card header counts: the statement's own
+           warnings and every operator's, without the suppressed ones. */
+        var live = CollectFindings(stmt)
+            .Select(f => f.Warning)
+            .Where(w => !w.IsSuppressed)
+            .ToList();
+        var criticalCount = live.Count(w => IsSeverity(w.Severity, "Critical"));
+        var warningCount = live.Count(w => IsSeverity(w.Severity, "Warning"));
         if (criticalCount > 0 || warningCount > 0)
         {
             var parts = new List<string>();
@@ -246,8 +245,7 @@ internal static partial class AdviceContentBuilder
         }
 
         // Spill warnings
-        var spillCount = stmt.Warnings.Count(w => !w.IsSuppressed &&
-            w.Type.Contains("Spill", StringComparison.OrdinalIgnoreCase));
+        var spillCount = live.Count(w => w.Type.Contains("Spill", StringComparison.OrdinalIgnoreCase));
         if (spillCount > 0)
         {
             items.Add(($"{spillCount} spill warning{(spillCount != 1 ? "s" : "")}", CriticalBrush));

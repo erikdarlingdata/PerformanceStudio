@@ -305,8 +305,13 @@ public class ScanRuleGateTests
     }
 
     [Fact]
-    public void TopAboveScan_PlainTop_OverUnorderedScan_Warns() =>
-        Assert.True(TopAboveScanFires(TopOver(Scan(ordered: false), topNSort: false)));
+    public void TopAboveScan_PlainTop_OverUnorderedScanWithPredicate_Warns()
+    {
+        var scan = Scan(ordered: false);
+        scan.Predicate = "[g].[dbo].[t].[b]=(1)";
+
+        Assert.True(TopAboveScanFires(TopOver(scan, topNSort: false)));
+    }
 
     [Fact]
     public void TopAboveScan_TopNSort_OverOrderedScan_StillWarns() =>

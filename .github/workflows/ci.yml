@@ -55,13 +55,12 @@ jobs:
               - '**/.editorconfig'
               - '**/.globalconfig'
               - '.github/workflows/ci.yml'
+              - '.github/actions/**'
               - '.github/scripts/run-core-tests-parallel.sh'
 
       - name: Setup .NET 10.0
         if: steps.filter.outputs.code == 'true'
-        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: 10.0.x
+        uses: ./.github/actions/setup-dotnet
 
       - name: Restore solution
         if: steps.filter.outputs.code == 'true'

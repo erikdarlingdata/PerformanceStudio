@@ -50,7 +50,7 @@ public class ServerUtcOffsetPerConnectionTests
     [InlineData(0)]
     public void ServerModeAddsTheOffsetItWasGiven(int minutes)
     {
-        var shown = TimeDisplayHelper.ConvertForDisplay(Noon, TimeDisplayMode.Server, minutes);
+        var shown = TimeDisplayHelper.ConvertForDisplay(Noon, TimeDisplayMode.Server, new ServerUtcOffset { Minutes = minutes });
 
         Assert.Equal(Noon.AddMinutes(minutes), shown);
     }
@@ -60,7 +60,7 @@ public class ServerUtcOffsetPerConnectionTests
     [InlineData(NewYork)]
     public void UtcModeShowsUtcWhateverOffsetItWasGiven(int minutes)
     {
-        var shown = TimeDisplayHelper.ConvertForDisplay(Noon, TimeDisplayMode.Utc, minutes);
+        var shown = TimeDisplayHelper.ConvertForDisplay(Noon, TimeDisplayMode.Utc, new ServerUtcOffset { Minutes = minutes });
 
         Assert.Equal(Noon, shown);
         Assert.Equal(DateTimeKind.Utc, shown.Kind);
@@ -71,7 +71,7 @@ public class ServerUtcOffsetPerConnectionTests
     [InlineData(NewYork)]
     public void LocalModeShowsThisMachinesTimeWhateverOffsetItWasGiven(int minutes)
     {
-        var shown = TimeDisplayHelper.ConvertForDisplay(Noon, TimeDisplayMode.Local, minutes);
+        var shown = TimeDisplayHelper.ConvertForDisplay(Noon, TimeDisplayMode.Local, new ServerUtcOffset { Minutes = minutes });
 
         Assert.Equal(Noon.ToLocalTime(), shown);
     }
@@ -87,10 +87,10 @@ public class ServerUtcOffsetPerConnectionTests
         {
             using var _ = new ServerMode();
 
-            Assert.Equal(Noon.AddMinutes(Berlin), TimeDisplayHelper.ConvertForDisplay(Noon, Berlin));
-            Assert.Equal(Noon.AddMinutes(NewYork), TimeDisplayHelper.ConvertForDisplay(Noon, NewYork));
-            Assert.Equal("14:00", TimeDisplayHelper.FormatForDisplay(Noon, Berlin, "HH:mm"));
-            Assert.Equal("07:00", TimeDisplayHelper.FormatForDisplay(Noon, NewYork, "HH:mm"));
+            Assert.Equal(Noon.AddMinutes(Berlin), TimeDisplayHelper.ConvertForDisplay(Noon, new ServerUtcOffset { Minutes = Berlin }));
+            Assert.Equal(Noon.AddMinutes(NewYork), TimeDisplayHelper.ConvertForDisplay(Noon, new ServerUtcOffset { Minutes = NewYork }));
+            Assert.Equal("14:00", TimeDisplayHelper.FormatForDisplay(Noon, new ServerUtcOffset { Minutes = Berlin }, "HH:mm"));
+            Assert.Equal("07:00", TimeDisplayHelper.FormatForDisplay(Noon, new ServerUtcOffset { Minutes = NewYork }, "HH:mm"));
         });
     }
 

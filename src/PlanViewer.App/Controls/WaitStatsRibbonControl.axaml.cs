@@ -103,7 +103,7 @@ public partial class WaitStatsRibbonControl : UserControl
 
         // ── Vertical dashed lines at day boundaries (midnight in the display mode) ──
         // Collected once and shared with the labels below, so a line and its date cannot disagree.
-        var dayIndices = DayBoundaries.Indices(allHours, ServerOffset.Minutes);
+        var dayIndices = DayBoundaries.Indices(allHours, ServerOffset);
         var dashBrush = TryFindBrush("SlicerLabelBrush", new SolidColorBrush(Color.Parse("#E4E6EB")));
         foreach (var i in dayIndices)
         {
@@ -177,10 +177,10 @@ public partial class WaitStatsRibbonControl : UserControl
 
                 var intervalStart = hour;
                 var intervalEnd = intervalStart.AddHours(1);
-                var startDisplay = TimeDisplayHelper.FormatForDisplay(intervalStart, ServerOffset.Minutes, "yyyy-MM-dd HH:mm");
+                var startDisplay = TimeDisplayHelper.FormatForDisplay(intervalStart, ServerOffset, "yyyy-MM-dd HH:mm");
                 var endDisplay = intervalStart.Date == intervalEnd.Date
-                    ? TimeDisplayHelper.FormatForDisplay(intervalEnd, ServerOffset.Minutes, "HH:mm")
-                    : TimeDisplayHelper.FormatForDisplay(intervalEnd, ServerOffset.Minutes, "yyyy-MM-dd HH:mm");
+                    ? TimeDisplayHelper.FormatForDisplay(intervalEnd, ServerOffset, "HH:mm")
+                    : TimeDisplayHelper.FormatForDisplay(intervalEnd, ServerOffset, "yyyy-MM-dd HH:mm");
                 var tipBlock = new TextBlock
                 {
                     Text = $"{cat}: {WaitRatioFormatter.Format(ratio)}\n{startDisplay} \u2013 {endDisplay}",
@@ -253,37 +253,38 @@ public partial class WaitStatsRibbonControl : UserControl
                 if (avgGapPx < 40) labelSkip = (int)Math.Ceiling(40.0 / avgGapPx);
             }
 
+            var labelsEnd = double.NegativeInfinity;
             for (int li = 0; li < dayIndices.Count; li += labelSkip)
             {
                 var i = dayIndices[li];
                 var dt = allHours[i];
                 var tb = new TextBlock
                 {
-                    Text = TimeDisplayHelper.FormatForDisplay(dt, ServerOffset.Minutes, "MM/dd"),
+                    Text = TimeDisplayHelper.FormatForDisplay(dt, ServerOffset, "MM/dd"),
                     FontSize = 8,
                     Foreground = labelBrush,
                 };
-                Canvas.SetLeft(tb, i * stepX + 2);
-                Canvas.SetTop(tb, h - PaddingBottom + 1);
-                RibbonCanvas.Children.Add(tb);
+                AxisLabels.Measure(RibbonCanvas, tb);
+                AxisLabels.Place(RibbonCanvas, tb, i * stepX + 2, h - PaddingBottom + 1, w, inset: 0, ref labelsEnd);
             }
         }
         else
         {
             // Fallback if no day boundary exists (range < 1 day)
             int labelInterval = Math.Max(1, n / 6);
+            var labelsEnd = double.NegativeInfinity;
             for (int i = 0; i < n; i += labelInterval)
             {
                 var dt = allHours[i];
                 var tb = new TextBlock
                 {
-                    Text = TimeDisplayHelper.FormatForDisplay(dt, ServerOffset.Minutes, "MM/dd HH:mm"),
+                    Text = TimeDisplayHelper.FormatForDisplay(dt, ServerOffset, "MM/dd HH:mm"),
                     FontSize = 8,
                     Foreground = labelBrush,
                 };
-                Canvas.SetLeft(tb, i * stepX);
-                Canvas.SetTop(tb, h - PaddingBottom + 1);
-                RibbonCanvas.Children.Add(tb);
+                // No line belongs to it, so it moves left rather than past the right edge.
+                var left = Math.Min(i * stepX, w - AxisLabels.Measure(RibbonCanvas, tb));
+                AxisLabels.Place(RibbonCanvas, tb, left, h - PaddingBottom + 1, w, inset: 0, ref labelsEnd);
             }
         }
     }

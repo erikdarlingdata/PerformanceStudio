@@ -48,13 +48,23 @@ public partial class PlanViewerControl : UserControl
 
         // Rows
         AddTooltipSection(stack, "Rows");
-        AddTooltipRow(stack, "Estimated Rows", MetricFormatter.FormatEstimatedRows(node.EstimateRows));
         if (node.HasActualStats)
         {
-            AddTooltipRow(stack, "Actual Rows", $"{node.ActualRows:N0}");
+            /* ActualRows is the total for all executions, so the estimate beside it is the total too, printed by the same
+               helpers as the operator box. The rows and words are the web viewer's (#886). */
+            var expectedRows = RowEstimateHelper.GetExpectedRows(node);
+            var (actualText, expectedText, _) = PlanRowAccuracy.PrintActualOfExpected(node.ActualRows, expectedRows);
+            AddTooltipRow(stack, "Actual Rows", actualText);
+            AddTooltipRow(stack, "Estimated Rows", expectedText);
+            if (expectedRows != node.EstimateRows)
+                AddTooltipRow(stack, "Estimated Rows Per Execution", MetricFormatter.FormatEstimatedRows(node.EstimateRows));
             if (node.ActualRowsRead > 0)
                 AddTooltipRow(stack, "Actual Rows Read", $"{node.ActualRowsRead:N0}");
             AddTooltipRow(stack, "Actual Executions", $"{node.ActualExecutions:N0}");
+        }
+        else
+        {
+            AddTooltipRow(stack, "Estimated Rows", MetricFormatter.FormatEstimatedRows(node.EstimateRows));
         }
 
         // Rebinds/Rewinds (spools and other operators with rebind/rewind data)
@@ -191,7 +201,7 @@ public partial class PlanViewerControl : UserControl
 
                 foreach (var (type, severity, count, maxBenefit) in distinct)
                 {
-                    var benefitSuffix = maxBenefit >= 0 ? $": up to {maxBenefit:N0}%" : "";
+                    var benefitSuffix = MetricFormatter.ShowsBenefit(maxBenefit, 0.5) ? $": up to {maxBenefit:N0}%" : "";
                     var label = count > 1 ? $"\u26A0 {type} ({count}){benefitSuffix}" : $"\u26A0 {type}{benefitSuffix}";
                     stack.Children.Add(new TextBlock
                     {

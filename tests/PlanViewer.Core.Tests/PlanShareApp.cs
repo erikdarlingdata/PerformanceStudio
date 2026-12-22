@@ -15,7 +15,8 @@ namespace PlanViewer.Core.Tests;
 /// </summary>
 internal sealed class PlanShareApp : WebApplicationFactory<UploadBudget>
 {
-    private readonly string _dataDir = Path.Combine(Path.GetTempPath(), "planshare-app-" + Guid.NewGuid().ToString("N"));
+    private readonly string _dataDir;
+    private readonly bool _keepDataDir;
     private readonly long? _maxDatabaseBytes;
     private readonly long? _dailyUploadBytes;
     private readonly long? _globalDailyUploadBytes;
@@ -28,9 +29,15 @@ internal sealed class PlanShareApp : WebApplicationFactory<UploadBudget>
     /// Hides the request's Content-Length from the server, as for a chunked upload. The test client
     /// works out a length for every body it sends, so this is the only way to send one without.
     /// </param>
+    /// <param name="dataDir">
+    /// A data folder the test owns, to start a server on a database that already exists, or to start a
+    /// second one on the same database. Dispose leaves it in place. Without it each server gets its own.
+    /// </param>
     public PlanShareApp(long? maxDatabaseBytes = null, long? dailyUploadBytes = null, bool dropContentLength = false, long? globalDailyUploadBytes = null,
-        int? maxConcurrentShares = null, long? dailyEventLimit = null, long? clientDailyEventLimit = null)
+        int? maxConcurrentShares = null, long? dailyEventLimit = null, long? clientDailyEventLimit = null, string? dataDir = null)
     {
+        _keepDataDir = dataDir is not null;
+        _dataDir = dataDir ?? Path.Combine(Path.GetTempPath(), "planshare-app-" + Guid.NewGuid().ToString("N"));
         _clientDailyEventLimit = clientDailyEventLimit;
         _maxConcurrentShares = maxConcurrentShares;
         _dailyEventLimit = dailyEventLimit;
@@ -83,6 +90,8 @@ internal sealed class PlanShareApp : WebApplicationFactory<UploadBudget>
             return;
         // The server's pooled connections keep plans.db open, which stops the delete on Windows
         SqliteConnection.ClearAllPools();
+        if (_keepDataDir)
+            return;
         try { Directory.Delete(_dataDir, recursive: true); }
         catch (IOException) { }
     }

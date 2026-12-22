@@ -25,9 +25,12 @@ public partial class PlanViewerControl : UserControl
     internal static string WaitRowText(long waitTimeMs, long waitCount) =>
         string.Create(CultureInfo.InvariantCulture, $"{waitTimeMs:N0} ms ({waitCount:N0} {(waitCount == 1 ? "wait" : "waits")})");
 
-    private void ShowWaitStats(List<WaitStatInfo> waits, List<WaitBenefit> benefits, bool isActualPlan)
+    private void ShowWaitStats(PlanStatement statement)
     {
+        var waits = statement.WaitStats;
+        var benefits = statement.WaitBenefits;
         WaitStatsContent.Children.Clear();
+        SetWaitStatsCardWidth(0);
 
         if (waits.Count == 0)
         {
@@ -35,9 +38,11 @@ public partial class PlanViewerControl : UserControl
             // The populated branch hangs the previous statement's totals on this tooltip;
             // without clearing it, an empty statement still answers hover with stale numbers.
             ToolTip.SetTip(WaitStatsHeader, null);
-            WaitStatsEmpty.Text = isActualPlan
-                ? "No wait stats recorded"
-                : "No wait stats (estimated plan)";
+            /* An actual plan with no QueryTimeStats may come from a server that records no waits,
+               so it does not say that none were recorded. */
+            WaitStatsEmpty.Text = !PlanStatements.HasActualStats(statement) ? "Estimated plan: no wait stats"
+                : statement.QueryTimeStats != null ? "No waits recorded"
+                : "No wait stats in this plan";
             WaitStatsEmpty.IsVisible = true;
             SetInsightQuiet(WaitStatsHeader, WaitStatsAccent, true);
             return;
@@ -141,7 +146,7 @@ public partial class PlanViewerControl : UserControl
             grid.Children.Add(durationText);
 
             // Benefit % (if available)
-            if (benefitLookup.TryGetValue(w.WaitType, out var benefitPct) && benefitPct > 0)
+            if (benefitLookup.TryGetValue(w.WaitType, out var benefitPct) && MetricFormatter.ShowsBenefit(benefitPct, 0.5))
             {
                 var benefitText = new TextBlock
                 {
@@ -162,6 +167,63 @@ public partial class PlanViewerControl : UserControl
 
         WaitStatsContent.Children.Add(grid);
 
+        /* A plan can load before the viewer is in a window, and the cells take the window's font when it is, so the
+           columns and the card are sized now and again when the grid is attached. */
+        SizeWaitStatsCard(grid);
+        grid.AttachedToVisualTree += (_, _) =>
+        {
+            if (WaitStatsContent.Children.Contains(grid))
+                SizeWaitStatsCard(grid);
+        };
+    }
+
+    /// <summary>The Wait Stats column's minimum, as the XAML sets it.</summary>
+    private const double WaitStatsCardDefaultMinWidth = 280;
+
+    /// <summary>The most a wait type name, or the header, adds to the width the card asks for. A longer name is cut with an
+    /// ellipsis and has its text in a tooltip, so one name cannot take the strip.</summary>
+    private const double WaitNameMaxWidth = 280;
+
+    private const int WaitStatsCardColumn = 4;
+
+    /// <summary>
+    /// Sizes the Wait Stats card to its rows, as <see cref="SizeParametersCard"/> does for Parameters: the card's column
+    /// is raised to what the four columns and the card's chrome need, and the strip scrolls sideways when the cards are
+    /// wider than the window. The two text columns share the card in the ratio of their texts, so neither is cut while
+    /// the other has room to spare.
+    /// </summary>
+    private void SizeWaitStatsCard(Grid grid)
+    {
+        // Name, bar, duration, benefit: the width of each column's widest cell, its margin included.
+        var widths = new double[4];
+        foreach (var cell in grid.Children)
+        {
+            cell.Measure(Size.Infinity);
+            var column = Grid.GetColumn(cell);
+            widths[column] = Math.Max(widths[column], Math.Ceiling(cell.DesiredSize.Width));
+        }
+
+        var nameWidth = Math.Min(widths[0], WaitNameMaxWidth);
+        if (nameWidth <= 0 || widths[2] <= 0)
+            return;
+
+        grid.ColumnDefinitions[0].Width = new GridLength(nameWidth, GridUnitType.Star);
+        grid.ColumnDefinitions[2].Width = new GridLength(widths[2], GridUnitType.Star);
+
+        WaitStatsHeader.Measure(Size.Infinity);
+        var headerWidth = Math.Min(Math.Ceiling(WaitStatsHeader.DesiredSize.Width), WaitNameMaxWidth);
+
+        var rowWidth = nameWidth + widths[1] + widths[2] + widths[3];
+        SetWaitStatsCardWidth(ParametersCardChrome + Math.Max(rowWidth, headerWidth));
+    }
+
+    /// <summary>Sets the Wait Stats column to hold at least <paramref name="needed"/> px (0 puts its minimum back).</summary>
+    private void SetWaitStatsCardWidth(double needed)
+    {
+        var minWidth = Math.Max(WaitStatsCardDefaultMinWidth, Math.Ceiling(needed));
+        var column = InsightsGrid.ColumnDefinitions[WaitStatsCardColumn];
+        if (column.MinWidth != minWidth)
+            column.MinWidth = minWidth;
     }
 
     private static string GetWaitCategory(string waitType)

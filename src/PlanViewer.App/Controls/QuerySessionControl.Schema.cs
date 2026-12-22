@@ -51,21 +51,20 @@ public partial class QuerySessionControl : UserControl
             switch (kind)
             {
                 case SchemaInfoKind.Indexes:
-                    var indexes = await SchemaQueryService.FetchIndexesAsync(_connectionString, lookupName, database);
-                    content = DdlScripter.FormatIndexes(objectName, indexes);
+                    content = await SchemaQueryService.FetchIndexScriptAsync(
+                        _connectionString, _contextMenuObject.ScriptName, lookupName, database);
                     tabLabel = $"Indexes — {objectName}";
                     break;
 
                 case SchemaInfoKind.TableDefinition:
-                    var columns = await SchemaQueryService.FetchColumnsAsync(_connectionString, lookupName, database);
-                    var tableIndexes = await SchemaQueryService.FetchIndexesAsync(_connectionString, lookupName, database);
-                    content = DdlScripter.FormatColumns(objectName, columns, tableIndexes);
+                    content = await SchemaQueryService.FetchDefinitionScriptAsync(
+                        _connectionString, _contextMenuObject.ScriptName, lookupName, database);
                     tabLabel = $"Table — {objectName}";
                     break;
 
                 case SchemaInfoKind.ObjectDefinition:
-                    var definition = await SchemaQueryService.FetchObjectDefinitionAsync(_connectionString, lookupName, database);
-                    content = definition ?? $"-- No definition found for {objectName}";
+                    content = await SchemaQueryService.FetchDefinitionScriptAsync(
+                        _connectionString, _contextMenuObject.ScriptName, lookupName, database);
                     tabLabel = $"Definition — {objectName}";
                     break;
 

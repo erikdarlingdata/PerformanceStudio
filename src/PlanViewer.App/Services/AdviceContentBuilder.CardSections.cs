@@ -110,7 +110,13 @@ internal static partial class AdviceContentBuilder
         var lines = new StackPanel();
         var sql = new BodyTextAccumulator();
         foreach (var line in statementText.Replace("\r\n", "\n").Split('\n'))
-            sql.AddLine(BuildSqlHighlightedLine(line));
+        {
+            /* The line's own margin would become a leading space in the merged block; the border
+               below is the indent here, and the text stays as the plan has it. */
+            var highlighted = BuildSqlHighlightedLine(line);
+            highlighted.Margin = default;
+            sql.AddLine(highlighted);
+        }
         sql.Flush(lines);
 
         return new Border
@@ -211,8 +217,8 @@ internal static partial class AdviceContentBuilder
             tags.Add(string.IsNullOrWhiteSpace(w.SuppressionReason)
                 ? "suppressed"
                 : $"suppressed: {w.SuppressionReason}");
-        if (w.MaxBenefitPercent.HasValue)
-            tags.Add($"up to {FormatBenefit(w.MaxBenefitPercent.Value)}% benefit");
+        if (MetricFormatter.ShowsBenefit(w.MaxBenefitPercent))
+            tags.Add($"up to {FormatBenefit(w.MaxBenefitPercent!.Value)}% benefit");
         if (tags.Count > 0)
         {
             head.Children.Add(new SelectableTextBlock
@@ -344,7 +350,7 @@ internal static partial class AdviceContentBuilder
             /* The benefit tag rides alongside the value rather than inside it: the bar is scaled
                from the value string, and the text view's tagged lines lose their bars for exactly
                that reason. */
-            var tag = benefits.TryGetValue(w.WaitType, out var pct)
+            var tag = benefits.TryGetValue(w.WaitType, out var pct) && MetricFormatter.ShowsBenefit(pct)
                 ? $" (up to {FormatBenefit(pct)}% benefit)"
                 : null;
             body.Children.Add(CreateWaitStatLine(w.WaitType, $"{w.WaitTimeMs:N0}ms", maxMs, tag));
@@ -402,7 +408,6 @@ internal static partial class AdviceContentBuilder
         CollectNodeTimings(stmt.OperatorTree, timings);
 
         var top = timings
-            .Where(t => t.OwnCpuMs > 0 || t.OwnElapsedMs > 0)
             .OrderByDescending(t => Math.Max(t.OwnCpuMs, t.OwnElapsedMs))
             .Take(5)
             .ToList();
@@ -456,18 +461,10 @@ internal static partial class AdviceContentBuilder
             var ownCpu = node.OwnCpuMs ?? 0;
             var ownElapsed = node.OwnElapsedMs ?? 0;
 
-            /* With CPU data present, elapsed-without-CPU is a cumulative timing artifact rather
-               than work this operator did. Without it (an estimated plan) elapsed is all there
-               is. */
-            if (node.ActualCpuMs.HasValue)
-            {
-                if (ownCpu > 0)
-                    timings.Add((node, ownCpu, ownElapsed));
-            }
-            else if (ownElapsed > 0)
-            {
-                timings.Add((node, 0, ownElapsed));
-            }
+            /* Own elapsed with no own CPU is a wait (the children are already subtracted), so it
+               counts, as it does in the report. */
+            if (ownCpu > 0 || ownElapsed > 0)
+                timings.Add((node, ownCpu, ownElapsed));
         }
 
         foreach (var child in node.Children)

@@ -18,6 +18,7 @@ using AvaloniaEdit;
 using AvaloniaEdit.CodeCompletion;
 using AvaloniaEdit.TextMate;
 using Microsoft.Data.SqlClient;
+using Microsoft.SqlServer.TransactSql.ScriptDom;
 using PlanViewer.App.Dialogs;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Interfaces;
@@ -48,9 +49,10 @@ public partial class QuerySessionControl : UserControl
             return;
         }
 
-        /* Extract database name from plan XML StmtSimple/@DatabaseContext if available,
-           otherwise fall back to the currently selected database */
-        var database = ExtractDatabaseFromPlanXml(planXml) ?? _selectedDatabase;
+        /* The database the tab was opened against, else the one the plan's object references
+           name, else the one the plan was made on (#810, #819). */
+        var (planDatabase, databaseNote) = PlanDatabase.Find(planXml);
+        var database = viewer.SourceDatabase ?? planDatabase ?? viewer.Origin?.Database ?? _selectedDatabase;
 
         var reproScript = ReproScriptBuilder.BuildReproScript(
             queryText,
@@ -58,7 +60,8 @@ public partial class QuerySessionControl : UserControl
             planXml,
             isolationLevel: null,
             source: "Performance Studio",
-            isAzureSqlDb: IsAzureConnection);
+            isAzureSqlDb: viewer.Origin is { } origin ? IsAzureServer(origin.Connection) : IsAzureConnection,
+            databaseNote: databaseNote);
 
         if (await ClipboardHelper.TrySetTextAsync(this, reproScript))
             SetStatus("Repro script copied to clipboard");
@@ -83,38 +86,7 @@ public partial class QuerySessionControl : UserControl
 
             if (errors != null && errors.Count > 0)
             {
-                var errorMessages = string.Join("\n", errors.Select(err => $"Line {err.Line}: {err.Message}"));
-                var dialog = new Window
-                {
-                    Title = "SQL Format Error",
-                    Width = 500,
-                    Height = 250,
-                    WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                    Icon = GetParentWindow().Icon,
-                    Background = (IBrush)this.FindResource("BackgroundBrush")!,
-                    Foreground = (IBrush)this.FindResource("ForegroundBrush")!,
-                    Content = new StackPanel
-                    {
-                        Margin = new Avalonia.Thickness(20),
-                        Children =
-                        {
-                            new TextBlock
-                            {
-                                Text = $"Could not format: {errors.Count} parse {(errors.Count == 1 ? "error" : "errors")}",
-                                FontWeight = Avalonia.Media.FontWeight.Bold,
-                                FontSize = 14,
-                                Margin = new Avalonia.Thickness(0, 0, 0, 10)
-                            },
-                            new TextBlock
-                            {
-                                Text = errorMessages,
-                                TextWrapping = TextWrapping.Wrap,
-                                FontSize = 12
-                            }
-                        }
-                    }
-                };
-                await dialog.ShowDialog(GetParentWindow());
+                await FormatErrorBox(errors).ShowDialog(GetParentWindow());
                 SetErrorStatus($"Format failed: {errors.Count} {(errors.Count == 1 ? "error" : "errors")}");
                 return;
             }
@@ -130,6 +102,41 @@ public partial class QuerySessionControl : UserControl
         {
             FormatButton.IsEnabled = true;
         }
+    }
+
+    /// <summary>The message box that lists why a script could not be formatted.</summary>
+    internal Window FormatErrorBox(IList<ParseError> errors)
+    {
+        var dialog = new Window
+        {
+            Title = "SQL Format Error",
+            Width = 500,
+            Height = 250,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Icon = GetParentWindow().Icon,
+            Background = (IBrush)this.FindResource("BackgroundBrush")!,
+            Foreground = (IBrush)this.FindResource("ForegroundBrush")!
+        };
+        Helpers.DialogKeys.SetMessage(dialog, this, new StackPanel
+        {
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = $"Could not format: {errors.Count} parse {(errors.Count == 1 ? "error" : "errors")}",
+                    FontWeight = Avalonia.Media.FontWeight.Bold,
+                    FontSize = 14,
+                    Margin = new Avalonia.Thickness(0, 0, 0, 10)
+                },
+                new TextBlock
+                {
+                    Text = string.Join("\n", errors.Select(err => $"Line {err.Line}: {err.Message}")),
+                    TextWrapping = TextWrapping.Wrap,
+                    FontSize = 12
+                }
+            }
+        });
+        return dialog;
     }
 
     /// <summary>

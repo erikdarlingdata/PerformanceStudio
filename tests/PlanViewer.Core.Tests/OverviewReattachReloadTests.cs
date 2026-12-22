@@ -105,11 +105,11 @@ public class OverviewReattachReloadTests
     }
 
     /// <summary>
-    /// Putting data on the time slicer raises its RangeChanged, whose handler cancels the load and
-    /// runs the slowest phase (metrics and wait stats for every database) on a token of its own —
-    /// while the cancelled load unwinds a dispatcher hop or two later. So on an ordinary load the
-    /// answer to "is anything running?" has to survive the load's own exit: a switch away during
-    /// that phase is the most likely one there is.
+    /// A range picked while a load reads its metrics cancels that load and runs the slowest phase
+    /// (metrics and wait stats for every database) again on a token of its own — while the
+    /// cancelled load unwinds a dispatcher hop or two later. So the answer to "is anything
+    /// running?" has to survive the load's own exit: a switch away during that phase is the most
+    /// likely one there is.
     /// </summary>
     [Fact]
     public void ReattachingRestartsARefreshAfterTheLoadThatStartedItHasUnwound()

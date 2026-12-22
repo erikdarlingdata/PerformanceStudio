@@ -82,8 +82,9 @@ public partial class PlanViewerControl : UserControl
         }
 
         // E7: rename the panel title for estimated plans
-        var isEstimated = statement.QueryTimeStats == null;
-        RuntimeSummaryTitle.Text = isEstimated ? "Predicted Runtime" : "Runtime Summary";
+        // An actual plan can have operator figures and no QueryTimeStats: it has no Elapsed or CPU rows.
+        var isActual = PlanStatements.HasActualStats(statement);
+        RuntimeSummaryTitle.Text = isActual ? "Runtime Summary" : "Predicted Runtime";
 
         var hasSpillInTree = statement.RootNode != null && HasSpillInPlanTree(statement.RootNode);
 
@@ -111,19 +112,12 @@ public partial class PlanViewerControl : UserControl
         {
             var dopText = statement.DegreeOfParallelism.ToString();
             string? dopBrushKey = null;
-            if (statement.QueryTimeStats != null &&
-                statement.QueryTimeStats.ElapsedTimeMs > 0 &&
-                statement.QueryTimeStats.CpuTimeMs > 0 &&
-                statement.DegreeOfParallelism > 1)
+            if (statement.QueryTimeStats != null && BenefitScorer.ParallelEfficiencyPercent(
+                    statement.QueryTimeStats.CpuTimeMs,
+                    statement.WaitStats.Where(w => BenefitScorer.IsExternalWait(w.WaitType)).Sum(w => w.WaitTimeMs),
+                    statement.QueryTimeStats.ElapsedTimeMs,
+                    statement.DegreeOfParallelism) is { } efficiency)
             {
-                long externalWaitMs = 0;
-                foreach (var w in statement.WaitStats)
-                    if (BenefitScorer.IsExternalWait(w.WaitType))
-                        externalWaitMs += w.WaitTimeMs;
-                var effectiveCpu = Math.Max(0, statement.QueryTimeStats.CpuTimeMs - externalWaitMs);
-                var speedup = (double)effectiveCpu / statement.QueryTimeStats.ElapsedTimeMs;
-                var efficiency = Math.Min(100.0, (speedup - 1.0) / (statement.DegreeOfParallelism - 1.0) * 100.0);
-                efficiency = Math.Max(0.0, efficiency);
                 dopText += $" ({efficiency:N0}% efficient)";
                 dopBrushKey = EfficiencyBrushKey(efficiency);
             }
@@ -159,6 +153,14 @@ public partial class PlanViewerControl : UserControl
                 AddRow("Memory grant",
                     $"{TextFormatter.FormatMemoryGrantKB(mg.GrantedMemoryKB)} granted, {TextFormatter.FormatMemoryGrantKB(mg.MaxUsedMemoryKB)} used ({grantPct:N0}%){spillTag}",
                     grantBrushKey);
+            }
+            else if (!isActual && mg.EstimatedDesiredMemoryKB > 0)
+            {
+                // Nothing is granted before the query runs. The same rows and words as HtmlExporter.
+                var desiredKB = mg.EstimatedDesiredMemoryKB;
+                AddRow("Memory (estimated)", $"{TextFormatter.FormatMemoryGrantKB(desiredKB)} desired");
+                if (mg.SerialRequiredMemoryKB > 0 && mg.SerialRequiredMemoryKB != desiredKB)
+                    AddRow("Serial required", TextFormatter.FormatMemoryGrantKB(mg.SerialRequiredMemoryKB));
             }
             else
             {
@@ -209,6 +211,7 @@ public partial class PlanViewerControl : UserControl
         }
         else
         {
+            RuntimeSummaryEmpty.Text = isActual ? "No runtime stats in this plan" : "Estimated plan: no runtime stats";
             RuntimeSummaryEmpty.IsVisible = true;
         }
         SetInsightQuiet(RuntimeSummaryTitle, RuntimeSummaryAccent, grid.Children.Count == 0);
@@ -280,6 +283,8 @@ public partial class PlanViewerControl : UserControl
         // Hardware
         if (m.CpuCount > 0)
             AddRow("Hardware", $"{m.CpuCount} CPUs, {m.PhysicalMemoryMB:N0} MB RAM");
+        else if (m.HardwareUnavailable)
+            AddRow("Hardware", ServerMetadata.NotReadNote);
 
         // Instance settings
         AddRow("MAXDOP", m.MaxDop.ToString());
@@ -289,6 +294,8 @@ public partial class PlanViewerControl : UserControl
         // Database
         if (m.Database != null)
             AddRow("Database", $"{m.Database.Name} (compat {m.Database.CompatibilityLevel})");
+        if (m.Database?.ScopedConfigsUnavailable == true)
+            AddRow("Scoped configs", ServerMetadata.NotReadNote);
 
         ServerContextContent.Children.Add(grid);
         ServerContextBorder.IsVisible = true;

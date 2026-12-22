@@ -39,6 +39,10 @@ public partial class QuerySessionControl : UserControl
 
     public void TriggerQueryStore() => QueryStore_Click(null, new RoutedEventArgs());
 
+    /// <summary>How the session asks whether Query Store is on. A seam for tests.</summary>
+    internal Func<string, Task<(bool Enabled, string? State, bool ReadOnlyReplica)>> QueryStoreEnabledFetcher { get; set; }
+        = connectionString => QueryStoreService.CheckEnabledAsync(connectionString);
+
     /// <summary>
     /// Creates a sub-tab with a standard header (label + optional extra buttons + close button).
     /// Returns the TabItem. The close button closes the document: it gives up what the content
@@ -110,7 +114,8 @@ public partial class QuerySessionControl : UserControl
 
     private async Task OpenQueryStoreForDatabaseAsync(string database, DateTime? initialStartUtc = null, DateTime? initialEndUtc = null)
     {
-        var connStr = _serverConnection!.GetConnectionString(_credentialService, database);
+        var connStr = TryBuildConnectionString(_serverConnection!, database);
+        if (connStr == null) return;
 
         // Check if Query Store is enabled
         SetStatus($"Checking Query Store on {database}...");
@@ -119,9 +124,8 @@ public partial class QuerySessionControl : UserControl
             var (enabled, state, readOnlyReplica) = await QueryStoreService.CheckEnabledAsync(connStr);
             if (!enabled)
             {
-                SetErrorStatus(readOnlyReplica
-                    ? $"{database} is a read-only replica with no Query Store data ({state ?? "unknown"}); enable it on the primary"
-                    : $"Query Store not enabled on {database} ({state ?? "unknown"})");
+                SetErrorStatus(Helpers.QueryStoreRefusalText.For(database, state, readOnlyReplica)
+                    + (readOnlyReplica ? "; enable it on the primary" : ""));
                 return;
             }
         }
@@ -161,7 +165,10 @@ public partial class QuerySessionControl : UserControl
     /// check that comes before it in both callers.
     /// </summary>
     internal QueryStoreGridControl NewQueryStoreGrid(string database, List<string> databases, bool supportsWaitStats) =>
-        new(_serverConnection!, _credentialService, _serverOffset, database, databases, supportsWaitStats);
+        new(_serverConnection!, _sessionCredentials, _serverOffset, database, databases, supportsWaitStats)
+        {
+            ServerFacts = _serverMetadata?.Clone()
+        };
 
     /// <summary>
     /// Puts a Query Store grid into the strip as a document and shows it.
@@ -204,12 +211,11 @@ public partial class QuerySessionControl : UserControl
         SetStatus("Checking Query Store...");
         try
         {
-            var (enabled, state, readOnlyReplica) = await QueryStoreService.CheckEnabledAsync(_connectionString);
+            var (enabled, state, readOnlyReplica) = await QueryStoreEnabledFetcher(_connectionString);
             if (!enabled)
             {
-                SetErrorStatus(readOnlyReplica
-                    ? $"Read-only replica with no Query Store data ({state ?? "unknown"}); enable it on the primary"
-                    : $"Query Store not enabled ({state ?? "unknown"})");
+                SetErrorStatus(Helpers.QueryStoreRefusalText.For(null, state, readOnlyReplica)
+                    + (readOnlyReplica ? "; enable it on the primary" : ""));
                 return;
             }
         }
@@ -232,7 +238,7 @@ public partial class QuerySessionControl : UserControl
         {
             try
             {
-                var connStr = _serverConnection!.GetConnectionString(_credentialService, _selectedDatabase!);
+                var connStr = _serverConnection!.GetConnectionString(_sessionCredentials, _selectedDatabase!);
                 supportsWaitStats = await QueryStoreService.IsWaitStatsCaptureEnabledAsync(connStr);
             }
             catch
@@ -240,6 +246,9 @@ public partial class QuerySessionControl : UserControl
                 supportsWaitStats = false;
             }
         }
+
+        // The grid reads the login as it is built.
+        if (TryBuildConnectionString(_serverConnection!, _selectedDatabase) == null) return;
 
         // Build database list from the current DatabaseBox
         var databases = DatabaseBox.Items.OfType<string>().ToList();
@@ -261,7 +270,9 @@ public partial class QuerySessionControl : UserControl
         /* The grid has its own database picker, independent of the toolbar's (E1) — remembered
            here, off the sender, so Get Actual Plan can later run a plan from this batch back
            against the database it actually came from rather than whatever the toolbar shows. */
-        var sourceDatabase = (sender as QueryStoreGridControl)?.Database;
+        var grid = sender as QueryStoreGridControl;
+        var sourceDatabase = grid?.Database;
+        var origin = grid?.Origin;
 
         int loaded = 0;
         var failures = new List<string>();
@@ -269,7 +280,7 @@ public partial class QuerySessionControl : UserControl
         {
             var tabLabel = $"QS {qsPlan.QueryId} / {qsPlan.PlanId}";
             if (AddPlanTab(qsPlan.PlanXml, qsPlan.QueryText, estimated: true, labelOverride: tabLabel,
-                    sourceDatabase: sourceDatabase, out var failure))
+                    sourceDatabase: sourceDatabase, origin, out var failure))
                 loaded++;
             else if (failure != null)
                 failures.Add(failure);
@@ -340,10 +351,16 @@ public partial class QuerySessionControl : UserControl
     {
         var plan = e.Plan;
         var tabLabel = $"QS {plan.QueryId} / {plan.PlanId}";
-        var sourceDatabase = (sender as QueryStoreHistoryControl)?.Database;
+        var history = sender as QueryStoreHistoryControl;
         AddPlanTab(plan.PlanXml, plan.QueryText, estimated: true, labelOverride: tabLabel,
-            sourceDatabase: sourceDatabase, out _);
+            sourceDatabase: history?.Database, history?.Origin, out _);
     }
+
+    /// <summary>
+    /// Raised when the session is closed for good (<see cref="ReleaseOnClose"/>), not when it moves
+    /// to a window or back. A History window it popped out subscribes while that window is open.
+    /// </summary>
+    private event Action? ClosedForGood;
 
     /// <summary>
     /// Detaches a history sub-tab into a standalone free-floating window.
@@ -367,7 +384,7 @@ public partial class QuerySessionControl : UserControl
         /* The window's title is the control's own heading, with the full hash. The tab header's
            label is shortened to fit a tab strip and cut the hash in a title bar; it is kept for
            the redock below, where it is a tab header again. */
-        return DetachedWindowHelper.ShowDetached(
+        var window = DetachedWindowHelper.ShowDetached(
             content,
             title: content.HeadingText,
             icon: mainWindow?.Icon,
@@ -388,5 +405,23 @@ public partial class QuerySessionControl : UserControl
                 if (c is QueryStoreHistoryControl hc)
                     hc.CancelFetch();
             });
+
+        // Outside the session, so the window has to pass F5 on.
+        window.KeyDown += content.OnWindowKeyDown;
+
+        /* With the session gone there is nothing to dock back into, and a plan opened from the
+           window would land in a tab nobody can see. The window itself stays. */
+        void OnSessionClosed()
+        {
+            DetachedWindowHelper.RemoveRedock(window);
+            content.PlanLoadRequested -= OnHistoryPlanLoadRequested;
+            content.DisablePlanLoad();
+        }
+
+        ClosedForGood += OnSessionClosed;
+        // Closed covers Re-dock as well as the window's own close button.
+        window.Closed += (_, _) => ClosedForGood -= OnSessionClosed;
+
+        return window;
     }
 }

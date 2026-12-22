@@ -149,7 +149,7 @@ public class QueryStoreSearchByTests
             grid.FindControl<TextBox>("IncludeQueryIdsBox")!.Text = "1,2";
             state.SetIncludeQueryIds(new long[] { 1, 2 });
 
-            Invoke(grid, "SwitchToDatabase", "other", "this is not a connection string");
+            Invoke(grid, "SwitchToDatabase", "other", "this is not a connection string", false);
 
             Assert.Equal(
                 new[] { ServerFilterKind.MinCpuMs, ServerFilterKind.QueryHash },
@@ -172,7 +172,7 @@ public class QueryStoreSearchByTests
             Invoke(grid, "RebuildChips");
             Assert.True(grid.FindControl<Control>("ChipStrip")!.IsVisible);
 
-            Invoke(grid, "SwitchToDatabase", "other", "this is not a connection string");
+            Invoke(grid, "SwitchToDatabase", "other", "this is not a connection string", false);
 
             Assert.True(StateOf(grid).IsEmpty);
             Assert.False(grid.FindControl<Control>("ChipStrip")!.IsVisible);

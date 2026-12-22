@@ -3,8 +3,11 @@ using System.Collections.Generic;
 using System.Linq;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using PlanViewer.Core.Output;
 
 namespace PlanViewer.App.Services;
@@ -102,14 +105,24 @@ internal static partial class AdviceContentBuilder
         {
             Chip(Plural(summary.TotalStatements, "statement"), AccentTokenBrush)
         };
-        if (summary.CriticalWarnings > 0)
-            stats.Add(Chip($"{summary.CriticalWarnings:N0} critical", CriticalBrush));
-        var nonCritical = Math.Max(0, summary.TotalWarnings - summary.CriticalWarnings);
-        if (nonCritical > 0)
-            stats.Add(Chip(Plural(nonCritical, "warning"), WarningBrush));
+        /* The counts the cards below are built from, so the strip is their sum: suppressed findings
+           out, info findings apart from warnings (#917). */
+        var live = analysis.Statements
+            .SelectMany(CollectFindings)
+            .Where(f => !f.Warning.IsSuppressed)
+            .ToList();
+        var critical = live.Count(f => IsSeverity(f.Warning.Severity, "Critical"));
+        var warning = live.Count(f => IsSeverity(f.Warning.Severity, "Warning"));
+        var info = live.Count - critical - warning;
+        if (critical > 0)
+            stats.Add(Chip($"{critical:N0} critical", CriticalBrush));
+        if (warning > 0)
+            stats.Add(Chip(Plural(warning, "warning"), WarningBrush));
+        if (info > 0)
+            stats.Add(Chip($"{info:N0} info", SeverityBrush("Info")));
         if (summary.MissingIndexes > 0)
             stats.Add(Chip(Plural(summary.MissingIndexes, "missing index", "missing indexes"), MissingIndexTokenBrush));
-        if (summary.TotalWarnings == 0 && summary.MissingIndexes == 0)
+        if (live.Count == 0 && summary.MissingIndexes == 0)
             stats.Add(Chip("nothing flagged", QuietTextBrush));
         stats.Add(Chip(summary.HasActualStats ? "actual stats" : "estimated plan", QuietTextBrush));
         body.Children.Add(ChipRow(stats));
@@ -176,6 +189,8 @@ internal static partial class AdviceContentBuilder
 
         if (ctx.CpuCount > 0)
             rows.Add(("Hardware", $"{ctx.CpuCount:N0} CPUs, {ctx.PhysicalMemoryMB:N0} MB RAM"));
+        else if (ctx.HardwareNote != null)
+            rows.Add(("Hardware", ctx.HardwareNote));
 
         rows.Add(("Instance",
             $"MAXDOP {ctx.MaxDop}, cost threshold {ctx.CostThresholdForParallelism}, " +
@@ -185,6 +200,8 @@ internal static partial class AdviceContentBuilder
         {
             var collation = string.IsNullOrWhiteSpace(db.CollationName) ? "" : $", {db.CollationName}";
             rows.Add(("Database", $"{db.Name} (compat {db.CompatibilityLevel}{collation})"));
+            if (db.ScopedConfigsNote != null)
+                rows.Add(("Scoped configs", db.ScopedConfigsNote));
         }
 
         var grid = new Grid
@@ -251,7 +268,7 @@ internal static partial class AdviceContentBuilder
             chips.Add(Chip("Forced parameterization ON", WarningBrush));
 
         foreach (var sc in db.NonDefaultScopedConfigs)
-            chips.Add(Chip($"{sc.Name} = {sc.Value}", WarningBrush));
+            chips.Add(Chip(sc.Describe(), WarningBrush));
 
         return chips;
     }
@@ -298,6 +315,8 @@ internal static partial class AdviceContentBuilder
             HorizontalContentAlignment = HorizontalAlignment.Stretch
         };
 
+        ToggleOnTextClick(expander, (Control)expander.Header);
+
         var accent = new Border { Width = 3, Background = edge };
         DockPanel.SetDock(accent, Dock.Left);
 
@@ -313,6 +332,64 @@ internal static partial class AdviceContentBuilder
             ClipToBounds = true,
             Child = layout
         };
+    }
+
+    /// <summary>How far the pointer may move between press and release for it still to be a click.</summary>
+    private const double ClickSlop = 4;
+
+    /// <summary>
+    /// Opens and closes a card on a click on its title, chips or query line. Those are selectable
+    /// text blocks, which take the press to start a selection, so the Expander's header button never
+    /// saw it and only the chevron and the gaps worked. The text stays selectable: a press that
+    /// moves, or leaves characters selected, is a selection and toggles nothing. A press that no
+    /// text block took reaches the header button, which toggles by itself. A double click selects a
+    /// word, so its second press takes back what the first click toggled.
+    /// </summary>
+    private static void ToggleOnTextClick(Expander expander, Control header)
+    {
+        SelectableTextBlock? pressedBlock = null;
+        var pressedAt = default(Avalonia.Point);
+        var toggledByLastClick = false;
+
+        header.AddHandler(InputElement.PointerPressedEvent, (_, e) =>
+        {
+            pressedBlock = null;
+            var undoToggle = toggledByLastClick && e.ClickCount > 1;
+            toggledByLastClick = false;
+            if (!e.Handled || !e.GetCurrentPoint(header).Properties.IsLeftButtonPressed)
+                return;
+
+            var block = (e.Source as Avalonia.Visual)?.FindAncestorOfType<SelectableTextBlock>(includeSelf: true);
+            // A "Node N" link in the query line goes to its operator and does only that.
+            if (block == null || IsOnNodeLink(block, e.GetPosition(block)))
+                return;
+
+            if (e.ClickCount > 1)
+            {
+                if (undoToggle)
+                    expander.IsExpanded = !expander.IsExpanded;
+                return;
+            }
+
+            pressedBlock = block;
+            pressedAt = e.GetPosition(header);
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+
+        header.AddHandler(InputElement.PointerReleasedEvent, (_, e) =>
+        {
+            var block = pressedBlock;
+            pressedBlock = null;
+            if (block == null || e.InitialPressMouseButton != MouseButton.Left)
+                return;
+
+            var moved = e.GetPosition(header) - pressedAt;
+            if (Math.Abs(moved.X) > ClickSlop || Math.Abs(moved.Y) > ClickSlop
+                || block.SelectionStart != block.SelectionEnd)
+                return;
+
+            expander.IsExpanded = !expander.IsExpanded;
+            toggledByLastClick = true;
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
     }
 
     /// <summary>

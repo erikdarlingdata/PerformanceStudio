@@ -534,4 +534,100 @@ public class ParameterSubstitutionTests
         Assert.StartsWith("SELECT COUNT(*) FROM [dbo].[T] [t] WHERE [t].[A]=52", result.Text);
         Assert.DoesNotContain("@", result.Text);
     }
+
+    [Theory]
+    [InlineData("SELECT TOP 1 @x = c FROM t WHERE d = @x", "SELECT TOP 1 @x = c FROM t WHERE d = 5")]
+    [InlineData("SELECT TOP (@x) @x = c FROM t", "SELECT TOP (5) @x = c FROM t")]
+    [InlineData("SELECT TOP (1) PERCENT @x = c FROM t WHERE d = @x", "SELECT TOP (1) PERCENT @x = c FROM t WHERE d = 5")]
+    [InlineData("SELECT TOP (1) WITH TIES @x = c FROM t WHERE d = @x ORDER BY c", "SELECT TOP (1) WITH TIES @x = c FROM t WHERE d = 5 ORDER BY c")]
+    [InlineData("SELECT DISTINCT TOP 1 @x = c FROM t WHERE d = @x", "SELECT DISTINCT TOP 1 @x = c FROM t WHERE d = 5")]
+    [InlineData("SELECT @x += c FROM t WHERE d = @x", "SELECT @x += c FROM t WHERE d = 5")]
+    [InlineData("SET @x -= @x", "SET @x -= 5")]
+    [InlineData("SET @x *= 2 + @x", "SET @x *= 2 + 5")]
+    [InlineData("SET @x /= @x", "SET @x /= 5")]
+    [InlineData("SET @x %= @x", "SET @x %= 5")]
+    [InlineData("SET @x &= @x", "SET @x &= 5")]
+    [InlineData("SET @x |= @x", "SET @x |= 5")]
+    [InlineData("UPDATE t SET c = 1, @x ^= @x", "UPDATE t SET c = 1, @x ^= 5")]
+    [InlineData("SELECT c FROM t WHERE @x = c AND @x - 1 > 0", "SELECT c FROM t WHERE 5 = c AND 5 - 1 > 0")]
+    public void AssignmentTargetsKeepTheirName(string text, string expected)
+    {
+        var result = ParameterSubstitution.Apply(text, new List<PlanParameter> { Param("@x", "(5)") });
+
+        Assert.Equal(expected, result.Text);
+    }
+
+    [Theory]
+    [InlineData(
+        "SELECT c FROM t WHERE a = @p OPTION (OPTIMIZE FOR (@p = 10))",
+        "SELECT c FROM t WHERE a = 5 /* OPTION (OPTIMIZE FOR (@p = 10)) */")]
+    [InlineData(
+        "SELECT c FROM t WHERE a = @p OPTION (OPTIMIZE FOR (@p = 10), RECOMPILE)",
+        "SELECT c FROM t WHERE a = 5 OPTION (/* OPTIMIZE FOR (@p = 10), */ RECOMPILE)")]
+    [InlineData(
+        "SELECT c FROM t WHERE a = @p OPTION (RECOMPILE, OPTIMIZE FOR (@p = 10))",
+        "SELECT c FROM t WHERE a = 5 OPTION (RECOMPILE/* , OPTIMIZE FOR (@p = 10) */)")]
+    [InlineData(
+        "SELECT c FROM t WHERE a = @p OPTION (MAXDOP 1, OPTIMIZE FOR (@p = 10), RECOMPILE)",
+        "SELECT c FROM t WHERE a = 5 OPTION (MAXDOP 1, /* OPTIMIZE FOR (@p = 10), */ RECOMPILE)")]
+    [InlineData(
+        "SELECT c FROM t WHERE a = @p option (optimize /* x */ for (@q UNKNOWN, @p = N'*/'));",
+        "SELECT c FROM t WHERE a = 5 option (optimize /* x */ for (@q UNKNOWN/* , @p = N'* /' */));")]
+    [InlineData(
+        "SELECT c FROM t WHERE a = @p OPTION (OPTIMIZE FOR (@p = 10), OPTIMIZE FOR (@p = 1))",
+        "SELECT c FROM t WHERE a = 5 /* OPTION (OPTIMIZE FOR (@p = 10)/ * , OPTIMIZE FOR (@p = 1) * /) */")]
+    [InlineData(
+        "SELECT c FROM t WHERE a = @p OPTION (OPTIMIZE FOR (@p = 10), OPTIMIZE FOR (@p = 1), RECOMPILE)",
+        "SELECT c FROM t WHERE a = 5 OPTION (/* OPTIMIZE FOR (@p = 10), */ /* OPTIMIZE FOR (@p = 1), */ RECOMPILE)")]
+    public void OptimizeForNamingAReplacedVariable_IsCommentedOut(string text, string expected)
+    {
+        var result = ParameterSubstitution.Apply(
+            text, new List<PlanParameter> { Param("@p", "(5)"), Param("@q", "(7)") });
+
+        Assert.Equal(expected, result.Text);
+        Assert.Equal(1, result.SubstitutionCount);
+    }
+
+    [Theory]
+    [InlineData("@q UNKNOWN, @p = 1", "@q UNKNOWN/* , @p = 1 */")]
+    [InlineData("@p = 1, @q UNKNOWN", "/* @p = 1, */ @q UNKNOWN")]
+    [InlineData("@q = 2, @p = 1, @r = N'a,b'", "@q = 2, /* @p = 1, */ @r = N'a,b'")]
+    [InlineData("@p = 1, @q = 2, @P UNKNOWN", "/* @p = 1, */ @q = 2/* , @P UNKNOWN */")]
+    [InlineData("@q = -2, @p = 1, @p UNKNOWN", "@q = -2/* , @p = 1, @p UNKNOWN */")]
+    public void OptimizeFor_OnlyTheReplacedItemsAreCommentedOut(string items, string expected)
+    {
+        var result = ParameterSubstitution.Apply(
+            $"SELECT c FROM t WHERE a = @p OPTION (OPTIMIZE FOR ({items}), RECOMPILE)",
+            new List<PlanParameter> { Param("@p", "(5)") });
+
+        Assert.Equal($"SELECT c FROM t WHERE a = 5 OPTION (OPTIMIZE FOR ({expected}), RECOMPILE)", result.Text);
+    }
+
+    [Theory]
+    // @h is declared in the list and only the hint names it: the list goes, so the item goes.
+    [InlineData("OPTIMIZE FOR (@h = 1)", "/* OPTION (OPTIMIZE FOR (@h = 1)) */")]
+    [InlineData("OPTIMIZE FOR (@h UNKNOWN, @local = 1)", "OPTION (OPTIMIZE FOR (/* @h UNKNOWN, */ @local = 1))")]
+    public void OptimizeForNamingADroppedParameter_IsCommentedOut(string hint, string expected)
+    {
+        var result = ParameterSubstitution.Apply(
+            $"(@p int, @h decimal(18,2))SELECT c FROM t WHERE a = @p OPTION ({hint})",
+            new List<PlanParameter> { Param("@p", "(5)") });
+
+        Assert.Equal($"SELECT c FROM t WHERE a = 5 {expected}", result.Text);
+    }
+
+    [Theory]
+    [InlineData(
+        "SELECT c FROM t WHERE a = @p OPTION (OPTIMIZE FOR (@q = 10))",
+        "SELECT c FROM t WHERE a = 5 OPTION (OPTIMIZE FOR (@q = 10))")]
+    [InlineData(
+        "SELECT c FROM t WHERE a = @p OPTION (OPTIMIZE FOR UNKNOWN, MAXDOP (1))",
+        "SELECT c FROM t WHERE a = 5 OPTION (OPTIMIZE FOR UNKNOWN, MAXDOP (1))")]
+    public void OptimizeForNamingNoReplacedVariable_IsLeftAlone(string text, string expected)
+    {
+        var result = ParameterSubstitution.Apply(
+            text, new List<PlanParameter> { Param("@p", "(5)"), Param("@q", "(7)") });
+
+        Assert.Equal(expected, result.Text);
+    }
 }

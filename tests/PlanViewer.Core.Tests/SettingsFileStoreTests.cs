@@ -45,6 +45,8 @@ public class SettingsFileStoreTests
         Assert.Equal(77, AppSettingsService.Load().QueryStoreSlicerDays);
 
         File.Delete(quarantined[0]);
+        // A start that moved its settings aside does not sweep scratch buffers; later tests need that gone.
+        AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
     }
 
     [Fact]

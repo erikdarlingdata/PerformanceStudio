@@ -4,7 +4,9 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using System.Threading;
 
 namespace PlanViewer.App.Services;
 
@@ -40,11 +42,30 @@ internal sealed class AppSettingsService
     /// </summary>
     private static bool _saveBlocked;
 
+    /// <summary>
+    /// Set by <see cref="Load"/> when the settings file was there and could not be used: locked,
+    /// or not parseable and moved aside. The open-tab list of that start is then empty because it
+    /// is unknown, so nothing may be deleted for being absent from it (#813). It stays set for
+    /// the rest of the process, like <see cref="_saveBlocked"/>.
+    /// </summary>
+    private static bool _savedTabsUnknown;
+
+    /// <summary>
+    /// Where the app keeps its settings when nothing has moved them. DoNotVerify: without it
+    /// .NET answers an empty string on Linux while <c>~/.local/share</c> does not exist yet, which
+    /// would make this a folder under the working directory.
+    /// </summary>
+    internal static string DefaultSettingsDirectory => Path.Combine(
+        Environment.GetFolderPath(
+            Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify),
+        "PerformanceStudio");
+
+    /// <summary>The settings folder in use now. Off Windows the single-instance slot is kept in it.</summary>
+    internal static string SettingsDirectory => SettingsDir;
+
     static AppSettingsService()
     {
-        SettingsDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "PerformanceStudio");
+        SettingsDir = DefaultSettingsDirectory;
         SettingsPath = Path.Combine(SettingsDir, "appsettings.json");
         OldFormatSettingsPath = Path.Combine(SettingsDir, "perfstudio_format_settings.json");
         ScratchDir = Path.Combine(SettingsDir, "scratch");
@@ -88,8 +109,16 @@ internal sealed class AppSettingsService
         // after the redirect reads the new one. A block belongs to the old path too — the
         // new one hasn't been read yet, let alone failed to read.
         _cached = null;
+        _baseline = null;
         _saveBlocked = false;
+        _savedTabsUnknown = false;
     }
+
+    /// <summary>
+    /// The settings as this process had them at its last <see cref="Load"/> or successful
+    /// <see cref="Save"/>, as JSON. Save writes only what differs from it.
+    /// </summary>
+    private static string? _baseline;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -136,10 +165,17 @@ internal sealed class AppSettingsService
             if (outcome == SettingsFileStore.ReadOutcome.Unreadable)
             {
                 _saveBlocked = true;
+                _savedTabsUnknown = true;
                 return new AppSettings();
             }
 
+            if (outcome == SettingsFileStore.ReadOutcome.Malformed)
+                _savedTabsUnknown = true;
+
             var settings = parsed ?? new AppSettings();
+
+            // Before the migrations and the clamps, so that what they change gets written.
+            _baseline = JsonSerializer.Serialize(settings, JsonOptions);
 
             // Settings written before the open-tab list held queries use the old key.
             // Ahead of MigrateFormatSettings, which can Save mid-load and would otherwise
@@ -154,6 +190,7 @@ internal sealed class AppSettingsService
             settings.QueryStoreTopLimit = Math.Clamp(settings.QueryStoreTopLimit, 1, 200);
             settings.MultiQsTopDbCount = Math.Clamp(settings.MultiQsTopDbCount, 2, 20);
             settings.QueryHistoryMaxPlans = Math.Clamp(settings.QueryHistoryMaxPlans, 1, 100);
+            settings.FormatOptions?.ClampNumbers();
 
             // Migrate installs still on the old default palette to the validated
             // colorblind-safe ramp. Only touches settings that exactly match the
@@ -161,12 +198,15 @@ internal sealed class AppSettingsService
             if (settings.MultiQsTopDbColors.SequenceEqual(LegacyTopDbColors, StringComparer.OrdinalIgnoreCase))
                 settings.MultiQsTopDbColors = new List<string>(DefaultTopDbColors);
 
+            ReplaceRepeatedTopDbColors(settings.MultiQsTopDbColors);
+
             _cached = settings;
             return settings;
         }
         catch (Exception ex)
         {
             Debug.WriteLine($"AppSettings: failed to load settings: {ex.Message}");
+            _savedTabsUnknown = true;
             return new AppSettings();
         }
     }
@@ -184,6 +224,12 @@ internal sealed class AppSettingsService
     /// </summary>
     internal static bool SaveBlocked => _saveBlocked;
 
+    /// <summary>
+    /// True once a <see cref="Load"/> could not use the settings file, so the saved open-tab list
+    /// is not known. The startup sweep of scratch buffers must not run then.
+    /// </summary>
+    internal static bool SavedTabsUnknown => _savedTabsUnknown;
+
     /// <summary>What the Settings window shows when <see cref="SaveBlocked"/> is set.</summary>
     internal static string SaveBlockedMessage =>
         $"Settings were not saved. {SettingsPath} could not be read earlier in this session, and saving now could replace it with default settings. Restart Performance Studio, then save again.";
@@ -194,17 +240,25 @@ internal sealed class AppSettingsService
     /// content this process has never actually seen. The Settings window reports that case
     /// through <see cref="SaveBlocked"/>.
     ///
-    /// <para>In a secondary instance (<see cref="SingleInstance.IsSecondaryInstance"/>) the
-    /// saved open-tab list is kept as the disk has it. The whole file is written, so the
-    /// settings object's list goes with it — and a secondary's copy is the one it read at its
-    /// own startup, long out of date next to the list the owner rewrites on every tab change.
-    /// Recent plans, the Settings dialog and the server-filter toggle all save through here.
-    /// The list is read off the disk just before the write, so the write hands back what the
-    /// owner last saved. An owner save that lands between that read and the write is still
-    /// lost; nothing locks the file across processes, and the gap is milliseconds. Every other
-    /// setting stays last-write-wins, which is what two instances on purpose has always meant
-    /// (see Program.Main). If the file cannot be read there is no list to keep, so the save is
-    /// skipped rather than written with a guess.</para>
+    /// <para>Only the top-level settings this process changed since its last <see cref="Load"/>
+    /// or save are written, over what is on disk now. Two instances share the file, and the whole
+    /// object would put back every value the other one has saved in the meantime. What this build
+    /// does not know about, a newer version's settings, stays too. A list, such as the colours,
+    /// and a nested object, such as format_options, each count as one setting: when both
+    /// instances edit one, the last writer's stays, also when they edited different format
+    /// options. A running instance does not reload what the other one saved.</para>
+    ///
+    /// <para>The recent plans are merged entry by entry: see <see cref="MergeRecentPlans"/>.</para>
+    ///
+    /// <para>The open-tab list, and the tab names with it, follow their own rule: the owner
+    /// always writes its own, and a secondary instance
+    /// (<see cref="SingleInstance.IsSecondaryInstance"/>) never writes them.</para>
+    ///
+    /// <para>The file is read just before the write. A save by the other instance that lands
+    /// between the two is still lost; nothing locks the file across processes, and the gap is
+    /// milliseconds. With no file, or one that will not parse (it is moved aside), the whole
+    /// object is written. A file that stays unreadable for a few tries is left alone: what it
+    /// holds is unknown, and this process's changes go out with its next save.</para>
     /// </summary>
     public static void Save(AppSettings settings)
     {
@@ -213,12 +267,17 @@ internal sealed class AppSettingsService
 
         try
         {
-            if (SingleInstance.IsSecondaryInstance && !TryAdoptSavedOpenTabs(settings))
+            var current = JsonSerializer.Serialize(settings, JsonOptions);
+            if (!TryReadForSave(out var onDisk))
                 return;
 
             Directory.CreateDirectory(SettingsDir);
-            var json = JsonSerializer.Serialize(settings, JsonOptions);
-            AtomicFile.WriteAllText(SettingsPath, json);
+            AtomicFile.WriteAllText(SettingsPath, ContentToWrite(onDisk, current, settings.RecentPlanChanges));
+            settings.RecentPlanChanges.Clear();
+
+            // This process's own values, not the merged file: a value the other instance changed
+            // would otherwise look like a change of this one at the next save, and be put back.
+            _baseline = current;
             _cached = settings;
         }
         catch
@@ -228,29 +287,132 @@ internal sealed class AppSettingsService
     }
 
     /// <summary>
-    /// Puts the open-tab list that is on disk right now into <paramref name="settings"/>, for a
-    /// secondary instance about to write the whole file (see <see cref="Save"/>). Read the way
-    /// <see cref="Load"/> reads, so a file that will not parse is moved aside rather than
-    /// overwritten. False when the file exists but cannot be read — the caller must not write.
+    /// Reads the settings file for <see cref="Save"/>, null when there is none to keep. Another
+    /// program can hold the file for a moment (the other instance, antivirus), so a failed read
+    /// is tried again. False when it stays unreadable.
     /// </summary>
-    private static bool TryAdoptSavedOpenTabs(AppSettings settings)
+    private static bool TryReadForSave(out JsonObject? onDisk)
     {
-        var outcome = SettingsFileStore.Read<AppSettings>(
-            SettingsPath,
-            nameof(AppSettingsService),
-            json => JsonSerializer.Deserialize<AppSettings>(json, JsonOptions),
-            out var onDisk);
+        const int tries = 3;
+        for (var attempt = 1; ; attempt++)
+        {
+            var outcome = SettingsFileStore.Read(
+                SettingsPath, nameof(AppSettingsService), ParseSettingsObject, out onDisk);
+            if (outcome != SettingsFileStore.ReadOutcome.Unreadable)
+                return true;
+            if (attempt == tries)
+                return false;
+            Thread.Sleep(30);
+        }
+    }
 
-        if (outcome == SettingsFileStore.ReadOutcome.Unreadable)
-            return false;
+    /// <summary>
+    /// What <see cref="Save"/> writes: <paramref name="onDisk"/> with this process's changes on
+    /// it, or the whole of <paramref name="current"/> when there is nothing on disk to keep.
+    /// </summary>
+    private static string ContentToWrite(JsonObject? onDisk, string current, RecentPlanChanges recent)
+    {
+        var mine = JsonNode.Parse(current)!.AsObject();
 
-        if (onDisk != null)
-            MigrateOpenTabs(onDisk);
+        if (onDisk == null)
+        {
+            if (!SingleInstance.IsSecondaryInstance)
+                return current;
 
-        // Missing, or unparseable and just moved aside: there is no list on disk to keep, and
-        // an empty one is a truer thing to write than a stale one.
-        settings.OpenTabs = onDisk?.OpenTabs ?? new List<string>();
-        return true;
+            // No list on disk to keep, and an empty one is truer than this process's stale one.
+            mine["open_tabs"] = new JsonArray();
+            mine["open_tab_names"] = new JsonObject();
+            return mine.ToJsonString(JsonOptions);
+        }
+
+        MoveLegacyOpenTabs(onDisk);
+
+        var before = _baseline == null ? new JsonObject() : JsonNode.Parse(_baseline)!.AsObject();
+        foreach (var name in mine.Select(p => p.Key).Union(before.Select(p => p.Key)).ToList())
+        {
+            if (name is not ("open_tabs" or "open_tab_names" or "recent_plans")
+                && !JsonNode.DeepEquals(mine[name], before[name]))
+            {
+                Put(onDisk, name, mine[name]);
+            }
+        }
+
+        MergeRecentPlans(onDisk, mine["recent_plans"], before["recent_plans"], recent);
+
+        if (!SingleInstance.IsSecondaryInstance)
+        {
+            Put(onDisk, "open_tabs", mine["open_tabs"]);
+            Put(onDisk, "open_tab_names", mine["open_tab_names"]);
+        }
+
+        return onDisk.ToJsonString(JsonOptions);
+
+        // A null is not serialized, so a setting with no value here leaves the file.
+        static void Put(JsonObject target, string name, JsonNode? value)
+        {
+            if (value == null)
+                target.Remove(name);
+            else
+                target[name] = value.DeepClone();
+        }
+    }
+
+    /// <summary>
+    /// Writes this process's changes to the recent plans onto the list on disk, which the other
+    /// instance may have changed since (#957). What this one added or opened since its last load or
+    /// save goes first, in its own order; what it removed or cleared leaves; the rest of the list
+    /// on disk follows in its order. With no change of its own the list on disk is not touched.
+    /// </summary>
+    private static void MergeRecentPlans(
+        JsonObject onDisk, JsonNode? mine, JsonNode? before, RecentPlanChanges changes)
+    {
+        var ignoreCase = StringComparer.OrdinalIgnoreCase;
+        var kept = Paths(mine);
+        var was = Paths(before);
+
+        var first = kept.Where(p => changes.Opened.Contains(p) || !was.Contains(p, ignoreCase)).ToList();
+        // An entry that fell off the end of the full list was not removed by the user.
+        var removed = was.Where(p => !kept.Contains(p, ignoreCase) && !changes.Trimmed.Contains(p)).ToList();
+        if (first.Count == 0 && removed.Count == 0)
+            return;
+
+        var merged = first
+            .Concat(Paths(onDisk["recent_plans"]).Where(p => !removed.Contains(p, ignoreCase)))
+            .Distinct(ignoreCase)
+            .Take(MaxRecentPlans);
+        onDisk["recent_plans"] = new JsonArray(merged.Select(p => (JsonNode?)p).ToArray());
+
+        static List<string> Paths(JsonNode? list) =>
+            list is JsonArray array ? array.Select(n => (string?)n).OfType<string>().ToList() : new();
+    }
+
+    /// <summary>
+    /// The settings file as raw properties, so that a save can keep the ones it does not change.
+    /// Throws for content <see cref="Load"/> could not use either, which moves the file aside.
+    /// </summary>
+    private static JsonObject? ParseSettingsObject(string json)
+    {
+        if (JsonSerializer.Deserialize<AppSettings>(json, JsonOptions) == null)
+            return null;
+
+        // One property at a time: a repeated key then takes the last value, as it does in Load.
+        var properties = new JsonObject();
+        using var document = JsonDocument.Parse(json);
+        foreach (var property in document.RootElement.EnumerateObject())
+            properties[property.Name] = JsonNode.Parse(property.Value.GetRawText());
+        return properties;
+    }
+
+    /// <summary>
+    /// <see cref="MigrateOpenTabs"/> for the file's own properties: the old key leaves the file
+    /// and its list is not lost, also when a secondary, which writes no list, is the one saving.
+    /// </summary>
+    private static void MoveLegacyOpenTabs(JsonObject onDisk)
+    {
+        if (onDisk["open_plans"] is JsonArray { Count: > 0 } legacy && onDisk["open_tabs"] is not JsonArray { Count: > 0 })
+            onDisk["open_tabs"] = legacy.DeepClone();
+
+        onDisk.Remove("open_plans");
     }
 
     /// <summary>
@@ -319,9 +481,17 @@ internal sealed class AppSettingsService
         // Insert at the front
         settings.RecentPlans.Insert(0, fullPath);
 
+        // Also when it was at the front already, where the list shows no change.
+        settings.RecentPlanChanges.Opened.Add(fullPath);
+        settings.RecentPlanChanges.Trimmed.Remove(fullPath);
+
         // Trim to max size
         if (settings.RecentPlans.Count > MaxRecentPlans)
-            settings.RecentPlans.RemoveRange(MaxRecentPlans, settings.RecentPlans.Count - MaxRecentPlans);
+        {
+            var extra = settings.RecentPlans.Count - MaxRecentPlans;
+            settings.RecentPlanChanges.Trimmed.UnionWith(settings.RecentPlans.GetRange(MaxRecentPlans, extra));
+            settings.RecentPlans.RemoveRange(MaxRecentPlans, extra);
+        }
     }
 
     /// <summary>
@@ -333,17 +503,44 @@ internal sealed class AppSettingsService
             string.Equals(p, filePath, StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>How many of <see cref="DefaultTopDbColors"/> are the original ramp.</summary>
+    private const int BaseTopDbColorCount = 8;
+
     /// <summary>
-    /// Default color palette for Multi QS Overview top databases. Eight hues from
-    /// the validated colorblind-safe categorical ramp (dark surface), in fixed CVD
-    /// order. Databases beyond the eighth fold into the neutral "Others" fill, so
-    /// no invented ninth hue is ever needed.
+    /// Default color palette for Multi QS Overview top databases, one for each database that
+    /// "Number of top databases" can name. The first eight are the validated colorblind-safe
+    /// categorical ramp (dark surface), in fixed CVD order. The other twelve are picked to differ
+    /// from those, from each other and from the grey of "Others" (#911); they are not all safe for
+    /// every kind of color vision.
     /// </summary>
     internal static readonly List<string> DefaultTopDbColors = new()
     {
         "#3987E5", "#199E70", "#C98500", "#008300",
         "#9085E9", "#E66767", "#D55181", "#D95926",
+        "#CCE442", "#7EEAFC", "#FCBAE4", "#00FC9C",
+        "#FCD29C", "#0096A8", "#9C9C60", "#F06CEA",
+        "#5ABA30", "#96C0FC", "#FCAE9C", "#00D2BA",
     };
+
+    /// <summary>
+    /// A slot after the eighth that holds the base color at its place in the cycle of eight is a
+    /// repeat, so two databases would share a color. It gets a default that is not in the list:
+    /// the one at its own index when free, else the first free one. Every other color stays.
+    /// </summary>
+    private static void ReplaceRepeatedTopDbColors(List<string> colors)
+    {
+        bool IsFree(string color) => !colors.Contains(color, StringComparer.OrdinalIgnoreCase);
+
+        for (var i = BaseTopDbColorCount; i < Math.Min(colors.Count, DefaultTopDbColors.Count); i++)
+        {
+            if (!string.Equals(colors[i], DefaultTopDbColors[i % BaseTopDbColorCount], StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            colors[i] = IsFree(DefaultTopDbColors[i])
+                ? DefaultTopDbColors[i]
+                : DefaultTopDbColors.FirstOrDefault(IsFree) ?? colors[i];
+        }
+    }
 
     /// <summary>
     /// The pre-dataviz default palette. Retained only so <see cref="Load"/> can
@@ -358,6 +555,25 @@ internal sealed class AppSettingsService
 }
 
 /// <summary>
+/// What adding recent plans did that the list itself does not show, kept for the next save's
+/// merge: see <see cref="AppSettingsService.Save"/>.
+/// </summary>
+internal sealed class RecentPlanChanges
+{
+    /// <summary>Added or opened again, so they go to the top of the list on disk.</summary>
+    public HashSet<string> Opened { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Fell off the end of the full list, which is not a removal by the user.</summary>
+    public HashSet<string> Trimmed { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public void Clear()
+    {
+        Opened.Clear();
+        Trimmed.Clear();
+    }
+}
+
+/// <summary>
 /// Serializable settings model for the application.
 /// </summary>
 internal sealed class AppSettings
@@ -367,12 +583,29 @@ internal sealed class AppSettings
     [JsonPropertyName("recent_plans")]
     public List<string> RecentPlans { get; set; } = new();
 
+    /// <summary>What <see cref="AppSettingsService.AddRecentPlan"/> did since the last save.</summary>
+    [JsonIgnore]
+    internal RecentPlanChanges RecentPlanChanges { get; set; } = new();
+
     /// <summary>
     /// Paths of the tabs that were open when the app last closed, reopened on the next start.
     /// Holds queries as well as plans, which is why it is no longer named for plans.
     /// </summary>
     [JsonPropertyName("open_tabs")]
     public List<string> OpenTabs { get; set; } = new();
+
+    /// <summary>
+    /// The names the user gave tabs, keyed by their <see cref="OpenTabs"/> entry. A field of its
+    /// own so that the list stays a list of strings, which an older version reads (#924).
+    /// </summary>
+    [JsonPropertyName("open_tab_names")]
+    public Dictionary<string, string> OpenTabNames
+    {
+        get => _openTabNames;
+        set => _openTabNames = value ?? new();
+    }
+
+    private Dictionary<string, string> _openTabNames = new();
 
     /// <summary>
     /// What <see cref="OpenTabs"/> was called before it held queries too. Read on load so an

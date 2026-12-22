@@ -43,9 +43,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup .NET 10.0
-        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: 10.0.x
+        uses: ./.github/actions/setup-dotnet
 
       # The snapshot script reads project.assets.json, which only exists after a restore. Every
       # restore here passes -p:NuGetAudit=false: with the audit gate on, a new high advisory fails

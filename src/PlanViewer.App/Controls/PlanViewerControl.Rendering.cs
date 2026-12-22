@@ -53,15 +53,17 @@ public partial class PlanViewerControl : UserControl
         var divergenceLimit = Math.Max(2.0, AppSettingsService.Load().AccuracyRatioDivergenceLimit);
         RenderEdges(statement.RootNode, divergenceLimit);
 
-        // Render nodes — pass total warning count to root node for badge
-        var allWarnings = new List<PlanWarning>();
-        CollectWarnings(statement.RootNode, allWarnings);
-        RenderNodes(statement.RootNode, divergenceLimit, allWarnings.Count(w => !w.IsSuppressed));
+        /* Render nodes. The root carries the badge, so it takes the findings the statement list counts for this
+           statement: its own and every operator's, without the suppressed ones. */
+        var findings = statement.PlanWarnings.ToList();
+        CollectWarnings(statement.RootNode, findings);
+        findings.RemoveAll(w => w.IsSuppressed);
+        RenderNodes(statement.RootNode, divergenceLimit, findings);
 
         // Update banners
         ShowMissingIndexes(statement.MissingIndexes);
         ShowParameters(statement);
-        ShowWaitStats(statement.WaitStats, statement.WaitBenefits, statement.QueryTimeStats != null);
+        ShowWaitStats(statement);
         ShowRuntimeSummary(statement);
         UpdateInsightsHeader();
 
@@ -79,9 +81,9 @@ public partial class PlanViewerControl : UserControl
             Avalonia.Threading.Dispatcher.UIThread.Post(RenderMinimap, Avalonia.Threading.DispatcherPriority.Loaded);
     }
 
-    private void RenderNodes(PlanNode node, double divergenceLimit, int totalWarningCount = -1)
+    private void RenderNodes(PlanNode node, double divergenceLimit, List<PlanWarning>? statementFindings = null)
     {
-        var visual = CreateNodeVisual(node, divergenceLimit, totalWarningCount);
+        var visual = CreateNodeVisual(node, divergenceLimit, statementFindings);
         Canvas.SetLeft(visual, node.X);
         Canvas.SetTop(visual, node.Y);
         PlanCanvas.Children.Add(visual);
@@ -90,7 +92,7 @@ public partial class PlanViewerControl : UserControl
             RenderNodes(child, divergenceLimit);
     }
 
-    private Border CreateNodeVisual(PlanNode node, double divergenceLimit, int totalWarningCount = -1)
+    private Border CreateNodeVisual(PlanNode node, double divergenceLimit, List<PlanWarning>? statementFindings = null)
     {
         var isExpensive = node.IsExpensive;
 
@@ -117,19 +119,10 @@ public partial class PlanViewerControl : UserControl
         // Map border to node (replaces WPF Tag)
         _nodeBorderMap[border] = node;
 
-        // Tooltip — root node gets all collected warnings so the tooltip shows them
-        if (totalWarningCount > 0)
-        {
-            var allWarnings = new List<PlanWarning>();
-            if (_currentStatement != null)
-                allWarnings.AddRange(_currentStatement.PlanWarnings);
-            CollectWarnings(node, allWarnings);
-            ToolTip.SetTip(border, BuildNodeTooltipContent(node, allWarnings));
-        }
-        else
-        {
-            ToolTip.SetTip(border, BuildNodeTooltipContent(node));
-        }
+        // Tooltip: the root lists every finding of the statement, the info ones too
+        ToolTip.SetTip(border, statementFindings is { Count: > 0 }
+            ? BuildNodeTooltipContent(node, statementFindings)
+            : BuildNodeTooltipContent(node));
 
         // Click to select + show properties
         border.PointerPressed += Node_Click;
@@ -313,16 +306,7 @@ public partial class PlanViewerControl : UserControl
             // the percentage ("1 of 1 (89%)").
             var accuracyRatio = RowEstimateHelper.GetRowAccuracyRatio(node);
             IBrush rowBrush = (accuracyRatio < 1.0 / divergenceLimit || accuracyRatio > divergenceLimit) ? OrangeRedBrush : fgBrush;
-            stack.Children.Add(new TextBlock
-            {
-                Text = PlanRowAccuracy.FormatActualOfExpected(node.ActualRows, RowEstimateHelper.GetExpectedRows(node)),
-                FontSize = 10,
-                Foreground = rowBrush,
-                TextAlignment = TextAlignment.Center,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = PlanLayoutEngine.NodeWidth - 16
-            });
+            stack.Children.Add(BuildNodeRowLine(node.ActualRows, RowEstimateHelper.GetExpectedRows(node), rowBrush));
         }
 
         // Object name -- show full object name, wrap if needed
@@ -341,8 +325,9 @@ public partial class PlanViewerControl : UserControl
             stack.Children.Add(objBlock);
         }
 
-        // Total warning count badge on root node
-        if (totalWarningCount > 0)
+        // Findings badge on the root node: warnings as the statement list counts them, else the info findings
+        var warningCount = statementFindings?.Count(w => w.Severity != PlanWarningSeverity.Info) ?? 0;
+        if (warningCount > 0)
         {
             var badgeRow = new StackPanel
             {
@@ -360,7 +345,7 @@ public partial class PlanViewerControl : UserControl
             });
             badgeRow.Children.Add(new TextBlock
             {
-                Text = $"{totalWarningCount} warning{(totalWarningCount == 1 ? "" : "s")}",
+                Text = $"{warningCount} warning{(warningCount == 1 ? "" : "s")}",
                 FontSize = 12,
                 FontWeight = FontWeight.SemiBold,
                 Foreground = OrangeBrush,
@@ -368,9 +353,97 @@ public partial class PlanViewerControl : UserControl
             });
             stack.Children.Add(badgeRow);
         }
+        else if (statementFindings is { Count: > 0 })
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = $"{statementFindings.Count} info",
+                FontSize = 12,
+                FontWeight = FontWeight.SemiBold,
+                Foreground = WarningSeverityBrush(PlanWarningSeverity.Info),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 2, 0, 0)
+            });
+        }
 
         border.Child = stack;
         return border;
+    }
+
+    private const double NodeRowLineFontSize = 10;
+
+    /// <summary>The text room in an operator box.</summary>
+    private const double NodeTextRoom = PlanLayoutEngine.NodeWidth - 16;
+
+    /// <summary>
+    /// The "actual of estimated (percent)" line of an operator box. It is never trimmed, because a cut percentage reads
+    /// as another number: when the full counts do not fit the box they are written short, and when even that does not fit,
+    /// the line is set in smaller type. The tooltip has the full counts.
+    /// </summary>
+    private static TextBlock BuildNodeRowLine(double actualRows, double expectedRows, IBrush brush)
+    {
+        var (actual, expected, percent) = PlanRowAccuracy.PrintActualOfExpected(actualRows, expectedRows);
+        var suffix = percent == null ? "" : $" ({percent}%)";
+        var full = $"{actual} of {expected}{suffix}";
+        var compact = $"{CompactRowCount(actualRows, actual)} of {CompactRowCount(expectedRows, expected)}{suffix}";
+
+        var line = new TextBlock
+        {
+            FontSize = NodeRowLineFontSize,
+            Foreground = brush,
+            TextAlignment = TextAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+
+        /* A plan can load before the viewer is in a window, and the text takes the window's font when it is, so the line
+           is fitted now and again when it is attached. */
+        FitNodeRowLine(line, full, compact);
+        line.AttachedToVisualTree += (_, _) => FitNodeRowLine(line, full, compact);
+        return line;
+    }
+
+    private static void FitNodeRowLine(TextBlock line, string full, string compact)
+    {
+        double Width()
+        {
+            line.Measure(Size.Infinity);
+            return line.DesiredSize.Width;
+        }
+
+        line.FontSize = NodeRowLineFontSize;
+        line.Text = full;
+        if (Width() <= NodeTextRoom)
+            return;
+
+        line.Text = compact;
+        var width = Width();
+        if (width > NodeTextRoom)
+            line.FontSize = Math.Floor(NodeRowLineFontSize * NodeTextRoom / width * 10) / 10;
+    }
+
+    /// <summary>
+    /// A row count in few characters: "681", "12.3K", "7.39M", "2.15B". Under 100 the printed text stays, since its
+    /// decimals are what make it agree with the percentage, and under 10,000 a suffix would save nothing.
+    /// </summary>
+    private static string CompactRowCount(double value, string printed)
+    {
+        if (value < 100)
+            return printed;
+        if (value < 10_000)
+            return value.ToString("N0");
+
+        ReadOnlySpan<char> units = "KMBT";
+        var scaled = value / 1000;
+        var unit = 0;
+        // 999.5 and up rounds to 1,000, which is one of the next unit.
+        while (scaled >= 999.5 && unit < units.Length - 1)
+        {
+            scaled /= 1000;
+            unit++;
+        }
+
+        var format = scaled >= 100 ? "N0" : scaled >= 10 ? "0.#" : "0.##";
+        return scaled.ToString(format) + units[unit];
     }
 
     private void RenderEdges(PlanNode node, double divergenceLimit)

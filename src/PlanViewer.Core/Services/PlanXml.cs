@@ -67,9 +67,54 @@ internal static class PlanXml
     private static XmlException TooLarge() => new(
         $"Plan XML exceeds the supported size limit of {MaxCharacters.ToString("N0", CultureInfo.InvariantCulture)} characters.");
 
+    /// <summary>How many bytes at the start of a file <see cref="UnmarkedUtf16"/> looks at.</summary>
+    private const int Utf16SniffBytes = 256;
+
     /// <summary>
-    /// Reads a plan file as text, the way File.ReadAllText does (UTF-8 unless a byte order mark
-    /// says otherwise), but refuses a file that is too large before it reads any of it, and stops
+    /// The encoding of UTF-16 text that has no byte order mark, or null when the bytes do not
+    /// start as such text does (#924). Its first bytes, up to 256, are characters from U+0001 to
+    /// U+00FF (ASCII and accented Latin letters) as UTF-16 writes them: every second byte is
+    /// zero and the others are not, in either byte order. The encoding writes no byte order
+    /// mark, so a file saved with it stays as it came.
+    /// The .sql readers and the plan readers all ask here.
+    /// </summary>
+    /// <param name="bytes">The whole file, or at least its first 256 bytes.</param>
+    internal static System.Text.UnicodeEncoding? UnmarkedUtf16(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length < 2 || bytes.Length % 2 != 0)
+            return null;
+
+        var littleEndian = true;
+        var bigEndian = true;
+        for (var i = 0; i < Math.Min(bytes.Length, Utf16SniffBytes); i += 2)
+        {
+            littleEndian &= bytes[i] != 0 && bytes[i + 1] == 0;
+            bigEndian &= bytes[i] == 0 && bytes[i + 1] != 0;
+        }
+
+        if (!littleEndian && !bigEndian)
+            return null;
+
+        return new System.Text.UnicodeEncoding(bigEndian, byteOrderMark: false);
+    }
+
+    /// <summary>
+    /// A reader over a seekable stream of plan bytes, which it closes: the encoding a byte order
+    /// mark declares, else UTF-16 by <see cref="UnmarkedUtf16"/>, else UTF-8.
+    /// </summary>
+    private static StreamReader PlanReader(Stream input)
+    {
+        Span<byte> start = stackalloc byte[Utf16SniffBytes];
+        var read = input.ReadAtLeast(start, start.Length, throwOnEndOfStream: false);
+        input.Position = 0;
+
+        System.Text.Encoding encoding = UnmarkedUtf16(start[..read]) ?? System.Text.Encoding.UTF8;
+        return new StreamReader(input, encoding, detectEncodingFromByteOrderMarks: true);
+    }
+
+    /// <summary>
+    /// Reads a plan file as text: UTF-8, unless a byte order mark says otherwise or the file is
+    /// UTF-16 without one. Refuses a file that is too large before it reads any of it, and stops
     /// reading at <see cref="MaxCharacters"/> characters. Throws the same <see cref="XmlException"/>
     /// as <see cref="Parse"/> for a plan that is too large.
     /// </summary>
@@ -77,7 +122,8 @@ internal static class PlanXml
     {
         if (new FileInfo(path).Length > MaxFileBytes)
             throw TooLarge();
-        using var reader = new StreamReader(path, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        using var file = File.OpenRead(path);
+        using var reader = PlanReader(file);
         return ReadLimited(reader);
     }
 
@@ -86,7 +132,29 @@ internal static class PlanXml
     {
         if (new FileInfo(path).Length > MaxFileBytes)
             throw TooLarge();
-        using var reader = new StreamReader(path, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        using var file = File.OpenRead(path);
+        using var reader = PlanReader(file);
+        return await ReadLimitedAsync(reader, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Reads plan XML from a stream that has no length to check first, such as standard input. It
+    /// finds the encoding as <see cref="ReadFileAsync"/> does and keeps the same two limits.
+    /// </summary>
+    internal static async Task<string> ReadStreamAsync(Stream input, CancellationToken cancellationToken = default)
+    {
+        using var bytes = new MemoryStream();
+        var buffer = new byte[81920];
+        int read;
+        while ((read = await input.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            if (bytes.Length + read > MaxFileBytes)
+                throw TooLarge();
+            bytes.Write(buffer, 0, read);
+        }
+
+        bytes.Position = 0;
+        using var reader = PlanReader(bytes);
         return await ReadLimitedAsync(reader, cancellationToken).ConfigureAwait(false);
     }
 
