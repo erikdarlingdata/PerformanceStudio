@@ -42,7 +42,7 @@ public class WebViewerIssue891Tests
     [InlineData("https://x.test/app/?share=abc", "https://x.test/app/")]
     [InlineData("https://x.test/app/?share=abc&a=1", "https://x.test/app/?a=1")]
     [InlineData("https://x.test/?a=1&SHARE=abc#top", "https://x.test/?a=1#top")]
-    [InlineData("https://x.test/?sh%61re=abc&a=%31", "https://x.test/?a=%31")]
+    [InlineData("https://x.test/?sh%61re=abc&a=%26", "https://x.test/?a=%26")]
     [InlineData("https://x.test/?a=1", "https://x.test/?a=1")]
     [InlineData("https://x.test", "https://x.test")]
     public void TheAddressLosesOnlyTheShare(string address, string expected) =>

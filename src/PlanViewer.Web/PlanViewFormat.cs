@@ -93,9 +93,8 @@ public static class PlanViewFormat
     {
         var uri = new Uri(address);
         var parts = uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries);
-        // Decoded, because the page reads ?sh%61re= as share too
-        var kept = parts.Where(part => !Uri.UnescapeDataString(part.Split('=')[0])
-            .Equals("share", StringComparison.OrdinalIgnoreCase)).ToList();
+        // Uri.Query has already decoded the letters of an encoded name, such as ?sh%61re=
+        var kept = parts.Where(part => !part.Split('=')[0].Equals("share", StringComparison.OrdinalIgnoreCase)).ToList();
         if (kept.Count == parts.Length)
             return address;
         var query = kept.Count > 0 ? "?" + string.Join("&", kept) : "";
