@@ -244,6 +244,46 @@ public class SqlBatchSplitterTests
     }
 
     /// <summary>
+    /// #829: the offset just past a GO line is also the first offset of the next batch. A caret
+    /// there is in the next batch, so "Execute current batch" must not run the one above.
+    /// </summary>
+    [Theory]
+    [InlineData("\n", "GO")]
+    [InlineData("\r\n", "GO")]
+    [InlineData("\n", "GO 5")]
+    [InlineData("\r\n", "GO 5")]
+    public void ACaretBelongsToOneBatchOnly(string nl, string go)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var text = string.Join(nl, "DELETE dbo.T", go, "SELECT 1");
+            var goLine = text.IndexOf(go, System.StringComparison.Ordinal);
+            var select = text.IndexOf("SELECT 1", System.StringComparison.Ordinal);
+
+            Assert.Equal("SELECT 1", QuerySessionControl.CurrentBatchAt(text, select));
+            Assert.Equal("SELECT 1", QuerySessionControl.CurrentBatchAt(text, text.Length));
+
+            Assert.Equal("DELETE dbo.T", QuerySessionControl.CurrentBatchAt(text, 0));
+            Assert.Equal("DELETE dbo.T", QuerySessionControl.CurrentBatchAt(text, goLine));
+            Assert.Equal("DELETE dbo.T", QuerySessionControl.CurrentBatchAt(text, goLine + go.Length));
+
+            /* An empty line above GO is still the batch above; one below GO is the next. */
+            var spaced = string.Join(nl, "DELETE dbo.T", "", go, "", "SELECT 1");
+            var above = "DELETE dbo.T".Length + nl.Length;
+            var below = spaced.IndexOf(go, System.StringComparison.Ordinal) + go.Length + nl.Length;
+
+            Assert.Equal("DELETE dbo.T", QuerySessionControl.CurrentBatchAt(spaced, above));
+            Assert.Equal("SELECT 1", QuerySessionControl.CurrentBatchAt(spaced, below));
+            Assert.Equal("SELECT 1", QuerySessionControl.CurrentBatchAt(spaced, below + nl.Length));
+
+            /* A GO on the last line: the end of the text is on that line. */
+            var closed = string.Join(nl, "SELECT 1", go, "SELECT 2", go);
+            Assert.Equal("SELECT 2", QuerySessionControl.CurrentBatchAt(closed, closed.Length));
+            Assert.Equal("SELECT 2", QuerySessionControl.CurrentBatchAt(closed + nl, closed.Length + nl.Length));
+        });
+    }
+
+    /// <summary>
     /// Format runs on a background task, then replaces the whole document. Text typed in the
     /// meantime must not be overwritten by the formatted copy of what was there before.
     /// </summary>
