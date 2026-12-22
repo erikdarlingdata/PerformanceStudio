@@ -235,6 +235,24 @@ public class ConnectionDialogKeysAndStartTests
     }
 
     [Fact]
+    public void ANewerPasswordOfTheTabsOwnLoginIsShown()
+    {
+        var credentials = new InMemoryCredentialService();
+        credentials.SaveCredential("alpha", "one", "new");
+        var alpha = Sql("alpha");
+
+        WithStore([alpha], () =>
+        {
+            var dialog = new ConnectionDialog(
+                new SessionCredentialService(credentials, "alpha", ("one", "old")), new ConnectionStore(),
+                currentConnection: alpha);
+
+            Assert.Equal("one", Box(dialog, "LoginBox").Text);
+            Assert.Equal("new", Box(dialog, "PasswordBox").Text);
+        });
+    }
+
+    [Fact]
     public void TheTabsLoginDoesNotFollowToAnotherServer()
     {
         var credentials = new InMemoryCredentialService();

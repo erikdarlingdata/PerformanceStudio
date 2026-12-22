@@ -238,11 +238,17 @@ public partial class ConnectionDialog : Window
         (string Username, string Password)? credential = null;
         try
         {
-            // The login the tab opened with, which another tab may since have replaced in the store.
-            var isCurrent = _currentConnection != null && saved.Id == _currentConnection.Id
-                && SameName(saved.ServerName, _currentConnection.ServerName);
-            credential = (isCurrent ? _callerCredentials.GetCredential(saved.Id) : null)
-                ?? _credentialService.GetCredential(saved.Id);
+            credential = _credentialService.GetCredential(saved.Id);
+
+            /* The login the tab opened with, which another tab may since have replaced in the
+               store. When the store has that same login, its password is the newer one. */
+            if (_currentConnection != null && saved.Id == _currentConnection.Id
+                && SameName(saved.ServerName, _currentConnection.ServerName)
+                && _callerCredentials.GetCredential(saved.Id) is { } opened
+                && opened.Username != credential?.Username)
+            {
+                credential = opened;
+            }
         }
         catch (Exception ex)
         {
