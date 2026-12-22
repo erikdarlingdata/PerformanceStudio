@@ -73,7 +73,7 @@ public class QueryStoreGroupedSqlTests
     [MemberData(nameof(Modes))]
     public void QueryIdFilter_IsInEveryStep(string mode)
     {
-        // Module mode used to ignore the Query ID filter altogether.
+        // Module mode applies the Query ID filter too.
         var sql = SqlFor(mode, new QueryStoreFilter { QueryId = 7 });
         foreach (var step in Steps(sql))
             Assert.Contains("AND q.query_id = @filterQueryId", step);

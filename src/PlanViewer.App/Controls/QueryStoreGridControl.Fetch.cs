@@ -186,6 +186,7 @@ public partial class QueryStoreGridControl : UserControl
                 GridLoadingOverlay.IsVisible = false;
                 FetchButton.IsEnabled = true;
                 ShowRefusedPickAgain();
+                ShowFailedWaitReadsAgain();
             }
         }
     }
@@ -342,7 +343,8 @@ public partial class QueryStoreGridControl : UserControl
     private async System.Threading.Tasks.Task FetchGroupedWaitStatsAsync(
         DateTime startUtc, DateTime endUtc, CancellationToken ct)
     {
-        var reading = "Wait stats";
+        var read = ++_planWaitReads;
+        var reading = PlanWaitsRead;
         try
         {
             var leafPlanIds = _rows.Where(r => r.PlanId > 0).Select(r => r.PlanId).Distinct().ToList();
@@ -361,6 +363,7 @@ public partial class QueryStoreGridControl : UserControl
 
             await ReadWaitsOfAsync(leafPlanIds);
             if (ct.IsCancellationRequested) return;
+            if (read == _planWaitReads) AddToStatus(reading, null);
 
             // 1. Profiles of the rows with a real PlanId
             foreach (var row in _rows)
@@ -370,9 +373,10 @@ public partial class QueryStoreGridControl : UserControl
             }
             UpdateWaitBarMode();
 
-            reading = "The waits of the groups";
+            reading = GroupWaitsRead;
             await ReadWaitsOfAsync(otherPlanIds);
             if (ct.IsCancellationRequested) return;
+            if (read == _planWaitReads) AddToStatus(reading, null);
 
             // 2. Profiles of the rows above them
             foreach (var root in _groupedRootRows)
@@ -382,25 +386,68 @@ public partial class QueryStoreGridControl : UserControl
         catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct)) { }
         catch (Exception ex)
         {
-            AddToStatus($"{reading} could not be read: {ex.Message}");
+            if (read == _planWaitReads) AddToStatus(reading, ex.Message);
         }
     }
 
+    /* What the status strip calls each wait read. */
+    private const string PlanWaitsRead = "Wait stats";
+    private const string GroupWaitsRead = "The waits of the groups";
+    private const string ChartWaitsRead = "The wait stats chart";
+
+    /* The wait reads of the current fetch that failed, with the error of each. A later read of the
+       same kind takes its own entry out, and a new fetch empties it. */
+    private readonly Dictionary<string, string> _failedWaitReads = new();
+
+    /* How many reads of each kind have started. Only the newest of a kind says how it ended: opening
+       the wait panel reads again under the same fetch, while the earlier read may still be out. */
+    private int _planWaitReads;
+    private int _chartWaitReads;
+
     /// <summary>
-    /// Puts a note after what the status strip says. A database check in progress owns the strip, so the
-    /// note then goes to the text a called-off pick puts back.
+    /// Puts the note of a failed wait read after what the status strip says, in place of an earlier note
+    /// of the same read. A null <paramref name="failure"/> only takes the earlier one out, and leaves the
+    /// rest of the strip. A database check in progress owns the strip, so the change then goes to the
+    /// text a called-off pick puts back.
     /// </summary>
-    private void AddToStatus(string note)
+    private void AddToStatus(string reading, string? failure)
     {
+        static string Note(string reading, string failure) => $"{reading} could not be read: {failure}";
+
         var checking = StatusText.Text == CheckingStatus;
         var said = (checking ? _statusBeforeCheck : StatusText.Text) ?? "";
-        if (said.Contains(note, StringComparison.Ordinal))
-            return;
-        said = said.Length == 0 ? note : $"{said} | {note}";
+
+        if (_failedWaitReads.Remove(reading, out var earlier))
+        {
+            var stale = Note(reading, earlier);
+            said = said == stale
+                ? ""
+                : said.Replace($" | {stale}", "", StringComparison.Ordinal)
+                    .Replace($"{stale} | ", "", StringComparison.Ordinal);
+        }
+
+        if (failure is not null)
+        {
+            _failedWaitReads[reading] = failure;
+            var note = Note(reading, failure);
+            if (!said.Contains(note, StringComparison.Ordinal))
+                said = said.Length == 0 ? note : $"{said} | {note}";
+        }
+
         if (checking)
             _statusBeforeCheck = said;
         else
             StatusText.Text = said;
+    }
+
+    /// <summary>
+    /// The chart's waits are read beside the plans and can fail before the fetch has said what it found,
+    /// which writes over the note. So the notes go back after that.
+    /// </summary>
+    private void ShowFailedWaitReadsAgain()
+    {
+        foreach (var (reading, failure) in _failedWaitReads.ToList())
+            AddToStatus(reading, failure);
     }
 
     /// <summary>

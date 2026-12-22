@@ -76,6 +76,7 @@ public partial class QueryStoreGridControl : UserControl
     private async System.Threading.Tasks.Task FetchGlobalWaitStatsOnlyAsync(
         DateTime startUtc, DateTime endUtc, CancellationToken ct)
     {
+        var read = ++_chartWaitReads;
         WaitStatsProfile.SetLoading(true);
         try
         {
@@ -87,13 +88,17 @@ public partial class QueryStoreGridControl : UserControl
             WaitStatsProfile.SetBarProfile(globalProfile);
 
             // Global (ribbon) — fetched lazily, data ready for toggle
-            var ribbonData = await QueryStoreService.FetchGlobalWaitStatsRibbonAsync(
-                _connectionString, startUtc, endUtc, ct);
+            var ribbonData = await (RibbonFetcher?.Invoke(_connectionString, ct)
+                ?? QueryStoreService.FetchGlobalWaitStatsRibbonAsync(_connectionString, startUtc, endUtc, ct));
             if (ct.IsCancellationRequested) { return; }
             WaitStatsProfile.SetRibbonData(ribbonData);
+            if (read == _chartWaitReads) AddToStatus(ChartWaitsRead, null);
         }
-        catch (OperationCanceledException) { }
-        catch (Exception) { }
+        catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct)) { }
+        catch (Exception ex)
+        {
+            if (read == _chartWaitReads) AddToStatus(ChartWaitsRead, ex.Message);
+        }
         finally
         {
             // The loading state belongs to the newest fetch (see FetchPlansForRangeAsync).
@@ -108,6 +113,7 @@ public partial class QueryStoreGridControl : UserControl
     private async System.Threading.Tasks.Task FetchPerPlanWaitStatsAsync(
         DateTime startUtc, DateTime endUtc, CancellationToken ct)
     {
+        var read = ++_planWaitReads;
         try
         {
             var visiblePlanIds = _rows.Select(r => r.PlanId).ToList();
@@ -126,9 +132,13 @@ public partial class QueryStoreGridControl : UserControl
                     row.WaitProfile = null;
             }
             UpdateWaitBarMode();
+            if (read == _planWaitReads) AddToStatus(PlanWaitsRead, null);
         }
-        catch (OperationCanceledException) { }
-        catch (Exception) { }
+        catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct)) { }
+        catch (Exception ex)
+        {
+            if (read == _planWaitReads) AddToStatus(PlanWaitsRead, ex.Message);
+        }
     }
 
     /// <summary>

@@ -63,8 +63,8 @@ public class QueryStoreSqlFixTests
         Assert.Contains("GROUP BY rs.plan_id", sql);
         Assert.Contains("GROUP BY ws.plan_id, ws.wait_category, ws.wait_category_desc )", sql);
 
-        // The wait rows are no longer joined to runtime stats directly, so a plan's regular
-        // and aborted rows in one interval cannot multiply the wait rows.
+        // The wait rows are not joined to runtime stats directly, so a plan's regular and
+        // aborted rows in one interval cannot multiply the wait rows.
         Assert.DoesNotContain("JOIN sys.query_store_runtime_stats rs ON", sql);
         Assert.Single(Regex.Matches(sql, @"rs\.avg_duration"));
     }
