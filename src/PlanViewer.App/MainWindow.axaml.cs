@@ -96,6 +96,8 @@ public partial class MainWindow : Window
 
         FocusReturn.Attach(this, () => (MainTabControl.SelectedItem as TabItem)?.Content as Control, MainMenu);
 
+        KeepFocusInTheFrontTab();
+
         // Track tab changes to update empty overlay
         MainTabControl.SelectionChanged += (_, _) =>
         {
