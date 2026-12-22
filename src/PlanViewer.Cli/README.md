@@ -25,6 +25,10 @@ planview analyze ./queries/ --server sql2025 --database AdventureWorks --login s
 planview repl
 ```
 
+`--warnings-only` leaves out the operator tree. Operator warnings stay, and in JSON they are in `statements[].operator_warnings`.
+
+When you redirect or pipe text output, it is written in the code page of the console. A character that the code page does not have can come out as `?` or as a similar letter. JSON output is safe, because it escapes every character outside ASCII.
+
 ## MCP server
 
 `planview mcp serve` runs a [Model Context Protocol](https://modelcontextprotocol.io) server over stdio. An AI client can open `.sqlplan` files inside the folders it is allowed to read, then ask for a plan's summary, warnings, most expensive operators, and missing-index suggestions. The server never writes a plan file.

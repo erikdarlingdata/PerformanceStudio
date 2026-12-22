@@ -62,7 +62,8 @@ public static class ConnectionHelper
     /// Reads one line of a .env file. Returns null for a blank line, a comment line or a line with no key.
     /// A line may start with "export ". A value in quotes ends at the closing quote, and text after the
     /// closing quote may only be a comment. A value with no quotes ends at the first "#" that follows a
-    /// space or tab, so a "#" inside a password (with no space before it) stays part of the value.
+    /// space or tab, so a "#" inside a password (with no space before it) stays part of the value. A value
+    /// that is only such a comment ("KEY= # note") is empty.
     /// </summary>
     internal static KeyValuePair<string, string>? ParseEnvLine(string line)
     {
@@ -82,7 +83,12 @@ public static class ConnectionHelper
             return null;
 
         var key = trimmed[..eqIndex].Trim();
-        var value = trimmed[(eqIndex + 1)..].Trim();
+        var afterEquals = trimmed[(eqIndex + 1)..];
+        var value = afterEquals.Trim();
+
+        // Only a comment: the "#" follows a space or tab, as the one after a value does.
+        if (value.StartsWith('#') && afterEquals[0] is ' ' or '\t')
+            return new KeyValuePair<string, string>(key, "");
 
         if (value.Length > 0 && (value[0] == '"' || value[0] == '\''))
         {
@@ -112,7 +118,7 @@ public static class ConnectionHelper
     }
 
     /// <summary>
-    /// True when the plan input needs no server: a .sqlplan file that exists, or plan XML on stdin (the
+    /// True when the plan input needs no server: a file that exists and is not a .sql file, or plan XML on stdin (the
     /// --stdin option, or piped text with no file and no --query). A server from a .env file must not
     /// turn these into a connection. The caller still goes live when --server was given on the command line.
     /// </summary>
@@ -128,7 +134,8 @@ public static class ConnectionHelper
         if (file == null)
             return inputRedirected && !passwordFromStdin;
 
+        // Only a .sql file holds a query to run. Any other file is read as plan XML, whatever its name.
         return file.Exists &&
-               string.Equals(file.Extension, ".sqlplan", StringComparison.OrdinalIgnoreCase);
+               !string.Equals(file.Extension, ".sql", StringComparison.OrdinalIgnoreCase);
     }
 }

@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.CommandLine.Parsing;
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Data.SqlClient;
@@ -42,7 +43,7 @@ public static class AnalyzeCommand
 
         var warningsOnlyOption = new Option<bool>("--warnings-only")
         {
-            Description = "Only output warnings and missing indexes, skip operator tree"
+            Description = "Skip the operator tree. Operator warnings are still listed (operator_warnings in JSON)"
         };
 
         // Live execution options
@@ -172,9 +173,7 @@ public static class AnalyzeCommand
                 return;
             }
 
-            if (CliConnectionResolver.UnusedOptionsNote(auth, login, passwordInline, passwordStdin) is { } unusedNote)
-                Console.Error.WriteLine(unusedNote);
-
+            var commandLineLogin = login;
             var settings = env.Fill(
                 new ConnectionSettings(server, database, login, trustCert), CliConnectionResolver.UsesLogin(auth));
             (server, database, login, trustCert) = settings;
@@ -195,6 +194,46 @@ public static class AnalyzeCommand
                 Console.Error.WriteLine(envNotice);
             foreach (var envWarning in env.Warnings)
                 Console.Error.WriteLine(envWarning);
+
+            bool Given(Option option) => parseResult.GetResult(option) is OptionResult { Implicit: false };
+
+            if (server != null)
+            {
+                if (CliConnectionResolver.UnusedOptionsNote(auth, commandLineLogin, passwordInline, passwordStdin) is { } unusedNote)
+                    Console.Error.WriteLine(unusedNote);
+                foreach (var note in CliConnectionResolver.PasswordWithoutLoginNotes(auth, login, passwordInline, passwordStdin))
+                    Console.Error.WriteLine(note);
+                if (stdin)
+                    Console.Error.WriteLine("Note: --stdin is ignored with --server.");
+                if (file != null && !string.IsNullOrEmpty(query))
+                    Console.Error.WriteLine("Note: the file is not read, because --query was given.");
+                else if (file is { Exists: true } && file.Extension.Equals(".sqlplan", StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (var option in new Option[] { outputDirOption, estimatedOption, trustCertOption, timeoutOption })
+                    {
+                        if (Given(option))
+                            Console.Error.WriteLine($"Note: {option.Name} is ignored for a .sqlplan file.");
+                    }
+                }
+            }
+            else
+            {
+                var serverOnly = new Option[]
+                {
+                    databaseOption, queryOption, outputDirOption, estimatedOption, authOption,
+                    trustCertOption, timeoutOption, loginOption, passwordOption, passwordStdinOption
+                };
+                foreach (var option in serverOnly)
+                {
+                    if (Given(option))
+                        Console.Error.WriteLine($"Note: {option.Name} is ignored without --server.");
+                }
+                if (stdin && file != null)
+                    Console.Error.WriteLine("Note: the file is not read, because --stdin was given.");
+            }
+
+            if (compact && output == "text")
+                Console.Error.WriteLine("Note: --compact is ignored with --output text.");
 
             if (server != null)
             {
@@ -262,6 +301,15 @@ public static class AnalyzeCommand
                     return;
                 }
 
+                // A query is not plan XML, so say what a .sql file needs rather than fail to parse it.
+                if (file.Extension.Equals(".sql", StringComparison.OrdinalIgnoreCase))
+                {
+                    Console.Error.WriteLine(TerminalText.Safe(
+                        $"{file.FullName} is a .sql file. A .sql file needs --server and --database to capture its plan."));
+                    Environment.ExitCode = 1;
+                    return;
+                }
+
                 // Refused by length before it is read, and the read stops at the plan size limit.
                 try
                 {
@@ -311,14 +359,11 @@ public static class AnalyzeCommand
         var result = ResultMapper.Map(plan, source);
 
         if (warningsOnly)
-        {
-            foreach (var stmt in result.Statements)
-                stmt.OperatorTree = null;
-        }
+            PlanAnalysisRunner.KeepWarningsOnly(result);
 
         if (output == "text")
         {
-            TextFormatter.WriteText(result, TerminalText.ForTerminal(Console.Out, Console.IsOutputRedirected));
+            CliTextReport.Write(result, TerminalText.ForTerminal(Console.Out, Console.IsOutputRedirected));
         }
         else
         {

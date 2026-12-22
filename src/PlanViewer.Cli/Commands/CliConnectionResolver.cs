@@ -63,6 +63,23 @@ public static class CliConnectionResolver
     }
 
     /// <summary>
+    /// A line for stderr for each password option that has no login to go with it, so the sign-in takes
+    /// no password. <paramref name="login"/> is the one after a .env file filled it.
+    /// </summary>
+    public static IEnumerable<string> PasswordWithoutLoginNotes(
+        string? auth, string? login, string? password, bool passwordStdin)
+    {
+        // An --auth value that takes no password gets UnusedOptionsNote instead.
+        if (!string.IsNullOrEmpty(login) || !UsesPassword(auth))
+            yield break;
+
+        if (password is not null)
+            yield return "Note: --password is ignored without --login.";
+        if (passwordStdin)
+            yield return "Note: --password-stdin is ignored without --login.";
+    }
+
+    /// <summary>
     /// The connection string for a live command. --auth decides the sign-in. Without it, a login
     /// means a SQL login, then a stored credential, then Windows authentication. The credential
     /// store is null on an operating system that has none, and only a sign-in that needs a stored

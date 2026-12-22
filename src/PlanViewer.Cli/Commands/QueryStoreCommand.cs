@@ -1,5 +1,6 @@
 using System.CommandLine;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Data.SqlClient;
 using PlanViewer.Core.Output;
 using PlanViewer.Core.Interfaces;
@@ -42,7 +43,7 @@ public static class QueryStoreCommand
 
         var orderByOption = new Option<string>("--order-by")
         {
-            Description = $"Ranking metric (total or avg): {string.Join(", ", OrderByValues)}",
+            Description = $"Ranking metric (total or avg): {string.Join(", ", OrderByValues)}. memory and avg-memory rank by memory used, not memory granted",
             DefaultValueFactory = _ => "cpu"
         };
 
@@ -82,7 +83,7 @@ public static class QueryStoreCommand
 
         var warningsOnlyOption = new Option<bool>("--warnings-only")
         {
-            Description = "Skip operator tree in output"
+            Description = "Skip the operator tree. Operator warnings are still listed (operator_warnings in JSON)"
         };
 
         var configOption = new Option<string?>("--config")
@@ -124,13 +125,16 @@ public static class QueryStoreCommand
 
         var queryHashOption = new Option<string?>("--query-hash")
         {
-            Description = "Filter by query hash (hex, e.g. 0x1AB2C3D4)"
+            Description = $"Filter by query hash (hex, e.g. {ExampleHash})"
         };
 
         var planHashOption = new Option<string?>("--plan-hash")
         {
-            Description = "Filter by query plan hash (hex, e.g. 0x1AB2C3D4)"
+            Description = $"Filter by query plan hash (hex, e.g. {ExampleHash})"
         };
+
+        RequireHash(queryHashOption);
+        RequireHash(planHashOption);
 
         var moduleOption = new Option<string?>("--module")
         {
@@ -248,12 +252,19 @@ public static class QueryStoreCommand
 
             if (CliConnectionResolver.UnusedOptionsNote(auth, login, passwordInline, passwordStdin) is { } unusedNote)
                 Console.Error.WriteLine(unusedNote);
+            if (compact && output == "text")
+                Console.Error.WriteLine("Note: --compact is ignored with --output text.");
+            if (filterEscapeBrackets && filterQueryTextSearch == null && filterQueryTextSearchNot == null)
+                Console.Error.WriteLine("Note: --escape-brackets is ignored without --query-text-search or --query-text-search-not.");
 
-            // --server and --database are required, so the file only fills the login. Its trust-cert setting is ignored, because the server came from the command line.
+            // --server and --database are required, so the file only fills the login, and the trust-cert setting when it names this server.
             var settings = env.Fill(
                 new ConnectionSettings(server, database, login, trustCert), CliConnectionResolver.UsesLogin(auth));
             login = settings.Login;
             trustCert = settings.TrustCert;
+
+            foreach (var note in CliConnectionResolver.PasswordWithoutLoginNotes(auth, login, passwordInline, passwordStdin))
+                Console.Error.WriteLine(note);
 
             // Resolve password from --password-stdin, --password, or PLANVIEW_PASSWORD
             if (!PasswordResolver.TryResolve(
@@ -378,6 +389,23 @@ public static class QueryStoreCommand
 
         return cmd;
     }
+
+    private const string ExampleHash = "0x1AB2C3D4E5F60718";
+
+    /* The query converts the value to binary(8), and a Query Store hash is all 8 bytes, so only 0x and 16
+       hex digits are taken. Anything else is refused here, by option name, while the command line is
+       parsed. */
+    private static void RequireHash(Option<string?> option) =>
+        option.Validators.Add(result =>
+        {
+            var value = result.GetValueOrDefault<string?>();
+            if (value is not null && !Regex.IsMatch(value.Trim(), "^0[xX][0-9a-fA-F]{16}$"))
+            {
+                result.AddError(
+                    $"Argument '{TerminalText.Safe(value)}' not recognized for {option.Name}. " +
+                    $"Use 0x and 16 hex digits, such as {ExampleHash}.");
+            }
+        });
 
     private static async Task RunAsync(
         string connectionString, string server, string database,
@@ -535,8 +563,9 @@ public static class QueryStoreCommand
             "avg-writes"       => ("Avg Writes",     p => FmtPages(p.AvgLogicalIoWrites)),
             "physical-reads"   => ("Total Phys Rds", p => FmtTotalPages(p.TotalPhysicalIoReads)),
             "avg-physical-reads" => ("Avg Phys Rds", p => FmtPages(p.AvgPhysicalIoReads)),
-            "memory"           => ("Total Mem Grant", p => FmtTotalPages(p.TotalMemoryGrantPages)),
-            "avg-memory"       => ("Avg Mem Grant",  p => FmtPages(p.AvgMemoryGrantPages)),
+            // The "MemoryGrantPages" properties hold the memory used (avg_query_max_used_memory).
+            "memory"           => ("Total Mem Used", p => FmtTotalPages(p.TotalMemoryGrantPages)),
+            "avg-memory"       => ("Avg Mem Used",   p => FmtPages(p.AvgMemoryGrantPages)),
             "executions"       => ("Executions",     p => FmtCount(p.CountExecutions)),
             _                  => ("Total CPU",      p => FmtTotalMs(p.TotalCpuTimeUs))
         };
