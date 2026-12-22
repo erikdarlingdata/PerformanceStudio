@@ -300,7 +300,8 @@ public sealed class McpPlanTools
 
     [McpServerTool(Name = "compare_plans")]
     [Description("Compares two loaded plans side by side. Returns differences in cost, DOP, warnings, " +
-        "memory grants, runtime stats, and operator shapes.")]
+        "memory grants, runtime stats, and operator shapes. The answer starts with a headline, " +
+        "and shows both texts when two different statements were paired.")]
     public static string ComparePlans(
         PlanSessionManager sessionManager,
         [Description("Session ID of the first plan (from list_plans).")] string session_id_a,

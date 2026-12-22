@@ -63,7 +63,7 @@ public class ComparisonModelTests
             "Runtime");
 
         Assert.Equal(9999d, metric.DeltaPercent);
-        Assert.Equal("9,999% slower", metric.DeltaLabel);
+        Assert.Equal("more than 9,999% slower", metric.DeltaLabel);
     }
 
     [Fact]
@@ -79,15 +79,12 @@ public class ComparisonModelTests
     // --- Direction is per metric, never inferred from the sign ---------------------------------
 
     [Fact]
-    public void TwoIdenticalPlansAreNeutral_EvenThoughTheReportSaysCostlier()
+    public void TwoIdenticalPlansAreNeutralAndSayNoChange()
     {
-        /* The frozen text reads "(0.0% costlier)" because equality falls through to the worse
-           branch of a two-way choice. That wording is a contract and stays; painting it red is not,
-           and this is the assertion that stops the window inheriting the bug. */
         var statement = Compare(Plan(Statement(cost: 12.5, elapsedMs: 80)), Plan(Statement(cost: 12.5, elapsedMs: 80)))
             .Statements.Single();
 
-        Assert.Equal("0.0% costlier", statement.Metrics.Single(m => m.Label == "Estimated cost").DeltaLabel);
+        Assert.Equal("no change", statement.Metrics.Single(m => m.Label == "Estimated cost").DeltaLabel);
         Assert.All(statement.Metrics, metric =>
             Assert.Equal(ComparisonDirection.Neutral, metric.Direction));
         Assert.Equal(ComparisonDirection.Neutral, statement.NetDirection);
@@ -111,7 +108,8 @@ public class ComparisonModelTests
     [Fact]
     public void DopIsShownRawWithNoDeltaAndNoVerdict()
     {
-        var metric = Metric(Compare(Plan(Statement(dop: 1)), Plan(Statement(dop: 8))), "DOP");
+        var metric = Metric(
+            Compare(Plan(Statement(dop: 1, runtime: true)), Plan(Statement(dop: 8, runtime: true))), "DOP");
 
         Assert.Equal("1", metric.DisplayA);
         Assert.Equal("8", metric.DisplayB);
@@ -148,6 +146,20 @@ public class ComparisonModelTests
         var same = Metric(Compare(Plan(Statement(warnings: 2)), Plan(Statement(warnings: 2))), "Warnings");
         Assert.Equal("no change", same.DeltaLabel);
         Assert.Equal(ComparisonDirection.Neutral, same.Direction);
+    }
+
+    /// <summary>A count is exact: the threshold for a measured change does not reach it.</summary>
+    [Theory]
+    [InlineData(5000, 5001, "1 new", ComparisonDirection.Worse)]
+    [InlineData(5001, 5000, "1 resolved", ComparisonDirection.Better)]
+    public void ACountOneApartIsAChangeHoweverLargeItIs(
+        int countA, int countB, string label, ComparisonDirection direction)
+    {
+        var metric = Metric(
+            Compare(Plan(Statement(warnings: countA)), Plan(Statement(warnings: countB))), "Warnings");
+
+        Assert.Equal(label, metric.DeltaLabel);
+        Assert.Equal(direction, metric.Direction);
     }
 
     [Fact]
@@ -621,6 +633,28 @@ public class ComparisonModelTests
         Assert.Empty(statement.OrderedWaitsB);
     }
 
+    [Fact]
+    public void APairSaysWhatMadeItAPair()
+    {
+        var statements = Compare(
+            Plan(
+                Statement(hash: "0xAA", text: "select 1;"),
+                Statement(hash: "", text: "set nocount on;", kind: "SET ON/OFF"),
+                Statement(hash: "0xCC", text: "select 3;"),
+                Statement(hash: "0xEE", text: "delete from t;", kind: "DELETE")),
+            Plan(
+                Statement(hash: "0xAA", text: "select 1;"),
+                Statement(hash: "", text: "set nocount on;", kind: "SET ON/OFF"),
+                Statement(hash: "0xDD", text: "select 4;")))
+            .Statements;
+
+        Assert.Equal(
+            [StatementMatchBasis.QueryHash, StatementMatchBasis.StatementText, StatementMatchBasis.Position, null],
+            statements.Select(statement => statement.MatchedBy));
+        Assert.Equal([null, null, "select 4;", null], statements.Select(statement => statement.StatementTextB));
+        Assert.Equal([false, false, true, false], statements.Select(statement => statement.PairingNote != null));
+    }
+
     // --- Statement-level verdict ---------------------------------------------------------------
 
     [Fact]
@@ -721,7 +755,7 @@ public class ComparisonModelTests
             .Verdict;
 
         Assert.NotNull(verdict);
-        Assert.Equal("Plan B is 50.0% faster across the 1 statement both plans share", verdict.Text);
+        Assert.Equal("Plan B is 50.0% faster across the 1 paired statement", verdict.Text);
     }
 
     [Fact]
@@ -794,8 +828,8 @@ public class ComparisonModelTests
            Neutral, for three different reasons. Sorting them against each other by size would
            shuffle three rows for no reason a reader could name, so they keep report order. */
         var statement = Compare(
-            Plan(Statement(rows: 10, dop: 1)),
-            Plan(Statement(rows: 5000, dop: 8)))
+            Plan(Statement(rows: 10, dop: 1, runtime: true)),
+            Plan(Statement(rows: 5000, dop: 8, runtime: true)))
             .Statements.Single();
 
         var neutral = ComparisonOrdering.WorstFirst(statement.Metrics)

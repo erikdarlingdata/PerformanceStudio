@@ -74,7 +74,8 @@ public static class ComparisonFormatter
             if (match.A != null && match.B != null)
             {
                 statements.Add(BuildStatement(
-                    match.A, match.B, index, planA.SqlServerBuild, planB.SqlServerBuild, provider));
+                    match.A, match.B, match.By!.Value, index,
+                    planA.SqlServerBuild, planB.SqlServerBuild, provider));
                 matchedPairs.Add((match.A, match.B));
             }
             else if (match.A != null)
@@ -93,7 +94,9 @@ public static class ComparisonFormatter
             LabelB = labelB,
             EstimatedPlanNote = note,
             Statements = statements,
-            Verdict = BuildVerdict(matchedPairs, statements.Count, provider),
+            Verdict = BuildVerdict(
+                matchedPairs, statements.Count,
+                statements.Count(statement => statement.PairingNote != null), provider),
             FormatProvider = provider
         };
     }
@@ -105,6 +108,13 @@ public static class ComparisonFormatter
         writer.WriteLine("=== Plan Comparison ===");
         writer.WriteLine($"Plan A: {result.LabelA}");
         writer.WriteLine($"Plan B: {result.LabelB}");
+
+        // The headline, so a copied report says what the window says above its cards.
+        if (result.Verdict != null)
+        {
+            writer.WriteLine();
+            writer.WriteLine(result.Verdict.Text);
+        }
 
         // Note estimated vs actual mismatch
         if (result.EstimatedPlanNote != null)
@@ -141,7 +151,19 @@ public static class ComparisonFormatter
         ComparisonStatement statement, TextWriter writer, IFormatProvider provider)
     {
         writer.WriteLine($"--- Statement {statement.Index} ---");
-        writer.WriteLine(statement.StatementText);
+        if (statement.PairingNote != null)
+            writer.WriteLine(statement.PairingNote);
+
+        if (statement.StatementTextB == null)
+        {
+            writer.WriteLine(statement.StatementText);
+        }
+        else
+        {
+            writer.WriteLine($"Plan A: {statement.StatementText}");
+            writer.WriteLine($"Plan B: {statement.StatementTextB}");
+        }
+
         writer.WriteLine();
 
         foreach (var metric in statement.Metrics)
@@ -198,12 +220,12 @@ public static class ComparisonFormatter
         new()
         {
             Index = index,
-            StatementText = TruncateText(statement.StatementText, 500),
+            StatementText = TruncateText(statement.StatementText, TextLimit),
             Presence = presence
         };
 
     private static ComparisonStatement BuildStatement(
-        StatementResult a, StatementResult b, int index,
+        StatementResult a, StatementResult b, StatementMatchBasis matchedBy, int index,
         string? aBuild, string? bBuild, IFormatProvider provider)
     {
         var metrics = new List<ComparisonMetric>();
@@ -263,16 +285,19 @@ public static class ComparisonFormatter
                 v => FormatMegabytes(v, provider), "less", "more", ComparisonPolarity.LowerIsBetter, provider);
         }
 
-        // DOP — show raw values, no percentage
-        if (a.DegreeOfParallelism > 0 || b.DegreeOfParallelism > 0)
+        /* DOP — show raw values, no percentage. It is a runtime figure here, like the reads: a
+           side that did not run is N/A, whatever its plan XML carries. */
+        int? aDop = aHasRuntime ? a.DegreeOfParallelism : null;
+        int? bDop = bHasRuntime ? b.DegreeOfParallelism : null;
+        if (aDop > 0 || bDop > 0)
         {
             metrics.Add(new ComparisonMetric
             {
                 Label = "DOP",
-                ValueA = a.DegreeOfParallelism,
-                ValueB = b.DegreeOfParallelism,
-                DisplayA = a.DegreeOfParallelism.ToString(provider),
-                DisplayB = b.DegreeOfParallelism.ToString(provider),
+                ValueA = aDop,
+                ValueB = bDop,
+                DisplayA = aDop?.ToString(provider) ?? "N/A",
+                DisplayB = bDop?.ToString(provider) ?? "N/A",
                 Direction = ComparisonDirection.Neutral,
                 Polarity = ComparisonPolarity.None
             });
@@ -299,11 +324,22 @@ public static class ComparisonFormatter
 
         var (netDirection, netBasis) = NetOf(a, b);
 
+        /* Judged on the whole texts: two that part after the cut still differ. Most pairs are one
+           text twice, and the ordinal compare spares those the normalising. */
+        var textsDiffer = !string.Equals(a.StatementText, b.StatementText, StringComparison.Ordinal)
+            && NormalizeStatementText(a.StatementText) != NormalizeStatementText(b.StatementText);
+        var (shownA, shownB) = textsDiffer
+            ? ShownTexts(a.StatementText, b.StatementText)
+            : (TruncateText(a.StatementText, TextLimit), null);
+
         return new ComparisonStatement
         {
             Index = index,
-            StatementText = TruncateText(a.StatementText, 500),
+            StatementText = shownA,
+            StatementTextB = shownB,
             Presence = StatementPresence.Both,
+            MatchedBy = matchedBy,
+            PairingNote = textsDiffer && matchedBy == StatementMatchBasis.Position ? PositionNote : null,
             Metrics = metrics,
             OrderedWaitsA = orderedWaitsA,
             OrderedWaitsB = orderedWaitsB,
@@ -336,10 +372,9 @@ public static class ComparisonFormatter
 
     /// <param name="lowerWord">The word the report prints when B is the smaller of the two —
     /// "cheaper", "faster", "fewer", "less".</param>
-    /// <param name="higherWord">And when it is not. Note that equal values take this branch, which
-    /// is why comparing a plan against itself reads "(0.0% costlier)". That wording is frozen by
-    /// the text baseline; <see cref="ComparisonMetric.Direction"/> calls it Neutral, so the
-    /// window's chip does not repeat the mistake.</param>
+    /// <param name="higherWord">And when it is the larger. A change under
+    /// <see cref="UnchangedBelowPercent"/>, equal values included, takes neither word and reads
+    /// "no change".</param>
     private static void AddMetric(
         List<ComparisonMetric> metrics,
         string label,
@@ -394,9 +429,10 @@ public static class ComparisonFormatter
         else
         {
             var pct = Math.Abs((b - a) / a) * 100;
-            if (pct > 9999) pct = 9999;
-            deltaPercent = pct;
-            deltaLabel = $"{FormatPercent(pct, provider)}% {(b < a ? lowerWord : higherWord)}";
+            deltaPercent = Math.Min(pct, PercentLimit);
+            deltaLabel = IsUnchanged(a, b)
+                ? "no change"
+                : $"{FormatChange(pct, provider)} {(b < a ? lowerWord : higherWord)}";
         }
 
         metrics.Add(new ComparisonMetric
@@ -416,6 +452,7 @@ public static class ComparisonFormatter
     /// <summary>
     /// A count of findings. No percentage: one warning becoming three is not usefully "200% more",
     /// and a chip saying so would be the loudest thing on a card that has real percentages on it.
+    /// A count is exact, so only equal counts are unchanged.
     /// </summary>
     /// <param name="comparable">False when the two counts do not come from the same kind of plan.
     /// Both are shown and no change is claimed.</param>
@@ -439,20 +476,21 @@ public static class ComparisonFormatter
             DisplayA = countA.ToString(provider),
             DisplayB = countB.ToString(provider),
             DeltaLabel = comparable ? deltaLabel : null,
-            Direction = comparable
-                ? DirectionOf(countA, countB, ComparisonPolarity.LowerIsBetter)
-                : ComparisonDirection.Neutral,
+            Direction = !comparable || difference == 0 ? ComparisonDirection.Neutral
+                : difference < 0 ? ComparisonDirection.Better
+                : ComparisonDirection.Worse,
             Polarity = ComparisonPolarity.LowerIsBetter
         });
     }
 
     /// <summary>
     /// The one place better/worse is decided, and it decides from the metric's declared polarity
-    /// rather than from the sign of the change. Equal values and polarity-free metrics are Neutral.
+    /// rather than from the sign of the change. Unchanged values and polarity-free metrics are
+    /// Neutral.
     /// </summary>
     private static ComparisonDirection DirectionOf(double a, double b, ComparisonPolarity polarity)
     {
-        if (polarity == ComparisonPolarity.None || a == b)
+        if (polarity == ComparisonPolarity.None || IsUnchanged(a, b))
             return ComparisonDirection.Neutral;
 
         var fell = b < a;
@@ -460,6 +498,14 @@ public static class ComparisonFormatter
             ? (fell ? ComparisonDirection.Better : ComparisonDirection.Worse)
             : (fell ? ComparisonDirection.Worse : ComparisonDirection.Better);
     }
+
+    /// <summary>
+    /// Equal, or apart by less of Plan A than <see cref="UnchangedBelowPercent"/>. The headline,
+    /// the statement's badge and every measured row go by this, so none of them calls a regression
+    /// what another calls the same. Counts of findings are exact and do not.
+    /// </summary>
+    private static bool IsUnchanged(double a, double b) =>
+        a == b || (a != 0 && Math.Abs((b - a) / a) * 100 < UnchangedBelowPercent);
 
     // --- Waits ---------------------------------------------------------------------------------
 
@@ -513,10 +559,10 @@ public static class ComparisonFormatter
         }
         else if (hasA && hasB)
         {
-            if (msA == msB)
+            if (IsUnchanged(msA, msB))
             {
                 deltaLabel = "no change";
-                deltaPercent = 0;
+                deltaPercent = msA == 0 ? 0 : Math.Abs((double)(msB - msA) / msA) * 100;
             }
             else if (msA == 0)
             {
@@ -531,10 +577,9 @@ public static class ComparisonFormatter
             else
             {
                 var pct = Math.Abs((double)(msB - msA) / msA) * 100;
-                if (pct > 9999) pct = 9999;
-                deltaPercent = pct;
-                deltaLabel = $"{FormatPercent(pct, provider)}% {(msB < msA ? "less" : "more")}";
-                direction = msB < msA ? ComparisonDirection.Better : ComparisonDirection.Worse;
+                deltaPercent = Math.Min(pct, PercentLimit);
+                deltaLabel = $"{FormatChange(pct, provider)} {(msB < msA ? "less" : "more")}";
+                direction = DirectionOf(msA, msB, ComparisonPolarity.LowerIsBetter);
             }
         }
         else if (hasA)
@@ -574,9 +619,12 @@ public static class ComparisonFormatter
     /// Estimated cost is the fallback and says so. Neither available, or Plan A summing to zero so
     /// there is nothing to be a percentage of, and there is no verdict at all.</para>
     /// </summary>
+    /// <param name="positionPairs">How many of the pairs carry a
+    /// <see cref="ComparisonStatement.PairingNote"/>: two different statements matched by their
+    /// position. The sentence says so, because its figure compares those too.</param>
     private static ComparisonVerdict? BuildVerdict(
         IReadOnlyList<(StatementResult A, StatementResult B)> matchedPairs, int totalStatements,
-        IFormatProvider provider)
+        int positionPairs, IFormatProvider provider)
     {
         if (matchedPairs.Count == 0) return null;
 
@@ -619,31 +667,43 @@ public static class ComparisonFormatter
 
         /* "overall" is only true when nothing was left out of the sum. When the plans do not hold
            the same statements, the sentence names what it actually covered. */
-        var scope = matchedPairs.Count == totalStatements
-            ? "overall"
-            : $"across the {matchedPairs.Count.ToString(provider)} statement{(matchedPairs.Count == 1 ? "" : "s")} both plans share";
-
+        var everyStatementPaired = matchedPairs.Count == totalStatements;
+        var count = matchedPairs.Count.ToString(provider);
+        var statementWord = matchedPairs.Count == 1 ? "statement" : "statements";
         var qualifier = basis == "estimated cost" ? " (estimated cost)" : "";
 
-        var pct = Math.Abs((valueB - valueA) / valueA) * 100;
-        if (pct > 9999) pct = 9999;
+        string scope;
+        if (positionPairs == matchedPairs.Count)
+        {
+            scope = $"across the {count} {statementWord} paired by position{qualifier}";
+        }
+        else
+        {
+            scope = (everyStatementPaired ? "overall" : $"across the {count} paired {statementWord}") + qualifier;
 
-        // Below this the difference disappears into the one decimal place the percentage is
-        // printed to, and "Plan B is 0.0% faster" is a worse answer than saying they are the same.
-        if (pct < 0.05)
+            // "overall" names no statements for "of them" to point back to.
+            if (positionPairs > 0)
+            {
+                var ofWhich = everyStatementPaired ? $"the {count} statements" : "them";
+                scope += $", {positionPairs.ToString(provider)} of {ofWhich} paired by position";
+            }
+        }
+
+        if (IsUnchanged(valueA, valueB))
         {
             return new ComparisonVerdict
             {
-                Text = $"Plan A and Plan B are effectively the same {scope}{qualifier}",
+                Text = $"Plan A and Plan B are effectively the same {scope}",
                 Direction = ComparisonDirection.Neutral,
                 Basis = basis
             };
         }
 
+        var pct = Math.Abs((valueB - valueA) / valueA) * 100;
         var improved = valueB < valueA;
         return new ComparisonVerdict
         {
-            Text = $"Plan B is {FormatPercent(pct, provider)}% {(improved ? betterWord : worseWord)} {scope}{qualifier}",
+            Text = $"Plan B is {FormatChange(pct, provider)} {(improved ? betterWord : worseWord)} {scope}",
             Direction = improved ? ComparisonDirection.Better : ComparisonDirection.Worse,
             Basis = basis
         };
@@ -651,7 +711,7 @@ public static class ComparisonFormatter
 
     // --- Statement matching --------------------------------------------------------------------
 
-    private record StatementMatch(StatementResult? A, StatementResult? B);
+    private record StatementMatch(StatementResult? A, StatementResult? B, StatementMatchBasis? By);
 
     private static List<StatementMatch> MatchStatements(
         AnalysisResult planA, AnalysisResult planB)
@@ -671,7 +731,7 @@ public static class ComparisonFormatter
                 if (usedB.Contains(j)) continue;
                 if (a.QueryHash == planB.Statements[j].QueryHash)
                 {
-                    matches.Add(new StatementMatch(a, planB.Statements[j]));
+                    matches.Add(new StatementMatch(a, planB.Statements[j], StatementMatchBasis.QueryHash));
                     usedA.Add(i);
                     usedB.Add(j);
                     break;
@@ -702,7 +762,8 @@ public static class ComparisonFormatter
             if (textKeys.TryGetValue(key, out var queue) && queue.Count > 0)
             {
                 var j = queue.Dequeue();
-                matches.Add(new StatementMatch(planA.Statements[i], planB.Statements[j]));
+                matches.Add(new StatementMatch(
+                    planA.Statements[i], planB.Statements[j], StatementMatchBasis.StatementText));
                 usedA.Add(i);
                 usedB.Add(j);
             }
@@ -728,19 +789,19 @@ public static class ComparisonFormatter
             if (leftoversB.TryGetValue(a.StatementType, out var queue) && queue.Count > 0)
             {
                 var j = queue.Dequeue();
-                matches.Add(new StatementMatch(a, planB.Statements[j]));
+                matches.Add(new StatementMatch(a, planB.Statements[j], StatementMatchBasis.Position));
                 usedB.Add(j);
             }
             else
             {
-                matches.Add(new StatementMatch(a, null));
+                matches.Add(new StatementMatch(a, null, null));
             }
         }
 
         for (int j = 0; j < planB.Statements.Count; j++)
         {
             if (!usedB.Contains(j))
-                matches.Add(new StatementMatch(null, planB.Statements[j]));
+                matches.Add(new StatementMatch(null, planB.Statements[j], null));
         }
 
         return matches;
@@ -754,6 +815,35 @@ public static class ComparisonFormatter
             : System.Text.RegularExpressions.Regex.Replace(text.Trim(), @"\s+", " ");
 
     // --- Helpers -------------------------------------------------------------------------------
+
+    /// <summary>
+    /// A change smaller than this percentage of Plan A is no change. It is where the difference
+    /// disappears into the one decimal place a percentage is printed to.
+    /// </summary>
+    public const double UnchangedBelowPercent = 0.05;
+
+    /// <summary>The largest percentage written out. See <see cref="FormatChange"/>.</summary>
+    private const double PercentLimit = 9999;
+
+    private const string PositionNote = "The statements differ and were paired by their position.";
+
+    /// <summary>The most characters of a statement's text that are shown.</summary>
+    private const int TextLimit = 500;
+
+    /// <summary>How much of what two texts share is shown before they part, when that is past the
+    /// cut.</summary>
+    private const int TextLead = 60;
+
+    private const string Ellipsis = "...";
+
+    /// <summary>
+    /// The size of a change as the rows, the waits and the headline write it: "239%", or
+    /// "more than 9,999%" above the limit, so a number that was cut does not read as exact.
+    /// </summary>
+    private static string FormatChange(double pct, IFormatProvider provider) =>
+        pct > PercentLimit
+            ? $"more than {FormatPercent(PercentLimit, provider)}%"
+            : $"{FormatPercent(pct, provider)}%";
 
     /// <summary>What a side shows when it has no value at all. Text-report rows say "N/A"; this is
     /// for the paired wait rows, which the report does not print.</summary>
@@ -877,12 +967,61 @@ public static class ComparisonFormatter
         return (logical, physical);
     }
 
+    /// <summary>
+    /// The two texts of a pair that differ, as printed. Each is cut from its start, unless a cut
+    /// stops short of the place where they part: the two would then read the same, so both are
+    /// shown from a little before that place, white space collapsed.
+    /// </summary>
+    private static (string A, string B) ShownTexts(string textA, string textB)
+    {
+        var a = NormalizeStatementText(textA);
+        var b = NormalizeStatementText(textB);
+        var difference = a.AsSpan().CommonPrefixLength(b);
+
+        if (CutReaches(textA, difference) && CutReaches(textB, difference))
+            return (TruncateText(textA, TextLimit), TruncateText(textB, TextLimit));
+
+        var start = Math.Max(0, difference - TextLead);
+        if (start > 0 && char.IsLowSurrogate(a[start]))
+            start--;
+
+        return (Excerpt(a, start), Excerpt(b, start));
+    }
+
+    /// <summary>Whether the text cut from its start still shows its character at
+    /// <paramref name="index"/>, counted with white space collapsed.</summary>
+    private static bool CutReaches(string text, int index)
+    {
+        var singleLine = SingleLine(text);
+        return singleLine.Length <= TextLimit
+            || index < NormalizeStatementText(singleLine[..WholePairs(singleLine, TextLimit)]).Length;
+    }
+
+    /// <summary>At most <see cref="TextLimit"/> characters from <paramref name="start"/>, the dots
+    /// that mark what was left out included.</summary>
+    private static string Excerpt(string text, int start)
+    {
+        var front = start > 0 ? Ellipsis : "";
+        if (front.Length + text.Length - start <= TextLimit)
+            return front + text[start..];
+
+        var end = WholePairs(text, start + TextLimit - front.Length - Ellipsis.Length);
+        return front + text[start..end] + Ellipsis;
+    }
+
+    /// <summary>Where to cut at <paramref name="end"/> without splitting a surrogate pair.</summary>
+    private static int WholePairs(string text, int end) =>
+        char.IsHighSurrogate(text[end - 1]) ? end - 1 : end;
+
+    private static string SingleLine(string text) =>
+        text.Replace('\n', ' ').Replace('\r', ' ').Trim();
+
     private static string TruncateText(string text, int maxLength)
     {
         if (string.IsNullOrEmpty(text)) return "";
-        var singleLine = text.Replace('\n', ' ').Replace('\r', ' ').Trim();
+        var singleLine = SingleLine(text);
         return singleLine.Length <= maxLength
             ? singleLine
-            : singleLine[..maxLength] + "...";
+            : singleLine[..WholePairs(singleLine, maxLength)] + Ellipsis;
     }
 }

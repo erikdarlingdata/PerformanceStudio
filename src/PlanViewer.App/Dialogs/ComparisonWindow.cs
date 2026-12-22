@@ -239,24 +239,7 @@ public static class ComparisonWindow
             Margin = new Avalonia.Thickness(0, 0, 0, bottomGap),
             Children =
             {
-                new Border
-                {
-                    BorderBrush = theme.Brush("ForegroundMutedBrush"),
-                    BorderThickness = new Avalonia.Thickness(1),
-                    CornerRadius = new Avalonia.CornerRadius(4),
-                    Width = 20,
-                    Padding = new Avalonia.Thickness(0, 1),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Child = new TextBlock
-                    {
-                        Text = letter,
-                        FontSize = 11,
-                        FontWeight = FontWeight.SemiBold,
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                        VerticalAlignment = VerticalAlignment.Center,
-                        Foreground = theme.Brush("ForegroundBrush")
-                    }
-                },
+                LetterBadge(letter, theme),
                 new SelectableTextBlock
                 {
                     Text = label,
@@ -267,6 +250,26 @@ public static class ComparisonWindow
                     // characters would start no selection at all.
                     Background = Brushes.Transparent
                 }
+            }
+        };
+
+    private static Border LetterBadge(string letter, Palette theme) =>
+        new()
+        {
+            BorderBrush = theme.Brush("ForegroundMutedBrush"),
+            BorderThickness = new Avalonia.Thickness(1),
+            CornerRadius = new Avalonia.CornerRadius(4),
+            Width = 20,
+            Padding = new Avalonia.Thickness(0, 1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock
+            {
+                Text = letter,
+                FontSize = 11,
+                FontWeight = FontWeight.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = theme.Brush("ForegroundBrush")
             }
         };
 
@@ -302,15 +305,26 @@ public static class ComparisonWindow
 
         stack.Children.Add(title);
 
-        stack.Children.Add(new SelectableTextBlock
+        if (statement.PairingNote != null)
         {
-            Text = CollapseWhitespace(statement.StatementText),
-            FontFamily = MonoFont,
-            FontSize = 12,
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = theme.Brush("ForegroundMutedBrush"),
-            Background = Brushes.Transparent
-        });
+            stack.Children.Add(new TextBlock
+            {
+                Text = statement.PairingNote,
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = theme.Brush("WarningBrush")
+            });
+        }
+
+        if (statement.StatementTextB == null)
+        {
+            stack.Children.Add(StatementSql(statement.StatementText, theme));
+        }
+        else
+        {
+            stack.Children.Add(LetteredSql("A", statement.StatementText, theme));
+            stack.Children.Add(LetteredSql("B", statement.StatementTextB, theme));
+        }
 
         if (statement.Presence == StatementPresence.Both)
         {
@@ -321,8 +335,7 @@ public static class ComparisonWindow
                 ("Metric", ComparisonOrdering.WorstFirst(statement.Metrics)
                     .Select(metric => new DiffRow(
                         metric.Label, metric.DisplayA, metric.DisplayB,
-                        DeltaChipText(metric.DeltaLabel, metric.Direction, metric.DeltaPercent),
-                        metric.Direction))
+                        metric.DeltaLabel, metric.Direction))
                     .ToList())
             };
 
@@ -331,8 +344,7 @@ public static class ComparisonWindow
                 sections.Add(("Wait type", statement.Waits
                     .Select(wait => new DiffRow(
                         wait.WaitType, wait.DisplayA, wait.DisplayB,
-                        DeltaChipText(wait.DeltaLabel, wait.Direction, wait.DeltaPercent),
-                        wait.Direction))
+                        wait.DeltaLabel, wait.Direction))
                     .ToList()));
             }
 
@@ -361,6 +373,35 @@ public static class ComparisonWindow
             BorderThickness = new Avalonia.Thickness(3, 1, 1, 1),
             BorderBrush = theme.DirectionBrush(statement.NetDirection),
             Child = stack
+        };
+    }
+
+    private static Control StatementSql(string text, Palette theme) =>
+        new SelectableTextBlock
+        {
+            Text = CollapseWhitespace(text),
+            FontFamily = MonoFont,
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = theme.Brush("ForegroundMutedBrush"),
+            Background = Brushes.Transparent
+        };
+
+    /// <summary>One plan's text of a pair whose texts differ, after the letter the header gave
+    /// that plan. A grid, so the text wraps in the width left beside the letter.</summary>
+    private static Control LetteredSql(string letter, string text, Palette theme)
+    {
+        var badge = LetterBadge(letter, theme);
+        badge.VerticalAlignment = VerticalAlignment.Top;
+        badge.Margin = new Avalonia.Thickness(0, 0, 8, 0);
+
+        var sql = StatementSql(text, theme);
+        Grid.SetColumn(sql, 1);
+
+        return new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,*"),
+            Children = { badge, sql }
         };
     }
 
@@ -531,21 +572,6 @@ public static class ComparisonWindow
             }
         };
     }
-
-    /// <summary>
-    /// What the chip says. Normally the report's own wording, so the window and the copied text
-    /// cannot disagree — with one exception.
-    ///
-    /// <para>A metric that did not move at all reads "0.0% costlier" in the report, because
-    /// equality falls through to the worse branch of a two-way choice. Those bytes are frozen and
-    /// stay frozen. Reprinting the word on a chip would be repeating a mistake the model has
-    /// already contradicted — the direction here is Neutral — so an unchanged metric says what the
-    /// report's own count rows say about an unchanged count: no change.</para>
-    /// </summary>
-    private static string? DeltaChipText(string? deltaLabel, ComparisonDirection direction, double? deltaPercent) =>
-        deltaLabel != null && direction == ComparisonDirection.Neutral && deltaPercent == 0
-            ? "no change"
-            : deltaLabel;
 
     private static readonly FontFamily MonoFont = new("Consolas, Menlo, monospace");
 

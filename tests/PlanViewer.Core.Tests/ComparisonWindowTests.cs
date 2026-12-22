@@ -84,10 +84,8 @@ public class ComparisonWindowTests
     [Fact]
     public void APlanComparedAgainstItselfShowsNoRedAndNoGreen()
     {
-        /* The sharpest edge of the old rendering. The text report calls an unchanged metric
-           "(0.0% costlier)", because equality falls through to the worse branch of a two-way
-           choice, and a window that coloured from the wording would paint a plan compared against
-           itself entirely red. */
+        /* A plan against itself has nothing to colour: no row moved, so no chip and no card
+           may read as a regression or an improvement. */
         HeadlessUi.Run(() =>
         {
             MainWindow? owner = null;
@@ -113,9 +111,6 @@ public class ComparisonWindowTests
     [Fact]
     public void APlanComparedAgainstItselfSaysNoChangeRatherThanCostlier()
     {
-        /* The one place the window deliberately does not reprint the report's wording. The report
-           says "(0.0% costlier)" for a metric that did not move and keeps saying it; putting that
-           word on a chip would be repeating a claim the model itself calls Neutral. */
         HeadlessUi.Run(() =>
         {
             MainWindow? owner = null;
@@ -128,9 +123,10 @@ public class ComparisonWindowTests
                 Assert.Contains("no change", texts);
                 Assert.DoesNotContain(texts, text => text.Contains("costlier"));
 
-                // And the report itself has not budged.
-                Assert.Contains("0.0% costlier",
-                    ComparisonFormatter.Compare(Analyze(PlanA), Analyze(PlanA), PlanA, PlanA));
+                // And the report says the same.
+                var report = ComparisonFormatter.Compare(Analyze(PlanA), Analyze(PlanA), PlanA, PlanA);
+                Assert.Contains("(no change)", report);
+                Assert.DoesNotContain("costlier", report);
             }
             finally
             {
