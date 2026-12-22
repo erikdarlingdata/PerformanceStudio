@@ -127,7 +127,7 @@ public class QueryStoreOverviewIssue911Tests
         List<DatabaseTimeSlice> slices =
         [
             .. Daily("alpha", 0),
-            new() { DatabaseName = "alpha", IntervalStartUtc = Epoch.AddHours(24), IntervalMinutes = 900, TotalCpu = 100 },
+            new() { DatabaseName = "alpha", IntervalStartUtc = Epoch.AddHours(24), BucketMinutes = 900, TotalCpu = 100 },
         ];
         if (anotherDatabaseIsWhole)
             slices.AddRange(Daily("bravo", 0, 24));
@@ -146,7 +146,7 @@ public class QueryStoreOverviewIssue911Tests
         List<DatabaseTimeSlice> slices =
         [
             .. Daily("alpha", 0, 24),
-            new() { DatabaseName = "bravo", IntervalStartUtc = Epoch, IntervalMinutes = 60, TotalCpu = 100 },
+            new() { DatabaseName = "bravo", IntervalStartUtc = Epoch, BucketMinutes = 60, TotalCpu = 100 },
         ];
 
         WithOverview(slices, [Wait("alpha", 0), Wait("alpha", 24)], overview =>
@@ -164,8 +164,8 @@ public class QueryStoreOverviewIssue911Tests
     {
         List<DatabaseTimeSlice> slices =
         [
-            new() { DatabaseName = "alpha", IntervalStartUtc = Epoch.AddHours(22), IntervalMinutes = 60, TotalCpu = 100 },
-            new() { DatabaseName = "alpha", IntervalStartUtc = Epoch.AddHours(23), IntervalMinutes = 60, TotalCpu = 100 },
+            new() { DatabaseName = "alpha", IntervalStartUtc = Epoch.AddHours(22), BucketMinutes = 60, TotalCpu = 100 },
+            new() { DatabaseName = "alpha", IntervalStartUtc = Epoch.AddHours(23), BucketMinutes = 60, TotalCpu = 100 },
             .. Daily("alpha", 24, 48, 72),
         ];
 
@@ -377,19 +377,19 @@ public class QueryStoreOverviewIssue911Tests
 
     // ---- plumbing ------------------------------------------------------------------------------
 
-    /// <summary>Buckets that carry no interval length, so the step is guessed from them.</summary>
+    /// <summary>Buckets that carry no bucket minutes, so the step is guessed from them.</summary>
     private static List<QueryStoreTimeSlice> Buckets(params int[] hours) => BucketsOf(null, hours);
 
     private static List<QueryStoreTimeSlice> BucketsOf(int? minutes, params int[] hours) => hours.Select(h => new QueryStoreTimeSlice
     {
         IntervalStartUtc = Epoch.AddHours(h),
-        IntervalMinutes = minutes,
+        BucketMinutes = minutes,
         TotalCpu = 100,
         TotalExecutions = 10,
     }).ToList();
 
     private static List<DatabaseTimeSlice> Daily(string database, params int[] hours) => hours.Select(h => new DatabaseTimeSlice
-        { DatabaseName = database, IntervalStartUtc = Epoch.AddHours(h), IntervalMinutes = 1440, TotalCpu = 100 }).ToList();
+        { DatabaseName = database, IntervalStartUtc = Epoch.AddHours(h), BucketMinutes = 1440, TotalCpu = 100 }).ToList();
 
     private static int[] Range(int from, int count) => Enumerable.Range(from, count).ToArray();
 

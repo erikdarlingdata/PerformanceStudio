@@ -27,7 +27,7 @@ public class QueryStoreTimelineTests
         Assert.All(filled, t => Assert.Equal(DateTimeKind.Utc, t.Kind));
     }
 
-    // A bucket is written as (hour after the epoch, interval length in minutes).
+    // A bucket is written as (hour after the epoch, minutes its intervals reach past the hour's start).
 
     [Theory]
     // Hourly, then daily: one bucket a day from the change on, and the quiet hours before it.
@@ -75,7 +75,7 @@ public class QueryStoreTimelineTests
     private static System.Collections.Generic.List<DateTime> Filled(params int[][] databases)
     {
         var buckets = databases
-            .Select(d => d.Chunk(2).Select(b => (Start: Epoch.AddHours(b[0]), IntervalMinutes: (int?)b[1])).ToList())
+            .Select(d => d.Chunk(2).Select(b => (Start: Epoch.AddHours(b[0]), BucketMinutes: (int?)b[1])).ToList())
             .ToList();
 
         return QueryStoreTimeline.FillGaps(

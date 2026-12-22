@@ -313,7 +313,7 @@ public partial class QueryStoreOverviewControl : UserControl
                 {
                     IntervalStartUtc = g.Key,
                     // The longest: a day that a change of interval cut short in one database is whole in the others.
-                    IntervalMinutes = g.Max(x => x.IntervalMinutes),
+                    BucketMinutes = g.Max(x => x.BucketMinutes),
                     TotalCpu = g.Sum(x => x.TotalCpu),
                     TotalDuration = g.Sum(x => x.TotalDuration),
                     TotalReads = g.Sum(x => x.TotalReads),
@@ -329,7 +329,7 @@ public partial class QueryStoreOverviewControl : UserControl
                steps come from the databases apart, not from their sum (#920). */
             var stepAt = QueryStoreTimeline.StepAt(_timeSlices
                 .GroupBy(s => s.DatabaseName)
-                .Select(db => db.Select(s => (s.IntervalStartUtc, s.IntervalMinutes))));
+                .Select(db => db.Select(s => (s.IntervalStartUtc, s.BucketMinutes))));
 
             /* Captured before LoadData, because LoadData resets the selection and raises
                RangeChanged — and these two fields are what that handler writes. They hold the

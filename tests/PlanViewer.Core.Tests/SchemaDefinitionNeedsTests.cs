@@ -146,7 +146,7 @@ public class SchemaDefinitionNeedsTests
             "function dbo.is_ok",
             "table app.p",
             "table app.q",
-            "unique index ux_code on table app.q, which the script of that table does not create: see Show Indexes",
+            "unique index [ux_code] on table app.q, which the script of that table does not create: see Show Indexes",
             "partition scheme ps and its partition function pf",
             "schema past",
             "the history table name past.t_history: versioning makes that table, and fails when it is already the history of another table"

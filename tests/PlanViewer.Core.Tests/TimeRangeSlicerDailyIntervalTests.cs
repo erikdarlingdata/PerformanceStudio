@@ -20,7 +20,7 @@ public class TimeRangeSlicerDailyIntervalTests
     private static QueryStoreTimeSlice Bucket(int hour, int minutes) => new()
     {
         IntervalStartUtc = Epoch.AddHours(hour),
-        IntervalMinutes = minutes,
+        BucketMinutes = minutes,
         TotalCpu = 100,
         TotalExecutions = 10,
     };

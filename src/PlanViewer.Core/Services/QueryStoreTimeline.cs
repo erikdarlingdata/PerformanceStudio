@@ -17,7 +17,7 @@ public static class QueryStoreTimeline
     private static readonly TimeSpan OneDay = TimeSpan.FromDays(1);
 
     /// <summary>
-    /// How far apart the buckets of a chart are at each time, from the interval minutes that each
+    /// How far apart the buckets of a chart are at each time, from the bucket minutes that each
     /// database's buckets carry: one hour for 60 or less, else one day. 1440 is the only interval
     /// longer than an hour, so a value in between is a daily one that was cut short or that started
     /// part way through a day. A database whose interval changed keeps the old step until its first
@@ -25,7 +25,7 @@ public static class QueryStoreTimeline
     /// at all the step is guessed from the bucket starts.
     /// </summary>
     public static Func<DateTime, TimeSpan> StepAt(
-        IEnumerable<IEnumerable<(DateTime Start, int? IntervalMinutes)>> databases)
+        IEnumerable<IEnumerable<(DateTime Start, int? BucketMinutes)>> databases)
     {
         var all = databases.Select(d => d.ToList()).ToList();
         var histories = all.Select(StepChanges).Where(changes => changes.Count > 0).ToList();
@@ -43,7 +43,7 @@ public static class QueryStoreTimeline
 
     /// <summary>One database's first step, and each bucket where the step is another one, in time order.</summary>
     private static List<(DateTime Start, TimeSpan Step)> StepChanges(
-        List<(DateTime Start, int? IntervalMinutes)> buckets)
+        List<(DateTime Start, int? BucketMinutes)> buckets)
     {
         var changes = new List<(DateTime Start, TimeSpan Step)>();
         foreach (var (start, minutes) in buckets.OrderBy(b => b.Start))
@@ -62,24 +62,24 @@ public static class QueryStoreTimeline
     /// The time one bucket on the axis stands for: the step there, or less where the next bucket
     /// starts sooner, as it does after an interval that a change of length cut short.
     /// </summary>
-    /// <param name="intervalMinutes">
-    /// The bucket's own interval minutes. Until a later bucket has data, only this says that a
+    /// <param name="bucketMinutes">
+    /// The bucket's own minutes. Until a later bucket has data, only this says that a
     /// change of interval cut the open day short. An hour or less is not read: a bucket is then an
     /// hour, which can hold several intervals.
     /// </param>
     public static TimeSpan BucketLength(
-        DateTime start, DateTime? next, Func<DateTime, TimeSpan> stepAt, int? intervalMinutes = null)
+        DateTime start, DateTime? next, Func<DateTime, TimeSpan> stepAt, int? bucketMinutes = null)
     {
         var length = stepAt(start);
         if (next - start is { } distance && distance < length)
             length = distance;
-        return intervalMinutes is int minutes && minutes > OneHour.TotalMinutes && minutes < length.TotalMinutes
+        return bucketMinutes is int minutes && minutes > OneHour.TotalMinutes && minutes < length.TotalMinutes
             ? TimeSpan.FromMinutes(minutes)
             : length;
     }
 
     /// <summary>
-    /// The guess, for buckets with no interval length: one hour, or, when all of them are further
+    /// The guess, for buckets with no bucket minutes: one hour, or, when all of them are further
     /// apart than that, the smallest distance between them, up to a day.
     /// </summary>
     public static TimeSpan BucketStep(IEnumerable<DateTime> bucketStarts)

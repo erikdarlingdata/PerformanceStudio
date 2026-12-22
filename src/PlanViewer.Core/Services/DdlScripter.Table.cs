@@ -708,7 +708,7 @@ public static partial class DdlScripter
                     Need($"table {DisplayName(referenced)}");
                     // That table's script writes its key constraints only, and this key fails without the index.
                     if (key.ReferencesAnIndex)
-                        Need($"unique index {key.ReferencedIndexName} on table {DisplayName(referenced)}, which the script of that table does not create: see Show Indexes");
+                        Need($"unique index {BracketName(key.ReferencedIndexName!)} on table {DisplayName(referenced)}, which the script of that table does not create: see Show Indexes");
                 }
 
                 AddState("Foreign key", key.Name, key.IsDisabled, key.IsNotTrusted);

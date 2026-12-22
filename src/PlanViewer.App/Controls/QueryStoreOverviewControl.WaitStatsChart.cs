@@ -120,7 +120,7 @@ public partial class QueryStoreOverviewControl : UserControl
             }
 
             var length = QueryStoreTimeline.BucketLength(
-                hour, i + 1 < n ? allHours[i + 1] : null, stepAt, OverviewTimeSlicer.IntervalMinutesAt(hour));
+                hour, i + 1 < n ? allHours[i + 1] : null, stepAt, OverviewTimeSlicer.BucketMinutesAt(hour));
             var hourText = TimeRangeSlicerControl.BucketRangeText(hour, length, _serverOffset);
             double y = paddingTop + chartH; // bottom
             var x = i * stepX;

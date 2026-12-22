@@ -35,16 +35,20 @@ public partial class TimeRangeSlicerControl : UserControl
             .Where(i => _data[i].IntervalStartUtc < endUtc && EndOf(i) > startUtc)
             .Select(i => _data[i].IntervalStartUtc);
 
-    /// <summary>The interval length of the bucket that starts at this time, or null when none does or it has no data.</summary>
-    internal int? IntervalMinutesAt(DateTime startUtc) =>
-        _data.Find(bucket => bucket.IntervalStartUtc == startUtc)?.IntervalMinutes;
+    /// <summary>
+    /// How far past the start of its hour the intervals of the bucket that starts at this time
+    /// reach, in minutes, or null when none does or it has no data.
+    /// </summary>
+    internal int? BucketMinutesAt(DateTime startUtc) => _bucketMinutes.GetValueOrDefault(startUtc);
+
+    private Dictionary<DateTime, int?> _bucketMinutes = new();
 
     /// <summary>The time the bucket at this place on the axis stands for: an hour, or its day.</summary>
     private TimeSpan LengthAt(int index)
     {
         var bucket = _data[index];
         return QueryStoreTimeline.BucketLength(bucket.IntervalStartUtc,
-            index + 1 < _data.Count ? _data[index + 1].IntervalStartUtc : null, _stepAt, bucket.IntervalMinutes);
+            index + 1 < _data.Count ? _data[index + 1].IntervalStartUtc : null, _stepAt, bucket.BucketMinutes);
     }
 
     private DateTime EndOf(int index) => _data[index].IntervalStartUtc + LengthAt(index);
@@ -150,8 +154,9 @@ public partial class TimeRangeSlicerControl : UserControl
         Func<DateTime, TimeSpan>? stepAt = null)
     {
         _read = data;
+        _bucketMinutes = data.ToDictionary(d => d.IntervalStartUtc, d => d.BucketMinutes);
         _stepAt = stepAt ?? QueryStoreTimeline.StepAt(
-            [data.Select(d => (d.IntervalStartUtc, d.IntervalMinutes))]);
+            [data.Select(d => (d.IntervalStartUtc, d.BucketMinutes))]);
         _data = QueryStoreTimeline.FillGaps(data, d => d.IntervalStartUtc,
             start => new QueryStoreTimeSlice { IntervalStartUtc = start }, _stepAt);
         _metric = metric;
