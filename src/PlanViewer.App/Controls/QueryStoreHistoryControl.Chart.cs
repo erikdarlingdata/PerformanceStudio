@@ -27,6 +27,8 @@ public partial class QueryStoreHistoryControl : UserControl
 		_highlightMarkers.Clear();
 		_avgLine = null;
 		_highlightedPlanHash = null;
+		// The legend dimmed the other plans for the highlight that was just dropped.
+		UpdateLegendVisuals();
 
 		if (_historyData.Count == 0)
 		{

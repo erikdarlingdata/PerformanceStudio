@@ -231,7 +231,10 @@ public partial class QueryStoreOverviewControl : UserControl
         {
             content.Children.Add(new TextBlock
             {
-                Text = "No activity in range",
+                /* No rows because nothing could be read is not the same as nothing having run. A
+                   database that was read has a row even when idle (zeros), so idle ones never
+                   count as unread here. */
+                Text = rows.Count == 0 && _unreadMetrics.Count > 0 ? "Not read" : "No activity in range",
                 Classes = { "cardEmpty" }
             });
 

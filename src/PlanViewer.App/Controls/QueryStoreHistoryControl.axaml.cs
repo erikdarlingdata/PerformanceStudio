@@ -31,6 +31,11 @@ public partial class QueryStoreHistoryControl : UserControl
 	private readonly DateTime? _slicerEndUtc;
 	private readonly int _maxHoursBack;
 	private bool _useFullHistory;
+	/// <summary>
+	/// Which range the rows on screen were loaded for, or null before any load finished. A switch
+	/// that is cancelled or fails goes back to it, so the lit button names the rows shown.
+	/// </summary>
+	private bool? _shownFullHistory;
 	private CancellationTokenSource? _fetchCts;
 	/// <summary>
 	/// The load that has started and not yet finished, so a detach can tell a load it is about to
@@ -48,6 +53,8 @@ public partial class QueryStoreHistoryControl : UserControl
 	/// hash the menu asked for without a server.
 	/// </summary>
 	internal Func<string, bool, System.Threading.Tasks.Task<QueryStorePlan?>>? PlanFetcher { get; set; }
+	/// <summary>Test seam: stands in for the history fetch, so a test can hold a load open.</summary>
+	internal Func<CancellationToken, System.Threading.Tasks.Task<List<QueryStoreHistoryRow>>>? HistoryFetcher { get; set; }
 	private List<QueryStoreHistoryRow> _historyData = new();
 	private readonly List<(ScottPlot.Plottables.Scatter Scatter, string Label, string PlanHash)> _scatters = new();
 
@@ -365,7 +372,11 @@ public partial class QueryStoreHistoryControl : UserControl
 	private void MetricSelector_SelectionChanged(object? sender, SelectionChangedEventArgs e)
 	{
 		if (IsVisible && _historyData.Count > 0)
+		{
 			UpdateChart();
+			// The selection outlives the metric: its grid rows stay lit, so its dots do too.
+			HighlightDotsOnChart(_selectedRowIndices);
+		}
 	}
 
 	private async void CopyQuery_Click(object? sender, RoutedEventArgs e)

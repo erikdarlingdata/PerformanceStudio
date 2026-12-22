@@ -58,9 +58,10 @@ public static class QueryStoreOverviewService
     }
 
     /// <summary>
-    /// Fetches aggregated metrics for active Query Store databases in parallel.
+    /// Fetches aggregated metrics for active Query Store databases in parallel. A database that
+    /// could not be read gets no row, which would read as zero load: it is in Errors instead.
     /// </summary>
-    public static async Task<List<DatabaseMetrics>> FetchAllMetricsAsync(
+    public static async Task<(List<DatabaseMetrics> Metrics, List<(string Database, string Error)> Errors)> FetchAllMetricsAsync(
         string masterConnectionString,
         List<string> activeDatabases,
         DateTime startUtc,
@@ -69,6 +70,7 @@ public static class QueryStoreOverviewService
         CancellationToken ct = default)
     {
         var results = new ConcurrentBag<DatabaseMetrics>();
+        var errors = new ConcurrentBag<(string Database, string Error)>();
         var semaphore = new SemaphoreSlim(maxDegreeOfParallelism);
 
         var tasks = activeDatabases.Select(async db =>
@@ -85,7 +87,7 @@ public static class QueryStoreOverviewService
                 if (ct.IsCancellationRequested)
                     throw new OperationCanceledException(ex.Message, ex, ct);
 
-                results.Add(new DatabaseMetrics { DatabaseName = db });
+                errors.Add((db, ex.Message));
             }
             finally
             {
@@ -94,13 +96,14 @@ public static class QueryStoreOverviewService
         });
 
         await Task.WhenAll(tasks);
-        return results.OrderBy(r => r.DatabaseName).ToList();
+        return (results.OrderBy(r => r.DatabaseName).ToList(), errors.ToList());
     }
 
     /// <summary>
-    /// Fetches time slice data for active Query Store databases in parallel.
+    /// Fetches time slice data for active Query Store databases in parallel. A database that could
+    /// not be read is in Errors.
     /// </summary>
-    public static async Task<List<DatabaseTimeSlice>> FetchAllTimeSlicesAsync(
+    public static async Task<(List<DatabaseTimeSlice> Slices, List<(string Database, string Error)> Errors)> FetchAllTimeSlicesAsync(
         string masterConnectionString,
         List<string> activeDatabases,
         int daysBack = 30,
@@ -108,6 +111,7 @@ public static class QueryStoreOverviewService
         CancellationToken ct = default)
     {
         var results = new ConcurrentBag<DatabaseTimeSlice>();
+        var errors = new ConcurrentBag<(string Database, string Error)>();
         var semaphore = new SemaphoreSlim(maxDegreeOfParallelism);
 
         var tasks = activeDatabases.Select(async db =>
@@ -119,7 +123,14 @@ public static class QueryStoreOverviewService
                 foreach (var s in slices)
                     results.Add(s);
             }
-            catch (Exception) when (!ct.IsCancellationRequested) { /* skip database on error */ }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // The token decides as well as the type, as in FetchAllStatesAsync (#628).
+                if (ct.IsCancellationRequested)
+                    throw new OperationCanceledException(ex.Message, ex, ct);
+
+                errors.Add((db, ex.Message));
+            }
             finally
             {
                 semaphore.Release();
@@ -127,7 +138,7 @@ public static class QueryStoreOverviewService
         });
 
         await Task.WhenAll(tasks);
-        return results.OrderBy(r => r.IntervalStartUtc).ToList();
+        return (results.OrderBy(r => r.IntervalStartUtc).ToList(), errors.ToList());
     }
 
     /// <summary>

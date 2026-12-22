@@ -53,7 +53,9 @@ public partial class QueryStoreOverviewControl : UserControl
         if (chartH <= 0) return;
 
         // Consolidate: sum ALL wait ratios per database per hour (ignore wait category)
+        var unread = _unreadMetrics.Select(u => u.Database).ToHashSet();
         var dbHourData = _waitSlices
+            .Where(s => !unread.Contains(s.DatabaseName)) // left out here as they are from the cards
             .GroupBy(s => new { s.DatabaseName, s.IntervalStartUtc })
             .Select(g => (Db: g.Key.DatabaseName, Hour: g.Key.IntervalStartUtc, Total: g.Sum(x => x.WaitAmountHours)))
             .ToList();

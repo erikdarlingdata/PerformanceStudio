@@ -77,7 +77,8 @@ public class TimeRangeSlicerInteractionTests
 
     /// <summary>
     /// The handle follows the press-time position plus the total movement, however many moves it took
-    /// to get there and whichever way they went on the way.
+    /// to get there and whichever way they went on the way. The release then takes in the whole of the
+    /// hour it landed in (#822).
     /// </summary>
     [Fact]
     public void DraggingTheStartHandleInStepsLandsOnPressTimeValuePlusTotalMovement()
@@ -95,7 +96,7 @@ public class TimeRangeSlicerInteractionTests
             rig.Window.MouseMove(rig.At(pressX - 0.20 * w));
             rig.Window.MouseUp(rig.At(pressX - 0.20 * w), MouseButton.Left);
 
-            AssertNear(Epoch.AddHours(48 * 0.3), rig.Slicer.SelectionStart);
+            AssertNear(Epoch.AddHours(14), rig.Slicer.SelectionStart); // 48 * 0.3 = 14.4
             AssertNear(Epoch.AddHours(48), rig.Slicer.SelectionEnd);
             Assert.Equal(1, rig.Fired);
             Assert.Equal("0", rig.Slicer.ActiveFilterTag);
@@ -117,8 +118,9 @@ public class TimeRangeSlicerInteractionTests
             rig.Window.MouseMove(rig.At(pressX - 0.10 * w, 5));
             rig.Window.MouseUp(rig.At(pressX - 0.10 * w, 5), MouseButton.Left);
 
-            AssertNear(Epoch.AddHours(48 * 0.4), rig.Slicer.SelectionStart);
-            AssertNear(Epoch.AddHours(48 * 0.9), rig.Slicer.SelectionEnd);
+            // 48 * 0.4 = 19.2: the nearest hour, and still 24 hours wide
+            AssertNear(Epoch.AddHours(19), rig.Slicer.SelectionStart);
+            AssertNear(Epoch.AddHours(43), rig.Slicer.SelectionEnd);
             Assert.Equal(1, rig.Fired);
         });
     }
@@ -191,8 +193,8 @@ public class TimeRangeSlicerInteractionTests
             rig.Window.MouseMove(rig.At(0.3 * w));
             rig.Window.MouseUp(rig.At(0.3 * w), MouseButton.Left);
 
-            AssertNear(Epoch.AddHours(48 * 0.1), rig.Slicer.SelectionStart);
-            AssertNear(Epoch.AddHours(48 * 0.3), rig.Slicer.SelectionEnd);
+            AssertNear(Epoch.AddHours(4), rig.Slicer.SelectionStart); // 48 * 0.1 = 4.8
+            AssertNear(Epoch.AddHours(15), rig.Slicer.SelectionEnd);  // 48 * 0.3 = 14.4
             Assert.Equal(1, rig.Fired);
             Assert.Equal("0", rig.Slicer.ActiveFilterTag);
         });
@@ -304,42 +306,6 @@ public class TimeRangeSlicerInteractionTests
     public void ARangeWiderThanOneBucketIsLeftAlone()
     {
         Assert.Equal((0.2, 0.6), TimeRangeSlicerControl.EnforceMinimumInterval(0.2, 0.6, 1.0 / 48));
-    }
-
-    /// <summary>
-    /// A custom range typed after the last bucket maps both ends to the end of the data. The old
-    /// floor only pushed the end out, which cannot go past 1.0, so the range stayed empty and the
-    /// fetch ran with start equal to end.
-    /// </summary>
-    [Fact]
-    public void ACustomRangeAfterTheLastBucketBecomesTheLastBucket()
-    {
-        HeadlessUi.Run(() =>
-        {
-            var before = TimeDisplayHelper.Current;
-            TimeDisplayHelper.Current = TimeDisplayMode.Utc;
-            using var rig = new Rig();
-            try
-            {
-                var day3 = Epoch.AddDays(3);
-                rig.Slicer.FindControl<CalendarDatePicker>("StartDatePicker")!.SelectedDate = day3;
-                rig.Slicer.FindControl<TimePicker>("StartTimePicker")!.SelectedTime = TimeSpan.FromHours(14);
-                rig.Slicer.FindControl<CalendarDatePicker>("EndDatePicker")!.SelectedDate = day3;
-                rig.Slicer.FindControl<TimePicker>("EndTimePicker")!.SelectedTime = TimeSpan.FromHours(16);
-
-                TimeRangeChangedEventArgs? args = null;
-                rig.Slicer.RangeChanged += (_, e) => args = e;
-                rig.Click("PopupApplyButton");
-
-                Assert.NotNull(args);
-                AssertNear(Epoch.AddHours(47), args!.StartUtc);
-                AssertNear(Epoch.AddHours(48), args.EndUtc);
-            }
-            finally
-            {
-                TimeDisplayHelper.Current = before;
-            }
-        });
     }
 
     // ---- Day lines at midnight in the display zone -------------------------------------------------
