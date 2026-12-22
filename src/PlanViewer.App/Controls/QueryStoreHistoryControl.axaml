@@ -21,7 +21,6 @@
 			<RowDefinition Height="3*" MinHeight="180"/>
 			<RowDefinition Height="2*" MinHeight="190"/>
 			<RowDefinition Height="Auto"/>
-			<RowDefinition Height="Auto"/>
 		</Grid.RowDefinitions>
 
 		<!-- Row 0: Header -->
@@ -53,54 +52,59 @@
 			</Grid>
 		</Border>
 
-		<!-- Row 2: Controls toolbar -->
-		<Border Grid.Row="2" Background="{DynamicResource BackgroundDarkBrush}" Padding="8,6"
-				BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="3"
-				Margin="0,0,0,8">
-			<Grid ColumnDefinitions="Auto,*,Auto">
-				<StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12">
-					<ComboBox x:Name="MetricSelector" Width="200" Height="32" FontSize="13"
-							  VerticalAlignment="Center"
-							  SelectionChanged="MetricSelector_SelectionChanged">
-						<ComboBoxItem Content="Avg CPU (ms)" Tag="AvgCpuMs" IsSelected="True"/>
-						<ComboBoxItem Content="Avg Duration (ms)" Tag="AvgDurationMs"/>
-						<ComboBoxItem Content="Avg Logical Reads" Tag="AvgLogicalReads"/>
-						<ComboBoxItem Content="Avg Logical Writes" Tag="AvgLogicalWrites"/>
-						<ComboBoxItem Content="Avg Physical Reads" Tag="AvgPhysicalReads"/>
-						<ComboBoxItem Content="Avg Memory (MB)" Tag="AvgMemoryMb"/>
-						<ComboBoxItem Content="Avg Rows" Tag="AvgRowcount"/>
-						<ComboBoxItem Content="Total CPU (ms)" Tag="TotalCpuMs"/>
-						<ComboBoxItem Content="Total Duration (ms)" Tag="TotalDurationMs"/>
-						<ComboBoxItem Content="Total Reads" Tag="TotalLogicalReads"/>
-						<ComboBoxItem Content="Total Writes" Tag="TotalLogicalWrites"/>
-						<ComboBoxItem Content="Total Physical Reads" Tag="TotalPhysicalReads"/>
-						<ComboBoxItem Content="Total Memory (MB)" Tag="TotalMemoryMb"/>
-						<ComboBoxItem Content="Executions" Tag="CountExecutions"/>
-					</ComboBox>
-					<StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-						<Button x:Name="RangePeriodButton" Content="Range Period" Click="RangePeriod_Click"
-								Height="28" Padding="16,0" FontSize="12"
-								Theme="{StaticResource AppButton}"/>
-						<Button x:Name="FullHistoryButton" Content="Full History" Click="FullHistory_Click"
-								Height="28" Padding="16,0" FontSize="12"
+		<!-- Row 2: Controls toolbar, and under it a status too wide for it, whole. That line is up
+		     here because the rows below keep their floors: at the bottom, a short window would cut it
+		     off (QueryStoreHistoryControl has no scroll bar of its own). -->
+		<StackPanel Grid.Row="2">
+			<Border Background="{DynamicResource BackgroundDarkBrush}" Padding="8,6"
+					BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="3"
+					Margin="0,0,0,8">
+				<Grid ColumnDefinitions="Auto,*,Auto">
+					<StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12">
+						<ComboBox x:Name="MetricSelector" Width="200" Height="32" FontSize="13"
+								  VerticalAlignment="Center"
+								  SelectionChanged="MetricSelector_SelectionChanged">
+							<ComboBoxItem Content="Avg CPU (ms)" Tag="AvgCpuMs" IsSelected="True"/>
+							<ComboBoxItem Content="Avg Duration (ms)" Tag="AvgDurationMs"/>
+							<ComboBoxItem Content="Avg Logical Reads" Tag="AvgLogicalReads"/>
+							<ComboBoxItem Content="Avg Logical Writes" Tag="AvgLogicalWrites"/>
+							<ComboBoxItem Content="Avg Physical Reads" Tag="AvgPhysicalReads"/>
+							<ComboBoxItem Content="Avg Memory (MB)" Tag="AvgMemoryMb"/>
+							<ComboBoxItem Content="Avg Rows" Tag="AvgRowcount"/>
+							<ComboBoxItem Content="Total CPU (ms)" Tag="TotalCpuMs"/>
+							<ComboBoxItem Content="Total Duration (ms)" Tag="TotalDurationMs"/>
+							<ComboBoxItem Content="Total Reads" Tag="TotalLogicalReads"/>
+							<ComboBoxItem Content="Total Writes" Tag="TotalLogicalWrites"/>
+							<ComboBoxItem Content="Total Physical Reads" Tag="TotalPhysicalReads"/>
+							<ComboBoxItem Content="Total Memory (MB)" Tag="TotalMemoryMb"/>
+							<ComboBoxItem Content="Executions" Tag="CountExecutions"/>
+						</ComboBox>
+						<StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+							<Button x:Name="RangePeriodButton" Content="Range Period" Click="RangePeriod_Click"
+									Height="28" Padding="16,0" FontSize="12"
+									Theme="{StaticResource AppButton}"/>
+							<Button x:Name="FullHistoryButton" Content="Full History" Click="FullHistory_Click"
+									Height="28" Padding="16,0" FontSize="12"
+									Theme="{StaticResource AppButton}"/>
+						</StackPanel>
+					</StackPanel>
+					<Panel Grid.Column="1" x:Name="StatusSlot">
+						<TextBlock x:Name="StatusText" VerticalAlignment="Center"
+							   HorizontalAlignment="Right"
+							   FontSize="12" Foreground="{DynamicResource ForegroundBrush}"/>
+					</Panel>
+					<StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
+								x:Name="LoadingPanel" IsVisible="False" Margin="8,0,0,0">
+						<ProgressBar IsIndeterminate="True" Width="80" Height="6" VerticalAlignment="Center"
+								 helpers:ProgressBarBehaviors.RestartOnReattach="True"/>
+						<Button x:Name="CancelButton" Content="Cancel" Click="Cancel_Click"
+								Height="24" Padding="10,0" FontSize="11"
 								Theme="{StaticResource AppButton}"/>
 					</StackPanel>
-				</StackPanel>
-				<Panel Grid.Column="1" x:Name="StatusSlot">
-					<TextBlock x:Name="StatusText" VerticalAlignment="Center"
-						   HorizontalAlignment="Right"
-						   FontSize="12" Foreground="{DynamicResource ForegroundBrush}"/>
-				</Panel>
-				<StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
-							x:Name="LoadingPanel" IsVisible="False" Margin="8,0,0,0">
-					<ProgressBar IsIndeterminate="True" Width="80" Height="6" VerticalAlignment="Center"
-							 helpers:ProgressBarBehaviors.RestartOnReattach="True"/>
-					<Button x:Name="CancelButton" Content="Cancel" Click="Cancel_Click"
-							Height="24" Padding="10,0" FontSize="11"
-							Theme="{StaticResource AppButton}"/>
-				</StackPanel>
-			</Grid>
-		</Border>
+				</Grid>
+			</Border>
+			<controls:StatusLine x:Name="LongStatus" Margin="0,0,0,8"/>
+		</StackPanel>
 
 		<!-- Row 3: Chart with legend overlay -->
 		<Grid Grid.Row="3" Margin="0,0,0,8">
@@ -182,8 +186,5 @@
 			<Button Content="Close" Click="Close_Click" Padding="20,6" FontSize="12"
 					Theme="{StaticResource AppButton}"/>
 		</StackPanel>
-
-		<!-- Row 6: a status too wide for the controls toolbar, whole. -->
-		<controls:StatusLine x:Name="LongStatus" Grid.Row="6" Margin="0,8,0,0"/>
 	</Grid>
 </UserControl>

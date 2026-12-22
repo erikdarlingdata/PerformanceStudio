@@ -18,8 +18,8 @@ using PlanViewer.Core.Services;
 namespace PlanViewer.Core.Tests;
 
 /// <summary>
-/// A status message too wide for its place is shown whole, on a line of its own at the bottom, and
-/// one that fits stays where the status is.
+/// A status message too wide for its place is shown whole, on a line of its own, and one that fits
+/// stays where the status is.
 /// </summary>
 public class StatusLineTests
 {
@@ -189,7 +189,7 @@ public class StatusLineTests
     }
 
     [Fact]
-    public void ALongErrorOfAHistoryShowsWholeUnderItAndAWiderWindowTakesItBack()
+    public void ALongErrorOfAHistoryShowsWholeUnderItsToolbarAndAWiderWindowTakesItBack()
     {
         HeadlessUi.Run(() =>
         {
@@ -226,6 +226,55 @@ public class StatusLineTests
 
                 Assert.True(status.IsVisible);
                 Assert.False(line.IsVisible);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(620)]
+    [InlineData(480)]
+    public void TheLineOfAHistoryIsWholeInAShortWindow(int height)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var history = new QueryStoreHistoryControl(connectionString: "", queryHash: "0xABC",
+                queryText: string.Join("\n", Enumerable.Repeat("select 1;", 40)),
+                database: "master", serverOffset: new ServerUtcOffset());
+            var window = new Window
+            {
+                Width = 1280, Height = height, Content = history,
+                FontFamily = new FontFamily("avares://Avalonia.Fonts.Inter/Assets#Inter"),
+            };
+            window.Show();
+            try
+            {
+                Settle(window);
+                var status = history.FindControl<TextBlock>("StatusText")!;
+                var table = history.FindControl<DataGrid>("HistoryDataGrid")!;
+
+                status.Text = string.Join(" ", Enumerable.Repeat(Cancelled, 12));
+                Settle(window);
+
+                var (line, _) = Line(history);
+                Assert.True(line.IsVisible);
+                var top = line.TranslatePoint(default, history)!.Value.Y;
+                Assert.True(top >= 0 && top + line.Bounds.Height <= history.Bounds.Height,
+                    $"the line is from {top} to {top + line.Bounds.Height}, the control ends at {history.Bounds.Height}");
+
+                if (height == 620)
+                {
+                    status.Text = Cancelled + " " + Cancelled;
+                    Settle(window);
+
+                    Assert.True(line.IsVisible);
+                    Assert.True(line.Bounds.Height <= 2 * 16 + 9, $"the message took {line.Bounds.Height}px");
+                    var end = table.TranslatePoint(new Point(0, table.Bounds.Height), history)!.Value.Y;
+                    Assert.True(end <= history.Bounds.Height, $"the table ends at {end}");
+                }
             }
             finally
             {
