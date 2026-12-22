@@ -67,6 +67,7 @@ public class AdviceWindowIssue932Tests
             window.LoadPlanFile(PlanPath(WidePlan));
             var planTab = SelectedTab(window);
             var viewer = ViewerIn(planTab);
+            Dispatcher.UIThread.RunJobs();
             window.LoadPlanFile(PlanPath(OtherPlan));
             Dispatcher.UIThread.RunJobs();
             var far = NodeBorders(viewer).Values.MaxBy(n => n.X)!;
