@@ -338,7 +338,32 @@ public class PlanViewerIssue918Tests
         });
     }
 
+    // ---- #917's rule 8, in the Properties panel -------------------------------------------
+
+    [Fact]
+    public void ASerialOperatorsThreadBreakdown_DoesNotSaySkewed()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var (viewer, window) = Load("excellent-parallel-spill.sqlplan");
+            var top = StatementRows(viewer)
+                .SelectMany(r => Operators(r.Statement.RootNode!))
+                .First(n => n.NodeId == 5);
+            Assert.False(top.Parallel);
+
+            Invoke(viewer, "ShowPropertiesPanel", top);
+            window.UpdateLayout();
+
+            var texts = viewer.GetLogicalDescendants().OfType<TextBlock>().Select(t => t.Text ?? "").ToList();
+            Assert.Contains(texts, t => t.StartsWith("Per-thread breakdown", StringComparison.Ordinal));
+            Assert.DoesNotContain(texts, t => t.StartsWith("(skewed", StringComparison.Ordinal));
+        });
+    }
+
     // ---- helpers --------------------------------------------------------------------------
+
+    private static IEnumerable<PlanNode> Operators(PlanNode node) =>
+        node.Children.SelectMany(Operators).Prepend(node);
 
     private static PlanNode Node(string op, double actual, double estimate, long executions = 1) => new()
     {

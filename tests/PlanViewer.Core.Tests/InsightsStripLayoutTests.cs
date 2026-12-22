@@ -30,13 +30,12 @@ public class InsightsStripLayoutTests
 
     /// <summary>The most the Missing Indexes, Parameters and Wait Stats columns may ask for with this fixture: 200 + 200,
     /// and a Wait Stats card sized to its rows, which stops growing with its longest wait name (#918).</summary>
-    private const double StarColumnMinimumsLimit = 1100;
+    private const double StarColumnMinimumsLimit = 1300;
 
     /// <summary>At every width the grid is bounded: as wide as the strip, or as wide as its two content-sized
-    /// cards plus the other three columns' minimums when the strip is narrower than that. So the Wait Stats
-    /// card never sizes to its longest row. With this fixture's long edition both content-sized cards sit at
-    /// the 360 px cap, so the bound is 1,400 px: at 1280 the strip scrolls by the 120 px it must, and at 1600
-    /// and 1920 it has nothing to scroll and the trailing Wait Stats card reaches the viewer's right edge.</summary>
+    /// cards plus the other three columns' minimums when the strip is narrower than that. The Wait Stats
+    /// column's minimum is what this fixture's rows need in the headless font, up to the card's limit (#918),
+    /// so the strip scrolls in the narrower windows.</summary>
     [Theory]
     [InlineData(700, 600)]
     [InlineData(640, 480)]
@@ -137,9 +136,10 @@ public class InsightsStripLayoutTests
         {
             var viewer = LoadPlan();
             viewer.Metadata = LongEditionMetadata();
-            // A shown headless window keeps its size, so the viewer's host is what goes from 1600 to 1599.5 px.
-            var host = new Border { Child = viewer, Width = 1600, Height = 900, HorizontalAlignment = HorizontalAlignment.Left };
-            var window = new Window { Content = host, Width = 1700, Height = 900, UseLayoutRounding = false };
+            /* A shown headless window keeps its size, so the viewer's host is what goes from 2200 to 2199.5 px: wide
+               enough for the two content-sized cards at their cap and a Wait Stats card sized to its rows. */
+            var host = new Border { Child = viewer, Width = 2200, Height = 900, HorizontalAlignment = HorizontalAlignment.Left };
+            var window = new Window { Content = host, Width = 2300, Height = 900, UseLayoutRounding = false };
             window.Show();
             window.UpdateLayout();
             Named<Expander>(viewer, "InsightsExpander").IsExpanded = true;
@@ -148,12 +148,12 @@ public class InsightsStripLayoutTests
             var strip = Named<ScrollViewer>(viewer, "InsightsStrip");
             var grid = Named<Grid>(viewer, "InsightsGrid");
             var before = strip.Viewport.Width;
-            Assert.True(grid.Bounds.Width == before, $"at 1600 px the grid is {grid.Bounds.Width} px wide in a {before} px strip");
+            Assert.True(grid.Bounds.Width == before, $"at 2200 px the grid is {grid.Bounds.Width} px wide in a {before} px strip");
 
-            host.Width = 1599.5;
+            host.Width = 2199.5;
             SettleLayout(window);
 
-            Assert.True(strip.Viewport.Width < before - 0.4, $"the strip is still {strip.Viewport.Width} px wide after the viewer went to 1599.5 px");
+            Assert.True(strip.Viewport.Width < before - 0.4, $"the strip is still {strip.Viewport.Width} px wide after the viewer went to 2199.5 px");
             Assert.True(grid.Bounds.Width == strip.Viewport.Width && strip.Extent.Width <= strip.Viewport.Width,
                 $"after the strip went from {before} to {strip.Viewport.Width} px the grid is {grid.Bounds.Width} px wide and the strip's extent is {strip.Extent.Width} px: a grid wider than its strip by any amount shows a scroll bar");
         });
