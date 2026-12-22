@@ -55,7 +55,7 @@ public static class RowEstimateHelper
             return node.EstimateRows;
 
         var executions = GetActualExecutions(node);
-        return executions > 0 ? node.EstimateRows * executions : node.EstimateRows;
+        return executions > 0 ? ShowPlanParser.ClampFinite(node.EstimateRows * executions) : node.EstimateRows;
     }
 
     /// <summary>
@@ -118,7 +118,9 @@ public static class RowEstimateHelper
     /// fractional, so the count is too.
     /// </summary>
     public static double GetEstimatedExecutions(PlanNode node) =>
-        node.EstimateExecutions > 0 ? node.EstimateExecutions : 1 + node.EstimateRebinds + node.EstimateRewinds;
+        node.EstimateExecutions > 0
+            ? node.EstimateExecutions
+            : ShowPlanParser.ClampFinite(1 + node.EstimateRebinds + node.EstimateRewinds);
 
     /// <summary>
     /// The rows the optimizer expects <paramref name="node"/> to return across every run:

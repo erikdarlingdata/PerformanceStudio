@@ -55,6 +55,7 @@ public class CliWarningsOnlyTests
         Assert.Contains("Operator warnings:", run.StandardOutput);
         Assert.DoesNotContain("Expensive operators:", run.StandardOutput);
         // The findings themselves, not only how many: a lost one and a repeated one would cancel out.
+        Assert.NotEmpty(OperatorWarningSections(full.StandardOutput));
         Assert.Equal(OperatorWarningSections(full.StandardOutput), OperatorWarningSections(run.StandardOutput));
         var counted = Regex.Match(run.StandardOutput, @"^Warnings: (\d+) ", RegexOptions.Multiline);
         Assert.Equal(int.Parse(counted.Groups[1].Value), ListedWarnings(run.StandardOutput));

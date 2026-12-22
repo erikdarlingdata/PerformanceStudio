@@ -41,7 +41,9 @@ public sealed class ExpensiveOperatorCostTests
 
         // The tie also decides which one is left when the list is cut.
         var two = await Rank(2, statements);
-        Assert.Equal(["second", "first"], two.Select(item => item.Statement));
+        Assert.Equal(
+            [("second", "Constant Scan"), ("first", "Sort")],
+            two.Select(item => (item.Statement, item.Op)));
     }
 
     private static string Statement(string name, string cost, string? childCost = null)

@@ -478,7 +478,9 @@ public static class ResultMapper
                 Statistic = item.StatisticsName,
                 ModificationCount = item.ModificationCount,
                 TableRows = tableRows,
-                ModifiedPercent = tableRows is > 0 ? Math.Round(item.ModificationCount * 100.0 / tableRows.Value, 1) : null,
+                ModifiedPercent = tableRows is > 0
+                    ? ShowPlanParser.ClampFinite(Math.Round(item.ModificationCount * 100.0 / tableRows.Value, 1))
+                    : null,
                 StaleAtCompile = tableRows == null ? null : item.ModificationCount > AutoUpdateThreshold(tableRows.Value),
                 LastUpdate = item.LastUpdate,
                 SamplingPercent = item.SamplingPercent

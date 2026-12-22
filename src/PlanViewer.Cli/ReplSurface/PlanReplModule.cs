@@ -99,7 +99,7 @@ public sealed class PlanReplModule(IPlanCatalog catalog, PlanOperations operatio
         ? $"'{id}' is not the id of an open plan. Call plan_list to see the open plans, or plan_open to open a .sqlplan file."
         : $"'{id}' is not a plan command or the id of an open plan. {PlanUsage}";
 
-    private async Task<object> OpenAsync(
+    internal async Task<object> OpenAsync(
         string path,
         IMcpClientRoots? roots,
         CancellationToken cancellationToken)
@@ -135,6 +135,10 @@ public sealed class PlanReplModule(IPlanCatalog catalog, PlanOperations operatio
         catch (TimeoutException ex)
         {
             return Results.Error("roots_timeout", ex.Message);
+        }
+        catch (McpClientRootsUnavailableException ex)
+        {
+            return Results.Error("roots_unavailable", ex.Message);
         }
         catch (FileNotFoundException ex)
         {

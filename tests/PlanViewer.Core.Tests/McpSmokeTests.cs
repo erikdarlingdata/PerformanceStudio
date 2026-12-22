@@ -285,6 +285,63 @@ public sealed class McpSmokeTests
         Assert.DoesNotContain(McpPlanPathPolicy.RefusedMessage, text, StringComparison.Ordinal);
     }
 
+    // A client that does not say it has roots gets the folder the server runs in, and nothing else.
+    [Fact]
+    public async Task GeneratedMcpServer_ForAClientWithoutRoots_OpensOnlyUnderItsWorkingDirectory()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
+            TestContext.Current.CancellationToken);
+        timeout.CancelAfter(HangLimit);
+        var cancellationToken = timeout.Token;
+        var assemblyPath = GetCliAssemblyPath();
+        var workingDirectory = Directory.CreateTempSubdirectory("planview-no-roots-").FullName;
+        var outsidePath = Path.Combine(Path.GetTempPath(), $"outside-{Guid.NewGuid():N}.sqlplan");
+        var fixture = Path.Combine(AppContext.BaseDirectory, "Plans", "row_goal_plan.sqlplan");
+        try
+        {
+            File.Copy(fixture, Path.Combine(workingDirectory, "inside.sqlplan"));
+            File.Copy(fixture, outsidePath);
+            var transport = new StdioClientTransport(new StdioClientTransportOptions
+            {
+                Name = "PerformanceStudio no-roots test",
+                Command = "dotnet",
+                Arguments = [assemblyPath, "mcp", "serve"],
+                WorkingDirectory = workingDirectory
+            });
+
+            await using var client = await McpClient.CreateAsync(
+                transport,
+                new McpClientOptions { Capabilities = new ClientCapabilities() },
+                cancellationToken: cancellationToken);
+            var refused = await client.CallToolAsync(
+                "plan_open",
+                new Dictionary<string, object?> { ["path"] = outsidePath },
+                cancellationToken: cancellationToken);
+            var opened = await client.CallToolAsync(
+                "plan_open",
+                new Dictionary<string, object?> { ["path"] = "inside.sqlplan" },
+                cancellationToken: cancellationToken);
+
+            Assert.True(refused.IsError);
+            var refusal = string.Join("\n", refused.Content.OfType<TextContentBlock>().Select(block => block.Text));
+            Assert.Contains(McpPlanPathPolicy.RefusedMessage, refusal, StringComparison.Ordinal);
+            var answer = string.Join("\n", opened.Content.OfType<TextContentBlock>().Select(block => block.Text));
+            Assert.True(opened.IsError != true, answer);
+        }
+        finally
+        {
+            File.Delete(outsidePath);
+            // The server can hold its working directory for a moment after the client is gone.
+            try
+            {
+                Directory.Delete(workingDirectory, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+        }
+    }
+
     private static string GetCliAssemblyPath()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
