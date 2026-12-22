@@ -30,12 +30,38 @@ public sealed class ServerUtcOffset
 
 public static class TimeDisplayHelper
 {
+    private static TimeDisplayMode _current = TimeDisplayMode.Local;
+
     /// <summary>
     /// The user's display preference. Global on purpose: it is one setting, not something a
     /// connection owns. The offset Server mode needs is not global, and is passed in by whoever
     /// is formatting the time (see <see cref="ServerUtcOffset"/>).
     /// </summary>
-    public static TimeDisplayMode Current { get; set; } = TimeDisplayMode.Local;
+    public static TimeDisplayMode Current
+    {
+        get => _current;
+        set
+        {
+            if (_current == value)
+                return;
+
+            _current = value;
+            Version++;
+            CurrentChanged?.Invoke();
+        }
+    }
+
+    /// <summary>
+    /// Counts the changes to <see cref="Current"/>. A view that was not listening while it was off
+    /// screen compares this with the count it last drew at.
+    /// </summary>
+    public static int Version { get; private set; }
+
+    /// <summary>
+    /// Raised when <see cref="Current"/> changes, on the thread that changed it. It is static, so
+    /// a subscriber must unsubscribe when it goes off screen or it is never collected.
+    /// </summary>
+    public static event Action? CurrentChanged;
 
     public static DateTime ConvertForDisplay(DateTime utcTime, int serverUtcOffsetMinutes)
     {

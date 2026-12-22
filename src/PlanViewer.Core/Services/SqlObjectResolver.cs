@@ -57,7 +57,7 @@ public sealed class ResolvedSqlObject
     /// </summary>
     public string LookupName => SchemaQueryService.LookupName(SchemaName, ObjectName);
 
-    /// <summary>The name the scripts write: the database part as typed, then schema and object.</summary>
+    /// <summary>The name the scripts write: database, schema and object, unquoted, for them to bracket.</summary>
     public TableName ScriptName => new(DatabaseName, SchemaName, ObjectName);
 }
 

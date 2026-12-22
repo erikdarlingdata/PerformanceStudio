@@ -14,18 +14,21 @@ public static class UpdateChecker
 
     public static async Task<UpdateCheckResult> CheckAsync(Version currentVersion)
     {
-        // Build a fresh client per call so proxy-setting changes take effect without
-        // requiring an app restart. The check is rare and the handler is cheap.
-        using var handler = ProxyHttpHandlerFactory.Create(ProxySettings.Load());
-        using var http = new HttpClient(handler)
-        {
-            Timeout = TimeSpan.FromSeconds(10)
-        };
-        http.DefaultRequestHeaders.Add("User-Agent", "PerformanceStudio-UpdateCheck");
-        http.DefaultRequestHeaders.Add("Accept", "application/vnd.github+json");
-
+        /* Everything is inside the try, the handler included: a proxy address that cannot be used
+           throws while the handler is built, and the About box calls this from an async void
+           handler, where an escaped exception ends the app. */
         try
         {
+            // Build a fresh client per call so proxy-setting changes take effect without
+            // requiring an app restart. The check is rare and the handler is cheap.
+            using var handler = ProxyHttpHandlerFactory.Create(ProxySettings.Load());
+            using var http = new HttpClient(handler)
+            {
+                Timeout = TimeSpan.FromSeconds(10)
+            };
+            http.DefaultRequestHeaders.Add("User-Agent", "PerformanceStudio-UpdateCheck");
+            http.DefaultRequestHeaders.Add("Accept", "application/vnd.github+json");
+
             var json = await http.GetStringAsync(ReleasesApiUrl);
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;

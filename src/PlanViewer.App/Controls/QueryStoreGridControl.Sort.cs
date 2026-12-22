@@ -88,21 +88,28 @@ public partial class QueryStoreGridControl : UserControl
         if (!IsInitialized) return;
         var tag = (TimeDisplayBox.SelectedItem as ComboBoxItem)?.Tag?.ToString();
         if (tag == null) return;
+        /* This grid redraws the same way every other open view does, through the change event
+           (ShowTimeDisplayMode). */
         TimeDisplayHelper.Current = tag switch
         {
             "Utc" => TimeDisplayMode.Utc,
             "Server" => TimeDisplayMode.Server,
             _ => TimeDisplayMode.Local
         };
+    }
+
+    /// <summary>
+    /// Brings everything here that shows or names a time to the current mode, wherever the change
+    /// came from: this grid's box, another grid's, or Settings.
+    /// </summary>
+    private void ShowTimeDisplayMode()
+    {
+        SelectComboByTag(TimeDisplayBox, TimeDisplayHelper.Current.ToString());
         RefreshLastExecutedHeader();
-        // Refresh grid display
-        if (_filteredRows.Count > 0)
-        {
-            foreach (var row in _filteredRows)
-                row.NotifyTimeDisplayChanged();
-            ResultsGrid.ItemsSource = null;
-            ResultsGrid.ItemsSource = _filteredRows;
-        }
+        /* Each row tells its cell to read the time again. The list itself is not reassigned, so
+           the selected row and the scroll position stay. */
+        foreach (var row in _filteredRows)
+            row.NotifyTimeDisplayChanged();
         // Refresh slicer labels
         TimeRangeSlicer.Redraw();
         // Refresh the wait ribbon's labels and tips, which kept the old mode until a resize
