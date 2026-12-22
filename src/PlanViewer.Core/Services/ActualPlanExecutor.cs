@@ -126,7 +126,7 @@ public static class ActualPlanExecutor
 
     /* Why there is no plan, when a result looked like one. A server that names the column of its
        plans differently would otherwise give "no plan" with no reason. */
-    private static string NotTakenForAPlan(string columnName, bool leftOpen)
+    internal static string NotTakenForAPlan(string columnName, bool leftOpen)
     {
         var named = columnName.Length == 0 ? "has no name" : $"is named \"{columnName}\"";
         return $"No plan captured. A result holding showplan XML was not taken for one: its column {named}, "

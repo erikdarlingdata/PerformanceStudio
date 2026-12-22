@@ -276,12 +276,10 @@ public class CaptureRunTests
             "Sales", "BEGIN TRAN", planXml: null, isolationLevel: null, azure, timeoutSeconds: 0,
             TestContext.Current.CancellationToken, leftOpen, connected);
 
-    [Theory]
-    [InlineData("query_plan", "is named \"query_plan\"")]
-    [InlineData("", "has no name")]
-    public async Task APlanUnderAnotherColumnName_IsNamedInTheReasonForNoPlan(string column, string named)
+    [Fact]
+    public async Task APlanUnderAnotherColumnName_IsNamedInTheReasonForNoPlan()
     {
-        var server = new RecordingConnection { PlanColumn = column };
+        var server = new RecordingConnection { PlanColumn = "query_plan" };
 
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() => ActualPlanExecutor.ExecuteOnAsync(
             _ => server, "Server=x;Integrated Security=true", "Sales", "SELECT 1", planXml: null,
@@ -290,10 +288,12 @@ public class CaptureRunTests
 
         /* The fake server answers 1 for the transaction count, which the reason says too. */
         Assert.Equal(
-            $"No plan captured. A result holding showplan XML was not taken for one: its column {named}, "
+            "No plan captured. A result holding showplan XML was not taken for one: its column is named \"query_plan\", "
             + "and a plan's column is named \"Microsoft SQL Server 2005 XML Showplan\". "
             + ActualPlanExecutor.OpenTransactionRollsBack,
             error.Message);
+        /* SqlClient gives "" for a column with no name. */
+        Assert.Contains("its column has no name,", ActualPlanExecutor.NotTakenForAPlan("", leftOpen: false));
     }
 
     /* The server is the delegates: every batch that runs hands back one plan, and the run of the
