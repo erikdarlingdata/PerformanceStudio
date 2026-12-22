@@ -554,7 +554,21 @@ public class PlanViewerIssue918Tests
         });
     }
 
-    /// <summary>The minimap waited for its first size by posting itself again, which never ended when no layout came between.</summary>
+    /// <summary>The minimap waited for its first size by posting itself again, with no end once the window was closed.</summary>
+    [Fact]
+    public void AMinimapThatNeverGetsASize_IsNotWaitedFor()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var (viewer, window) = Load("key_lookup_plan.sqlplan");
+            Invoke(viewer, "OpenMinimapPanel");
+            window.Close();
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+            Assert.Empty(Named<Canvas>(viewer, "MinimapCanvas").Children);
+        });
+    }
+
     [Fact]
     public void AMinimapOpenedBeforeALayoutPass_IsDrawnByIt()
     {
