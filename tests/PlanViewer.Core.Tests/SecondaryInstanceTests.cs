@@ -262,7 +262,7 @@ public class SecondaryInstanceTests
 
                 /* And it holds the slot now: the next launch finds the name taken and hands its
                    work over, which is the whole point of claiming it. */
-                using (var probe = new Mutex(initiallyOwned: false, name, out var created))
+                using (SingleInstance.CreateSlotMutex(name, out var created))
                     Assert.False(created);
 
                 window = new MainWindow();
