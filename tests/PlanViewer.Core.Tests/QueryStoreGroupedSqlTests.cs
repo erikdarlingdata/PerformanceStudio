@@ -294,7 +294,7 @@ public class QueryStoreGroupedSqlTests
         var orders = Collect<OrderByClause>(script)
             .Select(order => Regex.Replace(
                 string.Join(", ", order.OrderByElements.Select(Text)),
-                @"CASE WHEN q\.object_id <> 0 .*? END", "<module>"))
+                @"CASE WHEN ISNULL\(vm\.object_id, q\.object_id\) <> 0 .*? END", "<module>"))
             .ToArray();
 
         Assert.Equal(expected, orders);
