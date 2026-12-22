@@ -12,8 +12,9 @@ using PlanViewer.Core.Services;
 namespace PlanViewer.Core.Tests;
 
 /// <summary>
-/// #957: Show Indexes said "No indexes found" for a name it could not look up, which reads as a
-/// table that was found and has no index.
+/// What Show Indexes answers. "No indexes found" is said only of an object that is there: a temp
+/// table and a missing name get the definition script's answer, and a synonym gets the indexes of
+/// the object it stands for.
 /// </summary>
 public class SchemaIndexScriptTests
 {
@@ -33,7 +34,6 @@ public class SchemaIndexScriptTests
     [Theory]
     [InlineData("U")]
     [InlineData("P")]
-    [InlineData("SN")]
     public async Task AnObjectThatIsThereAndHasNoIndexKeepsItsText(string type)
     {
         var server = new FakeSqlServer("16.00.4000") { NoIndexes = true, ObjectType = type };
@@ -50,6 +50,34 @@ public class SchemaIndexScriptTests
 
         Assert.Equal(expected, await Script(server, new TableName(null, null, name)));
         Assert.Empty(server.Queries);
+    }
+
+    /// <summary>A synonym has no index of its own, so its base object's are the answer (#963).</summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("other")]
+    public async Task ASynonymGetsItsBaseObjectsIndexes(string? database)
+    {
+        var synonym = new FakeSqlServer("16.00.4000")
+        {
+            NoIndexes = true,
+            ObjectType = "SN",
+            SynonymBase = (database, "dbo", "u"),
+        };
+        var baseServer = new FakeSqlServer("16.00.4000");
+        (string? Database, string Name)? opened = null;
+
+        var script = await SchemaQueryService.ReadIndexScriptAsync(
+            Commands(synonym), Table, TestContext.Current.CancellationToken,
+            (baseDatabase, lookupName) =>
+            {
+                opened = (baseDatabase, lookupName);
+                return Task.FromResult(Commands(baseServer));
+            });
+
+        Assert.Equal((database, "[dbo].[u]"), opened);
+        Assert.StartsWith("-- dbo.t is a synonym for [base].", script);
+        Assert.Contains("CREATE NONCLUSTERED INDEX [IX_T_A]", script);
     }
 
     /// <summary>Whether the object is there is asked only when no index came back.</summary>
@@ -76,12 +104,15 @@ public class SchemaIndexScriptTests
             {
                 SessionHarness.PretendConnected(session);
                 const string sql = "SELECT * FROM #temp;";
-                typeof(QuerySessionControl)
-                    .GetField("_contextMenuObject", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .SetValue(session, SqlObjectResolver.Resolve(sql, sql.IndexOf("#temp", StringComparison.Ordinal) + 1));
+                // Each lookup says what was not found, so that a rename does not read as a null reference.
+                var field = typeof(QuerySessionControl)
+                    .GetField("_contextMenuObject", BindingFlags.Instance | BindingFlags.NonPublic);
+                Assert.True(field != null, "QuerySessionControl has no field _contextMenuObject");
+                field.SetValue(session, SqlObjectResolver.Resolve(sql, sql.IndexOf("#temp", StringComparison.Ordinal) + 1));
 
                 var show = typeof(QuerySessionControl)
-                    .GetMethod("ShowSchemaInfoAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                    .GetMethod("ShowSchemaInfoAsync", BindingFlags.Instance | BindingFlags.NonPublic);
+                Assert.True(show != null, "QuerySessionControl has no method ShowSchemaInfoAsync");
                 var kind = Enum.Parse(show.GetParameters()[0].ParameterType, "Indexes");
                 var task = (Task)show.Invoke(session, [kind])!;
                 Dispatcher.UIThread.RunJobs();
@@ -98,12 +129,12 @@ public class SchemaIndexScriptTests
     }
 
     private static Task<string> Script(FakeSqlServer server, TableName name) =>
-        SchemaQueryService.ReadIndexScriptAsync(
-            query =>
-            {
-                DbCommand command = server.CreateCommand();
-                command.CommandText = query;
-                return command;
-            },
-            name, TestContext.Current.CancellationToken);
+        SchemaQueryService.ReadIndexScriptAsync(Commands(server), name, TestContext.Current.CancellationToken);
+
+    private static Func<string, DbCommand> Commands(FakeSqlServer server) => query =>
+    {
+        DbCommand command = server.CreateCommand();
+        command.CommandText = query;
+        return command;
+    };
 }
