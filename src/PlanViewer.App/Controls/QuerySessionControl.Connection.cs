@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Diagnostics;
 using System.Linq;
 using System.Text;
@@ -271,18 +272,29 @@ public partial class QuerySessionControl : UserControl
                 return;
 
             await using var zoneCmd = new SqlCommand(ServerTimeZoneSql(edition, conn.ServerVersion), conn);
-            target.UseTimeZone(await zoneCmd.ExecuteScalarAsync() as string, DateTime.UtcNow);
+            await using var zone = await zoneCmd.ExecuteReaderAsync();
+            if (await zone.ReadAsync())
+                target.UseTimeZone(ServerTimeZoneId(zone), DateTime.UtcNow);
         }
         catch { }
     }
 
     /// <summary>
-    /// The query for the server's Windows time zone id. SQL Server 2022 and later, Azure SQL
-    /// Database (engine edition 5), Managed Instance (8) and SQL database in Fabric (12) have
-    /// CURRENT_TIMEZONE_ID(). Naming it on an older version is a compile error, so the version
-    /// chooses. Those read the Windows registry, which fails on Linux. A login that may not run
-    /// xp_regread gets NULL without a call, so nothing is denied and logged. A server with automatic
-    /// clock changes turned off gets NULL too: it keeps one offset all year.
+    /// The zone id in the row <see cref="ServerTimeZoneSql"/> returns, or null when it names none.
+    /// A server with automatic clock changes turned off keeps one offset all year, so its zone's
+    /// rules do not apply to it.
+    /// </summary>
+    internal static string? ServerTimeZoneId(IDataRecord row) =>
+        row["dynamic_daylight_time_disabled"] is 1 ? null : row["time_zone_id"] as string;
+
+    /// <summary>
+    /// The query for the server's Windows time zone id: one row, which
+    /// <see cref="ServerTimeZoneId"/> reads. SQL Server 2022 and later, Azure SQL Database (engine
+    /// edition 5), Managed Instance (8) and SQL database in Fabric (12) have CURRENT_TIMEZONE_ID().
+    /// Naming it on an older version is a compile error, so the version chooses. Those read the
+    /// Windows registry, which fails on Linux. A login that may not run xp_regread gets NULL without
+    /// a call, so nothing is denied and logged. One that may run it but is refused the key gets NULL
+    /// too, not a failed batch.
     /// </summary>
     internal static string ServerTimeZoneSql(int engineEdition, string serverVersion)
     {
@@ -292,7 +304,8 @@ public partial class QuerySessionControl : UserControl
         return hasFunction
             ? @"
 SELECT
-    time_zone_id = CURRENT_TIMEZONE_ID();"
+    time_zone_id = CURRENT_TIMEZONE_ID(),
+    dynamic_daylight_time_disabled = CONVERT(integer, NULL);"
             : @"
 DECLARE
     @time_zone_id nvarchar(256),
@@ -300,34 +313,39 @@ DECLARE
 
 IF HAS_PERMS_BY_NAME(N'master.dbo.xp_regread', N'OBJECT', N'EXECUTE') = 1
 BEGIN
-    EXECUTE master.dbo.xp_regread
-        N'HKEY_LOCAL_MACHINE',
-        N'SYSTEM\CurrentControlSet\Control\TimeZoneInformation',
-        N'TimeZoneKeyName',
-        @time_zone_id OUTPUT;
-
     /*
-    The value is missing on some machines, and a failed read keeps the zone.
+    A login granted the procedure can still be refused the key. That gives NULL,
+    and the second read is skipped.
     */
     BEGIN TRY
         EXECUTE master.dbo.xp_regread
             N'HKEY_LOCAL_MACHINE',
             N'SYSTEM\CurrentControlSet\Control\TimeZoneInformation',
-            N'DynamicDaylightTimeDisabled',
-            @dynamic_daylight_time_disabled OUTPUT;
+            N'TimeZoneKeyName',
+            @time_zone_id OUTPUT;
+
+        /*
+        The value is missing on some machines, and a failed read keeps the zone.
+        */
+        BEGIN TRY
+            EXECUTE master.dbo.xp_regread
+                N'HKEY_LOCAL_MACHINE',
+                N'SYSTEM\CurrentControlSet\Control\TimeZoneInformation',
+                N'DynamicDaylightTimeDisabled',
+                @dynamic_daylight_time_disabled OUTPUT;
+        END TRY
+        BEGIN CATCH
+            SET @dynamic_daylight_time_disabled = NULL;
+        END CATCH;
     END TRY
     BEGIN CATCH
-        SET @dynamic_daylight_time_disabled = NULL;
+        SET @time_zone_id = NULL;
     END CATCH;
 END;
 
 SELECT
-    time_zone_id =
-        CASE
-            WHEN @dynamic_daylight_time_disabled = 1
-            THEN NULL
-            ELSE @time_zone_id
-        END;";
+    time_zone_id = @time_zone_id,
+    dynamic_daylight_time_disabled = @dynamic_daylight_time_disabled;";
     }
 
     private async Task FetchDatabaseMetadataAsync()
