@@ -387,6 +387,8 @@ public partial class QuerySessionControl : UserControl
 
         foreach (var tab in DocumentTabs.ToList())
             ReleaseDocument(tab);
+
+        ClosedForGood?.Invoke();
     }
 
     private void ClosePlanTab_Click(object? sender, RoutedEventArgs e)
