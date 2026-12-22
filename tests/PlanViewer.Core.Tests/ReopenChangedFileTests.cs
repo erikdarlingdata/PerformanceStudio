@@ -232,6 +232,11 @@ public class ReopenChangedFileTests
                 var tab = (TabItem)window.MainTabControl.SelectedItem!;
                 var viewer = ((DockPanel)tab.Content!).Children.OfType<PlanViewerControl>().Single();
                 var loaded = viewer.CurrentPlan;
+                Dispatcher.UIThread.RunJobs();
+
+                // Another tab in front, as when a file is opened a second time from elsewhere.
+                window.NewQuery_Click(window, new RoutedEventArgs());
+                Dispatcher.UIThread.RunJobs();
 
                 // Over the plan size limit, which is refused on the length before anything is read.
                 using (var file = new FileStream(path, FileMode.Open, FileAccess.Write))
