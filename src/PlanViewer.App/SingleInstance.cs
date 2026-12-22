@@ -258,24 +258,11 @@ internal static class SingleInstance
                 await server.WaitForConnectionAsync(cancellationToken);
                 retryDelay = FirstRetryDelay;
 
-                using var reader = new StreamReader(server, leaveOpen: true);
+                using var reader = new StreamReader(server);
                 using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 limit.CancelAfter(readLimit);
 
-                string? line;
-                try
-                {
-                    line = await reader.ReadLineAsync(limit.Token);
-                }
-                catch (OperationCanceledException)
-                {
-                    // Closing is not enough on Windows: the instance stays taken while the
-                    // sender keeps its end open.
-                    server.Disconnect();
-                    throw;
-                }
-
-                await receive(line);
+                await receive(await reader.ReadLineAsync(limit.Token));
             }
             catch (OperationCanceledException)
             {
