@@ -135,8 +135,11 @@ public class SmallWindowAndMenuTests
                 window.FindControl<TabControl>("MainTabControl")!.SelectedItem = first;
                 Settle(window);
                 Assert.True(compare.IsEnabled);
-                Assert.All(MenuItems(row).Where(item => item.Header as string == "Compare Plans"),
-                    item => Assert.True(item.IsEnabled));
+                // It is in one place or the other at this width, and on there.
+                if (compare.IsVisible)
+                    Assert.DoesNotContain(MenuItems(row), item => item.Header as string == "Compare Plans");
+                else
+                    Assert.True(Assert.Single(MenuItems(row), item => item.Header as string == "Compare Plans").IsEnabled);
 
                 window.Width = 1400;
                 Settle(window);

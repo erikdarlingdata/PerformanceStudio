@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -9,6 +10,8 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
 using PlanViewer.App.Controls;
+using PlanViewer.Core.Models;
+using PlanViewer.Core.Services;
 
 namespace PlanViewer.Core.Tests;
 
@@ -217,6 +220,147 @@ public partial class SessionPlanOriginTests
 
             tabs.SelectedItem = home;
             Dispatcher.UIThread.RunJobs();
+
+            AssertFocusWithin(session, SelectedViewer(session));
+            Press(session, PhysicalKey.F4, RawInputModifiers.Control);
+            Assert.Empty(SessionHarness.Documents(session));
+            AssertEditorFocused(session);
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheKeysWorkOnAPlanOpenedFromAQueryStoreGrid(bool fromTheRowMenu)
+    {
+        WithSession(session =>
+        {
+            Connect(session, ServerA, "loginA");
+            var grid = session.NewQueryStoreGrid("Sales", ["master", "Sales"], supportsWaitStats: false);
+            session.AddQueryStoreDocument(grid, "Sales");
+            Dispatcher.UIThread.RunJobs();
+            var results = grid.FindControl<DataGrid>("ResultsGrid")!;
+            var row = new QueryStoreRow(SamplePlan(), new ServerUtcOffset());
+            results.ItemsSource = new[] { row };
+            results.SelectedItem = row;
+            Dispatcher.UIThread.RunJobs();
+            results.Focus();
+            AssertFocusWithin(session, grid);
+
+            if (fromTheRowMenu)
+            {
+                var menu = results.ContextMenu!;
+                menu.Open(results);
+                Dispatcher.UIThread.RunJobs();
+                menu.Items.OfType<MenuItem>().Single(item => item.Header as string == "Load Plan").Focus();
+                Press(session, PhysicalKey.Enter);
+                Assert.False(menu.IsOpen);
+            }
+            else
+            {
+                session.OnQueryStorePlansSelected(grid, [SamplePlan()]);
+                Dispatcher.UIThread.RunJobs();
+            }
+
+            AssertFocusWithin(session, SelectedViewer(session));
+            Press(session, PhysicalKey.F4, RawInputModifiers.Control);
+            Assert.Single(SessionHarness.Documents(session));
+        });
+    }
+
+    [Fact]
+    public void TheKeysStillWorkAfterGoingFromAPlanToTheOverview()
+    {
+        WithSession(session =>
+        {
+            Land(StartRunFromTheEditor(session));
+
+            Press(session, PhysicalKey.Digit2, RawInputModifiers.Control);
+            var overview = SessionHarness.OverviewView(session);
+            SessionHarness.StopOverviewLoad(overview);
+            Dispatcher.UIThread.RunJobs();
+
+            AssertFocusWithin(session, overview!);
+            Press(session, PhysicalKey.Digit1, RawInputModifiers.Control);
+            AssertEditorFocused(session);
+        });
+    }
+
+    [Fact]
+    public void TheDocumentStripsHeadersKeepTheFocusWhileTheUserMovesAlongThem()
+    {
+        WithSession(session =>
+        {
+            var tabs = SessionHarness.OpenPlanDocuments(session, 2);
+            Dispatcher.UIThread.RunJobs();
+            var window = (Window)TopLevel.GetTopLevel(session)!;
+            window.CaptureRenderedFrame();
+            var header = (Control)tabs[0].Header!;
+            var at = header.TranslatePoint(new Point(3, header.Bounds.Height / 2), window)!.Value;
+
+            window.MouseDown(at, MouseButton.Left);
+            window.MouseUp(at, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Same(tabs[0], SessionHarness.Strip(session).SelectedItem);
+            Assert.Same(tabs[0], Focused(session));
+
+            Press(session, PhysicalKey.ArrowRight);
+
+            Assert.Same(tabs[1], SessionHarness.Strip(session).SelectedItem);
+            Assert.Same(tabs[1], Focused(session));
+        });
+    }
+
+    [Fact]
+    public void ClosingADocumentThatIsNotShownByItsButtonKeepsTheKeys()
+    {
+        WithSession(session =>
+        {
+            var tabs = SessionHarness.OpenPlanDocuments(session, 2);
+            Dispatcher.UIThread.RunJobs();
+            var close = ((Control)tabs[0].Header!).GetVisualDescendants().OfType<Button>().Single();
+            close.Focus();
+
+            close.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Single(SessionHarness.Documents(session));
+            AssertFocusWithin(session, SelectedViewer(session));
+        });
+    }
+
+    [Fact]
+    public void EstPlanFromTheOverflowMenuRunsAndTheFocusLandsInTheResult()
+    {
+        WithSession(session =>
+        {
+            Connect(session, ServerA, "loginA");
+            var answer = HoldCapture(session, out var ran);
+            session.FindControl<TextEditor>("QueryEditor")!.Text = "select 1;";
+            var window = (Window)TopLevel.GetTopLevel(session)!;
+            window.Width = 640; // the window's own MinWidth
+            for (var round = 0; round < 12; round++)
+            {
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+            }
+
+            Assert.False(session.FindControl<Button>("ExecuteEstButton")!.IsVisible);
+            var chevron = session.FindControl<Button>("ToolbarOverflowButton")!;
+            var menu = (MenuFlyout)chevron.Flyout!;
+            chevron.Focus();
+            Press(session, PhysicalKey.Enter);
+            Assert.True(menu.IsOpen);
+
+            menu.Items.OfType<MenuItem>().Single(item => item.Header as string == "Est Plan").Focus();
+            Press(session, PhysicalKey.Enter);
+
+            Assert.False(menu.IsOpen);
+            Assert.Single(ran);
+            AssertFocusWithin(session, LoadingPanel(session));
+
+            Land(answer);
 
             AssertFocusWithin(session, SelectedViewer(session));
             Press(session, PhysicalKey.F4, RawInputModifiers.Control);
