@@ -52,14 +52,14 @@ public partial class QuerySessionControl : UserControl
             {
                 case SchemaInfoKind.Indexes:
                     var indexes = await SchemaQueryService.FetchIndexesAsync(_connectionString, lookupName, database);
-                    content = DdlScripter.FormatIndexes(objectName, indexes);
+                    content = DdlScripter.FormatIndexes(_contextMenuObject.ScriptName, indexes);
                     tabLabel = $"Indexes — {objectName}";
                     break;
 
                 case SchemaInfoKind.TableDefinition:
                     var columns = await SchemaQueryService.FetchColumnsAsync(_connectionString, lookupName, database);
                     var tableIndexes = await SchemaQueryService.FetchIndexesAsync(_connectionString, lookupName, database);
-                    content = DdlScripter.FormatColumns(objectName, columns, tableIndexes);
+                    content = DdlScripter.FormatColumns(_contextMenuObject.ScriptName, columns, tableIndexes);
                     tabLabel = $"Table — {objectName}";
                     break;
 

@@ -72,6 +72,8 @@ public static class ParameterSubstitution
 
         var sb = new StringBuilder(text.Length);
         var substitutions = 0;
+        var replaced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var hints = FindOptimizeForHints(text);
         var i = 0;
 
         while (i < text.Length)
@@ -116,7 +118,10 @@ public static class ParameterSubstitution
                     end++;
 
                 var token = text[i..end];
+                /* The left side of an OPTIMIZE FOR pair names a variable and the right side is
+                   already a constant, so nothing in the list takes a value (#812). */
                 if (values.TryGetValue(token, out var value)
+                    && !hints.Exists(h => i > h.ListStart && i < h.ListEnd)
                     && !IsAssignmentTarget(text, i, end, assignsThroughEquals))
                 {
                     /* A minus sign directly in front of a negative value would make "--", which
@@ -128,6 +133,7 @@ public static class ParameterSubstitution
                     else
                         sb.Append(value);
                     substitutions++;
+                    replaced.Add(token);
                 }
                 else
                 {
@@ -144,7 +150,159 @@ public static class ParameterSubstitution
 
         return substitutions == 0
             ? new ParameterSubstitutionResult(statementText, 0)
-            : new ParameterSubstitutionResult(sb.ToString(), substitutions);
+            : new ParameterSubstitutionResult(CommentOutOptimizeFor(sb.ToString(), replaced), substitutions);
+    }
+
+    private readonly record struct Token(int Start, int End, string Text);
+
+    /// <summary>
+    /// One <c>OPTIMIZE FOR (…)</c> hint: the token index of <c>OPTIMIZE</c> and of the list's
+    /// closing parenthesis (-1 when the text ends inside the list), and the list's span.
+    /// </summary>
+    private readonly record struct OptimizeForHint(int First, int Close, int ListStart, int ListEnd);
+
+    /// <summary>
+    /// The words, delimited regions and punctuation of a statement, without whitespace and comments.
+    /// </summary>
+    private static List<Token> Tokenize(string text)
+    {
+        var tokens = new List<Token>();
+        var skipped = new StringBuilder();
+        var i = 0;
+
+        while (i < text.Length)
+        {
+            var c = text[i];
+            var next = i + 1 < text.Length ? text[i + 1] : '\0';
+            skipped.Clear();
+
+            if (char.IsWhiteSpace(c))
+            {
+                i++;
+            }
+            else if (c == '-' && next == '-')
+            {
+                i = CopyLineComment(text, i, skipped);
+            }
+            else if (c == '/' && next == '*')
+            {
+                i = CopyBlockComment(text, i, skipped);
+            }
+            else
+            {
+                var end = i + 1;
+                if (c == '\'' || c == '"')
+                {
+                    end = CopyDelimited(text, i, c, c, skipped);
+                }
+                else if (c == '[')
+                {
+                    end = CopyDelimited(text, i, '[', ']', skipped);
+                }
+                else if (IsIdentifierPart(c))
+                {
+                    while (end < text.Length && IsIdentifierPart(text[end]))
+                        end++;
+                }
+
+                tokens.Add(new Token(i, end, text[i..end]));
+                i = end;
+            }
+        }
+
+        return tokens;
+    }
+
+    /// <summary>
+    /// The <c>OPTIMIZE FOR (…)</c> hints in a statement. <c>OPTIMIZE FOR UNKNOWN</c> has no list and
+    /// is not one of them.
+    /// </summary>
+    private static List<OptimizeForHint> FindOptimizeForHints(string text) =>
+        FindOptimizeForHints(text, Tokenize(text));
+
+    private static List<OptimizeForHint> FindOptimizeForHints(string text, List<Token> tokens)
+    {
+        var hints = new List<OptimizeForHint>();
+
+        for (var t = 0; t + 2 < tokens.Count; t++)
+        {
+            if (!tokens[t].Text.Equals("OPTIMIZE", StringComparison.OrdinalIgnoreCase)
+                || !tokens[t + 1].Text.Equals("FOR", StringComparison.OrdinalIgnoreCase)
+                || tokens[t + 2].Text != "(")
+                continue;
+
+            var depth = 0;
+            var close = -1;
+            for (var j = t + 2; j < tokens.Count && close < 0; j++)
+            {
+                if (tokens[j].Text == "(")
+                    depth++;
+                else if (tokens[j].Text == ")" && --depth == 0)
+                    close = j;
+            }
+
+            hints.Add(new OptimizeForHint(
+                t, close, tokens[t + 2].Start, close < 0 ? text.Length : tokens[close].Start));
+        }
+
+        return hints;
+    }
+
+    /// <summary>
+    /// Comments out each <c>OPTIMIZE FOR (…)</c> hint that names a variable whose reads were given a
+    /// value (#812). Left in place, the hint names a variable the statement no longer has, which is
+    /// error 137 when it is not declared and 322 when it is. The hint's comma goes with it, and a
+    /// hint that is alone in its <c>OPTION</c> takes the whole clause, because <c>OPTION ()</c> does
+    /// not parse.
+    /// </summary>
+    private static string CommentOutOptimizeFor(string text, HashSet<string> replaced)
+    {
+        var tokens = Tokenize(text);
+        var hints = FindOptimizeForHints(text, tokens);
+
+        // Last first, and the text is read again after each one: two hints side by side share a comma.
+        for (var h = hints.Count - 1; h >= 0; h--)
+        {
+            var (first, close, _, _) = hints[h];
+            if (close < 0
+                || !tokens.GetRange(first, close - first).Exists(t => replaced.Contains(t.Text)))
+                continue;
+
+            var before = first > 0 ? tokens[first - 1].Text : "";
+            var after = close + 1 < tokens.Count ? tokens[close + 1].Text : "";
+            int start, end;
+
+            if (after == ",")
+            {
+                start = tokens[first].Start;
+                end = tokens[close + 1].End;
+            }
+            else if (before == ",")
+            {
+                start = tokens[first - 1].Start;
+                end = tokens[close].End;
+            }
+            else if (before == "(" && after == ")" && first > 1
+                && tokens[first - 2].Text.Equals("OPTION", StringComparison.OrdinalIgnoreCase))
+            {
+                start = tokens[first - 2].Start;
+                end = tokens[close + 1].End;
+            }
+            else
+            {
+                continue;
+            }
+
+            /* A comment marker inside the hint, in a string value for instance, would end the
+               comment early or open one that never ends. */
+            var hint = text[start..end].Replace("*/", "* /").Replace("/*", "/ *");
+            text = text[..start] + "/* " + hint + " */" + text[end..];
+            tokens = Tokenize(text);
+            hints = FindOptimizeForHints(text, tokens);
+            h = hints.Count;
+        }
+
+        return text;
     }
 
     /// <summary>
@@ -178,6 +336,9 @@ public static class ParameterSubstitution
         return -1; // the list never closes: the text was cut off inside it
     }
 
+    private static readonly HashSet<string> SelectModifiers =
+        new(StringComparer.OrdinalIgnoreCase) { "DISTINCT", "ALL", "TOP", "PERCENT", "WITH", "TIES" };
+
     /// <summary>
     /// True when the parameter token spanning <paramref name="start"/> to <paramref name="end"/> is
     /// being assigned TO rather than read from, in which case its value must not be written over it.
@@ -191,7 +352,8 @@ public static class ParameterSubstitution
     ///
     /// <para>The lead-ins recognised: <c>SELECT @a = …</c> and <c>SET @a = …</c>, with one balanced
     /// parenthesized group tolerated between the keyword and the target so <c>SELECT TOP (1) @a =
-    /// …</c> is the assignment it is; the second and later items of either list, via the comma; any
+    /// …</c> is the assignment it is, as are <c>SELECT TOP 1 @a = …</c> and every compound operator
+    /// (<c>@a += …</c>); the second and later items of either list, via the comma; any
     /// token in front of an <c>=</c> when the statement is an EXEC
     /// (<paramref name="assignsThroughEquals"/> — see <see cref="StatementLeadsWithExec"/>); and
     /// <c>FETCH … INTO @a, @b</c>, which assigns with no <c>=</c> anywhere. A parameter on the right
@@ -204,6 +366,12 @@ public static class ParameterSubstitution
         var forward = end;
         while (forward < text.Length && char.IsWhiteSpace(text[forward]))
             forward++;
+
+        /* "@a += x" and the other compound operators only ever assign (#812). */
+        if (forward + 1 < text.Length
+            && "+-*/%&|^".Contains(text[forward])
+            && text[forward + 1] == '=')
+            return true;
 
         var followedByLoneEquals =
             forward < text.Length
@@ -236,51 +404,63 @@ public static class ParameterSubstitution
         if (text[back] == ',')
             return true;
 
-        /* SELECT TOP (1) @a = col: the token before the target is TOP's balanced group, which the
-           old scan met as ")" and gave up on — it extracted an empty word and substituted @a into
-           "NULL = col". Skip exactly ONE balanced group backwards and judge what precedes it;
-           nothing but TOP puts a group in an assignment lead-in, so anything else still answers
-           no. TOP (@n) rides along for free — the group's content is opaque to this walk, and @n
-           itself is a read whose own forward scan meets ")" rather than "=". */
-        if (text[back] == ')')
+        /* Walk back over what can stand between SELECT and its first target: DISTINCT or ALL,
+           and TOP with its count, bare ("TOP 1", "TOP @n") or in parentheses, then PERCENT and
+           WITH TIES (#812). Anything else in front of the target means it is read, not assigned. */
+        while (true)
         {
-            var depth = 0;
-            while (back >= 0)
-            {
-                if (text[back] == ')')
-                {
-                    depth++;
-                }
-                else if (text[back] == '(' && --depth == 0)
-                {
-                    back--;
-                    break;
-                }
-
+            while (back >= 0 && char.IsWhiteSpace(text[back]))
                 back--;
-            }
 
-            /* Unbalanced means truncated statement text. With no way to tell what leads in, stay
-               on the substitute side, which is where the empty-word scan always landed. */
-            if (depth != 0)
+            if (back < 0)
                 return false;
 
-            while (back >= 0 && char.IsWhiteSpace(text[back]))
-                back--;
+            // TOP's parenthesized count, skipped as one balanced unit.
+            if (text[back] == ')')
+            {
+                var depth = 0;
+                while (back >= 0)
+                {
+                    if (text[back] == ')')
+                    {
+                        depth++;
+                    }
+                    else if (text[back] == '(' && --depth == 0)
+                    {
+                        back--;
+                        break;
+                    }
+
+                    back--;
+                }
+
+                /* Unbalanced means truncated statement text. With no way to tell what leads in,
+                   stay on the substitute side. */
+                if (depth != 0)
+                    return false;
+
+                continue;
+            }
+
+            var word = ReadWordEndingAt(text, ref back);
+            if (word.Length == 0)
+                return false;
+
+            if (word.Equals("SELECT", StringComparison.OrdinalIgnoreCase)
+                || word.Equals("SET", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            if (SelectModifiers.Contains(word))
+                continue;
+
+            // A bare count belongs to the TOP in front of it.
+            var beforeCount = back;
+            while (beforeCount >= 0 && char.IsWhiteSpace(text[beforeCount]))
+                beforeCount--;
+
+            if (!ReadWordEndingAt(text, ref beforeCount).Equals("TOP", StringComparison.OrdinalIgnoreCase))
+                return false;
         }
-
-        var word = ReadWordEndingAt(text, ref back);
-
-        /* TOP sits between SELECT and its group, so the decider is the word before it. */
-        if (word.Equals("TOP", StringComparison.OrdinalIgnoreCase))
-        {
-            while (back >= 0 && char.IsWhiteSpace(text[back]))
-                back--;
-            word = ReadWordEndingAt(text, ref back);
-        }
-
-        return word.Equals("SELECT", StringComparison.OrdinalIgnoreCase)
-            || word.Equals("SET", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

@@ -6,6 +6,12 @@ using Microsoft.Data.SqlClient;
 
 namespace PlanViewer.Core.Services;
 
+/// <summary>
+/// A table's name as its unbracketed parts, for the scripts to bracket once (#812). Parsing a
+/// joined name again splits a part that has a dot in it and brackets a bracketed one twice.
+/// </summary>
+public sealed record TableName(string? Database, string? Schema, string Name);
+
 public sealed class IndexInfo
 {
     public required string IndexName { get; init; }
@@ -29,6 +35,18 @@ public sealed class IndexInfo
     public required string DataCompression { get; init; }
     public string? PartitionScheme { get; init; }
     public string? PartitionColumn { get; init; }
+
+    /// <summary>sys.xml_indexes.xml_index_type: 0 primary, 1 secondary, 2 and 3 selective.</summary>
+    public int? XmlIndexType { get; init; }
+    public string? XmlSecondaryType { get; init; }
+    public string? XmlPrimaryIndexName { get; init; }
+    public string? SpatialTessellation { get; init; }
+    /// <summary>xmin, ymin, xmax, ymax. Geometry indexes only.</summary>
+    public IReadOnlyList<double>? BoundingBox { get; init; }
+    /// <summary>LOW, MEDIUM or HIGH for levels 1 to 4. Manual grids only.</summary>
+    public IReadOnlyList<string>? GridLevels { get; init; }
+    public int? CellsPerObject { get; init; }
+    public int? BucketCount { get; init; }
 }
 
 public sealed class ColumnInfo
@@ -43,6 +61,7 @@ public sealed class ColumnInfo
     public required string? ComputedDefinition { get; init; }
     public required long IdentitySeed { get; init; }
     public required long IdentityIncrement { get; init; }
+    public bool IsPersisted { get; init; }
 }
 
 /// <summary>
@@ -87,7 +106,21 @@ SELECT
     i.is_disabled,
     ISNULL(p.data_compression_desc, 'NONE') AS data_compression,
     psch.name AS partition_scheme,
-    pc.name AS partition_column
+    pc.name AS partition_column,
+    CAST(xi.xml_index_type AS int) AS xml_index_type,
+    xi.secondary_type_desc AS xml_secondary_type,
+    xp.name AS xml_primary_index,
+    si.tessellation_scheme,
+    st.bounding_box_xmin,
+    st.bounding_box_ymin,
+    st.bounding_box_xmax,
+    st.bounding_box_ymax,
+    st.level_1_grid_desc,
+    st.level_2_grid_desc,
+    st.level_3_grid_desc,
+    st.level_4_grid_desc,
+    st.cells_per_object,
+    hi.bucket_count
 FROM sys.indexes AS i
 CROSS APPLY (
     SELECT ISNULL(SUM(ps.row_count), 0) AS row_count,
@@ -105,6 +138,16 @@ LEFT JOIN sys.index_columns AS pic
     ON pic.object_id = i.object_id AND pic.index_id = i.index_id AND pic.partition_ordinal > 0
 LEFT JOIN sys.columns AS pc
     ON pc.object_id = pic.object_id AND pc.column_id = pic.column_id
+LEFT JOIN sys.xml_indexes AS xi
+    ON xi.object_id = i.object_id AND xi.index_id = i.index_id
+LEFT JOIN sys.indexes AS xp
+    ON xp.object_id = xi.object_id AND xp.index_id = xi.using_xml_index_id
+LEFT JOIN sys.spatial_indexes AS si
+    ON si.object_id = i.object_id AND si.index_id = i.index_id
+LEFT JOIN sys.spatial_index_tessellations AS st
+    ON st.object_id = i.object_id AND st.index_id = i.index_id
+LEFT JOIN sys.hash_indexes AS hi
+    ON hi.object_id = i.object_id AND hi.index_id = i.index_id
 WHERE i.object_id = OBJECT_ID(@objectName)
     AND i.type > 0
     AND i.is_hypothetical = 0
@@ -137,7 +180,8 @@ SELECT
     dc.definition AS default_value,
     cc.definition AS computed_definition,
     CAST(ISNULL(ic.seed_value, 0) AS bigint) AS identity_seed,
-    CAST(ISNULL(ic.increment_value, 0) AS bigint) AS identity_increment
+    CAST(ISNULL(ic.increment_value, 0) AS bigint) AS identity_increment,
+    ISNULL(cc.is_persisted, 0) AS is_persisted
 FROM sys.columns AS c
 JOIN sys.types AS tp ON tp.user_type_id = c.user_type_id
 LEFT JOIN sys.default_constraints AS dc ON dc.parent_object_id = c.object_id AND dc.parent_column_id = c.column_id
@@ -188,7 +232,19 @@ SELECT OBJECT_DEFINITION(OBJECT_ID(@objectName));";
                 IsDisabled = reader.GetBoolean(17),
                 DataCompression = reader.GetString(18),
                 PartitionScheme = reader.IsDBNull(19) ? null : reader.GetString(19),
-                PartitionColumn = reader.IsDBNull(20) ? null : reader.GetString(20)
+                PartitionColumn = reader.IsDBNull(20) ? null : reader.GetString(20),
+                XmlIndexType = reader.IsDBNull(21) ? null : reader.GetInt32(21),
+                XmlSecondaryType = reader.IsDBNull(22) ? null : reader.GetString(22),
+                XmlPrimaryIndexName = reader.IsDBNull(23) ? null : reader.GetString(23),
+                SpatialTessellation = reader.IsDBNull(24) ? null : reader.GetString(24),
+                BoundingBox = reader.IsDBNull(25) || reader.IsDBNull(26) || reader.IsDBNull(27) || reader.IsDBNull(28)
+                    ? null
+                    : new[] { reader.GetDouble(25), reader.GetDouble(26), reader.GetDouble(27), reader.GetDouble(28) },
+                GridLevels = reader.IsDBNull(29) || reader.IsDBNull(30) || reader.IsDBNull(31) || reader.IsDBNull(32)
+                    ? null
+                    : new[] { reader.GetString(29), reader.GetString(30), reader.GetString(31), reader.GetString(32) },
+                CellsPerObject = reader.IsDBNull(33) ? null : reader.GetInt32(33),
+                BucketCount = reader.IsDBNull(34) ? null : reader.GetInt32(34)
             });
         }
 
@@ -222,7 +278,8 @@ SELECT OBJECT_DEFINITION(OBJECT_ID(@objectName));";
                 DefaultValue = reader.IsDBNull(6) ? null : reader.GetString(6),
                 ComputedDefinition = reader.IsDBNull(7) ? null : reader.GetString(7),
                 IdentitySeed = reader.GetInt64(8),
-                IdentityIncrement = reader.GetInt64(9)
+                IdentityIncrement = reader.GetInt64(9),
+                IsPersisted = reader.GetBoolean(10)
             });
         }
 
@@ -265,7 +322,13 @@ SELECT OBJECT_DEFINITION(OBJECT_ID(@objectName));";
     /// the schema and the <c>schema.table</c> text. The schema is cut off the front by length, not
     /// by splitting on a dot, because either part can contain one.
     /// </summary>
-    public static string LookupNameFromPlan(string? schemaName, string planObjectName)
+    public static string LookupNameFromPlan(string? schemaName, string planObjectName) =>
+        LookupName(schemaName, TableNameFromPlan(schemaName, planObjectName).Name);
+
+    /// <summary>
+    /// The same object's name for the scripts, cut the same way.
+    /// </summary>
+    public static TableName TableNameFromPlan(string? schemaName, string planObjectName)
     {
         var table = planObjectName;
         if (!string.IsNullOrEmpty(schemaName)
@@ -275,7 +338,7 @@ SELECT OBJECT_DEFINITION(OBJECT_ID(@objectName));";
             table = planObjectName.Substring(schemaName.Length + 1);
         }
 
-        return LookupName(schemaName, table);
+        return new TableName(null, schemaName, table);
     }
 
     /// <summary>

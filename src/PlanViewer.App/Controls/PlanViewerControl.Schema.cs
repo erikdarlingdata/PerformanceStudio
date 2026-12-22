@@ -55,12 +55,13 @@ public partial class PlanViewerControl : UserControl
            with a quoted schema.table name and no database part. */
         var lookupName = SchemaQueryService.LookupNameFromPlan(node.SchemaName, objectName);
         var lookupDatabase = node.DatabaseName;
+        var scriptName = SchemaQueryService.TableNameFromPlan(node.SchemaName, objectName);
 
         menu.Items.Add(new Separator());
 
         var showIndexes = new MenuItem { Header = $"Show Indexes — {objectName}" };
         showIndexes.Click += async (_, _) => await FetchAndShowSchemaAsync("Indexes", objectName,
-            async cs => DdlScripter.FormatIndexes(objectName,
+            async cs => DdlScripter.FormatIndexes(scriptName,
                 await SchemaQueryService.FetchIndexesAsync(cs, lookupName, lookupDatabase)));
         menu.Items.Add(showIndexes);
 
@@ -70,7 +71,7 @@ public partial class PlanViewerControl : UserControl
             {
                 var columns = await SchemaQueryService.FetchColumnsAsync(cs, lookupName, lookupDatabase);
                 var indexes = await SchemaQueryService.FetchIndexesAsync(cs, lookupName, lookupDatabase);
-                return DdlScripter.FormatColumns(objectName, columns, indexes);
+                return DdlScripter.FormatColumns(scriptName, columns, indexes);
             });
         menu.Items.Add(showTableDef);
 
