@@ -40,7 +40,8 @@ SELECT E.EmployeeID, O.OrderID, O.OrderDate, O.CustomerID FROM dbo.Employees AS 
 
   Estimated cost:     0.9988 -> 0.9988  (no change)
   Estimated rows:     200 -> 200  (no change)
-  Warnings:           2 -> 2  (no change)
+  Warnings:           1 -> 1  (no change)
+  Info findings:      1 -> 1  (no change)
 
 
 ##### case_predicate_plan.sqlplan vs case_predicate_plan.sqlplan
@@ -140,7 +141,8 @@ SELECT      *  FROM dbo.UsersBad AS ub  WHERE ub.DisplayName = N'Jon Skeet'
   CPU time:           215ms -> 215ms  (no change)
   Logical reads:      7,224 -> 7,224  (no change)
   DOP:                1 -> 1
-  Warnings:           7 -> 7  (no change)
+  Warnings:           6 -> 6  (no change)
+  Info findings:      1 -> 1  (no change)
 
 
 ##### cte_multi_ref_plan.sqlplan vs cte_multi_ref_plan.sqlplan
@@ -188,7 +190,8 @@ SELECT --TOP (40)      u.Id,      u.DisplayName,      b.*  FROM dbo.Users AS u  
   Logical reads:      139,250 -> 139,250  (no change)
   Memory grant:       5.4 MB -> 5.4 MB  (no change)
   DOP:                8 -> 8
-  Warnings:           3 -> 3  (no change)
+  Warnings:           2 -> 2  (no change)
+  Info findings:      1 -> 1  (no change)
   Missing indexes:    1 -> 1  (no change)
 
   Wait stats:
@@ -339,7 +342,8 @@ SELECT COUNT_BIG(*) FROM dbo.Orders WHERE Code = N'123'
 
   Estimated cost:     0.0147 -> 0.0147  (no change)
   Estimated rows:     100 -> 100  (no change)
-  Warnings:           3 -> 3  (no change)
+  Warnings:           2 -> 2  (no change)
+  Info findings:      1 -> 1  (no change)
 
 --- Statement 4 ---
 ;      SELECT o.Id FROM dbo.Orders o JOIN @t t ON t.Id = o.Id
@@ -531,7 +535,7 @@ SELECT [u].* FROM [dbo].[Users] [u] WHERE [u].[Reputation]=942 AND [u].[DisplayN
   Estimated rows:     1 -> 1  (no change)
   Logical reads:      322 -> 322  (no change)
   DOP:                1 -> 1
-  Warnings:           1 -> 1  (no change)
+  Info findings:      1 -> 1  (no change)
 
 
 ##### lazy_spool_plan.sqlplan vs lazy_spool_plan.sqlplan
@@ -681,7 +685,8 @@ SELECT      u.DisplayName,      p.Score      , p.Title      , p.Tags      , p.Bo
   Logical reads:      4,229,245 -> 4,229,245  (no change)
   Memory grant:       10,597.0 MB -> 10,597.0 MB  (no change)
   DOP:                8 -> 8
-  Warnings:           7 -> 7  (no change)
+  Warnings:           6 -> 6  (no change)
+  Info findings:      1 -> 1  (no change)
   Missing indexes:    1 -> 1  (no change)
 
   Wait stats:
@@ -1078,7 +1083,8 @@ SELECT   p.*      FROM     dbo.Posts AS p      JOIN     dbo.Votes AS v          
   Logical reads:      4,947,424 -> 4,947,424  (no change)
   Memory grant:       360.2 MB -> 360.2 MB  (no change)
   DOP:                4 -> 4
-  Warnings:           9 -> 9  (no change)
+  Warnings:           8 -> 8  (no change)
+  Info findings:      1 -> 1  (no change)
   Missing indexes:    1 -> 1  (no change)
 
   Wait stats:
@@ -1122,7 +1128,8 @@ SELECT 1;
   Runtime:            1.0s -> 1.0s  (no change)
   CPU time:           60ms -> 60ms  (no change)
   DOP:                2 -> 2
-  Warnings:           2 -> 2  (no change)
+  Warnings:           1 -> 1  (no change)
+  Info findings:      1 -> 1  (no change)
 
 
 ##### param-sniffing-posttypeid2.sqlplan vs param-sniffing-posttypeid2.sqlplan
@@ -1257,7 +1264,7 @@ SELECT TOP (1) * FROM dbo.Users u JOIN dbo.Posts p ON p.OwnerUserId = u.Id
 
   Estimated cost:     10 -> 10  (no change)
   Estimated rows:     1 -> 1  (no change)
-  Warnings:           1 -> 1  (no change)
+  Info findings:      1 -> 1  (no change)
 
 
 ##### scan_gate_plan.sqlplan vs scan_gate_plan.sqlplan
@@ -1367,7 +1374,8 @@ SELECT      u.DisplayName,      p.Score      , p.Title      , p.Tags      , p.Bo
   Logical reads:      4,229,245 -> 4,229,245  (no change)
   Memory grant:       10,597.0 MB -> 10,597.0 MB  (no change)
   DOP:                8 -> 8
-  Warnings:           6 -> 6  (no change)
+  Warnings:           5 -> 5  (no change)
+  Info findings:      1 -> 1  (no change)
   Missing indexes:    1 -> 1  (no change)
 
   Wait stats:
@@ -1408,7 +1416,7 @@ SELECT o.OrderId FROM dbo.Orders AS o JOIN #orders AS t ON t.OrderId = o.OrderId
 
   Estimated cost:     0.5 -> 0.5  (no change)
   Estimated rows:     10 -> 10  (no change)
-  Warnings:           1 -> 1  (no change)
+  Info findings:      1 -> 1  (no change)
 
 --- Statement 2 ---
 SELECT COUNT(*) FROM dbo.Orders
@@ -1507,7 +1515,8 @@ SELECT TOP (1)      p.Id  FROM dbo.Posts AS p  WHERE NOT EXISTS  (      SELECT  
   CPU time:           5.1s -> 5.1s  (no change)
   Logical reads:      88,341 -> 88,341  (no change)
   DOP:                1 -> 1
-  Warnings:           3 -> 3  (no change)
+  Warnings:           2 -> 2  (no change)
+  Info findings:      1 -> 1  (no change)
   Missing indexes:    1 -> 1  (no change)
 
   Wait stats:
@@ -1603,7 +1612,8 @@ Plan B: SELECT E.EmployeeID, O.OrderID, O.OrderDate, O.CustomerID FROM dbo.Emplo
   Logical reads:      60,169 -> N/A
   Memory grant:       12.7 MB -> N/A
   DOP:                8 -> N/A
-  Warnings:           1 -> 2
+  Warnings:           1 -> 1
+  Info findings:      0 -> 1
   Missing indexes:    1 -> 0  (1 resolved)
 
   Wait stats:
@@ -1635,7 +1645,8 @@ Plan B: SELECT [u].* FROM [dbo].[Users] [u] WHERE [u].[DisplayName]=case when ge
   Logical reads:      N/A -> 89,696
   Memory grant:       N/A -> 0.3 MB
   DOP:                N/A -> 8
-  Warnings:           2 -> 1
+  Warnings:           1 -> 1
+  Info findings:      1 -> 0
   Missing indexes:    0 -> 1  (1 new)
 
   Wait stats:
@@ -1738,7 +1749,8 @@ Plan B: SELECT      *  FROM dbo.UsersBad AS ub  WHERE ub.DisplayName = N'Jon Ske
   CPU time:           2ms -> 215ms  (more than 9,999% slower)
   Logical reads:      481 -> 7,224  (1,402% more)
   DOP:                1 -> 1
-  Warnings:           1 -> 7  (6 new)
+  Warnings:           1 -> 6  (5 new)
+  Info findings:      0 -> 1  (1 new)
 
 
 ##### convert_implicit_plan.sqlplan vs cte_multi_ref_plan.sqlplan
@@ -1760,7 +1772,8 @@ Plan B: WITH TopUsers AS (     SELECT TOP (100) Id, DisplayName, Reputation     
   Logical reads:      7,224 -> 178,055  (2,365% more)
   Memory grant:       0.0 MB -> 1.0 MB  (new)
   DOP:                1 -> 0
-  Warnings:           7 -> 5  (2 resolved)
+  Warnings:           6 -> 5  (1 resolved)
+  Info findings:      1 -> 0  (1 resolved)
 
   Wait stats:
     Plan B:
@@ -1787,7 +1800,8 @@ Plan B: SELECT --TOP (40)      u.Id,      u.DisplayName,      b.*  FROM dbo.User
   Logical reads:      178,055 -> 139,250  (21.8% fewer)
   Memory grant:       1.0 MB -> 5.4 MB  (438% more)
   DOP:                0 -> 8
-  Warnings:           5 -> 3  (2 resolved)
+  Warnings:           5 -> 2  (3 resolved)
+  Info findings:      0 -> 1  (1 new)
   Missing indexes:    0 -> 1  (1 new)
 
   Wait stats:
@@ -1823,7 +1837,8 @@ Plan B: BEGIN             SELECT TOP ( 5000 )                  @bmax = [Sequence
   Logical reads:      139,250 -> N/A
   Memory grant:       5.4 MB -> N/A
   DOP:                8 -> N/A
-  Warnings:           3 -> 1
+  Warnings:           2 -> 1
+  Info findings:      1 -> 0
   Missing indexes:    1 -> 0  (1 resolved)
 
   Wait stats:
@@ -2231,7 +2246,8 @@ Plan B: SELECT [u].* FROM [dbo].[Users] [u] WHERE [u].[Reputation]=942 AND [u].[
   Logical reads:      800 -> 322  (59.8% fewer)
   Memory grant:       1.0 MB -> 0.0 MB  (eliminated)
   DOP:                1 -> 1
-  Warnings:           1 -> 1  (no change)
+  Warnings:           1 -> 0  (1 resolved)
+  Info findings:      0 -> 1  (1 new)
 
 
 ##### key_lookup_plan.sqlplan vs lazy_spool_plan.sqlplan
@@ -2254,7 +2270,8 @@ Plan B: SELECT p.Id, b.Id     FROM dbo.Posts AS p     CROSS APPLY (         SELE
   Physical reads:     0 -> 1  (new)
   Memory grant:       0.0 MB -> 1.0 MB  (new)
   DOP:                1 -> 0
-  Warnings:           1 -> 4  (3 new)
+  Warnings:           0 -> 4  (4 new)
+  Info findings:      1 -> 0  (1 resolved)
 
   Wait stats:
     Plan B:
@@ -2390,7 +2407,8 @@ Plan B: SELECT      u.DisplayName,      p.Score      , p.Title      , p.Tags    
   Logical reads:      11,290,589 -> 4,229,245  (62.5% fewer)
   Memory grant:       5,160.8 MB -> 10,597.0 MB  (105% more)
   DOP:                0 -> 8
-  Warnings:           5 -> 7  (2 new)
+  Warnings:           5 -> 6  (1 new)
+  Info findings:      0 -> 1  (1 new)
   Missing indexes:    0 -> 1  (1 new)
 
   Wait stats:
@@ -2431,7 +2449,8 @@ Plan B: SELECT      c = COUNT_BIG(*)  FROM dbo.Votes AS v  WHERE v.CreationDate 
   Logical reads:      4,229,245 -> 51,219  (98.8% fewer)
   Memory grant:       10,597.0 MB -> 3.0 MB  (99.9% less)
   DOP:                8 -> 1
-  Warnings:           7 -> 2  (5 resolved)
+  Warnings:           6 -> 2  (4 resolved)
+  Info findings:      1 -> 0  (1 resolved)
   Missing indexes:    1 -> 0  (1 resolved)
 
   Wait stats:
@@ -2830,7 +2849,8 @@ Plan B: SELECT   p.*      FROM     dbo.Posts AS p      JOIN     dbo.Votes AS v  
   Logical reads:      4 -> 4,947,424  (more than 9,999% more)
   Memory grant:       0.0 MB -> 360.2 MB  (new)
   DOP:                1 -> 4
-  Warnings:           1 -> 9  (8 new)
+  Warnings:           1 -> 8  (7 new)
+  Info findings:      0 -> 1  (1 new)
   Missing indexes:    0 -> 1  (1 new)
 
   Wait stats:
@@ -2866,7 +2886,8 @@ Plan B: SELECT 1;
   Logical reads:      4,947,424 -> 0  (eliminated)
   Memory grant:       360.2 MB -> 0.0 MB  (eliminated)
   DOP:                4 -> 2
-  Warnings:           9 -> 2  (7 resolved)
+  Warnings:           8 -> 1  (7 resolved)
+  Info findings:      1 -> 1  (no change)
   Missing indexes:    1 -> 0  (1 resolved)
 
   Wait stats:
@@ -2903,7 +2924,8 @@ Plan B: SELECT          UserId =               ISNULL(v.UserId, 0),          Vot
   Physical reads:     0 -> 113,689  (new)
   Memory grant:       0.0 MB -> 28.9 MB  (new)
   DOP:                2 -> 1
-  Warnings:           2 -> 7  (5 new)
+  Warnings:           1 -> 7  (6 new)
+  Info findings:      1 -> 0  (1 resolved)
 
   Wait stats:
     Plan B:
@@ -3039,7 +3061,8 @@ Plan B: SELECT TOP (1) * FROM dbo.Users u JOIN dbo.Posts p ON p.OwnerUserId = u.
   Physical reads:     18 -> N/A
   Memory grant:       257.0 MB -> N/A
   DOP:                6 -> N/A
-  Warnings:           5 -> 1
+  Warnings:           5 -> 0
+  Info findings:      0 -> 1
   Missing indexes:    1 -> 0  (1 resolved)
 
   Wait stats:
@@ -3075,7 +3098,7 @@ Plan B: SELECT l.Id, l.Name FROM dbo.Lookup AS l
   CPU time:           N/A -> 498ms
   Logical reads:      N/A -> 4
   DOP:                N/A -> 1
-  Warnings:           1 -> 0
+  Info findings:      1 -> 0
 
 --- Statement 2 (only in Plan B) ---
 SELECT s.Id FROM dbo.Settings AS s WHERE s.IsActive = 1
@@ -3167,7 +3190,8 @@ Plan B: SELECT      u.DisplayName,      p.Score      , p.Title      , p.Tags    
   Logical reads:      133,228,207 -> 4,229,245  (96.8% fewer)
   Memory grant:       0.1 MB -> 10,597.0 MB  (more than 9,999% more)
   DOP:                8 -> 8
-  Warnings:           3 -> 6  (3 new)
+  Warnings:           3 -> 5  (2 new)
+  Info findings:      0 -> 1  (1 new)
   Missing indexes:    0 -> 1  (1 new)
 
   Wait stats:
@@ -3209,7 +3233,8 @@ Plan B: SELECT o.OrderId FROM dbo.Orders AS o JOIN #orders AS t ON t.OrderId = o
   Logical reads:      4,229,245 -> N/A
   Memory grant:       10,597.0 MB -> N/A
   DOP:                8 -> N/A
-  Warnings:           6 -> 1
+  Warnings:           5 -> 0
+  Info findings:      1 -> 1
   Missing indexes:    1 -> 0  (1 resolved)
 
   Wait stats:
@@ -3260,7 +3285,8 @@ Plan B: SELECT v.X FROM @tv AS v WHERE ABS(v.X) = 1
   CPU time:           N/A -> 0ms
   Logical reads:      N/A -> 1
   DOP:                N/A -> 1
-  Warnings:           1 -> 2
+  Warnings:           0 -> 2
+  Info findings:      1 -> 0
 
 --- Statement 3 (only in Plan A) ---
 SELECT COUNT(*) FROM dbo.Orders
@@ -3344,7 +3370,8 @@ Plan B: SELECT TOP (1)      p.Id  FROM dbo.Posts AS p  WHERE NOT EXISTS  (      
   CPU time:           21ms -> 5.1s  (more than 9,999% slower)
   Logical reads:      1 -> 88,341  (more than 9,999% more)
   DOP:                1 -> 1
-  Warnings:           2 -> 3  (1 new)
+  Warnings:           2 -> 2  (no change)
+  Info findings:      0 -> 1  (1 new)
   Missing indexes:    0 -> 1  (1 new)
 
   Wait stats:
@@ -3370,7 +3397,8 @@ Plan B: SELECT TOP (1) p.Id FROM dbo.Posts AS p ORDER BY p.Id DESC
   CPU time:           5.1s -> 0ms  (eliminated)
   Logical reads:      88,341 -> 4  (99.9% fewer)
   DOP:                1 -> 1
-  Warnings:           3 -> 0  (3 resolved)
+  Warnings:           2 -> 0  (2 resolved)
+  Info findings:      1 -> 0  (1 resolved)
   Missing indexes:    1 -> 0  (1 resolved)
 
   Wait stats:

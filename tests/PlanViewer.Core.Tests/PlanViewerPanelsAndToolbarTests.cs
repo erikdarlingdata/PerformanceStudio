@@ -350,7 +350,7 @@ public class PlanViewerPanelsAndToolbarTests
         });
     }
 
-    /// <summary>In a 900 px viewer the canvas is at its minimum, so a drag of the Statements splitter to the right moves the
+    /// <summary>In an 831 px viewer the canvas is at its minimum, so a drag of the Statements splitter to the right moves the
     /// pointer and not the splitter. The panel's width did not change, so the width it asks for does not either.</summary>
     [Fact]
     public void ADragOfTheStatementsSplitterThatMovesNothing_IsNotADraggedWidth()
@@ -358,7 +358,8 @@ public class PlanViewerPanelsAndToolbarTests
         HeadlessUi.Run(() =>
         {
             var viewer = LoadPlan(Plan(Statement(1, Scan(0))));
-            var host = new Border { Width = 900, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left, Child = viewer };
+            // The Statements panel at its 200 px minimum, the Properties panel and the splitters leave the canvas its 240 px.
+            var host = new Border { Width = 831, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left, Child = viewer };
             var window = new Window { Content = host, Width = 1700, Height = 900 };
             window.Show();
             SettleLayout(window);
@@ -366,7 +367,7 @@ public class PlanViewerPanelsAndToolbarTests
             SettleLayout(window);
             var statements = Named<Control>(viewer, "StatementsPanel");
             var fitted = statements.Bounds.Width;
-            Assert.True(fitted < 640 - 0.5, $"the Statements panel is {fitted:F0} px wide beside the Properties panel in a 900 px viewer; this test starts from a narrowed panel");
+            Assert.True(fitted < 640 - 0.5, $"the Statements panel is {fitted:F0} px wide beside the Properties panel in an 831 px viewer; this test starts from a narrowed panel");
 
             var at = OnStatementsSplitter(viewer, window);
             window.MouseDown(at, MouseButton.Left);
@@ -378,7 +379,80 @@ public class PlanViewerPanelsAndToolbarTests
             SettleLayout(window);
 
             Assert.True(Math.Abs(statements.Bounds.Width - 640) < 0.5,
-                $"the Statements panel is {statements.Bounds.Width:F0} px wide in a 1700 px viewer after a drag at 900 px that moved the pointer and not the splitter: the panel's width did not change, so it takes its 640 px");
+                $"the Statements panel is {statements.Bounds.Width:F0} px wide in a 1700 px viewer after a drag at 831 px that moved the pointer and not the splitter: the panel's width did not change, so it takes its 640 px");
+            window.Close();
+        });
+    }
+
+    /// <summary>With an operator selected, a Statements panel still at the width it opened with narrows to leave the diagram
+    /// 480 px, no further than its minimum, and takes its 640 px back when the Properties panel closes (#919).</summary>
+    [Theory]
+    [InlineData(1280, 800)]
+    [InlineData(1000, 700)]
+    [InlineData(1920, 1080)]
+    public void WithAnOperatorSelected_TheDiagramKeepsItsRoom(double width, double height)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var viewer = LoadPlan(Plan(Statement(1, Scan(0))));
+            var window = new Window { Content = viewer, Width = width, Height = height };
+            window.Show();
+            SettleLayout(window);
+            OpenProperties(viewer);
+            SettleLayout(window);
+
+            var statements = Named<Control>(viewer, "StatementsPanel");
+            var properties = Named<Control>(viewer, "PropertiesPanel");
+            var scroller = Named<ScrollViewer>(viewer, "PlanScrollViewer");
+            var taken = properties.Bounds.Width + 11; // and the two splitters
+            var expected = Math.Clamp(viewer.Bounds.Width - taken - 480, StatementsMinimum, 640);
+
+            Assert.True(Math.Abs(statements.Bounds.Width - expected) < 1,
+                $"the Statements panel is {statements.Bounds.Width:F0} px wide in a {viewer.Bounds.Width:F0} px viewer; expected {expected:F0}");
+            var diagram = viewer.Bounds.Width - taken - expected;
+            Assert.True(Math.Abs(scroller.Bounds.Width - diagram) < 1.5,
+                $"the diagram is {scroller.Bounds.Width:F0} px wide in a {viewer.Bounds.Width:F0} px viewer; expected {diagram:F0}");
+            if (width == 1280)
+                Assert.True(scroller.Bounds.Width >= 478.5, $"the diagram is {scroller.Bounds.Width:F0} px wide at 1280 px");
+
+            typeof(PlanViewerControl).GetMethod("ClosePropertiesPanel", Instance)!.Invoke(viewer, null);
+            SettleLayout(window);
+            var alone = Math.Min(640, viewer.Bounds.Width - 5 - CanvasMinimum);
+            Assert.True(Math.Abs(statements.Bounds.Width - alone) < 1,
+                $"the Statements panel is {statements.Bounds.Width:F0} px wide with the Properties panel closed; expected {alone:F0}");
+            window.Close();
+        });
+    }
+
+    /// <summary>A Statements width set with the splitter beside the open Properties panel is kept, though it leaves the
+    /// diagram less than 480 px: the splitter goes where the person puts it (#919).</summary>
+    [Fact]
+    public void ADraggedStatementsWidth_IsNotNarrowedForTheDiagram()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var viewer = LoadPlan(Plan(Statement(1, Scan(0))));
+            var host = new Border { Width = 1280, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left, Child = viewer };
+            var window = new Window { Content = host, Width = 1700, Height = 800 };
+            window.Show();
+            SettleLayout(window);
+            OpenProperties(viewer);
+            SettleLayout(window);
+            var statements = Named<Control>(viewer, "StatementsPanel");
+            var fitted = statements.Bounds.Width;
+
+            var at = OnStatementsSplitter(viewer, window);
+            window.MouseDown(at, MouseButton.Left);
+            window.MouseMove(new Point(at.X + 100, at.Y));
+            window.MouseUp(new Point(at.X + 100, at.Y), MouseButton.Left);
+            SettleLayout(window);
+            var dragged = statements.Bounds.Width;
+            Assert.True(dragged > fitted + 60, $"a 100 px drag took the Statements panel from {fitted:F0} px to {dragged:F0} px");
+
+            host.Width = 1300;
+            SettleLayout(window);
+            Assert.True(Math.Abs(statements.Bounds.Width - dragged) < 1,
+                $"the Statements panel was dragged to {dragged:F0} px and is {statements.Bounds.Width:F0} px after the viewer's width changed");
             window.Close();
         });
     }

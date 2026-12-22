@@ -777,7 +777,15 @@
                 @if (Node.HasWarnings)
                 {
                     <details class="prop-section" open>
-                        <summary>Warnings <span class="prop-warn-count">@Node.Warnings.Count</span></summary>
+                        <summary>Warnings
+                            @{
+                                // Counted as the operator's triangle is: info and suppressed findings are listed and are not warnings.
+                                var warningCount = Node.Warnings.Count(w => !w.IsSuppressed && w.Severity != PlanWarningSeverity.Info);
+                                var infoCount = Node.Warnings.Count(w => !w.IsSuppressed && w.Severity == PlanWarningSeverity.Info);
+                            }
+                            @if (warningCount > 0) { <span class="prop-warn-count">@warningCount</span> }
+                            @if (infoCount > 0) { <span class="prop-warn-count info">@infoCount info</span> }
+                        </summary>
                         <div class="prop-grid">
                             @foreach (var w in Node.Warnings)
                             {

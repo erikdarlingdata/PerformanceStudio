@@ -45,7 +45,8 @@ public static class TextFormatter
 
         writer.WriteLine("=== Summary ===");
         writer.WriteLine($"Statements: {result.Summary.TotalStatements}");
-        writer.WriteLine($"Warnings: {result.Summary.TotalWarnings} ({result.Summary.CriticalWarnings} critical)");
+        var info = result.Summary.InfoFindings > 0 ? $", {result.Summary.InfoFindings} info" : "";
+        writer.WriteLine($"Warnings: {result.Summary.TotalWarnings} ({result.Summary.CriticalWarnings} critical){info}");
         if (result.Summary.SuppressedWarnings > 0)
             writer.WriteLine($"Suppressed warnings: {result.Summary.SuppressedWarnings}");
         writer.WriteLine($"Missing indexes: {result.Summary.MissingIndexes}");
