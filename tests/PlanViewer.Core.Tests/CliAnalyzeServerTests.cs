@@ -189,7 +189,7 @@ public class CliAnalyzeServerTests
     [Theory]
     [InlineData]
     [InlineData("--database", "d", "--auth", "sql")]
-    [InlineData("--login", "u", "--password-stdin")]
+    [InlineData("--login", "u", "--password", "x", "--password-stdin")]
     public async Task APlanFileNeedsNoDatabaseOrLogin(params string[] options)
     {
         await InTempDirectory(async directory =>
