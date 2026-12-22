@@ -103,6 +103,16 @@ public partial class QueryStoreOverviewControl : UserControl
 
     public event EventHandler<DrillDownEventArgs>? DrillDownRequested;
 
+    /* Test seams: each stands in for one of the four fetches, so a test can hold a phase open or
+       fail a database without a server. */
+    internal Func<CancellationToken, Task<List<DatabaseQueryStoreState>>> FetchStates { get; set; }
+    internal Func<List<string>, CancellationToken,
+        Task<(List<DatabaseTimeSlice> Slices, List<(string Database, string Error)> Errors)>> FetchTimeSlices { get; set; }
+    internal Func<List<string>, DateTime, DateTime, CancellationToken,
+        Task<(List<DatabaseMetrics> Metrics, List<(string Database, string Error)> Errors)>> FetchMetrics { get; set; }
+    internal Func<List<string>, DateTime, DateTime, CancellationToken,
+        Task<(List<DatabaseWaitAmountTimeSlice> Slices, List<(string Database, string Error)> Errors)>> FetchWaits { get; set; }
+
     public QueryStoreOverviewControl(ServerConnection serverConnection,
         ICredentialService credentialService, ServerUtcOffset serverOffset,
         int maxDop = 8, int? topN = null, bool supportsWaitStats = true)
@@ -112,6 +122,14 @@ public partial class QueryStoreOverviewControl : UserControl
         _serverOffset = serverOffset;
         _masterConnectionString = serverConnection.GetConnectionString(credentialService, "master");
         _maxDop = maxDop;
+
+        FetchStates = ct => QueryStoreOverviewService.FetchAllStatesAsync(_masterConnectionString, _maxDop, ct);
+        FetchTimeSlices = (databases, ct) => QueryStoreOverviewService.FetchAllTimeSlicesAsync(
+            _masterConnectionString, databases, _daysBack, _maxDop, ct);
+        FetchMetrics = (databases, start, end, ct) => QueryStoreOverviewService.FetchAllMetricsAsync(
+            _masterConnectionString, databases, start, end, _maxDop, ct);
+        FetchWaits = (databases, start, end, ct) => QueryStoreOverviewService.FetchAllWaitStatsWithErrorsAsync(
+            _masterConnectionString, databases, start, end, _maxDop, ct);
 
         var userSettings = AppSettingsService.Load();
         _topN = topN ?? userSettings.MultiQsTopDbCount;
@@ -232,8 +250,7 @@ public partial class QueryStoreOverviewControl : UserControl
         try
         {
             // Phase 1: Get states
-            var states = await QueryStoreOverviewService.FetchAllStatesAsync(
-                _masterConnectionString, _maxDop, ct);
+            var states = await FetchStates(ct);
 
             await Dispatcher.UIThread.InvokeAsync(() => ApplyStates(states));
 
@@ -244,8 +261,7 @@ public partial class QueryStoreOverviewControl : UserControl
 
             if (_activeDbs.Count == 0) return;
 
-            _timeSlices = await QueryStoreOverviewService.FetchAllTimeSlicesAsync(
-                _masterConnectionString, _activeDbs, _daysBack, _maxDop, ct);
+            (_timeSlices, _) = await FetchTimeSlices(_activeDbs, ct);
 
             // Consolidate time slices across databases into QueryStoreTimeSlice for the slicer
             var consolidated = _timeSlices
@@ -315,13 +331,11 @@ public partial class QueryStoreOverviewControl : UserControl
         await Dispatcher.UIThread.InvokeAsync(() => LoadingBar.IsIndeterminate = true);
         try
         {
-            var metrics = await QueryStoreOverviewService.FetchAllMetricsAsync(
-                _masterConnectionString, _activeDbs, _slicerStartUtc, _slicerEndUtc, _maxDop, ct);
+            var (metrics, _) = await FetchMetrics(_activeDbs, _slicerStartUtc, _slicerEndUtc, ct);
 
             if (_supportsWaitStats)
             {
-                var (slices, errors) = await QueryStoreOverviewService.FetchAllWaitStatsWithErrorsAsync(
-                    _masterConnectionString, _activeDbs, _slicerStartUtc, _slicerEndUtc, _maxDop, ct);
+                var (slices, errors) = await FetchWaits(_activeDbs, _slicerStartUtc, _slicerEndUtc, ct);
                 _waitSlices = slices;
 
                 await Dispatcher.UIThread.InvokeAsync(() => UpdateWaitStatsWarning(errors));
