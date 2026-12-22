@@ -233,7 +233,7 @@ public static class ReproScriptBuilder
         /* A parameter is declared by the wrapper only when the text uses its name and does not
            declare it (#829). The plan also lists a batch's own local variables, and the @0 and
            @1 that simple parameterization made up for literal text. */
-        var cleanedQuery = StripParameterPrefix(queryText.Trim());
+        var cleanedQuery = PlanPerValueHint.Remove(StripParameterPrefix(queryText.Trim()));
         var externalNames = ExternalVariables.Find(cleanedQuery);
         var wanted = new HashSet<string>(externalNames, StringComparer.OrdinalIgnoreCase);
 
