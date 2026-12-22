@@ -795,7 +795,7 @@ public partial class ConnectionDialog : Window
                 && !databases.Contains(shown, StringComparer.OrdinalIgnoreCase);
             if (missing)
             {
-                StatusText.Text = $"{shown} was not found on this server. Connect will open {selected}.";
+                StatusText.Text = $"{shown} is not in this server's database list. Connect will open {selected}.";
                 StatusText.Foreground = StatusBrush("WarningBrush", Avalonia.Media.Brushes.Orange);
                 StatusScroll.Offset = default;
             }

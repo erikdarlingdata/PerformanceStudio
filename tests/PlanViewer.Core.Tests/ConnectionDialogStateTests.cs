@@ -529,7 +529,7 @@ public class ConnectionDialogStateTests
 
             Assert.True(dialog.IsVisible);
             Assert.Null(dialog.ResultConnection);
-            Assert.Equal("Gone was not found on this server. Connect will open master.",
+            Assert.Equal("Gone is not in this server's database list. Connect will open master.",
                 dialog.FindControl<TextBlock>("StatusText")!.Text);
             Assert.Equal("", Box(dialog, "DatabaseInputBox").Text);
             Assert.Empty(new ConnectionStore().Load());
