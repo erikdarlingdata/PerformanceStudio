@@ -158,7 +158,7 @@ public class AnalysisTextPunctuationTests
             var sniffed = Show(Load(xml.Replace(values, " ParameterCompiledValue=\"(1)\" ParameterRuntimeValue=\"(2)\"")));
             var tooltips = ParametersContent(sniffed).GetLogicalDescendants().OfType<TextBlock>()
                 .Select(ToolTip.GetTip).OfType<string>().ToList();
-            Assert.Contains("Runtime value differs from compiled: possible parameter sniffing", tooltips);
+            Assert.Contains("(2)\nRuntime value differs from compiled: possible parameter sniffing", tooltips);
 
             // No compiled values at all, and no hint in the text: the plan was captured without them.
             var notCaptured = Annotations(Show(Load(xml.Replace(values, ""))));
