@@ -47,6 +47,29 @@ using (var conn = new SqliteConnection(connectionString))
         CREATE INDEX IF NOT EXISTS idx_pv_created ON page_views(created_at);
         """;
     cmd.ExecuteNonQuery();
+
+    // Shares made per UTC day, for the dashboard. The plans table cannot give that figure, because
+    // expired and deleted plans leave it. A row holds a day and a number, nothing about who shared.
+    // Only POST /api/share raises it. The cleanup and the owner's delete leave it alone.
+    // The table is filled from the plans that exist when it is first created. It is created and
+    // filled in one transaction, so a later start finds it and does not count those plans again.
+    using var tx = conn.BeginTransaction();
+    using var counter = conn.CreateCommand();
+    counter.Transaction = tx;
+    counter.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'share_days'";
+    if ((long)counter.ExecuteScalar()! == 0)
+    {
+        counter.CommandText = """
+            CREATE TABLE share_days (
+                day TEXT PRIMARY KEY NOT NULL,
+                shares INTEGER NOT NULL
+            );
+            INSERT INTO share_days (day, shares)
+            SELECT DATE(created_at), COUNT(*) FROM plans GROUP BY DATE(created_at);
+            """;
+        counter.ExecuteNonQuery();
+    }
+    tx.Commit();
 }
 
 // --- Visitor hash salt ---
@@ -288,14 +311,22 @@ app.MapPost("/api/share", async (HttpContext ctx) =>
 
     using var conn = new SqliteConnection(connectionString);
     conn.Open();
+    // One transaction: a share that is stored is counted, and one that is not stored is not.
+    using var tx = conn.BeginTransaction();
     using var cmd = conn.CreateCommand();
-    cmd.CommandText = "INSERT INTO plans (id, data, created_at, expires_at, delete_token) VALUES (@id, @data, @created_at, @expires_at, @delete_token)";
+    cmd.Transaction = tx;
+    cmd.CommandText = """
+        INSERT INTO plans (id, data, created_at, expires_at, delete_token) VALUES (@id, @data, @created_at, @expires_at, @delete_token);
+        INSERT INTO share_days (day, shares) VALUES (DATE(@created_at), 1)
+        ON CONFLICT(day) DO UPDATE SET shares = shares + 1;
+        """;
     cmd.Parameters.AddWithValue("@id", id);
     cmd.Parameters.AddWithValue("@data", body);
     cmd.Parameters.AddWithValue("@created_at", now.ToString("o"));
     cmd.Parameters.AddWithValue("@expires_at", expiresAt.ToString("o"));
     cmd.Parameters.AddWithValue("@delete_token", deleteToken);
     cmd.ExecuteNonQuery();
+    tx.Commit();
 
     return Results.Content(
         $"{{\"id\":\"{id}\",\"delete_token\":\"{deleteToken}\",\"expires_at\":\"{expiresAt:yyyy-MM-dd}\"}}",
@@ -459,7 +490,7 @@ app.MapGet("/api/stats", (HttpContext ctx) =>
     long totalShared;
     using (var cmd = conn.CreateCommand())
     {
-        cmd.CommandText = "SELECT COUNT(*) FROM plans";
+        cmd.CommandText = "SELECT COALESCE(SUM(shares), 0) FROM share_days";
         totalShared = (long)cmd.ExecuteScalar()!;
     }
 
@@ -474,11 +505,8 @@ app.MapGet("/api/stats", (HttpContext ctx) =>
     var dailyShares = new List<object>();
     using (var cmd = conn.CreateCommand())
     {
-        cmd.CommandText = """
-            SELECT DATE(created_at) as day, COUNT(*) as count
-            FROM plans WHERE created_at > @cutoff
-            GROUP BY DATE(created_at) ORDER BY day
-            """;
+        // Whole days: today and the 29 before it
+        cmd.CommandText = "SELECT day, shares FROM share_days WHERE day > DATE(@cutoff) ORDER BY day";
         cmd.Parameters.AddWithValue("@cutoff", cutoff30);
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
