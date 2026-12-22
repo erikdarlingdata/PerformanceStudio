@@ -24,7 +24,9 @@ public static partial class ShowPlanParser
     /// e.g. "#comment_sil_vous_plait_______________________________0000000000A8" → "#comment_sil_vous_plait"
     /// Plans also write the name as typed, and that one is never cut: "#orders_20240101" ends in an
     /// underscore and hex digits too. Only the full length, or a long run of underscores before 12 hex
-    /// digits, marks the internal form. A global ##temp table gets neither, so its name is left as it is.
+    /// digits, marks the internal form. In that form a name's own trailing underscores cannot be told
+    /// from the padding, so "#tmp_" comes back as "#tmp". A global ##temp table gets neither, so its name
+    /// is left as it is.
     /// </summary>
     internal static string CleanTempTableName(string name)
     {

@@ -381,7 +381,8 @@ public static partial class ShowPlanParser
         else if (localName == "StmtReceive")
         {
             /* Service Broker RECEIVE in the schema's StmtReceive form: no QueryPlan of its own, one
-               under each ReceivePlan/Operation. Each becomes a statement, as a cursor's operations do. */
+               under each ReceivePlan/Operation. Each becomes a statement, as a cursor's operations do,
+               with the sub-plans that sit next to its QueryPlan (#491). */
             foreach (var opEl in stmtEl.Elements(Ns + "ReceivePlan").Elements(Ns + "Operation"))
             {
                 var qpEl = opEl.Element(Ns + "QueryPlan");
@@ -393,7 +394,16 @@ public static partial class ShowPlanParser
 
                 if (string.IsNullOrEmpty(stmt.StatementText))
                     stmt.StatementText = $"Receive ({opEl.Attribute("OperationType")?.Value ?? "ReceivePlan"})";
+                ParseSubPlans(stmt, opEl, depth, cancellationToken);
                 results.Add(stmt);
+            }
+
+            // With no operation to read, the statement itself still shows.
+            if (results.Count == 0)
+            {
+                var stmt = ParseStatement(stmtEl, depth, cancellationToken);
+                if (stmt != null)
+                    results.Add(stmt);
             }
         }
         else
@@ -554,8 +564,8 @@ public static partial class ShowPlanParser
     /// <summary>
     /// Reads the StoredProc/UDF sub-plan bodies hanging off <paramref name="containerEl"/> onto
     /// <paramref name="stmt"/>. One reader shared by ParseStatement — where StmtSimple carries the
-    /// UDF/StoredProc elements directly — and the StmtCursor branch (#491), where the same UDF
-    /// element sits beside the QueryPlan under CursorPlan &gt; Operation instead, so the two shapes
+    /// UDF/StoredProc elements directly — and the StmtCursor (#491) and StmtReceive branches, where
+    /// they sit beside the QueryPlan under an Operation instead, so the shapes
     /// cannot drift apart the way the analyzer and the mapper once did (#455).
     /// The caller's depth carries into the body statements (#484): this descent is what makes
     /// module nesting recursive, and resetting depth at a sub-plan boundary is exactly the
