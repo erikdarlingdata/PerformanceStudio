@@ -250,14 +250,40 @@ public class IndexScriptTests
         Assert.DoesNotContain("the compression of", script);
     }
 
-    /// <summary>A spatial index takes its partitioning from the table, and reports no column.</summary>
-    [Fact]
-    public void ASpatialIndexOnAPartitionedTableGetsNoOnClause()
+    /// <summary>
+    /// A spatial index takes its partitioning from the table. SQL Server lists no partitioning
+    /// column for it, and a list with one would still not make an ON clause it accepts.
+    /// </summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("id")]
+    public void ASpatialIndexOnAPartitionedTableGetsNoOnClause(string? column)
     {
-        var statements = Statements(Index(type: "SPATIAL", keys: "[g]", tessellation: "GEOMETRY_GRID", scheme: "ps"));
+        var statements = Statements(Index(type: "SPATIAL", keys: "[g]", tessellation: "GEOMETRY_GRID",
+            scheme: "ps", column: column));
 
         Assert.StartsWith("CREATE SPATIAL INDEX [ix]", statements);
         Assert.DoesNotContain(" ON [ps]", statements);
+    }
+
+    [Fact]
+    public void ASpatialIndexWhoseCompressionDiffersByPartitionSetsItByARebuild()
+    {
+        var statements = Statements(Index(type: "SPATIAL", keys: "[g]", tessellation: "GEOMETRY_GRID", scheme: "ps",
+            partitions: [new(1, "PAGE"), new(2, "ROW"), new(3, "NONE")]));
+
+        Assert.Equal("CREATE SPATIAL INDEX [ix] ON [dbo].[T] ([g]) USING GEOMETRY_GRID; " +
+            "ALTER INDEX [ix] ON [dbo].[T] REBUILD PARTITION = ALL " +
+            "WITH (DATA_COMPRESSION = PAGE ON PARTITIONS (1), DATA_COMPRESSION = ROW ON PARTITIONS (2));", statements);
+    }
+
+    [Fact]
+    public void ASpatialIndexWithOneCompressionNamesItInItsCreate()
+    {
+        var statements = Statements(Index(type: "SPATIAL", keys: "[g]", tessellation: "GEOMETRY_GRID", scheme: "ps",
+            partitions: [new(1, "PAGE"), new(2, "PAGE")]));
+
+        Assert.EndsWith("USING GEOMETRY_GRID WITH (DATA_COMPRESSION = PAGE);", statements);
     }
 
     [Fact]

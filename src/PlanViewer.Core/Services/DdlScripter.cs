@@ -273,6 +273,7 @@ public static partial class DdlScripter
         var name = BracketName(ix.IndexName);
         var type = ix.IndexType.ToUpperInvariant();
         var withOptions = BuildWithOptions(ix);
+        var afterwards = new List<string>();
 
         /* The internal table of an XML index with XML compression reports page compression too,
            and CREATE XML INDEX takes no DATA_COMPRESSION. */
@@ -300,6 +301,14 @@ public static partial class DdlScripter
             sb.AppendLine($"({ix.KeyColumns})");
             sb.Append($"USING {ix.SpatialTessellation}");
             withOptions = BuildSpatialOptions(ix).Concat(withOptions).ToList();
+
+            /* A partitioned one follows the table: CREATE SPATIAL INDEX takes a filegroup after ON,
+               not a partition scheme. It takes no ON PARTITIONS either, so compression that differs
+               by partition is set by a rebuild. */
+            if (ix.PartitionScheme != null)
+                onClause = null;
+            afterwards = withOptions.Where(o => o.Contains(" ON PARTITIONS (", StringComparison.Ordinal)).ToList();
+            withOptions = withOptions.Except(afterwards).ToList();
         }
         else
         {
@@ -320,6 +329,13 @@ public static partial class DdlScripter
         }
 
         sb.AppendLine(";");
+
+        if (afterwards.Count > 0)
+        {
+            sb.AppendLine($"ALTER INDEX {name} ON {tableName} REBUILD PARTITION = ALL");
+            sb.AppendLine($"WITH ({string.Join(", ", afterwards)});");
+        }
+
         return true;
     }
 
