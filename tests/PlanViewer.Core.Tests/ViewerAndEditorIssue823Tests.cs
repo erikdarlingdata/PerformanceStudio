@@ -105,9 +105,28 @@ public class ViewerAndEditorIssue823Tests
         var neverRan = ResultMapper.Map(ShowPlanParser.Parse(Xml("rid_lookup_plan.sqlplan")), "test").Statements[0];
         Assert.True(analysis.Summary.HasActualStats);
         Assert.False(PlanStatements.HasActualStats(neverRan));
-        analysis.Statements.Add(neverRan);
 
-        Assert.Contains("Estimated plan: no wait stats", HtmlExporter.Export(analysis, ""));
+        var ranOnly = HtmlExporter.Export(analysis, "");
+        Assert.Contains("No wait stats in this plan", ranOnly);
+        Assert.DoesNotContain("Estimated plan: no wait stats", ranOnly);
+
+        analysis.Statements.Add(neverRan);
+        var both = HtmlExporter.Export(analysis, "");
+        Assert.Contains("No wait stats in this plan", both);
+        Assert.Contains("Estimated plan: no wait stats", both);
+    }
+
+    [Theory]
+    [InlineData("rid_lookup_plan.sqlplan", "Estimated plan: no wait stats")]
+    [InlineData("convert_implicit_plan.sqlplan", "No waits recorded")]
+    public void TheViewerWordsAnEmptyWaitStatsCardAsTheExportDoes(string fixture, string expected)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var viewer = Show(Load(Xml(fixture)), 1400);
+
+            Assert.Equal(expected, Named<TextBlock>(viewer, "WaitStatsEmpty").Text);
+        });
     }
 
     [Fact]
@@ -152,12 +171,19 @@ public class ViewerAndEditorIssue823Tests
             Dispatcher.UIThread.RunJobs();
             Assert.NotEqual("40%", zoomText.Text);
 
-            // A plain centre asked for after it wins, so the zoom stays.
+            // A plain centre asked for after it wins, so the zoom stays and the view moves to its operator.
+            // The rightmost operator, because at 40% one in the middle has no room to move.
+            var far = Nodes(statement.RootNode!).OrderByDescending(n => n.X).First();
             Invoke(viewer, "SetZoom", 0.4);
+            scroll.Offset = default;
             viewer.NavigateToNode(root);
-            Invoke(viewer, "TryNavigateToNode", node.NodeId);
+            Invoke(viewer, "TryNavigateToNode", far.NodeId);
             Dispatcher.UIThread.RunJobs();
             Assert.Equal("40%", zoomText.Text);
+            var wanted = (far.X + PlanLayoutEngine.NodeWidth / 2) * 0.4 - scroll.Viewport.Width / 2;
+            var expected = System.Math.Clamp(wanted, 0, System.Math.Max(0, scroll.Extent.Width - scroll.Viewport.Width));
+            Assert.True(expected > 10, $"the fixture must leave room to move: {wanted} of {scroll.Extent.Width}");
+            Assert.InRange(scroll.Offset.X, expected - 3, expected + 3);
 
             // A pending jump does nothing once the plan it points into is gone.
             viewer.NavigateToNode(root);
@@ -230,7 +256,10 @@ public class ViewerAndEditorIssue823Tests
     {
         HeadlessUi.Run(() =>
         {
-            var (window, session) = TypeInEditor("ordx");
+            var (window, session) = TypeInEditor("ord");
+            Assert.True(session.IsCompletionOpen, "the keyword list should be open on 'ord'");
+            window.KeyTextInput("x");
+            Dispatcher.UIThread.RunJobs();
             window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
             Dispatcher.UIThread.RunJobs();
 
@@ -263,6 +292,41 @@ public class ViewerAndEditorIssue823Tests
             var viewer = Show(Load(xml, captured), 1400);
 
             Assert.StartsWith("DECLARE " + parameter + " int = 1;", OpenInEditor(viewer));
+        });
+    }
+
+    [Fact]
+    public void ACapturedBatchThatDeclaresSomeNamesIsLabelledWithValuesForTheRest()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var xml = Truncated(Xml("forced_parameterization_plan.sqlplan"));
+            var statement = PlanStatements.EnumerateAll(ShowPlanParser.Parse(xml)).Single();
+            var captured = "DECLARE @0 int = 1; " + statement.StatementText;
+            var viewer = Show(Load(xml, captured), 1400);
+
+            var opened = OpenInEditor(viewer);
+            Assert.StartsWith("DECLARE @0 int = 1;", opened);
+            Assert.Contains("[AuthUserId]=@0", opened);
+            Assert.DoesNotContain("@1", opened);
+            Assert.Equal("Copy Query Text (with values)", MenuItemNamed(viewer, "CopyStatementTextItem").Header);
+            Assert.True(MenuItemNamed(viewer, "CopyParameterizedStatementTextItem").IsVisible);
+        });
+    }
+
+    [Fact]
+    public void WithNoCapturedTextThePlansValuesAreSubstitutedAndLabelled()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var viewer = Show(Load(Xml("forced_parameterization_plan.sqlplan")), 1400);
+
+            var opened = OpenInEditor(viewer);
+            Assert.Contains("[AuthUserId]='123456'", opened);
+            Assert.DoesNotContain("@1", opened);
+            Assert.Equal("Copy Query Text (with values)", MenuItemNamed(viewer, "CopyStatementTextItem").Header);
+            Assert.Equal("Open in Query Editor (with values)", MenuItemNamed(viewer, "OpenStatementInEditorItem").Header);
+            Assert.True(MenuItemNamed(viewer, "CopyParameterizedStatementTextItem").IsVisible);
         });
     }
 
