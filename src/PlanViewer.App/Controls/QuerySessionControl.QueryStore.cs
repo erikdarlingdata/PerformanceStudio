@@ -112,7 +112,8 @@ public partial class QuerySessionControl : UserControl
         await ShowOverviewAsync();
     }
 
-    private async Task OpenQueryStoreForDatabaseAsync(string database, DateTime? initialStartUtc = null, DateTime? initialEndUtc = null)
+    /// <summary>Internal so a test can open it, with its own answer to the Query Store check.</summary>
+    internal async Task OpenQueryStoreForDatabaseAsync(string database, DateTime? initialStartUtc = null, DateTime? initialEndUtc = null)
     {
         var connStr = TryBuildConnectionString(_serverConnection!, database);
         if (connStr == null) return;
@@ -121,7 +122,7 @@ public partial class QuerySessionControl : UserControl
         SetStatus($"Checking Query Store on {database}...");
         try
         {
-            var (enabled, state, readOnlyReplica) = await QueryStoreService.CheckEnabledAsync(connStr);
+            var (enabled, state, readOnlyReplica) = await QueryStoreEnabledFetcher(connStr);
             if (!enabled)
             {
                 SetErrorStatus(Helpers.QueryStoreRefusalText.For(database, state, readOnlyReplica)

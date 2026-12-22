@@ -154,8 +154,7 @@ public class McpSessionFactsIssue941Tests
             SetHeader(tab, "Renamed");
 
             var call = Task.Run(() => McpPlanTools.ListPlans(PlanSessionManager.Instance));
-            while (!call.IsCompleted)
-                Dispatcher.UIThread.RunJobs();
+            HeadlessUi.WaitFor(call);
 
             Assert.Contains("\"Renamed\"", call.Result);
         }));
@@ -229,8 +228,7 @@ public class McpSessionFactsIssue941Tests
             var call = Task.Run(() => McpPlanTools.ListPlans(PlanSessionManager.Instance));
             window.MainTabControl.Items.Remove(tab);
             tab.Content = null;
-            while (!call.IsCompleted)
-                Dispatcher.UIThread.RunJobs();
+            HeadlessUi.WaitFor(call);
 
             Assert.Contains("\"Renamed\"", call.Result);
             Assert.Equal("Renamed", Listed(viewer).GetProperty("Label").GetString());
@@ -260,8 +258,7 @@ public class McpSessionFactsIssue941Tests
                 Assert.Equal("Bad before", Listed(bad).GetProperty("Label").GetString());
                 Assert.Equal("Good after", Listed(good).GetProperty("Label").GetString());
                 var call = Task.Run(() => McpPlanTools.ListPlans(PlanSessionManager.Instance));
-                while (!call.IsCompleted)
-                    Dispatcher.UIThread.RunJobs();
+                HeadlessUi.WaitFor(call);
                 Assert.Contains("\"Good after\"", call.Result);
                 Assert.Contains("\"Bad before\"", call.Result);
             }
@@ -302,8 +299,7 @@ public class McpSessionFactsIssue941Tests
             var call = Task.Run(() => compare
                 ? McpPlanTools.ComparePlans(PlanSessionManager.Instance, ids[0], ids[1])
                 : McpPlanTools.ListPlans(PlanSessionManager.Instance));
-            while (!call.IsCompleted)
-                Dispatcher.UIThread.RunJobs();
+            HeadlessUi.WaitFor(call);
 
             Assert.Equal(2, reads);
             Assert.False(readAfterAJob);
