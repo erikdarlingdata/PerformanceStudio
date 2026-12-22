@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Linq;
-using System.Text;
 using Avalonia.Controls;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
@@ -131,9 +130,7 @@ public class PlanReadingTests
     [Fact]
     public async Task ThePreflightCountsAReceiveOperationAsItCountsACursorOperation()
     {
-        var xml = File.ReadAllText(Path.Combine("Plans", "Parser", "receive_plan.sqlplan"))
-            .Replace("encoding=\"utf-16\"", "encoding=\"utf-8\"");
-        await using var stream = new MemoryStream(Encoding.UTF8.GetBytes(xml));
+        await using var stream = File.OpenRead(Path.Combine("Plans", "Parser", "receive_plan.sqlplan"));
 
         var preflight = await PlanXmlPreflight.ValidateAsync(stream, TestContext.Current.CancellationToken);
 
