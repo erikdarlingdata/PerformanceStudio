@@ -35,7 +35,7 @@ public partial class QuerySessionControl : UserControl
 {
     private readonly ICredentialService _credentialService;
     /* What the current connection reads its login through: it holds the login the connection
-       opened with until the session connects again. The dialog gets _credentialService. */
+       opened with until the session connects again. A reconnect shows it in the dialog. */
     private ICredentialService _sessionCredentials;
     private readonly ConnectionStore _connectionStore;
 
@@ -114,6 +114,9 @@ public partial class QuerySessionControl : UserControl
 
     private ServerConnection? _serverConnection;
     private string? _connectionString;
+
+    /// <summary>What the session connects with, or null when it has no connection.</summary>
+    internal string? ConnectionString => _connectionString;
     private string? _selectedDatabase;
 
     /// <summary>

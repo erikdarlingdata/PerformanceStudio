@@ -17,6 +17,7 @@ namespace PlanViewer.App.Dialogs;
 public partial class ConnectionDialog : Window
 {
     private readonly ICredentialService _credentialService;
+    private readonly ICredentialService _callerCredentials;
     private readonly ConnectionStore _connectionStore;
     private readonly string? _currentDatabase;
     private readonly string? _currentServer;
@@ -107,7 +108,8 @@ public partial class ConnectionDialog : Window
     /// </param>
     /// <param name="currentConnection">
     /// The connection of the tab that asks, which the fields start from: its server with that
-    /// server's saved settings and login, or its own settings when the server is not saved.
+    /// server's saved settings, or its own settings when the server is not saved. The login is the
+    /// one the tab opened with, or the stored one when the tab holds none.
     /// Null for a tab that is not connected, which starts from the server used last.
     /// </param>
     public ConnectionDialog(ICredentialService credentialService, ConnectionStore connectionStore,
@@ -115,8 +117,10 @@ public partial class ConnectionDialog : Window
         ServerConnection? currentConnection = null)
     {
         _currentConnection = currentConnection;
-        /* A caller that is already connected holds the login of that connection in memory. The
-           dialog reads and writes the store itself. */
+        /* A caller that is already connected holds the login of that connection in memory, which
+           the fields show for that connection's server. Everything else is read from the store,
+           and written to it. */
+        _callerCredentials = credentialService;
         _credentialService = credentialService is SessionCredentialService session
             ? session.Store
             : credentialService;
@@ -236,6 +240,16 @@ public partial class ConnectionDialog : Window
         try
         {
             credential = _credentialService.GetCredential(saved.Id);
+
+            /* The login the tab opened with, which another tab may since have replaced in the
+               store. When the store has that same login, its password is the newer one. */
+            if (_currentConnection != null && saved.Id == _currentConnection.Id
+                && SameName(saved.ServerName, _currentConnection.ServerName)
+                && _callerCredentials.GetCredential(saved.Id) is { } opened
+                && opened.Username != credential?.Username)
+            {
+                credential = opened;
+            }
         }
         catch (Exception ex)
         {
@@ -351,7 +365,8 @@ public partial class ConnectionDialog : Window
 
     private void ServerNameChanged()
     {
-        // The status line was about the server named before. A running attempt keeps its own.
+        // The status line describes the server named in the box, so it goes when the name changes.
+        // A running attempt keeps its own.
         var name = ServerNameBox.Text?.Trim() ?? "";
         if (!SameName(name, _namedServer) && !_connecting)
             StatusText.Text = "";
@@ -420,7 +435,9 @@ public partial class ConnectionDialog : Window
     {
         if (!ServerDropdown.IsOpen || e.Key is not (Key.Enter or Key.Escape)) return;
 
-        if (e.Key == Key.Enter)
+        /* Only a key from inside the list picks. From anywhere else the list's selection is the
+           server picked last time, and applying it again would replace what was typed since. */
+        if (e.Key == Key.Enter && ServerList.IsKeyboardFocusWithin)
             PickSavedServer(ServerList.SelectedItem?.ToString());
         ServerDropdown.IsOpen = false;
         e.Handled = true;
@@ -438,7 +455,7 @@ public partial class ConnectionDialog : Window
         ApplySavedConnection(saved);
         _databaseEntered = true;
         DropAutomaticDatabase();
-        // The focus was in the list, which is closed now.
+        // Picking closes the list, so the focus moves on.
         FocusFirstNeeded();
     }
 

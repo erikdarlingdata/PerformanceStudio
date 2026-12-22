@@ -39,6 +39,10 @@ public partial class QuerySessionControl : UserControl
 
     public void TriggerQueryStore() => QueryStore_Click(null, new RoutedEventArgs());
 
+    /// <summary>How the session asks whether Query Store is on. A seam for tests.</summary>
+    internal Func<string, Task<(bool Enabled, string? State, bool ReadOnlyReplica)>> QueryStoreEnabledFetcher { get; set; }
+        = connectionString => QueryStoreService.CheckEnabledAsync(connectionString);
+
     /// <summary>
     /// Creates a sub-tab with a standard header (label + optional extra buttons + close button).
     /// Returns the TabItem. The close button closes the document: it gives up what the content
@@ -208,7 +212,7 @@ public partial class QuerySessionControl : UserControl
         SetStatus("Checking Query Store...");
         try
         {
-            var (enabled, state, readOnlyReplica) = await QueryStoreService.CheckEnabledAsync(_connectionString);
+            var (enabled, state, readOnlyReplica) = await QueryStoreEnabledFetcher(_connectionString);
             if (!enabled)
             {
                 SetErrorStatus(readOnlyReplica

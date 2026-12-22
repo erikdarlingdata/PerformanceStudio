@@ -45,7 +45,7 @@ public partial class QuerySessionControl : UserControl
     private async Task<bool> ShowConnectionDialogAsync()
     {
         // Pass the session's current database so a reconnect comes back to it rather than master.
-        var dialog = new ConnectionDialog(_credentialService, _connectionStore, _selectedDatabase,
+        var dialog = new ConnectionDialog(_sessionCredentials, _connectionStore, _selectedDatabase,
             _serverConnection?.ServerName, _serverConnection);
         var result = await dialog.ShowDialog<bool?>(GetParentWindow());
 
@@ -158,11 +158,17 @@ public partial class QuerySessionControl : UserControl
     private void ShowDatabases(IReadOnlyList<string> databases, string? database)
     {
         _writingDatabaseList = true;
-        DatabaseBox.ItemsSource = databases;
-        DatabaseBox.IsEnabled = true;
-        DatabaseBox.SelectedIndex = -1;
-        DatabaseBox.SelectedItem = databases.FirstOrDefault(d => d == database);
-        _writingDatabaseList = false;
+        try
+        {
+            DatabaseBox.ItemsSource = databases;
+            DatabaseBox.IsEnabled = true;
+            DatabaseBox.SelectedIndex = -1;
+            DatabaseBox.SelectedItem = databases.FirstOrDefault(d => d == database);
+        }
+        finally
+        {
+            _writingDatabaseList = false;
+        }
     }
 
     private bool _writingDatabaseList;
