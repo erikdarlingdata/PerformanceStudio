@@ -61,7 +61,15 @@ public static class SqlBatchSplitter
 {
     private enum Mode { Normal, LineComment, BlockComment, SingleQuote, DoubleQuote, Bracket }
 
-    public static IReadOnlyList<SqlBatch> Split(string? script)
+    public static IReadOnlyList<SqlBatch> Split(string? script) => Split(script, keepSkipped: false);
+
+    /// <summary>
+    /// The same cut, with the stretches that <see cref="Split(string?)"/> drops (blank ones and
+    /// GO 0 blocks) kept in place with an empty text, so that every offset has its own entry.
+    /// </summary>
+    internal static IReadOnlyList<SqlBatch> SplitWithSkipped(string? script) => Split(script, keepSkipped: true);
+
+    private static IReadOnlyList<SqlBatch> Split(string? script, bool keepSkipped)
     {
         var batches = new List<SqlBatch>();
         if (string.IsNullOrEmpty(script)) return batches;
@@ -82,7 +90,7 @@ public static class SqlBatchSplitter
                 if (TryParseGo(script.AsSpan(i, lineEnd - i), out var repeat))
                 {
                     var next = SkipLineBreak(script, lineEnd);
-                    Add(batches, script, batchStart, i, next, repeat, batchStartLine);
+                    Add(batches, script, batchStart, i, next, repeat, batchStartLine, keepSkipped);
                     if (next > lineEnd) line++;
                     batchStart = next;
                     batchStartLine = line;
@@ -140,16 +148,19 @@ public static class SqlBatchSplitter
             i++;
         }
 
-        Add(batches, script, batchStart, script.Length, script.Length, 1, batchStartLine);
+        Add(batches, script, batchStart, script.Length, script.Length, 1, batchStartLine, keepSkipped);
         return batches;
     }
 
     private static void Add(List<SqlBatch> batches, string script, int start, int end,
-        int separatorEnd, int repeat, int startLine)
+        int separatorEnd, int repeat, int startLine, bool keepSkipped)
     {
-        if (repeat < 1) return; /* GO 0 runs nothing */
         var text = script.Substring(start, end - start);
-        if (string.IsNullOrWhiteSpace(text)) return;
+        if (repeat < 1 || string.IsNullOrWhiteSpace(text)) /* GO 0 runs nothing */
+        {
+            if (keepSkipped) batches.Add(new SqlBatch("", repeat, start, end, separatorEnd, startLine));
+            return;
+        }
 
         /* Trim the leading blank lines out of the span, so StartLine and the offsets point at
            the first real character. */

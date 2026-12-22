@@ -286,6 +286,34 @@ public class SqlBatchSplitterTests
     }
 
     /// <summary>
+    /// #829: where the caret's own stretch has nothing to run, no neighbour runs in its place.
+    /// </summary>
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public void ACaretWithNothingToRunDoesNotRunANeighbour(string nl)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var skipped = string.Join(nl, "SELECT 1", "GO", "SELECT 2", "GO 0", "DELETE dbo.T");
+            Assert.Null(QuerySessionControl.CurrentBatchAt(skipped, skipped.IndexOf("SELECT 2", System.StringComparison.Ordinal)));
+            Assert.Null(QuerySessionControl.CurrentBatchAt(skipped, skipped.IndexOf("GO 0", System.StringComparison.Ordinal)));
+            Assert.Equal("DELETE dbo.T", QuerySessionControl.CurrentBatchAt(skipped, skipped.Length));
+
+            var doubled = string.Join(nl, "SELECT 1", "GO", "GO", "DELETE dbo.T");
+            var secondGo = doubled.LastIndexOf("GO", System.StringComparison.Ordinal);
+            Assert.Equal("SELECT 1", QuerySessionControl.CurrentBatchAt(doubled, secondGo - nl.Length));
+            Assert.Null(QuerySessionControl.CurrentBatchAt(doubled, secondGo));
+            Assert.Equal("DELETE dbo.T", QuerySessionControl.CurrentBatchAt(doubled, secondGo + 2 + nl.Length));
+
+            var last = string.Join(nl, "DELETE dbo.T", "GO", "SELECT 2", "GO 0", "");
+            Assert.Null(QuerySessionControl.CurrentBatchAt(last, last.Length));
+
+            Assert.Null(QuerySessionControl.CurrentBatchAt(nl, 0));
+        });
+    }
+
+    /// <summary>
     /// Format runs on a background task, then replaces the whole document. Text typed in the
     /// meantime must not be overwritten by the formatted copy of what was there before.
     /// </summary>
