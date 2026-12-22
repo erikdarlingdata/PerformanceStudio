@@ -288,13 +288,14 @@ public partial class PlanViewerControl : UserControl
     /// <summary>
     /// What Copy Query Text and Open in Query Editor hand over for a statement, and whether it holds parameter
     /// values. The menu and both actions read this one answer, so a label cannot disagree with its action.
+    /// The PLAN PER VALUE hint of a plan variant is left out, because a query that holds it can't run (#948).
     /// </summary>
     private (string Text, bool HasValues) RunnableStatement(PlanStatement statement)
     {
         var substituted = ResultMapper.SubstituteParameters(
             _recoveredStatementText ?? statement.StatementText, statement.Parameters);
 
-        return (substituted.Text, _recoveredTextHasLiterals || substituted.SubstitutionCount > 0);
+        return (PlanPerValueHint.Remove(substituted.Text), _recoveredTextHasLiterals || substituted.SubstitutionCount > 0);
     }
 
     private static void CollectNodeWarnings(PlanNode node, List<PlanWarning> warnings)
