@@ -70,6 +70,46 @@ public class QueryStoreGridTimeHeaderTests
         });
     }
 
+    [Theory]
+    [InlineData(true, 1, "Last Executed (UTC) ▼")]
+    [InlineData(true, 2, "Last Executed (UTC) ▲")]
+    [InlineData(false, 1, "Last Executed (UTC)")]
+    public void ANewModeKeepsTheSortArrow(bool sortByLastExecuted, int clicks, string expected)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var before = TimeDisplayHelper.Current;
+            try
+            {
+                TimeDisplayHelper.Current = TimeDisplayMode.Local;
+                var grid = NewGrid();
+                var columns = grid.FindControl<DataGrid>("ResultsGrid")!.Columns;
+                var lastExecuted = columns.First(c => c.SortMemberPath == "LastExecutedLocal");
+                var sorted = sortByLastExecuted ? lastExecuted : columns[columns.Count - 1];
+
+                for (var i = 0; i < clicks; i++)
+                {
+                    typeof(QueryStoreGridControl)
+                        .GetMethod("ResultsGrid_Sorting", BindingFlags.Instance | BindingFlags.NonPublic)!
+                        .Invoke(grid, new object?[] { grid, new DataGridColumnEventArgs(sorted) });
+                }
+
+                TimeDisplayHelper.Current = TimeDisplayMode.Utc;
+                typeof(QueryStoreGridControl)
+                    .GetMethod("RefreshLastExecutedHeader", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(grid, null);
+
+                Assert.Equal(expected, LastExecutedHeader(grid));
+                var sortedText = ((StackPanel)sorted.Header!).Children.OfType<TextBlock>().Last().Text;
+                Assert.EndsWith(clicks == 1 ? "▼" : "▲", sortedText);
+            }
+            finally
+            {
+                TimeDisplayHelper.Current = before;
+            }
+        });
+    }
+
     private static string? LastExecutedHeader(QueryStoreGridControl grid)
     {
         var column = grid.FindControl<DataGrid>("ResultsGrid")!.Columns
