@@ -156,7 +156,7 @@ public partial class QuerySessionControl : UserControl
         /* A Query Store plan can have no XML stored. Its numbers are in the grid. */
         if (string.IsNullOrWhiteSpace(planXml))
         {
-            failure = $"No plan stored in Query Store for {labelOverride ?? "this query"}.";
+            failure = $"Couldn't load {labelOverride ?? "the plan"}: no plan stored in Query Store.";
             SetErrorStatus(failure);
             return false;
         }
