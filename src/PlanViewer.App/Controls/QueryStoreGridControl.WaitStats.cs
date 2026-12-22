@@ -134,6 +134,7 @@ public partial class QueryStoreGridControl : UserControl
                     row.WaitProfile = null;
             }
             UpdateWaitBarMode();
+            ResortForWaits();
             if (read == _planWaitReads)
             {
                 AddToStatus(PlanWaitsRead, null);
@@ -180,31 +181,25 @@ public partial class QueryStoreGridControl : UserControl
         _sortedColumnTag = null;
         UpdateSortIndicators(null);
 
-        if (_groupByMode != QueryStoreGroupBy.None)
-        {
-            /* A flat re-sort of the visible list would pull child rows away from their parents.
-               The grouped path sorts the root rows and puts each expanded root's children back under it. */
-            ApplySortAndFiltersGrouped(category);
-            return;
-        }
-
-        // Sort grid by this category's wait ratio (descending)
-        var sorted = _filteredRows
-            .OrderByDescending(r => WaitRatioOf(r, category))
-            .ToList();
-
-        _filteredRows.Clear();
-        foreach (var row in sorted)
-            _filteredRows.Add(row);
-
+        // Kept, so that waits which arrive later, and a column filter, sort by it too.
+        _waitSortCategory = category;
+        ShowRows(SortedRows());
         UpdateBarRatios();
     }
 
-    /// <summary>How much of a row's wait time is in one wait category (0 when it has no wait profile).</summary>
-    private static double WaitRatioOf(QueryStoreRow row, string category) =>
-        row.WaitProfile?.Segments
-            .Where(s => s.Category == category)
-            .Sum(s => s.WaitRatio) ?? 0;
+    /// <summary>
+    /// How much of a row's wait time is in one wait category (0 when it has none). The bar names only
+    /// a row's top three categories, so this reads the ratios of all of them. "Others" is not a
+    /// category of its own: it is the bar's own segment for the rest.
+    /// </summary>
+    private static double WaitRatioOf(QueryStoreRow row, string category)
+    {
+        if (row.WaitProfile is not { } profile)
+            return 0;
+        return profile.CategoryRatios.TryGetValue(category, out var ratio)
+            ? ratio
+            : profile.Segments.Where(s => s.Category == category).Sum(s => s.WaitRatio);
+    }
 
     private void ApplyWaitHighlight()
     {

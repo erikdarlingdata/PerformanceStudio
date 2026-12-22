@@ -75,6 +75,18 @@ public partial class QueryStoreGridControl : UserControl
         RebuildChips();
 
         _refusedPickReason = null;
+        await FetchWithSlicerAsync();
+    }
+
+    /// <summary>
+    /// What Fetch does once the "Search by" entry is committed: loads the time slicer, and the range
+    /// change that raises loads the plans.
+    /// </summary>
+    private async System.Threading.Tasks.Task FetchWithSlicerAsync()
+    {
+        if (_abandoned)
+            return;
+
         var thisFetch = BeginFetch();
         var ct = thisFetch.Token;
 
@@ -82,12 +94,9 @@ public partial class QueryStoreGridControl : UserControl
         _lastFetchedOrderBy = orderBy;
 
         FetchButton.IsEnabled = false;
-        LoadButton.IsEnabled = false;
         StatusText.Text = "Loading time slicer...";
         GridEmptyMessage.IsVisible = false;
-        _rows.Clear();
-        _filteredRows.Clear();
-        _groupedRootRows.Clear();
+        ClearRows();
 
         try
         {
@@ -135,7 +144,24 @@ public partial class QueryStoreGridControl : UserControl
     private System.Threading.Tasks.Task FetchForUserChangeAsync()
     {
         _refusedPickReason = null;
-        return FetchPlansForRangeAsync();
+        /* A database switch empties the slicer. Rows for the kept range under a blank one would show
+           no range, and offer no way to change it, so this loads the slicer too, as Fetch does. */
+        return TimeRangeSlicer.SelectionStart == null
+            ? FetchWithSlicerAsync()
+            : FetchPlansForRangeAsync();
+    }
+
+    /// <summary>
+    /// Takes every row off the grid. The rows belong to the mode and metric they were fetched in, so
+    /// they also go when the Group By or Order by box changes, before anything is read for the new one.
+    /// </summary>
+    private void ClearRows()
+    {
+        _rows.Clear();
+        _filteredRows.Clear();
+        _groupedRootRows.Clear();
+        _waitSortCategory = null;
+        LoadButton.IsEnabled = false;
     }
 
     private async System.Threading.Tasks.Task FetchPlansForRangeAsync()
@@ -148,14 +174,11 @@ public partial class QueryStoreGridControl : UserControl
         var filter = _serverFilterState.BuildFilter();
 
         FetchButton.IsEnabled = false;
-        LoadButton.IsEnabled = false;
         StatusText.Text = "Fetching plans...";
         GridLoadingOverlay.IsVisible = true;
         GridLoadingText.Text = "Fetching plans...";
         GridEmptyMessage.IsVisible = false;
-        _rows.Clear();
-        _filteredRows.Clear();
-        _groupedRootRows.Clear();
+        ClearRows();
 
         // Start global + ribbon wait stats early (they don't depend on plan results)
         if (_waitStatsSupported && _waitStatsEnabled && _slicerStartUtc.HasValue && _slicerEndUtc.HasValue)
@@ -240,6 +263,8 @@ public partial class QueryStoreGridControl : UserControl
         foreach (var plan in plans)
             _rows.Add(new QueryStoreRow(plan, _serverOffset));
 
+        // The chart keeps its highlighted category across a fetch, so the new rows take it too.
+        ApplyWaitHighlight();
         ApplyFilters();
         ReapplyTopNSelection();
         LoadButton.IsEnabled = true;
@@ -322,18 +347,12 @@ public partial class QueryStoreGridControl : UserControl
             }
         }
 
-        // Show only root-level rows initially (collapsed)
-        _filteredRows.Clear();
-        foreach (var root in rootRows)
-            _filteredRows.Add(root);
-        // Column filters typed before the fetch (or promoted to a server search) still apply.
-        if (_activeFilters.Count > 0)
-            ApplySortAndFiltersGrouped();
+        ApplyWaitHighlight();
+        /* Shows the root rows, collapsed, in the order the header arrow names (with no arrow, the
+           metric order above), less what the column filters typed before the fetch hide. */
+        ApplySortAndFiltersGrouped();
 
         LoadButton.IsEnabled = true;
-
-        UpdateStatusText();
-        UpdateBarRatios();
 
         // Fetch per-plan wait stats for leaf rows, then consolidate upward
         if (_waitStatsSupported && _waitStatsEnabled && _slicerStartUtc.HasValue && _slicerEndUtc.HasValue)
@@ -390,6 +409,7 @@ public partial class QueryStoreGridControl : UserControl
             foreach (var root in _groupedRootRows)
                 ConsolidateWaitProfileUpward(root, planDurationsMs, byPlan);
             UpdateWaitBarMode();
+            ResortForWaits();
             if (read == _planWaitReads) AddToStatus(reading, null);
         }
         catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct)) { }

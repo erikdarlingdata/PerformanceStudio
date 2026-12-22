@@ -74,6 +74,9 @@ public partial class QueryStoreGridControl : UserControl
     /// its plans: that is the same fetch, not one the user started.</summary>
     private bool _loadingSlicer;
     private string? _waitHighlightCategory;
+    /// <summary>The wait category the rows are sorted by (the chart's double-click), in place of a
+    /// column. Null when the sort is a column's, or there is none.</summary>
+    private string? _waitSortCategory;
     private const int AutoSelectTopN = 1; // number of rows auto-selected after each fetch
     private bool _waitStatsSupported;  // false until version + capture mode confirmed
     private bool _waitStatsEnabled = true;
@@ -322,15 +325,12 @@ public partial class QueryStoreGridControl : UserControl
 
         _database = db;
         _connectionString = newConnStr;
-        _rows.Clear();
-        _filteredRows.Clear();
-        _groupedRootRows.Clear();
+        ClearRows();
         /* A column filter on Query ID or Plan ID names another query or plan, or none, in the next
            database. Every other column filter means the same there and stays. */
         _activeFilters.Remove("QueryId");
         _activeFilters.Remove("PlanId");
         UpdateFilterButtonStyles();
-        LoadButton.IsEnabled = false;
 
         // Empty until the next fetch: a slicer with no buckets fires no range change.
         if (TimeRangeSlicer.SelectionStart != null)
