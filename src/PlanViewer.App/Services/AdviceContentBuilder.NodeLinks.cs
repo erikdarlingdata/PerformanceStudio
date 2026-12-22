@@ -38,6 +38,34 @@ internal static partial class AdviceContentBuilder
     /// </summary>
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SelectableTextBlock, Action<int>> NodeClickCallbacks = new();
 
+    /// <summary>The colour each link's text had before it was made a link.</summary>
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Run, IBrush> PlainForegrounds = new();
+
+    /// <summary>
+    /// Turns every "Node N" link in the pane back into plain text, for when there is no plan left
+    /// to go to. With the underline and the link colour gone, neither the pointer nor a click
+    /// treats it as a link.
+    /// </summary>
+    internal static void RetireNodeLinks(Control panel)
+    {
+        foreach (var stb in panel.GetLogicalDescendants().OfType<SelectableTextBlock>())
+        {
+            if (!NodeClickCallbacks.Remove(stb) || stb.Inlines == null)
+                continue;
+
+            foreach (var run in stb.Inlines.OfType<Run>())
+            {
+                if (run.Foreground != LinkBrush || !PlainForegrounds.TryGetValue(run, out var plain))
+                    continue;
+
+                run.Foreground = plain;
+                run.TextDecorations = null;
+            }
+
+            stb.Cursor = Avalonia.Input.Cursor.Default;
+        }
+    }
+
     /// <summary>
     /// Replaces "Node N" text anywhere in the pane with clickable inline links, each carrying
     /// <paramref name="statementIndex"/> to <paramref name="onNodeClick"/>.
@@ -110,6 +138,8 @@ internal static partial class AdviceContentBuilder
                             FontWeight = run.FontWeight,
                             FontSize = run.FontSize > 0 ? run.FontSize : double.NaN
                         };
+                        if (run.Foreground is { } plain)
+                            PlainForegrounds.Add(linkRun, plain);
                         newInlines.Add(linkRun);
                     }
                     else
@@ -149,11 +179,14 @@ internal static partial class AdviceContentBuilder
 
             if (int.TryParse(m.Groups[1].Value, out _))
             {
-                inlines.Add(new Run(m.Value)
+                var linkRun = new Run(m.Value)
                 {
                     Foreground = LinkBrush,
                     TextDecorations = Avalonia.Media.TextDecorations.Underline
-                });
+                };
+                if (defaultFg != null)
+                    PlainForegrounds.Add(linkRun, defaultFg);
+                inlines.Add(linkRun);
             }
             else
             {

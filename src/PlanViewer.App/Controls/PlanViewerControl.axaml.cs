@@ -78,6 +78,9 @@ public partial class PlanViewerControl : UserControl
     // Border -> PlanNode mapping (replaces WPF Tag pattern)
     private readonly Dictionary<Border, PlanNode> _nodeBorderMap = new();
 
+    /// <summary>The box drawn for each operator of the statement on screen. For tests.</summary>
+    internal IReadOnlyDictionary<Border, PlanNode> NodeBorders => _nodeBorderMap;
+
     // Brushes
     private static readonly SolidColorBrush SelectionBrush = new(Color.FromRgb(0x4F, 0xA3, 0xFF));
     private static readonly SolidColorBrush TooltipBgBrush = new(Color.FromRgb(0x1A, 0x1D, 0x23));
@@ -732,6 +735,19 @@ public partial class PlanViewerControl : UserControl
     /// because it keeps its logical parents. One whose tab or detached window was closed is not.
     /// </summary>
     internal bool IsInOpenWindow => this.FindLogicalAncestorOfType<Window>() is { IsVisible: true };
+
+    /// <summary>Raised when the tab or detached window that holds the plan has been closed.</summary>
+    internal event Action? ClosedForGood;
+
+    /// <summary>
+    /// <see cref="Clear"/> for a plan whose tab is closing, and word of it to what is still open
+    /// about the plan. Clear alone is also the first half of a reload, where the tab stays.
+    /// </summary>
+    internal void ReleaseOnClose()
+    {
+        Clear();
+        ClosedForGood?.Invoke();
+    }
 
     /// <summary>
     /// Selects each tab that holds the viewer, the window's and a query session's inside it, and

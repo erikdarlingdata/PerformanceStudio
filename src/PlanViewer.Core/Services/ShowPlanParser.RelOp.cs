@@ -331,6 +331,10 @@ public static partial class ShowPlanParser
             var refsStr = string.Join(", ", refs);
             if (!string.IsNullOrEmpty(refsStr))
                 node.OuterReferences = refsStr;
+            node.BareOuterReferences.AddRange(outerRefsEl.Elements(Ns + "ColumnReference")
+                .Where(c => c.Attribute("Table") == null)
+                .Select(c => UnbracketName(c.Attribute("Column")?.Value))
+                .Where(s => s.Length > 0));
         }
 
         // Inner/Outer side join columns (Merge Join)

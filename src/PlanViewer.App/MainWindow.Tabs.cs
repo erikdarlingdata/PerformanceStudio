@@ -308,7 +308,7 @@ public partial class MainWindow : Window
             // that carries the advice toolbar.
             case DockPanel dock:
                 foreach (var viewer in dock.Children.OfType<PlanViewerControl>())
-                    viewer.Clear();
+                    viewer.ReleaseOnClose();
                 break;
         }
     }
@@ -602,7 +602,9 @@ public partial class MainWindow : Window
                 if (c is QueryStoreHistoryControl hc)
                     hc.CancelFetch();
             },
-            closeGuard: DetachedQueryCloseGuard);
+            closeGuard: DetachedQueryCloseGuard,
+            // Advice asked for in a detached session is owned by that window, and would close with it.
+            onRedocking: window => Services.AdviceWindowHelper.MoveAdviceWindows(window, this));
 
         RememberDetachedTabContent(detachedWindow, content);
 

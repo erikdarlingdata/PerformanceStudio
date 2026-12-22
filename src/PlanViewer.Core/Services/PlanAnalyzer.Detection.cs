@@ -210,11 +210,7 @@ public static partial class PlanAnalyzer
 
         // ObjectName is "schema.table" (a table variable's has no schema, so it's just "@tv");
         // the owner a predicate names is always the bare table, never schema-qualified (#564).
-        // Either part can have a dot in it, so the schema is cut off by its length.
-        var table = !string.IsNullOrEmpty(node.SchemaName)
-            && node.ObjectName.StartsWith(node.SchemaName + ".", StringComparison.Ordinal)
-                ? node.ObjectName[(node.SchemaName.Length + 1)..]
-                : node.ObjectName;
+        var table = ShowPlanParser.BareTableName(node.SchemaName, node.ObjectName);
 
         return new ScanIdentity(node.ObjectAlias, table, IsTableVariable(node), CollectBareOuterReferences(node));
     }
@@ -225,10 +221,9 @@ public static partial class PlanAnalyzer
     /// identical once rendered bare (#561), so a predicate can't tell them apart by text alone.
     ///
     /// <para>Walks up through every Nested Loops ancestor whose INNER input (second child) holds
-    /// node, the same as the plan diagram's own outer-vs-inner split, and keeps the OuterReferences
-    /// entries with no ".". FormatColumnRef (ShowPlanParser.Helpers.cs) renders a table-qualified
-    /// outer reference as "Table.Column" — that always names a different table than node's own bare
-    /// columns, so only a dot-free entry can ever collide with one. A Nested Loops whose OUTER input
+    /// node, the same as the plan diagram's own outer-vs-inner split, and keeps the outer references
+    /// that name no table. A table-qualified one always names a different table than node's own bare
+    /// columns, so only a bare one can ever collide with one. A Nested Loops whose OUTER input
     /// holds node contributes nothing: that input is where the reference comes from, not where it is
     /// consumed, so node is not the one reading it.</para>
     /// </summary>
@@ -241,15 +236,10 @@ public static partial class PlanAnalyzer
         while (ancestor != null)
         {
             if (ancestor.PhysicalOp == "Nested Loops" &&
-                !string.IsNullOrEmpty(ancestor.OuterReferences) &&
                 ancestor.Children.Count > 1 &&
                 ancestor.Children[1] == child)
             {
-                foreach (var reference in ancestor.OuterReferences.Split(", "))
-                {
-                    if (!reference.Contains('.'))
-                        names.Add(reference);
-                }
+                names.UnionWith(ancestor.BareOuterReferences);
             }
 
             child = ancestor;

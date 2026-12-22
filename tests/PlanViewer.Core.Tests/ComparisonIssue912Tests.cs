@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -285,6 +286,20 @@ public class ComparisonIssue912Tests
         Assert.Null(metric.ValueB);
     }
 
+    /// <summary>#916: an actual plan whose statement has a run time and no operator figures.</summary>
+    [Fact]
+    public void ARunTimeOnTheStatementIsARunForDop()
+    {
+        var timed = Plan(Statement("0xAA", TextA, elapsedMs: 100, dop: 4));
+        var estimated = Plan(Statement("0xAA", TextA, dop: 8));
+
+        var metric = ComparisonFormatter.Build(timed, estimated, "A", "B")
+            .Statements.Single().Metrics.Single(m => m.Label == "DOP");
+
+        Assert.Equal("4", metric.DisplayA);
+        Assert.Equal("N/A", metric.DisplayB);
+    }
+
     [Fact]
     public void TwoPlansThatDidNotRunHaveNoDopRow()
     {
@@ -381,10 +396,18 @@ public class ComparisonIssue912Tests
                 var copy = comparison.GetVisualDescendants().OfType<Button>()
                     .Single(button => button.Content as string == "Copy report");
 
+                // Every caption the button takes, because a timer puts the first one back.
+                var captions = new List<object?>();
+                copy.PropertyChanged += (_, e) =>
+                {
+                    if (e.Property == ContentControl.ContentProperty)
+                        captions.Add(e.NewValue);
+                };
+
                 copy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Dispatcher.UIThread.RunJobs();
 
-                Assert.Equal("Copied!", copy.Content);
+                Assert.Contains("Copied!", captions);
                 Assert.Contains(
                     "Plan B is 50.0% slower overall",
                     Pump(ClipboardHelper.TryGetTextAsync(comparison)));
@@ -494,18 +517,37 @@ public class ComparisonIssue912Tests
         Assert.Equal(2, boxes.Count);
 
         var widths = boxes.Select(box => box.Bounds.Width).ToList();
+        var margin = ((Control)dialog.Content!).Margin.Right;
 
         foreach (var (box, label) in boxes.Zip([labelA, labelB]))
         {
             // Inside the dialog, and as wide as the row leaves room for.
             var right = box.TranslatePoint(new Point(box.Bounds.Width, 0), dialog)!.Value.X;
             Assert.True(right <= dialog.ClientSize.Width, $"the box ends at {right}, outside the dialog");
-            Assert.True(right >= dialog.ClientSize.Width - 24, $"the box ends at {right}, short of the dialog's edge");
+            Assert.True(right >= dialog.ClientSize.Width - margin - 1,
+                $"the box ends at {right}, short of the {margin} margin at the dialog's edge of {dialog.ClientSize.Width}");
 
             var shown = box.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == label);
             Assert.Equal(TextTrimming.CharacterEllipsis, shown.TextTrimming);
             Assert.True(shown.Bounds.Width <= box.Bounds.Width);
             Assert.Equal(label, ToolTip.GetTip(box));
+
+            /* #916: the drop-down list keeps within the dialog, and cuts its names short too. It is
+               held to the box's width. A real popup is a window of its own, which the dialog does
+               not bound the way it bounds a headless one. */
+            box.IsDropDownOpen = true;
+            Dispatcher.UIThread.RunJobs();
+            var item = (ComboBoxItem)box.ContainerFromIndex(box.SelectedIndex)!;
+            var list = box.GetVisualDescendants().OfType<Popup>().Single().Child!;
+            Assert.True(list.Bounds.Width > 0, "the list did not open");
+            Assert.True(list.Bounds.Width <= box.Bounds.Width + 0.5,
+                $"the list is {list.Bounds.Width} wide under a box of {box.Bounds.Width}");
+            var listed = item.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == label);
+            Assert.Equal(TextTrimming.CharacterEllipsis, listed.TextTrimming);
+            Assert.True(listed.Bounds.Width > 0 && listed.Bounds.Width <= list.Bounds.Width,
+                $"the name is {listed.Bounds.Width} wide in a list of {list.Bounds.Width}");
+            box.IsDropDownOpen = false;
+            Dispatcher.UIThread.RunJobs();
         }
 
         dialog.Width += 200;

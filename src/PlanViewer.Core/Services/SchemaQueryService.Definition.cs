@@ -35,15 +35,13 @@ public static partial class SchemaQueryService
             sees_all_definitions = HAS_PERMS_BY_NAME(QUOTENAME(DB_NAME()), N'DATABASE', N'VIEW DEFINITION'),
             /* SQL Server 2016, the oldest the table queries and the security policies run on. */
             has_temporal = COL_LENGTH(N'sys.tables', N'temporal_type'),
-            has_graph = COL_LENGTH(N'sys.tables', N'is_node'),
             has_retention = COL_LENGTH(N'sys.tables', N'history_retention_period'),
             has_ledger = COL_LENGTH(N'sys.tables', N'ledger_type'),
             has_vector = COL_LENGTH(N'sys.columns', N'vector_dimensions'),
             has_vector_base = COL_LENGTH(N'sys.columns', N'vector_base_type_desc'),
             has_edge_constraints = OBJECT_ID(N'sys.edge_constraints'),
-            has_xml_compression = COL_LENGTH(N'sys.partitions', N'xml_compression'),
-            has_sequential_key = COL_LENGTH(N'sys.indexes', N'optimize_for_sequential_key'),
-            has_store_order = COL_LENGTH(N'sys.index_columns', N'column_store_order_ordinal')
+""" + FeatureColumns + """
+
         FROM (SELECT object_id = OBJECT_ID(@objectName)) AS x
         LEFT JOIN sys.all_objects AS o
           ON o.object_id = x.object_id

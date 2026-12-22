@@ -201,7 +201,8 @@ public static class ReproScriptBuilder
     /// <summary>
     /// What a capture run sends for a batch: the session settings, to go as a batch of their
     /// own on the same connection, and the query, wrapped in <c>sp_executesql</c> only when it
-    /// needs a parameter from the plan and as typed otherwise (#829).
+    /// needs a parameter from the plan and as typed otherwise (#829). The query keeps the line
+    /// breaks of what is taken out of it, so the server's line numbers match the text.
     /// </summary>
     internal static (string SessionSettings, string Query) BuildExecutionScripts(
         string queryText,
@@ -213,7 +214,7 @@ public static class ReproScriptBuilder
         var parameters = string.IsNullOrEmpty(planXml)
             ? new List<QueryParameter>()
             : ExtractParametersFromPlan(planXml);
-        var selection = SelectParameters(queryText, parameters);
+        var selection = SelectParameters(queryText, parameters, keepLines: true);
 
         return (
             BuildSessionSettings(databaseName, planXml, isolationLevel, isAzureSqlDb),
@@ -231,7 +232,8 @@ public static class ReproScriptBuilder
         List<string> ConflictingNames,
         List<string> DifferingValueNames);
 
-    private static ParameterSelection SelectParameters(string queryText, List<QueryParameter> parameters)
+    private static ParameterSelection SelectParameters(
+        string queryText, List<QueryParameter> parameters, bool keepLines = false)
     {
         /* Plan XML is untrusted input: names, types, and compiled values come straight
            off ParameterList attributes. Drop parameters whose name or type isn't a
@@ -244,7 +246,11 @@ public static class ReproScriptBuilder
         /* A parameter is declared by the wrapper only when the text uses its name and does not
            declare it (#829). The plan also lists a batch's own local variables, and the @0 and
            @1 that simple parameterization made up for literal text. */
-        var cleanedQuery = PlanPerValueHint.Remove(StripParameterPrefix(queryText.Trim()));
+        var text = queryText.Trim();
+        var body = StripParameterPrefix(text);
+        if (keepLines)
+            body = string.Concat(text[..^body.Length].Where(c => c is '\r' or '\n')) + body;
+        var cleanedQuery = PlanPerValueHint.Remove(body, keepLines);
         var externalNames = ExternalVariables.Find(cleanedQuery);
         var wanted = new HashSet<string>(externalNames, StringComparer.OrdinalIgnoreCase);
 

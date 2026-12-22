@@ -274,6 +274,11 @@ public class PlanNode
     // Operator-specific properties
     public string? OrderBy { get; set; }
     public string? OuterReferences { get; set; }
+    /// <summary>
+    /// The <see cref="OuterReferences"/> that name a column and no table, each on its own: in the
+    /// joined text a dot in such a column's name reads as a table's.
+    /// </summary>
+    public List<string> BareOuterReferences { get; } = new();
     public string? InnerSideJoinColumns { get; set; }
     public string? OuterSideJoinColumns { get; set; }
     public string? GroupBy { get; set; }
