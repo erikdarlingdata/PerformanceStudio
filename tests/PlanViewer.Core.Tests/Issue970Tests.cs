@@ -98,6 +98,39 @@ public class Issue970Tests
         });
     }
 
+    [Theory]
+    [InlineData(PhysicalKey.ArrowDown, true)]
+    [InlineData(PhysicalKey.ArrowUp, false)]
+    public void AnArrowOnTheZoomBoxStartsFromTheEditorsSize(PhysicalKey key, bool larger)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var (window, session) = SessionHarness.NewSession();
+            try
+            {
+                var editor = session.FindControl<AvaloniaEdit.TextEditor>("QueryEditor")!;
+                var zoom = session.FindControl<ComboBox>("ZoomBox")!;
+                editor.FontSize = 15;
+                typeof(PlanViewer.App.Controls.QuerySessionControl)
+                    .GetMethod("SyncZoomDropdown", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .Invoke(session, null);
+                Assert.Equal(-1, zoom.SelectedIndex);
+                Assert.True(zoom.Focus());
+
+                window.KeyPressQwerty(key, RawInputModifiers.None);
+                Dispatcher.UIThread.RunJobs();
+
+                var sizes = zoom.Items.OfType<ComboBoxItem>().Select(i => int.Parse((string)i.Tag!)).ToList();
+                var expected = larger ? sizes.First(s => s > 15) : sizes.Last(s => s < 15);
+                Assert.Equal(expected, editor.FontSize);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
     private static void WithSettings(System.Action<SettingsWindow> body)
     {
         HeadlessUi.Run(() =>

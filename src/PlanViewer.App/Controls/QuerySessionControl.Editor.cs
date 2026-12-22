@@ -441,6 +441,24 @@ public partial class QuerySessionControl : UserControl
         }
     }
 
+    /// <summary>
+    /// With no preset selected, goes to the next one above or below the editor's size. False when
+    /// a preset is selected, and the box then steps on its own.
+    /// </summary>
+    private bool StepFromOffPresetZoom(bool larger)
+    {
+        if (ZoomBox.SelectedIndex >= 0) return false;
+
+        var sizes = ZoomBox.Items.OfType<ComboBoxItem>()
+            .Select(item => int.TryParse(item.Tag as string, out var size) ? size : 0).ToList();
+        var next = larger
+            ? sizes.FindIndex(size => size > QueryEditor.FontSize)
+            : sizes.FindLastIndex(size => size < QueryEditor.FontSize);
+        if (next >= 0)
+            ZoomBox.SelectedIndex = next;
+        return true;
+    }
+
     private void SyncZoomDropdown()
     {
         /* A preset is selected only when the font is at its size. Any other size shows its own
