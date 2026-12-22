@@ -261,7 +261,7 @@ public static class ActualPlanExecutor
         var result = new List<(SqlBatch, string)>();
         foreach (var batch in SqlBatchSplitter.Split(queryText))
         {
-            var script = PlanPerValueHint.Remove(batch.Text);
+            var script = PlanPerValueHint.Remove(batch.Text, keepLines: true);
             if (result.Count == 0)
             {
                 (sessionSettings, script) = ReproScriptBuilder.BuildExecutionScripts(
