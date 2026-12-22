@@ -40,7 +40,7 @@ public class CaptureRunTests
     [InlineData(1, 1)]
     [InlineData(2, 1)]
     [InlineData(null, 0)]
-    public async Task ARunThatEndsInAnOpenTransactionSaysItWasRolledBack(int? open, int calls)
+    public async Task ARunThatEndsInAnOpenTransactionSaysTheScriptLeftItOpen(int? open, int calls)
     {
         var told = 0;
 
@@ -252,7 +252,7 @@ public class CaptureRunTests
         Assert.All(others, e => Assert.Equal($"ERROR: {e.Message}", AnalyzeCommand.DescribeFailure(e)));
     }
 
-    private static Task<string?> RunOn(RecordingConnection server, bool azure, Action rolledBack, Action? connected = null) =>
+    private static Task<string?> RunOn(RecordingConnection server, bool azure, Action leftOpen, Action? connected = null) =>
         ActualPlanExecutor.ExecuteOnAsync(
             text =>
             {
@@ -261,12 +261,12 @@ public class CaptureRunTests
             },
             "Server=x;Initial Catalog=master;Integrated Security=true;MultipleActiveResultSets=true",
             "Sales", "BEGIN TRAN", planXml: null, isolationLevel: null, azure, timeoutSeconds: 0,
-            TestContext.Current.CancellationToken, rolledBack, connected);
+            TestContext.Current.CancellationToken, leftOpen, connected);
 
     /* The server is the delegates: every batch that runs hands back one plan, and the run of the
        batch holding failOn that is number failAt throws instead. */
     private static Task<string?> Run(string script, System.Func<Task<int?>> open,
-        System.Action? rolledBack = null, string? failOn = null, int failAt = 1,
+        System.Action? leftOpen = null, string? failOn = null, int failAt = 1,
         CancellationTokenSource? cancel = null, Exception? failure = null)
     {
         var batches = ActualPlanExecutor.BuildBatchScripts(script, "db", null, null, false, out var settings);
@@ -287,7 +287,7 @@ public class CaptureRunTests
                 return Task.CompletedTask;
             },
             open,
-            rolledBack,
+            leftOpen,
             cancel?.Token ?? TestContext.Current.CancellationToken);
     }
 

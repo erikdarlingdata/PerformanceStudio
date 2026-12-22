@@ -387,6 +387,10 @@ public partial class QuerySessionControl : UserControl
         }
     }
 
+    /* Every touch of the two sets below is on the UI thread, so neither has a lock: runs start
+       there, and no await here or in ActualPlanExecutor drops the context, so the executor's
+       callbacks come back to it. A ConfigureAwait(false) on either path would make them race. */
+
     /* The runs whose script left a transaction open, by their tokens, so that only such a run
        reports it, and a run that ends late does not take the note from a newer one. */
     private readonly HashSet<CancellationToken> _openTransactionRuns = new();
@@ -401,7 +405,7 @@ public partial class QuerySessionControl : UserControl
     internal int HeldRunNotes => _openTransactionRuns.Count + _connectingRuns.Count;
 
     /* A run can end with nothing having taken its notes: a login that fails, a script of blank
-       lines and GO, a failure with no plan to show. */
+       lines and GO, a plan that came back and could not be shown. */
     private void ForgetRun(CancellationToken run)
     {
         _openTransactionRuns.Remove(run);

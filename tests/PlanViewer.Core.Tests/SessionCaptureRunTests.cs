@@ -221,22 +221,62 @@ public partial class SessionPlanOriginTests
             session.OnQueryStorePlansSelected(grid, [SamplePlan()]);
             session.ConfirmRun = (_, _) => Task.FromResult(true);
             session.FindControl<TextEditor>("QueryEditor")!.Text = "select 1;";
-            /* A login that fails never connects, and neither does a script with nothing to run.
-               The open transaction is one that a failure with no plan leaves untaken. */
+            /* A login that fails never connects, and neither does a script with nothing to run. */
             var ran = 0;
-            session.CapturePlan = (_, _, _, _, _, _, _, run) =>
+            session.CapturePlan = (_, _, _, _, _, _, _, _) =>
             {
                 ran++;
-                if (!fails)
-                    return Task.FromResult<string?>(null);
-
-                session.NoteOpenTransaction(run);
-                return Task.FromException<string?>(new System.InvalidOperationException("Login failed."));
+                return fails
+                    ? Task.FromException<string?>(new System.InvalidOperationException("Login failed."))
+                    : Task.FromResult<string?>(null);
             };
 
             Click(session, button);
 
             Assert.Equal(1, ran);
+            Assert.Equal(0, session.HeldRunNotes);
+        });
+    }
+
+    /* The executor says that a transaction is open just before it hands the plan back, so a throw
+       while the plan goes on screen leaves that note with nothing to take it. */
+    [Theory]
+    [InlineData("ExecuteButton")]
+    [InlineData("GetActualPlanButton")]
+    public void ARunWhosePlanCannotBeShownLeavesNoNoteBehind(string button)
+    {
+        WithSession(session =>
+        {
+            Connect(session, ServerA, "loginA");
+            var grid = session.NewQueryStoreGrid("Sales", ["master", "Sales"], supportsWaitStats: false);
+            session.OnQueryStorePlansSelected(grid, [SamplePlan()]);
+            session.ConfirmRun = (_, _) => Task.FromResult(true);
+            session.FindControl<TextEditor>("QueryEditor")!.Text = "begin tran;";
+            TabItem? loading = null;
+            var threw = false;
+            session.CapturePlan = (_, _, _, _, _, _, connected, run) =>
+            {
+                connected();
+                session.NoteOpenTransaction(run);
+                // The run's loading tab, which its plan goes into.
+                loading = (TabItem)session.FindControl<TabControl>("SubTabControl")!.SelectedItem!;
+                loading.PropertyChanged += (_, e) =>
+                {
+                    if (!threw && e.Property == ContentControl.ContentProperty && e.NewValue is PlanViewerControl)
+                    {
+                        threw = true;
+                        throw new System.InvalidOperationException("The plan would not show.");
+                    }
+                };
+                return Task.FromResult<string?>(SessionHarness.SamplePlanXml());
+            };
+
+            Click(session, button);
+
+            Assert.True(threw, "nothing threw while the plan went on screen");
+            // The run's report, which takes the note, was never reached.
+            var viewer = Assert.IsType<PlanViewerControl>(loading!.Content);
+            Assert.False(viewer.FindControl<Border>("RunMessageBanner")!.IsVisible);
             Assert.Equal(0, session.HeldRunNotes);
         });
     }
