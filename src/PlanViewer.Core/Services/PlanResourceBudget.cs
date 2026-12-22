@@ -157,9 +157,17 @@ internal sealed class PlanResourceBudget
     }
 
     internal RetainedEstimateReservation ReserveRetainedEstimate(long bytes) =>
-        TryReserveRetainedEstimate(bytes)
-            ?? throw new InvalidOperationException(
-                $"Opening this plan would exceed the aggregate {DefaultMaxEstimatedRetainedBytes / (1024 * 1024)} MiB retained-analysis estimate budget. Close a session before opening another plan.");
+        TryReserveRetainedEstimate(bytes) ?? throw BudgetExceeded(bytes);
+
+    private static InvalidOperationException BudgetExceeded(long bytes)
+    {
+        const long mebibyte = 1024 * 1024;
+        const long limit = DefaultMaxEstimatedRetainedBytes / mebibyte;
+        // A plan that is over the whole budget by itself cannot be helped by closing sessions.
+        return new InvalidOperationException(bytes > DefaultMaxEstimatedRetainedBytes
+            ? $"This plan is too large to open: its retained-analysis estimate of {(bytes + mebibyte - 1) / mebibyte} MiB is over the {limit} MiB budget. Closing other sessions will not help."
+            : $"Opening this plan would exceed the aggregate {limit} MiB retained-analysis estimate budget. Close a session before opening another plan.");
+    }
 
     /// <summary>Reserves the bytes, or returns null when the budget has no room for them now.</summary>
     internal RetainedEstimateReservation? TryReserveRetainedEstimate(long bytes)

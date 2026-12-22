@@ -36,14 +36,62 @@ internal static class OpenedFilePathResolver
     public static string GetFinalPath(FileStream stream)
     {
         ArgumentNullException.ThrowIfNull(stream);
-        return OperatingSystem.IsWindows()
-            ? GetWindowsPath(stream.SafeFileHandle)
-            : OperatingSystem.IsLinux()
-                ? GetLinuxPath(stream.SafeFileHandle)
-                : OperatingSystem.IsMacOS()
-                    ? GetMacOsPath(stream.SafeFileHandle)
-                    : throw new IOException("Secure opened-file path validation is not supported on this platform.");
+        return GetFinalPath(stream.SafeFileHandle);
     }
+
+    /* The kernel's path for a folder, read from a handle on it, so that it has the same form as
+       GetFinalPath gives for a file opened through it. FileStream cannot open a folder, so each
+       platform opens it natively. Unix uses opendir and dirfd rather than open(2), which is
+       variadic (see above). */
+    public static string GetDirectoryFinalPath(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (OperatingSystem.IsWindows())
+        {
+            using var folder = CreateFile(
+                ToExtendedLengthPath(path),
+                desiredAccess: 0,
+                FileShare.ReadWrite | FileShare.Delete,
+                IntPtr.Zero,
+                FileMode.Open,
+                FileFlagBackupSemantics,
+                IntPtr.Zero);
+            if (folder.IsInvalid)
+                throw CreateNativeIOException("Could not open the Windows folder.");
+            return GetWindowsPath(folder);
+        }
+
+        var directory = OpenDirectory(path);
+        if (directory == IntPtr.Zero)
+            throw CreateNativeIOException("Could not open the folder.");
+        try
+        {
+            using var handle = new SafeFileHandle(GetDirectoryDescriptor(directory), ownsHandle: false);
+            return GetFinalPath(handle);
+        }
+        finally
+        {
+            _ = CloseDirectory(directory);
+        }
+    }
+
+    private static string GetFinalPath(SafeFileHandle handle) =>
+        OperatingSystem.IsWindows()
+            ? GetWindowsPath(handle)
+            : OperatingSystem.IsLinux()
+                ? GetLinuxPath(handle)
+                : OperatingSystem.IsMacOS()
+                    ? GetMacOsPath(handle)
+                    : throw new IOException("Secure opened-file path validation is not supported on this platform.");
+
+    /* CreateFileW stops at MAX_PATH unless the path has the extended-length prefix. FileStream adds
+       it by itself; a direct call has to do the same. */
+    private static string ToExtendedLengthPath(string fullPath) =>
+        fullPath.Length < 248
+            ? fullPath
+            : fullPath.StartsWith(@"\\", StringComparison.Ordinal)
+                ? @"\\?\UNC\" + fullPath[2..]
+                : @"\\?\" + fullPath;
 
     private static string GetLinuxPath(SafeFileHandle handle)
     {
@@ -103,6 +151,27 @@ internal static class OpenedFilePathResolver
 
     private static IOException CreateNativeIOException(string message) =>
         new(message, new Win32Exception(Marshal.GetLastWin32Error()));
+
+    private const uint FileFlagBackupSemantics = 0x02000000;
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFile(
+        string fileName,
+        uint desiredAccess,
+        FileShare shareMode,
+        IntPtr securityAttributes,
+        FileMode creationDisposition,
+        uint flagsAndAttributes,
+        IntPtr templateFile);
+
+    [DllImport("libc", EntryPoint = "opendir", SetLastError = true)]
+    private static extern IntPtr OpenDirectory([MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+
+    [DllImport("libc", EntryPoint = "dirfd", SetLastError = true)]
+    private static extern int GetDirectoryDescriptor(IntPtr directory);
+
+    [DllImport("libc", EntryPoint = "closedir")]
+    private static extern int CloseDirectory(IntPtr directory);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern uint GetFinalPathNameByHandle(

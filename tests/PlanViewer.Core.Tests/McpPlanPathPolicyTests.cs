@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using PlanViewer.Cli.ReplSurface;
 using PlanViewer.Core.Interfaces;
 using PlanViewer.Core.Services;
@@ -155,6 +156,297 @@ public sealed class McpPlanPathPolicyTests
         finally
         {
             Directory.Delete(temporary, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task OpenAsync_AllowsBothSpellingsOfARootThatGoesThroughALink()
+    {
+        using var tree = new TempTree();
+        var real = tree.Folder("real");
+        tree.Plan("real", "plans", "query.sqlplan");
+        var link = tree.Link("link", real);
+        var roots = RootsAt(Path.Combine(link, "plans"));
+
+        await AssertOpensAsync(roots, Path.Combine(link, "plans", "query.sqlplan"));
+        await AssertOpensAsync(roots, Path.Combine(real, "plans", "query.sqlplan"));
+        await AssertOpensAsync(roots, "query.sqlplan");
+    }
+
+    [Fact]
+    public async Task OpenAsync_RefusesALinkInsideARootThatPointsOutside()
+    {
+        using var tree = new TempTree();
+        var root = tree.Folder("root");
+        var outside = tree.Folder("outside");
+        tree.Plan("outside", "query.sqlplan");
+        var escape = tree.Link(Path.Combine("root", "escape"), outside);
+        var linkedRoot = tree.Link("linked-root", root);
+
+        await AssertRefusedAsync(RootsAt(root), Path.Combine(escape, "query.sqlplan"));
+        await AssertRefusedAsync(RootsAt(root), Path.Combine("escape", "query.sqlplan"));
+        await AssertRefusedAsync(RootsAt(linkedRoot), Path.Combine(linkedRoot, "escape", "query.sqlplan"));
+    }
+
+    [Fact]
+    public async Task OpenAsync_RefusesParentTraversalAndASiblingWithTheSamePrefix()
+    {
+        using var tree = new TempTree();
+        var root = tree.Folder("plans");
+        var sibling = tree.Plan("plans-old", "query.sqlplan");
+        var roots = RootsAt(root);
+
+        await AssertRefusedAsync(roots, sibling);
+        await AssertRefusedAsync(roots, Path.Combine(root, "..", "plans-old", "query.sqlplan"));
+        await AssertRefusedAsync(roots, Path.Combine("..", "plans-old", "query.sqlplan"));
+    }
+
+    [Fact]
+    public async Task OpenAsync_RefusesDevicePathsAndAlternateDataStreams()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Device paths and data streams are Windows forms.");
+        using var tree = new TempTree();
+        var root = tree.Folder("plans");
+        var plan = tree.Plan("plans", "query.sqlplan");
+        var host = Path.Combine(root, "host.txt");
+        await File.WriteAllTextAsync(host, "host", TestContext.Current.CancellationToken);
+        File.Copy(plan, host + ":hidden.sqlplan");
+        var roots = RootsAt(root);
+
+        await AssertRefusedAsync(roots, @"\\?\" + plan);
+        await AssertRefusedAsync(roots, @"\\.\" + plan);
+        await AssertRefusedAsync(roots, host + ":hidden.sqlplan");
+        await AssertRefusedAsync(roots, "host.txt:hidden.sqlplan");
+    }
+
+    [Fact]
+    public async Task OpenAsync_AllowsAPlanUnderASubstDriveRoot()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "subst drives are a Windows feature.");
+        using var tree = new TempTree();
+        var target = tree.Folder("target");
+        tree.Plan("target", "plans", "query.sqlplan");
+        tree.Plan("outside.sqlplan");
+        var drive = FreeDriveLetter();
+        Assert.SkipUnless(RunTool("subst.exe", $"{drive}: \"{target}\""), "subst did not make a drive.");
+        try
+        {
+            foreach (var root in new[] { $@"{drive}:\", $@"{drive}:\plans" })
+            {
+                var roots = RootsAt(root);
+                await AssertOpensAsync(roots, $@"{drive}:\plans\query.sqlplan");
+                await AssertRefusedAsync(roots, Path.Combine(tree.Root, "outside.sqlplan"));
+            }
+
+            await AssertOpensAsync(RootsAt($@"{drive}:\plans"), "query.sqlplan");
+        }
+        finally
+        {
+            RunTool("subst.exe", $"{drive}: /D");
+        }
+    }
+
+    [Fact]
+    public async Task OpenAsync_AllowsAMappedDriveRootButNotTheShareTheClientDidNotName()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Mapped drives are a Windows feature.");
+        using var tree = new TempTree();
+        var target = tree.Folder("target");
+        tree.Plan("target", "query.sqlplan");
+        var volume = Path.GetPathRoot(target)!;
+        var share = $@"\\localhost\{volume[0]}$\{target[volume.Length..]}";
+        var drive = FreeDriveLetter();
+        Assert.SkipUnless(
+            RunTool("net.exe", $"use {drive}: \"{share}\" /persistent:no"),
+            "This account cannot map the local administrative share.");
+        try
+        {
+            var roots = RootsAt($@"{drive}:\");
+
+            await AssertOpensAsync(roots, $@"{drive}:\query.sqlplan");
+            await AssertOpensAsync(roots, "query.sqlplan");
+            await AssertRefusedAsync(roots, Path.Combine(share, "query.sqlplan"));
+        }
+        finally
+        {
+            RunTool("net.exe", $"use {drive}: /delete /y");
+        }
+    }
+
+    [Theory]
+    [InlineData(@"Z:\plans", @"\\server\share\plans", false)]
+    [InlineData(@"\\server\link", @"\\server\share\plans", false)]
+    [InlineData(@"S:\", @"C:\work", true)]
+    [InlineData("/tmp/plans", "/private/tmp/plans", true)]
+    public void GetRootSpellings_NeverAddsAUncPath(string advertised, string finalPath, bool addsFinalPath)
+    {
+        string[] expected = addsFinalPath ? [advertised, finalPath] : [advertised];
+
+        Assert.Equal(expected, McpPlanPathPolicy.GetRootSpellings(advertised, finalPath));
+    }
+
+    [Theory]
+    [InlineData("/c:/Users/x", true, "c:/Users/x")]
+    [InlineData("/c:/", true, "c:/")]
+    [InlineData("/c:", true, "/c:")]
+    [InlineData(@"C:\Users\x", true, @"C:\Users\x")]
+    [InlineData("/c%3A/x", true, "/c%3A/x")]
+    [InlineData("/c:/Users/x", false, "/c:/Users/x")]
+    public void GetAdvertisedPath_DropsTheSlashBeforeAWindowsDriveLetter(
+        string localPath,
+        bool isWindows,
+        string expected)
+    {
+        Assert.Equal(expected, McpPlanPathPolicy.GetAdvertisedPath(localPath, isWindows));
+    }
+
+    [Fact]
+    public async Task OpenAsync_AcceptsARootWithAnEncodedDriveColon()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Drive letters are a Windows form.");
+        using var tree = new TempTree();
+        var root = tree.Folder("plans");
+        var plan = tree.Plan("plans", "query.sqlplan");
+        var encoded = new Uri(root).AbsoluteUri;
+        var colon = encoded.IndexOf(':', "file:".Length);
+        var uri = string.Concat(
+            encoded.AsSpan(0, colon - 1),
+            char.ToLowerInvariant(encoded[colon - 1]).ToString(),
+            "%3A",
+            encoded.AsSpan(colon + 1));
+        Assert.StartsWith("/", new Uri(uri).LocalPath);
+
+        await AssertOpensAsync(RootsFromUri(uri), plan);
+        await AssertOpensAsync(RootsFromUri(uri), "query.sqlplan");
+    }
+
+    [Fact]
+    public async Task OpenAsync_DecodesARootOnce()
+    {
+        using var tree = new TempTree();
+        var literal = tree.Plan("a%2Fb", "query.sqlplan");
+        var nested = tree.Plan("a", "b", "query.sqlplan");
+        var roots = RootsFromUri(new Uri(tree.Root).AbsoluteUri.TrimEnd('/') + "/a%252Fb");
+
+        await AssertOpensAsync(roots, literal);
+        await AssertRefusedAsync(roots, nested);
+    }
+
+    [Theory]
+    [InlineData("/plans/%2E%2E")]
+    [InlineData("/plans/%2e%2e/outside")]
+    [InlineData("/plans/.%2E")]
+    [InlineData("/plans/..%2Foutside")]
+    [InlineData("/plans%2F..%2Foutside")]
+    public async Task OpenAsync_DropsARootWithAnEncodedParentSegment(string suffix)
+    {
+        using var tree = new TempTree();
+        tree.Folder("plans");
+        var outside = tree.Plan("outside", "query.sqlplan");
+        var roots = RootsFromUri(new Uri(tree.Root).AbsoluteUri.TrimEnd('/') + suffix);
+
+        var exception = await AssertRefusedAsync(roots, outside);
+
+        Assert.Contains("usable file root", exception.Message, StringComparison.Ordinal);
+    }
+
+    private static StubClientRoots RootsAt(string folder) =>
+        RootsFromUri(new Uri(Path.EndsInDirectorySeparator(folder) ? folder : folder + Path.DirectorySeparatorChar).AbsoluteUri);
+
+    private static StubClientRoots RootsFromUri(string uri) =>
+        new(isSupported: true, hasSoftRoots: false, [new McpClientRoot(new Uri(uri), "plans")]);
+
+    private static async Task AssertOpensAsync(IMcpClientRoots roots, string path)
+    {
+        await using var authorized = await McpPlanPathPolicy.OpenAsync(
+            path,
+            roots,
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(Path.GetFileName(path), authorized.Label);
+    }
+
+    private static Task<UnauthorizedAccessException> AssertRefusedAsync(IMcpClientRoots roots, string path) =>
+        Assert.ThrowsAsync<UnauthorizedAccessException>(async () =>
+        {
+            await using var authorized = await McpPlanPathPolicy.OpenAsync(
+                path,
+                roots,
+                TestContext.Current.CancellationToken);
+        });
+
+    private static char FreeDriveLetter()
+    {
+        var used = DriveInfo.GetDrives().Select(drive => char.ToUpperInvariant(drive.Name[0])).ToHashSet();
+        return "ZYXWVUTSRQPONM".First(letter => !used.Contains(letter));
+    }
+
+    private static bool RunTool(string fileName, string arguments)
+    {
+        using var process = Process.Start(new ProcessStartInfo(fileName, arguments)
+        {
+            CreateNoWindow = true,
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        })!;
+        // An empty input ends a password prompt instead of leaving the test waiting at it.
+        process.StandardInput.Close();
+        _ = process.StandardOutput.ReadToEndAsync();
+        _ = process.StandardError.ReadToEndAsync();
+        if (!process.WaitForExit(TimeSpan.FromSeconds(30)))
+        {
+            process.Kill();
+            return false;
+        }
+
+        return process.ExitCode == 0;
+    }
+
+    /// <summary>A temporary folder with plans and directory links, removed on dispose.</summary>
+    private sealed class TempTree : IDisposable
+    {
+        private readonly List<string> _links = [];
+
+        public string Root { get; } =
+            Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"mcp-paths-{Guid.NewGuid():N}")).FullName;
+
+        public string Folder(params string[] parts) =>
+            Directory.CreateDirectory(Path.Combine([Root, .. parts])).FullName;
+
+        public string Plan(params string[] parts)
+        {
+            var path = Path.Combine([Root, .. parts]);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Plans", "row_goal_plan.sqlplan"), path);
+            return path;
+        }
+
+        // A junction on Windows, which needs no special right, and a symbolic link elsewhere.
+        public string Link(string name, string target)
+        {
+            var link = Path.Combine(Root, name);
+            if (OperatingSystem.IsWindows())
+                Assert.True(RunTool("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\""), "mklink failed.");
+            else
+                Directory.CreateSymbolicLink(link, target);
+            _links.Add(link);
+            return link;
+        }
+
+        public void Dispose()
+        {
+            // The link goes first, by itself, so that nothing behind it is deleted through it.
+            foreach (var link in _links)
+            {
+                if (OperatingSystem.IsWindows())
+                    Directory.Delete(link);
+                else
+                    File.Delete(link);
+            }
+
+            Directory.Delete(Root, recursive: true);
         }
     }
 

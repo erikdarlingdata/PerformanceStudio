@@ -104,10 +104,38 @@ public sealed class PlanResourceBudgetTests
         var budget = PlanResourceBudget.ForCatalog(new InMemoryPlanCatalog());
         using var first = budget.ReserveRetainedEstimate(PlanResourceBudget.DefaultMaxEstimatedRetainedBytes);
 
-        Assert.Throws<InvalidOperationException>(() => budget.ReserveRetainedEstimate(1));
+        var full = Assert.Throws<InvalidOperationException>(() => budget.ReserveRetainedEstimate(1));
+        Assert.Contains("Close a session", full.Message, StringComparison.Ordinal);
 
         first.Dispose();
         using var afterRelease = budget.ReserveRetainedEstimate(PlanResourceBudget.DefaultMaxEstimatedRetainedBytes);
+    }
+
+    [Fact]
+    public async Task OpenAsync_SaysAPlanThatIsOverTheBudgetByItselfIsTooLarge()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"budget-too-large-{Guid.NewGuid():N}.sqlplan");
+        try
+        {
+            var xml = new System.Text.StringBuilder(
+                "<ShowPlanXML xmlns=\"http://schemas.microsoft.com/sqlserver/2004/07/showplan\">");
+            for (var index = 0; index < 100_000; index++)
+                xml.Append("<Element A=\"1\" B=\"2\" C=\"3\" D=\"4\" E=\"5\" />");
+            xml.Append("</ShowPlanXML>");
+            await File.WriteAllTextAsync(path, xml.ToString(), TestContext.Current.CancellationToken);
+            var operations = new PlanOperations(new InMemoryPlanCatalog());
+
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => operations.OpenAsync(path, TestContext.Current.CancellationToken));
+
+            Assert.Contains("too large", error.Message, StringComparison.Ordinal);
+            Assert.DoesNotContain("Close a session", error.Message, StringComparison.Ordinal);
+            Assert.Equal(0, operations.RetainedEstimateBytes);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     [Fact]
