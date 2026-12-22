@@ -33,10 +33,11 @@ public partial class QueryStoreGridControl : UserControl
 
         _lastFetchedOrderBy = newOrderBy;
 
-        _fetchCts?.Cancel();
-        _fetchCts?.Dispose();
-        _fetchCts = new CancellationTokenSource();
-        var ct = _fetchCts.Token;
+        _fetchCts.Cancel();
+        _fetchCts.Dispose();
+        var thisFetch = new CancellationTokenSource();
+        _fetchCts = thisFetch;
+        var ct = thisFetch.Token;
 
         // Capture the current slicer selection so it survives the reload. After a database switch
         // the slicer is empty, and the range the grid last used is the one to keep.
@@ -80,7 +81,13 @@ public partial class QueryStoreGridControl : UserControl
         }
         finally
         {
-            FetchButton.IsEnabled = true;
+            // Same rule as Fetch_Click: a newer fetch that replaced this one owns the button.
+            if (ReferenceEquals(_fetchCts, thisFetch))
+            {
+                GridLoadingOverlay.IsVisible = false;
+                FetchButton.IsEnabled = true;
+                ShowRefusedPickAgain();
+            }
         }
     }
 

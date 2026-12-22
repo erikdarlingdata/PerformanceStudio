@@ -15,6 +15,7 @@ using Avalonia.Media;
 using PlanViewer.Core.Interfaces;
 using PlanViewer.Core.Models;
 using PlanViewer.App.Dialogs;
+using PlanViewer.App.Helpers;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Services;
 
@@ -32,13 +33,24 @@ public partial class QueryStoreGridControl : UserControl
     private readonly ServerUtcOffset _serverOffset;
     private string _connectionString;
     private string _database;
-    private CancellationTokenSource? _fetchCts;
+    /// <summary>
+    /// The newest fetch's source. Never null, so whatever starts under it (the wait stats of a panel
+    /// being opened) has a token that the next fetch or database switch cancels.
+    /// </summary>
+    private CancellationTokenSource _fetchCts = new();
     /// <summary>
     /// Guards the picker's own CheckEnabledAsync race: two selections before the first check
     /// lands used to let whichever finished last win, even for a database the user had already
     /// clicked past. See <see cref="QsDatabase_SelectionChanged"/> (E6).
     /// </summary>
     private CancellationTokenSource? _databaseCheckCts;
+    /// <summary>What the status strip said when a database check began, for a pick that is called off.</summary>
+    private string _statusBeforeCheck = "";
+    /// <summary>
+    /// Why a pick was refused while a fetch was still running. That fetch writes its own status when
+    /// it lands, and then puts this in front of it.
+    /// </summary>
+    private string? _refusedPickReason;
     private ObservableCollection<QueryStoreRow> _rows = new();
     private ObservableCollection<QueryStoreRow> _filteredRows = new();
     private readonly Dictionary<string, ColumnFilterState> _activeFilters = new();
@@ -79,6 +91,7 @@ public partial class QueryStoreGridControl : UserControl
     internal Func<string, CancellationToken, System.Threading.Tasks.Task<bool>> WaitCaptureCheck { get; set; }
         = QueryStoreService.IsWaitStatsCaptureEnabledAsync;
     internal Func<string, CancellationToken, System.Threading.Tasks.Task<List<QueryStorePlan>>>? TopPlansFetcher { get; set; }
+    internal Func<string, CancellationToken, System.Threading.Tasks.Task<QueryStoreGroupedResult>>? GroupedFetcher { get; set; }
 
     public QueryStoreGridControl(ServerConnection serverConnection, ICredentialService credentialService,
         ServerUtcOffset serverOffset, string initialDatabase, List<string> databases, bool supportsWaitStats = false)
@@ -199,23 +212,22 @@ public partial class QueryStoreGridControl : UserControl
 
         if (db == _database)
         {
-            /* Back to what is shown, so the pick still being checked is off: it used to land later
-               and switch the grid under a picker saying otherwise. Also where a failed check's own
-               revert arrives, with nothing pending and its message to keep. */
+            /* Back to what is shown, so the pick still being checked is off and must not switch the
+               grid under a picker saying otherwise. Also where a failed check's own revert arrives,
+               with nothing pending and its message to keep. */
             if (_databaseCheckCts is { } pending)
             {
                 _databaseCheckCts = null;
                 pending.Cancel();
+                // A fetch that landed during the check has written its own status, which stays.
                 if (StatusText.Text == CheckingStatus)
-                {
-                    StatusText.Text = "";
-                    UpdateStatusText();
-                }
+                    StatusText.Text = _statusBeforeCheck;
             }
             return;
         }
 
-        _fetchCts?.Cancel();
+        /* A fetch of the shown database runs on while the check is out: the pick may be called off or
+           fail, and then those are the rows the grid still wants. SwitchToDatabase drops it. */
 
         /* Only the newest pick may switch the grid (E6). The older check is cancelled, never
            disposed: it is still awaiting and reads its own token when it wakes, and Token on a
@@ -223,12 +235,17 @@ public partial class QueryStoreGridControl : UserControl
         _databaseCheckCts?.Cancel();
         var cts = new CancellationTokenSource();
         _databaseCheckCts = cts;
+        _refusedPickReason = null;
 
         string newConnStr;
         bool waitStats;
+        string? waitStatsFailure = null;
         try
         {
             newConnStr = _serverConnection.GetConnectionString(_credentialService, db);
+            // An older check's "Checking..." is not what to go back to.
+            if (StatusText.Text != CheckingStatus)
+                _statusBeforeCheck = StatusText.Text ?? "";
             StatusText.Text = CheckingStatus;
 
             var (enabled, state, readOnlyReplica) = await QueryStoreCheck(newConnStr, cts.Token);
@@ -242,8 +259,18 @@ public partial class QueryStoreGridControl : UserControl
                 return;
             }
 
-            // False on a server without wait stats capture (2016, or turned off), never an error.
-            waitStats = await WaitCaptureCheck(newConnStr, cts.Token);
+            /* False on a server without wait stats capture (2016, or turned off). A check that fails
+               does not hold up the switch: the wait stats stay hidden and the strip says why. A
+               cancel goes on to the handlers below. */
+            try
+            {
+                waitStats = await WaitCaptureCheck(newConnStr, cts.Token);
+            }
+            catch (Exception ex) when (!CancellationHelper.IsCancellation(ex, cts.Token))
+            {
+                waitStats = false;
+                waitStatsFailure = ex.Message;
+            }
             if (cts.Token.IsCancellationRequested) return;
         }
         catch (Exception) when (cts.Token.IsCancellationRequested)
@@ -259,6 +286,8 @@ public partial class QueryStoreGridControl : UserControl
         }
 
         SwitchToDatabase(db, newConnStr, waitStats);
+        if (waitStatsFailure is not null)
+            StatusText.Text = $"Wait stats are hidden, the capture check on {db} failed: {waitStatsFailure}";
     }
 
     /// <summary>A pick that cannot be shown: says why, and puts the picker back on what is shown.</summary>
@@ -266,6 +295,8 @@ public partial class QueryStoreGridControl : UserControl
     {
         _databaseCheckCts = null;
         StatusText.Text = reason;
+        if (!FetchButton.IsEnabled)
+            _refusedPickReason = reason;
         QsDatabaseBox.SelectedItem = _database;
     }
 
@@ -278,8 +309,8 @@ public partial class QueryStoreGridControl : UserControl
     private void SwitchToDatabase(string db, string newConnStr, bool supportsWaitStats)
     {
         _databaseCheckCts = null;
-        /* A fetch started while the check was out read the old connection, and would have added its
-           rows after this cleared them. */
+        /* A fetch still running reads the old connection, and would add its rows after this clears
+           them. */
         DropFetch();
 
         _database = db;
@@ -287,6 +318,11 @@ public partial class QueryStoreGridControl : UserControl
         _rows.Clear();
         _filteredRows.Clear();
         _groupedRootRows.Clear();
+        /* A column filter on Query ID or Plan ID names another query or plan, or none, in the next
+           database. Every other column filter means the same there and stays. */
+        _activeFilters.Remove("QueryId");
+        _activeFilters.Remove("PlanId");
+        UpdateFilterButtonStyles();
         LoadButton.IsEnabled = false;
         SelectToggleButton.Content = "Select All";
 
@@ -318,13 +354,13 @@ public partial class QueryStoreGridControl : UserControl
     }
 
     /// <summary>
-    /// Cancels whatever fetch is running and leaves nothing looking busy. The cancelled run is no
-    /// longer the current one, so it writes nothing when it wakes.
+    /// Cancels whatever fetch is running and leaves nothing looking busy. A new source takes its
+    /// place, so the cancelled run is no longer the current one and writes nothing when it wakes.
     /// </summary>
     private void DropFetch()
     {
-        _fetchCts?.Cancel();
-        _fetchCts = null;
+        _fetchCts.Cancel();
+        _fetchCts = new CancellationTokenSource();
         GridLoadingOverlay.IsVisible = false;
         WaitStatsProfile.SetLoading(false);
         FetchButton.IsEnabled = true;
@@ -354,6 +390,7 @@ public partial class QueryStoreGridControl : UserControl
     /// <summary>What a column holds, which says what a filter on it can do.</summary>
     internal static ColumnFilterKind KindOfColumn(string columnId) =>
         columnId == "LastExecuted" ? ColumnFilterKind.Date
+        : columnId is "QueryId" or "PlanId" ? ColumnFilterKind.Id
         : NumericAccessors.ContainsKey(columnId) ? ColumnFilterKind.Number
         : ColumnFilterKind.Text;
 

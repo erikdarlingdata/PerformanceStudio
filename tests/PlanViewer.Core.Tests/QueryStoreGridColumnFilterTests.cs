@@ -75,6 +75,8 @@ public class QueryStoreGridColumnFilterTests
     [Theory]
     [InlineData("TotalCpu", "Greater Than (>)", "lots")]
     [InlineData("QueryId", "Equals (=)", "abc")]
+    [InlineData("QueryId", "Greater Than (>)", "1.5")]
+    [InlineData("PlanId", "Equals (=)", "12.0")]
     [InlineData("LastExecuted", "Less Than (<)", "yesterday")]
     [InlineData("LastExecuted", "Equals (=)", "12")]
     public void AValueThatCannotBeReadIsRefusedBesideTheBox(string column, string op, string value)
@@ -97,6 +99,28 @@ public class QueryStoreGridColumnFilterTests
             Assert.True(error!.IsVisible);
             Assert.False(string.IsNullOrEmpty(error.Text));
             Assert.Equal(0, applied);
+        });
+    }
+
+    [Theory]
+    [InlineData("QueryId", "Equals (=)", "12")]
+    [InlineData("PlanId", "Less Than (<)", "-1")]
+    [InlineData("TotalCpu", "Greater Than (>)", "1.5")]
+    [InlineData("PlanId", "Contains", "1.5")]
+    public void AValueTheColumnCanReadIsApplied(string column, string op, string value)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var popup = new ColumnFilterPopup();
+            var applied = 0;
+            popup.FilterApplied += (_, _) => applied++;
+            popup.Initialize(column, column, null, false);
+            popup.FindControl<ComboBox>("OperatorComboBox")!.SelectedItem = op;
+            popup.FindControl<TextBox>("ValueTextBox")!.Text = value;
+
+            Invoke(popup, "ApplyButton_Click", null, new RoutedEventArgs());
+
+            Assert.Equal(1, applied);
         });
     }
 
@@ -229,6 +253,8 @@ public class QueryStoreGridColumnFilterTests
                 Invoke(grid, "ResultsGrid_Sorting", Results(grid), new DataGridColumnEventArgs(column));
 
                 Assert.Equal("1,3,2", string.Join(",", Visible(grid).Select(r => r.QueryId)));
+                var header = Assert.IsType<StackPanel>(column.Header);
+                Assert.Equal("Execution Type ▼", header.Children.OfType<TextBlock>().Single().Text);
             }
             finally
             {

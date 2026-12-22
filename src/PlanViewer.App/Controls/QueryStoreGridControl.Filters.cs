@@ -155,6 +155,8 @@ public partial class QueryStoreGridControl : UserControl
         SetColumnFilterButton(cols[20], "TotalMemory",    "Total Memory (MB)");
         SetColumnFilterButton(cols[21], "AvgMemory",      "Avg Memory (MB)");
         SetColumnFilterButton(cols[22], "QueryText",      "Query Text");
+        // No filter button, but the sort arrow is written into a header's TextBlock.
+        cols[23].Header = new StackPanel { Children = { HeaderLabel("Execution Type") } };
     }
 
     private const int LastExecutedColumnIndex = 8;
@@ -201,13 +203,7 @@ public partial class QueryStoreGridControl : UserControl
         btn.Click += ColumnFilter_Click;
         ToolTip.SetTip(btn, "Click to filter");
 
-        var text = new TextBlock
-        {
-            Text = label,
-            FontWeight = FontWeight.Bold,
-            VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
-            Margin = new Avalonia.Thickness(4, 0, 0, 0),
-        };
+        var text = HeaderLabel(label);
 
         var header = new StackPanel
         {
@@ -218,6 +214,14 @@ public partial class QueryStoreGridControl : UserControl
         header.Children.Add(text);
         col.Header = header;
     }
+
+    private static TextBlock HeaderLabel(string label) => new()
+    {
+        Text = label,
+        FontWeight = FontWeight.Bold,
+        VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+        Margin = new Avalonia.Thickness(4, 0, 0, 0),
+    };
 
     private void EnsureFilterPopup()
     {

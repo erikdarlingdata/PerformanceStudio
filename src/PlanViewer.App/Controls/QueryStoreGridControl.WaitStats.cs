@@ -198,7 +198,7 @@ public partial class QueryStoreGridControl : UserControl
             && _slicerStartUtc.HasValue && _slicerEndUtc.HasValue)
         {
             // Re-fetch wait stats when expanding — reuse the shared CTS
-            var ct = _fetchCts?.Token ?? CancellationToken.None;
+            var ct = _fetchCts.Token;
             _ = FetchWaitStatsAsync(_slicerStartUtc.Value, _slicerEndUtc.Value, ct);
         }
     }

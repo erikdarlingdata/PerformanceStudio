@@ -118,7 +118,7 @@ public partial class ColumnFilterPopup : UserControl
         var idx = OperatorComboBox.SelectedIndex;
         if (idx < 0 || idx >= _offered.Length) return null;
 
-        // A value the column cannot read used to be applied and ignored, under a lit filter button.
+        // A value the column cannot read is refused: applied, it would do nothing under a lit filter button.
         var refusal = ColumnFilterValue.Refusal(_kind, _offered[idx].Op, ValueTextBox.Text);
         ValueError.Text = refusal;
         ValueError.IsVisible = refusal is not null;

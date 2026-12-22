@@ -51,7 +51,7 @@ public partial class QueryStoreGridControl : UserControl
     public void CancelFetch()
     {
         _abandoned = true;
-        _fetchCts?.Cancel();
+        _fetchCts.Cancel();
         _databaseCheckCts?.Cancel();
     }
 
@@ -68,8 +68,8 @@ public partial class QueryStoreGridControl : UserControl
             return;
         RebuildChips();
 
-        _fetchCts?.Cancel();
-        _fetchCts?.Dispose();
+        _fetchCts.Cancel();
+        _fetchCts.Dispose();
         var thisFetch = new CancellationTokenSource();
         _fetchCts = thisFetch;
         var ct = thisFetch.Token;
@@ -114,14 +114,19 @@ public partial class QueryStoreGridControl : UserControl
                started is still running, and re-enabling Fetch here let a second click restart it.
                Still ours when the slicer load found no data or failed, since nothing replaced it. */
             if (ReferenceEquals(_fetchCts, thisFetch))
+            {
+                // The overlay of a range fetch this one replaced is still up if no rows were asked for.
+                GridLoadingOverlay.IsVisible = false;
                 FetchButton.IsEnabled = true;
+                ShowRefusedPickAgain();
+            }
         }
     }
 
     private async System.Threading.Tasks.Task FetchPlansForRangeAsync()
     {
-        _fetchCts?.Cancel();
-        _fetchCts?.Dispose();
+        _fetchCts.Cancel();
+        _fetchCts.Dispose();
         var thisFetch = new CancellationTokenSource();
         _fetchCts = thisFetch;
         var ct = thisFetch.Token;
@@ -176,8 +181,18 @@ public partial class QueryStoreGridControl : UserControl
             {
                 GridLoadingOverlay.IsVisible = false;
                 FetchButton.IsEnabled = true;
+                ShowRefusedPickAgain();
             }
         }
+    }
+
+    /// <summary>A pick refused while the fetch ran keeps its reason in front of what the fetch found.</summary>
+    private void ShowRefusedPickAgain()
+    {
+        if (_refusedPickReason is not { } reason)
+            return;
+        _refusedPickReason = null;
+        StatusText.Text = $"{reason} | {StatusText.Text}";
     }
 
     /// <summary>
@@ -185,8 +200,7 @@ public partial class QueryStoreGridControl : UserControl
     /// token that no newer fetch replaced is still the current one, so a cancel with no successor
     /// (a closed tab, a reverted database pick) still lets its fetch clean up after itself.
     /// </summary>
-    private bool IsCurrentFetch(CancellationToken ct) =>
-        _fetchCts is not { } current || current.Token == ct;
+    private bool IsCurrentFetch(CancellationToken ct) => _fetchCts.Token == ct;
 
     private async System.Threading.Tasks.Task FetchFlatPlansAsync(
         int topN, string orderBy, QueryStoreFilter? filter, CancellationToken ct)
@@ -257,19 +271,12 @@ public partial class QueryStoreGridControl : UserControl
     private async System.Threading.Tasks.Task FetchGroupedPlansAsync(
         int topN, string orderBy, QueryStoreFilter? filter, CancellationToken ct)
     {
-        QueryStoreGroupedResult grouped;
-        if (_groupByMode == QueryStoreGroupBy.QueryHash)
-        {
-            grouped = await QueryStoreService.FetchGroupedByQueryHashAsync(
-                _connectionString, topN, orderBy, filter, ct,
-                _slicerStartUtc, _slicerEndUtc);
-        }
-        else // Module
-        {
-            grouped = await QueryStoreService.FetchGroupedByModuleAsync(
-                _connectionString, topN, orderBy, filter, ct,
-                _slicerStartUtc, _slicerEndUtc);
-        }
+        var grouped = await (GroupedFetcher?.Invoke(_connectionString, ct)
+            ?? (_groupByMode == QueryStoreGroupBy.QueryHash
+                ? QueryStoreService.FetchGroupedByQueryHashAsync(
+                    _connectionString, topN, orderBy, filter, ct, _slicerStartUtc, _slicerEndUtc)
+                : QueryStoreService.FetchGroupedByModuleAsync(
+                    _connectionString, topN, orderBy, filter, ct, _slicerStartUtc, _slicerEndUtc)));
         // Same late-cancel stop as FetchFlatPlansAsync.
         if (ct.IsCancellationRequested) return;
 

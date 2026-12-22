@@ -9,6 +9,8 @@ internal enum ColumnFilterKind
     Text,
     Number,
     Date,
+    /// <summary>A query or plan id: compared as a number, and only a whole one means anything.</summary>
+    Id,
 }
 
 /// <summary>
@@ -53,6 +55,8 @@ internal static class ColumnFilterValue
 
         return kind switch
         {
+            ColumnFilterKind.Id when !long.TryParse(value, out _) =>
+                "Type a whole number.",
             ColumnFilterKind.Number when !(double.TryParse(value, out var n) && double.IsFinite(n)) =>
                 "Type a number.",
             ColumnFilterKind.Date when !TryReadDate(value, out _, out _) =>

@@ -12,7 +12,8 @@ public static partial class QueryStoreService
 {
     /// <summary>
     /// Checks whether Query Store wait stats capture is enabled for the connected database.
-    /// Returns false on SQL Server 2016 (where the option doesn't exist) or when capture is OFF.
+    /// Returns false when capture is OFF, and on SQL Server 2016, where the option doesn't exist
+    /// (error 207, invalid column name). Every other failure, a cancel included, is thrown.
     /// </summary>
     public static async Task<bool> IsWaitStatsCaptureEnabledAsync(
         string connectionString, CancellationToken ct = default)
@@ -33,9 +34,8 @@ SELECT CASE
             var result = await cmd.ExecuteScalarAsync(ct);
             return result is int i && i == 1;
         }
-        catch
+        catch (SqlException ex) when (ex.Number == 207)
         {
-            // Column doesn't exist on SQL 2016, or query store not enabled
             return false;
         }
     }
