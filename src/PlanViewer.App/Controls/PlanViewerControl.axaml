@@ -181,8 +181,19 @@
             </DockPanel>
         </Border>
 
+        <StackPanel Grid.Row="1">
+        <!-- What the run that captured this plan has to say: see ShowRunMessage. -->
+        <Border x:Name="RunMessageBanner" IsVisible="False" Padding="10,6"
+                Background="{DynamicResource BackgroundDarkBrush}"
+                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
+            <ScrollViewer MaxHeight="96" HorizontalScrollBarVisibility="Disabled">
+                <SelectableTextBlock x:Name="RunMessageText" FontSize="12" TextWrapping="Wrap"
+                                     Background="Transparent"/>
+            </ScrollViewer>
+        </Border>
+
         <!-- Insights Panel: Runtime Summary + Missing Indexes + Wait Stats (collapsible) -->
-        <Border x:Name="InsightsPanel" Grid.Row="1" IsVisible="False"
+        <Border x:Name="InsightsPanel" IsVisible="False"
                 Background="{DynamicResource BackgroundDarkBrush}"
                 BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
             <Expander x:Name="InsightsExpander" IsExpanded="True"
@@ -333,6 +344,7 @@
                 </ScrollViewer>
             </Expander>
         </Border>
+        </StackPanel>
 
         <!-- Statements Panel + Plan Canvas + Properties Panel. The two panels open at the widths they ask for and narrow,
              the Statements panel first, when those would leave the canvas less than its minimum; the code-behind sets the

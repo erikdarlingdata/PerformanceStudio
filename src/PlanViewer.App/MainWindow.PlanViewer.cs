@@ -432,6 +432,12 @@ public partial class MainWindow : Window
             : $"{target}\n\nThe plan came from database [{planDatabase}].";
     }
 
+    /// <summary>What Run Repro asks before it runs the query of a plan file.</summary>
+    internal static string GetActualPlanConfirmation(string target, string queryText) =>
+        $"This will execute the query stored in this plan file against:\n\n{target}\n\n" +
+        "The query text comes from the plan file, not from you. Review it first if the file did not originate on this machine.\n\n" +
+        $"It runs with SET STATISTICS XML ON. {RunWarning.For(queryText)}\n\nContinue?";
+
     /// <summary>
     /// Prompts for a connection, then executes the query from the plan to get an actual plan.
     /// </summary>
@@ -466,9 +472,7 @@ public partial class MainWindow : Window
         var confirmed = await Dialogs.ConfirmationDialog.ShowAsync(
             this,
             "Get Actual Plan",
-            $"This will execute the query stored in this plan file against:\n\n{target}\n\n" +
-            "The query text comes from the plan file, not from you. Review it first if the file did not originate on this machine.\n\n" +
-            "It runs with SET STATISTICS XML ON and all data results are discarded.\n\nContinue?");
+            GetActualPlanConfirmation(target, queryText));
 
         if (!confirmed) return;
 
@@ -512,10 +516,20 @@ public partial class MainWindow : Window
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
 
-            var actualPlanXml = await ActualPlanExecutor.ExecuteForActualPlanAsync(
-                connectionString, database, queryText,
-                viewer.RawXml, isolationLevel: null,
-                isAzureSqlDb: isAzure, timeoutSeconds: 0, cts.Token);
+            var rolledBack = false;
+            string? actualPlanXml, failure = null;
+            try
+            {
+                actualPlanXml = await ActualPlanExecutor.ExecuteForActualPlanAsync(
+                    connectionString, database, queryText,
+                    viewer.RawXml, isolationLevel: null,
+                    isAzureSqlDb: isAzure, timeoutSeconds: 0, cts.Token,
+                    transactionRolledBack: () => rolledBack = true);
+            }
+            catch (CaptureFailedException ex) when (ex.PlanXml != null && !cts.IsCancellationRequested)
+            {
+                (actualPlanXml, failure) = (ex.PlanXml, ex.Message);
+            }
 
             sw.Stop();
 
@@ -526,7 +540,8 @@ public partial class MainWindow : Window
 
             if (string.IsNullOrEmpty(actualPlanXml))
             {
-                progress.ShowOutcome($"No actual plan returned ({sw.Elapsed.TotalSeconds:F1}s).");
+                progress.ShowOutcome($"No actual plan returned ({sw.Elapsed.TotalSeconds:F1}s)."
+                    + (rolledBack ? " " + ActualPlanExecutor.OpenTransactionRolledBack : ""));
                 return;
             }
 
@@ -543,6 +558,10 @@ public partial class MainWindow : Window
                enumerated the databases this login can see. */
             actualViewer.AdoptConnection(dialog.ResultConnection, database, dialog.ResultDatabases);
             actualViewer.LoadPlan(actualPlanXml, "Actual Plan", queryText);
+            if (failure != null)
+                actualViewer.ShowRunMessage(failure, isError: true);
+            else if (rolledBack)
+                actualViewer.ShowRunMessage(ActualPlanExecutor.OpenTransactionRolledBack, isError: false);
 
             tab.Content = CreatePlanTabContent(actualViewer);
         }
