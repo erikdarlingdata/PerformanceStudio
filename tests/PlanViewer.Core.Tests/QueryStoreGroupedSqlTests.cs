@@ -139,25 +139,60 @@ public class QueryStoreGroupedSqlTests
         }
     }
 
+    /// <summary>
+    /// Query Store keeps a plan variant as a query with object_id 0 and puts the module on the parent
+    /// query, so every read of a query's object goes through the variant table (#965).
+    /// </summary>
+    [Theory]
+    [InlineData("flat", null)]
+    [InlineData("flat", "dbo.p")]
+    [InlineData("hash", "dbo.p")]
+    [InlineData("module", "dbo.p%")]
+    public void ModuleOfAPlanVariant_ComesFromItsParentQuery(string mode, string? module)
+    {
+        var filter = module == null ? null : new QueryStoreFilter { ModuleName = module };
+        var sql = mode switch
+        {
+            "flat" => QueryStoreService.BuildTopPlansSql(25, "cpu", 24, filter, null, null).Sql,
+            "hash" => QueryStoreService.BuildGroupedByQueryHashSql(25, "cpu", filter, null, null).Sql,
+            _ => QueryStoreService.BuildGroupedByModuleSql(25, "cpu", filter, null, null).Sql,
+        };
+
+        var reads = Regex.Matches(sql, @"\bq\.object_id\b").Count;
+        Assert.True(reads > 0);
+        Assert.Equal(reads, Regex.Matches(sql, @"ISNULL\(vm\.object_id, q\.object_id\)").Count);
+        Assert.Equal(
+            Regex.Matches(sql, @"JOIN sys\.query_store_query (AS )?q\b").Count,
+            Regex.Matches(sql, @"LEFT JOIN #variant_modules AS vm ON vm\.query_id = q\.query_id").Count);
+
+        /* The view is new in SQL Server 2022: a batch that names it outside dynamic SQL does not
+           compile on an older server. */
+        var guard = sql.IndexOf("IF OBJECT_ID(N'sys.query_store_query_variant', N'V') IS NOT NULL", StringComparison.Ordinal);
+        var dynamic = sql.IndexOf("EXECUTE sys.sp_executesql N'", StringComparison.Ordinal);
+        var view = sql.IndexOf("FROM sys.query_store_query_variant", StringComparison.Ordinal);
+        Assert.True(guard > 0 && dynamic > guard && view > dynamic);
+        Assert.True(sql.IndexOf("END;", view, StringComparison.Ordinal) < sql.IndexOf("#intervals", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void ModuleMode_UsesObjectIdPlaceholderForNullNameInEveryStep()
     {
         var sql = ModuleSql(null);
-        const string placeholder = "N'(object_id ' + CAST(q.object_id AS nvarchar(20)) + N')'";
+        const string placeholder = "N'(object_id ' + CAST(ISNULL(vm.object_id, q.object_id) AS nvarchar(20)) + N')'";
 
         // Every module-name expression carries the placeholder: none is a bare schema + object name.
-        var nameCalls = Count(sql, "OBJECT_NAME(q.object_id)");
+        var nameCalls = Count(sql, "OBJECT_NAME(ISNULL(vm.object_id, q.object_id))");
         Assert.True(nameCalls > 0);
         Assert.Equal(nameCalls, Count(sql, placeholder));
-        Assert.Equal(nameCalls, Count(sql, "ISNULL(OBJECT_SCHEMA_NAME(q.object_id) + N'.' + OBJECT_NAME(q.object_id),"));
+        Assert.Equal(nameCalls, Count(sql, "ISNULL(OBJECT_SCHEMA_NAME(ISNULL(vm.object_id, q.object_id)) + N'.' + OBJECT_NAME(ISNULL(vm.object_id, q.object_id)),"));
 
         // Step 1 ranks the module, step 2 joins it to #top_modules and groups on it, step 3 joins it to
         // #qhash_rows and partitions on it: the same text in each, so the NULL group joins to its children.
         var steps = Steps(sql);
         foreach (var step in steps)
             Assert.Contains(placeholder, step);
-        Assert.Contains("tm.module_name = CASE WHEN q.object_id <> 0", steps[1]);
-        Assert.Contains("qhr.module_name = CASE WHEN q.object_id <> 0", steps[2]);
+        Assert.Contains("tm.module_name = CASE WHEN ISNULL(vm.object_id, q.object_id) <> 0", steps[1]);
+        Assert.Contains("qhr.module_name = CASE WHEN ISNULL(vm.object_id, q.object_id) <> 0", steps[2]);
     }
 
     [Fact]
@@ -178,8 +213,8 @@ public class QueryStoreGroupedSqlTests
         var leaves = Steps(HashSql(null))[2];
 
         Assert.Equal(2, Regex.Matches(leaves,
-            @"PARTITION BY q\.query_hash, p\.query_plan_hash,\s+CASE WHEN q\.object_id <> 0").Count);
-        Assert.Contains("phr.module_name = CASE WHEN q.object_id <> 0", leaves);
+            @"PARTITION BY q\.query_hash, p\.query_plan_hash,\s+CASE WHEN ISNULL\(vm\.object_id, q\.object_id\) <> 0").Count);
+        Assert.Contains("phr.module_name = CASE WHEN ISNULL(vm.object_id, q.object_id) <> 0", leaves);
     }
 
     public static TheoryData<string, string, string> AvgMetrics()

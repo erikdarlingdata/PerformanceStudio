@@ -73,6 +73,38 @@ public class TimeRangeSlicerInteractionTests
             $"expected {expected:O}, got {actual:O}");
     }
 
+    // ---- One bucket ---------------------------------------------------------------------------------
+
+    /// <summary>
+    /// A database whose Query Store was just turned on has one bucket. It shows across the box with its
+    /// time, with nothing to drag or zoom, and the selected range is that bucket (#965).
+    /// </summary>
+    [Fact]
+    public void OneBucketIsShownAcrossTheBox_AndCannotBeDraggedOrZoomed()
+    {
+        HeadlessUi.Run(() =>
+        {
+            using var rig = new Rig(buckets: 1);
+            var canvas = rig.Slicer.FindControl<Canvas>("SlicerCanvas")!;
+
+            var line = Assert.Single(canvas.Children.OfType<Avalonia.Controls.Shapes.Path>(), p => p.Stroke != null);
+            Assert.Equal(rig.Width, line.Data!.Bounds.Width, 1.0);
+            var label = Assert.Single(canvas.Children.OfType<TextBlock>());
+            Assert.Matches(@"^\d\d.\d\d \d\d.\d\d$", label.Text);
+            Assert.NotEqual("", rig.Slicer.FindControl<TextBlock>("MetricLabel")!.Text);
+            Assert.DoesNotContain(canvas.Children.OfType<Control>(), c => c.Cursor != null);
+
+            rig.Window.MouseDown(rig.At(2), MouseButton.Left);
+            rig.Window.MouseMove(rig.At(0.5 * rig.Width));
+            rig.Window.MouseUp(rig.At(0.5 * rig.Width), MouseButton.Left);
+            rig.Window.MouseWheel(rig.At(0.5 * rig.Width), new Vector(0, 1));
+
+            Assert.Equal(0, rig.Fired);
+            AssertNear(Epoch, rig.Slicer.SelectionStart);
+            AssertNear(Epoch.AddHours(1), rig.Slicer.SelectionEnd);
+        });
+    }
+
     // ---- Dragging uses the press-time range --------------------------------------------------------
 
     /// <summary>
