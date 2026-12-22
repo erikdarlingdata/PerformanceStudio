@@ -596,17 +596,9 @@ public static class AnalyzeCommand
                 Console.Error.WriteLine($"OK ({sw.Elapsed.TotalSeconds:F1}s)");
                 if (rolledBack) Console.Error.WriteLine(ActualPlanExecutor.OpenTransactionRolledBack);
             }
-            catch (Exception ex) when (ex is SqlException or CaptureFailedException
-                {
-                    InnerException: SqlException or BatchExecutionException { InnerException: SqlException }
-                })
-            {
-                Console.Error.WriteLine($"SQL ERROR: {TerminalText.Safe(ex.Message)}");
-                errors++;
-            }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"ERROR: {TerminalText.Safe(ex.Message)}");
+                Console.Error.WriteLine(DescribeFailure(ex));
                 errors++;
             }
         }
@@ -621,6 +613,23 @@ public static class AnalyzeCommand
 
         if (errors > 0)
             Environment.ExitCode = 1;
+    }
+
+    /// <summary>
+    /// The line a failed capture prints: "SQL ERROR:" when the server said no, however the run
+    /// wrapped what it said, and "ERROR:" for everything else.
+    /// </summary>
+    internal static string DescribeFailure(Exception error)
+    {
+        var cause = error;
+        while (cause is CaptureFailedException or BatchExecutionException or SessionSetupException
+            && cause.InnerException != null)
+        {
+            cause = cause.InnerException;
+        }
+
+        var prefix = cause is SqlException ? "SQL ERROR" : "ERROR";
+        return $"{prefix}: {TerminalText.Safe(error.Message)}";
     }
 
     #endregion

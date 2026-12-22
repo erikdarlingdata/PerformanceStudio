@@ -149,7 +149,7 @@ public partial class QuerySessionControl : UserControl
     /// than the toolbar's — null for every other path. See <see cref="ConnectViewer"/> and
     /// <see cref="PlanViewerControl.SourceDatabase"/> for why (E1).
     /// </param>
-    private bool AddPlanTab(string planXml, string queryText, bool estimated, string? labelOverride,
+    internal bool AddPlanTab(string planXml, string queryText, bool estimated, string? labelOverride,
         string? sourceDatabase, PlanOrigin? origin, out string? failure)
     {
         failure = null;
@@ -348,7 +348,7 @@ public partial class QuerySessionControl : UserControl
         switch (tab.Content)
         {
             case PlanViewerControl viewer:
-                viewer.Clear();
+                viewer.ReleaseOnClose();
                 break;
 
             case QueryStoreGridControl grid:
