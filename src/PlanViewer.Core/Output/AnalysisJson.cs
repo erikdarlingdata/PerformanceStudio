@@ -54,8 +54,8 @@ public static class AnalysisJson
     /// <see cref="JsonException"/> for a tree past <see cref="MaxDepth"/>, is thrown again here.
     ///
     /// <para>Blazor WebAssembly cannot start a thread, so the web viewer writes on the calling
-    /// thread. Its interpreter keeps the serializer's frames on a stack of its own, and MaxDepth
-    /// stops the writing long before that one is full.</para>
+    /// thread, where MaxDepth is what bounds it. The browser runtime, run under Node, wrote and
+    /// read back a tree at that limit.</para>
     /// </summary>
     public static string Serialize<T>(T value, JsonSerializerOptions options, CancellationToken cancellationToken = default)
     {
