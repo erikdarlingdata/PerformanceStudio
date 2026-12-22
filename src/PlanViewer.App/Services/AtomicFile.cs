@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Runtime.Versioning;
+using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 
@@ -38,7 +39,8 @@ internal static class AtomicFile
     /// without a BOM. Callers saving over a file the user opened pass the encoding
     /// that file arrived with, so a save-in-place is not also a silent transcode.
     /// </param>
-    public static void WriteAllText(string path, string contents, Encoding? encoding = null)
+    /// <returns>The SHA-256 of the bytes written, byte order mark included.</returns>
+    public static byte[] WriteAllText(string path, string contents, Encoding? encoding = null)
     {
         var target = FinalTarget(path);
         var tmp = target + ".tmp";
@@ -96,6 +98,7 @@ internal static class AtomicFile
             // on Windows and rename(2) on Unix — both atomic when source and destination
             // live on the same filesystem, which is always the case here.
             File.Move(tmp, target, overwrite: true);
+            return SHA256.HashData([.. preamble, .. textBytes]);
         }
         catch
         {

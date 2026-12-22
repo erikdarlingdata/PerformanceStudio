@@ -3,7 +3,9 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Avalonia.Controls;
+using Avalonia.Controls.Documents;
 using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using PlanViewer.App;
 using PlanViewer.App.Controls;
@@ -114,6 +116,26 @@ public class ReopenChangedFileTests
         });
     }
 
+    /// <summary>
+    /// A save that had to leave the file's ANSI code page writes UTF-8 with a mark. What the
+    /// session remembers has to be those bytes, or the next save asks about a change nobody made.
+    /// </summary>
+    [Fact]
+    public void ASaveThatChangedTheEncodingAsksNothingTheNextTime()
+    {
+        WithQuery("SELECT 1;", (window, tab, session, path) =>
+        {
+            session.SourceFileEncoding = System.Text.Encoding.Latin1;
+            session.QueryEditor.Text = "SELECT N'\u6F22';";
+            Assert.True(Result(window.SaveQueryAskingAsync(tab, session, path)));
+            Assert.Equal(new byte[] { 0xEF, 0xBB, 0xBF }, File.ReadAllBytes(path)[..3]);
+
+            session.QueryEditor.Text = "SELECT 2;";
+            Assert.True(Result(window.SaveQueryAskingAsync(tab, session, path)));
+            Assert.Empty(window.OwnedWindows);
+        });
+    }
+
     [Fact]
     public void CancelAtTheOverwriteQuestionStopsTheCloseWalk()
     {
@@ -162,6 +184,28 @@ public class ReopenChangedFileTests
                 Assert.Equal(
                     File.ReadAllText(path).Replace("encoding=\"utf-16\"", "encoding=\"utf-8\""),
                     viewer.RawXml);
+
+                // The toolbar built for the first plan answers for the one in the viewer now.
+                window.Show(); // the advice window's owner has to be visible
+                try
+                {
+                    var toolbar = ((DockPanel)tab.Content!).Children.OfType<StackPanel>().Single();
+                    toolbar.Children.OfType<Button>().First() // Human Advice
+                        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Dispatcher.UIThread.RunJobs();
+
+                    var advice = Assert.Single(window.OwnedWindows);
+                    var shown = string.Join("\n", advice.GetLogicalDescendants().OfType<TextBlock>().Select(TextOf));
+                    Assert.Contains("dm_db_index_physical_stats", shown);
+                    Assert.DoesNotContain("UsersBad", shown);
+                }
+                finally
+                {
+                    foreach (var opened in window.OwnedWindows.ToList())
+                        opened.Close();
+                    window.Close();
+                    Dispatcher.UIThread.RunJobs();
+                }
             }
             finally
             {
@@ -262,6 +306,11 @@ public class ReopenChangedFileTests
             }
         });
     }
+
+    private static string? TextOf(TextBlock block) =>
+        block.Inlines is { Count: > 0 } inlines
+            ? string.Concat(inlines.OfType<Run>().Select(run => run.Text))
+            : block.Text;
 
     private static System.Collections.Generic.IEnumerable<TabItem> QueryTabs(MainWindow window) =>
         window.MainTabControl.Items.OfType<TabItem>().Where(t => t.Content is QuerySessionControl);

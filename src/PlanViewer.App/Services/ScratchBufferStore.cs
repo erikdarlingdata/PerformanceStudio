@@ -51,6 +51,12 @@ internal static class ScratchBufferStore
     private const string OrphanMarkerExtension = ".orphaned";
 
     /// <summary>
+    /// Present while a start is opening buffers that no list names (see
+    /// <see cref="TryBeginUnlistedRestore"/>).
+    /// </summary>
+    private const string UnlistedRestoreFlagName = "restoring.flag";
+
+    /// <summary>
     /// How long an unreferenced buffer survives the startup sweep, counted from the first start
     /// that found it unreferenced. Three days spans a long weekend of not reopening Studio after
     /// a crash — see the grace-period comment in <see cref="SweepAllExcept"/>. Internal so the
@@ -81,6 +87,70 @@ internal static class ScratchBufferStore
 
     /// <summary>Where the marker of an unreferenced buffer lives, beside the buffer.</summary>
     internal static string OrphanMarkerPathFor(Guid id) => BufferPathFor(id) + OrphanMarkerExtension;
+
+    /// <summary>
+    /// Every buffer in the scratch directory, oldest write first. For a start that does not know
+    /// the saved tab list and so opens them all (#813).
+    /// </summary>
+    internal static List<Guid> ListBuffers()
+    {
+        var found = new List<(Guid Id, DateTime Written)>();
+        try
+        {
+            foreach (var file in new DirectoryInfo(AppSettingsService.ScratchDirectory).EnumerateFiles())
+            {
+                if (file.Extension.Equals(BufferExtension, StringComparison.OrdinalIgnoreCase)
+                    && Guid.TryParseExact(Path.GetFileNameWithoutExtension(file.Name), "N", out var id))
+                {
+                    found.Add((id, file.LastWriteTimeUtc));
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // No directory, or one that cannot be listed: what was found so far is what there is.
+        }
+
+        return found.OrderBy(f => f.Written).Select(f => f.Id).ToList();
+    }
+
+    /// <summary>
+    /// The crash-loop guard for opening unlisted buffers. A listed buffer is off the saved list
+    /// before it is read, but these are found on disk, and with a settings file that stays locked
+    /// nothing records that they were tried. False when an earlier start began this and never
+    /// finished, so that one buffer that takes the app down does so once.
+    /// </summary>
+    internal static bool TryBeginUnlistedRestore()
+    {
+        var flag = Path.Combine(AppSettingsService.ScratchDirectory, UnlistedRestoreFlagName);
+        try
+        {
+            if (File.Exists(flag))
+                return false;
+
+            if (Directory.Exists(AppSettingsService.ScratchDirectory))
+                File.WriteAllBytes(flag, []);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // No flag, no guard. Opening the buffers still matters more.
+        }
+
+        return true;
+    }
+
+    /// <summary>Removes the flag of <see cref="TryBeginUnlistedRestore"/>, if it is there.</summary>
+    internal static void EndUnlistedRestore()
+    {
+        try
+        {
+            File.Delete(Path.Combine(AppSettingsService.ScratchDirectory, UnlistedRestoreFlagName));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Nothing to remove, or stuck: the sweep collects it by age.
+        }
+    }
 
     /// <summary>
     /// Writes a buffer's content. Atomic for the same reason every other write in this app's

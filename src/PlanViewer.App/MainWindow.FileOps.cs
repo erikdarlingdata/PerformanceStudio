@@ -261,10 +261,8 @@ public partial class MainWindow : Window
                 encodingNotice = "Saved as UTF-8: the text has characters the file's ANSI code page cannot hold.";
             }
 
-            AtomicFile.WriteAllText(path, text, encoding);
-            // What this session now knows the file holds. A null encoding writes UTF-8 without a mark.
-            var written = encoding ?? StrictUtf8;
-            session.SourceFileHash = SHA256.HashData([.. written.GetPreamble(), .. written.GetBytes(text)]);
+            // What this session now knows the file holds: the hash of the bytes just written.
+            session.SourceFileHash = AtomicFile.WriteAllText(path, text, encoding);
             if (encodingNotice != null)
             {
                 // From here on the file is UTF-8 with a BOM, and later saves write it that way.
@@ -685,10 +683,11 @@ public partial class MainWindow : Window
         try
         {
             /* Reopening a plan that is already open selects its tab instead of stacking a
-               duplicate, and reloads it there when the file has changed (#813): three tabs all named another-parallel-spill.sqlplan cannot be told
+               duplicate: three tabs all named another-parallel-spill.sqlplan cannot be told
                apart, and the strip starts wrapping rows for no new information. Session
                restore comes through here too, so a restore list that accumulated duplicates
-               heals down to one tab per file. */
+               heals down to one tab per file. When the file has changed since the tab loaded it,
+               the tab loads it again (#813). */
             var fullPath = Path.GetFullPath(filePath);
             foreach (var item in MainTabControl.Items)
             {
@@ -763,15 +762,26 @@ public partial class MainWindow : Window
     /// <summary>
     /// Loads an open plan tab's file again when it no longer holds what the tab loaded. The same
     /// viewer is kept, with its connection and its place in the tab. A file that is no longer a
-    /// plan says so and the loaded plan stays. A file that was deleted has nothing newer to show,
-    /// so its open tab is all there is.
+    /// plan says so and the loaded plan stays. So does a file that cannot be read, or that grew
+    /// past the plan size limit, with a note in the plan's toolbar. A file that was deleted has
+    /// nothing newer to show, so its open tab is all there is.
     /// </summary>
     private void ReloadPlanIfChanged(PlanViewerControl viewer, string filePath)
     {
         if (!File.Exists(filePath))
             return;
 
-        var xml = ReadPlanFile(filePath);
+        string xml;
+        try
+        {
+            xml = ReadPlanFile(filePath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Xml.XmlException)
+        {
+            viewer.ShowFileNotice("This file could not be read again. The plan in this tab was kept.", ex.Message);
+            return;
+        }
+
         var fileName = Path.GetFileName(filePath);
         if (string.Equals(xml, viewer.RawXml, StringComparison.Ordinal) || !ValidatePlanXml(xml, fileName))
             return;
@@ -1100,9 +1110,14 @@ public partial class MainWindow : Window
                 referencedScratch.Add(referencedId);
         }
         /* Not when the settings file could not be read (#813): the list is then empty because it
-           is unknown, and every buffer on disk would look unreferenced. */
-        if (!AppSettingsService.SavedTabsUnknown)
+           is unknown, and every buffer on disk would look unreferenced. Those buffers are opened
+           below instead. */
+        var tabsUnknown = AppSettingsService.SavedTabsUnknown;
+        if (!tabsUnknown)
+        {
+            ScratchBufferStore.EndUnlistedRestore();
             ScratchBufferStore.SweepAllExcept(referencedScratch);
+        }
 
         var restored = false;
         var restoredScratch = new HashSet<Guid>();
@@ -1124,9 +1139,26 @@ public partial class MainWindow : Window
             }
         }
 
+        /* With the list unknown, every buffer on disk opens (#813). Left without a tab, it would
+           not be on the list this start writes, and a later sweep would delete text the user never
+           saw again. A settings file that was only locked is not written over (saves are blocked
+           for the whole process), so its list is still there at the next start. */
+        var openingUnlisted = tabsUnknown && ScratchBufferStore.TryBeginUnlistedRestore();
+        if (openingUnlisted)
+        {
+            foreach (var id in ScratchBufferStore.ListBuffers())
+            {
+                if (restoredScratch.Add(id) && TryRestoreScratchTab(id, listed: false))
+                    restored = true;
+            }
+        }
+
         /* Each successful open armed the debounced writer through the tab watcher; write it
            down NOW so a crash a moment after startup still finds the session on disk. */
         FlushSessionPersist();
+
+        if (openingUnlisted)
+            ScratchBufferStore.EndUnlistedRestore();
 
         if (!restored && createFallbackTab)
         {

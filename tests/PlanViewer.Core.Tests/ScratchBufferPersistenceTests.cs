@@ -490,6 +490,45 @@ public class ScratchBufferPersistenceTests
     }
 
     /// <summary>
+    /// Buffers opened because no list could be read are not opened again when the last attempt
+    /// never finished, so one that takes the app down cannot do it at every start (#813). A start
+    /// that knows its list clears that.
+    /// </summary>
+    [Fact]
+    public void UnlistedBuffersAreNotOpenedAgainAfterAnAttemptThatNeverFinished()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var id = Guid.NewGuid();
+            var path = AppSettingsService.SettingsFilePath;
+            try
+            {
+                AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
+                ScratchBufferStore.Write(id, "SELECT 1 AS poison;");
+                Assert.True(ScratchBufferStore.TryBeginUnlistedRestore()); // and the app dies here
+                File.WriteAllText(path, "{ not valid json");
+
+                var window = new MainWindow();
+
+                Assert.DoesNotContain(Sessions(window), s => s.ScratchBufferId == id);
+                Assert.True(File.Exists(ScratchBufferStore.BufferPathFor(id)));
+
+                AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
+                _ = new MainWindow();
+
+                Assert.True(ScratchBufferStore.TryBeginUnlistedRestore());
+            }
+            finally
+            {
+                foreach (var moved in Directory.GetFiles(Path.GetDirectoryName(path)!, Path.GetFileName(path) + ".bad-*"))
+                    File.Delete(moved);
+                AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
+                ResetScratchState();
+            }
+        });
+    }
+
+    /// <summary>
     /// A marker older than the buffer it times is stale: the buffer was written, so it was in use,
     /// after the start that left the marker (#813). However old the marker is, the buffer stays and
     /// the grace period starts again.

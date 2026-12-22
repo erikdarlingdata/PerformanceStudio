@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using PlanViewer.App.Services;
 
@@ -116,6 +117,26 @@ public class AtomicFileTests
             File.Delete(path);
             File.Delete(path + ".tmp");
             File.Delete(expectedPath);
+        }
+    }
+
+    /// <summary>The returned hash is of the file as written, byte order mark and all.</summary>
+    [Fact]
+    public void TheReturnedHashIsTheHashOfTheBytesOnDisk()
+    {
+        var path = TempPath();
+        try
+        {
+            foreach (var encoding in new[] { null, Encoding.UTF8, Encoding.Unicode, Encoding.Latin1 })
+            {
+                var hash = AtomicFile.WriteAllText(path, Contents, encoding);
+
+                Assert.Equal(SHA256.HashData(File.ReadAllBytes(path)), hash);
+            }
+        }
+        finally
+        {
+            File.Delete(path);
         }
     }
 

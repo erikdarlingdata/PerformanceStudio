@@ -843,6 +843,7 @@ public partial class PlanViewerControl : UserControl
         ShowEmptyState("No Plan Loaded", null);
         InsightsPanel.IsVisible = false;
         CostText.Text = "";
+        ToolTip.SetTip(CostText, null);
         ConfigNoticeText.IsVisible = false;
         // The panel a fit closed belonged to the plan that is going, so it does not come back for the next one.
         _closedByFit = SidePanel.None;
