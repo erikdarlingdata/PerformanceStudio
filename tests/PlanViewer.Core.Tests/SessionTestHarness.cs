@@ -191,7 +191,7 @@ internal static class SessionHarness
 
     /// <summary>The connection string the toolbar last built, off the session's own field.</summary>
     internal static string? ConnectionString(QuerySessionControl session) =>
-        (string?)GetField(session, "_connectionString");
+        session.ConnectionString;
 
     /// <summary>
     /// Calls the session's private <c>InvalidateOverviewView</c>, which is the last line of the

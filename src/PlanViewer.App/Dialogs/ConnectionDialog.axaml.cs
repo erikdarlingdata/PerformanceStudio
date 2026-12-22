@@ -108,7 +108,8 @@ public partial class ConnectionDialog : Window
     /// </param>
     /// <param name="currentConnection">
     /// The connection of the tab that asks, which the fields start from: its server with that
-    /// server's saved settings and login, or its own settings when the server is not saved.
+    /// server's saved settings, or its own settings when the server is not saved. The login is the
+    /// one the tab opened with, or the stored one when the tab holds none.
     /// Null for a tab that is not connected, which starts from the server used last.
     /// </param>
     public ConnectionDialog(ICredentialService credentialService, ConnectionStore connectionStore,

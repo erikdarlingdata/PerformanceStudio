@@ -1,7 +1,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Reflection;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Threading;
@@ -43,10 +42,7 @@ public class ReconnectDatabaseTests
             Wait(session.UseConnectionAsync(Windows(newServer), "model", [.. Databases]));
 
             Assert.Equal("model", picker.SelectedItem);
-            var text = (string)typeof(QuerySessionControl)
-                .GetField("_connectionString", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(session)!;
-            var connection = new SqlConnectionStringBuilder(text);
+            var connection = new SqlConnectionStringBuilder(session.ConnectionString);
             Assert.Equal("model", connection.InitialCatalog);
             Assert.Equal(newServer, connection.DataSource);
 
@@ -172,13 +168,8 @@ public class ReconnectDatabaseTests
         return session;
     }
 
-    private static string Catalog(QuerySessionControl session)
-    {
-        var text = (string)typeof(QuerySessionControl)
-            .GetField("_connectionString", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(session)!;
-        return new SqlConnectionStringBuilder(text).InitialCatalog;
-    }
+    private static string Catalog(QuerySessionControl session) =>
+        new SqlConnectionStringBuilder(session.ConnectionString).InitialCatalog;
 
     /// <summary>A database list that cannot be read.</summary>
     private sealed class ThrowingList : IReadOnlyList<string>
