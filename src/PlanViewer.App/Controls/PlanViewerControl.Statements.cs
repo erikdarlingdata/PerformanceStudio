@@ -157,8 +157,9 @@ public partial class PlanViewerControl : UserControl
                 fullText = $"Statement {i + 1}";
 
             /* The cell starts at the first text: a statement the plan records with the previous one's ";" and the blank
-               lines after it would otherwise show nothing of itself. */
-            var previewText = FromFirstText(fullText);
+               lines after it would otherwise show nothing of itself. It ends at the last, or line breaks after it
+               would count as text that was cut. */
+            var previewText = FromFirstText(fullText).TrimEnd();
 
             /* A body statement gets its module name in front ("dbo.Proc > SELECT ...") in both
                the cell and its tooltip — display only. Copy/open-in-editor read

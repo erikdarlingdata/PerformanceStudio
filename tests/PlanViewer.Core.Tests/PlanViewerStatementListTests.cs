@@ -80,10 +80,12 @@ public class PlanViewerStatementListTests
         });
     }
 
-    [Fact]
-    public void APreviewThatFitsHasNoEllipsis()
+    [Theory]
+    [InlineData("a\nb\nc\nd\ne\nf")]
+    [InlineData("a\nb\nc\nd\ne\nf\n\n")]
+    public void APreviewThatFitsHasNoEllipsis(string text)
     {
-        WithList(["a\nb\nc\nd\ne\nf"], (window, grid, rows) =>
+        WithList([text], (window, grid, rows) =>
         {
             var preview = (TextBlock)grid.Columns[1].GetCellContent(rows[0])!;
 

@@ -7,8 +7,8 @@ namespace PlanViewer.App.Controls;
 
 /// <summary>
 /// A wrapped text of at most so many lines, which ends in an ellipsis when it was cut.
-/// TextBlock's own MaxLines marks only a cut inside a wrapped line: one at a line break shows
-/// nothing (Avalonia 12.1), so the text is cut here, at the width it is measured for.
+/// TextBlock's own MaxLines does not mark every cut at a line break (one before a blank line shows
+/// nothing), so the text is cut here, at the width it is measured for.
 /// </summary>
 internal sealed class PreviewTextBlock : TextBlock
 {
