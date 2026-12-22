@@ -16,7 +16,7 @@ namespace PlanViewer.Core.Services;
 /// <para>The script is T-SQL to copy and run, so every number in it is written in the invariant
 /// culture: a comma as the decimal separator, or another minus sign, must not reach it (#862).</para>
 /// </summary>
-public static class DdlScripter
+public static partial class DdlScripter
 {
     public static string FormatIndexes(TableName table, IReadOnlyList<IndexInfo> indexes)
     {
