@@ -80,7 +80,8 @@ public partial class WaitStatsRibbonControl : UserControl
 
         // The complete timeline: the quiet buckets between two with data are on it too
         var stepAt = QueryStoreTimeline.StepAt([bucketLookup.Select(b => (b.Key, b.Value.Max(s => s.BucketMinutes)))]);
-        var allStarts = QueryStoreTimeline.FillGaps(bucketLookup.Keys, t => t, t => t, stepAt);
+        var allStarts = QueryStoreTimeline.FillGaps(bucketLookup.Keys, t => t, t => t, stepAt,
+            t => bucketLookup.TryGetValue(t, out var items) ? items.Max(s => s.BucketMinutes) : null);
 
         var n = allStarts.Count;
         if (n == 0) return;
