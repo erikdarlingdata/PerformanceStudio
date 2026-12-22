@@ -38,10 +38,12 @@
             var r = document.referrer || '';
             // Skip self-referrals
             if (r && new URL(r).host === location.host) r = '';
+            // Say that a shared plan was opened, not which one
+            var shared = new URLSearchParams(location.search).has('share') ? '?share' : '';
             fetch('https://stats.erikdarling.com/api/event', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({path: location.pathname + location.search, referrer: r}),
+                body: JSON.stringify({path: location.pathname + shared, referrer: r}),
                 keepalive: true
             }).catch(function(){});
         })();

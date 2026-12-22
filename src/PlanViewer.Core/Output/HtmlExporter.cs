@@ -468,7 +468,7 @@ pre.query-text, pre.text-output {
             foreach (var w in stmt.WaitStats.OrderByDescending(w => w.WaitTimeMs))
             {
                 var barPct = maxWait > 0 ? (double)w.WaitTimeMs / maxWait * 100 : 0;
-                var benefitTag = benefitLookup.TryGetValue(w.WaitType, out var pct)
+                var benefitTag = benefitLookup.TryGetValue(w.WaitType, out var pct) && MetricFormatter.ShowsBenefit(pct)
                     ? $" <span class=\"warn-benefit\">up to {(pct >= 100 ? pct.ToString("N0") : pct.ToString("N1"))}%</span>"
                     : "";
                 sb.AppendLine("<div class=\"wait-row\">");
@@ -531,8 +531,8 @@ pre.query-text, pre.text-output {
                 sb.AppendLine("<span class=\"warn-legacy\" title=\"Legacy rule: predates the benefit-scoring framework\">legacy</span>");
             if (w.IsSuppressed)
                 sb.AppendLine($"<span class=\"warn-suppressed\" title=\"Suppressed in .planview.json\">suppressed{(string.IsNullOrWhiteSpace(w.SuppressionReason) ? "" : ": " + Encode(w.SuppressionReason))}</span>");
-            if (w.MaxBenefitPercent.HasValue)
-                sb.AppendLine($"<span class=\"warn-benefit\">up to {(w.MaxBenefitPercent.Value >= 100 ? w.MaxBenefitPercent.Value.ToString("N0") : w.MaxBenefitPercent.Value.ToString("N1"))}% benefit</span>");
+            if (MetricFormatter.ShowsBenefit(w.MaxBenefitPercent))
+                sb.AppendLine($"<span class=\"warn-benefit\">up to {(w.MaxBenefitPercent!.Value >= 100 ? w.MaxBenefitPercent.Value.ToString("N0") : w.MaxBenefitPercent.Value.ToString("N1"))}% benefit</span>");
             sb.AppendLine($"<span class=\"warn-msg\">{Encode(w.Message)}</span>");
             if (!string.IsNullOrEmpty(w.ActionableFix))
                 sb.AppendLine($"<span class=\"warn-fix\">{Encode(w.ActionableFix)}</span>");

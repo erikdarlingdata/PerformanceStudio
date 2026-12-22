@@ -57,6 +57,13 @@ public static class MetricFormatter
         => rows.ToString("N1", provider ?? CultureInfo.CurrentCulture);
 
     /// <summary>
+    /// Whether a warning's or a wait's benefit is worth printing: false when there is none, and when
+    /// it would read "up to 0.0% benefit" (#882). A surface that prints whole percents passes
+    /// <paramref name="smallestShown"/> 0.5, below which its text reads "0%".
+    /// </summary>
+    public static bool ShowsBenefit(double? percent, double smallestShown = 0.05) => percent >= smallestShown;
+
+    /// <summary>
     /// An operator's estimated execution count (<c>RowEstimateHelper.GetEstimatedExecutions</c>)
     /// as the plan viewer prints it (#677): thousands separators, and one decimal only when the
     /// count has one. Rebind and rewind estimates are routinely fractional, so 10.5 rebinds is

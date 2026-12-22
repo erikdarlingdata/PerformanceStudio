@@ -16,7 +16,7 @@
                     .ThenByDescending(x => x.Severity == "Critical" ? 3 : x.Severity == "Warning" ? 2 : 1)
                     .ThenBy(x => x.Type))
                 {
-                    <div class="warning @w.Severity.ToLower()">
+                    <div class="warning-row @w.Severity.ToLower()">
                         <span class="severity">@w.Severity</span>
                         @if (w.Operator != null)
                         {
@@ -27,9 +27,9 @@
                         {
                             <span class="warn-legacy" title="Legacy rule: predates the benefit-scoring framework; content and scoring pending rework">legacy</span>
                         }
-                        @if (w.MaxBenefitPercent.HasValue)
+                        @if (MetricFormatter.ShowsBenefit(w.MaxBenefitPercent))
                         {
-                            <span class="warn-benefit">up to @(w.MaxBenefitPercent.Value >= 100 ? w.MaxBenefitPercent.Value.ToString("N0") : w.MaxBenefitPercent.Value.ToString("N1"))% benefit</span>
+                            <span class="warn-benefit">up to @(w.MaxBenefitPercent!.Value >= 100 ? w.MaxBenefitPercent.Value.ToString("N0") : w.MaxBenefitPercent.Value.ToString("N1"))% benefit</span>
                         }
                         <span class="warning-msg">@w.Message</span>
                         @if (!string.IsNullOrEmpty(w.ActionableFix))

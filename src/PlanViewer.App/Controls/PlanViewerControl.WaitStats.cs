@@ -145,7 +145,7 @@ public partial class PlanViewerControl : UserControl
             grid.Children.Add(durationText);
 
             // Benefit % (if available)
-            if (benefitLookup.TryGetValue(w.WaitType, out var benefitPct) && benefitPct > 0)
+            if (benefitLookup.TryGetValue(w.WaitType, out var benefitPct) && MetricFormatter.ShowsBenefit(benefitPct, 0.5))
             {
                 var benefitText = new TextBlock
                 {

@@ -301,9 +301,14 @@ textarea::placeholder {
     font-size: 0.8rem;
 }
 
-.back-btn:hover {
+.back-btn:hover:not(:disabled) {
     border-color: var(--accent);
     color: var(--accent);
+}
+
+.back-btn:disabled {
+    opacity: 0.5;
+    cursor: default;
 }
 
 .share-btn {
@@ -328,7 +333,6 @@ textarea::placeholder {
 
 .share-url {
     font-size: 0.8rem;
-    margin-left: auto;
 }
 
 .share-url a {
@@ -811,7 +815,9 @@ details.insight-card:not([open]) { border-bottom: 1px solid var(--border); }
     overflow-y: auto;
 }
 
-.warning {
+/* The rows are .warning-row, not .warning: "warning" is also a severity class, on the rows of
+   that severity and on its count badge. */
+.warning-row {
     padding: 0.35rem 0.5rem;
     margin-bottom: 0.25rem;
     border-radius: 4px;
@@ -820,9 +826,9 @@ details.insight-card:not([open]) { border-bottom: 1px solid var(--border); }
     background: rgba(255, 255, 255, 0.5);
 }
 
-.warning.critical { border-left-color: var(--critical); }
-.warning.warning { border-left-color: var(--warning-color); }
-.warning.info { border-left-color: var(--accent); }
+.warning-row.critical { border-left-color: var(--critical); }
+.warning-row.warning { border-left-color: var(--warning-color); }
+.warning-row.info { border-left-color: var(--accent); }
 
 .severity {
     font-weight: 600;
@@ -831,9 +837,9 @@ details.insight-card:not([open]) { border-bottom: 1px solid var(--border); }
     text-transform: uppercase;
 }
 
-.critical .severity { color: var(--critical); }
-.warning .severity { color: var(--warning-color); }
-.info .severity { color: var(--accent); }
+.warning-row.critical .severity { color: var(--critical); }
+.warning-row.warning .severity { color: var(--warning-color); }
+.warning-row.info .severity { color: var(--accent); }
 
 .warning-type {
     font-weight: 500;

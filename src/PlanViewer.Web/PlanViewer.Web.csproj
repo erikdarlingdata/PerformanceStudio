@@ -6,6 +6,9 @@
     <Nullable>enable</Nullable>
     <RootNamespace>PlanViewer.Web</RootNamespace>
     <PublishTrimmed>true</PublishTrimmed>
+    <!-- The trimmed publish would otherwise drop the framework's message texts, so a parse error
+         reads as resource keys ("Xml_InvalidRootData"). -->
+    <UseSystemResourceKeys>false</UseSystemResourceKeys>
   </PropertyGroup>
 
   <ItemGroup>

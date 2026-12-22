@@ -211,8 +211,8 @@ internal static partial class AdviceContentBuilder
             tags.Add(string.IsNullOrWhiteSpace(w.SuppressionReason)
                 ? "suppressed"
                 : $"suppressed: {w.SuppressionReason}");
-        if (w.MaxBenefitPercent.HasValue)
-            tags.Add($"up to {FormatBenefit(w.MaxBenefitPercent.Value)}% benefit");
+        if (MetricFormatter.ShowsBenefit(w.MaxBenefitPercent))
+            tags.Add($"up to {FormatBenefit(w.MaxBenefitPercent!.Value)}% benefit");
         if (tags.Count > 0)
         {
             head.Children.Add(new SelectableTextBlock
@@ -344,7 +344,7 @@ internal static partial class AdviceContentBuilder
             /* The benefit tag rides alongside the value rather than inside it: the bar is scaled
                from the value string, and the text view's tagged lines lose their bars for exactly
                that reason. */
-            var tag = benefits.TryGetValue(w.WaitType, out var pct)
+            var tag = benefits.TryGetValue(w.WaitType, out var pct) && MetricFormatter.ShowsBenefit(pct)
                 ? $" (up to {FormatBenefit(pct)}% benefit)"
                 : null;
             body.Children.Add(CreateWaitStatLine(w.WaitType, $"{w.WaitTimeMs:N0}ms", maxMs, tag));
