@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using PlanViewer.Core.Models;
 
 namespace PlanViewer.Core.Services;
 
@@ -12,6 +13,8 @@ namespace PlanViewer.Core.Services;
 /// started in. Its data covers <see cref="Coverage"/> from there, and a rate is its total divided
 /// by that. On the axis it takes <see cref="BucketLength"/>: the step there, or less where the next
 /// bucket or the end of its own intervals comes sooner.</para>
+/// <para>Where databases share one axis, as on the Overview's time slicer, a total whose data covers
+/// more than its place there is shared over the places it covers (<see cref="Spread"/>).</para>
 /// </summary>
 public static class QueryStoreTimeline
 {
@@ -27,6 +30,70 @@ public static class QueryStoreTimeline
     /// <param name="bucketMinutes">The minutes from the bucket's hour to the end of its last interval.</param>
     public static TimeSpan Coverage(int? bucketMinutes) =>
         bucketMinutes is int minutes && minutes > OneHour.TotalMinutes ? TimeSpan.FromMinutes(minutes) : OneHour;
+
+    /// <summary>
+    /// The databases' buckets, with each one that is longer than its place on their common axis
+    /// cut into those places, each with the part of the totals that its time is of the whole. So a
+    /// daily database beside an hourly one is not drawn as a day's work in one hour, and the bars
+    /// still add up to the same totals (#1012). The open interval is shared up to the end of the
+    /// current hour, not over hours to come. Every other bucket comes back as it was.
+    /// </summary>
+    /// <param name="stepAt">The steps of the common axis, from <see cref="StepAt"/>.</param>
+    /// <param name="currentHourEnd">The end of the server's current hour, in UTC.</param>
+    public static List<DatabaseTimeSlice> Spread(
+        IReadOnlyCollection<DatabaseTimeSlice> slices, Func<DateTime, TimeSpan> stepAt, DateTime currentHourEnd)
+    {
+        var starts = slices.Select(s => s.IntervalStartUtc).Distinct().OrderBy(t => t).ToList();
+        var spread = new List<DatabaseTimeSlice>();
+        foreach (var slice in slices)
+        {
+            var start = slice.IntervalStartUtc;
+            var end = start + Coverage(slice.BucketMinutes);
+            /* A clock that reads earlier than the bucket's start says nothing about it. */
+            if (currentHourEnd > start && currentHourEnd < end)
+                end = currentHourEnd;
+
+            var places = new List<(DateTime From, DateTime To)>();
+            for (var from = start; from < end;)
+            {
+                var found = starts.BinarySearch(from);
+                var later = found >= 0 ? found + 1 : ~found;
+                var length = BucketLength(from, later < starts.Count ? starts[later] : null, stepAt);
+                places.Add((from, from + length < end ? from + length : end));
+                from += length;
+            }
+
+            if (places.Count == 1)
+            {
+                spread.Add(slice);
+                continue;
+            }
+
+            /* Executions are whole numbers: each place gets what the running total has reached. */
+            long executions = 0;
+            foreach (var (from, to) in places)
+            {
+                var share = (to - from) / (end - start);
+                var reached = (long)Math.Round(slice.TotalExecutions * ((to - start) / (end - start)));
+                spread.Add(new DatabaseTimeSlice
+                {
+                    DatabaseName = slice.DatabaseName,
+                    IntervalStartUtc = from,
+                    BucketMinutes = (int)(to - from).TotalMinutes,
+                    IsShare = true,
+                    TotalCpu = slice.TotalCpu * share,
+                    TotalDuration = slice.TotalDuration * share,
+                    TotalReads = slice.TotalReads * share,
+                    TotalWrites = slice.TotalWrites * share,
+                    TotalPhysicalReads = slice.TotalPhysicalReads * share,
+                    TotalMemory = slice.TotalMemory * share,
+                    TotalExecutions = reached - executions,
+                });
+                executions = reached;
+            }
+        }
+        return spread;
+    }
 
     /// <summary>
     /// How far apart the buckets of a chart are at each time, from the bucket minutes that each

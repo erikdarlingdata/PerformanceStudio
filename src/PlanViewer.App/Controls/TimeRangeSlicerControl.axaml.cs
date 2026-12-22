@@ -53,14 +53,6 @@ public partial class TimeRangeSlicerControl : UserControl
 
     private DateTime EndOf(int index) => _data[index].IntervalStartUtc + LengthAt(index);
 
-    /// <summary>Where the data of the bucket at this place ends: its end on the axis, or later.</summary>
-    private DateTime DataEndOf(int index)
-    {
-        var covered = _data[index].IntervalStartUtc + QueryStoreTimeline.Coverage(_data[index].BucketMinutes);
-        var end = EndOf(index);
-        return covered > end ? covered : end;
-    }
-
     private string _metric = "cpu";
 
     // Range as normalised [0..1] positions within _data
@@ -172,7 +164,6 @@ public partial class TimeRangeSlicerControl : UserControl
             [data.Select(d => (d.IntervalStartUtc, d.BucketMinutes))]);
         _data = QueryStoreTimeline.FillGaps(data, d => d.IntervalStartUtc,
             start => new QueryStoreTimeSlice { IntervalStartUtc = start }, _stepAt, d => d.BucketMinutes);
-        ExtendToTheDataEnd();
         _metric = metric;
         /* With one bucket no other range can be picked. A button that lit anyway changed what the
            next load selected (#970). */
@@ -240,26 +231,10 @@ public partial class TimeRangeSlicerControl : UserControl
     }
 
     /// <summary>The end of the server's current hour: where an hourly interval that is open now ends.</summary>
-    private DateTime CurrentHourEnd()
+    internal DateTime CurrentHourEnd()
     {
         var now = ServerUtcNow();
         return new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0, DateTimeKind.Utc).AddHours(1);
-    }
-
-    /// <summary>
-    /// A daily interval can cover time after the last bucket, as when an hourly database beside it
-    /// went quiet in that day. Empty buckets take the axis on to where the data ends, but no further
-    /// than the current hour.
-    /// </summary>
-    private void ExtendToTheDataEnd()
-    {
-        if (_read.Count == 0) return;
-
-        var covered = _read.Max(d => d.IntervalStartUtc + QueryStoreTimeline.Coverage(d.BucketMinutes));
-        var hourEnd = CurrentHourEnd();
-        var until = covered < hourEnd ? covered : hourEnd;
-        while (EndOf(_data.Count - 1) < until)
-            _data.Add(new QueryStoreTimeSlice { IntervalStartUtc = EndOf(_data.Count - 1) });
     }
 
     public void SetMetric(string metric)
@@ -405,12 +380,10 @@ public partial class TimeRangeSlicerControl : UserControl
         }
 
         /* A range no bucket overlaps used to be moved to the nearest hour that has data, without a
-           word (#822). A bucket's data can cover more than its place on the axis: a daily interval
-           beside hourly ones. A range after the end of the axis would be moved all the same. */
+           word (#822). */
         var read = _read.ToHashSet();
-        if (startUtc!.Value >= EndOf(_data.Count - 1)
-            || !Enumerable.Range(0, _data.Count).Any(i => read.Contains(_data[i])
-                && _data[i].IntervalStartUtc < endUtc!.Value && DataEndOf(i) > startUtc.Value))
+        if (!Enumerable.Range(0, _data.Count).Any(i => read.Contains(_data[i])
+                && _data[i].IntervalStartUtc < endUtc!.Value && EndOf(i) > startUtc!.Value))
         {
             ShowRangeValidation("There is no data in this range.");
             return;
@@ -950,9 +923,11 @@ public partial class TimeRangeSlicerControl : UserControl
             var val              = values[i];
             var valText          = _metric is "executions" ? $"{val:N0}" : QueryStoreMetricFormat.FormatCell(val, 2);
 
+            var share            = _data[i].HasDailyShare ? "\nIncludes an even share of a daily interval" : "";
+
             var tipContent = new TextBlock
             {
-                Text = $"{metricLabel}: {valText}\n{BucketRangeText(_data[i].IntervalStartUtc, LengthAt(i), ServerOffset)}",
+                Text = $"{metricLabel}: {valText}\n{BucketRangeText(_data[i].IntervalStartUtc, LengthAt(i), ServerOffset)}{share}",
                 FontSize   = 12,
                 FontFamily = TooltipFont,
                 Padding    = new Thickness(6, 4),

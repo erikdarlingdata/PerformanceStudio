@@ -135,6 +135,57 @@ public class QueryStoreIntervalIssue1012Tests
         });
     }
 
+    // ---- a daily database beside an hourly one on the time slicer ----------------------------
+
+    /// <summary>Alpha is daily, and its second day is open at 06:30 on the server's clock.</summary>
+    [Fact]
+    public void ADailyDatabasesTotalsAreSharedOverTheHoursOfAnHourlyAxis() =>
+        WithOverview([Slice("alpha", 0, 1440, 2400), Slice("alpha", 24, 1440, 700), Slice("bravo", 24, 60)], [],
+            overview =>
+            {
+                var tips = SlicerTips(overview);
+
+                // The first day's 24 hours, then 00:00 to 07:00 of the second: none to come.
+                Assert.Equal(31, tips.Count);
+                Assert.All(tips.Where((_, i) => i != 24), t => Assert.StartsWith("Total CPU (ms): 100.00\n", t));
+                Assert.StartsWith("Total CPU (ms): 200.00\n2026-01-02 00:00", tips[24]); // bravo's 100 on top
+                Assert.All(tips, t => Assert.EndsWith(" (UTC)\nIncludes an even share of a daily interval", t));
+            }, now: 30.5);
+
+    /// <summary>The open day of a daily-only chart keeps its whole bar.</summary>
+    [Theory]
+    [InlineData(60, 1)]
+    [InlineData(1440, 24)]
+    public void AChartOfOneIntervalLengthIsNotShared(int minutes, int second) =>
+        WithOverview([Slice("alpha", 0, minutes), Slice("bravo", second, minutes)], [], overview =>
+        {
+            var tips = SlicerTips(overview);
+
+            Assert.Equal(2, tips.Count);
+            Assert.All(tips, t => Assert.StartsWith("Total CPU (ms): 100.00\n", t));
+            Assert.All(tips, t => Assert.EndsWith(" (UTC)", t));
+        }, now: second + 6.5);
+
+    /// <summary>Bravo goes hourly at 14:00, so alpha's day has one place of 14 hours and ten of one.</summary>
+    [Fact]
+    public void ASharedTotalFollowsTheTimeOfEachPlaceAndAddsUp()
+    {
+        var daily = Slice("alpha", 0, 1440, 240);
+        daily.TotalExecutions = 10;
+        List<DatabaseTimeSlice> slices = [daily, Slice("bravo", 0, 840), Slice("bravo", 14, 60)];
+        var stepAt = QueryStoreTimeline.StepAt(slices.GroupBy(s => s.DatabaseName)
+            .Select(db => db.Select(s => (s.IntervalStartUtc, s.BucketMinutes))));
+
+        var spread = QueryStoreTimeline.Spread(slices, stepAt, At(5000));
+
+        var alpha = spread.Where(s => s.DatabaseName == "alpha").ToList();
+        Assert.Equal(new[] { 0 }.Concat(Enumerable.Range(14, 10)).Select(h => At(h)), alpha.Select(s => s.IntervalStartUtc));
+        Assert.Equal(140, alpha[0].TotalCpu, 6);
+        Assert.All(alpha.Skip(1), s => Assert.Equal(10, s.TotalCpu, 6));
+        Assert.Equal(10, alpha.Sum(s => s.TotalExecutions));
+        Assert.Equal(slices.Skip(1), spread.Where(s => s.DatabaseName == "bravo"));
+    }
+
     // ---- a typed range beside an hourly database ----------------------------------------------
 
     /// <summary>One database daily for two days, one hourly on the second, quiet from 09:00 to 12:00.</summary>
@@ -142,7 +193,7 @@ public class QueryStoreIntervalIssue1012Tests
     [InlineData(36)] // quiet between two hours with data
     [InlineData(32)] // quiet from there on: the axis still reaches the end of the daily database's day
     public void ARangeInsideADailyDatabasesDayIsNotRefused(int hourlyResumes) =>
-        WithMixedSlicer(hourlyResumes, slicer =>
+        WithMixedOverview(hourlyResumes, slicer =>
         {
             var applied = Type(slicer, 33, 36);
 
@@ -152,22 +203,20 @@ public class QueryStoreIntervalIssue1012Tests
 
     [Fact]
     public void ARangeAfterTheCurrentHourIsStillRefused() =>
-        WithMixedSlicer(32, slicer =>
+        WithMixedOverview(32, slicer =>
         {
             Type(slicer, 44, 46);
 
             Assert.Equal("There is no data in this range.", slicer.CurrentRangeValidation);
         }, now: 40.5);
 
-    private static void WithMixedSlicer(int hourlyResumes, Action<TimeRangeSlicerControl> body, double now = 5000)
+    private static void WithMixedOverview(int hourlyResumes, Action<TimeRangeSlicerControl> body,
+        double now = 5000)
     {
-        (DateTime, int?)[] daily = [(At(0), 1440), (At(24), 1440)];
-        var hours = Enumerable.Range(24, 9).Concat(hourlyResumes > 32 ? [hourlyResumes] : []).ToList();
-        var stepAt = QueryStoreTimeline.StepAt([daily, hours.Select(h => (At(h), (int?)60))]);
-        // As the Overview adds them up: one bucket an hour, with the longest minutes.
-        var data = new[] { 0 }.Concat(hours).Select(h => Bucket(h, h is 0 or 24 ? 1440 : 60)).ToList();
-
-        WithSlicer(data, body, stepAt, now);
+        var hours = Enumerable.Range(24, 9).Concat(hourlyResumes > 32 ? [hourlyResumes] : []);
+        WithOverview(
+            [Slice("alpha", 0, 1440), Slice("alpha", 24, 1440), .. hours.Select(h => Slice("bravo", h, 60))], [],
+            overview => body(overview.FindControl<TimeRangeSlicerControl>("OverviewTimeSlicer")!), now);
     }
 
     // ---- a change of interval part way through a day ------------------------------------------
@@ -387,8 +436,13 @@ public class QueryStoreIntervalIssue1012Tests
     private static void Click(TimeRangeSlicerControl slicer, string buttonName) =>
         slicer.FindControl<Button>(buttonName)!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
-    private static DatabaseTimeSlice Slice(string database, int hour, int minutes) =>
-        new() { DatabaseName = database, IntervalStartUtc = At(hour), BucketMinutes = minutes, TotalCpu = 100 };
+    private static DatabaseTimeSlice Slice(string database, int hour, int minutes, double cpu = 100) =>
+        new() { DatabaseName = database, IntervalStartUtc = At(hour), BucketMinutes = minutes, TotalCpu = cpu };
+
+    private static List<string> SlicerTips(QueryStoreOverviewControl overview) =>
+        overview.FindControl<TimeRangeSlicerControl>("OverviewTimeSlicer")!
+            .FindControl<Canvas>("SlicerCanvas")!.Children.OfType<Rectangle>()
+            .Select(r => ToolTip.GetTip(r) as TextBlock).Where(t => t != null).Select(t => t!.Text!).ToList();
 
     private static DatabaseWaitAmountTimeSlice Wait(string database, int hour, int minutes, double ratio) =>
         new() { DatabaseName = database, IntervalStartUtc = At(hour), BucketMinutes = minutes, WaitAmountHours = ratio };
@@ -407,8 +461,9 @@ public class QueryStoreIntervalIssue1012Tests
         Dispatcher.UIThread.RunJobs();
     }
 
+    /// <summary>The Overview in UTC mode, with the server's clock at this hour.</summary>
     private static void WithOverview(List<DatabaseTimeSlice> slices, List<DatabaseWaitAmountTimeSlice> waits,
-        Action<QueryStoreOverviewControl> body)
+        Action<QueryStoreOverviewControl> body, double now = 5000)
     {
         HeadlessUi.Run(() =>
         {
@@ -419,7 +474,7 @@ public class QueryStoreIntervalIssue1012Tests
                 TimeDisplayHelper.Current = TimeDisplayMode.Utc;
                 var overview = new QueryStoreOverviewControl(
                     new ServerConnection { ServerName = "tcp:127.0.0.1,1", DisplayName = "unit test" },
-                    new NoCredentials(), new ServerUtcOffset(), topN: 3);
+                    new NoCredentials(), new ServerUtcOffset { ClockAhead = At(now) - DateTime.UtcNow }, topN: 3);
                 window.Content = overview;
                 window.Show();
                 Settle(window);
