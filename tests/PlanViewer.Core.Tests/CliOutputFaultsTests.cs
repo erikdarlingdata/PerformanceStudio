@@ -150,7 +150,7 @@ public class CliOutputFaultsTests
             Assert.Contains("Operator warnings:", text);
             Assert.DoesNotContain('\u2022', text);
             Assert.Equal(
-                result.Summary.TotalWarnings + result.Summary.SuppressedWarnings,
+                result.Summary.TotalWarnings + result.Summary.InfoFindings + result.Summary.SuppressedWarnings,
                 Regex.Matches(text, @"^  \[(Critical|Warning|Info)\]", RegexOptions.Multiline).Count);
         });
     }
