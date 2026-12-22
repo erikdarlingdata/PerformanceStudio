@@ -320,7 +320,7 @@ public class DdlScripterTests
     [InlineData("XML", 2, "-- ix is a selective XML index. This script does not create it.")]
     [InlineData("VECTOR", null, "-- ix is a VECTOR index. This script does not create it.")]
     // Details not read: a secondary XML index with no primary name or type, a spatial and a hash index.
-    [InlineData("XML", 1, "-- ix is a XML index. This script does not create it.")]
+    [InlineData("XML", 1, "-- ix is an XML index. This script does not create it.")]
     [InlineData("SPATIAL", null, "-- ix is a SPATIAL index. This script does not create it.")]
     [InlineData("NONCLUSTERED HASH", null, "-- ix is a NONCLUSTERED HASH index. This script does not create it.")]
     public void FormatIndexes_IndexItCannotScript_IsNamedAndNotCreated(string type, int? xmlType, string expected)
