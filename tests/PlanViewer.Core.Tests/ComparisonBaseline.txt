@@ -2249,7 +2249,7 @@ Plan B: SELECT o.Id, t.Id FROM dbo.O AS o JOIN dbo.T AS t ON t.A = o.X OR t.A = 
 Plan A: join_or_mixed_parameter_plan.sqlplan
 Plan B: key_lookup_plan.sqlplan
 
-Plan B is 100% faster across the 1 statement paired by position
+Plan B is faster across the 1 statement paired by position
 
 --- Statement 1 ---
 The statements differ and were paired by their position.
@@ -2258,8 +2258,8 @@ Plan B: SELECT [u].* FROM [dbo].[Users] [u] WHERE [u].[Reputation]=942 AND [u].[
 
   Estimated cost:     0.0464 -> 0.341  (634% costlier)
   Estimated rows:     1,000 -> 1  (99.9% fewer)
-  Runtime:            3ms -> 0ms  (eliminated)
-  CPU time:           3ms -> 0ms  (eliminated)
+  Runtime:            3ms -> 0ms  (faster)
+  CPU time:           3ms -> 0ms  (faster)
   Logical reads:      800 -> 322  (59.8% fewer)
   Memory grant:       1.0 MB -> 0.0 MB  (eliminated)
   DOP:                1 -> 1
@@ -2281,8 +2281,8 @@ Plan B: SELECT p.Id, b.Id     FROM dbo.Posts AS p     CROSS APPLY (         SELE
 
   Estimated cost:     0.341 -> 17,697.2  (more than 9,999% costlier)
   Estimated rows:     1 -> 6,022,820  (more than 9,999% more)
-  Runtime:            0ms -> 44.1s  (new)
-  CPU time:           0ms -> 41.8s  (new)
+  Runtime:            0ms -> 44.1s  (slower)
+  CPU time:           0ms -> 41.8s  (slower)
   Logical reads:      322 -> 59,739,832  (more than 9,999% more)
   Physical reads:     0 -> 1  (new)
   Read-ahead reads:   0 -> 38,873  (new)
@@ -2865,8 +2865,8 @@ Plan B: SELECT   p.*      FROM     dbo.Posts AS p      JOIN     dbo.Votes AS v  
 
   Estimated cost:     0.0067 -> 6,729.7  (more than 9,999% costlier)
   Estimated rows:     3 -> 2,982,900  (more than 9,999% more)
-  Runtime:            0ms -> 9.4s  (new)
-  CPU time:           0ms -> 28.6s  (new)
+  Runtime:            0ms -> 9.4s  (slower)
+  CPU time:           0ms -> 28.6s  (slower)
   Logical reads:      4 -> 4,947,424  (more than 9,999% more)
   Memory grant:       0.0 MB -> 360.2 MB  (new)
   DOP:                1 -> 4
@@ -3372,8 +3372,8 @@ Plan B: SELECT X FROM @tv WHERE ABS(X) = 1
 
   Estimated cost:     0.0033 -> 0.0033  (no change)
   Estimated rows:     3 -> 1  (66.7% fewer)
-  Runtime:            0ms -> 21ms  (new)
-  CPU time:           0ms -> 21ms  (new)
+  Runtime:            0ms -> 21ms  (slower)
+  CPU time:           0ms -> 21ms  (slower)
   Logical reads:      2 -> 1  (50.0% fewer)
   DOP:                1 -> 1
   Warnings:           1 -> 2  (1 new)
@@ -3411,7 +3411,7 @@ Plan B: SELECT TOP (1)      p.Id  FROM dbo.Posts AS p  WHERE NOT EXISTS  (      
 Plan A: top_above_scan_plan.sqlplan
 Plan B: top_ordered_scan_plan.sqlplan
 
-Plan B is 100% faster across the 1 statement paired by position
+Plan B is faster across the 1 statement paired by position
 
 --- Statement 1 ---
 The statements differ and were paired by their position.
@@ -3420,8 +3420,8 @@ Plan B: SELECT TOP (1) p.Id FROM dbo.Posts AS p ORDER BY p.Id DESC
 
   Estimated cost:     4.8408 -> 0.0033  (99.9% cheaper)
   Estimated rows:     1 -> 1  (no change)
-  Runtime:            5.1s -> 0ms  (eliminated)
-  CPU time:           5.1s -> 0ms  (eliminated)
+  Runtime:            5.1s -> 0ms  (faster)
+  CPU time:           5.1s -> 0ms  (faster)
   Logical reads:      88,341 -> 4  (99.9% fewer)
   DOP:                1 -> 1
   Warnings:           2 -> 0  (2 resolved)
@@ -3447,8 +3447,8 @@ Plan B: SELECT * FROM dbo.GetTopPosts(10)
 
   Estimated cost:     0.0033 -> 0.0033  (0.8% costlier)
   Estimated rows:     1 -> 10  (900% more)
-  Runtime:            0ms -> 17.1s  (new)
-  CPU time:           0ms -> 1ms  (new)
+  Runtime:            0ms -> 17.1s  (slower)
+  CPU time:           0ms -> 1ms  (slower)
   Logical reads:      4 -> 1  (75.0% fewer)
   DOP:                1 -> 1
   Warnings:           0 -> 1  (1 new)

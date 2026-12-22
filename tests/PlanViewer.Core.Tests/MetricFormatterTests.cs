@@ -90,6 +90,9 @@ public class MetricFormatterTests
     // A second and up: seconds with one decimal.
     [InlineData(1000L, "1.0s")]
     [InlineData(3475L, "3.5s")]
+    // The seconds rung ends at 59,950: from there one decimal of a second rounds to "60.0".
+    [InlineData(59_949L, "59.9s")]
+    [InlineData(59_950L, "1m 0s")]
     [InlineData(59_999L, "1m 0s")]
     // A minute and up: minutes plus whole seconds.
     [InlineData(60_000L, "1m 0s")]

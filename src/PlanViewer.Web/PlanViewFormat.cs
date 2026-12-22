@@ -210,6 +210,9 @@ public static class PlanViewFormat
             if (node.ActualLogicalReads > 0) parts.Add($"Logical reads: {node.ActualLogicalReads:N0}");
             if (node.ActualPhysicalReads > 0) parts.Add($"Physical reads: {node.ActualPhysicalReads:N0}");
             if (node.ActualReadAheads > 0) parts.Add($"Read-ahead reads: {node.ActualReadAheads:N0}");
+            if (node.ActualLobLogicalReads > 0) parts.Add($"LOB logical reads: {node.ActualLobLogicalReads:N0}");
+            if (node.ActualLobPhysicalReads > 0) parts.Add($"LOB physical reads: {node.ActualLobPhysicalReads:N0}");
+            if (node.ActualLobReadAheads > 0) parts.Add($"LOB read-ahead reads: {node.ActualLobReadAheads:N0}");
         }
         else
         {

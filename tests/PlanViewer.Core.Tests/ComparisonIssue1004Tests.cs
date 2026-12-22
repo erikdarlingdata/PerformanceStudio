@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text.Json;
 using System.Threading;
 using Avalonia.Controls;
@@ -11,6 +12,7 @@ using PlanViewer.App.Controls;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Models;
 using PlanViewer.Core.Output;
+using PlanViewer.Core.Services;
 using PlanViewer.Web;
 
 namespace PlanViewer.Core.Tests;
@@ -26,7 +28,8 @@ public class ComparisonIssue1004Tests
     [Theory]
     // Plan A ran in under 1ms. The estimate says B is cheaper, and B ran for five seconds.
     [InlineData(0, 5000, "Plan B is slower overall", ComparisonDirection.Worse)]
-    [InlineData(5000, 0, "Plan B is 100% faster overall", ComparisonDirection.Better)]
+    // Plan B ran in under 1ms. "100% faster" would say that it took no time.
+    [InlineData(5000, 0, "Plan B is faster overall", ComparisonDirection.Better)]
     [InlineData(0, 0, "Plan A and Plan B are effectively the same overall", ComparisonDirection.Neutral)]
     public void TheHeadlineStaysOnElapsedTimeWhenAPlanRanInNoTime(
         long elapsedA, long elapsedB, string expected, ComparisonDirection direction)
@@ -39,6 +42,20 @@ public class ComparisonIssue1004Tests
         Assert.Equal("elapsed time", result.Verdict.Basis);
         Assert.Equal(direction, result.Verdict.Direction);
         Assert.Equal(direction, result.Statements.Single().NetDirection);
+    }
+
+    [Theory]
+    [InlineData(0, 5000, "slower")]
+    [InlineData(5000, 0, "faster")]
+    public void ATimeOfZeroOnOneSideIsFasterOrSlowerAndNotNewOrEliminated(long a, long b, string word)
+    {
+        var result = Compare(
+            Plan(Statement("0xAA", "select a;", elapsedMs: a)),
+            Plan(Statement("0xAA", "select a;", elapsedMs: b)));
+
+        var metrics = result.Statements.Single().Metrics;
+        Assert.Equal(word, metrics.Single(m => m.Label == "Runtime").DeltaLabel);
+        Assert.Equal(word, metrics.Single(m => m.Label == "CPU time").DeltaLabel);
     }
 
     [Fact]
@@ -236,24 +253,221 @@ public class ComparisonIssue1004Tests
         Assert.Contains("Read-ahead reads: 12", tooltip);
     }
 
+    // --- LOB reads -----------------------------------------------------------------------------
+
+    private static readonly string[] LobFields =
+        ["actual_lob_logical_reads", "actual_lob_physical_reads", "actual_lob_read_aheads"];
+
+    [Fact]
+    public void AColumnstoreScansLobReadsHaveRowsOfTheirOwn()
+    {
+        var result = Compare(Mapped(ColumnstoreScan(900, 30, 4000)), Mapped(ColumnstoreScan(900, 0, 0)));
+
+        var metrics = result.Statements.Single().Metrics;
+        string Row(string label)
+        {
+            var row = metrics.Single(m => m.Label == label);
+            return $"{row.DisplayA} -> {row.DisplayB} ({row.DeltaLabel})";
+        }
+
+        Assert.Equal("900 -> 900 (no change)", Row("LOB logical reads"));
+        Assert.Equal("30 -> 0 (eliminated)", Row("LOB physical reads"));
+        Assert.Equal("4,000 -> 0 (eliminated)", Row("LOB read-ahead reads"));
+        Assert.DoesNotContain(metrics, m => m.Label is "Logical reads" or "Physical reads" or "Read-ahead reads");
+        // The widest label keeps a space before its figures.
+        Assert.Contains("LOB read-ahead reads: 4,000 -> 0", ComparisonFormatter.Compare(result));
+    }
+
+    [Fact]
+    public void PlansWithNoLobReadsGetNoLobRows()
+    {
+        var result = Compare(Plan(Reads(physical: 10, readAheads: 20)), Plan(Reads(physical: 0, readAheads: 0)));
+
+        Assert.DoesNotContain(
+            result.Statements.Single().Metrics, m => m.Label.StartsWith("LOB", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void LobReadsReachTheJsonAndTheOperatorLines()
+    {
+        const string Line = "900 LOB logical reads, 30 LOB physical reads, 4,000 LOB read-ahead reads";
+        var actual = Mapped(ColumnstoreScan(900, 30, 4000));
+
+        var scan = JsonOperatorTree(actual);
+        Assert.Equal([900L, 30L, 4000L], LobFields.Select(name => ReadCount(scan, name)).ToArray());
+        Assert.Contains(Line, Invariant(() => TextFormatter.Format(actual)));
+        HeadlessUi.Run(() => Invariant(() =>
+        {
+            Assert.Contains(AdviceLines(actual), line => line.Contains(Line));
+            return true;
+        }));
+
+        var estimated = JsonOperatorTree(Mapped(ColumnstoreScan(0, 0, 0, actual: false)));
+        Assert.All(LobFields, name => Assert.False(estimated.TryGetProperty(name, out _)));
+    }
+
+    [Fact]
+    public void GetExpensiveOperatorsListsLobReads()
+    {
+        var session = new PlanSession
+        {
+            SessionId = "columnstore",
+            Label = "columnstore.sqlplan",
+            Source = "columnstore.sqlplan",
+            Plan = new ParsedPlan(),
+            Analysis = Mapped(ColumnstoreScan(900, 30, 4000))
+        };
+
+        var item = new PlanOperations(new InMemoryPlanCatalog())
+            .GetExpensiveOperators(session, top: 1, TestContext.Current.CancellationToken)
+            .Operators.Single();
+
+        Assert.Equal(900, item.LobLogicalReads);
+        Assert.Equal(30, item.LobPhysicalReads);
+        Assert.Equal(4000, item.LobReadAheads);
+    }
+
+    [Fact]
+    public void TheTooltipsListLobReads()
+    {
+        // No logical, physical or read-ahead reads at all, as on a columnstore scan.
+        var node = ColumnstoreScan(900, 30, 4000);
+
+        var web = Invariant(() => PlanViewFormat.BuildTooltip(node));
+        Assert.Contains("LOB logical reads: 900", web);
+        Assert.Contains("LOB physical reads: 30", web);
+        Assert.Contains("LOB read-ahead reads: 4,000", web);
+
+        HeadlessUi.Run(() => Invariant(() =>
+        {
+            var build = typeof(PlanViewerControl).GetMethod(
+                "BuildNodeTooltipContent", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var tooltip = (Border)build.Invoke(new PlanViewerControl(), [node, null])!;
+            var texts = ((StackPanel)tooltip.Child!).Children.OfType<Grid>()
+                .SelectMany(grid => grid.Children.OfType<TextBlock>())
+                .Select(text => (text.Text ?? "").TrimEnd().TrimEnd(':'))
+                .ToList();
+
+            Assert.Contains("LOB Logical Reads", texts);
+            Assert.Contains("LOB Physical Reads", texts);
+            Assert.Contains("LOB Read-Aheads", texts);
+            return true;
+        }));
+    }
+
+    /// <summary>A cold scan reads pages from disk in ways the physical figure does not count. It is
+    /// still one of the operators that waited for them.</summary>
+    [Theory]
+    [InlineData(40_000, 0, 0)] // read-aheads
+    [InlineData(0, 40_000, 0)] // LOB physical reads
+    [InlineData(0, 0, 40_000)] // LOB read-aheads
+    public void AnIoWaitCountsTheScanThatReadFromDiskWithoutAPhysicalRead(
+        long readAheads, long lobPhysical, long lobReadAheads)
+    {
+        // Every thread of the seek waited 100ms. One thread of the scan waited 1,000ms.
+        var seek = Waiter(1, 100, 100, 100, 100);
+        seek.ActualPhysicalReads = 10;
+        var scan = Waiter(2, 1000, 0, 0, 0);
+        scan.ActualReadAheads = readAheads;
+        scan.ActualLobPhysicalReads = lobPhysical;
+        scan.ActualLobReadAheads = lobReadAheads;
+        var join = new PlanNode { NodeId = 0, PhysicalOp = "Hash Match", Children = { seek, scan } };
+        var statement = new PlanStatement
+        {
+            RootNode = join,
+            DegreeOfParallelism = 4,
+            QueryTimeStats = new QueryTimeInfo { ElapsedTimeMs = 10_000, CpuTimeMs = 1_000 },
+            WaitStats = { new WaitStatInfo { WaitType = "PAGEIOLATCH_SH", WaitTimeMs = 4_000, WaitCount = 1 } }
+        };
+        var plan = new ParsedPlan();
+        plan.Batches.Add(new PlanBatch { Statements = { statement } });
+
+        BenefitScorer.Score(plan);
+
+        // (100 + 1,000) * 4,000 / (400 + 1,000) = 3,143ms of 10,000ms. The seek alone would give 10%.
+        Assert.Equal(31.4, Assert.Single(statement.WaitBenefits).MaxBenefitPercent);
+    }
+
+    private static PlanNode Waiter(int nodeId, params long[] threadElapsedMs)
+    {
+        var node = new PlanNode
+        {
+            NodeId = nodeId,
+            PhysicalOp = "Clustered Index Scan",
+            HasActualStats = true,
+            ActualElapsedMs = threadElapsedMs.Max()
+        };
+        for (var thread = 0; thread < threadElapsedMs.Length; thread++)
+        {
+            node.PerThreadStats.Add(new PerThreadRuntimeInfo
+            {
+                ThreadId = thread + 1,
+                ActualElapsedMs = threadElapsedMs[thread]
+            });
+        }
+
+        return node;
+    }
+
+    private static PlanNode ColumnstoreScan(long logical, long physical, long readAheads, bool actual = true) => new()
+    {
+        NodeId = 0,
+        PhysicalOp = "Columnstore Index Scan",
+        LogicalOp = "Clustered Index Scan",
+        HasActualStats = actual,
+        ActualRows = actual ? 1 : 0,
+        ActualElapsedMs = actual ? 50 : 0,
+        ActualCPUMs = actual ? 40 : 0,
+        ActualLobLogicalReads = logical,
+        ActualLobPhysicalReads = physical,
+        ActualLobReadAheads = readAheads
+    };
+
+    private static AnalysisResult Mapped(PlanNode root)
+    {
+        var plan = new ParsedPlan();
+        plan.Batches.Add(new PlanBatch
+        {
+            Statements = { new PlanStatement { StatementText = "select a;", StatementType = "SELECT", RootNode = root } }
+        });
+        return ResultMapper.Map(plan, "plan.sqlplan");
+    }
+
+    private static JsonElement JsonOperatorTree(AnalysisResult result)
+    {
+        using var json = JsonDocument.Parse(
+            JsonSerializer.Serialize(result, AnalysisJson.Indented),
+            new JsonDocumentOptions { MaxDepth = AnalysisJson.MaxDepth });
+        return json.RootElement.GetProperty("statements")[0].GetProperty("operator_tree").Clone();
+    }
+
     // --- 5: the memory grant's share -----------------------------------------------------------
 
     [Theory]
     // The default setting, on a server with 128 GB.
-    [InlineData(2147483647, 131072, "7.8% of physical memory")]
+    [InlineData(2147483647, 131072, false, "7.8% of physical memory")]
     // Set, but above what the server has.
-    [InlineData(200000, 131072, "7.8% of physical memory")]
+    [InlineData(200000, 131072, false, "7.8% of physical memory")]
     // Set below physical memory.
-    [InlineData(102400, 131072, "10.0% of max server memory")]
+    [InlineData(102400, 131072, false, "10.0% of max server memory")]
     // Physical memory unreadable: the setting is still a limit, the default is not one.
-    [InlineData(102400, 0, "10.0% of max server memory")]
-    [InlineData(2147483647, 0, null)]
-    [InlineData(0, 131072, null)]
-    public void TheGrantIsAShareOfTheMemoryThatLimitsIt(long maxServerMB, long physicalMB, string? share)
+    [InlineData(102400, 0, false, "10.0% of max server memory")]
+    [InlineData(2147483647, 0, false, null)]
+    [InlineData(0, 131072, false, null)]
+    // Azure SQL: physical memory is that of the machine that hosts the database, not its limit.
+    [InlineData(2147483647, 131072, true, null)]
+    [InlineData(102400, 131072, true, "10.0% of max server memory")]
+    public void TheGrantIsAShareOfTheMemoryThatLimitsIt(
+        long maxServerMB, long physicalMB, bool isAzure, string? share)
     {
         var result = new AnalysisResult
         {
-            ServerContext = new ServerContextResult { MaxServerMemoryMB = maxServerMB, PhysicalMemoryMB = physicalMB },
+            ServerContext = new ServerContextResult
+            {
+                IsAzure = isAzure,
+                MaxServerMemoryMB = maxServerMB,
+                PhysicalMemoryMB = physicalMB
+            },
             Statements =
             {
                 new StatementResult

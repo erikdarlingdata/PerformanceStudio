@@ -167,9 +167,10 @@ public static class ComparisonFormatter
 
         foreach (var metric in statement.Metrics)
         {
-            // 22 columns puts the widest label ("Missing indexes:") two spaces clear of the values,
-            // so every "A -> B" in the block starts in the same column.
-            var label = $"  {metric.Label}:".PadRight(22);
+            // 22 columns puts "Missing indexes:" two spaces clear of the values, so every "A -> B"
+            // in the block starts in the same column. "LOB read-ahead reads:" is wider than that and
+            // keeps the one space.
+            var label = $"  {metric.Label}: ".PadRight(22);
             writer.WriteLine(metric.DeltaLabel == null
                 ? $"{label}{metric.DisplayA} -> {metric.DisplayB}"
                 : $"{label}{metric.DisplayA} -> {metric.DisplayB}  ({metric.DeltaLabel})");
@@ -243,9 +244,11 @@ public static class ComparisonFormatter
         if (a.QueryTime != null || b.QueryTime != null)
         {
             AddMetric(metrics, "Runtime", a.QueryTime?.ElapsedTimeMs, b.QueryTime?.ElapsedTimeMs,
-                v => FormatDuration(v, provider), "faster", "slower", ComparisonPolarity.LowerIsBetter, provider);
+                v => FormatDuration(v, provider), "faster", "slower", ComparisonPolarity.LowerIsBetter, provider,
+                isDuration: true);
             AddMetric(metrics, "CPU time", a.QueryTime?.CpuTimeMs, b.QueryTime?.CpuTimeMs,
-                v => FormatDuration(v, provider), "faster", "slower", ComparisonPolarity.LowerIsBetter, provider);
+                v => FormatDuration(v, provider), "faster", "slower", ComparisonPolarity.LowerIsBetter, provider,
+                isDuration: true);
         }
 
         /* Reads and the memory grant are runtime figures. A side that carries none (an estimated
@@ -261,8 +264,8 @@ public static class ComparisonFormatter
         var bHasRuntime = HasOperatorRuntimeData(b.OperatorTree);
 
         // I/O from operator tree
-        var (aLogical, aPhysical, aReadAhead) = SumTreeIO(a.OperatorTree);
-        var (bLogical, bPhysical, bReadAhead) = SumTreeIO(b.OperatorTree);
+        var (aLogical, aPhysical, aReadAhead, aLobLogical, aLobPhysical, aLobReadAhead) = SumTreeIO(a.OperatorTree);
+        var (bLogical, bPhysical, bReadAhead, bLobLogical, bLobPhysical, bLobReadAhead) = SumTreeIO(b.OperatorTree);
         if (aLogical > 0 || bLogical > 0)
             AddMetric(metrics, "Logical reads",
                 aHasRuntime ? (double?)aLogical : null, bHasRuntime ? (double?)bLogical : null,
@@ -277,6 +280,21 @@ public static class ComparisonFormatter
             AddMetric(metrics, "Read-ahead reads",
                 aHasRuntime ? (double?)aReadAhead : null, bHasRuntime ? (double?)bReadAhead : null,
                 v => FormatCount(v, provider), "fewer", "more", ComparisonPolarity.LowerIsBetter, provider);
+        /* Large object reads are in none of the three figures above, and a columnstore scan can have
+           no other reads. A plan pair with none of them gets no rows. */
+        if (aLobLogical > 0 || bLobLogical > 0 || aLobPhysical > 0 || bLobPhysical > 0
+            || aLobReadAhead > 0 || bLobReadAhead > 0)
+        {
+            AddMetric(metrics, "LOB logical reads",
+                aHasRuntime ? (double?)aLobLogical : null, bHasRuntime ? (double?)bLobLogical : null,
+                v => FormatCount(v, provider), "fewer", "more", ComparisonPolarity.LowerIsBetter, provider);
+            AddMetric(metrics, "LOB physical reads",
+                aHasRuntime ? (double?)aLobPhysical : null, bHasRuntime ? (double?)bLobPhysical : null,
+                v => FormatCount(v, provider), "fewer", "more", ComparisonPolarity.LowerIsBetter, provider);
+            AddMetric(metrics, "LOB read-ahead reads",
+                aHasRuntime ? (double?)aLobReadAhead : null, bHasRuntime ? (double?)bLobReadAhead : null,
+                v => FormatCount(v, provider), "fewer", "more", ComparisonPolarity.LowerIsBetter, provider);
+        }
 
         // Memory grant
         if ((a.MemoryGrant != null && a.MemoryGrant.GrantedKB > 0) ||
@@ -383,6 +401,9 @@ public static class ComparisonFormatter
     /// <param name="higherWord">And when it is the larger. A change under
     /// <see cref="UnchangedBelowPercent"/>, equal values included, takes neither word and reads
     /// "no change".</param>
+    /// <param name="isDuration">A time in whole milliseconds, where 0 means under 1ms. Against a 0
+    /// the other side is only "faster" or "slower": "new" and "eliminated" would say that one of
+    /// them took no time at all.</param>
     private static void AddMetric(
         List<ComparisonMetric> metrics,
         string label,
@@ -390,7 +411,8 @@ public static class ComparisonFormatter
         Func<double, string> formatValue,
         string lowerWord, string higherWord,
         ComparisonPolarity polarity,
-        IFormatProvider provider)
+        IFormatProvider provider,
+        bool isDuration = false)
     {
         if (!valueA.HasValue && !valueB.HasValue) return;
 
@@ -428,11 +450,11 @@ public static class ComparisonFormatter
 
         if (a == 0)
         {
-            deltaLabel = "new";
+            deltaLabel = isDuration ? higherWord : "new";
         }
         else if (b == 0)
         {
-            deltaLabel = "eliminated";
+            deltaLabel = isDuration ? lowerWord : "eliminated";
         }
         else
         {
@@ -711,8 +733,11 @@ public static class ComparisonFormatter
         }
 
         var improved = valueB < valueA;
-        // Plan A at 0ms has nothing to be a percentage of. It is still the faster of the two.
-        var size = valueA > 0 ? FormatChange(Math.Abs((valueB - valueA) / valueA) * 100, provider) + " " : "";
+        /* A side at 0ms ran in under 1ms. It is still the faster of the two, but a Plan A of 0 has
+           nothing to be a percentage of, and "100% faster" would say that Plan B took no time. */
+        var size = valueA > 0 && valueB > 0
+            ? FormatChange(Math.Abs((valueB - valueA) / valueA) * 100, provider) + " "
+            : "";
         return new ComparisonVerdict
         {
             Text = $"Plan B is {size}{(improved ? betterWord : worseWord)} {scope}",
@@ -1007,17 +1032,21 @@ public static class ComparisonFormatter
         }
     }
 
-    private static (long logicalReads, long physicalReads, long readAheadReads) SumTreeIO(OperatorResult? root)
+    private static (long logicalReads, long physicalReads, long readAheadReads,
+        long lobLogicalReads, long lobPhysicalReads, long lobReadAheadReads) SumTreeIO(OperatorResult? root)
     {
-        long logical = 0, physical = 0, readAhead = 0;
+        long logical = 0, physical = 0, readAhead = 0, lobLogical = 0, lobPhysical = 0, lobReadAhead = 0;
         foreach (var node in Operators(root))
         {
             logical += node.ActualLogicalReads ?? 0;
             physical += node.ActualPhysicalReads ?? 0;
             readAhead += node.ActualReadAheads ?? 0;
+            lobLogical += node.ActualLobLogicalReads ?? 0;
+            lobPhysical += node.ActualLobPhysicalReads ?? 0;
+            lobReadAhead += node.ActualLobReadAheads ?? 0;
         }
 
-        return (logical, physical, readAhead);
+        return (logical, physical, readAhead, lobLogical, lobPhysical, lobReadAhead);
     }
 
     /// <summary>

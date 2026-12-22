@@ -692,13 +692,13 @@ public static class BenefitScorer
     /// <summary>
     /// Determines if an operator is relevant for a wait of the given type and category.
     /// The IO_COMPLETION waits come from spills as much as from reads (<see cref="PlanAnalyzer.GetWaitLabel"/>),
-    /// so an operator that spills counts for them; the other I/O waits need physical reads.
+    /// so an operator that spills counts for them; the other I/O waits need reads from disk.
     /// </summary>
     private static bool IsOperatorRelevantForWait(OperatorWaitProfile profile, string waitType, string category)
     {
         return category switch
         {
-            "I/O" => profile.HasPhysicalReads
+            "I/O" => profile.HasDiskReads
                      || (profile.HasSpill
                          && waitType.Contains("IO_COMPLETION", StringComparison.OrdinalIgnoreCase)),
             "CPU" => profile.HasCpuWork,
@@ -744,7 +744,10 @@ public static class BenefitScorer
                     MaxThreadWaitMs = maxThreadWait,
                     TotalWaitMs = totalWait,
                     MaxThreadCpuMs = maxThreadCpu,
-                    HasPhysicalReads = node.ActualPhysicalReads > 0,
+                    /* Read-aheads come from disk too and are not in the physical figure, and a
+                       columnstore scan's reads are all LOB reads. */
+                    HasDiskReads = node.ActualPhysicalReads > 0 || node.ActualReadAheads > 0
+                                || node.ActualLobPhysicalReads > 0 || node.ActualLobReadAheads > 0,
                     HasCpuWork = node.ActualCPUMs > 0,
                     IsExchange = node.PhysicalOp == "Parallelism",
                     IsHashOperator = node.PhysicalOp.StartsWith("Hash", StringComparison.OrdinalIgnoreCase),
@@ -797,7 +800,7 @@ public static class BenefitScorer
         public long TotalWaitMs { get; init; }
         /// <summary>Max CPU time among this operator's threads (critical-path CPU for external-wait formula).</summary>
         public long MaxThreadCpuMs { get; init; }
-        public bool HasPhysicalReads { get; init; }
+        public bool HasDiskReads { get; init; }
         public bool HasCpuWork { get; init; }
         public bool IsExchange { get; init; }
         public bool IsHashOperator { get; init; }

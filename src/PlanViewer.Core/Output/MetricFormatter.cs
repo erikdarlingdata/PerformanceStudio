@@ -80,9 +80,15 @@ public static class MetricFormatter
     /// 2,147,483,647 MB is, limits nothing, so the share is then of physical memory and says so.
     /// Null when there is nothing real to divide by.
     /// </summary>
+    /// <param name="isAzure">Azure SQL, where physical memory is that of the machine that hosts the
+    /// database and not the database's limit, so no share is taken of it.</param>
     public static string? FormatGrantShare(
-        long grantedKB, long maxServerMemoryMB, long physicalMemoryMB, IFormatProvider? provider = null)
+        long grantedKB, long maxServerMemoryMB, long physicalMemoryMB, bool isAzure,
+        IFormatProvider? provider = null)
     {
+        if (isAzure)
+            physicalMemoryMB = 0;
+
         // Physical memory is 0 when the login may not read it (ServerMetadata.HardwareUnavailable).
         var aboveHardware = physicalMemoryMB > 0 && maxServerMemoryMB > physicalMemoryMB;
         var limitMB = aboveHardware ? physicalMemoryMB : maxServerMemoryMB;

@@ -142,7 +142,8 @@ internal static partial class AdviceContentBuilder
         {
             var usedPct = (double)grant.MaxUsedKB / grant.GrantedKB * 100;
             var share = analysis.ServerContext is { } server
-                ? MetricFormatter.FormatGrantShare(grant.GrantedKB, server.MaxServerMemoryMB, server.PhysicalMemoryMB)
+                ? MetricFormatter.FormatGrantShare(
+                    grant.GrantedKB, server.MaxServerMemoryMB, server.PhysicalMemoryMB, server.IsAzure)
                 : null;
             var context = share == null ? "" : $", {share}";
             /* The grant in full, coloured by the same utilisation verdict the triage band gives
@@ -441,6 +442,12 @@ internal static partial class AdviceContentBuilder
                 details.Add($"{n.ActualPhysicalReads:N0} physical reads");
             if (n.ActualReadAheads > 0)
                 details.Add($"{n.ActualReadAheads:N0} read-ahead reads");
+            if (n.ActualLobLogicalReads > 0)
+                details.Add($"{n.ActualLobLogicalReads:N0} LOB logical reads");
+            if (n.ActualLobPhysicalReads > 0)
+                details.Add($"{n.ActualLobPhysicalReads:N0} LOB physical reads");
+            if (n.ActualLobReadAheads > 0)
+                details.Add($"{n.ActualLobReadAheads:N0} LOB read-ahead reads");
 
             lines.Add((
                 $"  {label} (Node {n.NodeId}):",

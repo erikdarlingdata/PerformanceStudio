@@ -538,6 +538,9 @@ public sealed class PlanOperations
                 LogicalReads = item.Node.ActualLogicalReads,
                 PhysicalReads = item.Node.ActualPhysicalReads,
                 ReadAheads = item.Node.ActualReadAheads,
+                LobLogicalReads = item.Node.ActualLobLogicalReads,
+                LobPhysicalReads = item.Node.ActualLobPhysicalReads,
+                LobReadAheads = item.Node.ActualLobReadAheads,
                 ObjectName = useBareObjectNames ? item.Node.BareObjectName : item.Node.ObjectName,
                 Statement = item.Statement
             }).ToList(),
