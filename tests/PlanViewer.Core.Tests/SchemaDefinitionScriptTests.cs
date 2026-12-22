@@ -103,6 +103,7 @@ public class SchemaDefinitionScriptTests
         { "sparse", "[c] int SPARSE NULL" },
         { "column set", "[c] xml COLUMN_SET FOR ALL_SPARSE_COLUMNS" },
         { "mask", "[c] varchar(10) MASKED WITH (FUNCTION = N'partial(1, \"a''b\", 1)') NULL" },
+        { "mask with a run of quotes", "[c] varchar(10) MASKED WITH (FUNCTION = N'partial(1, \"a''''b\", 1)') NULL" },
         { "collation", "[c] varchar(10) COLLATE Latin1_General_BIN2 NULL" },
         { "rowguid", "[c] uniqueidentifier NULL ROWGUIDCOL" },
         { "typed xml", "[c] xml(DOCUMENT [dbo].[x]) NULL" },
@@ -122,6 +123,8 @@ public class SchemaDefinitionScriptTests
             "column set" => new TableColumn { Name = "c", TypeName = "xml", IsColumnSet = true },
             // The catalog keeps the function's quotes doubled.
             "mask" => new TableColumn { Name = "c", TypeName = "varchar", MaxLength = 10, IsNullable = true, MaskingFunction = "partial(1, \"a''b\", 1)" },
+            // Two quotes inside the function, which the catalog gives back as four.
+            "mask with a run of quotes" => new TableColumn { Name = "c", TypeName = "varchar", MaxLength = 10, IsNullable = true, MaskingFunction = "partial(1, \"a''''b\", 1)" },
             "collation" => new TableColumn { Name = "c", TypeName = "varchar", MaxLength = 10, IsNullable = true, Collation = "Latin1_General_BIN2" },
             "rowguid" => new TableColumn { Name = "c", TypeName = "uniqueidentifier", IsNullable = true, IsRowGuid = true },
             "typed xml" => new TableColumn { Name = "c", TypeName = "xml", IsNullable = true, XmlCollectionName = "x", XmlCollectionSchema = "dbo", IsXmlDocument = true },
