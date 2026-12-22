@@ -626,7 +626,7 @@ public partial class PlanViewerControl : UserControl
     public void SetConnectionStatus(string serverName, string? database)
     {
         PlanServerLabel.Text = serverName;
-        PlanServerLabel.Foreground = FindBrushResource("SuccessBrush");
+        PlanServerLabel.BindBrush(TextBlock.ForegroundProperty, "SuccessBrush");
         PlanConnectButton.Content = AppIcons.MakeContent(AppIcons.Connect, "Reconnect");
         if (database != null)
             _planSelectedDatabase = database;
@@ -1076,7 +1076,7 @@ public partial class PlanViewerControl : UserControl
         {
             var connectionString = connection.GetConnectionString(credentials, database);
             PlanServerLabel.Text = connection.ServerName;
-            PlanServerLabel.Foreground = FindBrushResource("SuccessBrush");
+            PlanServerLabel.BindBrush(TextBlock.ForegroundProperty, "SuccessBrush");
             ToolTip.SetTip(PlanServerLabel, null);
             return connectionString;
         }
@@ -1089,7 +1089,7 @@ public partial class PlanViewerControl : UserControl
             else
             {
                 PlanServerLabel.Text = $"{connection.ServerName}: {ex.Message}";
-                PlanServerLabel.Foreground = FindBrushResource("ErrorBrush");
+                PlanServerLabel.BindBrush(TextBlock.ForegroundProperty, "ErrorBrush");
             }
 
             ToolTip.SetTip(PlanServerLabel, ex.Message);

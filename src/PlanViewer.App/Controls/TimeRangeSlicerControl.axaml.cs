@@ -8,6 +8,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Threading;
+using PlanViewer.App.Helpers;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Models;
 using PlanViewer.Core.Services;
@@ -386,24 +387,13 @@ public partial class TimeRangeSlicerControl : UserControl
 
     private void HighlightActiveFilter()
     {
-        var accentBrush = TryFindBrush("AccentBrush", FallbackChartLineBrush);
-        var normalFg = TryFindBrush("SlicerLabelBrush", FallbackLabelBrush);
-        var normalBorder = TryFindBrush("SlicerBorderBrush", FallbackDayLineBrush);
-
         foreach (var child in QuickFilterPanel.Children)
         {
             if (child is not Button btn) continue;
             var tag = btn.Tag as string ?? "";
-            if (tag == _activeFilterTag)
-            {
-                btn.BorderBrush = accentBrush;
-                btn.Foreground = accentBrush;
-            }
-            else
-            {
-                btn.BorderBrush = normalBorder;
-                btn.Foreground = normalFg;
-            }
+            var active = tag == _activeFilterTag;
+            btn.BindBrush(Button.BorderBrushProperty, active ? "AccentBrush" : "SlicerBorderBrush");
+            btn.BindBrush(Button.ForegroundProperty, active ? "AccentBrush" : "SlicerLabelBrush");
         }
     }
 

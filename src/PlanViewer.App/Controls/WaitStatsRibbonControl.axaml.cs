@@ -253,6 +253,7 @@ public partial class WaitStatsRibbonControl : UserControl
                 if (avgGapPx < 40) labelSkip = (int)Math.Ceiling(40.0 / avgGapPx);
             }
 
+            var labelsEnd = double.NegativeInfinity;
             for (int li = 0; li < dayIndices.Count; li += labelSkip)
             {
                 var i = dayIndices[li];
@@ -263,15 +264,15 @@ public partial class WaitStatsRibbonControl : UserControl
                     FontSize = 8,
                     Foreground = labelBrush,
                 };
-                Canvas.SetLeft(tb, i * stepX + 2);
-                Canvas.SetTop(tb, h - PaddingBottom + 1);
-                RibbonCanvas.Children.Add(tb);
+                AxisLabels.Measure(RibbonCanvas, tb);
+                AxisLabels.Place(RibbonCanvas, tb, i * stepX + 2, h - PaddingBottom + 1, w, inset: 0, ref labelsEnd);
             }
         }
         else
         {
             // Fallback if no day boundary exists (range < 1 day)
             int labelInterval = Math.Max(1, n / 6);
+            var labelsEnd = double.NegativeInfinity;
             for (int i = 0; i < n; i += labelInterval)
             {
                 var dt = allHours[i];
@@ -281,9 +282,9 @@ public partial class WaitStatsRibbonControl : UserControl
                     FontSize = 8,
                     Foreground = labelBrush,
                 };
-                Canvas.SetLeft(tb, i * stepX);
-                Canvas.SetTop(tb, h - PaddingBottom + 1);
-                RibbonCanvas.Children.Add(tb);
+                // No line belongs to it, so it moves left rather than past the right edge.
+                var left = Math.Min(i * stepX, w - AxisLabels.Measure(RibbonCanvas, tb));
+                AxisLabels.Place(RibbonCanvas, tb, left, h - PaddingBottom + 1, w, inset: 0, ref labelsEnd);
             }
         }
     }
