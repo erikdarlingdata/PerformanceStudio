@@ -89,11 +89,15 @@ ORDER BY wait_ratio DESC;";
     /// This differs from the global/hourly WTR (which divides by wall-clock interval) because
     /// at plan level we measure what fraction of actual execution time was spent waiting.
     /// When <paramref name="planIds"/> is provided, only those plan IDs are queried (via temp table).
+    /// When <paramref name="planDurationsMs"/> is given, it receives each plan's duration (the
+    /// denominator above), for the plans that never waited too: the ratios of several plans can
+    /// only be combined through it.
     /// </summary>
     public static async Task<List<(long PlanId, WaitCategoryTotal Wait)>> FetchPlanWaitStatsAsync(
         string connectionString, DateTime startUtc, DateTime endUtc,
         IEnumerable<long>? planIds = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        IDictionary<long, double>? planDurationsMs = null)
     {
         var rows = new List<(long, WaitCategoryTotal)>();
         await using var conn = new SqlConnection(connectionString);
@@ -130,7 +134,13 @@ CREATE TABLE #plan_ids (plan_id bigint NOT NULL PRIMARY KEY);";
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
-            rows.Add((reader.GetInt64(0), new WaitCategoryTotal
+            var planId = reader.GetInt64(0);
+            if (planDurationsMs != null)
+                planDurationsMs[planId] = reader.GetDouble(4);
+            if (reader.IsDBNull(1))
+                continue; // a plan that never waited: duration only
+
+            rows.Add((planId, new WaitCategoryTotal
             {
                 WaitCategory = reader.GetInt16(1),
                 WaitCategoryDesc = reader.GetString(2),
@@ -160,14 +170,12 @@ CREATE TABLE #plan_ids (plan_id bigint NOT NULL PRIMARY KEY);";
         return @"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 SELECT
-    ws.plan_id,
-    ws.wait_category,
-    ws.wait_category_desc,
-    1.0 * SUM(ws.total_query_wait_time_ms) / d.total_duration_ms AS wait_ratio
-FROM sys.query_store_wait_stats ws
-JOIN sys.query_store_runtime_stats_interval rsi
-    ON ws.runtime_stats_interval_id = rsi.runtime_stats_interval_id
-JOIN
+    d.plan_id,
+    w.wait_category,
+    w.wait_category_desc,
+    wait_ratio = 1.0 * w.total_wait_ms / d.total_duration_ms,
+    d.total_duration_ms
+FROM
 (
     -- avg_duration is in microseconds; wait time is in milliseconds, so divide by 1000.0.
     SELECT
@@ -180,13 +188,25 @@ JOIN
     AND   rs.execution_type = 0" + rsPlanFilter + @"
     GROUP BY rs.plan_id
 ) d
-    ON  d.plan_id = ws.plan_id
-    AND d.total_duration_ms > 0
-WHERE rsi.start_time >= @start AND rsi.start_time < @end
-AND   ws.execution_type = 0
-" + WaitCategoryExclusion + wsPlanFilter + @"
-GROUP BY ws.plan_id, ws.wait_category, ws.wait_category_desc, d.total_duration_ms
-ORDER BY ws.plan_id, wait_ratio DESC;";
+/* LEFT JOIN: a plan that never waited still returns its duration. */
+LEFT JOIN
+(
+    SELECT
+        ws.plan_id,
+        ws.wait_category,
+        ws.wait_category_desc,
+        total_wait_ms = SUM(ws.total_query_wait_time_ms)
+    FROM sys.query_store_wait_stats ws
+    JOIN sys.query_store_runtime_stats_interval rsi
+        ON ws.runtime_stats_interval_id = rsi.runtime_stats_interval_id
+    WHERE rsi.start_time >= @start AND rsi.start_time < @end
+    AND   ws.execution_type = 0
+    " + WaitCategoryExclusion + wsPlanFilter + @"
+    GROUP BY ws.plan_id, ws.wait_category, ws.wait_category_desc
+) w
+    ON w.plan_id = d.plan_id
+WHERE d.total_duration_ms > 0
+ORDER BY d.plan_id, wait_ratio DESC;";
     }
 
     /// <summary>

@@ -56,14 +56,25 @@ public class QueryStoreSqlFixTests
         Assert.Contains("SUM(rs.avg_duration * rs.count_executions) / 1000.0", sql);
 
         // One denominator per plan: the wait sum is divided by the derived table's figure.
-        Assert.Contains("SUM(ws.total_query_wait_time_ms) / d.total_duration_ms", sql);
+        Assert.Contains("total_wait_ms = SUM(ws.total_query_wait_time_ms)", sql);
+        Assert.Contains("1.0 * w.total_wait_ms / d.total_duration_ms", sql);
         Assert.Contains("GROUP BY rs.plan_id", sql);
-        Assert.Contains("GROUP BY ws.plan_id, ws.wait_category, ws.wait_category_desc, d.total_duration_ms", sql);
+        Assert.Contains("GROUP BY ws.plan_id, ws.wait_category, ws.wait_category_desc )", sql);
 
         // The wait rows are no longer joined to runtime stats directly, so a plan's regular
         // and aborted rows in one interval cannot multiply the wait rows.
         Assert.DoesNotContain("JOIN sys.query_store_runtime_stats rs ON", sql);
         Assert.Single(Regex.Matches(sql, @"rs\.avg_duration"));
+    }
+
+    [Fact]
+    public void PlanWaitRatio_ReturnsTheDurationOfAPlanThatNeverWaited()
+    {
+        var sql = Flatten(QueryStoreService.BuildPlanWaitStatsSql(filterByPlanIds: false));
+
+        // The durations drive the join, so a plan without wait rows keeps its row.
+        Assert.Matches(@"GROUP BY rs\.plan_id \) d /\*.*?\*/ LEFT JOIN \(", sql);
+        Assert.Contains("SELECT d.plan_id,", sql);
     }
 
     [Fact]
