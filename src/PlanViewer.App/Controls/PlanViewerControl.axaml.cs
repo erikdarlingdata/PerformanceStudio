@@ -9,6 +9,7 @@ using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
@@ -693,6 +694,7 @@ public partial class PlanViewerControl : UserControl
         _label = label;
         _queryText = queryText;
         LastLoadError = null;
+        RunMessageBanner.IsVisible = false;
 
         // Query text stored for copy/repro but no longer shown in a
         // separate expander — it's already visible in the Statements grid.
@@ -831,6 +833,18 @@ public partial class PlanViewerControl : UserControl
         UpdatePlanButtons();
     }
 
+    /// <summary>
+    /// Shows a message over the plan about the run that captured it: a failure after some plans
+    /// came back (red), or a transaction that was rolled back.
+    /// </summary>
+    internal void ShowRunMessage(string message, bool isError)
+    {
+        RunMessageText.Text = message;
+        RunMessageText[!TextBlock.ForegroundProperty] =
+            new DynamicResourceExtension(isError ? "ErrorBrush" : "ForegroundBrush");
+        RunMessageBanner.IsVisible = true;
+    }
+
     public void Clear()
     {
         PlanSessionManager.Instance.Unregister(_mcpSessionId);
@@ -846,6 +860,7 @@ public partial class PlanViewerControl : UserControl
         LastLoadError = null;
         ShowEmptyState("No Plan Loaded", null);
         InsightsPanel.IsVisible = false;
+        RunMessageBanner.IsVisible = false;
         CostText.Text = "";
         ToolTip.SetTip(CostText, null);
         ConfigNoticeText.IsVisible = false;

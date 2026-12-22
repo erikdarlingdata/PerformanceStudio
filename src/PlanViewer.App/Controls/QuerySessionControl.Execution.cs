@@ -113,9 +113,8 @@ public partial class QuerySessionControl : UserControl
         try
         {
             var sw = Stopwatch.StartNew();
-            string? planXml;
 
-            planXml = await CapturePlan(connectionString, origin.Database!, queryText,
+            var (planXml, failure) = await CaptureOrFailureAsync(connectionString, origin.Database!, queryText,
                 planXml: null, estimated, IsAzureServer(origin.Connection), ct);
 
             sw.Stop();
@@ -129,12 +128,15 @@ public partial class QuerySessionControl : UserControl
             if (string.IsNullOrEmpty(planXml))
             {
                 progress.ShowOutcome($"No plan returned ({sw.Elapsed.TotalSeconds:F1}s)");
+                ReportRollback(ct);
                 return;
             }
 
             // Replace loading content with the plan viewer
             SetStatus($"{planType} plan captured ({sw.Elapsed.TotalSeconds:F1}s)");
-            ShowCapturedPlan(loadingTab, planXml, tabLabel, queryText, origin: origin);
+            var shown = ShowCapturedPlan(loadingTab, planXml, tabLabel, queryText, origin: origin);
+            if (failure != null) shown.ShowRunMessage(failure, isError: true);
+            ReportRollback(ct);
         }
         catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct))
         {
@@ -171,7 +173,7 @@ public partial class QuerySessionControl : UserControl
     /// needing a SQL Server to produce some. The half of these paths that reaches out to a server
     /// is above this; everything that decides what the user ends up looking at is here.</para>
     /// </summary>
-    internal void ShowCapturedPlan(TabItem planTab, string planXml, string tabLabel, string queryText,
+    internal PlanViewerControl ShowCapturedPlan(TabItem planTab, string planXml, string tabLabel, string queryText,
         string? sourceDatabase = null, PlanOrigin? origin = null)
     {
         var viewer = new PlanViewerControl();
@@ -192,6 +194,7 @@ public partial class QuerySessionControl : UserControl
            On a view the refresh reads a null SelectedDocument and keeps everything disabled;
            that is the Q2 gate and nothing may write these buttons around it. */
         UpdatePlanTabButtonState();
+        return viewer;
     }
 
     /// <summary>
@@ -263,7 +266,7 @@ public partial class QuerySessionControl : UserControl
         /* Show confirmation dialog */
         var confirmed = await (ConfirmRun ?? ((title, message) => ShowConfirmationDialog(title, message)))(
             "Get Actual Plan",
-            $"The query will execute in [{database}] on {origin.Connection.ServerName} with SET STATISTICS XML ON to capture the actual plan.\n\nAll data results will be discarded.\n\nContinue?");
+            $"The query will execute in [{database}] on {origin.Connection.ServerName} with SET STATISTICS XML ON to capture the actual plan.\n\n{RunWarning.For(queryText)}\n\nContinue?");
 
         if (!confirmed) return;
 
@@ -285,7 +288,7 @@ public partial class QuerySessionControl : UserControl
         try
         {
             var sw = Stopwatch.StartNew();
-            var actualPlanXml = await CapturePlan(connectionString, database, queryText,
+            var (actualPlanXml, failure) = await CaptureOrFailureAsync(connectionString, database, queryText,
                 planXml, estimated: false, IsAzureServer(origin.Connection), ct);
 
             sw.Stop();
@@ -296,6 +299,7 @@ public partial class QuerySessionControl : UserControl
             if (string.IsNullOrEmpty(actualPlanXml))
             {
                 progress.ShowOutcome($"No actual plan returned ({sw.Elapsed.TotalSeconds:F1}s)");
+                ReportRollback(ct);
                 return;
             }
 
@@ -303,7 +307,9 @@ public partial class QuerySessionControl : UserControl
 
             // Carry the origin forward, so a second Get Actual Plan on THIS tab (the one just
             // captured) still runs where the first one did (E1, #819).
-            ShowCapturedPlan(loadingTab, actualPlanXml, tabLabel, queryText, viewer.SourceDatabase, origin);
+            var shown = ShowCapturedPlan(loadingTab, actualPlanXml, tabLabel, queryText, viewer.SourceDatabase, origin);
+            if (failure != null) shown.ShowRunMessage(failure, isError: true);
+            ReportRollback(ct);
         }
         catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct))
         {
@@ -326,16 +332,52 @@ public partial class QuerySessionControl : UserControl
     internal delegate Task<string?> PlanCapture(string connectionString, string database, string queryText,
         string? planXml, bool estimated, bool isAzureSqlDb, CancellationToken cancellationToken);
 
-    internal PlanCapture CapturePlan { get; set; } = CaptureFromServerAsync;
+    private PlanCapture? _capturePlan;
 
-    private static async Task<string?> CaptureFromServerAsync(string connectionString, string database,
+    internal PlanCapture CapturePlan
+    {
+        get => _capturePlan ??= CaptureFromServerAsync;
+        set => _capturePlan = value;
+    }
+
+    private async Task<string?> CaptureFromServerAsync(string connectionString, string database,
         string queryText, string? planXml, bool estimated, bool isAzureSqlDb, CancellationToken cancellationToken)
         => estimated
             ? await EstimatedPlanExecutor.GetEstimatedPlanAsync(
                 connectionString, database, queryText, timeoutSeconds: 0, cancellationToken)
             : await ActualPlanExecutor.ExecuteForActualPlanAsync(
                 connectionString, database, queryText, planXml, isolationLevel: null,
-                isAzureSqlDb: isAzureSqlDb, timeoutSeconds: 0, cancellationToken);
+                isAzureSqlDb: isAzureSqlDb, timeoutSeconds: 0, cancellationToken,
+                transactionRolledBack: () => NoteRolledBack(cancellationToken));
+
+    /* A run that failed after plans came back still shows them, with the failure over them. One
+       with no plan to show throws on, to the loading tab. */
+    private async Task<(string? PlanXml, string? Failure)> CaptureOrFailureAsync(string connectionString,
+        string database, string queryText, string? planXml, bool estimated, bool isAzureSqlDb,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await CapturePlan(connectionString, database, queryText, planXml, estimated,
+                isAzureSqlDb, cancellationToken), null);
+        }
+        catch (CaptureFailedException ex) when (ex.PlanXml != null && !cancellationToken.IsCancellationRequested)
+        {
+            return (ex.PlanXml, ex.Message);
+        }
+    }
+
+    /* The run whose script left a transaction open. Kept by its token, so that only that run
+       reports it. */
+    private CancellationToken? _rolledBackRun;
+
+    internal void NoteRolledBack(CancellationToken run) => _rolledBackRun = run;
+
+    private void ReportRollback(CancellationToken run)
+    {
+        if (_rolledBackRun == run)
+            ShowSaveNotice(ActualPlanExecutor.OpenTransactionRolledBack);
+    }
 
     /// <summary>
     /// Stands in for the Get Actual Plan confirmation, so a test can read what it says. Null in

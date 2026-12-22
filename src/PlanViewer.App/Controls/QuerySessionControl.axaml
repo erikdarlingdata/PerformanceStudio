@@ -57,6 +57,7 @@
                            HorizontalAlignment="Right" VerticalAlignment="Center"
                            MaxWidth="240"
                            FontSize="11" Foreground="{DynamicResource ForegroundBrush}"
+                           TextWrapping="Wrap" MaxLines="2"
                            TextTrimming="CharacterEllipsis" Margin="8,0,0,0"/>
                 <!-- Overflow chevron. Docked rather than sitting in the scrolled row, so it is the
                      one thing that cannot scroll out of reach — the whole point of it is to be the

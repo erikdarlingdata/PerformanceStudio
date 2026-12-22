@@ -488,7 +488,7 @@ public static class ReproScriptBuilder
     /// Query text like "(@p1 int, @p2 nvarchar(50))SELECT ..." becomes "SELECT ...".
     /// The list is found by the same parser that keeps parameter substitution out of it.
     /// </summary>
-    private static string StripParameterPrefix(string queryText)
+    internal static string StripParameterPrefix(string queryText)
     {
         /* No list (0), or a list that never closes (-1): the text stays as it is, as before. */
         var bodyStart = ParameterSubstitution.DeclarationListEnd(queryText);

@@ -73,7 +73,8 @@ public static class ConfirmationDialog
         {
             Title = title,
             Width = 460,
-            Height = 260,
+            /* Grows with its message: at a fixed 260 a long one pushed the buttons out of view. */
+            SizeToContent = SizeToContent.Height,
             MinWidth = 460,
             MinHeight = 260,
             Icon = owner.Icon,

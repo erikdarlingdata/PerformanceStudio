@@ -21,7 +21,7 @@ namespace PlanViewer.Core.Tests;
 /// not to whatever the session is connected to now (#819). Nothing here dials anything: the
 /// connect and capture steps are answered by the session's seams.
 /// </summary>
-public class SessionPlanOriginTests
+public partial class SessionPlanOriginTests
 {
     private const string ServerA = "tcp:127.0.0.1,1";
     private const string ServerB = "tcp:127.0.0.1,2";
