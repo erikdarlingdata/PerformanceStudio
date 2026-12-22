@@ -985,7 +985,7 @@ public class ScratchBufferPersistenceTests
     /// phantom tab in an unrelated test, and a leaked buffer file would be "swept" by that
     /// test's window, hiding a real sweep bug or inventing one.
     /// </summary>
-    private static void ResetScratchState()
+    internal static void ResetScratchState()
     {
         var settings = AppSettingsService.Load();
         settings.OpenTabs.Clear();

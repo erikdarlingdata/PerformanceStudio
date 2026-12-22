@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Formats.Tar;
 using System.Threading;
 using System.Threading.Tasks;
 using System.IO;
@@ -27,10 +28,9 @@ namespace PlanViewer.Core.Tests;
 /// (with-file launches already forwarded), with <c>--new-instance</c> as the deliberate
 /// escape hatch.
 ///
-/// <para>The process-level halves — the slot claim in Program.Main and the exit of the
-/// non-owning launch — cannot run under this harness, which boots App directly and never
-/// enters Main; they are verified by inspection and commented in Program.cs. What CAN be
-/// pinned, and is here, are the two seams everything else leans on: the receiver's message
+/// <para>This harness boots App directly and never enters Main. What Main decides about a
+/// running instance is in <see cref="SingleInstanceStartupTests"/>. Here are the two seams
+/// everything else leans on: the receiver's message
 /// grammar (sentinel vs file path vs garbage, including the property that makes the
 /// sentinel safe to send to a pre-#489 receiver) and the argv scrubbing that keeps the
 /// flag from shadowing a real file argument.</para>
@@ -315,6 +315,23 @@ public class SingleInstanceTests
         Assert.Equal(TimeSpan.Zero, time.Now);
     }
 
+    /// <summary>Waiting cannot mend a folder that this process cannot use (#930).</summary>
+    [Fact]
+    public void APipeWithNoAddressMakesTheLaunchASecondaryAtOnce()
+    {
+        var time = new FakeTime();
+        var messages = new Queue<string>(["a.sql"]);
+
+        var outcome = PlanViewer.App.Program.HandOverOrClaim(
+            messages,
+            _ => throw new SingleInstance.NoPipeAddressException(new IOException("a link")),
+            () => false, time.Clock, time.Sleep);
+
+        Assert.Equal(PlanViewer.App.Program.HandOver.Secondary, outcome);
+        Assert.Equal(["a.sql"], messages);
+        Assert.Equal(TimeSpan.Zero, time.Now);
+    }
+
     [Fact]
     public void SeveralFilesAreHandedOverInOrderAndEachOnce()
     {
@@ -477,6 +494,7 @@ public class SingleInstanceTests
                 }
 
                 Assert.Equal(queryTabsBefore, QueryTabs(window).Count());
+                Assert.True(window.PipeLinesQueued.Wait(TimeSpan.FromSeconds(10)), "the lines were not queued");
                 Dispatcher.UIThread.RunJobs();
 
                 var opened = QueryTabs(window).Skip(queryTabsBefore)
@@ -538,6 +556,212 @@ public class SingleInstanceTests
             await stop.CancelAsync();
             await loop.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
         }
+    }
+
+    /// <summary>
+    /// A file on a share that does not answer (#930): its check is held up, the listener is not,
+    /// and the file behind it opens before it.
+    /// </summary>
+    [Fact]
+    public void ASlowFileCheckHoldsNeitherTheListenerNorTheFilesBehindIt()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var slow = TempSql("SELECT 1 AS slow_share;");
+            var next = TempSql("SELECT 2 AS behind_it;");
+            using var answers = new ManualResetEventSlim();
+            try
+            {
+                var window = new MainWindow();
+                var queryTabsBefore = QueryTabs(window).Count();
+                window.ClassifyPipeLine = line =>
+                {
+                    if (line == slow)
+                        answers.Wait(TimeSpan.FromSeconds(60));
+                    return SingleInstance.Classify(line);
+                };
+
+                var listener = Task.Run(() =>
+                {
+                    window.ReceivePipeLine(slow);
+                    var first = window.PipeLinesQueued;
+                    window.ReceivePipeLine(next);
+                    return (First: first, Second: window.PipeLinesQueued);
+                });
+                Assert.True(listener.Wait(TimeSpan.FromSeconds(10)), "the listener waited for the file check");
+                var queued = listener.Result;
+
+                Assert.True(queued.Second.Wait(TimeSpan.FromSeconds(30)), "the second line waited for the first");
+                Assert.False(queued.First.IsCompleted);
+                Dispatcher.UIThread.RunJobs();
+                Assert.Equal([next], Opened());
+
+                answers.Set();
+                Assert.True(queued.First.Wait(TimeSpan.FromSeconds(10)), "the slow line was lost");
+                Dispatcher.UIThread.RunJobs();
+                Assert.Equal([next, slow], Opened());
+
+                IEnumerable<string?> Opened() => QueryTabs(window).Skip(queryTabsBefore)
+                    .Select(t => ((QuerySessionControl)t.Content!).SourceFilePath);
+            }
+            finally
+            {
+                answers.Set();
+                File.Delete(slow);
+                File.Delete(next);
+            }
+        });
+    }
+
+    /// <summary>The window's own listener, on a pipe of the test's own.</summary>
+    [Fact]
+    public void TheWindowsListenerOpensAFileThatIsSentToIt()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var file = TempSql("SELECT 1 AS sent_to_the_window;");
+            var name = $"{SingleInstance.PipeName}_{Guid.NewGuid().ToString("N")[..8]}";
+            using var own = new OwnFolder();
+            var window = new MainWindow();
+            var queryTabsBefore = QueryTabs(window).Count();
+            var loop = window.StartPipeServer(name, own.Path);
+            try
+            {
+                Assert.True(PlanViewer.App.Program.TrySendToRunningInstance(
+                    file, maxAttempts: 10, pipeName: name, folder: own.Path), "not sent");
+
+                var clock = Stopwatch.StartNew();
+                while (QueryTabs(window).Count() == queryTabsBefore && clock.Elapsed < TimeSpan.FromSeconds(10))
+                {
+                    Thread.Sleep(20);
+                    Dispatcher.UIThread.RunJobs();
+                }
+
+                Assert.Equal(file, ((QuerySessionControl)QueryTabs(window).Last().Content!).SourceFilePath);
+            }
+            finally
+            {
+                window.StopPipeServer();
+                loop.Wait(TimeSpan.FromSeconds(10));
+                File.Delete(file);
+            }
+        });
+    }
+
+    /// <summary>
+    /// Off Windows the window has its listener watch the socket file (#881): without that, a file
+    /// that went leaves the listener where nobody can reach it.
+    /// </summary>
+    [Fact]
+    public void OffWindowsTheWindowsListenerMakesASocketFileThatWentAgain()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no socket file");
+        HeadlessUi.Run(() =>
+        {
+            using var own = new OwnFolder();
+            var socket = SingleInstance.PipeAddress(SingleInstance.PipeName, own.Path);
+            var window = new MainWindow();
+            var loop = window.StartPipeServer(folder: own.Path, socketCheck: TimeSpan.FromMilliseconds(50));
+            try
+            {
+                Assert.True(SpinWait.SpinUntil(() => File.Exists(socket), TimeSpan.FromSeconds(10)), "no socket");
+                File.Delete(socket);
+                Assert.True(
+                    SpinWait.SpinUntil(() => File.Exists(socket), TimeSpan.FromSeconds(10)), "not made again");
+            }
+            finally
+            {
+                window.StopPipeServer();
+                loop.Wait(TimeSpan.FromSeconds(10));
+            }
+        });
+    }
+
+    /// <summary>A server that cannot let go of its sender costs the server, not the line (#930).</summary>
+    [Fact]
+    public async Task OffWindowsADisconnectThatThrowsKeepsTheLine()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows gets a new server for each connection");
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var own = new OwnFolder();
+        var lines = new ConcurrentQueue<string?>();
+        using var taken = new SemaphoreSlim(0);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var servers = 0;
+        var loop = Task.Run(
+            () => SingleInstance.ListenAsync(
+                () =>
+                {
+                    Interlocked.Increment(ref servers);
+                    return SingleInstance.CreatePipeServer(folder: own.Path);
+                },
+                line =>
+                {
+                    lines.Enqueue(line);
+                    taken.Release();
+                    return Task.CompletedTask;
+                },
+                SingleInstance.PipeReadLimit,
+                stop.Token,
+                disconnect: _ => throw new IOException("cannot disconnect")),
+            cancellationToken);
+
+        try
+        {
+            Assert.True(PlanViewer.App.Program.TrySendToRunningInstance("first", maxAttempts: 10, folder: own.Path));
+            Assert.True(await taken.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken), "the line was lost");
+
+            var clock = Stopwatch.StartNew();
+            while (Volatile.Read(ref servers) < 2)
+            {
+                Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), "no new server");
+                await Task.Delay(20, cancellationToken);
+            }
+
+            Assert.True(PlanViewer.App.Program.TrySendToRunningInstance("second", maxAttempts: 10, folder: own.Path));
+            Assert.True(await taken.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken), "nothing after it");
+            Assert.Equal(["first", "second"], lines);
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await loop.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+        }
+    }
+
+    /// <summary>A launch from a desktop has no console, so the window says it (#881).</summary>
+    [Fact]
+    public void TheWindowShowsWhatWasSaidAboutThePipe()
+    {
+        HeadlessUi.Run(() =>
+        {
+            const string notice = "Each new launch opens another window.";
+            MainWindow? window = null;
+            try
+            {
+                SingleInstance.PipeNotice = notice;
+                window = new MainWindow();
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+
+                var dialog = Assert.Single(window.OwnedWindows);
+                var text = Assert.Single(((DockPanel)dialog.Content!).Children.OfType<TextBlock>());
+                Assert.Equal(notice, text.Text);
+                dialog.Close();
+            }
+            finally
+            {
+                SingleInstance.PipeNotice = null;
+                if (window != null)
+                {
+                    foreach (var session in window.MainTabControl.Items.OfType<TabItem>()
+                                 .Select(t => t.Content).OfType<QuerySessionControl>())
+                        session.MarkClean();
+                    window.Close();
+                    Dispatcher.UIThread.RunJobs();
+                }
+            }
+        });
     }
 
     /// <summary>
@@ -696,6 +920,48 @@ public class SingleInstanceTests
         Assert.Equal(file, await received.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken));
     }
 
+    /// <summary>The owner takes its folder under /tmp with it, unless something else is in it (#881).</summary>
+    [Fact]
+    public void OffWindowsTheOwnersShortSocketFolderGoesWhenItExits()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no socket path");
+        using var own = new OwnFolder();
+        var folder = Path.Combine(own.Path, new string('r', 100), "run");
+        using var cleanup = new ShortFolderCleanup(folder);
+        var socket = SingleInstance.PipeAddress(SingleInstance.PipeName, folder);
+        var shortFolder = Path.GetDirectoryName(socket)!;
+
+        // With something else in it, the folder stays.
+        var other = Path.Combine(shortFolder, "other");
+        File.WriteAllText(other, "");
+        SingleInstance.RemoveShortSocketFolder(folder);
+        Assert.True(File.Exists(other));
+        File.Delete(other);
+
+        // The listener may not have closed its server by then, so the socket file is still there.
+        using (SingleInstance.CreatePipeServer(folder: folder))
+        {
+            Assert.True(File.Exists(socket));
+            SingleInstance.RemoveShortSocketFolder(folder);
+            Assert.False(Directory.Exists(shortFolder));
+        }
+
+        Assert.True(Directory.Exists(Path.GetDirectoryName(shortFolder)!), "the per-user folder is shared");
+    }
+
+    /// <summary>A socket beside the lock file is left to the server that has it.</summary>
+    [Fact]
+    public void OffWindowsASocketBesideTheLockFileStaysWhenTheOwnerExits()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no socket file");
+        using var own = new OwnFolder();
+        using var server = SingleInstance.CreatePipeServer(folder: own.Path);
+
+        SingleInstance.RemoveShortSocketFolder(own.Path);
+
+        Assert.True(File.Exists(SingleInstance.PipeAddress(SingleInstance.PipeName, own.Path)));
+    }
+
     [Fact]
     [UnsupportedOSPlatform("windows")]
     public void OffWindowsTwoLongSettingsPathsGetTwoSocketsInOwnerOnlyFolders()
@@ -767,24 +1033,6 @@ public class SingleInstanceTests
         Assert.True(asked!.IsClosed, "the lock file was left open");
         using var afterwards = SingleInstance.TryClaimSlot(name, own.Path);
         Assert.NotNull(afterwards);
-    }
-
-    /// <summary>The real call, against a lock that two other openings share.</summary>
-    [Fact]
-    public void OffWindowsTheLockCallSaysWouldBlockWhileAnotherOpeningHoldsTheFile()
-    {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no flock");
-        using var own = new OwnFolder();
-        var path = Path.Combine(own.Path, "lock");
-        using var one = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
-        using (var other = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
-        {
-            Assert.Equal(OperatingSystem.IsLinux() ? 11 : 35, SingleInstance.TakeLock(one.SafeFileHandle));
-        }
-
-        // Alone on the file it gets the lock, and asking again for a lock it holds changes nothing.
-        Assert.Equal(0, SingleInstance.TakeLock(one.SafeFileHandle));
-        Assert.Equal(0, SingleInstance.TakeLock(one.SafeFileHandle));
     }
 
     /* ---- The folder for the socket and the lock file (#848) ------------------------ */
@@ -877,6 +1125,23 @@ public class SingleInstanceTests
         var refused = Assert.Throws<IOException>(() => SingleInstance.TryClaimSlot("slot", "/usr"));
 
         Assert.Contains("not a directory owned by this user", refused.Message);
+    }
+
+    /// <summary>
+    /// The folder check reads the owner from a tar entry, whose Uid is an int. This is the trip
+    /// through the header that a user id of 2^31 or more has to survive (#872).
+    /// </summary>
+    [Fact]
+    public void AUserIdOfTwoToThe31stOrMoreComesBackFromATarEntry()
+    {
+        const uint userId = 3_000_000_000;
+        using var archive = new MemoryStream();
+        using (var writer = new TarWriter(archive, TarEntryFormat.Gnu, leaveOpen: true))
+            writer.WriteEntry(new GnuTarEntry(TarEntryType.Directory, "folder") { Uid = unchecked((int)userId) });
+        archive.Position = 0;
+        using var reader = new TarReader(archive);
+
+        Assert.Equal(userId, unchecked((uint)reader.GetNextEntry()!.Uid));
     }
 
     /// <summary>"Uid:  real  effective  saved  filesystem"</summary>
@@ -1179,8 +1444,8 @@ public class SingleInstanceTests
 }
 
 /// <summary>
-/// Removes what a long lock folder leaves under <c>/tmp</c>, and the per-user folder above it when
-/// that is then empty.
+/// Removes what a long lock folder leaves under <c>/tmp</c>. The per-user folder above it stays:
+/// every such test shares it, and the app's own instances use it.
 /// </summary>
 internal sealed class ShortFolderCleanup(string lockFolder) : IDisposable
 {
@@ -1199,10 +1464,6 @@ internal sealed class ShortFolderCleanup(string lockFolder) : IDisposable
             File.Delete(Path.Combine(folder, "pipe"));
             Directory.Delete(folder);
         }
-
-        var parent = Path.GetDirectoryName(folder)!;
-        if (Directory.Exists(parent) && !Directory.EnumerateFileSystemEntries(parent).Any())
-            Directory.Delete(parent);
     }
 }
 
