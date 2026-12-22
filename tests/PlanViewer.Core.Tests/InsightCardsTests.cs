@@ -205,6 +205,60 @@ public class InsightCardsTests
     }
 
     [Fact]
+    public void AnEstimatedPlanWithSomeRuntimeFigures_KeepsRuntimeSummary()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var statement = Bare(1).Replace("<QueryPlan>", "<QueryPlan DegreeOfParallelism=\"4\" CachedPlanSize=\"32\">");
+            var (viewer, window) = Show(Plan(statement), 1700);
+
+            Assert.True(Named<Border>(viewer, "RuntimeSummaryCard").IsVisible);
+            Assert.False(Named<TextBlock>(viewer, "RuntimeSummaryEmpty").IsVisible);
+            window.Close();
+        });
+    }
+
+    [Fact]
+    public void AStatementWithLocalVariablesAndNoParameters_KeepsParameters()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var (viewer, window) = Show(Plan(Wrap(1, "SELECT a FROM dbo.t WHERE a = @x", "", "", "")), 1700);
+
+            Assert.True(Named<Border>(viewer, "ParametersCard").IsVisible);
+            window.Close();
+        });
+    }
+
+    /// <summary>In a card that takes the strip's spare width, each value starts where its header does, and a long value
+    /// uses the width.</summary>
+    [Fact]
+    public void InAWideParametersCard_EachValueStartsUnderItsHeader()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var longValue = "(N'" + new string('x', 60) + "')";
+            var statement = Statement(1, false, true, false)
+                .Replace("ParameterCompiledValue=\"(1)\"", $"ParameterCompiledValue=\"{longValue}\" ParameterRuntimeValue=\"(1)\"");
+            var (viewer, window) = Show(Plan(statement), 1700);
+            Named<Expander>(viewer, "InsightsExpander").IsExpanded = true;
+            Settle(window);
+
+            var grid = Named<StackPanel>(viewer, "ParametersContent").Children.OfType<Grid>().Single();
+            var cells = grid.Children.OfType<TextBlock>().ToList();
+            var headers = cells.Where(c => Grid.GetRow(c) == 0).ToDictionary(Grid.GetColumn, c => c.Bounds.X);
+            Assert.Equal(4, headers.Count);
+            Assert.All(cells.Where(c => Grid.GetRow(c) > 0),
+                c => Assert.Equal(headers[Grid.GetColumn(c)], c.Bounds.X, 0.5));
+
+            var value = cells.Single(c => c.Text == longValue);
+            Assert.True(value.Bounds.Width > 200, $"the long value is {value.Bounds.Width} px wide");
+            Assert.Equal(longValue, ToolTip.GetTip(value));
+            window.Close();
+        });
+    }
+
+    [Fact]
     public void TheStatementList_LeavesAZeroCountBlank_AndSortsItAsZero()
     {
         HeadlessUi.Run(() =>

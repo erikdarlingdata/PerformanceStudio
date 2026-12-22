@@ -25,8 +25,8 @@ namespace PlanViewer.App.Services;
 /// </summary>
 internal static partial class AdviceContentBuilder
 {
-    /* Every colour on the card path is a design token. The literals in AdviceContentBuilder.cs
-       belong to the text renderer and are deliberately not reused here. */
+    /* The card path's own colours. Those it shares with the text renderer are in
+       AdviceContentBuilder.cs. All of them are design tokens. */
     private static readonly SolidColorBrush CardSurfaceBrush = FromTheme("BackgroundLightBrush", "#22252D");
     private static readonly SolidColorBrush ChipGroundBrush = FromTheme("BackgroundDarkBrush", "#15171C");
     private static readonly SolidColorBrush AccentTokenBrush = FromTheme("AccentBrush", "#2eaef1");
@@ -35,7 +35,9 @@ internal static partial class AdviceContentBuilder
 
     /// <summary>
     /// Statement count up to which every card opens expanded. Past it the reader is scrolling a
-    /// list, not reading a report, and wants the titles first.
+    /// list, not reading a report, and wants the titles first. The closed cards hide the finding
+    /// titles, so past it the header strip lists the finding types and each card counts its info
+    /// findings.
     /// </summary>
     private const int ExpandedByDefaultCeiling = 3;
 
@@ -43,12 +45,12 @@ internal static partial class AdviceContentBuilder
     {
         var panel = new StackPanel { Margin = new Avalonia.Thickness(4, 0) };
 
-        panel.Children.Add(BuildHeaderStrip(analysis));
+        var expanded = analysis.Statements.Count <= ExpandedByDefaultCeiling;
+        panel.Children.Add(BuildHeaderStrip(analysis, listFindingTypes: !expanded));
 
         /* Operator ids restart in every statement, so each card wires its own links and hands the
            statement's position along with the number. The header strip holds no node references,
            so it is left out rather than wired with a statement it cannot name. */
-        var expanded = analysis.Statements.Count <= ExpandedByDefaultCeiling;
         for (int i = 0; i < analysis.Statements.Count; i++)
         {
             var card = BuildStatementCard(
@@ -73,9 +75,10 @@ internal static partial class AdviceContentBuilder
     /// carries their totals. With one statement the totals are that statement's own counts, so its
     /// card says them and the strip does not. The context facts are rows rather than chips (#540):
     /// seven neutral facts in identical pills made a row to decode where the old report had a block
-    /// to scan.
+    /// to scan. <paramref name="listFindingTypes"/> adds the finding types, for cards that start
+    /// closed.
     /// </summary>
-    private static Border BuildHeaderStrip(AnalysisResult analysis)
+    private static Border BuildHeaderStrip(AnalysisResult analysis, bool listFindingTypes)
     {
         var body = new StackPanel();
 
@@ -113,6 +116,9 @@ internal static partial class AdviceContentBuilder
         stats.Add(Chip(summary.HasActualStats ? "actual stats" : "estimated plan", QuietTextBrush));
         body.Children.Add(ChipRow(stats));
 
+        if (listFindingTypes && summary.WarningTypes.Count > 0)
+            body.Children.Add(ChipRow(summary.WarningTypes.Select(t => Chip(t, QuietTextBrush)).ToList()));
+
         return new Border
         {
             Background = CardSurfaceBrush,
@@ -142,7 +148,7 @@ internal static partial class AdviceContentBuilder
             }
             .Where(p => !string.IsNullOrWhiteSpace(p))!);
 
-        return version.Length > 0 ? $"{name} — {version}" : name;
+        return version.Length > 0 ? $"{name}, {version}" : name;
     }
 
     /// <summary>
@@ -267,7 +273,8 @@ internal static partial class AdviceContentBuilder
         bool onlyStatement)
     {
         var findings = CollectFindings(stmt);
-        var header = StatementHeader(stmt, ordinal, findings, onlyStatement, out var preview);
+        var header = StatementHeader(
+            stmt, ordinal, findings, onlyStatement, startsClosed: !expandedByDefault, out var preview);
 
         var expander = new Expander
         {
@@ -373,7 +380,7 @@ internal static partial class AdviceContentBuilder
     /// apart from warnings (#917).
     /// </summary>
     private static IEnumerable<Border> FindingCountChips(
-        List<Finding> findings, int missingIndexes, bool includeInfo = true)
+        List<Finding> findings, int missingIndexes, bool includeInfo = true, bool includeNothingFlagged = true)
     {
         var live = findings.Where(f => !f.Warning.IsSuppressed).ToList();
         var critical = live.Count(f => IsSeverity(f.Warning.Severity, "Critical"));
@@ -388,7 +395,7 @@ internal static partial class AdviceContentBuilder
             yield return Chip($"{info:N0} info", SeverityBrush("Info"));
         if (missingIndexes > 0)
             yield return Chip(Plural(missingIndexes, "missing index", "missing indexes"), MissingIndexTokenBrush);
-        if (includeInfo && live.Count == 0 && missingIndexes == 0)
+        if (includeNothingFlagged && live.Count == 0 && missingIndexes == 0)
             yield return Chip("nothing flagged", QuietTextBrush);
     }
 
@@ -399,13 +406,15 @@ internal static partial class AdviceContentBuilder
     ///
     /// <para><paramref name="preview"/> is the statement's first line, for a closed card; null when
     /// the statement has no text. A plan's only statement also says here how many info findings it
-    /// has, or that nothing was flagged, because the header strip does not.</para>
+    /// has, or that nothing was flagged, because the header strip does not. A card that starts
+    /// closed counts its info findings too, to say which card holds them.</para>
     /// </summary>
     private static Control StatementHeader(
         StatementResult stmt,
         int ordinal,
         List<Finding> findings,
         bool onlyStatement,
+        bool startsClosed,
         out SelectableTextBlock? preview)
     {
         var chips = new List<Border>();
@@ -419,7 +428,8 @@ internal static partial class AdviceContentBuilder
         if (stmt.DegreeOfParallelism > 0)
             chips.Add(Chip($"DOP {stmt.DegreeOfParallelism}", QuietTextBrush));
 
-        chips.AddRange(FindingCountChips(findings, stmt.MissingIndexes.Count, includeInfo: onlyStatement));
+        chips.AddRange(FindingCountChips(findings, stmt.MissingIndexes.Count,
+            includeInfo: onlyStatement || startsClosed, includeNothingFlagged: onlyStatement));
 
         var header = new StackPanel { Margin = new Avalonia.Thickness(4, 0, 0, 0) };
         header.Children.Add(new SelectableTextBlock

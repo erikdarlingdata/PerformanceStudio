@@ -77,6 +77,8 @@ PerformanceStudio/
 - Reuse the shared button themes (`AppButton`, `SegmentedButton`).
 - Keep the numbers a DBA needs.
 
+These rules cover new and touched code. T-SQL keywords and setting values (ON, OFF) keep their capitals.
+
 ## Calling native code
 
 **Never call a variadic C function through a plain `DllImport`.** `fcntl`, `open`, `ioctl` and the

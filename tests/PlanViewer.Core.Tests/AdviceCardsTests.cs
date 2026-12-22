@@ -3,12 +3,16 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
+using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.LogicalTree;
 using Avalonia.Media;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Output;
@@ -389,6 +393,112 @@ public class AdviceCardsTests
     }
 
     /// <summary>
+    /// Past the ceiling the cards start closed and hide the finding titles, so the strip lists the
+    /// finding types and each card counts its info findings. At the ceiling neither does.
+    /// </summary>
+    [Fact]
+    public void PastTheCeilingTheStripListsTheTypesAndTheCardsCountTheirInfoFindings()
+    {
+        static AnalysisResult WithFindings(int count)
+        {
+            var statements = Enumerable.Range(0, count)
+                .Select(i => new StatementResult { StatementText = $"SELECT {i};" })
+                .ToArray();
+            statements[0].Warnings.Add(new WarningResult { Severity = "Info", Type = "A listed type", Message = "m" });
+            var result = Result(statements);
+            result.Summary.WarningTypes = new List<string> { "A listed type" };
+            return result;
+        }
+
+        HeadlessUi.Run(() =>
+        {
+            var closed = Show(AdviceContentBuilder.Build("", WithFindings(4)));
+
+            Assert.Contains("A listed type", StripTexts(closed));
+            Assert.Single(HeaderTexts(closed), t => t == "1 info");
+            Assert.DoesNotContain("nothing flagged", HeaderTexts(closed));
+
+            var open = Show(AdviceContentBuilder.Build("", WithFindings(3)));
+
+            Assert.DoesNotContain("A listed type", StripTexts(open));
+            Assert.DoesNotContain("1 info", HeaderTexts(open));
+        });
+    }
+
+    [Fact]
+    public void TheFindingsLabelDoesNotRepeatTheCount()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var texts = Texts(Warned("Critical", "Warning"));
+
+            Assert.Contains("Findings", texts);
+            Assert.DoesNotContain("2 findings", texts);
+        });
+    }
+
+    /// <summary>A double click on a closed card's first line opens the card and leaves it open.</summary>
+    [Fact]
+    public void ADoubleClickOnAClosedCardsFirstLineLeavesItOpen()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var panel = AdviceContentBuilder.Build("", Result(
+                new StatementResult { StatementText = "SELECT something_long_enough FROM t;" }));
+            var window = new Window { Content = panel, Width = 900, Height = 600 };
+            window.Show();
+            window.UpdateLayout();
+            try
+            {
+                var expander = Expanders(panel).Single();
+                expander.IsExpanded = false;
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+
+                var line = Assert.Single(((Control)expander.Header!).GetLogicalDescendants()
+                    .OfType<SelectableTextBlock>(), b => b.Text == "SELECT something_long_enough FROM t;");
+                var point = line.TranslatePoint(new Point(3, line.Bounds.Height / 2), window)!.Value;
+
+                for (var click = 0; click < 2; click++)
+                {
+                    window.MouseDown(point, MouseButton.Left);
+                    window.MouseUp(point, MouseButton.Left);
+                    Dispatcher.UIThread.RunJobs();
+                    window.UpdateLayout();
+
+                    Assert.True(expander.IsExpanded);
+                }
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    /// <summary>The pane's own colours are theme tokens, and each brush has its token's colour.</summary>
+    [Theory]
+    [InlineData("HeaderBrush", "InsightWaitsBrush")]
+    [InlineData("InfoBrush", "InfoBrush")]
+    [InlineData("CodeBrush", "InsightParamsBrush")]
+    [InlineData("OperatorBrush", "PlanOperatorBrush")]
+    [InlineData("SqlKeywordBrush", "SqlKeywordBrush")]
+    [InlineData("SeparatorBrush", "DividerBrush")]
+    [InlineData("CardBackgroundBrush", "TriageBackgroundBrush")]
+    [InlineData("LinkBrush", "LinkBrush")]
+    public void ThePanesColoursComeFromTheTheme(string field, string token)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var brush = (ISolidColorBrush)typeof(AdviceContentBuilder)
+                .GetField(field, BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+
+            Assert.True(Application.Current!.TryGetResource(token, null, out var resource), token);
+            Assert.Equal(Assert.IsAssignableFrom<ISolidColorBrush>(resource).Color, brush.Color);
+        });
+    }
+
+    /// <summary>
     /// A closed card shows the statement's first line, so it can be told apart from the others. An
     /// open card shows the whole statement under the header, so the line is hidden.
     /// </summary>
@@ -539,6 +649,9 @@ public class AdviceCardsTests
                 .Select(b => (b.Child as SelectableTextBlock)?.Text)
                 .ToList();
             Assert.Contains("RCSI ON", chipTexts);
+            var title = Assert.Single(StripTexts(panel), t => t.StartsWith("ASIDELL"));
+            Assert.StartsWith("ASIDELL, ", title);
+            Assert.DoesNotContain("—", title);
             Assert.DoesNotContain(chipTexts, t => t != null && t.Contains("MAXDOP"));
             Assert.DoesNotContain(chipTexts, t => t != null && t.Contains("compat"));
 

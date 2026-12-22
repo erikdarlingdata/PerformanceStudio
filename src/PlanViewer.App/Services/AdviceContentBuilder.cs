@@ -17,35 +17,29 @@ namespace PlanViewer.App.Services;
 /// </summary>
 internal static partial class AdviceContentBuilder
 {
-    /* Colours resolve from the design tokens (DarkTheme.axaml) wherever a token means the same
-       thing, so this window cannot drift from the app again; the fallbacks match the tokens byte
-       for byte. The card path adds no literals of its own — see AdviceContentBuilder.Cards.cs.
-
-       What is still literal below is this pane's own presentation palette — the SQL keyword blue,
-       the operator purple, the code green, the link blue, the triage card's ground and the section
-       rule — and none of them has a token to resolve to. Inventing one means editing
-       DarkTheme.axaml, which is a change to the app's palette rather than to this window. */
+    /* Colours resolve from the design tokens (DarkTheme.axaml), so this window cannot drift from
+       the app. The fallbacks match the tokens byte for byte. */
     private static SolidColorBrush FromTheme(string key, string fallbackHex) =>
         Avalonia.Application.Current?.TryGetResource(key, null, out var value) == true
             && value is SolidColorBrush brush
             ? brush
             : new SolidColorBrush(Color.Parse(fallbackHex));
 
-    private static readonly SolidColorBrush HeaderBrush = new(Color.Parse("#4FA3FF"));
+    private static readonly SolidColorBrush HeaderBrush = FromTheme("InsightWaitsBrush", "#4FA3FF");
     private static readonly SolidColorBrush CriticalBrush = FromTheme("ErrorBrush", "#E57373");
     private static readonly SolidColorBrush WarningBrush = FromTheme("WarningBrush", "#FFB347");
-    private static readonly SolidColorBrush InfoBrush = new(Color.Parse("#6BB5FF"));
+    private static readonly SolidColorBrush InfoBrush = FromTheme("InfoBrush", "#6BB5FF");
     private static readonly SolidColorBrush LabelBrush = FromTheme("ForegroundBrush", "#E4E6EB");
     private static readonly SolidColorBrush ValueBrush = FromTheme("ForegroundBrush", "#E4E6EB");
-    private static readonly SolidColorBrush CodeBrush = new(Color.Parse("#7BCF7B"));
+    private static readonly SolidColorBrush CodeBrush = FromTheme("InsightParamsBrush", "#7BCF7B");
     /* Subordinate text: stats under an operator, the detail lines of a warning, a wait's label.
        This was #E4E6EB — the full-strength foreground under a name promising the opposite, so
        "muted" detail was painted in exactly the same ink as the value it sat under. */
     private static readonly SolidColorBrush MutedBrush = FromTheme("ForegroundMutedBrush", "#B0B6C0");
-    private static readonly SolidColorBrush OperatorBrush = new(Color.Parse("#C792EA"));
-    private static readonly SolidColorBrush SqlKeywordBrush = new(Color.Parse("#569CD6"));
-    private static readonly SolidColorBrush SeparatorBrush = new(Color.Parse("#2A2D35"));
-    private static readonly SolidColorBrush CardBackgroundBrush = new(Color.Parse("#1A2233"));
+    private static readonly SolidColorBrush OperatorBrush = FromTheme("PlanOperatorBrush", "#C792EA");
+    private static readonly SolidColorBrush SqlKeywordBrush = FromTheme("SqlKeywordBrush", "#569CD6");
+    private static readonly SolidColorBrush SeparatorBrush = FromTheme("DividerBrush", "#2A2D35");
+    private static readonly SolidColorBrush CardBackgroundBrush = FromTheme("TriageBackgroundBrush", "#1A2233");
     private static readonly FontFamily MonoFont = new("Consolas, Menlo, monospace");
 
     private const double MaxBarWidth = 200.0;
@@ -84,7 +78,7 @@ internal static partial class AdviceContentBuilder
     // Matches "Node N" or "(Node N)" references in text
     private static readonly Regex NodeRefRegex = new(@"(?<=\(?)\bNode\s+(\d+)\b(?=\)?)", RegexOptions.Compiled);
 
-    private static readonly SolidColorBrush LinkBrush = new(Color.Parse("#4FC3F7"));
+    private static readonly SolidColorBrush LinkBrush = FromTheme("LinkBrush", "#4FC3F7");
     private static readonly Avalonia.Input.Cursor HandCursor = new(Avalonia.Input.StandardCursorType.Hand);
 
     public static StackPanel Build(string content)
