@@ -43,26 +43,9 @@ public partial class PlanViewerControl : UserControl
            statement's operators, and a panel hidden for lack of width would come back with it. */
         ClosePropertiesPanel();
 
-        if (statement.RootNode == null) return;
+        DrawOperatorTree(statement);
 
-        // Layout
-        PlanLayoutEngine.Layout(statement);
-        var (width, height) = PlanLayoutEngine.GetExtents(statement.RootNode);
-        PlanCanvas.Width = width;
-        PlanCanvas.Height = height;
-
-        // Render edges first (behind nodes)
-        var divergenceLimit = Math.Max(2.0, AppSettingsService.Load().AccuracyRatioDivergenceLimit);
-        RenderEdges(statement.RootNode, divergenceLimit);
-
-        /* Render nodes. The root carries the badge, so it takes the findings the statement list counts for this
-           statement: its own and every operator's, without the suppressed ones. */
-        var findings = statement.PlanWarnings.ToList();
-        CollectWarnings(statement.RootNode, findings);
-        findings.RemoveAll(w => w.IsSuppressed);
-        RenderNodes(statement.RootNode, divergenceLimit, findings);
-
-        // Update banners
+        /* The rest runs for a statement with no operator tree too, so nothing of the previous statement stays. */
         ShowMissingIndexes(statement.MissingIndexes);
         ShowParameters(statement);
         ShowWaitStats(statement);
@@ -81,6 +64,35 @@ public partial class PlanViewerControl : UserControl
         // Update minimap if visible
         if (MinimapPanel.IsVisible)
             Avalonia.Threading.Dispatcher.UIThread.Post(RenderMinimap, Avalonia.Threading.DispatcherPriority.Loaded);
+    }
+
+    /// <summary>Lays the statement's operators out on the canvas. A statement with no operator tree leaves the canvas
+    /// empty and without a size.</summary>
+    private void DrawOperatorTree(PlanStatement statement)
+    {
+        if (statement.RootNode == null)
+        {
+            PlanCanvas.Width = 0;
+            PlanCanvas.Height = 0;
+            return;
+        }
+
+        // Layout
+        PlanLayoutEngine.Layout(statement);
+        var (width, height) = PlanLayoutEngine.GetExtents(statement.RootNode);
+        PlanCanvas.Width = width;
+        PlanCanvas.Height = height;
+
+        // Render edges first (behind nodes)
+        var divergenceLimit = Math.Max(2.0, AppSettingsService.Load().AccuracyRatioDivergenceLimit);
+        RenderEdges(statement.RootNode, divergenceLimit);
+
+        /* Render nodes. The root carries the badge, so it takes the findings the statement list counts for this
+           statement: its own and every operator's, without the suppressed ones. */
+        var findings = statement.PlanWarnings.ToList();
+        CollectWarnings(statement.RootNode, findings);
+        findings.RemoveAll(w => w.IsSuppressed);
+        RenderNodes(statement.RootNode, divergenceLimit, findings);
     }
 
     private void RenderNodes(PlanNode node, double divergenceLimit, List<PlanWarning>? statementFindings = null)

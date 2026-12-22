@@ -135,7 +135,9 @@ public partial class MainWindow : Window
 
         compareBtn.Click += (_, _) => ShowCompareDialog(viewer);
 
-        var separator1 = new Border { Classes = { "separator" } };
+        /* The same gap on both sides of this row's dividers, as between its buttons. */
+        var dividerMargin = new Avalonia.Thickness(6, 3);
+        var separator1 = new Border { Classes = { "separator" }, Margin = dividerMargin };
 
         /* The label is held separately because the click handler below swaps the button's text for
            confirmation and then swaps it back. It used to reassign Content wholesale, which with an
@@ -265,7 +267,7 @@ public partial class MainWindow : Window
             await GetActualPlanFromFile(viewer);
         };
 
-        var separator2 = new Border { Classes = { "separator" } };
+        var separator2 = new Border { Classes = { "separator" }, Margin = dividerMargin };
 
         var queryStoreBtn = new Button
         {
@@ -273,7 +275,6 @@ public partial class MainWindow : Window
             Height = 28,
             Padding = new Avalonia.Thickness(10, 0),
             FontSize = 12,
-            Margin = new Avalonia.Thickness(6, 0, 0, 0),
             VerticalContentAlignment = VerticalAlignment.Center,
             HorizontalContentAlignment = HorizontalAlignment.Center,
             Theme = (Avalonia.Styling.ControlTheme)this.FindResource("AppButton")!

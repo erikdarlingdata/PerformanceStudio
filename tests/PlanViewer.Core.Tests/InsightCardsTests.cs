@@ -162,6 +162,33 @@ public class InsightCardsTests
         });
     }
 
+    /// <summary>A plan section with no operator gives a statement no tree. The statement list leaves such a statement out,
+    /// so this renders it directly.</summary>
+    [Fact]
+    public void AStatementWithNoOperatorTree_LeavesNothingOfThePreviousStatement()
+    {
+        HeadlessUi.Run(() =>
+        {
+            const string noTree = "<StmtSimple StatementId=\"2\" StatementText=\"SET NOCOUNT ON\" StatementType=\"SET ON/OFF\">" +
+                "<QueryPlan /></StmtSimple>";
+            var (viewer, window) = Show(Plan(Rich(1), noTree), 1700);
+            var canvas = Named<Canvas>(viewer, "PlanCanvas");
+            Assert.Equal(CardNames.ToList(), Shown(viewer));
+            Assert.Single(((IEnumerable)Named<DataGrid>(viewer, "StatementsGrid").ItemsSource!).Cast<StatementRow>());
+
+            var statement = PlanStatements.EnumerateAll(viewer.CurrentPlan!).ElementAt(1);
+            Assert.Null(statement.RootNode);
+            Invoke(viewer, "RenderStatement", statement);
+            Settle(window);
+
+            Assert.Equal(["ServerContextBorder"], Shown(viewer));
+            Assert.Empty(canvas.Children);
+            Assert.Equal(0, canvas.Width);
+            Assert.Equal(0, canvas.Height);
+            window.Close();
+        });
+    }
+
     [Fact]
     public void AnActualPlanThatLacksFigures_KeepsTheCardsThatSaySo()
     {
@@ -237,6 +264,14 @@ public class InsightCardsTests
             Assert.Equal(2, dividers.Count);
             Assert.All(dividers, d => Assert.Equal(1, d.Bounds.Width));
             Assert.All(dividers, d => Assert.NotNull(d.Background));
+            var row = MainWindow.PlanToolbarRow((DockPanel)content)!.Children;
+            foreach (var divider in dividers)
+            {
+                var at = row.IndexOf(divider);
+                var left = divider.Bounds.X - row[at - 1].Bounds.Right;
+                var right = row[at + 1].Bounds.X - divider.Bounds.Right;
+                Assert.Equal(left, right, 0.5);
+            }
             window.Close();
         });
     }
