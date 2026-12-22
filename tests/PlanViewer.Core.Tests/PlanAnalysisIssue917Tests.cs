@@ -112,7 +112,10 @@ public class PlanAnalysisIssue917Tests
         HeadlessUi.Run(() =>
         {
             var advice = AllText(Show(AdviceContentBuilder.Build("", result)));
-            Assert.Contains("23% parallel efficiency (DOP 8)", advice);
+            // Below the threshold, so it has the warning sign. The DOP is on the header's chip.
+            Assert.Contains("\u26A0 23% parallel efficiency", advice);
+            Assert.Contains("DOP 8", advice);
+            Assert.DoesNotContain("(DOP 8)", advice);
 
             var viewer = new PlanViewerControl();
             var xml = File.ReadAllText(Path.Combine("Plans", "spill_plan.sqlplan"))
@@ -128,6 +131,7 @@ public class PlanAnalysisIssue917Tests
 
     // 4. Warnings and info findings in the Advice header
 
+    /// <summary>With one statement the counts are in its own header, not in the strip.</summary>
     [Fact]
     public void TheHeaderCountsInfoFindingsApartFromWarnings()
     {
@@ -136,12 +140,11 @@ public class PlanAnalysisIssue917Tests
         HeadlessUi.Run(() =>
         {
             var panel = Show(AdviceContentBuilder.Build("", result));
-            var header = Texts((Control)panel.Children[0]);
             var card = Texts((Control)panel.Children[1]);
-            var warnings = Assert.Single(card, t => Regex.IsMatch(t, "^\\d+ warnings?$"));
 
-            Assert.Contains(warnings, header);
-            Assert.Contains(header, t => Regex.IsMatch(t, "^\\d+ info$"));
+            Assert.Single(card, t => Regex.IsMatch(t, "^\\d+ warnings?$"));
+            Assert.Single(card, t => Regex.IsMatch(t, "^\\d+ info$"));
+            Assert.DoesNotContain(Texts((Control)panel.Children[0]), t => Regex.IsMatch(t, "^\\d+ (warnings?|info)$"));
         });
     }
 
