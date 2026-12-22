@@ -261,6 +261,39 @@ public class ComparisonModelTests
         Assert.Equal(ComparisonDirection.Better, logical.Direction);
     }
 
+    [Fact]
+    public void TheWarningsMetricCountsOperatorWarningsAsTheSummaryDoes()
+    {
+        // Three findings on operators, one of them below the root and one more suppressed.
+        var before = Statement(io: (Logical: 400, Physical: 10));
+        before.OperatorTree!.Warnings.Add(Finding("Implicit Conversion"));
+        before.OperatorTree.Children[0].Warnings.Add(Finding("Key Lookup"));
+        before.OperatorTree.Children[0].Warnings.Add(Finding("Spill"));
+        var suppressed = Finding("Scan With Predicate");
+        suppressed.IsSuppressed = true;
+        before.OperatorTree.Children[0].Warnings.Add(suppressed);
+
+        var metric = Metric(
+            Compare(Plan(before), Plan(Statement(io: (Logical: 400, Physical: 10)))), "Warnings");
+
+        Assert.Equal("3", metric.DisplayA);
+        Assert.Equal("0", metric.DisplayB);
+        Assert.Equal("3 resolved", metric.DeltaLabel);
+        Assert.Equal(ComparisonDirection.Better, metric.Direction);
+    }
+
+    [Fact]
+    public void TheWarningsMetricLeavesOutTheWaitFindingsThatHaveTheirOwnRows()
+    {
+        var waited = Statement(warnings: 1, waits: [("CXPACKET", 1)]);
+        waited.Warnings.Add(Finding("Wait: CXPACKET"));
+
+        var metric = Metric(Compare(Plan(Statement(warnings: 1)), Plan(waited)), "Warnings");
+
+        Assert.Equal("1", metric.DisplayB);
+        Assert.Equal("no change", metric.DeltaLabel);
+    }
+
     // --- Statement pairing ---------------------------------------------------------------------
 
     [Fact]
@@ -322,7 +355,83 @@ public class ComparisonModelTests
         Assert.Equal(StatementPresence.Both, only.Presence);
     }
 
+    [Fact]
+    public void ARewrittenStatementStillPairsWhenTheOtherPlanHasMovedOrAddedOne()
+    {
+        // The unchanged statement moved, so the two rewritten ones sit at different positions.
+        var moved = Compare(
+            Plan(
+                Statement(hash: "0x01", text: "select a from t;"),
+                Statement(hash: "0xAA", text: "select 1;")),
+            Plan(
+                Statement(hash: "0xAA", text: "select 1;"),
+                Statement(hash: "0x11", text: "select a from t2;")));
+
+        Assert.Equal(2, moved.Statements.Count);
+        Assert.All(moved.Statements, statement => Assert.Equal(StatementPresence.Both, statement.Presence));
+
+        // Plan B gained a SET ahead of the rewritten query. The query is not paired with the SET.
+        var added = Compare(
+            Plan(Statement(hash: "0x01", text: "select a from t;")),
+            Plan(
+                Statement(hash: "", text: "SET NOCOUNT ON;", type: "SET ON/OFF"),
+                Statement(hash: "0x11", text: "select a from t2;")));
+
+        Assert.Equal(
+            [StatementPresence.Both, StatementPresence.OnlyInB],
+            added.Statements.Select(statement => statement.Presence));
+        Assert.Equal("select a from t;", added.Statements[0].StatementText);
+        Assert.Equal("SET NOCOUNT ON;", added.Statements[1].StatementText);
+    }
+
+    [Fact]
+    public void StatementsOfDifferentKindsAreLeftUnpaired()
+    {
+        var result = Compare(
+            Plan(Statement(hash: "0x01", text: "select a from t;")),
+            Plan(Statement(hash: "0x11", text: "update t set a = 1;", type: "UPDATE")));
+
+        Assert.Equal(
+            [StatementPresence.OnlyInA, StatementPresence.OnlyInB],
+            result.Statements.Select(statement => statement.Presence));
+        Assert.Null(result.Verdict);
+    }
+
     // --- Waits ---------------------------------------------------------------------------------
+
+    [Fact]
+    public void WaitsAgainstAPlanWithNoRuntimeDataReadAsNotMeasured()
+    {
+        var actual = Plan(Statement(elapsedMs: 100, runtime: true, waits: [("CXPACKET", 400)]));
+        var estimated = Plan(Statement());
+
+        var forward = Assert.Single(Compare(actual, estimated).Statements.Single().Waits);
+        Assert.Equal("not measured", forward.DisplayB);
+        Assert.Null(forward.WaitTimeMsB);
+        Assert.Null(forward.DeltaLabel);
+        Assert.Null(forward.DeltaPercent);
+        Assert.Equal(ComparisonDirection.Neutral, forward.Direction);
+
+        var reversed = Assert.Single(Compare(estimated, actual).Statements.Single().Waits);
+        Assert.Equal("not measured", reversed.DisplayA);
+        Assert.Null(reversed.DeltaLabel);
+        Assert.Equal(ComparisonDirection.Neutral, reversed.Direction);
+
+        Assert.Contains("Plan B: not measured", ComparisonFormatter.Compare(actual, estimated, "A", "B"));
+        Assert.Contains("Plan A: not measured", ComparisonFormatter.Compare(estimated, actual, "A", "B"));
+    }
+
+    [Fact]
+    public void AWaitMissingFromARunThatWasMeasuredIsStillEliminated()
+    {
+        var wait = Assert.Single(Compare(
+            Plan(Statement(runtime: true, waits: [("CXPACKET", 400)])),
+            Plan(Statement(runtime: true)))
+            .Statements.Single().Waits);
+
+        Assert.Equal("eliminated", wait.DeltaLabel);
+        Assert.Equal(ComparisonDirection.Better, wait.Direction);
+    }
 
     [Fact]
     public void WaitsArePairedByTypeAndTheUnsharedOnesStillGetARow()
@@ -552,6 +661,9 @@ public class ComparisonModelTests
 
     // --- Construction --------------------------------------------------------------------------
 
+    private static WarningResult Finding(string type) =>
+        new() { Type = type, Severity = "Warning", Message = "x" };
+
     private static ComparisonMetric Metric(ComparisonResult result, string label) =>
         result.Statements.Single().Metrics.Single(metric => metric.Label == label);
 
@@ -599,12 +711,13 @@ public class ComparisonModelTests
         (string Type, long Ms)[]? waits = null,
         (long Logical, long Physical)? io = null,
         bool runtime = false,
-        string text = "select 1;")
+        string text = "select 1;",
+        string type = "SELECT")
     {
         var statement = new StatementResult
         {
             StatementText = text,
-            StatementType = "SELECT",
+            StatementType = type,
             QueryHash = hash,
             EstimatedCost = cost,
             EstimatedRows = rows,

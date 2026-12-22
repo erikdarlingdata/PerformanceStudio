@@ -157,19 +157,33 @@ public static class ComparisonFormatter
         {
             writer.WriteLine();
             writer.WriteLine("  Wait stats:");
+
+            // A side that measured no waits says so. A missing list would read as "it did not wait".
+            var aNotMeasured = statement.Waits.Any(w => w.DisplayA == NotMeasuredValue);
+            var bNotMeasured = statement.Waits.Any(w => w.DisplayB == NotMeasuredValue);
+
             if (statement.OrderedWaitsA.Count > 0)
             {
                 writer.WriteLine("    Plan A:");
                 foreach (var wait in statement.OrderedWaitsA)
                     writer.WriteLine($"      - {wait.WaitType} {MetricFormatter.FormatDuration(wait.WaitTimeMs, provider)}");
             }
-            if (statement.OrderedWaitsA.Count > 0 && statement.OrderedWaitsB.Count > 0)
+            else if (aNotMeasured)
+            {
+                writer.WriteLine($"    Plan A: {NotMeasuredValue}");
+            }
+            if ((statement.OrderedWaitsA.Count > 0 || aNotMeasured) &&
+                (statement.OrderedWaitsB.Count > 0 || bNotMeasured))
                 writer.WriteLine();
             if (statement.OrderedWaitsB.Count > 0)
             {
                 writer.WriteLine("    Plan B:");
                 foreach (var wait in statement.OrderedWaitsB)
                     writer.WriteLine($"      - {wait.WaitType} {MetricFormatter.FormatDuration(wait.WaitTimeMs, provider)}");
+            }
+            else if (bNotMeasured)
+            {
+                writer.WriteLine($"    Plan B: {NotMeasuredValue}");
             }
         }
 
@@ -263,11 +277,15 @@ public static class ComparisonFormatter
         }
 
         // Warning and missing index counts
-        AddCount(metrics, "Warnings", a.Warnings.Count(w => !w.IsSuppressed), b.Warnings.Count(w => !w.IsSuppressed), provider);
+        AddCount(metrics, "Warnings", CountWarnings(a), CountWarnings(b), provider);
         AddCount(metrics, "Missing indexes", a.MissingIndexes.Count, b.MissingIndexes.Count, provider);
 
         var orderedWaitsA = a.WaitStats.OrderByDescending(w => w.WaitTimeMs).ToList();
         var orderedWaitsB = b.WaitStats.OrderByDescending(w => w.WaitTimeMs).ToList();
+
+        // Waits are runtime figures too. A side that lists some has measured them.
+        var aMeasuredWaits = aHasRuntime || orderedWaitsA.Count > 0;
+        var bMeasuredWaits = bHasRuntime || orderedWaitsB.Count > 0;
 
         var (netDirection, netBasis) = NetOf(a, b);
 
@@ -279,7 +297,7 @@ public static class ComparisonFormatter
             Metrics = metrics,
             OrderedWaitsA = orderedWaitsA,
             OrderedWaitsB = orderedWaitsB,
-            Waits = MergeWaits(orderedWaitsA, orderedWaitsB, provider),
+            Waits = MergeWaits(orderedWaitsA, orderedWaitsB, aMeasuredWaits, bMeasuredWaits, provider),
             NetDirection = netDirection,
             NetBasis = netBasis
         };
@@ -430,11 +448,12 @@ public static class ComparisonFormatter
 
     /// <summary>
     /// Pairs the two plans' waits by type for a side-by-side view. Plan A's waits keep their order,
-    /// longest first; types only Plan B waited on follow, in theirs.
+    /// longest first; types only Plan B waited on follow, in theirs. A side that measured no waits
+    /// reads "not measured", and nothing is claimed to be new or eliminated against it.
     /// </summary>
     private static List<ComparisonWait> MergeWaits(
         IReadOnlyList<WaitStatResult> orderedA, IReadOnlyList<WaitStatResult> orderedB,
-        IFormatProvider provider)
+        bool aMeasured, bool bMeasured, IFormatProvider provider)
     {
         var totalsA = TotalsByType(orderedA);
         var totalsB = TotalsByType(orderedB);
@@ -445,7 +464,7 @@ public static class ComparisonFormatter
         foreach (var wait in orderedA.Concat(orderedB))
         {
             if (seen.Add(wait.WaitType))
-                waits.Add(BuildWait(wait.WaitType, totalsA, totalsB, provider));
+                waits.Add(BuildWait(wait.WaitType, totalsA, totalsB, aMeasured, bMeasured, provider));
         }
 
         return waits;
@@ -458,7 +477,7 @@ public static class ComparisonFormatter
 
     private static ComparisonWait BuildWait(
         string waitType, Dictionary<string, long> totalsA, Dictionary<string, long> totalsB,
-        IFormatProvider provider)
+        bool aMeasured, bool bMeasured, IFormatProvider provider)
     {
         var hasA = totalsA.TryGetValue(waitType, out var msA);
         var hasB = totalsB.TryGetValue(waitType, out var msB);
@@ -467,7 +486,11 @@ public static class ComparisonFormatter
         double? deltaPercent = null;
         var direction = ComparisonDirection.Neutral;
 
-        if (hasA && hasB)
+        if (!aMeasured || !bMeasured)
+        {
+            // Nothing to have changed from, as with the metric rows.
+        }
+        else if (hasA && hasB)
         {
             if (msA == msB)
             {
@@ -509,8 +532,10 @@ public static class ComparisonFormatter
             WaitType = waitType,
             WaitTimeMsA = hasA ? msA : null,
             WaitTimeMsB = hasB ? msB : null,
-            DisplayA = hasA ? MetricFormatter.FormatDuration(msA, provider) : AbsentValue,
-            DisplayB = hasB ? MetricFormatter.FormatDuration(msB, provider) : AbsentValue,
+            DisplayA = hasA ? MetricFormatter.FormatDuration(msA, provider)
+                : aMeasured ? AbsentValue : NotMeasuredValue,
+            DisplayB = hasB ? MetricFormatter.FormatDuration(msB, provider)
+                : bMeasured ? AbsentValue : NotMeasuredValue,
             DeltaLabel = deltaLabel,
             DeltaPercent = deltaPercent,
             Direction = direction
@@ -662,17 +687,39 @@ public static class ComparisonFormatter
             }
         }
 
-        // Then the positional fallback for whatever is still unmatched
-        int maxCount = Math.Max(planA.Statements.Count, planB.Statements.Count);
-        for (int i = 0; i < maxCount; i++)
+        /* Pass 3: what is left of each list pairs in order. Pairing by absolute position left a
+           rewritten query as "only in" on both sides once the other plan had one added statement.
+           Only statements of one StatementType pair: a SELECT against an UPDATE compares nothing. */
+        var leftoversB = new Dictionary<string, Queue<int>>(StringComparer.OrdinalIgnoreCase);
+        for (int j = 0; j < planB.Statements.Count; j++)
         {
-            var a = i < planA.Statements.Count && !usedA.Contains(i)
-                ? planA.Statements[i] : null;
-            var b = i < planB.Statements.Count && !usedB.Contains(i)
-                ? planB.Statements[i] : null;
+            if (usedB.Contains(j)) continue;
+            var type = planB.Statements[j].StatementType;
+            if (!leftoversB.TryGetValue(type, out var queue))
+                leftoversB[type] = queue = new Queue<int>();
+            queue.Enqueue(j);
+        }
 
-            if (a != null || b != null)
-                matches.Add(new StatementMatch(a, b));
+        for (int i = 0; i < planA.Statements.Count; i++)
+        {
+            if (usedA.Contains(i)) continue;
+            var a = planA.Statements[i];
+            if (leftoversB.TryGetValue(a.StatementType, out var queue) && queue.Count > 0)
+            {
+                var j = queue.Dequeue();
+                matches.Add(new StatementMatch(a, planB.Statements[j]));
+                usedB.Add(j);
+            }
+            else
+            {
+                matches.Add(new StatementMatch(a, null));
+            }
+        }
+
+        for (int j = 0; j < planB.Statements.Count; j++)
+        {
+            if (!usedB.Contains(j))
+                matches.Add(new StatementMatch(null, planB.Statements[j]));
         }
 
         return matches;
@@ -690,6 +737,10 @@ public static class ComparisonFormatter
     /// <summary>What a side shows when it has no value at all. Text-report rows say "N/A"; this is
     /// for the paired wait rows, which the report does not print.</summary>
     private const string AbsentValue = "—";
+
+    /// <summary>What a wait shows for a side that measured no waits at all, such as an estimated
+    /// plan.</summary>
+    private const string NotMeasuredValue = "not measured";
 
     // The per-metric display shapes. Costs and durations go through the shared
     // MetricFormatter so a number reads the same here as it does in the properties
@@ -725,21 +776,32 @@ public static class ComparisonFormatter
     /// <see cref="OperatorResult.ActualRows"/> only for an operator that had RunTimeInformation, so
     /// a non-null value is presence, whatever the number says.
     /// </summary>
-    private static bool HasOperatorRuntimeData(OperatorResult? root)
+    private static bool HasOperatorRuntimeData(OperatorResult? root) =>
+        Operators(root).Any(node => node.ActualRows != null);
+
+    /// <summary>
+    /// The warnings the analysis summary counts for one statement: its own and its operators',
+    /// without suppressed findings (#651). The "Wait: X" findings are left out, because each wait
+    /// has a row of its own.
+    /// </summary>
+    private static int CountWarnings(StatementResult statement) =>
+        statement.Warnings
+            .Concat(Operators(statement.OperatorTree).SelectMany(node => node.Warnings))
+            .Count(w => !w.IsSuppressed && !w.Type.StartsWith("Wait: ", StringComparison.Ordinal));
+
+    private static IEnumerable<OperatorResult> Operators(OperatorResult? root)
     {
-        if (root == null) return false;
+        if (root == null) yield break;
 
         // An explicit stack: plan trees can be deep (#430).
         var pending = new Stack<OperatorResult>();
         pending.Push(root);
         while (pending.TryPop(out var node))
         {
-            if (node.ActualRows != null) return true;
+            yield return node;
             foreach (var child in node.Children)
                 pending.Push(child);
         }
-
-        return false;
     }
 
     private static (long logicalReads, long physicalReads) SumTreeIO(OperatorResult? root)
