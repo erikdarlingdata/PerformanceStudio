@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 
 namespace PlanViewer.Core.Services;
 
@@ -38,18 +39,37 @@ public sealed class ServerUtcOffset
     /// Takes the zone the server named, if this machine knows the id and the zone's offset at
     /// <paramref name="utcNow"/> is the offset the server reported (<see cref="Minutes"/>). A zone
     /// with another offset is not that server's zone. Otherwise the holder stays as it is.
+    ///
+    /// <para>A server can have automatic clock changes turned off, and then keeps one offset all
+    /// year. The registry read on versions before SQL Server 2022 sees that and names no zone.
+    /// CURRENT_TIMEZONE_ID() does not say, so such a server on a newer version, connected while its
+    /// offset is the zone's, takes the zone and shows the other season's times an hour off.</para>
     /// </summary>
-    public void UseTimeZone(string? zoneId, DateTime utcNow)
+    public void UseTimeZone(string? zoneId, DateTime utcNow) =>
+        UseTimeZone(zoneId, utcNow, id => TimeZoneInfo.TryFindSystemTimeZoneById(id, out var zone) ? zone : null);
+
+    /// <summary>The same with the lookup passed in, so that a test needs no zone data from the OS.</summary>
+    internal void UseTimeZone(string? zoneId, DateTime utcNow, Func<string, TimeZoneInfo?> findZone)
     {
         // A registry string can carry a terminator and whatever followed it.
         var id = zoneId?.Split('\0')[0].Trim();
-        if (string.IsNullOrEmpty(id) || !TimeZoneInfo.TryFindSystemTimeZoneById(id, out var zone))
+        if (id == null || !IsZoneId(id) || findZone(id) is not { } zone)
             return;
 
         var now = new DateTimeOffset(DateTime.SpecifyKind(utcNow, DateTimeKind.Utc));
         if (zone.GetUtcOffset(now).TotalMinutes == Minutes)
             TimeZone = zone;
     }
+
+    /// <summary>
+    /// Windows zone ids are letters, digits, spaces and <c>. + - ( )</c>. The id is the server's
+    /// reply, and off Windows the lookup reads it as a name under the zone data folder, so anything
+    /// that could be read as a path is turned away first.
+    /// </summary>
+    private static bool IsZoneId(string id) =>
+        id.Length > 0
+        && !id.Contains("..", StringComparison.Ordinal)
+        && id.All(c => char.IsAsciiLetterOrDigit(c) || " .+-()".Contains(c));
 
     /// <summary>A UTC time as the server's clock showed it.</summary>
     public DateTime ToServerTime(DateTime utcTime)

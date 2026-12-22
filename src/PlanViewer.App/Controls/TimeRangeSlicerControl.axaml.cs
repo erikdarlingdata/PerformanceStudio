@@ -81,6 +81,15 @@ public partial class TimeRangeSlicerControl : UserControl
     /// </summary>
     public ServerUtcOffset ServerOffset { get; set; } = new();
 
+    /// <summary>
+    /// What one end's pickers were filled with, and the UTC time behind it. On the night the clocks
+    /// go back a wall time happens twice, so reading an untouched picker back can land an hour off.
+    /// </summary>
+    private readonly record struct PickerFill(TimeDisplayMode Mode, DateTime? Wall, DateTime Utc);
+
+    private PickerFill _startFill;
+    private PickerFill _endFill;
+
     public TimeRangeSlicerControl()
     {
         _activeFilterTag = AppSettingsService.Load().QueryStoreDefaultTimeRange;
@@ -282,18 +291,9 @@ public partial class TimeRangeSlicerControl : UserControl
     {
         if (_data.Count < 2) { DateTimePopup.IsOpen = false; return; }
 
-        var startDate = StartDatePicker.SelectedDate;
-        var startTime = StartTimePicker.SelectedTime;
-        var endDate = EndDatePicker.SelectedDate;
-        var endTime = EndTimePicker.SelectedTime;
-
-        // Convert display time back to UTC. Null until both halves of a bound are present.
-        DateTime? startUtc = startDate.HasValue
-            ? ConvertFromDisplay(startDate.Value.Date + (startTime ?? TimeSpan.Zero))
-            : null;
-        DateTime? endUtc = endDate.HasValue
-            ? ConvertFromDisplay(endDate.Value.Date + (endTime ?? TimeSpan.Zero))
-            : null;
+        // Back to UTC. Null until a bound has a date.
+        var startUtc = PickedUtc(PickedWall(StartDatePicker, StartTimePicker), _startFill);
+        var endUtc = PickedUtc(PickedWall(EndDatePicker, EndTimePicker), _endFill);
 
         /* #507: this used to close the popup on a missing date and quietly rewrite an end that
            landed before the start, both of which read as the picker ignoring what you typed. Say
@@ -422,8 +422,10 @@ public partial class TimeRangeSlicerControl : UserControl
     {
         if (_data.Count == 0) return;
 
-        var startDisplay = TimeDisplayHelper.ConvertForDisplay(GetDateTimeAtNorm(_rangeStart), ServerOffset);
-        var endDisplay = TimeDisplayHelper.ConvertForDisplay(GetEndDateTimeAtNorm(_rangeEnd), ServerOffset);
+        var startUtc = GetDateTimeAtNorm(_rangeStart);
+        var endUtc = GetEndDateTimeAtNorm(_rangeEnd);
+        var startDisplay = TimeDisplayHelper.ConvertForDisplay(startUtc, ServerOffset);
+        var endDisplay = TimeDisplayHelper.ConvertForDisplay(endUtc, ServerOffset);
 
         StartDatePicker.SelectedDate = startDisplay.Date;
         StartTimePicker.SelectedTime = startDisplay.TimeOfDay;
@@ -438,6 +440,27 @@ public partial class TimeRangeSlicerControl : UserControl
         StartDatePicker.DisplayDateEnd = lastDisplay.Date;
         EndDatePicker.DisplayDateStart = firstDisplay.Date;
         EndDatePicker.DisplayDateEnd = lastDisplay.Date;
+
+        // Read back from the pickers, which is what Apply compares with.
+        _startFill = new(TimeDisplayHelper.Current, PickedWall(StartDatePicker, StartTimePicker), startUtc);
+        _endFill = new(TimeDisplayHelper.Current, PickedWall(EndDatePicker, EndTimePicker), endUtc);
+    }
+
+    private static DateTime? PickedWall(CalendarDatePicker date, TimePicker time) =>
+        date.SelectedDate?.Date + (time.SelectedTime ?? TimeSpan.Zero);
+
+    /// <summary>
+    /// A bound's UTC time: the one its pickers were filled from when neither they nor the display
+    /// mode changed since, and otherwise what they now say.
+    /// </summary>
+    private DateTime? PickedUtc(DateTime? wall, PickerFill fill)
+    {
+        if (wall is not { } picked)
+            return null;
+
+        return fill.Mode == TimeDisplayHelper.Current && fill.Wall == picked
+            ? fill.Utc
+            : ConvertFromDisplay(picked);
     }
 
     /// <summary>
