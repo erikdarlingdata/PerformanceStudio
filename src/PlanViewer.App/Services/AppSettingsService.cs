@@ -185,6 +185,8 @@ internal sealed class AppSettingsService
             if (settings.MultiQsTopDbColors.SequenceEqual(LegacyTopDbColors, StringComparer.OrdinalIgnoreCase))
                 settings.MultiQsTopDbColors = new List<string>(DefaultTopDbColors);
 
+            ReplaceRepeatedTopDbColors(settings.MultiQsTopDbColors);
+
             _cached = settings;
             return settings;
         }
@@ -364,17 +366,44 @@ internal sealed class AppSettingsService
             string.Equals(p, filePath, StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>How many of <see cref="DefaultTopDbColors"/> are the original ramp.</summary>
+    private const int BaseTopDbColorCount = 8;
+
     /// <summary>
-    /// Default color palette for Multi QS Overview top databases. Eight hues from
-    /// the validated colorblind-safe categorical ramp (dark surface), in fixed CVD
-    /// order. Databases beyond the eighth fold into the neutral "Others" fill, so
-    /// no invented ninth hue is ever needed.
+    /// Default color palette for Multi QS Overview top databases, one for each database that
+    /// "Number of top databases" can name. The first eight are the validated colorblind-safe
+    /// categorical ramp (dark surface), in fixed CVD order. The other twelve are picked to differ
+    /// from those, from each other and from the grey of "Others" (#911); they are not all safe for
+    /// every kind of color vision.
     /// </summary>
     internal static readonly List<string> DefaultTopDbColors = new()
     {
         "#3987E5", "#199E70", "#C98500", "#008300",
         "#9085E9", "#E66767", "#D55181", "#D95926",
+        "#CCE442", "#7EEAFC", "#FCBAE4", "#00FC9C",
+        "#FCD29C", "#0096A8", "#9C9C60", "#F06CEA",
+        "#5ABA30", "#96C0FC", "#FCAE9C", "#00D2BA",
     };
+
+    /// <summary>
+    /// A slot after the eighth that holds the base color at its place in the cycle of eight is a
+    /// repeat, so two databases would share a color. It gets a default that is not in the list:
+    /// the one at its own index when free, else the first free one. Every other color stays.
+    /// </summary>
+    private static void ReplaceRepeatedTopDbColors(List<string> colors)
+    {
+        bool IsFree(string color) => !colors.Contains(color, StringComparer.OrdinalIgnoreCase);
+
+        for (var i = BaseTopDbColorCount; i < Math.Min(colors.Count, DefaultTopDbColors.Count); i++)
+        {
+            if (!string.Equals(colors[i], DefaultTopDbColors[i % BaseTopDbColorCount], StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            colors[i] = IsFree(DefaultTopDbColors[i])
+                ? DefaultTopDbColors[i]
+                : DefaultTopDbColors.FirstOrDefault(IsFree) ?? colors[i];
+        }
+    }
 
     /// <summary>
     /// The pre-dataviz default palette. Retained only so <see cref="Load"/> can

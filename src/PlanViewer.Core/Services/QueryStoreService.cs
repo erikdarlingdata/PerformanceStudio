@@ -705,6 +705,7 @@ ORDER BY rsi.start_time, p.query_plan_hash;";
                 TotalPhysicalReads = reader.GetDouble(5),
                 TotalMemory = reader.GetDouble(6),
                 TotalExecutions = reader.GetInt64(7),
+                IntervalMinutes = reader.IsDBNull(8) ? null : reader.GetInt32(8),
             });
         }
 
@@ -729,7 +730,8 @@ SELECT
     SUM(rs.avg_logical_io_writes * rs.count_executions) AS total_writes,
     SUM(rs.avg_physical_io_reads * rs.count_executions) AS total_physical_reads,
     SUM(rs.avg_query_max_used_memory * rs.count_executions) * 8.0 / 1024.0 AS total_memory_mb,
-    SUM(rs.count_executions) AS total_executions
+    SUM(rs.count_executions) AS total_executions,
+    MIN(DATEDIFF(MINUTE, rsi.start_time, rsi.end_time)) AS interval_minutes
 FROM sys.query_store_runtime_stats rs
 JOIN sys.query_store_runtime_stats_interval rsi
     ON rs.runtime_stats_interval_id = rsi.runtime_stats_interval_id

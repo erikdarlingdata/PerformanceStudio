@@ -83,6 +83,8 @@ public partial class QueryStoreOverviewControl : UserControl
     private List<DatabaseMetrics> _metrics = new();
     private List<DatabaseTimeSlice> _timeSlices = new();
     private List<DatabaseWaitAmountTimeSlice> _waitSlices = new();
+    /// <summary>The time range <see cref="_waitSlices"/> were read for.</summary>
+    private (DateTime Start, DateTime End) _waitRange;
     private List<string> _activeDbs = new();
 
     /* Databases the last fetch could not read, by the phase that could not read them. */
@@ -91,7 +93,11 @@ public partial class QueryStoreOverviewControl : UserControl
 
     private DateTime _slicerStartUtc;
     private DateTime _slicerEndUtc;
-    private int _daysBack = 30;
+    /// <summary>
+    /// The days of history the time slice fetch asks for: Settings, Query Store, "Default history
+    /// length (days)", as the grid reads it. Internal for tests.
+    /// </summary>
+    internal int HistoryDays { get; }
 
     // Color palette for databases — loaded from user settings
     private readonly Color[] _palette;
@@ -142,13 +148,14 @@ public partial class QueryStoreOverviewControl : UserControl
 
         FetchStates = ct => QueryStoreOverviewService.FetchAllStatesAsync(_masterConnectionString, _maxDop, ct);
         FetchTimeSlices = (databases, ct) => QueryStoreOverviewService.FetchAllTimeSlicesAsync(
-            _masterConnectionString, databases, _daysBack, _maxDop, ct);
+            _masterConnectionString, databases, HistoryDays, _maxDop, ct);
         FetchMetrics = (databases, start, end, ct) => QueryStoreOverviewService.FetchAllMetricsAsync(
             _masterConnectionString, databases, start, end, _maxDop, ct);
         FetchWaits = (databases, start, end, ct) => QueryStoreOverviewService.FetchAllWaitStatsWithErrorsAsync(
             _masterConnectionString, databases, start, end, _maxDop, ct);
 
         var userSettings = AppSettingsService.Load();
+        HistoryDays = userSettings.QueryStoreSlicerDays;
         _topN = topN ?? userSettings.MultiQsTopDbCount;
         _palette = userSettings.MultiQsTopDbColors
             .Select(hex => { try { return Color.Parse(hex); } catch { return Color.Parse("#555555"); } })
@@ -156,11 +163,10 @@ public partial class QueryStoreOverviewControl : UserControl
         if (_palette.Length == 0)
             _palette = AppSettingsService.DefaultTopDbColors.Select(hex => Color.Parse(hex)).ToArray();
 
-        /* Settings clamp MultiQsTopDbCount at 20 and ship eight colours. Asking for twelve used to
-           paint databases nine through twelve in the same grey as the Others aggregate, in the
-           legend AND in all seven cards — which breaks the one promise the shared legend makes,
-           that a colour identifies a database everywhere. A database this palette cannot name
-           belongs in Others, where the grey means what it says. */
+        /* Settings clamp MultiQsTopDbCount at 20 and ship that many colours, but a saved list can
+           hold fewer. The top group is then only as large as the list: a colour identifies one
+           database, in the shared legend and in all seven cards, so a database with no colour of
+           its own is in Others, where the grey means what it says. */
         _topN = Math.Min(_topN, _palette.Length);
 
         _supportsWaitStats = supportsWaitStats;
@@ -303,6 +309,8 @@ public partial class QueryStoreOverviewControl : UserControl
                 .Select(g => new QueryStoreTimeSlice
                 {
                     IntervalStartUtc = g.Key,
+                    // Databases can differ in interval length. The shortest sets the bar's step.
+                    IntervalMinutes = g.Min(x => x.IntervalMinutes),
                     TotalCpu = g.Sum(x => x.TotalCpu),
                     TotalDuration = g.Sum(x => x.TotalDuration),
                     TotalReads = g.Sum(x => x.TotalReads),
@@ -382,13 +390,15 @@ public partial class QueryStoreOverviewControl : UserControl
 
         await Dispatcher.UIThread.InvokeAsync(() => LoadingBar.IsIndeterminate = true);
 
-        var (metrics, unread) = await FetchMetrics(_activeDbs, _slicerStartUtc, _slicerEndUtc, ct);
+        var range = (Start: _slicerStartUtc, End: _slicerEndUtc);
+        var (metrics, unread) = await FetchMetrics(_activeDbs, range.Start, range.End, ct);
 
         if (_supportsWaitStats)
         {
-            var (slices, errors) = await FetchWaits(_activeDbs, _slicerStartUtc, _slicerEndUtc, ct);
+            var (slices, errors) = await FetchWaits(_activeDbs, range.Start, range.End, ct);
             ct.ThrowIfCancellationRequested();
             _waitSlices = slices;
+            _waitRange = range;
 
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
