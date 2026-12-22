@@ -33,6 +33,12 @@ public sealed class DeepPlanStackTests
     /// </summary>
     private const int LevelsAtTheLimit = ShowPlanParser.MaxParseDepth + 2;
 
+    /// <summary>
+    /// The most nested loops of <see cref="NestedLoopsPlan"/> that AnalysisJson.MaxDepth holds.
+    /// Each costs two JSON levels, and what surrounds them costs seven.
+    /// </summary>
+    private const int DeepestJsonLevels = (AnalysisJson.MaxDepth - 7) / 2;
+
     [Fact]
     public void APlanAtTheDepthLimitParsesOnAOneMegabyteThread()
     {
@@ -94,8 +100,11 @@ public sealed class DeepPlanStackTests
     {
         /* The parse thread covers only the parse. The steps after it walk the same 1,000-level
            tree on the caller's thread, and the app and the CLI both call them on a 1 MB thread.
-           Measured at 1,000 levels in a child process, each step now needs 384 KB or less. Before
-           #589 changed them, the result mapper needed most of 1 MB and the HTML exporter 512 KB. */
+           Measured at 1,000 levels in a child process, in Release on Windows x64, before the code is
+           optimized: the analyzer and scorer need 208 KB, the layout 272 KB, the result mapper
+           80 KB, the text formatter 272 KB and the HTML exporter 208 KB. Before #589 changed them,
+           the result mapper needed most of 1 MB and the HTML exporter 512 KB. The JSON writer needs
+           up to 912 KB, so AnalysisJson.Serialize gives it a thread of its own. */
         var xml = NestedLoopsPlan(ShowPlanParser.MaxParseDepth);
 
         OnOneMegabyteThread(() =>
@@ -112,9 +121,34 @@ public sealed class DeepPlanStackTests
 
             /* JSON stops at AnalysisJson.MaxDepth, about 500 operator levels, with an exception that
                every caller turns into AnalysisJson.TooDeepMessage. */
-            Assert.Throws<JsonException>(() => JsonSerializer.Serialize(result, AnalysisJson.Indented));
+            Assert.Throws<JsonException>(() => AnalysisJson.Serialize(result, AnalysisJson.Indented));
             return plan;
         });
+    }
+
+    [Fact]
+    public void TheJsonWriterKeepsItsOwnStack()
+    {
+        /* The serializer calls itself for each JSON level: at the depth limit it needs 400 KB or
+           more, so this crashes if it writes on the caller's thread. The second writing has a token
+           that can be cancelled, as analyze_plan's does, and takes the other path. */
+        var deepest = ResultMapper.Map(ShowPlanParser.Parse(NestedLoopsPlan(DeepestJsonLevels)), "deep.sqlplan");
+        var tooDeep = ResultMapper.Map(ShowPlanParser.Parse(NestedLoopsPlan(DeepestJsonLevels + 1)), "deep.sqlplan");
+        using var cancellation = new CancellationTokenSource();
+
+        foreach (var token in new[] { CancellationToken.None, cancellation.Token })
+        {
+            var json = OnThread(256 * 1024, () => AnalysisJson.Serialize(deepest, AnalysisJson.Indented, token));
+
+            using var document = JsonDocument.Parse(json, AnalysisJson.Document);
+            Assert.Equal(1, document.RootElement.GetProperty("statements").GetArrayLength());
+            Assert.Throws<JsonException>(
+                () => OnThread(256 * 1024, () => AnalysisJson.Serialize(tooDeep, AnalysisJson.Indented, token)));
+        }
+
+        cancellation.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(
+            () => AnalysisJson.Serialize(deepest, AnalysisJson.Indented, cancellation.Token));
     }
 
     [Fact]
@@ -197,7 +231,7 @@ public sealed class DeepPlanStackTests
             Assert.StartsWith(AnalysisJson.TooDeepMessage, cli.Message);
             Assert.IsType<JsonException>(cli.InnerException);
 
-            var tooDeep = Assert.Throws<JsonException>(() => JsonSerializer.Serialize(result, AnalysisJson.Indented));
+            var tooDeep = Assert.Throws<JsonException>(() => AnalysisJson.Serialize(result, AnalysisJson.Indented));
             Assert.Equal($"Error during analyze_plan: {AnalysisJson.TooDeepMessage}", McpHelpers.FormatError("analyze_plan", tooDeep));
             Assert.Equal("Error during analyze_plan: boom", McpHelpers.FormatError("analyze_plan", new InvalidOperationException("boom")));
             return result;

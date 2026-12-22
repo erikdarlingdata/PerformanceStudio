@@ -1,9 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.IO;
 using System.Linq;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
@@ -72,7 +70,7 @@ public sealed class McpPlanTools
         "the rows; null when table_rows is null), last_update (server local time) and sampling_percent as of compile; " +
         "statistics_status says recorded, not_in_plan or no_query_plan. " +
         "This is the primary tool for understanding plan quality. Use list_plans first to get session_id values.")]
-    public static async Task<string> AnalyzePlan(
+    public static Task<string> AnalyzePlan(
         PlanSessionManager sessionManager,
         PlanOperations operations,
         [Description("The session_id from list_plans.")] string session_id,
@@ -80,22 +78,13 @@ public sealed class McpPlanTools
     {
         var session = sessionManager.GetSession(session_id);
         if (session == null)
-            return SessionNotFound(sessionManager, session_id);
+            return Task.FromResult(SessionNotFound(sessionManager, session_id));
 
         try
         {
             using var queryScope = operations.AcquireQueryScope(cancellationToken);
             var result = operations.GetAnalysisForRequest(session, cancellationToken);
-            await using var output = new MemoryStream();
-            await JsonSerializer.SerializeAsync(
-                output,
-                result,
-                McpHelpers.JsonOptions,
-                cancellationToken).ConfigureAwait(false);
-            return Encoding.UTF8.GetString(
-                output.GetBuffer(),
-                0,
-                checked((int)output.Length));
+            return Task.FromResult(AnalysisJson.Serialize(result, McpHelpers.JsonOptions, cancellationToken));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -103,7 +92,7 @@ public sealed class McpPlanTools
         }
         catch (Exception ex)
         {
-            return McpHelpers.FormatError("analyze_plan", ex);
+            return Task.FromResult(McpHelpers.FormatError("analyze_plan", ex));
         }
     }
 

@@ -45,7 +45,7 @@ public static class PlanAnalysisRunner
     {
         try
         {
-            return JsonSerializer.Serialize(result, jsonOptions);
+            return AnalysisJson.Serialize(result, jsonOptions);
         }
         catch (JsonException exception)
         {
