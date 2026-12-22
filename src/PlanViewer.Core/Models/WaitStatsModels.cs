@@ -70,6 +70,8 @@ public class WaitProfile
 {
     public List<WaitProfileSegment> Segments { get; set; } = new();
     public double GrandTotalRatio { get; set; }
+    /// <summary>The ratio of every category, those folded into "Others" too. Sorting by one reads it.</summary>
+    public Dictionary<string, double> CategoryRatios { get; set; } = new();
 }
 
 public class WaitProfileSegment

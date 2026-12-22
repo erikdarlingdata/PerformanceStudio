@@ -61,7 +61,7 @@ public partial class QuerySessionControl : UserControl
         string json;
         try
         {
-            json = JsonSerializer.Serialize(analysis, AnalysisJson.Indented);
+            json = AnalysisJson.Serialize(analysis, AnalysisJson.Indented);
         }
         catch (Exception ex) when (ex is JsonException or NotSupportedException)
         {

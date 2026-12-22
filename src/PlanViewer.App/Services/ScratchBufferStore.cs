@@ -8,14 +8,12 @@ using System.Text.Json.Serialization;
 namespace PlanViewer.App.Services;
 
 /// <summary>
-/// The file a buffer's edits were made to, and what that file was when the tab last loaded or
+/// The file a buffer's edits were made to, and the hash of that file as the tab last loaded or
 /// saved it (#925). Kept in a second small file beside the buffer, so that the buffer itself
 /// holds the SQL and nothing else.
 /// </summary>
 internal sealed record FileOrigin(
     [property: JsonPropertyName("path")] string Path,
-    [property: JsonPropertyName("last_write_utc")] DateTime LastWriteUtc,
-    [property: JsonPropertyName("length")] long Length,
     [property: JsonPropertyName("sha256")] string? Sha256);
 
 /// <summary>

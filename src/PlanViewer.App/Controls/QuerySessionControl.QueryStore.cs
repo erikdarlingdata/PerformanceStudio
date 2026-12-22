@@ -44,6 +44,10 @@ public partial class QuerySessionControl : UserControl
     internal Func<string, Task<(bool Enabled, string? State, bool ReadOnlyReplica)>> QueryStoreEnabledFetcher { get; set; }
         = connectionString => QueryStoreService.CheckEnabledAsync(connectionString);
 
+    /// <summary>How the session asks whether Query Store captures wait stats. A seam for tests.</summary>
+    internal Func<string, Task<bool>> WaitStatsCaptureFetcher { get; set; }
+        = connectionString => QueryStoreService.IsWaitStatsCaptureEnabledAsync(connectionString);
+
     /// <summary>
     /// Creates a sub-tab with a standard header (label + optional extra buttons + close button).
     /// Returns the TabItem. The close button closes the document: it gives up what the content
@@ -117,7 +121,8 @@ public partial class QuerySessionControl : UserControl
     /// <summary>Internal so a test can open it, with its own answer to the Query Store check.</summary>
     internal async Task OpenQueryStoreForDatabaseAsync(string database, DateTime? initialStartUtc = null, DateTime? initialEndUtc = null)
     {
-        var connStr = TryBuildConnectionString(_serverConnection!, database);
+        var taken = TakeConnection();
+        var connStr = TryBuildConnectionString(taken.Server, database, taken.Credentials);
         if (connStr == null) return;
 
         // Check if Query Store is enabled
@@ -141,19 +146,21 @@ public partial class QuerySessionControl : UserControl
         ClearStatus();
 
         // Check if wait stats are supported
-        var supportsWaitStats = _serverMetadata?.SupportsQueryStoreWaitStats ?? false;
+        var facts = await FactsOfAsync(taken);
+        var supportsWaitStats = facts?.SupportsQueryStoreWaitStats ?? false;
         if (supportsWaitStats)
         {
             try
             {
-                supportsWaitStats = await QueryStoreService.IsWaitStatsCaptureEnabledAsync(connStr);
+                supportsWaitStats = await WaitStatsCaptureFetcher(connStr);
             }
             catch { supportsWaitStats = false; }
         }
 
-        var databases = DatabaseBox.Items.OfType<string>().ToList();
+        // The tab can have been closed while the server was asked.
+        if (_closedForGood) return;
 
-        var grid = NewQueryStoreGrid(database, databases, supportsWaitStats);
+        var grid = NewQueryStoreGrid(taken, facts, database, supportsWaitStats);
         if (initialStartUtc.HasValue && initialEndUtc.HasValue)
             grid.SetInitialTimeRange(initialStartUtc.Value, initialEndUtc.Value);
 
@@ -168,10 +175,45 @@ public partial class QuerySessionControl : UserControl
     /// check that comes before it in both callers.
     /// </summary>
     internal QueryStoreGridControl NewQueryStoreGrid(string database, List<string> databases, bool supportsWaitStats) =>
-        new(_serverConnection!, _sessionCredentials, _serverOffset, database, databases, supportsWaitStats)
+        NewQueryStoreGrid(TakeConnection() with { Databases = databases }, _serverMetadata, database, supportsWaitStats);
+
+    private static QueryStoreGridControl NewQueryStoreGrid(
+        TakenConnection taken, ServerMetadata? facts, string database, bool supportsWaitStats) =>
+        new(taken.Server, taken.Credentials, taken.Offset, database, taken.Databases, supportsWaitStats)
         {
-            ServerFacts = _serverMetadata?.Clone()
+            ServerFacts = facts?.Clone()
         };
+
+    /// <summary>
+    /// The connection a Query Store tab was asked on. Taken before the first await, because the
+    /// toolbar stays live while the server is asked: a pick or a reconnect must not move the tab to
+    /// a database that was not checked.
+    /// </summary>
+    private sealed record TakenConnection(
+        ServerConnection Server, ICredentialService Credentials, ServerUtcOffset Offset,
+        List<string> Databases, Task<ServerMetadata?> Read);
+
+    private TakenConnection TakeConnection() => new(
+        _serverConnection!, _sessionCredentials, _serverOffset,
+        DatabaseBox.Items.OfType<string>().ToList(), _connectRead);
+
+    /// <summary>
+    /// The server facts of <paramref name="taken"/>, once its connect has read them: the session's
+    /// own while it is still on that connection, else the ones that connect read. A wait is said on
+    /// the status line, as the Overview says it.
+    /// </summary>
+    private async Task<ServerMetadata?> FactsOfAsync(TakenConnection taken)
+    {
+        if (!taken.Read.IsCompleted)
+        {
+            SetStatus("Waiting for the connection...", autoClear: false);
+            await taken.Read;
+            ClearStatus();
+        }
+
+        var read = await taken.Read;
+        return ReferenceEquals(taken.Offset, _serverOffset) ? _serverMetadata : read;
+    }
 
     /// <summary>
     /// Puts a Query Store grid into the strip as a document and shows it.
@@ -210,11 +252,16 @@ public partial class QuerySessionControl : UserControl
                 return;
         }
 
+        // What is checked is what the tab opens on, whatever the toolbar says by then.
+        var database = _selectedDatabase;
+        var connectionString = _connectionString;
+        var taken = TakeConnection();
+
         // Check if Query Store is enabled
         SetStatus("Checking Query Store...");
         try
         {
-            var (enabled, state, readOnlyReplica) = await QueryStoreEnabledFetcher(_connectionString);
+            var (enabled, state, readOnlyReplica) = await QueryStoreEnabledFetcher(connectionString);
             if (!enabled)
             {
                 SetErrorStatus(Helpers.QueryStoreRefusalText.For(null, state, readOnlyReplica)
@@ -236,13 +283,13 @@ public partial class QuerySessionControl : UserControl
         ClearStatus();
 
         // Check if wait stats are supported (SQL 2017+ / Azure) and capture is enabled
-        var supportsWaitStats = _serverMetadata?.SupportsQueryStoreWaitStats ?? false;
+        var facts = await FactsOfAsync(taken);
+        var supportsWaitStats = facts?.SupportsQueryStoreWaitStats ?? false;
         if (supportsWaitStats)
         {
             try
             {
-                var connStr = _serverConnection!.GetConnectionString(_sessionCredentials, _selectedDatabase!);
-                supportsWaitStats = await QueryStoreService.IsWaitStatsCaptureEnabledAsync(connStr);
+                supportsWaitStats = await WaitStatsCaptureFetcher(connectionString);
             }
             catch
             {
@@ -250,15 +297,15 @@ public partial class QuerySessionControl : UserControl
             }
         }
 
+        // The tab can have been closed while the server was asked.
+        if (_closedForGood) return;
+
         // The grid reads the login as it is built.
-        if (TryBuildConnectionString(_serverConnection!, _selectedDatabase) == null) return;
+        if (TryBuildConnectionString(taken.Server, database, taken.Credentials) == null) return;
 
-        // Build database list from the current DatabaseBox
-        var databases = DatabaseBox.Items.OfType<string>().ToList();
+        var grid = NewQueryStoreGrid(taken, facts, database, supportsWaitStats);
 
-        var grid = NewQueryStoreGrid(_selectedDatabase!, databases, supportsWaitStats);
-
-        AddQueryStoreDocument(grid, _selectedDatabase!);
+        AddQueryStoreDocument(grid, database);
     }
 
     /// <summary>

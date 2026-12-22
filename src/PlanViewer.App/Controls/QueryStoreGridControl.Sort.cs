@@ -36,6 +36,10 @@ public partial class QueryStoreGridControl : UserControl
         _refusedPickReason = null;
         var thisFetch = BeginFetch();
         var ct = thisFetch.Token;
+        // Gone now, not when the new ones land: the slicer read below can fail or find nothing.
+        ClearRows();
+        // The new metric's rows come in its own order, not the old one's wait category.
+        _waitSortCategory = null;
 
         // Capture the current slicer selection so it survives the reload. After a database switch
         // the slicer is empty, and the range the grid last used is the one to keep.
@@ -64,7 +68,7 @@ public partial class QueryStoreGridControl : UserControl
             }
             else
             {
-                StatusText.Text = "No time-slicer data available.";
+                ShowNoTimeSlices();
             }
         }
         catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct))
@@ -156,6 +160,8 @@ public partial class QueryStoreGridControl : UserControl
         var colTag = SortTagOf(e.Column);
         if (colTag == null) return;
 
+        _waitSortCategory = null;
+
         // Toggle: first click on a new column → descending; second click → ascending; third → clear
         if (_sortedColumnTag == colTag)
         {
@@ -224,18 +230,7 @@ public partial class QueryStoreGridControl : UserControl
             return;
         }
 
-        IEnumerable<QueryStoreRow> source = _rows.Where(RowMatchesAllFilters);
-
-        if (_sortedColumnTag != null)
-        {
-            source = _sortAscending
-                ? source.OrderBy(r => GetSortKey(_sortedColumnTag, r))
-                : source.OrderByDescending(r => GetSortKey(_sortedColumnTag, r));
-        }
-
-        _filteredRows.Clear();
-        foreach (var row in source)
-            _filteredRows.Add(row);
+        ShowRows(SortedRows());
 
         /* No top-row tick here: a sort or a column filter only reorders rows the user may already
            have ticked. The top row is ticked once, when a fetch brings new rows in. */
@@ -243,37 +238,114 @@ public partial class QueryStoreGridControl : UserControl
         UpdateBarRatios();
     }
 
-    /// <summary>
-    /// <paramref name="waitCategory"/>: sort the roots by their share of that wait category, highest
-    /// first, instead of by the sorted column (the wait ribbon's double-click).
-    /// </summary>
-    private void ApplySortAndFiltersGrouped(string? waitCategory = null)
+    private void ApplySortAndFiltersGrouped()
     {
-        // In grouped mode, sort/filter only root rows and rebuild the visible list
-        IEnumerable<QueryStoreRow> source = _groupedRootRows.Where(RowMatchesAllFilters);
-
-        if (waitCategory != null)
-        {
-            source = source.OrderByDescending(r => WaitRatioOf(r, waitCategory));
-        }
-        else if (_sortedColumnTag != null)
-        {
-            source = _sortAscending
-                ? source.OrderBy(r => GetSortKey(_sortedColumnTag, r))
-                : source.OrderByDescending(r => GetSortKey(_sortedColumnTag, r));
-        }
-
-        _filteredRows.Clear();
-        foreach (var root in source)
-        {
-            _filteredRows.Add(root);
-            if (root.IsExpanded)
-                AddExpandedChildren(root);
-        }
-
+        ShowRows(SortedRows());
         UpdateStatusText();
         UpdateBarRatios();
     }
+
+    /// <summary>
+    /// The rows to show, in the order they go: those the column filters let through (or those
+    /// <paramref name="shows"/> picks), sorted by the wait category that was double-clicked or else by
+    /// the column with the arrow. Grouped, that is the root rows, each expanded one followed by its
+    /// children.
+    /// </summary>
+    private List<QueryStoreRow> SortedRows(Func<QueryStoreRow, bool>? shows = null)
+    {
+        var grouped = _groupByMode != QueryStoreGroupBy.None;
+        IEnumerable<QueryStoreRow> source = grouped ? _groupedRootRows : _rows;
+        source = source.Where(shows ?? RowMatchesAllFilters);
+
+        if (_waitSortCategory is { } category)
+        {
+            source = source.OrderByDescending(r => WaitRatioOf(r, category));
+        }
+        else if (_sortedColumnTag is { } tag)
+        {
+            source = _sortAscending
+                ? source.OrderBy(r => GetSortKey(tag, r))
+                : source.OrderByDescending(r => GetSortKey(tag, r));
+        }
+
+        if (!grouped)
+            return source.ToList();
+
+        var rows = new List<QueryStoreRow>();
+        foreach (var root in source)
+        {
+            rows.Add(root);
+            if (root.IsExpanded)
+                AddExpandedChildren(root, rows);
+        }
+        return rows;
+    }
+
+    private void ShowRows(List<QueryStoreRow> rows)
+    {
+        _filteredRows.Clear();
+        foreach (var row in rows)
+            _filteredRows.Add(row);
+    }
+
+    /// <summary>
+    /// The waits arrive after the rows were sorted, so a sort that reads them is applied again. The
+    /// user may be reading the rows by then: the selected row and the place scrolled to stay, and the
+    /// status strip, which may hold the note of a failed read, is left alone.
+    /// </summary>
+    private void ResortForWaits()
+    {
+        if (_sortedColumnTag != "WaitGrandTotalSort" && _waitSortCategory == null)
+            return;
+
+        /* Only the order changes: which rows show is the column filters' business. A grid in a background
+           tab applies them again after a Time Display change when it comes back, and filtering here would
+           cut the list short under the place it was scrolled to. */
+        var rows = SortedRows(_filteredRows.ToHashSet().Contains);
+        if (rows.SequenceEqual(_filteredRows))
+            return;
+
+        var selected = ResultsGrid.SelectedItem;
+        var top = FirstRowInView();
+        var across = FirstColumnInView();
+
+        ShowRows(rows);
+        ResultsGrid.SelectedItem = selected;
+
+        if (top >= 0)
+        {
+            /* The grid starts again at the top. Going to the last row first means the row that was
+               first comes back into view at the top edge, not at the bottom one. */
+            ResultsGrid.UpdateLayout();
+            ResultsGrid.ScrollIntoView(_filteredRows[^1], across);
+            ResultsGrid.UpdateLayout();
+            ResultsGrid.ScrollIntoView(_filteredRows[top], across);
+        }
+    }
+
+    /// <summary>The position in the list of the first row on screen, or -1 when none is.</summary>
+    private int FirstRowInView()
+    {
+        var first = ResultsGrid.GetVisualDescendants()
+            .OfType<DataGridRow>()
+            .Where(r => r.IsVisible && r.Bounds.Bottom > 1)
+            .MinBy(r => r.Bounds.Y);
+        return first?.DataContext is QueryStoreRow row ? _filteredRows.IndexOf(row) : -1;
+    }
+
+    /// <summary>
+    /// The leftmost column that is on screen from its left edge. Scrolling a row into view names a
+    /// column too, and naming one already in view leaves the grid where it is across.
+    /// </summary>
+    private DataGridColumn? FirstColumnInView() =>
+        ResultsGrid.GetVisualDescendants()
+            .OfType<DataGridColumnHeader>()
+            .Where(h => h.IsVisible && h.Content is Control)
+            .Select(h => (h.Content, Left: h.TranslatePoint(default, ResultsGrid)?.X ?? -1))
+            .Where(h => h.Left >= 0)
+            .OrderBy(h => h.Left)
+            .Select(h => ResultsGrid.Columns.FirstOrDefault(c => ReferenceEquals(c.Header, h.Content)))
+            .FirstOrDefault(c => c != null);
 
     private void UpdateBarRatios()
     {

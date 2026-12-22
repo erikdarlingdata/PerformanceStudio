@@ -141,8 +141,15 @@ public class AnalysisTextPunctuationTests
     {
         HeadlessUi.Run(() =>
         {
-            // optimize_for_unknown_plan has no parameter list and one @variable in its text.
-            var localVariables = Annotations(Show(Load(FixtureXml("optimize_for_unknown_plan.sqlplan"))));
+            // optimize_for_unknown_plan has no parameter list and one @variable in its text, under the hint.
+            var unknown = FixtureXml("optimize_for_unknown_plan.sqlplan");
+            Assert.Contains(
+                "OPTIMIZE FOR UNKNOWN on @rep: optimizer used average density estimates instead of a sniffed value",
+                Annotations(Show(Load(unknown))));
+
+            const string hint = " OPTION (OPTIMIZE FOR UNKNOWN)";
+            Assert.Contains(hint, unknown, StringComparison.Ordinal);
+            var localVariables = Annotations(Show(Load(unknown.Replace(hint, ""))));
             Assert.Contains("Local variables detected (@rep): values not captured in plan XML", localVariables);
 
             /* The other annotations need a parameter list in a particular state, which no committed fixture is in.
@@ -158,7 +165,7 @@ public class AnalysisTextPunctuationTests
             var sniffed = Show(Load(xml.Replace(values, " ParameterCompiledValue=\"(1)\" ParameterRuntimeValue=\"(2)\"")));
             var tooltips = ParametersContent(sniffed).GetLogicalDescendants().OfType<TextBlock>()
                 .Select(ToolTip.GetTip).OfType<string>().ToList();
-            Assert.Contains("Runtime value differs from compiled: possible parameter sniffing", tooltips);
+            Assert.Contains("(2)\nRuntime value differs from compiled: possible parameter sniffing", tooltips);
 
             // No compiled values at all, and no hint in the text: the plan was captured without them.
             var notCaptured = Annotations(Show(Load(xml.Replace(values, ""))));

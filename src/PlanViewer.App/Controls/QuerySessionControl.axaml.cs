@@ -45,6 +45,12 @@ public partial class QuerySessionControl : UserControl
     public string? SourceFilePath { get; set; }
 
     /// <summary>
+    /// Opens a statement in a new query tab, connected as the session handed in is. Set by the
+    /// window that gives this session a tab.
+    /// </summary>
+    internal Action<QuerySessionControl, string>? OpenInNewSession { get; set; }
+
+    /// <summary>
     /// Identity of this session's persisted scratch buffer (#496), or null while it has
     /// none. Assigned by MainWindow the first time the session's unsaved content is
     /// actually written to the scratch store — not at construction, so an empty tab never
@@ -78,13 +84,6 @@ public partial class QuerySessionControl : UserControl
     /// the app: the bytes and not the time, so a file that was only touched does not count.
     /// </summary>
     internal byte[]? SourceFileHash { get; set; }
-
-    /// <summary>
-    /// The last-write time and length of <see cref="SourceFilePath"/> as this session last read or
-    /// wrote it, or null. Kept with a buffer of unsaved edits, to see at the next start whether the
-    /// file is still the one they were made to (#925).
-    /// </summary>
-    internal Services.FileStamp? SourceFileStamp { get; set; }
 
     /// <summary>What the file beside this session's buffer says now, so it is only written when that changes.</summary>
     internal Services.FileOrigin? PersistedOrigin { get; set; }
@@ -143,6 +142,9 @@ public partial class QuerySessionControl : UserControl
     /// screen. Never null: a session that has not connected holds an empty one, which is zero.
     /// </summary>
     private ServerUtcOffset _serverOffset = new();
+
+    /// <summary>Set by <see cref="ReleaseOnClose"/>, for work that comes back after it.</summary>
+    private bool _closedForGood;
 
     private int _planCounter;
     /// <summary>

@@ -292,6 +292,7 @@ public partial class PlanViewerControl : UserControl
             // Handling the press keeps Avalonia from moving the focus itself. No focus ring for a pointer.
             Focus(NavigationMethod.Pointer);
             _isPanning = true;
+            _panPointer = e.Pointer;
             _panStart = point.Position;
             _panStartOffsetX = PlanScrollViewer.Offset.X;
             _panStartOffsetY = PlanScrollViewer.Offset.Y;
@@ -303,9 +304,20 @@ public partial class PlanViewerControl : UserControl
 
     private void PlanScrollViewer_PointerMoved(object? sender, PointerEventArgs e)
     {
-        if (!_isPanning) return;
+        // A pan belongs to the pointer that started it: a mouse that moves while a pen drags is not part of it.
+        if (!_isPanning || e.Pointer != _panPointer) return;
 
-        var current = e.GetPosition(PlanScrollViewer);
+        /* The release can be missed, such as one outside the window, so a move with neither pan button down ends
+           the pan. */
+        var point = e.GetCurrentPoint(PlanScrollViewer);
+        if (!point.Properties.IsLeftButtonPressed && !point.Properties.IsMiddleButtonPressed)
+        {
+            EndPan();
+            e.Pointer.Capture(null);
+            return;
+        }
+
+        var current = point.Position;
         var dx = current.X - _panStart.X;
         var dy = current.Y - _panStart.Y;
 
@@ -324,11 +336,17 @@ public partial class PlanViewerControl : UserControl
 
     private void PlanScrollViewer_PointerReleased(object? sender, PointerReleasedEventArgs e)
     {
-        if (!_isPanning) return;
-        _isPanning = false;
-        PlanScrollViewer.Cursor = Cursor.Default;
+        if (!_isPanning || e.Pointer != _panPointer) return;
+        EndPan();
         e.Pointer.Capture(null);
         e.Handled = true;
+    }
+
+    private void EndPan()
+    {
+        _isPanning = false;
+        _panPointer = null;
+        PlanScrollViewer.Cursor = Cursor.Default;
     }
 
     /// <summary>Check if the pointer event originated from a node Border.</summary>
