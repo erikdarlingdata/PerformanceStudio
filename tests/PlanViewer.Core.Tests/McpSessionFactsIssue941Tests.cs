@@ -246,7 +246,8 @@ public class McpSessionFactsIssue941Tests
         HeadlessUi.Run(() => WithWindow(window =>
         {
             var (badTab, bad) = LoadFile(window);
-            var (goodTab, good) = LoadFile(window);
+            var (goodTab, good) = LoadFile(window, Actual);
+            Assert.NotSame(bad, good);
             SetHeader(badTab, "Bad before");
             Assert.Equal("Bad before", Listed(bad).GetProperty("Label").GetString());
             SetHeader(badTab, "Bad after");
@@ -280,7 +281,8 @@ public class McpSessionFactsIssue941Tests
     {
         HeadlessUi.Run(() => WithWindow(window =>
         {
-            var viewers = new[] { LoadFile(window).Viewer, LoadFile(window).Viewer };
+            var viewers = new[] { LoadFile(window).Viewer, LoadFile(window, Actual).Viewer };
+            Assert.NotSame(viewers[0], viewers[1]);
             var reads = 0;
             var jobRan = false;
             var readAfterAJob = false;
@@ -375,9 +377,10 @@ public class McpSessionFactsIssue941Tests
         }
     }
 
-    private static (TabItem Tab, PlanViewerControl Viewer) LoadFile(MainWindow window)
+    /* Two calls in one test name two files: a file that is already open is not opened again. */
+    private static (TabItem Tab, PlanViewerControl Viewer) LoadFile(MainWindow window, string fixture = Estimated)
     {
-        window.LoadPlanFile(PlanPath(Estimated));
+        window.LoadPlanFile(PlanPath(fixture));
         Dispatcher.UIThread.RunJobs();
         var tab = (TabItem)window.MainTabControl.SelectedItem!;
         return (tab, ViewerIn(tab));
