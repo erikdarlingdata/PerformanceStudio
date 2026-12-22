@@ -48,8 +48,9 @@ else
     }
 
     <div class="toolbar">
-        @* A share that finishes after New Plan would put its link on the next plan's page. *@
-        <button class="back-btn" @onclick="Reset" disabled="@isSharing">New Plan</button>
+        @* A share that finishes after New Plan would put its link on the next plan's page, and a delete
+           that fails after it would put its error there with the delete token already gone. *@
+        <button class="back-btn" @onclick="Reset" disabled="@(isSharing || isDeleting)">New Plan</button>
         <button class="back-btn" @onclick="ExportHtml">Export HTML</button>
         @* One live share per page: a second one would replace the first link and its delete token. *@
         <button class="share-btn" @onclick="ShowShareDialog" disabled="@(isSharing || deleteToken != null)"

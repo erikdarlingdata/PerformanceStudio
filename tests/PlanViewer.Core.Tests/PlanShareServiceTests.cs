@@ -226,6 +226,8 @@ public class PlanShareServiceTests
     [InlineData("[]")]
     [InlineData("{\"id\":1,\"delete_token\":2,\"result\":3,\"text\":4}")]
     [InlineData("{\"result\":null,\"text\":null}")]
+    [InlineData("{\"id\":null,\"delete_token\":null}")]
+    [InlineData("{\"id\":\"\",\"delete_token\":\"\"}")]
     public async Task ShareAndLoad_ShowAPlainMessage_WhenTheReplyCannotBeRead(string body)
     {
         var handler = new StubHandler(() => Reply(HttpStatusCode.OK, body, "text/html"));

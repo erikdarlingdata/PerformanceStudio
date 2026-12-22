@@ -101,6 +101,9 @@ public sealed class PlanShareService : IPlanShareService
             using var doc = JsonDocument.Parse(json);
             var id = doc.RootElement.GetProperty("id").GetString();
             var deleteToken = doc.RootElement.GetProperty("delete_token").GetString();
+            // Without both, the page would copy a dead link or show no way to delete the share
+            if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(deleteToken))
+                throw new PlanShareException(ShareFailedMessage);
             return new PlanShareResult(id, deleteToken);
         }
         catch (Exception ex) when (IsBadReply(ex))

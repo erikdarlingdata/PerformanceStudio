@@ -64,6 +64,23 @@ public class WebViewerIssue882Tests
     }
 
     [Fact]
+    public void Tooltip_GivesOneEstimateForAnOperatorThatRunsOnce()
+    {
+        var statement = PlanStatements.EnumerateAll(Parse("slow-multi-seek.sqlplan")).First();
+        var top = statement.RootNode!.Children[0];
+        Assert.True(top.HasActualStats);
+        Assert.Equal(1, top.ActualExecutions);
+
+        var lines = Invariant(() => PlanViewFormat.BuildTooltip(top)).Split('\n');
+        var box = Invariant(() => PlanRowAccuracy.FormatActualOfExpected(top.ActualRows, RowEstimateHelper.GetExpectedRows(top)));
+
+        Assert.DoesNotContain(lines, line => line.Contains("per execution"));
+        var estimate = Assert.Single(lines, line => line.StartsWith("Estimated rows"));
+        // The box reads "actual of estimated (percent)"
+        Assert.Equal($"Estimated rows: {box.Split(' ')[2]}", estimate);
+    }
+
+    [Fact]
     public void TheStatementBoxHasNoNodeId()
     {
         var statement = PlanStatements.EnumerateAll(Parse("spill_plan.sqlplan")).First();
