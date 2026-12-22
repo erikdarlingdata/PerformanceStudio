@@ -116,16 +116,26 @@ public class ViewerAndEditorIssue823Tests
         Assert.Contains("Estimated plan: no wait stats", both);
     }
 
-    [Theory]
-    [InlineData("rid_lookup_plan.sqlplan", "Estimated plan: no wait stats")]
-    [InlineData("convert_implicit_plan.sqlplan", "No waits recorded")]
-    public void TheViewerWordsAnEmptyWaitStatsCardAsTheExportDoes(string fixture, string expected)
+    [Fact]
+    public void TheViewerWordsAnEmptyWaitStatsCardAsTheExportDoes()
     {
         HeadlessUi.Run(() =>
         {
-            var viewer = Show(Load(Xml(fixture)), 1400);
+            var viewer = Show(Load(Xml("convert_implicit_plan.sqlplan")), 1400);
 
-            Assert.Equal(expected, Named<TextBlock>(viewer, "WaitStatsEmpty").Text);
+            Assert.True(Named<Border>(viewer, "WaitStatsCard").IsVisible);
+            Assert.Equal("No waits recorded", Named<TextBlock>(viewer, "WaitStatsEmpty").Text);
+        });
+    }
+
+    [Fact]
+    public void TheViewerHidesTheWaitStatsCardOfAnEstimatedPlan()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var viewer = Show(Load(Xml("rid_lookup_plan.sqlplan")), 1400);
+
+            Assert.False(Named<Border>(viewer, "WaitStatsCard").IsVisible);
         });
     }
 

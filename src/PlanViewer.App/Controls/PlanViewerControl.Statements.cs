@@ -128,19 +128,21 @@ public partial class PlanViewerControl : UserControl
         StatementsGrid.Columns.Add(new DataGridTextColumn
         {
             Header = GridHeader("Critical", "Critical warnings found on this statement"),
-            Binding = new Avalonia.Data.Binding("Critical"),
+            Binding = new Avalonia.Data.Binding("CriticalDisplay"),
             Width = new DataGridLength(90),
             MinWidth = 90,
-            IsReadOnly = true
+            IsReadOnly = true,
+            CustomSortComparer = new LongComparer(r => r.Critical)
         });
 
         StatementsGrid.Columns.Add(new DataGridTextColumn
         {
             Header = GridHeader("Warnings", "Non-critical warnings found on this statement"),
-            Binding = new Avalonia.Data.Binding("Warnings"),
+            Binding = new Avalonia.Data.Binding("WarningsDisplay"),
             Width = new DataGridLength(100),
             MinWidth = 100,
-            IsReadOnly = true
+            IsReadOnly = true,
+            CustomSortComparer = new LongComparer(r => r.Warnings)
         });
 
         // Build rows

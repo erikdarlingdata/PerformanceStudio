@@ -32,6 +32,14 @@
             <Setter Property="AutomationProperties.Name" Value="Decrease"/>
         </Style>
 
+        <!-- The hairline that separates two groups of toolbar buttons: the plan toolbar, the session
+             toolbar and the toolbar of a plan tab. -->
+        <Style Selector="Border.separator">
+            <Setter Property="Width" Value="1"/>
+            <Setter Property="Margin" Value="3,3,6,3"/>
+            <Setter Property="Background" Value="{DynamicResource BorderBrush}"/>
+        </Style>
+
         <!-- Every SQL editor. Selected text keeps its syntax colours, so the fill is dark enough
              to read them on, and the accent border marks the selection's edge. -->
         <Style Selector="ae|TextArea">
