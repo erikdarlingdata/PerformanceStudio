@@ -544,7 +544,8 @@ public partial class QueryStoreGridControl : UserControl
                     // Build level-2 children (QueryId/PlanId)
                     var leafChildren = new List<QueryStoreRow>();
                     var leaves = grouped.LeafRows
-                        .Where(l => l.QueryHash == mid.QueryHash && l.QueryPlanHash == mid.QueryPlanHash)
+                        .Where(l => l.QueryHash == mid.QueryHash && l.QueryPlanHash == mid.QueryPlanHash
+                            && l.ModuleName == mid.ModuleName)
                         .ToList();
                     foreach (var leaf in leaves)
                     {
@@ -563,6 +564,7 @@ public partial class QueryStoreGridControl : UserControl
                         midPlan.QueryText = topLeafForMid.QueryText;
                     midChildren.Add(new QueryStoreRow(midPlan, 1, mid.QueryPlanHash, leafChildren, _serverOffset)
                     {
+                        ChildTotal = mid.PlanCount,
                         PlanIdsBehindTotals = plansOfChild[(mid.ModuleName, mid.QueryHash, mid.QueryPlanHash)].ToList(),
                     });
                 }
@@ -584,6 +586,7 @@ public partial class QueryStoreGridControl : UserControl
                     aggPlan.QueryText = topLeafForRoot.QueryText;
                 roots.Add(new QueryStoreRow(aggPlan, 0, qhKey, midChildren, _serverOffset)
                 {
+                    ChildTotal = intermediateRows.Max(r => r.GroupChildCount),
                     PlanIdsBehindTotals = plansOfGroup[qhKey].ToList(),
                 });
             }
@@ -626,6 +629,7 @@ public partial class QueryStoreGridControl : UserControl
                         midPlan.QueryText = topLeafForMid.QueryText;
                     midChildren.Add(new QueryStoreRow(midPlan, 1, mid.QueryHash, leafChildren, _serverOffset)
                     {
+                        ChildTotal = mid.PlanCount,
                         PlanIdsBehindTotals = plansOfChild[(mid.ModuleName, mid.QueryHash, mid.QueryPlanHash)].ToList(),
                     });
                 }
@@ -646,6 +650,7 @@ public partial class QueryStoreGridControl : UserControl
                     aggPlan.QueryText = topLeafForRoot.QueryText;
                 roots.Add(new QueryStoreRow(aggPlan, 0, modKey, midChildren, _serverOffset)
                 {
+                    ChildTotal = intermediateRows.Max(r => r.GroupChildCount),
                     PlanIdsBehindTotals = plansOfGroup[modKey].ToList(),
                 });
             }

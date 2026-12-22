@@ -94,6 +94,8 @@ public partial class MainWindow : Window
         AddHandler(DragDrop.DropEvent, OnDrop);
         AddHandler(DragDrop.DragOverEvent, OnDragOver);
 
+        FocusReturn.Attach(this, () => (MainTabControl.SelectedItem as TabItem)?.Content as Control, MainMenu);
+
         // Track tab changes to update empty overlay
         MainTabControl.SelectionChanged += (_, _) =>
         {

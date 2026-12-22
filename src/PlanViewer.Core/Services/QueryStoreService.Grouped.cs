@@ -184,6 +184,8 @@ public static partial class QueryStoreService
                     CountExecutions = reader.GetInt64(9),
                     LastExecutedUtc = ((DateTimeOffset)reader.GetValue(10)).UtcDateTime,
                     ExecutionTypeDesc = reader.IsDBNull(11) ? "" : reader.GetString(11),
+                    GroupChildCount = reader.GetInt64(12),
+                    PlanCount = reader.GetInt64(13),
                 });
             }
         }
@@ -439,7 +441,9 @@ DROP TABLE IF EXISTS #plan_hash_rows;
         {LatestExecutionTypeSql} AS execution_type_desc,
         ROW_NUMBER() OVER (PARTITION BY q.query_hash
             ORDER BY {groupRank} DESC, p.query_plan_hash,
-            {ModuleLabelSql}) AS rnum
+            {ModuleLabelSql}) AS rnum,
+        child_count = COUNT_BIG(*) OVER (PARTITION BY q.query_hash),
+        plan_count = COUNT_BIG(*)
     FROM #plan_stats ps
     JOIN sys.query_store_plan p ON ps.plan_id = p.plan_id
     JOIN sys.query_store_query q ON p.query_id = q.query_id
@@ -456,11 +460,13 @@ SELECT query_hash, plan_hash, module_name,
        CAST(total_memory_pages AS bigint) AS total_memory_pages,
        total_executions,
        last_execution_time,
-       execution_type_desc
+       execution_type_desc,
+       child_count,
+       plan_count
 INTO #plan_hash_rows
 FROM ph WHERE rnum <= 5;
 
-/* Step 3: Top and bottom QueryId/PlanId per query_hash/plan_hash */
+/* Step 3: Top and bottom QueryId/PlanId per query_hash/plan_hash/module, the key of a step 2 row */
 ;WITH ranked AS (
     SELECT
         CONVERT(varchar(18), q.query_hash, 1) AS query_hash,
@@ -478,14 +484,19 @@ FROM ph WHERE rnum <= 5;
         ps.total_executions,
         ps.last_execution_time,
         ps.execution_type_desc,
-        ROW_NUMBER() OVER (PARTITION BY q.query_hash, p.query_plan_hash ORDER BY {planRank} DESC, ps.plan_id) AS rn_top,
-        ROW_NUMBER() OVER (PARTITION BY q.query_hash, p.query_plan_hash ORDER BY {planRank} ASC, ps.plan_id DESC) AS rn_bottom
+        ROW_NUMBER() OVER (PARTITION BY q.query_hash, p.query_plan_hash,
+            {ModuleLabelSql}
+            ORDER BY {planRank} DESC, ps.plan_id) AS rn_top,
+        ROW_NUMBER() OVER (PARTITION BY q.query_hash, p.query_plan_hash,
+            {ModuleLabelSql}
+            ORDER BY {planRank} ASC, ps.plan_id DESC) AS rn_bottom
     FROM #plan_stats ps
     JOIN sys.query_store_plan p ON ps.plan_id = p.plan_id
     JOIN sys.query_store_query q ON p.query_id = q.query_id
     WHERE EXISTS (SELECT 1 FROM #plan_hash_rows phr
                   WHERE phr.query_hash = CONVERT(varchar(18), q.query_hash, 1)
-                    AND phr.plan_hash = CONVERT(varchar(18), p.query_plan_hash, 1)){filterSql}
+                    AND phr.plan_hash = CONVERT(varchar(18), p.query_plan_hash, 1)
+                    AND phr.module_name = {ModuleLabelSql}){filterSql}
 )
 SELECT *
 into #ranked_light
@@ -612,6 +623,8 @@ WHERE EXISTS (SELECT 1 FROM #top_hashes AS th WHERE th.query_hash = q.query_hash
                     CountExecutions = reader.GetInt64(8),
                     LastExecutedUtc = ((DateTimeOffset)reader.GetValue(9)).UtcDateTime,
                     ExecutionTypeDesc = reader.IsDBNull(10) ? "" : reader.GetString(10),
+                    GroupChildCount = reader.GetInt64(11),
+                    PlanCount = reader.GetInt64(12),
                 });
             }
         }
@@ -733,7 +746,10 @@ DROP TABLE IF EXISTS #qhash_rows;
         {LatestExecutionTypeSql} AS execution_type_desc,
         ROW_NUMBER() OVER (PARTITION BY
             {ModuleNameSql}
-            ORDER BY {groupRank} DESC, q.query_hash) AS rnum
+            ORDER BY {groupRank} DESC, q.query_hash) AS rnum,
+        child_count = COUNT_BIG(*) OVER (PARTITION BY
+            {ModuleNameSql}),
+        plan_count = COUNT_BIG(*)
     FROM #plan_stats ps
     JOIN sys.query_store_plan p ON ps.plan_id = p.plan_id
     JOIN sys.query_store_query q ON p.query_id = q.query_id
@@ -751,7 +767,9 @@ SELECT module_name, query_hash,
        CAST(total_memory_pages AS bigint) AS total_memory_pages,
        total_executions,
        last_execution_time,
-       execution_type_desc
+       execution_type_desc,
+       child_count,
+       plan_count
 INTO #qhash_rows
 FROM qh WHERE rnum <= 5;
 

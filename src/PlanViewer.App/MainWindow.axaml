@@ -12,7 +12,7 @@
 
     <DockPanel>
         <!-- Menu Bar -->
-        <Menu DockPanel.Dock="Top" Background="{DynamicResource BackgroundDarkBrush}">
+        <Menu x:Name="MainMenu" DockPanel.Dock="Top" Background="{DynamicResource BackgroundDarkBrush}">
             <MenuItem Header="_File">
                 <MenuItem Header="New _Query" Click="NewQuery_Click"
                           InputGesture="Ctrl+N"/>

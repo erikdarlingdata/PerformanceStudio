@@ -4,6 +4,7 @@ using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Shapes;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -299,5 +300,40 @@ public class TimeRangeSlicerLabelTests
                 window.Close();
             }
         });
+    }
+
+    /// <summary>The dot on the peak does not reach into the row the day labels are in (#947).</summary>
+    [Theory]
+    [InlineData(GridWidth)]
+    [InlineData(300)]
+    public void ThePeakDotStaysOutOfTheDayLabelRow(double width)
+    {
+        HeadlessUi.Run(() => WithSlicer(width, OverviewHeight, 48, "cpu", (slicer, window) =>
+        {
+            var data = Hours(48);
+            // The peak is the first hour of a new day: the dot sits on that day's line, beside its label.
+            var peak = Enumerable.Range(1, data.Count - 1).First(i =>
+                TimeDisplayHelper.ConvertForDisplay(data[i].IntervalStartUtc, slicer.ServerOffset).Date
+                != TimeDisplayHelper.ConvertForDisplay(data[i - 1].IntervalStartUtc, slicer.ServerOffset).Date);
+            data[peak].TotalCpu = 1000;
+            slicer.LoadData(data, "cpu");
+            Settle(window);
+            // The whole range, so that the peak is inside the selection.
+            slicer.FindControl<Button>("QF_720")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Settle(window);
+
+            var canvas = slicer.FindControl<Canvas>("SlicerCanvas")!;
+            var dot = In(Assert.Single(canvas.Children.OfType<Ellipse>(), e => e.Width > 10), canvas);
+            var days = canvas.Children.OfType<TextBlock>().Where(t => t.FontSize == 8)
+                .Select(t => In(t, canvas)).ToList();
+
+            Assert.NotEmpty(days);
+            var labelRowBottom = days.Max(d => d.Bottom);
+            Assert.True(dot.Top >= labelRowBottom, $"the dot at {dot} is in the label row, which ends at {labelRowBottom}");
+            // It is still the peak's dot, on the peak's bucket and in the plot.
+            var bucket = canvas.Bounds.Width / data.Count;
+            Assert.InRange(dot.Center.X, peak * bucket, (peak + 1) * bucket);
+            Assert.True(dot.Bottom <= canvas.Bounds.Height, $"the dot at {dot} is under the plot");
+        }));
     }
 }
