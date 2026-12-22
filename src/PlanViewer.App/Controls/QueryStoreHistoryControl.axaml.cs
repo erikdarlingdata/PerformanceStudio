@@ -190,6 +190,10 @@ public partial class QueryStoreHistoryControl : UserControl
 		QueryIdentifierText.Text = HeadingText;
 		QueryTextBox.Text = queryText;
 
+		// The XAML headers say Local, which is wrong before the first load when the mode is not.
+		ApplyTimeZoneHeaders();
+		Helpers.TimeDisplayFollower.Follow(this, ShowTimeDisplayMode);
+
 		// Select initial metric in the combo box
 		var metricTag = initialMetricTag;
 		foreach (var entry in MetricSelector.Items)

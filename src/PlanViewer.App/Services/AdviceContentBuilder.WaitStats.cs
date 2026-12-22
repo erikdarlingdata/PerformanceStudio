@@ -223,11 +223,14 @@ internal static partial class AdviceContentBuilder
             }
         }
 
-        // Warning counts by severity
-        var criticalCount = stmt.Warnings.Count(w => !w.IsSuppressed &&
-            w.Severity.Equals("Critical", StringComparison.OrdinalIgnoreCase));
-        var warningCount = stmt.Warnings.Count(w => !w.IsSuppressed &&
-            w.Severity.Equals("Warning", StringComparison.OrdinalIgnoreCase));
+        /* Warning counts by severity, from the list the card header counts: the statement's own
+           warnings and every operator's, without the suppressed ones. */
+        var live = CollectFindings(stmt)
+            .Select(f => f.Warning)
+            .Where(w => !w.IsSuppressed)
+            .ToList();
+        var criticalCount = live.Count(w => IsSeverity(w.Severity, "Critical"));
+        var warningCount = live.Count(w => IsSeverity(w.Severity, "Warning"));
         if (criticalCount > 0 || warningCount > 0)
         {
             var parts = new List<string>();
@@ -246,8 +249,7 @@ internal static partial class AdviceContentBuilder
         }
 
         // Spill warnings
-        var spillCount = stmt.Warnings.Count(w => !w.IsSuppressed &&
-            w.Type.Contains("Spill", StringComparison.OrdinalIgnoreCase));
+        var spillCount = live.Count(w => w.Type.Contains("Spill", StringComparison.OrdinalIgnoreCase));
         if (spillCount > 0)
         {
             items.Add(($"{spillCount} spill warning{(spillCount != 1 ? "s" : "")}", CriticalBrush));

@@ -87,7 +87,7 @@ public sealed class McpQueryStoreTools
         [Description("Server name from get_connections.")] string connection_name,
         [Description("Database name to query.")] string database,
         CancellationToken cancellationToken,
-        [Description("Number of top queries to return. Default 10, max 50.")] int top = 10,
+        [TopWithinSessionLimit(PlanOperations.DefaultMaxSessions)] int top = 10,
         [Description("Ranking metric: cpu, avg-cpu, duration, avg-duration, reads, avg-reads, " +
             "writes, avg-writes, physical-reads, avg-physical-reads, memory, avg-memory, executions. " +
             "Default: cpu.")] string order_by = "cpu",
@@ -117,8 +117,9 @@ public sealed class McpQueryStoreTools
         try
         {
             // Validate parameters
-            if (top < 1 || top > 50)
-                return "Invalid top value. Must be between 1 and 50.";
+            /* Every plan returned is opened as a session, so a larger number could not all load. */
+            if (top < 1 || top > PlanOperations.DefaultMaxSessions)
+                return $"Invalid top value. Must be between 1 and {PlanOperations.DefaultMaxSessions}.";
             if (hours_back < 1 || hours_back > 168)
                 return "Invalid hours_back value. Must be between 1 and 168.";
             /* The query lowercases order_by and ranks by CPU for a value it does not know, so a
@@ -538,3 +539,10 @@ public sealed class McpQueryStoreTools
         return $"Connection '{name}' not found. Available: {available}";
     }
 }
+
+/// <summary>
+/// The description of <c>get_query_store_top</c>'s <c>top</c>. An attribute argument cannot build a
+/// string from a number, so the limit is handed over and the text made here.
+/// </summary>
+internal sealed class TopWithinSessionLimitAttribute(int limit)
+    : DescriptionAttribute($"Number of top queries to return. Default 10, max {limit}.");

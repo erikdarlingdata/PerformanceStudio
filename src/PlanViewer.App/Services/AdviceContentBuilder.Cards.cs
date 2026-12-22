@@ -3,8 +3,11 @@ using System.Collections.Generic;
 using System.Linq;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using PlanViewer.Core.Output;
 
 namespace PlanViewer.App.Services;
@@ -298,6 +301,8 @@ internal static partial class AdviceContentBuilder
             HorizontalContentAlignment = HorizontalAlignment.Stretch
         };
 
+        ToggleOnTextClick(expander, (Control)expander.Header);
+
         var accent = new Border { Width = 3, Background = edge };
         DockPanel.SetDock(accent, Dock.Left);
 
@@ -313,6 +318,52 @@ internal static partial class AdviceContentBuilder
             ClipToBounds = true,
             Child = layout
         };
+    }
+
+    /// <summary>How far the pointer may move between press and release for it still to be a click.</summary>
+    private const double ClickSlop = 4;
+
+    /// <summary>
+    /// Opens and closes a card on a click on its title, chips or query line. Those are selectable
+    /// text blocks, which take the press to start a selection, so the Expander's header button never
+    /// saw it and only the chevron and the gaps worked. The text stays selectable: a press that
+    /// moves, or leaves characters selected, is a selection and toggles nothing. A press that no
+    /// text block took reaches the header button, which toggles by itself.
+    /// </summary>
+    private static void ToggleOnTextClick(Expander expander, Control header)
+    {
+        SelectableTextBlock? pressedBlock = null;
+        var pressedAt = default(Avalonia.Point);
+
+        header.AddHandler(InputElement.PointerPressedEvent, (_, e) =>
+        {
+            pressedBlock = null;
+            if (!e.Handled || !e.GetCurrentPoint(header).Properties.IsLeftButtonPressed)
+                return;
+
+            var block = (e.Source as Avalonia.Visual)?.FindAncestorOfType<SelectableTextBlock>(includeSelf: true);
+            // A "Node N" link in the query line goes to its operator and does only that.
+            if (block == null || IsOnNodeLink(block, e.GetPosition(block)))
+                return;
+
+            pressedBlock = block;
+            pressedAt = e.GetPosition(header);
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+
+        header.AddHandler(InputElement.PointerReleasedEvent, (_, e) =>
+        {
+            var block = pressedBlock;
+            pressedBlock = null;
+            if (block == null || e.InitialPressMouseButton != MouseButton.Left)
+                return;
+
+            var moved = e.GetPosition(header) - pressedAt;
+            if (Math.Abs(moved.X) > ClickSlop || Math.Abs(moved.Y) > ClickSlop
+                || block.SelectionStart != block.SelectionEnd)
+                return;
+
+            expander.IsExpanded = !expander.IsExpanded;
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
     }
 
     /// <summary>

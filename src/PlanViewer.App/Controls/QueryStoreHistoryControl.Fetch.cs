@@ -98,12 +98,8 @@ public partial class QueryStoreHistoryControl : UserControl
 
 		if (_historyData.Count > 0)
 		{
-			var planCount = _historyData.Select(r => r.QueryPlanHash).Distinct().Count();
-			var totalExec = _historyData.Sum(r => r.CountExecutions);
-			var first = TimeDisplayHelper.ConvertForDisplay(_historyData.Min(r => r.IntervalStartUtc), _serverOffset.Minutes);
-			var last = TimeDisplayHelper.ConvertForDisplay(_historyData.Max(r => r.IntervalStartUtc), _serverOffset.Minutes);
-			StatusText.Text = FormatHistoryStatus(_historyData.Count, planCount, totalExec, first, last);
-				_dataSummaryText = StatusText.Text;
+			_dataSummaryText = SummarizeHistory();
+			StatusText.Text = _dataSummaryText;
 		}
 		else
 		{
@@ -112,6 +108,44 @@ public partial class QueryStoreHistoryControl : UserControl
 
 		UpdateChart();
 		PopulateLegendPanel();
+	}
+
+	/// <summary>The status strip's summary of the rows on screen, in the current display mode.</summary>
+	private string SummarizeHistory()
+	{
+		var planCount = _historyData.Select(r => r.QueryPlanHash).Distinct().Count();
+		var totalExec = _historyData.Sum(r => r.CountExecutions);
+		var first = TimeDisplayHelper.ConvertForDisplay(_historyData.Min(r => r.IntervalStartUtc), _serverOffset.Minutes);
+		var last = TimeDisplayHelper.ConvertForDisplay(_historyData.Max(r => r.IntervalStartUtc), _serverOffset.Minutes);
+		return FormatHistoryStatus(_historyData.Count, planCount, totalExec, first, last);
+	}
+
+	/// <summary>
+	/// Brings an open History to a new display mode without fetching again: the headers, the rows,
+	/// the status summary and the chart's time axis. The rows stay bound, so a sort and the scroll
+	/// position stay, and the chart selection is drawn again at its new times.
+	/// </summary>
+	private void ShowTimeDisplayMode()
+	{
+		ApplyTimeZoneHeaders();
+		if (_historyData.Count == 0)
+			return;
+
+		foreach (var row in _historyData)
+			row.NotifyTimeDisplayChanged();
+
+		// A progress or error message on the strip is left alone.
+		var showingSummary = StatusText.Text == _dataSummaryText;
+		_dataSummaryText = SummarizeHistory();
+		if (showingSummary)
+			StatusText.Text = _dataSummaryText;
+
+		if (_tooltip != null)
+			_tooltip.IsOpen = false;
+
+		UpdateChart();
+		HighlightDotsOnChart(_selectedRowIndices);
+		UpdateLegendVisuals();
 	}
 
 	/// <summary>
