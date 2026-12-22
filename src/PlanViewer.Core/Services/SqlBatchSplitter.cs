@@ -20,7 +20,8 @@ namespace PlanViewer.Core.Services;
 /// <param name="EndOffset">Offset just past the batch's last character, before the GO line.</param>
 /// <param name="SeparatorEndOffset">
 /// Offset just past the GO line that ends the batch, or the script length for the last batch.
-/// A caret anywhere from <paramref name="StartOffset"/> to here belongs to this batch.
+/// A caret from <paramref name="StartOffset"/> up to, not including, here belongs to this batch:
+/// this offset is the first of the next line.
 /// </param>
 /// <param name="StartLine">1-based line of the batch's first character.</param>
 public sealed record SqlBatch(

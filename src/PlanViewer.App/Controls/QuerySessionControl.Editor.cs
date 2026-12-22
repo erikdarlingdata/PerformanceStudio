@@ -494,8 +494,9 @@ public partial class QuerySessionControl : UserControl
 
     /// <summary>
     /// The batch the caret is in, cut by the same splitter the executors use, so a GO inside a
-    /// comment or a string is not a boundary and "GO 5" is one. A caret on a batch's GO line, or
-    /// in blank space after it, belongs to that batch; one past the last batch gets the last.
+    /// comment or a string is not a boundary and "GO 5" is one. A caret on a batch's GO line
+    /// belongs to that batch, and one on any line after it belongs to the next; one past the last
+    /// batch gets the last.
     /// </summary>
     internal static string? CurrentBatchAt(string text, int caretOffset)
     {
@@ -504,7 +505,8 @@ public partial class QuerySessionControl : UserControl
 
         foreach (var batch in batches)
         {
-            if (caretOffset <= batch.SeparatorEndOffset)
+            /* Exclusive: the offset just past a GO line is the next line's first column. */
+            if (caretOffset < batch.SeparatorEndOffset)
                 return batch.Text;
         }
 

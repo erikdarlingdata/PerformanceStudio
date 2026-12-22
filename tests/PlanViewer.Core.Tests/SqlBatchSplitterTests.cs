@@ -205,13 +205,15 @@ public class SqlBatchSplitterTests
     {
         var scripts = ActualPlanExecutor.BuildBatchScripts(
             "SELECT 1\nGO\nUSE other\nGO 2\nSELECT 3",
-            databaseName: "mydb", planXml: null, isolationLevel: null, isAzureSqlDb: false);
+            databaseName: "mydb", planXml: null, isolationLevel: null, isAzureSqlDb: false,
+            out var sessionSettings);
 
         Assert.Equal(3, scripts.Count);
         Assert.Equal(new[] { 1, 2, 1 }, scripts.Select(s => s.Batch.Repeat));
 
-        /* The first batch carries the header: the database it runs in. */
-        Assert.Contains("USE [mydb];", scripts[0].Script);
+        /* The database is set once, before the first batch, not inside it. */
+        Assert.Contains("USE [mydb];", sessionSettings);
+        Assert.Equal("SELECT 1", scripts[0].Script);
 
         /* Later batches run as written: no header, so a USE in the script is not undone. */
         Assert.Equal("USE other", scripts[1].Script);
@@ -224,7 +226,7 @@ public class SqlBatchSplitterTests
     public void TheActualPlanExecutorHasNothingToRunForAScriptOfOnlyGo()
     {
         Assert.Empty(ActualPlanExecutor.BuildBatchScripts(
-            "GO\nGO", "mydb", null, null, false));
+            "GO\nGO", "mydb", null, null, false, out _));
     }
 
     [Fact]

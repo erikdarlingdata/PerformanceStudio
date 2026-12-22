@@ -8,6 +8,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -45,7 +46,8 @@ public static class ActualPlanExecutor
         CancellationToken cancellationToken)
     {
         /* The text is cut into batches at GO lines, because the server does not know GO. */
-        var batches = BuildBatchScripts(queryText, databaseName, planXml, isolationLevel, isAzureSqlDb);
+        var batches = BuildBatchScripts(queryText, databaseName, planXml, isolationLevel, isAzureSqlDb,
+            out var sessionSettings);
         if (batches.Count == 0) return null; /* nothing but blanks and GO lines: nothing to run */
 
         var capturedPlanXmls = new List<string>();
@@ -59,6 +61,14 @@ public static class ActualPlanExecutor
 
         await using var connection = new SqlConnection(builder.ConnectionString);
         await connection.OpenAsync(cancellationToken);
+
+        /* USE and the SET options go in a batch of their own, so a first batch that must start
+           one (CREATE PROCEDURE, VIEW and the like) still does. */
+        using (var settingsCmd = new SqlCommand(sessionSettings, connection))
+        {
+            settingsCmd.CommandTimeout = timeoutSeconds;
+            await settingsCmd.ExecuteNonQueryAsync(cancellationToken);
+        }
 
         /* SET STATISTICS XML is session state: on for every batch below, and off again at the
            end so the pooled connection does not keep it. */
@@ -100,22 +110,26 @@ public static class ActualPlanExecutor
     }
 
     /// <summary>
-    /// Cuts the text into GO-separated batches and builds the script each one runs. The first
-    /// gets the repro header (USE, SET options, parameters). The rest run as written, on the same
-    /// connection, so SET options, temp tables and USE carry over from the batches before.
-    /// Every capture path, in the app and in the CLI, goes through here.
+    /// Cuts the text into GO-separated batches and builds the script each one runs, and the
+    /// <paramref name="sessionSettings"/> (USE, SET options) to send before them. The first batch
+    /// is wrapped in <c>sp_executesql</c> only when it needs parameters from the plan. The rest
+    /// run as written, on the same connection, so SET options, temp tables and USE carry over
+    /// from the batches before. Every capture path, in the app and in the CLI, goes through here.
     /// </summary>
     internal static List<(SqlBatch Batch, string Script)> BuildBatchScripts(
-        string queryText, string? databaseName, string? planXml, string? isolationLevel, bool isAzureSqlDb)
+        string queryText, string? databaseName, string? planXml, string? isolationLevel, bool isAzureSqlDb,
+        out string sessionSettings)
     {
+        sessionSettings = "";
         var result = new List<(SqlBatch, string)>();
         foreach (var batch in SqlBatchSplitter.Split(queryText))
         {
-            var script = result.Count == 0
-                ? ReproScriptBuilder.BuildReproScript(
-                    batch.Text, databaseName, planXml, isolationLevel,
-                    source: "Actual Plan Capture", isAzureSqlDb: isAzureSqlDb)
-                : batch.Text;
+            var script = batch.Text;
+            if (result.Count == 0)
+            {
+                (sessionSettings, script) = ReproScriptBuilder.BuildExecutionScripts(
+                    batch.Text, databaseName, planXml, isolationLevel, isAzureSqlDb);
+            }
             result.Add((batch, script));
         }
         return result;
@@ -135,13 +149,28 @@ public static class ActualPlanExecutor
         });
 
         using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        await ReadResultSetsAsync(reader, capturedPlanXmls, cancellationToken);
+    }
 
+    /* The SQL type names whose values arrive as a string. */
+    private static bool IsTextType(string typeName) =>
+        typeName is "xml" or "ntext" or "nvarchar" or "nchar" or "text" or "varchar" or "char";
+
+    /// <summary>
+    /// Reads every result set of a batch, keeping the plan XML ones and discarding the data.
+    /// </summary>
+    internal static async Task ReadResultSetsAsync(
+        DbDataReader reader, List<string>? capturedPlanXmls, CancellationToken cancellationToken)
+    {
         /* Iterate all result sets. SET STATISTICS XML ON causes SQL Server to
            append a plan XML result set after each statement's data result set.
            The plan result set has a single row with a single XML column. */
         do
         {
-            if (reader.FieldCount == 1 && await reader.ReadAsync(cancellationToken))
+            /* Only a text column can hold plan XML. Reading any other value converts it,
+               and a CLR type or a decimal beyond .NET's range throws (#829). */
+            if (reader.FieldCount == 1 && IsTextType(reader.GetDataTypeName(0))
+                && await reader.ReadAsync(cancellationToken))
             {
                 var value = reader.GetValue(0)?.ToString();
                 if (value != null && value.TrimStart().StartsWith("<ShowPlanXML", StringComparison.Ordinal))
@@ -157,7 +186,7 @@ public static class ActualPlanExecutor
             }
             else
             {
-                /* Multi-column data result set — consume and discard all rows */
+                /* Any other data result set — consume and discard all rows */
                 while (await reader.ReadAsync(cancellationToken)) { }
             }
         }

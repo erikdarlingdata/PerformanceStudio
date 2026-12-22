@@ -29,7 +29,7 @@ public class ReproScriptBuilderSafetyTests
     public void BuildReproScript_LegitimateParameter_IsEmittedVerbatim()
     {
         var plan = PlanWithParameter("@id", "int", "(42)");
-        var sql = ReproScriptBuilder.BuildReproScript("SELECT 1", "db", plan, null);
+        var sql = ReproScriptBuilder.BuildReproScript("SELECT @id", "db", plan, null);
 
         Assert.Contains("EXECUTE sys.sp_executesql", sql);
         Assert.Contains("@id int", sql);
@@ -40,7 +40,7 @@ public class ReproScriptBuilderSafetyTests
     public void BuildReproScript_StringParameter_KeepsQuotedLiteral()
     {
         var plan = PlanWithParameter("@name", "nvarchar(50)", "N'Erik'");
-        var sql = ReproScriptBuilder.BuildReproScript("SELECT 1", "db", plan, null);
+        var sql = ReproScriptBuilder.BuildReproScript("SELECT @name", "db", plan, null);
 
         Assert.Contains("@name = N'Erik'", sql);
     }
@@ -50,7 +50,7 @@ public class ReproScriptBuilderSafetyTests
     {
         // The injection this guards: a value that closes its own literal and appends T-SQL.
         var plan = PlanWithParameter("@id", "int", "1; DROP TABLE dbo.Orders --");
-        var sql = ReproScriptBuilder.BuildReproScript("SELECT 1", "db", plan, null);
+        var sql = ReproScriptBuilder.BuildReproScript("SELECT @id", "db", plan, null);
 
         Assert.DoesNotContain("DROP TABLE", sql);
         Assert.Contains("@id = ?", sql);
@@ -60,7 +60,7 @@ public class ReproScriptBuilderSafetyTests
     public void BuildReproScript_CompiledValueWithUnbalancedQuote_BecomesPlaceholder()
     {
         var plan = PlanWithParameter("@name", "nvarchar(50)", "N'x'; EXEC sp_who --'");
-        var sql = ReproScriptBuilder.BuildReproScript("SELECT 1", "db", plan, null);
+        var sql = ReproScriptBuilder.BuildReproScript("SELECT @name", "db", plan, null);
 
         Assert.DoesNotContain("sp_who", sql);
         Assert.Contains("@name = ?", sql);
@@ -70,7 +70,7 @@ public class ReproScriptBuilderSafetyTests
     public void BuildReproScript_HostileParameterName_IsDroppedEntirely()
     {
         var plan = PlanWithParameter("@id = 1, @x int = 1; SHUTDOWN --", "int", "(1)");
-        var sql = ReproScriptBuilder.BuildReproScript("SELECT 1", "db", plan, null);
+        var sql = ReproScriptBuilder.BuildReproScript("SELECT @id", "db", plan, null);
 
         Assert.DoesNotContain("SHUTDOWN", sql);
         Assert.Contains("1 parameter omitted", sql);
@@ -80,7 +80,7 @@ public class ReproScriptBuilderSafetyTests
     public void BuildReproScript_HostileDataType_IsDroppedEntirely()
     {
         var plan = PlanWithParameter("@id", "int; DROP TABLE dbo.Orders --", "(1)");
-        var sql = ReproScriptBuilder.BuildReproScript("SELECT 1", "db", plan, null);
+        var sql = ReproScriptBuilder.BuildReproScript("SELECT @id", "db", plan, null);
 
         Assert.DoesNotContain("DROP TABLE", sql);
     }
@@ -91,7 +91,7 @@ public class ReproScriptBuilderSafetyTests
         // A bare ? with no explanation would read as a tool bug rather than a
         // deliberate refusal to emit the plan's value.
         var plan = PlanWithParameter("@id", "int", "1; DROP TABLE dbo.Orders --");
-        var sql = ReproScriptBuilder.BuildReproScript("SELECT 1", "db", plan, null);
+        var sql = ReproScriptBuilder.BuildReproScript("SELECT @id", "db", plan, null);
 
         Assert.Contains("not a simple literal", sql);
         Assert.Contains("@id", sql);
@@ -101,7 +101,7 @@ public class ReproScriptBuilderSafetyTests
     public void BuildReproScript_DroppedParameter_IsReportedInWarnings()
     {
         var plan = PlanWithParameter("@id", "int; DROP TABLE dbo.Orders --", "(1)");
-        var sql = ReproScriptBuilder.BuildReproScript("SELECT 1", "db", plan, null);
+        var sql = ReproScriptBuilder.BuildReproScript("SELECT @id", "db", plan, null);
 
         Assert.Contains("1 parameter omitted", sql);
     }
@@ -171,7 +171,8 @@ public class ReproScriptBuilderSafetyTests
         /* Each auto-parameterized statement numbers its own parameters and types them by its
            literal, so a batch's estimated plan can list @1 smallint and @1 tinyint. Its
            statement text is the literal text, which doesn't use @1, so the script runs the
-           batch as it is. The ParameterLists are copied from such a plan on SQL Server 2025. */
+           batch as it is, with nothing to warn about (#829). The ParameterLists are copied
+           from such a plan on SQL Server 2025. */
         const string plan = """
             <ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan">
               <BatchSequence><Batch><Statements>
@@ -189,12 +190,19 @@ public class ReproScriptBuilderSafetyTests
             "db", plan, null);
 
         Assert.DoesNotContain("EXECUTE sys.sp_executesql", sql);
-        Assert.Contains("different data type in different statements (left out): @1.", sql);
+        Assert.DoesNotContain("different data type", sql);
         Assert.Contains("SELECT t.v FROM dbo.T AS t WHERE t.id = 11", sql);
         Assert.DoesNotContain("omitted", sql);
         Assert.DoesNotContain("No parameter values found in the plan", sql);
-        Assert.Contains("/* No parameters declared: see the warnings above */", sql);
+        Assert.Contains("/* No parameters declared: the query text needs none of the plan's parameters */", sql);
         ParseScript(sql);
+
+        /* Text that does use the name can't have it declared once, and the script says so. */
+        var used = ReproScriptBuilder.BuildReproScript("SELECT t.id FROM dbo.T AS t WHERE t.id = @1", "db", plan, null);
+
+        Assert.DoesNotContain("EXECUTE sys.sp_executesql", used);
+        Assert.Contains("different data type in different statements (left out): @1.", used);
+        Assert.Contains("/* No parameters declared: see the warnings above */", used);
     }
 
     [Fact]
@@ -259,7 +267,7 @@ public class ReproScriptBuilderSafetyTests
            as a character reference. ^...$ let this name through, because $ also matches
            before a final line break. */
         var plan = PlanWithParameter("@id&#10;", "int", "(1)");
-        var sql = ReproScriptBuilder.BuildReproScript("SELECT 1", "db", plan, null);
+        var sql = ReproScriptBuilder.BuildReproScript("SELECT @id", "db", plan, null);
 
         Assert.Contains("1 parameter omitted", sql);
     }
@@ -268,7 +276,7 @@ public class ReproScriptBuilderSafetyTests
     public void BuildReproScript_CompiledValueEndingInALineBreak_BecomesPlaceholder()
     {
         var plan = PlanWithParameter("@id", "int", "42&#10;");
-        var sql = ReproScriptBuilder.BuildReproScript("SELECT 1", "db", plan, null);
+        var sql = ReproScriptBuilder.BuildReproScript("SELECT @id", "db", plan, null);
 
         Assert.Contains("@id = ?", sql);
     }
@@ -278,7 +286,7 @@ public class ReproScriptBuilderSafetyTests
     {
         /* \d matches these Arabic-Indic digits, but T-SQL doesn't read them as a number. */
         var plan = PlanWithParameter("@id", "int", "٤٢");
-        var sql = ReproScriptBuilder.BuildReproScript("SELECT 1", "db", plan, null);
+        var sql = ReproScriptBuilder.BuildReproScript("SELECT @id", "db", plan, null);
 
         Assert.Contains("@id = ?", sql);
     }
@@ -326,7 +334,7 @@ public class ReproScriptBuilderSafetyTests
         /* The check before #590 was a list of characters, and it passed every one of these but
            the one with GO. */
         var plan = PlanWithParameter("@id", dataType, "(1)");
-        var sql = ReproScriptBuilder.BuildReproScript("SELECT 1", "db", plan, null);
+        var sql = ReproScriptBuilder.BuildReproScript("SELECT @id", "db", plan, null);
 
         Assert.Contains("1 parameter omitted", sql);
         Assert.DoesNotContain("SELECT 2", sql);
@@ -348,7 +356,7 @@ public class ReproScriptBuilderSafetyTests
     {
         // Guards against the filter being so strict it degrades ordinary repro scripts.
         var plan = PlanWithParameter("@p", dataType, compiledValue.Replace("\"", "&quot;"));
-        var sql = ReproScriptBuilder.BuildReproScript("SELECT 1", "db", plan, null);
+        var sql = ReproScriptBuilder.BuildReproScript("SELECT @p", "db", plan, null);
 
         Assert.Contains($"@p = {expected}", sql);
         Assert.DoesNotContain("@p = ?", sql);
@@ -448,7 +456,7 @@ public class ReproScriptBuilderSafetyTests
     {
         // One omitted parameter reads "1 parameter omitted" and asks the reader to declare "it".
         var plan = PlanWithParameter("@id", "int; DROP TABLE dbo.Orders --", "(1)");
-        var sql = ReproScriptBuilder.BuildReproScript("SELECT 1", "db", plan, null);
+        var sql = ReproScriptBuilder.BuildReproScript("SELECT @id", "db", plan, null);
 
         Assert.Contains("1 parameter omitted:", sql);
         Assert.Contains("Declare it manually before executing.", sql);
@@ -461,7 +469,7 @@ public class ReproScriptBuilderSafetyTests
         var plan = PlanWithParameters(
             ("@id", "int; DROP TABLE dbo.Orders --", "(1)"),
             ("@name = 1; SHUTDOWN --", "nvarchar(50)", "N'x'"));
-        var sql = ReproScriptBuilder.BuildReproScript("SELECT 1", "db", plan, null);
+        var sql = ReproScriptBuilder.BuildReproScript("SELECT @id", "db", plan, null);
 
         Assert.Contains("2 parameters omitted:", sql);
         Assert.Contains("Declare them manually before executing.", sql);
