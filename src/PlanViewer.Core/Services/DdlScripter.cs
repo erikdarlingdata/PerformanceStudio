@@ -251,6 +251,11 @@ public static partial class DdlScripter
         var type = ix.IndexType.ToUpperInvariant();
         var withOptions = BuildWithOptions(ix);
 
+        /* The internal table of an XML index with XML compression reports page compression too,
+           and CREATE XML INDEX takes no DATA_COMPRESSION. */
+        if (type == "XML")
+            withOptions.RemoveAll(o => o.StartsWith("DATA_COMPRESSION", StringComparison.Ordinal));
+
         if (type == "XML" && ix.XmlIndexType == 0)
         {
             sb.AppendLine($"CREATE PRIMARY XML INDEX {name} ON {tableName}");

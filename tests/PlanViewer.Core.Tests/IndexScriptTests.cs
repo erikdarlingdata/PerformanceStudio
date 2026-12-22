@@ -118,6 +118,14 @@ public class IndexScriptTests
     }
 
     [Fact]
+    public void AnXmlIndexKeepsItsXmlCompressionAndNoDataCompression()
+    {
+        var script = Statements(Index(type: "XML", keys: "[x]", xmlType: 0, partitions: [new(1, "PAGE", true)]));
+
+        Assert.EndsWith("([x]) WITH (XML_COMPRESSION = ON);", script);
+    }
+
+    [Fact]
     public void AnIndexWithEveryDefaultHasNoWithClause()
     {
         Assert.DoesNotContain("WITH", Statements(Index(partitions: [new(1, "NONE")]),
