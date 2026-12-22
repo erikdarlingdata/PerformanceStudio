@@ -62,47 +62,22 @@ class Program
 
         if (!newInstanceRequested)
         {
-            // Resolved here, once: the running instance checks each path against its own working directory.
-            var files = SingleInstance.FileArguments(effectiveArgs);
-            var pending = new Queue<string>(files);
-
-            /* The pipe before the mutex: a running build from before the mutex answers its pipe
-               and holds no mutex, so a mutex-first launch would open a second window beside it.
-               A bare launch cannot do this, because such a build drops the sentinel while the
-               send still succeeds, and the launch would exit having shown nothing. */
-            while (pending.Count > 0 && TrySendToRunningInstance(pending.Peek(), maxAttempts: 1))
-                pending.Dequeue();
-
-            if (files.Count > 0 && pending.Count == 0)
+            var clock = Stopwatch.StartNew();
+            var run = HandOverOrRun(
+                effectiveArgs,
+                Environment.GetCommandLineArgs()[0],
+                message => TrySendToRunningInstance(
+                    message, maxAttempts: 1, connectMilliseconds: HandOverConnectMilliseconds),
+                message => TrySendToRunningInstance(
+                    message, maxAttempts: 1, slotIsHeld: true,
+                    connectMilliseconds: HandOverConnectMilliseconds, throwWhenRefused: true),
+                () => TryBecomeSingleInstanceOwner(),
+                () => clock.Elapsed,
+                Thread.Sleep);
+            if (!run)
                 return;
 
-            if (!TryBecomeSingleInstanceOwner())
-            {
-                // The owner may still be starting, or on its way out.
-                if (files.Count == 0)
-                    pending.Enqueue(SingleInstance.ActivateSentinel);
-
-                var clock = Stopwatch.StartNew();
-                var outcome = HandOverOrClaim(
-                    pending,
-                    message => TrySendToRunningInstance(
-                        message, maxAttempts: 1, slotIsHeld: true,
-                        connectMilliseconds: HandOverConnectMilliseconds, throwWhenRefused: true),
-                    () => TryBecomeSingleInstanceOwner(),
-                    () => clock.Elapsed,
-                    Thread.Sleep);
-
-                if (outcome == HandOver.Delivered)
-                    return;
-
-                SingleInstance.IsSecondaryInstance = outcome == HandOver.Secondary;
-            }
-
             NoteUnusablePipe();
-
-            // The files the other instance took are not opened here as well.
-            if (pending.Count < files.Count)
-                SingleInstance.StartupArguments = [Environment.GetCommandLineArgs()[0], .. pending];
         }
         else
         {
@@ -127,14 +102,75 @@ class Program
             .LogToTrace();
 
     /// <summary>
+    /// What a launch without <c>--new-instance</c> does about a running instance. False when that
+    /// instance took every file, or took the news of a bare launch, so this one exits. True when
+    /// this one opens a window: as the owner, or with
+    /// <see cref="SingleInstance.IsSecondaryInstance"/> set. When the other instance took some of
+    /// the files, <see cref="SingleInstance.StartupArguments"/> is set to the rest. Split from
+    /// <see cref="Main"/> so that it can be tested.
+    /// </summary>
+    /// <param name="args">The arguments, without <c>--new-instance</c>.</param>
+    /// <param name="program">The first entry of the command line, which names the program.</param>
+    /// <param name="probe">Sends one file before the slot is claimed.</param>
+    /// <param name="send">Sends one line to the instance that holds the slot.</param>
+    /// <param name="claim">Tries to take the slot.</param>
+    /// <param name="clock">The time, for <see cref="HandOverOrClaim"/>.</param>
+    /// <param name="sleep">The pause, for <see cref="HandOverOrClaim"/>.</param>
+    internal static bool HandOverOrRun(
+        string[] args,
+        string program,
+        Func<string, bool> probe,
+        Func<string, bool> send,
+        Func<bool> claim,
+        Func<TimeSpan> clock,
+        Action<TimeSpan> sleep)
+    {
+        // Resolved here, once: the running instance checks each path against its own working directory.
+        var files = SingleInstance.FileArguments(args);
+        var pending = new Queue<string>(files);
+
+        /* The pipe before the mutex: a running build from before the mutex answers its pipe
+           and holds no mutex, so a mutex-first launch would open a second window beside it.
+           A bare launch cannot do this, because such a build drops the sentinel while the
+           send still succeeds, and the launch would exit having shown nothing. */
+        while (pending.Count > 0 && probe(pending.Peek()))
+            pending.Dequeue();
+
+        if (files.Count > 0 && pending.Count == 0)
+            return false;
+
+        if (!claim())
+        {
+            // The owner may still be starting, or on its way out.
+            if (files.Count == 0)
+                pending.Enqueue(SingleInstance.ActivateSentinel);
+
+            var outcome = HandOverOrClaim(pending, send, claim, clock, sleep);
+            if (outcome == HandOver.Delivered)
+                return false;
+
+            SingleInstance.IsSecondaryInstance = outcome == HandOver.Secondary;
+        }
+
+        // The files the other instance took are not opened here as well.
+        if (pending.Count < files.Count)
+            SingleInstance.StartupArguments = [program, .. pending];
+
+        return true;
+    }
+
+    /// <summary>
     /// How long a launch that finds the slot held goes on with nothing taken. It has to outlast
     /// a cold start of the owner, whose pipe opens with its window.
     /// </summary>
     private static readonly TimeSpan HandOverLimit = TimeSpan.FromSeconds(20);
 
+    /* A pass of the hand-over loop is a connect and then this pause: about 0.3 s on Windows, and
+       0.5 s off it, where a pass connects to two addresses. */
     private static readonly TimeSpan HandOverPause = TimeSpan.FromMilliseconds(100);
 
-    // A connect that finds no pipe lasts this long, so it is short: a freed slot is noticed soon.
+    // A connect that finds no pipe lasts this long, so it is short: a launch with no instance to
+    // find starts soon, and in the hand-over loop a freed slot is noticed soon.
     private const int HandOverConnectMilliseconds = 200;
 
     /// <summary>How a launch that found the slot held ended.</summary>
@@ -296,6 +332,15 @@ class Program
     /// <see cref="SingleInstance.NoPipeAddressException"/> where this process cannot make the pipe's
     /// address and no released build took the line either.</para>
     /// </summary>
+    /// <param name="message">The line to send.</param>
+    /// <param name="maxAttempts">How many times to try, 100 ms apart.</param>
+    /// <param name="slotIsHeld">Whether another instance is known to run, see above.</param>
+    /// <param name="pipeName">The pipe's name, the app's own unless a test gives another.</param>
+    /// <param name="folder">The socket's folder off Windows, see <see cref="SingleInstance.PipeAddress"/>.</param>
+    /// <param name="connectMilliseconds">
+    /// How long one connect waits for a listener. A connect to a pipe that nobody serves lasts that long.
+    /// </param>
+    /// <param name="throwWhenRefused">Whether to throw for what later tries cannot change, see above.</param>
     internal static bool TrySendToRunningInstance(
         string message,
         int maxAttempts,

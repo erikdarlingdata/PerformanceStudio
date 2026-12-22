@@ -27,10 +27,9 @@ namespace PlanViewer.Core.Tests;
 /// (with-file launches already forwarded), with <c>--new-instance</c> as the deliberate
 /// escape hatch.
 ///
-/// <para>The process-level halves — the slot claim in Program.Main and the exit of the
-/// non-owning launch — cannot run under this harness, which boots App directly and never
-/// enters Main; they are verified by inspection and commented in Program.cs. What CAN be
-/// pinned, and is here, are the two seams everything else leans on: the receiver's message
+/// <para>This harness boots App directly and never enters Main. What Main decides about a
+/// running instance is in <see cref="SingleInstanceStartupTests"/>. Here are the two seams
+/// everything else leans on: the receiver's message
 /// grammar (sentinel vs file path vs garbage, including the property that makes the
 /// sentinel safe to send to a pre-#489 receiver) and the argv scrubbing that keeps the
 /// flag from shadowing a real file argument.</para>
