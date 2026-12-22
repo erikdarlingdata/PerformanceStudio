@@ -327,6 +327,15 @@ public class QueryStoreIntervalIssue1012Tests
 
     // ---- plumbing ------------------------------------------------------------------------------
 
+    private sealed class NoCredentials : ICredentialService
+    {
+        public bool SaveCredential(string serverId, string username, string password) => false;
+        public (string Username, string Password)? GetCredential(string serverId) => null;
+        public bool DeleteCredential(string serverId) => false;
+        public bool CredentialExists(string serverId) => false;
+        public bool UpdateCredential(string serverId, string username, string password) => false;
+    }
+
     private static void Settle(Window window)
     {
         window.UpdateLayout();
