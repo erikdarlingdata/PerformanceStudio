@@ -345,7 +345,7 @@ public class ComparisonModelTests
     }
 
     [Fact]
-    public void StatementsWithNothingInCommonStillPairByPosition()
+    public void StatementsWithNothingInCommonStillPairInOrder()
     {
         var result = Compare(
             Plan(Statement(hash: "0x01", text: "select a from t;")),
@@ -587,8 +587,8 @@ public class ComparisonModelTests
         // Nothing at all.
         Assert.Null(Compare(Plan(), Plan()).Verdict);
 
-        /* And nothing PAIRED. Note that two statements with different query hashes still pair,
-           positionally, which is the fallback working as intended — it takes a plan with no
+        /* And nothing PAIRED. Note that two SELECTs with different query hashes still pair,
+           in order, which is the fallback working as intended — it takes a plan with no
            counterpart at all to leave the verdict without a basis. */
         Assert.Null(Compare(Plan(Statement()), Plan()).Verdict);
     }
