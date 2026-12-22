@@ -806,19 +806,14 @@ public static class ComparisonFormatter
 
     private static (long logicalReads, long physicalReads) SumTreeIO(OperatorResult? root)
     {
-        if (root == null) return (0, 0);
-
-        long lr = root.ActualLogicalReads ?? 0;
-        long pr = root.ActualPhysicalReads ?? 0;
-
-        foreach (var child in root.Children)
+        long logical = 0, physical = 0;
+        foreach (var node in Operators(root))
         {
-            var (clr, cpr) = SumTreeIO(child);
-            lr += clr;
-            pr += cpr;
+            logical += node.ActualLogicalReads ?? 0;
+            physical += node.ActualPhysicalReads ?? 0;
         }
 
-        return (lr, pr);
+        return (logical, physical);
     }
 
     private static string TruncateText(string text, int maxLength)
