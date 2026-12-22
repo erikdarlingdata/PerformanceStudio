@@ -504,7 +504,7 @@ public partial class QuerySessionControl : UserControl
            is the whole complaint. */
         if (TopLevel.GetTopLevel(this) is MainWindow owner)
         {
-            owner.ShowCompareDialog();
+            owner.ShowCompareDialog(GetSelectedPlanViewer());
             return;
         }
 
@@ -521,11 +521,12 @@ public partial class QuerySessionControl : UserControl
     private void ShowComparePickerDialog(List<(string label, PlanViewerControl viewer)> planTabs)
     {
         var items = planTabs.Select(t => t.label).ToList();
+        var first = Math.Max(0, planTabs.FindIndex(t => t.viewer == GetSelectedPlanViewer()));
 
         var comboA = new ComboBox
         {
             ItemsSource = items,
-            SelectedIndex = 0,
+            SelectedIndex = first,
             Height = 28,
             FontSize = 12
         };
@@ -533,7 +534,7 @@ public partial class QuerySessionControl : UserControl
         var comboB = new ComboBox
         {
             ItemsSource = items,
-            SelectedIndex = items.Count > 1 ? 1 : 0,
+            SelectedIndex = first == 0 ? 1 : 0,
             Height = 28,
             FontSize = 12
         };

@@ -502,7 +502,8 @@ public class ComparisonIssue912Tests
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Dispatcher.UIThread.RunJobs();
 
-                AssertPicker(Assert.Single(host.OwnedWindows), first, second);
+                // The plan on screen, the last one captured, is picked as Plan A (#970).
+                AssertPicker(Assert.Single(host.OwnedWindows), second, first);
             }
             finally
             {

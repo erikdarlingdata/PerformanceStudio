@@ -213,6 +213,18 @@ public partial class QuerySessionControl : UserControl
         // Initialize editor with empty text so the document is ready
         QueryEditor.Text = "";
         ZoomBox.SelectedIndex = 2; // 100%
+        /* Ahead of the box's own handling, which starts from the first preset when none is selected. */
+        ZoomBox.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, (_, e) =>
+        {
+            if (!ZoomBox.IsDropDownOpen && e.KeyModifiers == Avalonia.Input.KeyModifiers.None
+                && e.Key is Avalonia.Input.Key.Up or Avalonia.Input.Key.Down)
+                e.Handled = StepFromOffPresetZoom(e.Key == Avalonia.Input.Key.Down);
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        ZoomBox.AddHandler(Avalonia.Input.InputElement.PointerWheelChangedEvent, (_, e) =>
+        {
+            if (!ZoomBox.IsDropDownOpen && ZoomBox.IsKeyboardFocusWithin && e.Delta.Y != 0)
+                e.Handled = StepFromOffPresetZoom(e.Delta.Y < 0);
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         // The theme draws a placeholder at half strength. Here it is the editor's real size.
         ZoomBox.TemplateApplied += (_, e) =>
         {

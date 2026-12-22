@@ -271,13 +271,24 @@ public static partial class DdlScripter
             var tokens = ExpressionTokens(expression);
             return LeftOutAmong(tokens
                 // A name after a dot is a property, a method or the second part of a function's name.
-                .Where((t, i) => t.IsName && (i == 0 || tokens[i - 1].Text != "."))
+                .Where((t, i) => t.IsName && (i == 0 || tokens[i - 1].Text != ".") && !IsFunctionSchema(tokens, i))
                 .Select(t => ColumnNamed(t.Text)?.Name ?? t.Text));
         }
 
         private TableColumn? ColumnNamed(string name) =>
             definition.Columns.FirstOrDefault(c => c.Name.Equals(name, StringComparison.Ordinal))
             ?? definition.Columns.FirstOrDefault(c => c.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>
+        /// Whether the token at <paramref name="i"/> is the schema of a function that is called there:
+        /// a name, a dot, a name and "(". The same words call a method of a column, when the column is
+        /// of a type that can have one: a CLR type, or one this login cannot read.
+        /// </summary>
+        private bool IsFunctionSchema(List<(bool IsName, string Text)> t, int i) =>
+            i + 3 < t.Count && t[i].IsName && t[i + 1].Text == "." && t[i + 2].IsName && t[i + 3].Text == "("
+            && !(ColumnNamed(t[i].Text) is { } column
+                && (column.IsUserType || column.IsTypeHidden
+                    || column.TypeName is "hierarchyid" or "geometry" or "geography"));
 
         /// <summary>Adds the functions and sequences a written expression uses to what the script needs.</summary>
         private void NeedObjectsOf(string expression)
@@ -286,8 +297,7 @@ public static partial class DdlScripter
 
             for (var i = 0; i < t.Count; i++)
             {
-                if (i + 3 < t.Count && t[i].IsName && t[i + 1].Text == "." && t[i + 2].IsName && t[i + 3].Text == "("
-                    && (i == 0 || t[i - 1].Text != ".") && ColumnNamed(t[i].Text) == null)
+                if (IsFunctionSchema(t, i) && (i == 0 || t[i - 1].Text != "."))
                 {
                     Need($"function {t[i].Text}.{t[i + 2].Text}");
                 }
@@ -694,7 +704,12 @@ public static partial class DdlScripter
                 }
 
                 if (!key.IsSelfReference)
+                {
                     Need($"table {DisplayName(referenced)}");
+                    // That table's script writes its key constraints only, and this key fails without the index.
+                    if (key.ReferencesAnIndex)
+                        Need($"unique index {BracketName(key.ReferencedIndexName!)} on table {DisplayName(referenced)}, which the script of that table does not create: see Show Indexes");
+                }
 
                 AddState("Foreign key", key.Name, key.IsDisabled, key.IsNotTrusted);
 

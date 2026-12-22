@@ -126,6 +126,32 @@ public class TimeRangeSlicerInteractionTests
         });
     }
 
+    /// <summary>
+    /// With one bucket a quick range or a custom range has nothing to pick. A button that lit all the
+    /// same changed what the next load selected (#970).
+    /// </summary>
+    [Fact]
+    public void WithOneBucketAQuickRangeCannotBeClicked()
+    {
+        HeadlessUi.Run(() =>
+        {
+            using var rig = new Rig(buckets: 1);
+            var lit = rig.Slicer.ActiveFilterTag;
+            var button = rig.Slicer.FindControl<Button>("QF_3")!;
+            var at = button.TranslatePoint(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), rig.Window)!.Value;
+
+            rig.Window.MouseDown(at, MouseButton.Left);
+            rig.Window.MouseUp(at, MouseButton.Left);
+
+            Assert.Equal(lit, rig.Slicer.ActiveFilterTag);
+            Assert.False(button.IsEffectivelyEnabled);
+            Assert.False(rig.Slicer.FindControl<Button>("QF_Custom")!.IsEffectivelyEnabled);
+
+            rig.Slicer.LoadData(Hours(48), "cpu", rig.Slicer.SelectionStart, rig.Slicer.SelectionEnd);
+            Assert.True(button.IsEffectivelyEnabled);
+        });
+    }
+
     // ---- Dragging uses the press-time range --------------------------------------------------------
 
     /// <summary>
@@ -470,8 +496,8 @@ public class TimeRangeSlicerInteractionTests
             {
                 var data = new List<WaitCategoryTimeSlice>
                 {
-                    new() { IntervalStartUtc = Epoch, IntervalMinutes = 60, WaitCategory = 1, WaitCategoryDesc = "CPU", WaitRatio = 1.0 },
-                    new() { IntervalStartUtc = Epoch.AddHours(47), IntervalMinutes = 60, WaitCategory = 1, WaitCategoryDesc = "CPU", WaitRatio = 1.0 },
+                    new() { IntervalStartUtc = Epoch, BucketMinutes = 60, WaitCategory = 1, WaitCategoryDesc = "CPU", WaitRatio = 1.0 },
+                    new() { IntervalStartUtc = Epoch.AddHours(47), BucketMinutes = 60, WaitCategory = 1, WaitCategoryDesc = "CPU", WaitRatio = 1.0 },
                 };
                 ribbon.SetData(data);
                 Settle(window);

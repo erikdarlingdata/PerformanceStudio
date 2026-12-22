@@ -225,25 +225,48 @@ ORDER BY d.plan_id, wait_ratio DESC;";
     internal const string WaitRibbonSql = @"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 SELECT
-    DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0) AS bucket_hour,
-    ws.wait_category,
-    ws.wait_category_desc,
-    1.0 * SUM(ws.total_query_wait_time_ms) / (3600.0 * 1000.0) AS wait_ratio,
-    MIN(DATEDIFF(MINUTE, rsi.start_time, rsi.end_time)) AS interval_minutes
-FROM sys.query_store_wait_stats ws
-JOIN sys.query_store_runtime_stats_interval rsi
-    ON ws.runtime_stats_interval_id = rsi.runtime_stats_interval_id
-WHERE rsi.end_time > @start AND rsi.start_time < @end
-AND   ws.execution_type = 0
-" + WaitCategoryExclusion + @"
-GROUP BY DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0),
-         ws.wait_category, ws.wait_category_desc
-ORDER BY bucket_hour, wait_ratio DESC;";
+    w.bucket_hour,
+    w.wait_category,
+    w.wait_category_desc,
+    w.wait_ratio,
+    h.bucket_minutes
+FROM
+(
+    SELECT
+        bucket_hour = DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0),
+        ws.wait_category,
+        ws.wait_category_desc,
+        wait_ratio = 1.0 * SUM(ws.total_query_wait_time_ms) / (3600.0 * 1000.0)
+    FROM sys.query_store_wait_stats AS ws
+    JOIN sys.query_store_runtime_stats_interval AS rsi
+        ON ws.runtime_stats_interval_id = rsi.runtime_stats_interval_id
+    WHERE rsi.end_time > @start AND rsi.start_time < @end
+    AND   ws.execution_type = 0
+    " + WaitCategoryExclusion + @"
+    GROUP BY
+        DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0),
+        ws.wait_category,
+        ws.wait_category_desc
+) AS w
+/* The hour's length comes from all of its intervals, as on the bar. A quiet one has no wait rows. */
+JOIN
+(
+    SELECT
+        bucket_hour = DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0),
+        bucket_minutes = " + BucketMinutes + @"
+    FROM sys.query_store_runtime_stats_interval AS rsi
+    WHERE rsi.end_time > @start AND rsi.start_time < @end
+    GROUP BY
+        DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0)
+) AS h
+    ON h.bucket_hour = w.bucket_hour
+ORDER BY w.bucket_hour, w.wait_ratio DESC;";
 
     /// <summary>
     /// Wait stats for the ribbon chart, grouped by the hour the interval started + category.
-    /// WaitRatio = SUM(total_query_wait_time_ms) / the bucket's length in ms: an hour, or the
-    /// interval when that is longer.
+    /// WaitRatio = SUM(total_query_wait_time_ms) / the bucket's length in ms: an hour, or up to where
+    /// the last of the hour's intervals ends when that is later (<see cref="BucketMinutes"/>). The
+    /// open interval counts at its full length, so the newest bar reads low until it closes.
     /// </summary>
     public static async Task<List<WaitCategoryTimeSlice>> FetchGlobalWaitStatsRibbonAsync(
         string connectionString, DateTime startUtc, DateTime endUtc,
@@ -265,7 +288,7 @@ ORDER BY bucket_hour, wait_ratio DESC;";
             rows.Add(new WaitCategoryTimeSlice
             {
                 IntervalStartUtc = DateTime.SpecifyKind(bucketHour, DateTimeKind.Utc),
-                IntervalMinutes = minutes,
+                BucketMinutes = minutes,
                 WaitCategory = reader.GetInt16(1),
                 WaitCategoryDesc = reader.GetString(2),
                 WaitRatio = (double)reader.GetDecimal(3) / Math.Max(1.0, (minutes ?? 60) / 60.0),

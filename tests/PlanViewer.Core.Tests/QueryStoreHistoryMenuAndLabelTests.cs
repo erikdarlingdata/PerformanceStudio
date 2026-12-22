@@ -90,6 +90,10 @@ public class QueryStoreHistoryMenuAndLabelTests
     [InlineData("TotalLogicalReads", 1234.9999999999, "1,235")]
     [InlineData("TotalLogicalReads", 1234.5, "1,234.50")]
     [InlineData("TotalLogicalReads", 0.0005, "0.0005")]
+    // Each of the other whole-number metrics: without its rule it would read "1,235.00".
+    [InlineData("CountExecutions", 1234.9999999999, "1,235")]
+    [InlineData("TotalLogicalWrites", 1234.9999999999, "1,235")]
+    [InlineData("TotalPhysicalReads", 1234.9999999999, "1,235")]
     public void OnlyZeroReadsAsZero(string metric, double value, string text)
     {
         var before = CultureInfo.CurrentCulture;
@@ -111,27 +115,43 @@ public class QueryStoreHistoryMenuAndLabelTests
         {
             var history = NewHistory();
             var row = Row("0xAAAA", 0);
-            foreach (var property in typeof(QueryStoreHistoryRow).GetProperties().Where(p => p.PropertyType == typeof(double)))
-                property.SetValue(row, 0.003);
+            var metrics = typeof(QueryStoreHistoryRow).GetProperties().Where(p => p.PropertyType == typeof(double)).ToList();
+
+            // Each metric its own value, so that a cell which reads another metric's shows it.
+            void SetValues(bool whole)
+            {
+                row.CountExecutions = whole ? 2000 : 7;
+                for (var i = 0; i < metrics.Count; i++)
+                    metrics[i].SetValue(row, whole ? 1000.0 + i : i < 9 ? (i + 1) / 1000.0 : (i - 8) / 10000.0);
+            }
+
+            SetValues(whole: false);
             Seed(history, row);
             var window = Show(history);
             try
             {
                 var grid = history.FindControl<DataGrid>("HistoryDataGrid")!;
                 var selector = history.FindControl<ComboBox>("MetricSelector")!;
-                foreach (var item in selector.Items.OfType<ComboBoxItem>().ToList())
+                foreach (var whole in new[] { false, true })
                 {
-                    var metric = (string)item.Tag!;
-                    selector.SelectedItem = item;
-                    Invoke(history, "UpdateChart");
+                    // A cell reads its row again only when the grid is given the rows anew.
+                    SetValues(whole);
+                    grid.ItemsSource = null;
+                    grid.ItemsSource = new[] { row };
+                    Dispatcher.UIThread.RunJobs();
+                    window.UpdateLayout();
 
-                    // The Executions column binds the count itself, which also sorts it.
-                    var column = grid.Columns.Single(c => metric == "CountExecutions"
-                        ? (string?)c.Header == "Executions"
-                        : c.SortMemberPath == metric);
-                    var cell = ((TextBlock)column.GetCellContent(row)!).Text;
+                    foreach (var item in selector.Items.OfType<ComboBoxItem>().ToList())
+                    {
+                        var metric = (string)item.Tag!;
+                        selector.SelectedItem = item;
+                        Invoke(history, "UpdateChart");
 
-                    Assert.Equal(AverageText(history), "avg: " + cell);
+                        var column = grid.Columns.Single(c => c.SortMemberPath == metric);
+                        var cell = ((TextBlock)column.GetCellContent(row)!).Text;
+
+                        Assert.Equal(AverageText(history), "avg: " + cell);
+                    }
                 }
             }
             finally

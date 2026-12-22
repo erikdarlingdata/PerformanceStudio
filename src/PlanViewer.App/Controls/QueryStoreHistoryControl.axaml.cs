@@ -391,7 +391,7 @@ public partial class QueryStoreHistoryControl : UserControl
 		string.Join("\t",
 			row.QueryPlanHash,
 			row.IntervalStartLocal,
-			row.CountExecutions,
+			row.CountExecutionsDisplay,
 			row.AvgDurationMsDisplay,
 			row.AvgCpuMsDisplay,
 			row.AvgLogicalReadsDisplay,

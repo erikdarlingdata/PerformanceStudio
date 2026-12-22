@@ -356,7 +356,7 @@ SELECT
     SUM(rs.avg_physical_io_reads * rs.count_executions),
     SUM(rs.avg_query_max_used_memory * rs.count_executions) * 8.0 / 1024.0,
     SUM(rs.count_executions),
-    MIN(DATEDIFF(MINUTE, rsi.start_time, rsi.end_time))
+    " + QueryStoreService.BucketMinutes + @" AS bucket_minutes
 FROM sys.query_store_runtime_stats rs
 JOIN sys.query_store_runtime_stats_interval rsi
     ON rs.runtime_stats_interval_id = rsi.runtime_stats_interval_id
@@ -390,7 +390,7 @@ ORDER BY bucket_hour;";
                 TotalPhysicalReads = reader.GetDouble(5),
                 TotalMemory = reader.GetDouble(6),
                 TotalExecutions = reader.GetInt64(7),
-                IntervalMinutes = reader.IsDBNull(8) ? null : reader.GetInt32(8),
+                BucketMinutes = reader.IsDBNull(8) ? null : reader.GetInt32(8),
             });
         }
         return rows;

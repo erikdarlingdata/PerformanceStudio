@@ -100,7 +100,7 @@ public class QueryStoreViewsIssue822Tests
         HeadlessUi.Run(() =>
         {
             var days = Enumerable.Range(0, 4).Select(d => Bucket(d * 24)).ToList();
-            days.ForEach(b => b.IntervalMinutes = 1440);
+            days.ForEach(b => b.BucketMinutes = 1440);
             using var rig = new Rig(days);
             rig.Click("QF_3"); // moves the handles away from where the box starts
             rig.Drag(0.1 / 4, 1.5 / 4);

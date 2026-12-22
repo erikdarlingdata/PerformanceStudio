@@ -133,7 +133,7 @@ public partial class MainWindow : Window
            did not yet contain this plan. */
         Helpers.ComparePlansButtonState.Apply(compareBtn, CollectAllPlanTabs().Count >= 2);
 
-        compareBtn.Click += (_, _) => ShowCompareDialog();
+        compareBtn.Click += (_, _) => ShowCompareDialog(viewer);
 
         var separator1 = new TextBlock
         {
@@ -372,7 +372,8 @@ public partial class MainWindow : Window
         AdviceWindowHelper.Show(this, title, content, analysis, sourceViewer);
     }
 
-    internal void ShowCompareDialog()
+    /// <param name="from">The plan of the tab Compare Plans was opened from, picked as Plan A.</param>
+    internal void ShowCompareDialog(PlanViewerControl? from = null)
     {
         var planTabs = CollectAllPlanTabs();
         if (planTabs.Count < 2)
@@ -385,11 +386,12 @@ public partial class MainWindow : Window
         }
 
         var items = planTabs.Select(t => t.label).ToList();
+        var first = Math.Max(0, planTabs.FindIndex(t => t.viewer == from));
 
         var comboA = new ComboBox
         {
             ItemsSource = items,
-            SelectedIndex = 0,
+            SelectedIndex = first,
             Height = 28,
             FontSize = 12
         };
@@ -397,7 +399,7 @@ public partial class MainWindow : Window
         var comboB = new ComboBox
         {
             ItemsSource = items,
-            SelectedIndex = items.Count > 1 ? 1 : 0,
+            SelectedIndex = first == 0 ? 1 : 0,
             Height = 28,
             FontSize = 12
         };

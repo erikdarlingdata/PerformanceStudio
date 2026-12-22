@@ -37,6 +37,7 @@ public static partial class SchemaQueryService
             has_temporal = COL_LENGTH(N'sys.tables', N'temporal_type'),
             has_retention = COL_LENGTH(N'sys.tables', N'history_retention_period'),
             has_ledger = COL_LENGTH(N'sys.tables', N'ledger_type'),
+            has_dropped_ledger = COL_LENGTH(N'sys.columns', N'is_dropped_ledger_column'),
             has_vector = COL_LENGTH(N'sys.columns', N'vector_dimensions'),
             has_vector_base = COL_LENGTH(N'sys.columns', N'vector_base_type_desc'),
             has_edge_constraints = OBJECT_ID(N'sys.edge_constraints'),
@@ -281,7 +282,8 @@ public static partial class SchemaQueryService
             /* The table's own disabled index is made first and disabled last, so it does not count. */
             is_key_disabled = CASE WHEN fk.referenced_object_id <> fk.parent_object_id THEN ri.is_disabled END,
             is_self_reference = CASE WHEN fk.referenced_object_id = fk.parent_object_id THEN 1 ELSE 0 END,
-            references_an_index = CASE WHEN ri.is_primary_key = 0 AND ri.is_unique_constraint = 0 THEN 1 ELSE 0 END
+            references_an_index = CASE WHEN ri.is_primary_key = 0 AND ri.is_unique_constraint = 0 THEN 1 ELSE 0 END,
+            referenced_index_name = ri.name
         FROM sys.foreign_keys AS fk
         JOIN sys.foreign_key_columns AS fkc
           ON fkc.constraint_object_id = fk.object_id
@@ -427,7 +429,7 @@ public static partial class SchemaQueryService
             ["{retention_period}"] = Column("has_retention", "t.history_retention_period", "NULL"),
             ["{retention_unit}"] = Column("has_retention", "t.history_retention_period_unit_desc", "NULL"),
             ["{ledger_type}"] = Column("has_ledger", "CONVERT(integer, t.ledger_type)", "0"),
-            ["{dropped_ledger_column}"] = Column("has_ledger", "c.is_dropped_ledger_column", "0"),
+            ["{dropped_ledger_column}"] = Column("has_dropped_ledger", "c.is_dropped_ledger_column", "0"),
             ["{vector_dimensions}"] = Column("has_vector", "c.vector_dimensions", "NULL"),
             ["{vector_base_type}"] = Column("has_vector_base", "c.vector_base_type_desc", "NULL"),
             ["{graph_type}"] = Column("has_graph", "c.graph_type", "NULL"),
@@ -476,8 +478,8 @@ public static partial class SchemaQueryService
 
     /// <summary>
     /// The Show Indexes script for an object, named as for <see cref="FetchDefinitionScriptAsync"/>.
-    /// A temp table, and a name that is not there, get the answer the definition script gives,
-    /// not "No indexes found" (#957).
+    /// A temp table, and a name that is not there, get the answer the definition script gives.
+    /// A synonym gets the definition script's line, then the indexes of the object it stands for.
     /// </summary>
     public static async Task<string> FetchIndexScriptAsync(
         string connectionString, TableName scriptName, string lookupName, string? database = null,
@@ -489,32 +491,120 @@ public static partial class SchemaQueryService
         await using var conn = new SqlConnection(ConnectionStringFor(connectionString, database));
         await conn.OpenAsync(ct);
 
-        return await ReadIndexScriptAsync(query =>
+        // Open only for a synonym whose base object is named with its database.
+        SqlConnection? baseConn = null;
+
+        static Func<string, DbCommand> Commands(SqlConnection on, string name) => query =>
         {
-            var cmd = new SqlCommand(query, conn) { CommandTimeout = 10 };
-            cmd.Parameters.AddWithValue("@objectName", lookupName);
+            var cmd = new SqlCommand(query, on) { CommandTimeout = 10 };
+            cmd.Parameters.AddWithValue("@objectName", name);
             return cmd;
-        }, scriptName, ct);
+        };
+
+        try
+        {
+            return await ReadIndexScriptAsync(Commands(conn, lookupName), scriptName, ct,
+                async (baseDatabase, baseLookupName) =>
+                {
+                    if (baseDatabase == null)
+                        return Commands(conn, baseLookupName);
+
+                    baseConn = new SqlConnection(ConnectionStringFor(connectionString, baseDatabase));
+                    await baseConn.OpenAsync(ct);
+                    return Commands(baseConn, baseLookupName);
+                });
+        }
+        finally
+        {
+            if (baseConn != null)
+                await baseConn.DisposeAsync();
+        }
     }
 
     /// <summary>
-    /// The reads of <see cref="FetchIndexScriptAsync"/>. Whether the object is there is read only
-    /// when no index came back.
+    /// The reads of <see cref="FetchIndexScriptAsync"/>. What the object is, is read only when no
+    /// index came back. <paramref name="openBase"/> gives the commands for a synonym's base object,
+    /// from its database (null for the synonym's own) and the name OBJECT_ID reads there.
     /// </summary>
     internal static async Task<string> ReadIndexScriptAsync(
-        Func<string, DbCommand> createCommand, TableName scriptName, CancellationToken ct)
+        Func<string, DbCommand> createCommand, TableName scriptName, CancellationToken ct,
+        Func<string?, string, Task<Func<string, DbCommand>>>? openBase = null)
     {
         if (TempTableAnswer(scriptName) is { } temp)
             return temp;
 
         var indexes = await ReadIndexesAsync(createCommand, ct);
-        if (indexes.Count == 0
-            && MissingObjectAnswer(scriptName, await ReadObjectAsync(createCommand, ct)) is { } missing)
+        if (indexes.Count == 0)
         {
-            return missing;
+            var found = await ReadObjectAsync(createCommand, ct);
+            if (MissingObjectAnswer(scriptName, found) is { } missing)
+                return missing;
+
+            if (openBase != null && found.Text("object_type") == "SN")
+            {
+                return await ReadSynonymIndexScriptAsync(
+                    createCommand, scriptName, found.Text("synonym_base") ?? "", openBase, ct);
+            }
         }
 
         return DdlScripter.FormatIndexes(scriptName, indexes);
+    }
+
+    private const string SynonymBaseQuery = """
+        SELECT
+            server_name = PARSENAME(sn.base_object_name, 4),
+            database_name = PARSENAME(sn.base_object_name, 3),
+            schema_name = PARSENAME(sn.base_object_name, 2),
+            object_name = PARSENAME(sn.base_object_name, 1)
+        FROM sys.synonyms AS sn
+        WHERE sn.object_id = OBJECT_ID(@objectName);
+        """;
+
+    private static async Task<string> ReadSynonymIndexScriptAsync(
+        Func<string, DbCommand> createCommand, TableName synonym, string baseObject,
+        Func<string?, string, Task<Func<string, DbCommand>>> openBase, CancellationToken ct)
+    {
+        var header = DdlScripter.SynonymMessage(synonym, baseObject);
+        var rows = (await ReadSetsAsync(createCommand, SynonymBaseQuery, ct))[0];
+        if (rows.Count == 0)
+        {
+            return header + Environment.NewLine
+                + "-- The synonym was dropped while it was being read, so no indexes are shown.";
+        }
+
+        var parts = rows[0];
+        if (parts.Text("server_name") != null)
+            return header + Environment.NewLine + "-- Its indexes are on another server, which is not read.";
+
+        // PARSENAME gives NULL for every part of a name that it cannot split.
+        if (parts.Text("object_name") is not { } name)
+            return header + Environment.NewLine + "-- Its base object's name could not be read, so no indexes are shown.";
+
+        var database = parts.Text("database_name");
+        var schema = parts.Text("schema_name");
+        var baseName = new TableName(database, schema, name);
+        var lookupName = schema == null ? QuoteName(name) : LookupName(schema, name);
+
+        var script = TempTableAnswer(baseName);
+        if (script == null)
+        {
+            Func<string, DbCommand> baseCommands;
+            try
+            {
+                baseCommands = await openBase(database, lookupName);
+            }
+            catch (DbException ex) when (!ct.IsCancellationRequested)
+            {
+                // No access to that database, or no such database: a synonym may name either.
+                return header + Environment.NewLine + "-- Its indexes are in a database that could not be opened: "
+                    + ex.Message.ReplaceLineEndings(" ");
+            }
+
+            // A base object is never a synonym, so there is no base to open from there.
+            script = await ReadIndexScriptAsync(baseCommands, baseName, ct);
+        }
+
+        return header + Environment.NewLine + Environment.NewLine + script;
     }
 
     /// <summary>What a temp table gets in place of a lookup, or null for any other name.</summary>
@@ -795,7 +885,8 @@ public static partial class SchemaQueryService
                     g.Select(r => r.Name("referenced_column")).ToList(),
                     first.Text("delete_action") ?? "NO_ACTION", first.Text("update_action") ?? "NO_ACTION",
                     first.Flag("is_disabled"), first.Flag("is_not_trusted"), first.Flag("is_not_for_replication"),
-                    first.Flag("is_key_disabled"), first.Flag("is_self_reference"), first.Flag("references_an_index"));
+                    first.Flag("is_key_disabled"), first.Flag("is_self_reference"), first.Flag("references_an_index"),
+                    first.Text("referenced_index_name"));
             }).ToList(),
             EdgeConstraints = sets[8].GroupBy(r => r.Name("constraint_name")).Select(g =>
             {
@@ -822,11 +913,12 @@ public static partial class SchemaQueryService
     {
         0 => null,
         1 => "ledger settings of this ledger history table",
-        3 => "ledger settings of this append-only ledger table, and its ledger view",
         // With period columns it is written as system-versioned, and the history table is named there.
-        _ when table.Number("temporal_type") != 2 && table.Text("history_table") is { } history =>
+        2 when table.Number("temporal_type") != 2 && table.Text("history_table") is { } history =>
             $"ledger settings of this updatable ledger table, its ledger view and its history table {table.Name("history_schema")}.{history}",
-        _ => "ledger settings of this updatable ledger table, and its ledger view"
+        2 => "ledger settings of this updatable ledger table, and its ledger view",
+        3 => "ledger settings of this append-only ledger table, and its ledger view",
+        var type => string.Create(CultureInfo.InvariantCulture, $"ledger settings of this table, of ledger_type {type}")
     };
 
     /// <summary>

@@ -79,7 +79,7 @@ public partial class WaitStatsRibbonControl : UserControl
         if (bucketLookup.Count == 0) return;
 
         // The complete timeline: the quiet buckets between two with data are on it too
-        var stepAt = QueryStoreTimeline.StepAt([_data.Select(d => (d.IntervalStartUtc, d.IntervalMinutes))]);
+        var stepAt = QueryStoreTimeline.StepAt([bucketLookup.Select(b => (b.Key, b.Value.Max(s => s.BucketMinutes)))]);
         var allStarts = QueryStoreTimeline.FillGaps(bucketLookup.Keys, t => t, t => t, stepAt);
 
         var n = allStarts.Count;
@@ -131,7 +131,7 @@ public partial class WaitStatsRibbonControl : UserControl
                 continue;
 
             var length = QueryStoreTimeline.BucketLength(
-                start, i + 1 < n ? allStarts[i + 1] : null, stepAt, bucketItems.Min(s => s.IntervalMinutes));
+                start, i + 1 < n ? allStarts[i + 1] : null, stepAt, bucketItems.Max(s => s.BucketMinutes));
 
             double y = PaddingTop + chartH; // bottom
 

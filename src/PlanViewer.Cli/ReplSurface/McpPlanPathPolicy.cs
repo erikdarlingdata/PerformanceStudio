@@ -105,7 +105,8 @@ internal static class McpPlanPathPolicy
         }
         catch (Exception exception)
         {
-            throw new UnauthorizedAccessException("Client roots could not be obtained.", exception);
+            // No path was looked at here either.
+            throw new McpClientRootsUnavailableException(exception);
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -199,6 +200,13 @@ internal static class McpPlanPathPolicy
             ? StringComparison.OrdinalIgnoreCase
             : StringComparison.Ordinal;
 }
+
+/// <summary>
+/// The client did not give its roots, so nothing is opened. Its own type, so that the answer does not
+/// say the path was refused.
+/// </summary>
+internal sealed class McpClientRootsUnavailableException(Exception innerException)
+    : Exception("Could not read the MCP client's roots.", innerException);
 
 /// <summary>
 /// One root: the kernel's path for the folder, which an opened file must be inside, and the ways a
