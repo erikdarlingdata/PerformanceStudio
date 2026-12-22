@@ -337,8 +337,9 @@ public partial class QueryStoreGridControl : UserControl
 
             if (allPlanIds.Count == 0) return;
 
+            var planDurationsMs = new Dictionary<long, double>();
             var planWaits = await QueryStoreService.FetchPlanWaitStatsAsync(
-                _connectionString, startUtc, endUtc, allPlanIds, ct);
+                _connectionString, startUtc, endUtc, allPlanIds, ct, planDurationsMs);
             if (ct.IsCancellationRequested) return;
 
             // Build lookup: plan_id → list of WaitCategoryTotal
@@ -358,7 +359,7 @@ public partial class QueryStoreGridControl : UserControl
 
             // 2. Consolidate upward through the hierarchy
             foreach (var root in _groupedRootRows)
-                ConsolidateWaitProfileUpward(root);
+                ConsolidateWaitProfileUpward(root, planDurationsMs);
 
             UpdateWaitBarMode();
         }
@@ -367,27 +368,32 @@ public partial class QueryStoreGridControl : UserControl
     }
 
     /// <summary>
-    /// Recursively consolidates wait profiles from children into their parent.
-    /// For each parent: merges all children's RawWaitCategories by summing WaitRatio
-    /// per category, then builds a new WaitProfile from the merged totals.
+    /// Gives each group row the wait profile of the plans under it: per category, their summed wait
+    /// time over their summed duration. A plan's ratio has that plan's duration underneath, so the
+    /// ratios cannot be added: each is turned back into wait time with that duration first. A plan
+    /// that never waited has no categories, and its duration still counts.
     /// </summary>
-    private static void ConsolidateWaitProfileUpward(QueryStoreRow parent)
+    private static void ConsolidateWaitProfileUpward(
+        QueryStoreRow parent, IReadOnlyDictionary<long, double> planDurationsMs)
     {
         if (parent.Children.Count == 0) return;
 
-        // Recurse first so children are consolidated before we merge them
         foreach (var child in parent.Children)
-            ConsolidateWaitProfileUpward(child);
+            ConsolidateWaitProfileUpward(child, planDurationsMs);
 
-        // Merge all children's raw wait categories by summing WaitRatio per category
-        var merged = parent.Children
-            .SelectMany(c => c.RawWaitCategories)
-            .GroupBy(w => new { w.WaitCategory, w.WaitCategoryDesc })
+        var plans = PlanRowsUnder(parent).DistinctBy(r => r.PlanId).ToList();
+        var durationMs = plans.Sum(r => planDurationsMs.GetValueOrDefault(r.PlanId));
+        if (durationMs <= 0) return;
+
+        var merged = plans
+            .SelectMany(r => r.RawWaitCategories, (r, w) =>
+                (Wait: w, WaitMs: w.WaitRatio * planDurationsMs.GetValueOrDefault(r.PlanId)))
+            .GroupBy(x => new { x.Wait.WaitCategory, x.Wait.WaitCategoryDesc })
             .Select(g => new WaitCategoryTotal
             {
                 WaitCategory = g.Key.WaitCategory,
                 WaitCategoryDesc = g.Key.WaitCategoryDesc,
-                WaitRatio = g.Sum(w => w.WaitRatio),
+                WaitRatio = g.Sum(x => x.WaitMs) / durationMs,
             })
             .ToList();
 
@@ -397,6 +403,9 @@ public partial class QueryStoreGridControl : UserControl
             parent.WaitProfile = QueryStoreService.BuildWaitProfile(merged);
         }
     }
+
+    private static IEnumerable<QueryStoreRow> PlanRowsUnder(QueryStoreRow row) =>
+        row.Children.Count == 0 ? [row] : row.Children.SelectMany(PlanRowsUnder);
 
     /// <summary>Maps an orderBy metric string to a Func that extracts the sort value from a QueryStoreRow.</summary>
     private static Func<QueryStoreRow, double> GetMetricAccessor(string orderBy) => orderBy.ToLowerInvariant() switch
@@ -464,8 +473,9 @@ public partial class QueryStoreGridControl : UserControl
                 // Sort mid children by metric descending
                 midChildren = midChildren.OrderByDescending(r => metricAccessor(r)).ToList();
 
-                // Aggregate metrics at QueryHash level
-                var aggPlan = AggregateGroupedRows(intermediateRows, qhKey, intermediateRows.FirstOrDefault()?.ModuleName ?? "");
+                // QueryHash level: the server's totals over every plan hash, not only the children
+                var aggPlan = AggregateGroupedRows(grouped.GroupRows.First(g => g.QueryHash == qhKey),
+                    qhKey, intermediateRows.FirstOrDefault()?.ModuleName ?? "");
                 // Populate QueryText from the top representative leaf across all leaves in this query hash group
                 var topLeafForRoot = grouped.LeafRows
                     .Where(l => l.QueryHash == qhKey && l.IsTopRepresentative && !string.IsNullOrEmpty(l.QueryText))
@@ -518,8 +528,9 @@ public partial class QueryStoreGridControl : UserControl
                 // Sort mid children by metric descending
                 midChildren = midChildren.OrderByDescending(r => metricAccessor(r)).ToList();
 
-                // Aggregate metrics at Module level
-                var aggPlan = AggregateGroupedRows(intermediateRows, "", modKey);
+                // Module level: the server's totals over every query hash, not only the children
+                var aggPlan = AggregateGroupedRows(grouped.GroupRows.First(g => g.ModuleName == modKey),
+                    "", modKey);
                 // Populate QueryText from the top representative leaf across all leaves in this module group
                 var topLeafForRoot = grouped.LeafRows
                     .Where(l => l.ModuleName == modKey && l.IsTopRepresentative && !string.IsNullOrEmpty(l.QueryText))
@@ -564,37 +575,15 @@ public partial class QueryStoreGridControl : UserControl
         };
     }
 
-    private static QueryStorePlan AggregateGroupedRows(List<QueryStoreGroupedPlanRow> rows, string queryHash, string moduleName)
+    /// <summary>
+    /// The synthetic plan behind a group row. <paramref name="group"/> holds the server's totals over
+    /// the whole group: the child rows are only its top 5, so they are not summed here.
+    /// </summary>
+    private static QueryStorePlan AggregateGroupedRows(QueryStoreGroupedPlanRow group, string queryHash, string moduleName)
     {
-        var totalExecs = rows.Sum(r => r.CountExecutions);
-        var safeExecs = totalExecs > 0 ? totalExecs : 1;
-        var totalCpu = rows.Sum(r => r.TotalCpuTimeUs);
-        var totalDur = rows.Sum(r => r.TotalDurationUs);
-        var totalReads = rows.Sum(r => r.TotalLogicalIoReads);
-        var totalWrites = rows.Sum(r => r.TotalLogicalIoWrites);
-        var totalPhysReads = rows.Sum(r => r.TotalPhysicalIoReads);
-        var totalMem = rows.Sum(r => r.TotalMemoryGrantPages);
-        var lastExec = rows.Max(r => r.LastExecutedUtc);
-
-        return new QueryStorePlan
-        {
-            QueryHash = queryHash,
-            ModuleName = moduleName,
-            CountExecutions = totalExecs,
-            TotalCpuTimeUs = totalCpu,
-            TotalDurationUs = totalDur,
-            TotalLogicalIoReads = totalReads,
-            TotalLogicalIoWrites = totalWrites,
-            TotalPhysicalIoReads = totalPhysReads,
-            TotalMemoryGrantPages = totalMem,
-            AvgCpuTimeUs = (double)totalCpu / safeExecs,
-            AvgDurationUs = (double)totalDur / safeExecs,
-            AvgLogicalIoReads = (double)totalReads / safeExecs,
-            AvgLogicalIoWrites = (double)totalWrites / safeExecs,
-            AvgPhysicalIoReads = (double)totalPhysReads / safeExecs,
-            AvgMemoryGrantPages = (double)totalMem / safeExecs,
-            LastExecutedUtc = lastExec,
-            ExecutionTypeDesc = rows.FirstOrDefault()?.ExecutionTypeDesc ?? "",
-        };
+        var plan = GroupedRowToPlan(group);
+        plan.QueryHash = queryHash;
+        plan.ModuleName = moduleName;
+        return plan;
     }
 }

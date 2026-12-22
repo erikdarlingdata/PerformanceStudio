@@ -714,26 +714,31 @@ ORDER BY bucket_hour DESC;";
     // ── Grouped fetches ──────────────────────────────────────────────────
 
     /// <summary>
-    /// Helper: resolves the metric alias used inside aggregation temp tables.
-    /// Returns (planStatsColumn, aggAlias) where planStatsColumn references #plan_stats
-    /// and aggAlias is the column name used in GROUP BY aggregation selects.
+    /// Helper: resolves the ranking metric of a grouped fetch. PlanStatsCol is the #plan_stats
+    /// column; PerExecution is true for the avg- metrics, which rank on that column divided by
+    /// total_executions.
     /// </summary>
-    private static (string PlanStatsCol, string AggAlias) ResolveGroupMetric(string orderBy)
+    private static (string PlanStatsCol, bool PerExecution) ResolveGroupMetric(string orderBy)
     {
         var key = orderBy.ToLowerInvariant();
         return key switch
         {
-            "cpu" or "avg-cpu"                       => ("total_cpu_us",        "total_cpu_us"),
-            "duration" or "avg-duration"             => ("total_duration_us",   "total_duration_us"),
-            "reads" or "avg-reads"                   => ("total_reads",         "total_reads"),
-            "writes" or "avg-writes"                 => ("total_writes",        "total_writes"),
-            "physical-reads" or "avg-physical-reads" => ("total_physical_reads","total_physical_reads"),
-            "memory" or "avg-memory"                 => ("total_memory_pages",  "total_memory_pages"),
-            "executions"                             => ("total_executions",    "total_executions"),
-            _ => ("total_cpu_us", "total_cpu_us"),
+            "cpu"                => ("total_cpu_us",         false),
+            "avg-cpu"            => ("total_cpu_us",         true),
+            "duration"           => ("total_duration_us",    false),
+            "avg-duration"       => ("total_duration_us",    true),
+            "reads"              => ("total_reads",          false),
+            "avg-reads"          => ("total_reads",          true),
+            "writes"             => ("total_writes",         false),
+            "avg-writes"         => ("total_writes",         true),
+            "physical-reads"     => ("total_physical_reads", false),
+            "avg-physical-reads" => ("total_physical_reads", true),
+            "memory"             => ("total_memory_pages",   false),
+            "avg-memory"         => ("total_memory_pages",   true),
+            "executions"         => ("total_executions",     false),
+            _ => ("total_cpu_us", false),
         };
     }
-
 
     /// <summary>
     /// Fetches the plan XML for a given query_plan_hash.

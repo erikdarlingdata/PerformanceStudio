@@ -164,6 +164,50 @@ public class QueryStoreGroupedSqlTests
         Assert.DoesNotContain("(object_id ", HashSql(null));
     }
 
+    public static TheoryData<string, string, string> AvgMetrics()
+    {
+        var data = new TheoryData<string, string, string>();
+        foreach (var mode in new[] { "hash", "module" })
+        {
+            data.Add(mode, "avg-cpu", "total_cpu_us");
+            data.Add(mode, "avg-duration", "total_duration_us");
+            data.Add(mode, "avg-reads", "total_reads");
+            data.Add(mode, "avg-writes", "total_writes");
+            data.Add(mode, "avg-physical-reads", "total_physical_reads");
+            data.Add(mode, "avg-memory", "total_memory_pages");
+        }
+        return data;
+    }
+
+    private static string SqlForMetric(string mode, string orderBy) => mode == "hash"
+        ? QueryStoreService.BuildGroupedByQueryHashSql(25, orderBy, null, Start, End).Sql
+        : QueryStoreService.BuildGroupedByModuleSql(25, orderBy, null, Start, End).Sql;
+
+    [Theory]
+    [MemberData(nameof(AvgMetrics))]
+    public void AvgMetric_RanksGroupsChildrenAndLeavesPerExecution(string mode, string orderBy, string column)
+    {
+        var steps = Steps(SqlForMetric(mode, orderBy));
+        var perGroup = $"SUM(ps.{column}) / NULLIF(SUM(ps.total_executions), 0)";
+        var perPlan = $"ps.{column} / NULLIF(ps.total_executions, 0)";
+
+        // Step 1 picks the top groups, step 2 their top 5 children, step 3 the leaf plans.
+        Assert.Contains(perGroup, steps[0]);
+        Assert.Contains($"ORDER BY {perGroup} DESC", steps[1]);
+        Assert.Contains($"ORDER BY {perPlan} DESC", steps[2]);
+        Assert.Contains($"ORDER BY {perPlan} ASC", steps[2]);
+    }
+
+    [Theory]
+    [MemberData(nameof(Modes))]
+    public void TotalMetric_RanksOnTheTotal(string mode)
+    {
+        var sql = SqlForMetric(mode, "cpu");
+
+        Assert.DoesNotContain("NULLIF", sql);
+        Assert.Contains("ORDER BY SUM(ps.total_cpu_us) DESC", Steps(sql)[1]);
+    }
+
     [Theory]
     [MemberData(nameof(Modes))]
     public void GroupExecutionType_IsTheLatestPlansType_NotAlphabeticalMax(string mode)
