@@ -111,7 +111,7 @@ else
                 </div>
                 <div class="modal-actions">
                     <button class="back-btn" @onclick="HideShareDialog">Cancel</button>
-                    <button class="analyze-btn" @onclick="AdvanceSharePhase">Continue</button>
+                    <button class="analyze-btn" @onclick="AdvanceSharePhase">Review and Share</button>
                 </div>
             </div>
         </div>
@@ -127,7 +127,7 @@ else
                 <div class="modal-actions">
                     <button class="back-btn" @onclick="() => sharePhase = 1">Back</button>
                     <button class="analyze-btn" @onclick="SharePlan" disabled="@isSharing">
-                        @(isSharing ? "Sharing..." : "Yes, Share")
+                        @(isSharing ? "Sharing..." : "Share Plan")
                     </button>
                 </div>
             </div>

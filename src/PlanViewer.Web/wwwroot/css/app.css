@@ -23,6 +23,10 @@
     --missing: #8e44ad;
     --sniffing: #e74c3c;
 
+    /* The severity word on a warning row: dark enough to read as small text (4.5:1 or better). */
+    --severity-warning-text: #9a5b00;
+    --severity-info-text: #0b6a99;
+
     /* Insight card backgrounds — muted versions of desktop colors */
     --card-runtime: #f0f4f8;
     --card-indexes: #fef8f0;
@@ -131,9 +135,11 @@ footer a:hover {
     text-decoration: underline;
 }
 
-.footer-sep {
-    color: var(--text-muted);
-    margin: 0 0.5rem;
+.footer-links {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.25rem 1.5rem;
 }
 
 /* === Layout === */
@@ -546,8 +552,8 @@ textarea::placeholder {
     margin-bottom: 0.75rem;
 }
 
-/* Give params and waits cards extra width when populated */
-.insight-card.params.has-items,
+/* Parameters and populated wait stats get extra width */
+.insight-card.params,
 .insight-card.waits.has-items {
     grid-column: span 2;
 }
@@ -819,27 +825,22 @@ details.insight-card:not([open]) { border-bottom: 1px solid var(--border); }
    that severity and on its count badge. */
 .warning-row {
     padding: 0.35rem 0.5rem;
-    margin-bottom: 0.25rem;
+    margin-bottom: 0.35rem;
     border-radius: 4px;
     font-size: 0.8rem;
-    border-left: 3px solid var(--border);
-    background: rgba(255, 255, 255, 0.5);
+    border: 1px solid var(--border);
+    background: var(--bg);
 }
-
-.warning-row.critical { border-left-color: var(--critical); }
-.warning-row.warning { border-left-color: var(--warning-color); }
-.warning-row.info { border-left-color: var(--accent); }
 
 .severity {
     font-weight: 600;
     margin-right: 0.5rem;
-    font-size: 0.7rem;
-    text-transform: uppercase;
+    font-size: 0.75rem;
 }
 
 .warning-row.critical .severity { color: var(--critical); }
-.warning-row.warning .severity { color: var(--warning-color); }
-.warning-row.info .severity { color: var(--accent); }
+.warning-row.warning .severity { color: var(--severity-warning-text); }
+.warning-row.info .severity { color: var(--severity-info-text); }
 
 .warning-type {
     font-weight: 500;
@@ -885,8 +886,6 @@ details.insight-card:not([open]) { border-bottom: 1px solid var(--border); }
     border-radius: 3px;
     background: rgba(0, 0, 0, 0.08);
     margin-right: 0.4rem;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
 }
 
 .warning-fix {
@@ -895,7 +894,6 @@ details.insight-card:not([open]) { border-bottom: 1px solid var(--border); }
     margin-top: 0.25rem;
     font-size: 0.75rem;
     font-style: italic;
-    border-left: 2px solid var(--border);
     padding-left: 0.5rem;
 }
 
@@ -1137,6 +1135,11 @@ details.insight-card:not([open]) { border-bottom: 1px solid var(--border); }
     .insights-panel {
         grid-template-columns: 1fr;
     }
+    /* A card that spans two columns would add a second one and squeeze the others to nothing. */
+    .insight-card.params,
+    .insight-card.waits.has-items {
+        grid-column: auto;
+    }
 }
 
 /* === Selected Node === */
@@ -1155,7 +1158,7 @@ details.insight-card:not([open]) { border-bottom: 1px solid var(--border); }
     width: 380px;
     z-index: 100;
     background: var(--bg);
-    border-left: 2px solid var(--accent);
+    border-left: 1px solid var(--border);
     display: flex;
     flex-direction: column;
     box-shadow: -4px 0 12px rgba(0, 0, 0, 0.08);
