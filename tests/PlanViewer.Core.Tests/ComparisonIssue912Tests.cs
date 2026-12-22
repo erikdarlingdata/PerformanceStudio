@@ -259,22 +259,28 @@ public class ComparisonIssue912Tests
         });
     }
 
+    /// <summary>A query session inside the main window hands Compare to the window's picker. Its
+    /// own picker is the one outside it, so the session is moved to a plain window here.</summary>
     [Fact]
     public void TheQuerySessionPickerShowsAsMuchOfTheNameAsFitsAndTheRestInATooltip()
     {
         HeadlessUi.Run(() =>
         {
             MainWindow? owner = null;
+            Window? host = null;
             try
             {
                 owner = new MainWindow();
-                owner.Show();
                 owner.NewQuery_Click(owner, new RoutedEventArgs());
 
-                var tabs = owner.FindControl<TabControl>("MainTabControl")!.Items.OfType<TabItem>();
-                var queryTab = tabs.Last(tab => tab.Content is QuerySessionControl);
-                owner.FindControl<TabControl>("MainTabControl")!.SelectedItem = queryTab;
+                var queryTab = owner.FindControl<TabControl>("MainTabControl")!.Items
+                    .OfType<TabItem>()
+                    .Last(tab => tab.Content is QuerySessionControl);
                 var session = (QuerySessionControl)queryTab.Content!;
+                queryTab.Content = null;
+
+                host = new Window { Content = session, Width = 900, Height = 600 };
+                host.Show();
 
                 var first = "first " + new string('a', 90);
                 var second = "second " + new string('b', 90);
@@ -286,10 +292,17 @@ public class ComparisonIssue912Tests
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Dispatcher.UIThread.RunJobs();
 
-                AssertPicker(Assert.Single(owner.OwnedWindows), first, second);
+                AssertPicker(Assert.Single(host.OwnedWindows), first, second);
             }
             finally
             {
+                if (host != null)
+                {
+                    foreach (var owned in host.OwnedWindows.ToList())
+                        owned.Close();
+                    host.Close();
+                }
+
                 PutAway(owner);
             }
         });
