@@ -8,6 +8,10 @@ namespace PlanViewer.Core.Services;
 /// The time axis of the Query Store charts. The queries return only the buckets that have data, so
 /// an axis built from them alone leaves the quiet hours out (#911). The empty buckets added here are
 /// for drawing: they are in no fetch and no total.
+/// <para>One rule for a bucket, for every chart (#1012). It starts at the hour its intervals
+/// started in. Its data covers <see cref="Coverage"/> from there, and a rate is its total divided
+/// by that. On the axis it takes <see cref="BucketLength"/>: the step there, or less where the next
+/// bucket or the end of its own intervals comes sooner.</para>
 /// </summary>
 public static class QueryStoreTimeline
 {
@@ -15,6 +19,14 @@ public static class QueryStoreTimeline
 
     /// <summary>The longest Query Store interval there is (INTERVAL_LENGTH_MINUTES = 1440).</summary>
     private static readonly TimeSpan OneDay = TimeSpan.FromDays(1);
+
+    /// <summary>
+    /// The time a bucket's data covers: an hour, or up to where the last of its intervals ends when
+    /// that is later. The open interval counts at its full length, as on the wait ribbon.
+    /// </summary>
+    /// <param name="bucketMinutes">The minutes from the bucket's hour to the end of its last interval.</param>
+    public static TimeSpan Coverage(int? bucketMinutes) =>
+        bucketMinutes is int minutes && minutes > OneHour.TotalMinutes ? TimeSpan.FromMinutes(minutes) : OneHour;
 
     /// <summary>
     /// How far apart the buckets of a chart are at each time, from the bucket minutes that each
@@ -101,9 +113,15 @@ public static class QueryStoreTimeline
     /// The buckets in time order, with an empty one for each step between two of them that has
     /// none. Nothing is added before the first or after the last.
     /// </summary>
+    /// <param name="minutesOf">
+    /// A bucket's own minutes, when it has them. The first empty bucket after it starts where it
+    /// ends, so that a daily interval that started part way through a day is followed by one at
+    /// midnight.
+    /// </param>
     public static List<T> FillGaps<T>(
-        IEnumerable<T> buckets, Func<T, DateTime> startOf, Func<DateTime, T> empty, TimeSpan step) =>
-        FillGaps(buckets, startOf, empty, _ => step);
+        IEnumerable<T> buckets, Func<T, DateTime> startOf, Func<DateTime, T> empty, TimeSpan step,
+        Func<T, int?>? minutesOf = null) =>
+        FillGaps(buckets, startOf, empty, _ => step, minutesOf);
 
     /// <summary>
     /// The same where the step differs along the axis. A gap is filled at the step it starts with,
@@ -111,7 +129,7 @@ public static class QueryStoreTimeline
     /// </summary>
     public static List<T> FillGaps<T>(
         IEnumerable<T> buckets, Func<T, DateTime> startOf, Func<DateTime, T> empty,
-        Func<DateTime, TimeSpan> stepAt)
+        Func<DateTime, TimeSpan> stepAt, Func<T, int?>? minutesOf = null)
     {
         var filled = new List<T>();
         foreach (var bucket in buckets.OrderBy(startOf))
@@ -120,7 +138,8 @@ public static class QueryStoreTimeline
             {
                 var previous = startOf(filled[^1]);
                 var next = startOf(bucket);
-                for (var t = previous + stepAt(previous); ;)
+                var end = previous + BucketLength(previous, null, stepAt, minutesOf?.Invoke(filled[^1]));
+                for (var t = end; ;)
                 {
                     var step = t + stepAt(t) <= next ? stepAt(t) : stepAt(next);
                     if (t + step > next)

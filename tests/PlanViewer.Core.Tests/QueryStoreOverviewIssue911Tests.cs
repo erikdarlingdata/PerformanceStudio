@@ -153,8 +153,9 @@ public class QueryStoreOverviewIssue911Tests
         {
             var canvas = overview.FindControl<Canvas>("WaitStatsCanvas")!;
 
-            Assert.Equal(25, Tips(overview.FindControl<TimeRangeSlicerControl>("OverviewTimeSlicer")!).Count);
-            Assert.Equal(canvas.Bounds.Width * 24 / 25, Canvas.GetLeft(Bars(overview)[1]), 3);
+            // Both of alpha's days in hours: its second day is on the axis to its end (#1012).
+            Assert.Equal(48, Tips(overview.FindControl<TimeRangeSlicerControl>("OverviewTimeSlicer")!).Count);
+            Assert.Equal(canvas.Bounds.Width * 24 / 48, Canvas.GetLeft(Bars(overview)[1]), 3);
         });
     }
 

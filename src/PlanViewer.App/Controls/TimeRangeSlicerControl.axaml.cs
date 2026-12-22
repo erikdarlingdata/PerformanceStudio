@@ -53,6 +53,14 @@ public partial class TimeRangeSlicerControl : UserControl
 
     private DateTime EndOf(int index) => _data[index].IntervalStartUtc + LengthAt(index);
 
+    /// <summary>Where the data of the bucket at this place ends: its end on the axis, or later.</summary>
+    private DateTime DataEndOf(int index)
+    {
+        var covered = _data[index].IntervalStartUtc + QueryStoreTimeline.Coverage(_data[index].BucketMinutes);
+        var end = EndOf(index);
+        return covered > end ? covered : end;
+    }
+
     private string _metric = "cpu";
 
     // Range as normalised [0..1] positions within _data
@@ -123,6 +131,9 @@ public partial class TimeRangeSlicerControl : UserControl
     /// </summary>
     public ServerUtcOffset ServerOffset { get; set; } = new();
 
+    /// <summary>The time now on the server, in UTC. A test sets its own.</summary>
+    internal Func<DateTime> ServerUtcNow { get; set; }
+
     /// <summary>
     /// What one end's pickers were filled with, and the UTC time behind it. On the night the clocks
     /// go back a wall time happens twice, so reading an untouched picker back can land an hour off.
@@ -135,7 +146,9 @@ public partial class TimeRangeSlicerControl : UserControl
     public TimeRangeSlicerControl()
     {
         _activeFilterTag = AppSettingsService.Load().QueryStoreDefaultTimeRange;
+        ServerUtcNow = () => ServerOffset.UtcNow;
         InitializeComponent();
+        SlicerCanvas.PointerCaptureLost += Canvas_PointerCaptureLost;
         HeaderPanel.RequireChildren();
         SlicerBorder.SizeChanged += (_, _) => Redraw();
         /* The control keeps its height when the header takes a second line, so nothing below it
@@ -158,7 +171,8 @@ public partial class TimeRangeSlicerControl : UserControl
         _stepAt = stepAt ?? QueryStoreTimeline.StepAt(
             [data.Select(d => (d.IntervalStartUtc, d.BucketMinutes))]);
         _data = QueryStoreTimeline.FillGaps(data, d => d.IntervalStartUtc,
-            start => new QueryStoreTimeSlice { IntervalStartUtc = start }, _stepAt);
+            start => new QueryStoreTimeSlice { IntervalStartUtc = start }, _stepAt, d => d.BucketMinutes);
+        ExtendToTheDataEnd();
         _metric = metric;
         /* With one bucket no other range can be picked. A button that lit anyway changed what the
            next load selected (#970). */
@@ -213,9 +227,39 @@ public partial class TimeRangeSlicerControl : UserControl
             HighlightActiveFilter();
         }
 
+        /* A drag held over new data goes on from the range that data got, and so does a lost one. */
+        if (_dragMode != DragMode.None)
+        {
+            _dragOriginRangeStart = _rangeStart;
+            _dragOriginRangeEnd = _rangeEnd;
+        }
+
         UpdateRangeLabel();
         Redraw();
         FireRangeChanged();
+    }
+
+    /// <summary>The end of the server's current hour: where an hourly interval that is open now ends.</summary>
+    private DateTime CurrentHourEnd()
+    {
+        var now = ServerUtcNow();
+        return new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0, DateTimeKind.Utc).AddHours(1);
+    }
+
+    /// <summary>
+    /// A daily interval can cover time after the last bucket, as when an hourly database beside it
+    /// went quiet in that day. Empty buckets take the axis on to where the data ends, but no further
+    /// than the current hour.
+    /// </summary>
+    private void ExtendToTheDataEnd()
+    {
+        if (_read.Count == 0) return;
+
+        var covered = _read.Max(d => d.IntervalStartUtc + QueryStoreTimeline.Coverage(d.BucketMinutes));
+        var hourEnd = CurrentHourEnd();
+        var until = covered < hourEnd ? covered : hourEnd;
+        while (EndOf(_data.Count - 1) < until)
+            _data.Add(new QueryStoreTimeSlice { IntervalStartUtc = EndOf(_data.Count - 1) });
     }
 
     public void SetMetric(string metric)
@@ -361,10 +405,12 @@ public partial class TimeRangeSlicerControl : UserControl
         }
 
         /* A range no bucket overlaps used to be moved to the nearest hour that has data, without a
-           word (#822). */
+           word (#822). A bucket's data can cover more than its place on the axis: a daily interval
+           beside hourly ones. A range after the end of the axis would be moved all the same. */
         var read = _read.ToHashSet();
-        if (!Enumerable.Range(0, _data.Count).Any(i => read.Contains(_data[i])
-                && _data[i].IntervalStartUtc < endUtc!.Value && EndOf(i) > startUtc!.Value))
+        if (startUtc!.Value >= EndOf(_data.Count - 1)
+            || !Enumerable.Range(0, _data.Count).Any(i => read.Contains(_data[i])
+                && _data[i].IntervalStartUtc < endUtc!.Value && DataEndOf(i) > startUtc.Value))
         {
             ShowRangeValidation("There is no data in this range.");
             return;
@@ -410,11 +456,18 @@ public partial class TimeRangeSlicerControl : UserControl
     }
 
     /// <summary>
-    /// Where a quick range of this many hours starts, counted back from the end of the last bucket,
-    /// on a bucket edge: 3 hours of a daily interval are the whole last day.
+    /// Where a quick range of this many hours starts, on a bucket edge. It counts back from the end
+    /// of the last bucket, or from the end of the current hour when that is earlier: an open day
+    /// ends at the coming midnight, and 24 hours back from there is only today.
     /// </summary>
-    private double QuickRangeStart(int hours) => SnapToBuckets(
-        GetNormFromDateTime(EndOf(_data.Count - 1).AddHours(-hours)), 1.0, _data.Count).Start;
+    private double QuickRangeStart(int hours)
+    {
+        var end = EndOf(_data.Count - 1);
+        var hourEnd = CurrentHourEnd();
+        if (hourEnd < end)
+            end = hourEnd;
+        return SnapToBuckets(GetNormFromDateTime(end.AddHours(-hours)), 1.0, _data.Count).Start;
+    }
 
     private void HighlightActiveFilter()
     {
@@ -893,7 +946,7 @@ public partial class TimeRangeSlicerControl : UserControl
         for (int i = 0; i < values.Length; i++)
         {
             var val              = values[i];
-            var valText          = _metric is "executions" ? $"{val:N0}" : $"{val:N2}";
+            var valText          = _metric is "executions" ? $"{val:N0}" : QueryStoreMetricFormat.FormatCell(val, 2);
 
             var tipContent = new TextBlock
             {
@@ -1164,6 +1217,22 @@ public partial class TimeRangeSlicerControl : UserControl
         UpdateRangeLabel();
         Redraw();
         FireRangeChanged();
+    }
+
+    /// <summary>
+    /// A drag whose capture was taken away (Alt+Tab, a touch cancel) gets no release: the range goes
+    /// back to where it started and nothing is fetched. A release ends the drag before it drops the
+    /// capture, so there is nothing to do here then.
+    /// </summary>
+    private void Canvas_PointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        if (_dragMode == DragMode.None) return;
+
+        _dragMode = DragMode.None;
+        _rangeStart = _dragOriginRangeStart;
+        _rangeEnd = _dragOriginRangeEnd;
+        UpdateRangeLabel();
+        Redraw();
     }
 
     private void Canvas_PointerWheelChanged(object? sender, PointerWheelEventArgs e)

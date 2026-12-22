@@ -91,6 +91,9 @@ public class DatabaseWaitAmountTimeSlice
     public string DatabaseName { get; set; } = "";
     public DateTime IntervalStartUtc { get; set; }
 	public double WaitAmountHours { get; set; }
+
+    /// <summary>The bucket's minutes, as <see cref="DatabaseTimeSlice.BucketMinutes"/>.</summary>
+    public int? BucketMinutes { get; set; }
 }
 
 

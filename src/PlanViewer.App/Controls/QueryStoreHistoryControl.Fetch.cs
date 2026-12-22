@@ -56,16 +56,11 @@ public partial class QueryStoreHistoryControl : UserControl
 			{
 				rows = await HistoryFetcher(ct);
 			}
-			else if (_useFullHistory)
-			{
-				rows = await QueryStoreService.FetchAggregateHistoryAsync(
-					_connectionString, _queryHash, _maxHoursBack, ct);
-			}
-			else if (_slicerStartUtc.HasValue && _slicerEndUtc.HasValue)
+			else if (HistoryRange() is { } range)
 			{
 				rows = await QueryStoreService.FetchAggregateHistoryAsync(
 					_connectionString, _queryHash, ct: ct,
-					startUtc: _slicerStartUtc.Value, endUtc: _slicerEndUtc.Value);
+					startUtc: range.Start, endUtc: range.End);
 			}
 			else
 			{
@@ -103,6 +98,25 @@ public partial class QueryStoreHistoryControl : UserControl
 			if (!IsSupersededLoad(thisLoad))
 				LoadingPanel.IsVisible = false;
 		}
+	}
+
+	/// <summary>A range that every Query Store interval overlaps.</summary>
+	private static readonly (DateTime Start, DateTime End) AllTime = (
+		new DateTime(1900, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+		new DateTime(9999, 12, 31, 0, 0, 0, DateTimeKind.Utc));
+
+	/// <summary>
+	/// The range the lit button asks for. Full History is all the store keeps, not the slicer's
+	/// default history length. Null is Range Period with no slicer range to take, which reads that
+	/// length.
+	/// </summary>
+	internal (DateTime Start, DateTime End)? HistoryRange()
+	{
+		if (_useFullHistory)
+			return AllTime;
+		if (_slicerStartUtc is { } start && _slicerEndUtc is { } end)
+			return (start, end);
+		return null;
 	}
 
 	/// <summary>

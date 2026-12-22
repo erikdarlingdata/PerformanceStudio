@@ -57,7 +57,8 @@ public partial class QueryStoreOverviewControl : UserControl
         var dbHourData = _waitSlices
             .Where(s => !unread.Contains(s.DatabaseName)) // left out here as they are from the cards
             .GroupBy(s => new { s.DatabaseName, s.IntervalStartUtc })
-            .Select(g => (Db: g.Key.DatabaseName, Hour: g.Key.IntervalStartUtc, Total: g.Sum(x => x.WaitAmountHours)))
+            .Select(g => (Db: g.Key.DatabaseName, Hour: g.Key.IntervalStartUtc, Total: g.Sum(x => x.WaitAmountHours),
+                Minutes: g.Max(x => x.BucketMinutes)))
             .ToList();
 
         if (dbHourData.Count == 0) return;
@@ -73,16 +74,22 @@ public partial class QueryStoreOverviewControl : UserControl
             stepAt = _ => guess;
         }
         var axisHours = waitHours.Union(OverviewTimeSlicer.BucketStartsIn(_waitRange.Start, _waitRange.End));
-        var allHours = QueryStoreTimeline.FillGaps(axisHours, h => h, h => h, stepAt);
+        var allHours = QueryStoreTimeline.FillGaps(axisHours, h => h, h => h, stepAt,
+            OverviewTimeSlicer.BucketMinutesAt);
         var n = allHours.Count;
         if (n == 0) return;
 
         // Use the same top-N databases + Others as the bar cards
         var topDbs = _dbColorMap.Keys.ToList();
 
-        // Compute per-hour totals for each database group
+        /* A rate holds for all the time its bucket covers, so a daily database has it in every
+           hour of its day where another database makes the chart hourly. The hours say what the
+           ribbon says for the same database and time (#1012). */
         var hourLookup = dbHourData
-            .GroupBy(x => x.Hour)
+            .SelectMany(x => allHours
+                .Where(h => h >= x.Hour && h < x.Hour + QueryStoreTimeline.Coverage(x.Minutes))
+                .Select(h => (Slot: h, Item: x)))
+            .GroupBy(x => x.Slot, x => x.Item)
             .ToDictionary(g => g.Key, g => g.ToList());
 
         // Find max stacked total for Y scaling
@@ -133,6 +140,13 @@ public partial class QueryStoreOverviewControl : UserControl
                 var segH = (val / maxTotal) * chartH;
                 y -= segH;
 
+                /* A database whose bucket is longer than the hour here names its own time: the
+                   value is its average over that. */
+                var own = items.First(x => x.Db == db);
+                var dbText = own.Minutes is { } minutes && QueryStoreTimeline.Coverage(minutes) > length
+                    ? TimeRangeSlicerControl.BucketRangeText(own.Hour, QueryStoreTimeline.Coverage(minutes), _serverOffset)
+                    : hourText;
+
                 var color = _dbColorMap.GetValueOrDefault(db, OthersColor);
                 var rect = new Rectangle
                 {
@@ -144,7 +158,7 @@ public partial class QueryStoreOverviewControl : UserControl
                 Canvas.SetTop(rect, y);
                 WaitStatsCanvas.Children.Add(rect);
 
-                ToolTip.SetTip(rect, $"{db}: {WaitRatioFormatter.Format(val)}\n{hourText}");
+                ToolTip.SetTip(rect, $"{db}: {WaitRatioFormatter.Format(val)}\n{dbText}");
                 ToolTip.SetShowDelay(rect, 200);
             }
 

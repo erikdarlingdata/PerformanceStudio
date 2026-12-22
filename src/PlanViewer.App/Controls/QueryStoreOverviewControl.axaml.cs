@@ -170,7 +170,7 @@ public partial class QueryStoreOverviewControl : UserControl
         _topN = Math.Min(_topN, _palette.Length);
 
         _supportsWaitStats = supportsWaitStats;
-        _slicerEndUtc = DateTime.UtcNow;
+        _slicerEndUtc = serverOffset.UtcNow;
         _slicerStartUtc = _slicerEndUtc.AddHours(-24);
 
         InitializeComponent();
@@ -300,7 +300,15 @@ public partial class QueryStoreOverviewControl : UserControl
                     .Select(s => s.DatabaseName).ToList();
             });
 
-            if (_activeDbs.Count == 0) return;
+            if (_activeDbs.Count == 0)
+            {
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    ClearLoadedData();
+                });
+                return;
+            }
 
             var (timeSlices, unread) = await FetchTimeSlices(_activeDbs, ct);
             ct.ThrowIfCancellationRequested();
@@ -381,6 +389,23 @@ public partial class QueryStoreOverviewControl : UserControl
 
             await Dispatcher.UIThread.InvokeAsync(() => EndRun(cts));
         }
+    }
+
+    /// <summary>
+    /// Takes the last load off the bar, the cards and the wait chart, for when no database has
+    /// Query Store data to read. The range the user picked stays for the next load.
+    /// </summary>
+    private void ClearLoadedData()
+    {
+        _timeSlices = new();
+        _unreadTimeSlices = new();
+        _unreadMetrics = new();
+        _waitSlices = new();
+        UpdateUnreadNotice();
+        UpdateWaitStatsWarning(new());
+        OverviewTimeSlicer.LoadData(new(), "cpu");
+        ApplyMetrics(new());
+        DrawWaitStatsChart();
     }
 
     /// <summary>
