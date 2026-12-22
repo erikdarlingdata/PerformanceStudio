@@ -270,6 +270,7 @@ public partial class QueryStoreGridControl : UserControl
                     return;
                 if (kind == ServerFilterKind.QueryId) _serverFilterState.SetQueryId(id);
                 else _serverFilterState.SetPlanId(id);
+                DropColumnFilterReplacedBySearch(columnId);
                 break;
 
             // Hashes, module, and query text: equality or contains.
@@ -301,8 +302,9 @@ public partial class QueryStoreGridControl : UserControl
                     case ServerFilterKind.Module:
                         _serverFilterState.SetModule(ModuleSearchValue(state));
                         break;
-                    case ServerFilterKind.QueryTextSearch: _serverFilterState.SetQueryTextSearch(state.Value); break;
+                    case ServerFilterKind.QueryTextSearch: SetTextSearch(state.Value, plainText: true); break;
                 }
+                DropColumnFilterReplacedBySearch(columnId);
                 break;
 
             default:
@@ -311,6 +313,37 @@ public partial class QueryStoreGridControl : UserControl
 
         RebuildChips();
         await FetchForUserChangeAsync();
+    }
+
+    /// <summary>
+    /// A column filter sent to the server as an id, hash, module or text search replaces the filter on
+    /// that column. The one applied earlier held another value, and hid the rows the search returned.
+    /// </summary>
+    private void DropColumnFilterReplacedBySearch(string columnId)
+    {
+        if (_activeFilters.Remove(columnId))
+            UpdateFilterButtonStyles();
+    }
+
+    /// <summary>
+    /// Commits a query text search from "Search by" or "Search server". The search lives in
+    /// <see cref="_serverFilterState"/>, and the panel's box and tick box show it, so a later
+    /// "Apply &amp; Fetch" sends it again. "Search by" text is a LIKE pattern. A column filter's value
+    /// matched the grid as plain text, and <paramref name="plainText"/> searches for it that way.
+    /// </summary>
+    private void SetTextSearch(string text, bool plainText = false)
+    {
+        if (plainText)
+        {
+            _serverFilterState.SetEscapeBrackets(EscapeBracketsBox.IsChecked == true);
+            _serverFilterState.SetPlainQueryTextSearch(text);
+            EscapeBracketsBox.IsChecked = _serverFilterState.EscapeBrackets;
+        }
+        else
+        {
+            _serverFilterState.SetQueryTextSearch(text);
+        }
+        TextSearchBox.Text = _serverFilterState.QueryTextSearch ?? "";
     }
 
     /// <summary>

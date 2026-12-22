@@ -153,6 +153,28 @@ public sealed class QueryStoreServerFilterState
     /// <summary>Sets the query-text search term; null/whitespace clears, otherwise the value is trimmed.</summary>
     public void SetQueryTextSearch(string? v) => _queryTextSearch = Normalize(v);
 
+    /// <summary>
+    /// Sets the query-text search to a text that is meant as it is written, as a column filter's value
+    /// is: the grid matched [ and _ as characters, and LIKE would read them as wildcards. The literal
+    /// mode is turned on for it, where the chip and the tick box show it. That mode covers the excluded
+    /// text too, so when the excluded text uses [ or _ as wildcards the mode stays off, and each [ and _
+    /// here goes in its own brackets. % stays a wildcard either way.
+    /// </summary>
+    public void SetPlainQueryTextSearch(string? v)
+    {
+        var text = Normalize(v);
+        if (text is not null && !_escapeBrackets && HasWildcards(text))
+        {
+            if (_queryTextSearchNot is null || !HasWildcards(_queryTextSearchNot))
+                _escapeBrackets = true;
+            else
+                text = text.Replace("[", "[[]").Replace("_", "[_]");
+        }
+        _queryTextSearch = text;
+
+        static bool HasWildcards(string s) => s.Contains('[') || s.Contains('_');
+    }
+
     /// <summary>Sets the negated query-text search term; null/whitespace clears, otherwise trimmed.</summary>
     public void SetQueryTextSearchNot(string? v) => _queryTextSearchNot = Normalize(v);
 
@@ -191,6 +213,12 @@ public sealed class QueryStoreServerFilterState
     /// excluded from <see cref="IsEmpty"/> and from chips, always copied onto the built filter.
     /// </summary>
     public void SetEscapeBrackets(bool v) => _escapeBrackets = v;
+
+    /// <summary>The query-text search term, or null when there is none.</summary>
+    public string? QueryTextSearch => _queryTextSearch;
+
+    /// <summary>Whether [ ] _ in the query-text searches are meant as characters.</summary>
+    public bool EscapeBrackets => _escapeBrackets;
 
     private static string? Normalize(string? v) => string.IsNullOrWhiteSpace(v) ? null : v.Trim();
 
@@ -296,7 +324,7 @@ public sealed class QueryStoreServerFilterState
         if (_minDurationMs.HasValue)
             chips.Add(new ServerFilterChip(ServerFilterKind.MinDurationMs, $"duration ms >= {_minDurationMs.Value}"));
         if (_queryTextSearch is not null)
-            chips.Add(new ServerFilterChip(ServerFilterKind.QueryTextSearch, $"text: {_queryTextSearch}{EscapeHint()}"));
+            chips.Add(new ServerFilterChip(ServerFilterKind.QueryTextSearch, $"text contains: {_queryTextSearch}{EscapeHint()}"));
         if (_queryTextSearchNot is not null)
             chips.Add(new ServerFilterChip(ServerFilterKind.QueryTextSearchNot, $"not text: {_queryTextSearchNot}{EscapeHint()}"));
         if (_includeQueryIds is not null)

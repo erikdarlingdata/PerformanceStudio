@@ -88,7 +88,6 @@ public class QueryStoreGroupedSqlTests
             QueryTextSearchNot = "noise",
             IgnorePlanIds = [5, 6],
             IgnoreQueryIds = [9],
-            MinExecutions = 3,
         };
         var sql = SqlFor(mode, filter);
         foreach (var step in Steps(sql))
@@ -97,7 +96,32 @@ public class QueryStoreGroupedSqlTests
             Assert.Contains("@filterQueryTextNot", step);
             Assert.Contains("AND ps.plan_id NOT IN (@ignorePlanId0, @ignorePlanId1)", step);
             Assert.Contains("AND q.query_id NOT IN (@ignoreQueryId0)", step);
-            Assert.Contains("AND ps.total_executions >= @minExecutions", step);
+        }
+    }
+
+    /// <summary>
+    /// A threshold is about the group row (#1018): 50 plans of 100 executions are a group of 5,000.
+    /// It is a HAVING on the ranking step, and the steps after it keep every plan of a group that passed.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Modes))]
+    public void Thresholds_AreOnTheGroupAndNotOnItsPlans(string mode)
+    {
+        var filter = new QueryStoreFilter { MinExecutions = 1000, MinCpuMs = 2, MinDurationMs = 3 };
+        var sql = SqlFor(mode, filter);
+        var steps = Steps(sql);
+
+        var having = steps[0][steps[0].IndexOf("GROUP BY", StringComparison.Ordinal)..];
+        Assert.Contains("HAVING SUM(ps.total_executions) >= @minExecutions", having);
+        Assert.Contains("AND SUM(ps.total_cpu_us) >= (@minCpuMs * 1000e0 * SUM(ps.total_executions))", having);
+        Assert.Contains("AND SUM(ps.total_duration_us) >= (@minDurationMs * 1000e0 * SUM(ps.total_executions))", having);
+        Assert.DoesNotContain("ps.total_executions >= @minExecutions", sql.Replace("SUM(ps.total_executions) >= @minExecutions", ""));
+
+        foreach (var name in new[] { "@minExecutions", "@minCpuMs", "@minDurationMs" })
+        {
+            Assert.Equal(1, Count(sql, name));
+            Assert.DoesNotContain(name, steps[1]);
+            Assert.DoesNotContain(name, steps[2]);
         }
     }
 
@@ -125,6 +149,7 @@ public class QueryStoreGroupedSqlTests
         Assert.DoesNotContain("@filterPlanHash", sql);
         Assert.DoesNotContain("@filterQueryId", sql);
         Assert.DoesNotContain("@filterQueryTextNot", sql);
+        Assert.DoesNotContain("HAVING", sql);
     }
 
     [Fact]
