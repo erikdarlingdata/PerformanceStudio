@@ -39,6 +39,12 @@ internal static class ScriptDomStack
     internal const long MaxNestingOnUiThread = 100_000_000;
 
     /// <summary>
+    /// The longest text a caller that waits on the UI thread has parsed: about 0.1 seconds for this many characters of
+    /// ordinary SQL, and about 4 seconds for the most nesting RunWarning reads.
+    /// </summary>
+    internal const int MaxParsedLengthOnUiThread = 50_000;
+
+    /// <summary>
     /// Gives what <paramref name="work"/> returns, run on a thread with room for <paramref name="sql"/>.
     /// An exception from it is thrown again here. False when the text is too long or too deeply
     /// nested, or there is not enough memory for it: the caller gives its safe answer instead.

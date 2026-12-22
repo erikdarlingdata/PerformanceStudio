@@ -116,33 +116,9 @@ internal static partial class AdviceContentBuilder
         return double.TryParse(numStr, out var val) ? val : 0;
     }
 
-    private static SolidColorBrush GetWaitCategoryBrush(string waitType)
-    {
-        // CPU-related
-        if (waitType.StartsWith("SOS_SCHEDULER") || waitType.StartsWith("CXPACKET") ||
-            waitType.StartsWith("CXCONSUMER") || waitType == "THREADPOOL" ||
-            waitType.StartsWith("EXECSYNC"))
-            return new SolidColorBrush(Color.Parse("#FFB347")); // orange
-
-        // I/O-related
-        if (waitType.StartsWith("PAGEIOLATCH") || waitType.StartsWith("WRITELOG") ||
-            waitType.StartsWith("IO_COMPLETION") || waitType.StartsWith("ASYNC_IO"))
-            return new SolidColorBrush(Color.Parse("#E57373")); // red
-
-        // Lock/blocking
-        if (waitType.StartsWith("LCK_") || waitType.StartsWith("LOCK"))
-            return new SolidColorBrush(Color.Parse("#E57373")); // red
-
-        // Memory
-        if (waitType.StartsWith("RESOURCE_SEMAPHORE") || waitType.StartsWith("CMEMTHREAD"))
-            return new SolidColorBrush(Color.Parse("#C792EA")); // purple
-
-        // Network
-        if (waitType.StartsWith("ASYNC_NETWORK"))
-            return new SolidColorBrush(Color.Parse("#6BB5FF")); // blue
-
-        return LabelBrush; // default muted
-    }
+    /* The Query Store category's colour, as the Wait Stats card and the Query Store charts draw it. */
+    private static SolidColorBrush GetWaitCategoryBrush(string waitType) =>
+        FromTheme(QueryStoreWaitCategory.BrushKey(QueryStoreWaitCategory.Of(waitType)), "#676E73");
 
     /// <summary>
     /// The utilisation verdict on a memory grant: under a tenth of it used is waste worth calling

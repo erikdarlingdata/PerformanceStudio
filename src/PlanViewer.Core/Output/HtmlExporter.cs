@@ -430,7 +430,7 @@ pre.query-text, pre.text-output {
                 sb.AppendLine($"<tr{rowClass}>");
                 sb.AppendLine($"<td>{Encode(p.Name)}</td>");
                 sb.AppendLine($"<td>{Encode(p.DataType)}</td>");
-                sb.AppendLine($"<td>{Encode(p.CompiledValue ?? "?")}</td>");
+                sb.AppendLine($"<td>{Encode(p.CompiledText)}</td>");
                 if (hasRuntime)
                 {
                     var valClass = p.SniffingIssue ? " class=\"sniffing-val\"" : "";

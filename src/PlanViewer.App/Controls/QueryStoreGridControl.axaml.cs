@@ -766,7 +766,7 @@ public class QueryStoreRow : INotifyPropertyChanged
     public void NotifyTimeDisplayChanged() => OnPropertyChanged(nameof(LastExecutedLocal));
 
     public string QueryPreview => Plan.QueryText.Length > 80
-        ? Plan.QueryText[..80].Replace("\n", " ").Replace("\r", "") + "..."
+        ? TextCut.Head(Plan.QueryText, 80).Replace("\n", " ").Replace("\r", "") + "..."
         : Plan.QueryText.Replace("\n", " ").Replace("\r", "");
     public string FullQueryText => Plan.QueryText;
 

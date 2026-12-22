@@ -154,7 +154,7 @@
                                 <tr class="@(p.SniffingIssue ? "sniffing-row" : "")">
                                     <td class="param-name-cell">@p.Name</td>
                                     <td class="param-type-cell">@p.DataType</td>
-                                    <td>@(p.CompiledValue ?? "?")</td>
+                                    <td>@p.CompiledText</td>
                                     @if (Stmt.Parameters.Any(pp => pp.RuntimeValue != null))
                                     {
                                         <td class="@(p.SniffingIssue ? "sniffing-val" : "")">@(p.RuntimeValue ?? "")</td>

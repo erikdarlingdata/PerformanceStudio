@@ -339,6 +339,16 @@ public class ParameterResult
 
     [JsonPropertyName("sniffing_issue")]
     public bool SniffingIssue { get; set; }
+
+    /// <summary>The statement's OPTIMIZE FOR hint gives this one UNKNOWN, so it has no compiled value.
+    /// Written only when true.</summary>
+    [JsonPropertyName("optimize_for_unknown")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool OptimizeForUnknown { get; set; }
+
+    /// <summary>The compiled value as the reports print it: "?" when the plan has none and no hint says why.</summary>
+    [JsonIgnore]
+    public string CompiledText => CompiledValue ?? (OptimizeForUnknown ? "UNKNOWN" : "?");
 }
 
 public class WarningResult

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using PlanViewer.Core.Models;
@@ -256,6 +257,33 @@ public static class ParameterSubstitution
         }
 
         return hints;
+    }
+
+    /// <summary>
+    /// The variables that an <c>OPTIMIZE FOR (…)</c> list gives <c>UNKNOWN</c>, in the order they are named. A plan
+    /// has no compiled value for one of them. <c>OPTIMIZE FOR UNKNOWN</c> has no list and names none.
+    /// </summary>
+    internal static List<string> OptimizeForUnknownNames(string? text)
+    {
+        var names = new List<string>();
+        if (string.IsNullOrEmpty(text) || !text.Contains("OPTIMIZE", StringComparison.OrdinalIgnoreCase))
+            return names;
+
+        var tokens = Tokenize(text);
+        foreach (var (first, close, _, _) in FindOptimizeForHints(text, tokens))
+        {
+            // An item is "@name UNKNOWN" or "@name = value". A list that never closes is read to where the text ends.
+            var end = close < 0 ? tokens.Count : close;
+            for (var t = first + 3; t + 1 < end; t++)
+            {
+                if (tokens[t].Text.StartsWith('@')
+                    && tokens[t + 1].Text.Equals("UNKNOWN", StringComparison.OrdinalIgnoreCase)
+                    && !names.Contains(tokens[t].Text, StringComparer.OrdinalIgnoreCase))
+                    names.Add(tokens[t].Text);
+            }
+        }
+
+        return names;
     }
 
     /// <summary>Comments out each <c>OPTIMIZE FOR</c> item whose variable the text no longer has, which
