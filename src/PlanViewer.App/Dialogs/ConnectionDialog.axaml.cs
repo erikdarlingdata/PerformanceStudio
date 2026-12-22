@@ -32,6 +32,8 @@ public partial class ConnectionDialog : Window
     /// </summary>
     public IReadOnlyList<string> ResultDatabases { get; private set; } = Array.Empty<string>();
 
+    private string? _autoSelected;
+
     /// <param name="currentDatabase">
     /// The database the calling session is already on, when the dialog is opened to reconnect.
     /// It is pre-selected once the database list loads; it never connects on its own.
@@ -270,18 +272,24 @@ public partial class ConnectionDialog : Window
     /// the named initial database, then master. The initial database box is a reachability hint
     /// for logins that can't open master, so it does not outrank the session's own database.
     /// </summary>
-    private void SelectPreferredDatabase(List<string> databases, string? previouslySelected, string? typedDatabase)
+    internal void SelectPreferredDatabase(List<string> databases, string? previouslySelected, string? typedDatabase)
     {
+        /* What this method chose itself last time is not a pick: master chosen on a first
+           server must not outrank the plan's database on the next (#810). */
+        if (previouslySelected == _autoSelected) previouslySelected = null;
+
         foreach (var candidate in new[] { previouslySelected, _currentDatabase, typedDatabase, "master" })
         {
             if (string.IsNullOrEmpty(candidate)) continue;
             var idx = databases.FindIndex(d => d.Equals(candidate, StringComparison.OrdinalIgnoreCase));
             if (idx < 0) continue;
             DatabaseBox.SelectedIndex = idx;
+            _autoSelected = databases[idx];
             return;
         }
 
         DatabaseBox.SelectedIndex = databases.Count > 0 ? 0 : -1;
+        _autoSelected = databases.Count > 0 ? databases[0] : null;
     }
 
     private async void Connect_Click(object? sender, RoutedEventArgs e)

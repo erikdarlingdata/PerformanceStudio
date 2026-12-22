@@ -48,9 +48,10 @@ public partial class QuerySessionControl : UserControl
             return;
         }
 
-        /* Extract database name from plan XML StmtSimple/@DatabaseContext if available,
-           otherwise fall back to the currently selected database */
-        var database = ExtractDatabaseFromPlanXml(planXml) ?? _selectedDatabase;
+        /* The database the tab was opened against, else the one the plan's object references
+           name, else the toolbar's (#810). */
+        var (planDatabase, databaseNote) = PlanDatabase.Find(planXml);
+        var database = viewer.SourceDatabase ?? planDatabase ?? _selectedDatabase;
 
         var reproScript = ReproScriptBuilder.BuildReproScript(
             queryText,
@@ -58,7 +59,8 @@ public partial class QuerySessionControl : UserControl
             planXml,
             isolationLevel: null,
             source: "Performance Studio",
-            isAzureSqlDb: IsAzureConnection);
+            isAzureSqlDb: IsAzureConnection,
+            databaseNote: databaseNote);
 
         if (await ClipboardHelper.TrySetTextAsync(this, reproScript))
             SetStatus("Repro script copied to clipboard");

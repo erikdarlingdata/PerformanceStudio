@@ -795,6 +795,7 @@ public partial class PlanViewerControl : UserControl
             Source = sessionSource,
             Plan = _currentPlan,
             QueryText = queryText,
+            DatabaseName = SourceDatabase,
             StatementCount = everyStatement.Count,
             HasActualStats = PlanStatements.HasActualStats(everyStatement.Select(e => e.Statement)),
             WarningCount = warningCount,
