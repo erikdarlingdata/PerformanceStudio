@@ -190,14 +190,14 @@ internal static class ScratchBufferStore
     internal static void Write(Guid id, string text)
     {
         EnsurePrivateDirectory(AppSettingsService.ScratchDirectory);
-        AtomicFile.WriteAllText(BufferPathFor(id), text);
+        AtomicFile.WriteAllText(BufferPathFor(id), text, ownerOnly: true);
     }
 
     /// <summary>Writes which file a buffer's edits belong to.</summary>
     internal static void WriteOrigin(Guid id, FileOrigin origin)
     {
         EnsurePrivateDirectory(AppSettingsService.ScratchDirectory);
-        AtomicFile.WriteAllText(OriginPathFor(id), JsonSerializer.Serialize(origin));
+        AtomicFile.WriteAllText(OriginPathFor(id), JsonSerializer.Serialize(origin), ownerOnly: true);
     }
 
     /// <summary>The file a buffer's edits belong to, or null for a never-saved tab's buffer.</summary>
@@ -210,7 +210,9 @@ internal static class ScratchBufferStore
                 return null;
 
             var origin = JsonSerializer.Deserialize<FileOrigin>(File.ReadAllText(path));
-            return string.IsNullOrWhiteSpace(origin?.Path) ? null : origin;
+            /* A relative path would open whatever the working directory holds under that name.
+               Any extension is allowed: Open Query and Save As both take all files. */
+            return origin?.Path is { } file && Path.IsPathFullyQualified(file) ? origin : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -219,16 +221,20 @@ internal static class ScratchBufferStore
         }
     }
 
-    /// <summary>Cuts a buffer loose from its file, best-effort: from here it is a never-saved tab's.</summary>
-    internal static void TryDeleteOrigin(Guid id)
+    /// <summary>
+    /// Cuts a buffer loose from its file, best-effort: from here it is a never-saved tab's.
+    /// False when the file may still be there, so that the next write of the buffer tries again.
+    /// </summary>
+    internal static bool TryDeleteOrigin(Guid id)
     {
         try
         {
             File.Delete(OriginPathFor(id));
+            return true;
         }
         catch
         {
-            // Stuck: the next start reads it again and comes to the same answer.
+            return false;
         }
     }
 
@@ -303,6 +309,9 @@ internal static class ScratchBufferStore
         try
         {
             files = Directory.GetFiles(directory);
+
+            // A folder an earlier release made keeps its old mode until it is set, so set it at each start.
+            EnsurePrivateDirectory(directory);
         }
         catch
         {

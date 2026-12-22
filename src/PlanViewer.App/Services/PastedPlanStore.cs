@@ -12,8 +12,9 @@ namespace PlanViewer.App.Services;
 /// it, so it is kept until its tab is closed.
 ///
 /// <para>A plan is written once, when it is pasted. It can be tens of MB, so the write and the
-/// delete run off the UI thread, one after the other in the order asked. <see cref="Flush"/> waits
-/// for them before the process ends. The size cap is the one the app already has for any plan,
+/// delete run off the UI thread, one after the other in the order asked. The list names a plan only
+/// after its file is written. <see cref="Flush"/> waits for the queue before the process ends, and
+/// gives up after <see cref="FlushLimit"/>. The size cap is the one the app already has for any plan,
 /// <see cref="PlanViewer.Core.Services.PlanXml.MaxCharacters"/>: a longer one does not open.</para>
 ///
 /// <para>The folder is not the scratch folder on purpose. A release before #925 skips the
@@ -32,6 +33,9 @@ internal static class PastedPlanStore
     /// </summary>
     private static Task _pending = Task.CompletedTask;
 
+    /// <summary>The longest a close or an update restart waits for the queue, so that a stalled disk cannot hang it.</summary>
+    private static readonly TimeSpan FlushLimit = TimeSpan.FromSeconds(5);
+
     /// <summary>The <c>open_tabs</c> entry for a kept plan.</summary>
     internal static string EntryFor(Guid id) => EntryPrefix + id.ToString("N");
 
@@ -48,17 +52,32 @@ internal static class PastedPlanStore
     internal static string PathFor(Guid id) =>
         Path.Combine(AppSettingsService.PastedPlanDirectory, id.ToString("N") + Extension);
 
-    /// <summary>Writes a pasted plan in the background.</summary>
-    internal static void Write(Guid id, string xml)
+    /// <summary>Writes a pasted plan in the background. The task's result is whether it reached disk.</summary>
+    /// <param name="written">Called off the UI thread once the file is there.</param>
+    internal static Task<bool> Write(Guid id, string xml, Action? written = null)
     {
         // Read on the caller's thread: the test host can move the folder under a queued write.
         var directory = AppSettingsService.PastedPlanDirectory;
         var path = PathFor(id);
-        Queue(() =>
+        var write = Queue(() =>
         {
             ScratchBufferStore.EnsurePrivateDirectory(directory);
-            AtomicFile.WriteAllText(path, xml);
+            AtomicFile.WriteAllText(path, xml, ownerOnly: true);
         });
+
+        // Part of the queue, so that a Flush that returns has seen the call made.
+        if (written != null)
+        {
+            _pending = write.ContinueWith(
+                done =>
+                {
+                    if (done.Result)
+                        written();
+                },
+                TaskScheduler.Default);
+        }
+
+        return write;
     }
 
     /// <summary>Deletes a kept plan, after any write of it that is still running.</summary>
@@ -68,8 +87,15 @@ internal static class PastedPlanStore
         Queue(() => File.Delete(path));
     }
 
-    /// <summary>Waits until every write and delete asked for is done.</summary>
-    internal static void Flush() => _pending.Wait();
+    /// <summary>
+    /// Waits until every write and delete asked for is done, for <see cref="FlushLimit"/> at the
+    /// most. False when it gave up. The plan still being written is then not on the list, and what
+    /// it leaves behind is swept.
+    /// </summary>
+    internal static bool Flush() => _pending.Wait(FlushLimit);
+
+    /// <summary>Holds the queue until <paramref name="gate"/> completes, so a test can look between a paste and its write.</summary>
+    internal static void HoldQueueForTests(Task gate) => Queue(gate.Wait);
 
     /// <summary>The kept plans on disk, for a start that does not know the saved tab list (#813).</summary>
     internal static List<Guid> List() => ScratchBufferStore.ListIds(AppSettingsService.PastedPlanDirectory, Extension);
@@ -78,18 +104,24 @@ internal static class PastedPlanStore
     internal static void SweepAllExcept(IReadOnlyCollection<Guid> referenced) =>
         ScratchBufferStore.Sweep(AppSettingsService.PastedPlanDirectory, Extension, referenced);
 
-    private static void Queue(Action work) =>
-        _pending = _pending.ContinueWith(
+    private static Task<bool> Queue(Action work)
+    {
+        var done = _pending.ContinueWith(
             _ =>
             {
                 try
                 {
                     work();
+                    return true;
                 }
                 catch
                 {
                     // Best-effort, as for the scratch buffers: keeping a plan must never end the app.
+                    return false;
                 }
             },
             TaskScheduler.Default);
+        _pending = done;
+        return done;
+    }
 }

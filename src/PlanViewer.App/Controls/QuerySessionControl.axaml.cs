@@ -89,6 +89,12 @@ public partial class QuerySessionControl : UserControl
     /// <summary>What the file beside this session's buffer says now, so it is only written when that changes.</summary>
     internal Services.FileOrigin? PersistedOrigin { get; set; }
 
+    /// <summary>Set once a never-saved tab's buffer is known to have no origin file beside it.</summary>
+    internal bool OriginRemoved { get; set; }
+
+    /// <summary>Set once the tab has said that its file is too big to be kept.</summary>
+    internal bool SaidTooBigToKeep { get; set; }
+
     /// <summary>
     /// The editor text as of the last load or save. A new session starts empty, so a
     /// never-saved scratch tab with anything typed into it is dirty too (#462).

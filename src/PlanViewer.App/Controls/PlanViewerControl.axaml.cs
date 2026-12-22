@@ -73,6 +73,13 @@ public partial class PlanViewerControl : UserControl
     /// <summary>The id a pasted plan is kept under across a restart (#925), or null when it is not kept.</summary>
     internal Guid? PastedPlanId { get; set; }
 
+    /// <summary>The write of the kept copy, for a plan pasted in this run. Null for one a restore opened.</summary>
+    internal System.Threading.Tasks.Task<bool>? PastedPlanWrite { get; set; }
+
+    /// <summary>Whether the kept copy is on disk. The session list names the plan only then.</summary>
+    internal bool IsPastedPlanOnDisk =>
+        PastedPlanWrite is not { } write || (write.IsCompletedSuccessfully && write.Result);
+
     // Node selection
     private Border? _selectedNodeBorder;
     private IBrush? _selectedNodeOriginalBorder;

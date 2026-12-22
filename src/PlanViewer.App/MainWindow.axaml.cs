@@ -501,11 +501,12 @@ public partial class MainWindow : Window
             _scratchPersistTimer?.Stop();
             FlushScratchBuffers();
 
+            /* A plan pasted just before the close may still be on its way to disk (#925). The
+               wait is before the list, which names a plan only once its file is written. */
+            PastedPlanStore.Flush();
+
             // Save the list of currently open tabs (paths, scratch and plan entries) for session restore
             SaveOpenPlans();
-
-            // A plan pasted just before the close may still be on its way to disk (#925).
-            PastedPlanStore.Flush();
 
             StopPipeServer();
 

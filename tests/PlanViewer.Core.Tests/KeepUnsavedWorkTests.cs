@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -215,7 +216,7 @@ public class KeepUnsavedWorkTests
                 var window = new MainWindow();
                 window.Show();
                 window.AddPastedPlanTab(Plan);
-                PastedPlanStore.Flush();
+                Written();
                 var id = Assert.Single(PastedPlanStore.List());
                 Assert.Equal(new[] { PastedPlanStore.EntryFor(id) }, Listed());
 
@@ -329,6 +330,407 @@ public class KeepUnsavedWorkTests
         });
     }
 
+    /// <summary>The list must not name a plan that is not on disk: a crash then loses it without a trace.</summary>
+    [Fact]
+    public void APastedPlanIsListedOnlyOnceItsFileIsWritten()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var gate = new TaskCompletionSource();
+            try
+            {
+                var window = new MainWindow();
+                PastedPlanStore.HoldQueueForTests(gate.Task);
+                window.AddPastedPlanTab(Plan);
+                window.FlushPendingSessionPersistForTests();
+
+                Assert.Empty(PastedPlanStore.List());
+                Assert.Empty(Listed());
+
+                gate.SetResult();
+                Written();
+
+                var id = Assert.Single(PastedPlanStore.List());
+                Assert.Equal(new[] { PastedPlanStore.EntryFor(id) }, Listed());
+            }
+            finally
+            {
+                gate.TrySetResult();
+                Reset();
+            }
+        });
+    }
+
+    [Fact]
+    public void APastedPlanClosedBeforeItsWriteEndsLeavesNothing()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var gate = new TaskCompletionSource();
+            try
+            {
+                var window = new MainWindow();
+                PastedPlanStore.HoldQueueForTests(gate.Task);
+                window.AddPastedPlanTab(Plan);
+                Close(window.MainTabControl.Items.OfType<TabItem>().Last());
+
+                gate.SetResult();
+                Written();
+                window.FlushPendingSessionPersistForTests();
+
+                Assert.Empty(PastedPlanStore.List());
+                Assert.Empty(Listed());
+                Assert.Empty(Plans(new MainWindow()));
+            }
+            finally
+            {
+                gate.TrySetResult();
+                Reset();
+            }
+        });
+    }
+
+    [Fact]
+    public void AnUpdateRestartWaitsForAPlanStillBeingWritten()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var gate = new TaskCompletionSource();
+            try
+            {
+                var window = new MainWindow();
+                PastedPlanStore.HoldQueueForTests(gate.Task);
+                window.AddPastedPlanTab(Plan);
+                _ = Task.Delay(300).ContinueWith(_ => gate.TrySetResult(), TaskScheduler.Default);
+
+                window.PersistSessionForRestart();
+
+                var id = Assert.Single(PastedPlanStore.List());
+                Assert.Equal(new[] { PastedPlanStore.EntryFor(id) }, Listed());
+            }
+            finally
+            {
+                gate.TrySetResult();
+                Reset();
+            }
+        });
+    }
+
+    /// <summary>A stalled profile folder must not hang the restart.</summary>
+    [Fact]
+    public void AnUpdateRestartGivesUpOnAWriteThatDoesNotEnd()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var gate = new TaskCompletionSource();
+            try
+            {
+                var window = new MainWindow();
+                PastedPlanStore.HoldQueueForTests(gate.Task);
+                window.AddPastedPlanTab(Plan);
+                _ = Task.Delay(TimeSpan.FromSeconds(30)).ContinueWith(_ => gate.TrySetResult(), TaskScheduler.Default);
+
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                window.PersistSessionForRestart();
+
+                Assert.InRange(watch.Elapsed, TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(20));
+                Assert.Empty(Listed());
+            }
+            finally
+            {
+                gate.TrySetResult();
+                Written();
+                Reset();
+            }
+        });
+    }
+
+    [Fact]
+    public void APastedPlanWhoseWriteFailsIsNotListed()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var folder = AppSettingsService.PastedPlanDirectory;
+            try
+            {
+                var window = new MainWindow();
+                if (Directory.Exists(folder))
+                    Directory.Delete(folder, recursive: true);
+                File.WriteAllText(folder, "in the way of the folder");
+
+                window.AddPastedPlanTab(Plan);
+                Written();
+                window.FlushPendingSessionPersistForTests();
+
+                Assert.Single(Plans(window));
+                Assert.Empty(Listed());
+            }
+            finally
+            {
+                File.Delete(folder);
+                Reset();
+            }
+        });
+    }
+
+    /// <summary>A scanner or a backup tool holding the file at start-up must not cost the text.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AKeptFileThatCannotBeReadForNowIsLeftForLater(bool pastedPlan)
+    {
+        HeadlessUi.Run(() =>
+        {
+            try
+            {
+                var id = Guid.NewGuid();
+                string kept;
+                if (pastedPlan)
+                {
+                    PastedPlanStore.Write(id, Plan);
+                    Written();
+                    Seed(PastedPlanStore.EntryFor(id));
+                    kept = PastedPlanStore.PathFor(id);
+                }
+                else
+                {
+                    ScratchBufferStore.Write(id, "SELECT 1 AS only_copy;");
+                    Seed(ScratchBufferStore.EntryFor(id));
+                    kept = ScratchBufferStore.BufferPathFor(id);
+                }
+
+                using (Unreadable(kept))
+                {
+                    var window = new MainWindow();
+                    Written();
+                    Assert.Empty(Plans(window));
+                    Assert.DoesNotContain(Sessions(window), s => s.QueryEditor.Text == "SELECT 1 AS only_copy;");
+                }
+
+                Assert.True(File.Exists(kept));
+
+                // Nothing lists it now. The next start begins its grace period and leaves it.
+                _ = new MainWindow();
+                Assert.True(File.Exists(kept));
+                Assert.True(File.Exists(kept + ".orphaned"));
+            }
+            finally
+            {
+                Reset();
+            }
+        });
+    }
+
+    [Fact]
+    public void AnOriginWithNoHashCountsAsChanged() => WithFile((path, _) =>
+    {
+        Crash(path, "SELECT 2 AS edited;");
+        Assert.True(ScratchBufferStore.TryParseEntry(Assert.Single(Listed()), out var id));
+        ScratchBufferStore.WriteOrigin(id, ScratchBufferStore.ReadOrigin(id)! with { Sha256 = null });
+
+        var sessions = Sessions(new MainWindow()).ToList();
+
+        Assert.Equal(2, sessions.Count);
+        Assert.Equal("SELECT 1;", sessions[0].QueryEditor.Text);
+        Assert.False(sessions[0].IsDirty);
+        Assert.Null(sessions[1].SourceFilePath);
+        Assert.Equal("SELECT 2 AS edited;", sessions[1].QueryEditor.Text);
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnOriginThatNamesNoFileOpensTheEditsAsANeverSavedTab(bool relative) => WithFile((path, _) =>
+    {
+        Crash(path, "SELECT 2 AS edited;");
+        Assert.True(ScratchBufferStore.TryParseEntry(Assert.Single(Listed()), out var id));
+        // A file that a relative path would find, in the working directory.
+        var name = "relative-origin-" + Guid.NewGuid().ToString("N") + ".sql";
+        File.WriteAllText(name, "SELECT 'unrelated';");
+        try
+        {
+            File.WriteAllText(ScratchBufferStore.OriginPathFor(id), relative
+                ? JsonSerializer.Serialize(new FileOrigin(name, default, 0, null))
+                : "{\"path\":\"C:");
+
+            var session = Assert.Single(Sessions(new MainWindow()));
+
+            Assert.Null(session.SourceFilePath);
+            Assert.Equal("SELECT 2 AS edited;", session.QueryEditor.Text);
+            Assert.True(session.IsDirty);
+            Assert.False(File.Exists(ScratchBufferStore.OriginPathFor(id)));
+        }
+        finally
+        {
+            File.Delete(name);
+        }
+    });
+
+    /// <summary>The tab is listed by its buffer, so its name is saved under that entry.</summary>
+    [Theory]
+    [InlineData("SELECT 3 AS changed_outside;", new[] { "Nightly report", "report.sql (recovered)" })]
+    [InlineData("SELECT 2 AS edited;", new[] { "Nightly report" })]
+    public void AFileTabKeepsItsNameWhenItsBufferDoesNotGoBackIntoIt(string onDisk, string[] labels) => WithFile((path, _) =>
+    {
+        Crash(path, "SELECT 2 AS edited;");
+        var settings = AppSettingsService.Load();
+        settings.OpenTabNames[Assert.Single(settings.OpenTabs)] = "Nightly report";
+        AppSettingsService.Save(settings);
+        File.WriteAllText(path, onDisk);
+
+        var window = new MainWindow();
+
+        Assert.Equal(labels, window.MainTabControl.Items.OfType<TabItem>()
+            .Where(t => t.Content is QuerySessionControl)
+            .Select(t => ((TextBlock)((StackPanel)t.Header!).Children[0]).Text));
+    });
+
+    /// <summary>Windows only: elsewhere an open file can be deleted, so the delete does not fail.</summary>
+    [Fact]
+    public void AnOriginThatARecoveryCouldNotDeleteGoesAtTheNextWrite() => WithFile((path, _) =>
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Skip("An open file can be deleted here.");
+
+        Crash(path, "SELECT 2 AS edited;");
+        Assert.True(ScratchBufferStore.TryParseEntry(Assert.Single(Listed()), out var id));
+        File.WriteAllText(path, "SELECT 3 AS changed_outside;");
+
+        MainWindow window;
+        using (new FileStream(ScratchBufferStore.OriginPathFor(id), FileMode.Open, FileAccess.Read, FileShare.Read))
+            window = new MainWindow();
+        Assert.True(File.Exists(ScratchBufferStore.OriginPathFor(id)));
+
+        Sessions(window).Single(s => s.SourceFilePath == null).QueryEditor.Text = "SELECT 4 AS more;";
+        window.FlushPendingScratchPersistForTests();
+
+        Assert.False(File.Exists(ScratchBufferStore.OriginPathFor(id)));
+    });
+
+    [Fact]
+    public void TheListNamesTheFileAgainAsItsBufferGoes() => WithFile((path, _) =>
+    {
+        var window = new MainWindow();
+        var session = Edit(window, path, "SELECT 2 AS edited;");
+        var id = session.ScratchBufferId!.Value;
+        session.QueryEditor.Text = "SELECT 1;";
+
+        // The content writer alone: a crash here must not find the list naming the dropped buffer.
+        window.FlushScratchBuffersForTests();
+
+        Assert.False(File.Exists(ScratchBufferStore.BufferPathFor(id)));
+        Assert.Equal(new[] { path }, Listed());
+    });
+
+    [Fact]
+    public void AFileTooBigToKeepSaysSoOnce() => WithFile((path, _) =>
+    {
+        var window = new MainWindow();
+        var session = Edit(window, path, "SELECT 2 AS edited;");
+        var status = session.FindControl<TextBlock>("StatusText")!;
+
+        session.QueryEditor.Text = new string('x', 1024 * 1024 + 1);
+        window.FlushPendingScratchPersistForTests();
+
+        Assert.Equal("This file is too big to be kept if the app closes unexpectedly.", status.Text);
+        Assert.Null(session.ScratchBufferId);
+        Assert.Equal(new[] { path }, Listed());
+
+        status.Text = "";
+        session.QueryEditor.Text += "y";
+        window.FlushPendingScratchPersistForTests();
+        Assert.Equal("", status.Text);
+    });
+
+    [Fact]
+    public void AFileTabWhoseFirstWriteFailsStaysListedByItsPath() => WithFile((path, _) =>
+    {
+        var folder = AppSettingsService.ScratchDirectory;
+        var window = new MainWindow();
+        if (Directory.Exists(folder))
+            Directory.Delete(folder, recursive: true);
+        File.WriteAllText(folder, "in the way of the folder");
+        try
+        {
+            var session = Edit(window, path, "SELECT 2 AS edited;");
+
+            Assert.Null(session.ScratchBufferId);
+            Assert.True(session.IsDirty);
+            Assert.Equal(new[] { path }, Listed());
+        }
+        finally
+        {
+            File.Delete(folder);
+        }
+    });
+
+    [Fact]
+    public void AStartSweepsAnOriginWithItsBufferAndOneLeftAloneAfterTheGracePeriod()
+    {
+        HeadlessUi.Run(() =>
+        {
+            try
+            {
+                var alone = Guid.NewGuid();
+                var pair = Guid.NewGuid();
+                var origin = new FileOrigin(Path.GetFullPath("gone.sql"), default, 0, null);
+                ScratchBufferStore.WriteOrigin(alone, origin);
+                ScratchBufferStore.Write(pair, "SELECT 1;");
+                ScratchBufferStore.WriteOrigin(pair, origin);
+                Seed();
+
+                _ = new MainWindow();
+                Assert.True(File.Exists(ScratchBufferStore.OriginPathFor(alone)), "young");
+                Assert.True(File.Exists(ScratchBufferStore.OriginPathFor(pair)));
+
+                var expired = DateTime.UtcNow - ScratchBufferStore.OrphanGracePeriod - TimeSpan.FromDays(1);
+                File.SetLastWriteTimeUtc(ScratchBufferStore.OriginPathFor(alone), expired);
+                File.SetLastWriteTimeUtc(ScratchBufferStore.BufferPathFor(pair), expired - TimeSpan.FromDays(1));
+                File.SetLastWriteTimeUtc(ScratchBufferStore.OrphanMarkerPathFor(pair), expired);
+                Seed();
+                _ = new MainWindow();
+
+                Assert.False(File.Exists(ScratchBufferStore.OriginPathFor(alone)));
+                Assert.False(File.Exists(ScratchBufferStore.BufferPathFor(pair)));
+                Assert.False(File.Exists(ScratchBufferStore.OriginPathFor(pair)));
+            }
+            finally
+            {
+                Reset();
+            }
+        });
+    }
+
+    [Fact]
+    public void OffWindowsAStartTightensAFolderThatOthersCanRead()
+    {
+        HeadlessUi.Run(() =>
+        {
+            if (OperatingSystem.IsWindows())
+                return;
+
+            try
+            {
+                const UnixFileMode ownerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+                var folders = new[] { AppSettingsService.ScratchDirectory, AppSettingsService.PastedPlanDirectory };
+                foreach (var folder in folders)
+                {
+                    Directory.CreateDirectory(folder);
+                    File.SetUnixFileMode(folder, ownerOnly | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+                }
+
+                _ = new MainWindow();
+
+                foreach (var folder in folders)
+                    Assert.Equal(ownerOnly, File.GetUnixFileMode(folder));
+            }
+            finally
+            {
+                Reset();
+            }
+        });
+    }
+
     [Fact]
     public void OffWindowsTheFoldersForKeptTextAreOnlyTheUsers()
     {
@@ -339,13 +741,29 @@ public class KeepUnsavedWorkTests
 
             try
             {
-                ScratchBufferStore.Write(Guid.NewGuid(), "SELECT 1;");
-                PastedPlanStore.Write(Guid.NewGuid(), Plan);
-                PastedPlanStore.Flush();
+                const UnixFileMode ownersFile = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+                var buffer = Guid.NewGuid();
+                var plan = Guid.NewGuid();
 
-                const UnixFileMode ownerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+                // A buffer and a temp file that others can read, left by an earlier run.
+                Directory.CreateDirectory(AppSettingsService.ScratchDirectory);
+                foreach (var left in new[] { ScratchBufferStore.BufferPathFor(buffer), ScratchBufferStore.BufferPathFor(buffer) + ".tmp" })
+                {
+                    File.WriteAllText(left, "old");
+                    File.SetUnixFileMode(left, ownersFile | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+                }
+
+                ScratchBufferStore.Write(buffer, "SELECT 1;");
+                ScratchBufferStore.WriteOrigin(buffer, new FileOrigin(Path.GetFullPath("a.sql"), default, 0, null));
+                PastedPlanStore.Write(plan, Plan);
+                Written();
+
+                const UnixFileMode ownerOnly = ownersFile | UnixFileMode.UserExecute;
                 Assert.Equal(ownerOnly, File.GetUnixFileMode(AppSettingsService.ScratchDirectory));
                 Assert.Equal(ownerOnly, File.GetUnixFileMode(AppSettingsService.PastedPlanDirectory));
+                Assert.Equal(ownersFile, File.GetUnixFileMode(ScratchBufferStore.BufferPathFor(buffer)));
+                Assert.Equal(ownersFile, File.GetUnixFileMode(ScratchBufferStore.OriginPathFor(buffer)));
+                Assert.Equal(ownersFile, File.GetUnixFileMode(PastedPlanStore.PathFor(plan)));
             }
             finally
             {
@@ -372,10 +790,58 @@ public class KeepUnsavedWorkTests
         Assert.Equal(FileStamp.Of(path), FileStamp.Of(other));
     });
 
+    /// <summary>Waits for the queued plan writes, then runs the list write each one posted.</summary>
+    private static void Written()
+    {
+        Assert.True(PastedPlanStore.Flush());
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static void Close(TabItem tab)
+    {
+        ((StackPanel)tab.Header!).Children.OfType<Button>().Single()
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    /// <summary>
+    /// Makes a file fail to read while it can still be deleted, as a scanner's hold on it can, until disposed.
+    /// </summary>
+    private static IDisposable Unreadable(string path)
+    {
+        if (OperatingSystem.IsWindows())
+            return new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Delete);
+
+        File.SetUnixFileMode(path, UnixFileMode.None);
+        var restore = new Restore(() =>
+        {
+            if (!OperatingSystem.IsWindows() && File.Exists(path))
+                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        });
+
+        try
+        {
+            File.ReadAllBytes(path);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return restore;
+        }
+
+        restore.Dispose();
+        Assert.Skip("This account reads a file whatever its mode says.");
+        return restore;
+    }
+
+    private sealed class Restore(Action restore) : IDisposable
+    {
+        public void Dispose() => restore();
+    }
+
     private static void Reset()
     {
         ScratchBufferPersistenceTests.ResetScratchState();
-        PastedPlanStore.Flush();
+        Written();
         if (Directory.Exists(AppSettingsService.PastedPlanDirectory))
         {
             foreach (var file in Directory.GetFiles(AppSettingsService.PastedPlanDirectory))

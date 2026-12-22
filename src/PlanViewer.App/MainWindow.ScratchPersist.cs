@@ -243,6 +243,11 @@ public partial class MainWindow : Window
         if (text.Length > MaxScratchPersistChars)
         {
             DropScratchBuffer(session);
+            if (session.SourceFilePath != null && !session.SaidTooBigToKeep)
+            {
+                session.SaidTooBigToKeep = true;
+                session.ShowSaveNotice("This file is too big to be kept if the app closes unexpectedly.");
+            }
             return;
         }
 
@@ -260,7 +265,15 @@ public partial class MainWindow : Window
         {
             // Before the buffer, so that a buffer of file edits is never found without its file.
             if (session.SourceFilePath is { } path)
+            {
                 WriteFileOrigin(session, id, path);
+            }
+            else if (!session.OriginRemoved)
+            {
+                /* A never-saved tab's buffer has no origin. One that a recovery could not delete
+                   would put this text onto its file at a later start. */
+                session.OriginRemoved = ScratchBufferStore.TryDeleteOrigin(id);
+            }
 
             ScratchBufferStore.Write(id, text);
         }
@@ -330,6 +343,13 @@ public partial class MainWindow : Window
 
         session.ScratchBufferId = null;
         session.PersistedOrigin = null;
+
+        /* A file tab goes back on the list under its path before its buffer goes: a crash in
+           between would leave the list naming a buffer that is not there, and the file would
+           not reopen. */
+        if (session.SourceFilePath != null)
+            SaveOpenPlans();
+
         ScratchBufferStore.TryDelete(id);
 
         /* The scratch:<guid> entry has to leave the #495 list with the buffer. Gated inside
@@ -351,29 +371,60 @@ public partial class MainWindow : Window
         FlushSessionPersist();
     }
 
+    /// <summary>The content writer alone, with no list flush after it.</summary>
+    internal void FlushScratchBuffersForTests() => FlushScratchBuffers();
+
     /// <summary>
     /// Recreates one tab from its persisted buffer during restore: a never-saved tab, or for a
     /// buffer of file edits whatever <see cref="RestoreFileEdits"/> makes of it. False when the
-    /// buffer cannot come back, and the buffer file is deleted on that path — the #495
-    /// poison invariant, mirrored: an entry that fails to load is skipped, never re-added
-    /// (the session that would re-list it is never created), and its file is swept rather
-    /// than left to fail again at every start.
+    /// buffer cannot come back. An entry that fails to load is skipped and never re-added (the
+    /// #495 poison invariant: the session that would re-list it is never created).
+    ///
+    /// <para><b>What happens to the file of a skipped entry.</b> It is deleted only when the
+    /// failure would repeat. A sharing violation or a refused read can clear a moment later, and
+    /// this may be the only copy of the text, so on <see cref="IOException"/> and
+    /// <see cref="UnauthorizedAccessException"/> the file stays. Nothing lists it any more, so the
+    /// sweep of a later start collects it (<see cref="ScratchBufferStore.Sweep"/>), and only after
+    /// it has stayed unlisted for <see cref="ScratchBufferStore.OrphanGracePeriod"/>: a file a few
+    /// days old is not taken. Kept pasted plans follow the same rule.</para>
     /// </summary>
     /// <param name="listed">
     /// False for a buffer found on disk with no list to name it (#813). One that cannot be
     /// read is then left where it is: it may be the only copy of that text.
     /// </param>
-    private bool TryRestoreScratchTab(Guid id, bool listed = true)
+    /// <param name="names">The saved tab names by list entry, when the buffer is a listed one.</param>
+    private bool TryRestoreScratchTab(Guid id, bool listed = true, Dictionary<string, string>? names = null)
     {
         var origin = ScratchBufferStore.ReadOrigin(id);
+        var restored = RestoreBuffer(id, origin, listed);
+
+        /* A file tab with unsaved edits is listed by its buffer, so a name the user gave it (#924)
+           is saved under that entry. When the buffer did not go back into the file's tab, the name
+           is still that tab's, and a recovered tab keeps its own. */
+        if (origin != null
+            && names != null
+            && FindOpenQuerySession(origin.Path) is { Tab: { } fileTab } open
+            && open.Session.ScratchBufferId != id
+            && names.Remove(ScratchBufferStore.EntryFor(id), out var name)
+            && !_userTabNames.TryGetValue(open.Session, out _))
+        {
+            SetUserTabName(fileTab, name);
+        }
+
+        return restored;
+    }
+
+    /// <summary>The part of <see cref="TryRestoreScratchTab"/> that reads the buffer and opens a tab on it.</summary>
+    private bool RestoreBuffer(Guid id, FileOrigin? origin, bool listed)
+    {
         string text;
         try
         {
             text = File.ReadAllText(ScratchBufferStore.BufferPathFor(id));
         }
-        catch
+        catch (Exception ex)
         {
-            if (listed)
+            if (listed && ex is not (IOException or UnauthorizedAccessException))
                 ScratchBufferStore.TryDelete(id);
 
             // The edits cannot be read, but the file they were made to can still open.
@@ -454,8 +505,9 @@ public partial class MainWindow : Window
         session.SourceFileStamp is { } stamp
         && stamp.LastWriteUtc == origin.LastWriteUtc
         && stamp.Length == origin.Length
-        && (origin.Sha256 == null
-            || (session.SourceFileHash is { } hash && Convert.ToHexString(hash) == origin.Sha256));
+        // An origin with no hash cannot show that this is the same file, so it counts as changed.
+        && session.SourceFileHash is { } hash
+        && Convert.ToHexString(hash) == origin.Sha256;
 
     /// <summary>
     /// Opens edits that cannot go back onto their file as a never-saved tab, named for the file,
@@ -520,19 +572,26 @@ public partial class MainWindow : Window
         {
             // Before the tab is added: that is when its list entry is asked for.
             viewer.PastedPlanId = keptId ?? Guid.NewGuid();
+
+            /* The plan file first, the list entry after it: the tab has no entry until the write
+               is done (GetContentSessionEntry), whoever writes the list. A paste is one click and
+               not a burst, so the list is written as soon as the file is there. A tab closed
+               before then has no entry to write, and its delete is queued behind the write. */
             if (keptId == null)
-                PastedPlanStore.Write(viewer.PastedPlanId.Value, xml);
+            {
+                viewer.PastedPlanWrite = PastedPlanStore.Write(viewer.PastedPlanId.Value, xml,
+                    () => Dispatcher.UIThread.Post(() =>
+                    {
+                        RequestSessionPersist();
+                        FlushSessionPersist();
+                    }));
+            }
         }
 
         var tab = CreateTab("Pasted Plan", CreatePlanTabContent(viewer));
         MainTabControl.Items.Add(tab);
         MainTabControl.SelectedItem = tab;
         UpdateEmptyOverlay();
-
-        /* A paste is one click and not a burst, so its entry is written now: a crash right
-           after it must find the plan on the list. */
-        if (keptId == null)
-            FlushSessionPersist();
     }
 
     /// <summary>Recreates one pasted plan tab during restore, by the rules of <see cref="TryRestoreScratchTab"/>.</summary>
@@ -543,9 +602,10 @@ public partial class MainWindow : Window
         {
             xml = PlanXml.ReadFile(PastedPlanStore.PathFor(id));
         }
-        catch
+        catch (Exception ex)
         {
-            if (listed)
+            // A plan too large or not XML fails every time. A locked file may not.
+            if (listed && ex is not (IOException or UnauthorizedAccessException))
                 PastedPlanStore.Delete(id);
             return false;
         }

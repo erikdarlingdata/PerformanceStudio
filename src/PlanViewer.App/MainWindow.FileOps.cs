@@ -303,7 +303,6 @@ public partial class MainWindow : Window
                here, at the moment the choice lands. The same for a buffer of unsaved edits to
                a file (#925). After the SourceFilePath assignment above on purpose: the persist
                below writes the list with the path where the scratch:<guid> entry used to be. */
-            var hadBuffer = session.ScratchBufferId != null;
             DropScratchBuffer(session);
             /* #490: the one way a tab's place in the session-restore list changes while tab
                membership stays constant — a scratch gaining its first file, or Save As moving
@@ -315,11 +314,6 @@ public partial class MainWindow : Window
             // Only a write that actually happened settles the dirty state; the catch below
             // deliberately leaves the session modified so the work is still guarded.
             session.MarkClean();
-
-            /* The buffer is gone, so the list must stop naming it now and not a debounce later:
-               a crash in between would bring no tab back for this file. */
-            if (hadBuffer)
-                FlushSessionPersist();
 
             if (tab != null)
                 SetTabLabel(tab, _userTabNames.TryGetValue(session, out var name) ? name : Path.GetFileName(path));
@@ -1102,8 +1096,9 @@ public partial class MainWindow : Window
            debounce to reach disk, and the list written below must reference buffers that
            exist. */
         FlushScratchBuffers();
-        SaveOpenPlans();
+        // Before the list, which names a pasted plan only once its file is written.
         PastedPlanStore.Flush();
+        SaveOpenPlans();
     }
 
     /// <summary>
@@ -1140,8 +1135,8 @@ public partial class MainWindow : Window
     /// with scratch entries in it skips them on its File.Exists guard (see
     /// <see cref="ScratchBufferStore"/> for why that is guaranteed). Scratch buffers share
     /// the poison defense wholesale — the entry is already off the cleared list before its
-    /// buffer is read, and a buffer that fails to load is skipped, never re-added, and
-    /// deleted (<see cref="TryRestoreScratchTab"/>).</para>
+    /// buffer is read, and a buffer that fails to load is skipped and never re-added
+    /// (<see cref="TryRestoreScratchTab"/> says when its file is deleted).</para>
     ///
     /// <para><b>Never in a secondary instance.</b> Everything above is written for the one
     /// instance that owns the saved session: the clear-and-save empties the owner's list on
@@ -1202,7 +1197,7 @@ public partial class MainWindow : Window
                 /* Add() doubling as the seen-check: a list corrupted into naming the same
                    buffer twice must not open two tabs continuing one file — their flushes
                    would silently overwrite each other forever after. */
-                if (restoredScratch.Add(scratchId) && TryRestoreScratchTab(scratchId))
+                if (restoredScratch.Add(scratchId) && TryRestoreScratchTab(scratchId, names: savedNames))
                     restored = true;
             }
             else if (PastedPlanStore.TryParseEntry(entry, out var planId))

@@ -435,7 +435,8 @@ public partial class MainWindow : Window
             return path;
 
         if (content is DockPanel dock
-            && dock.Children.OfType<PlanViewerControl>().FirstOrDefault() is { PastedPlanId: { } planId })
+            && dock.Children.OfType<PlanViewerControl>().FirstOrDefault()
+                is { PastedPlanId: { } planId, IsPastedPlanOnDisk: true })
         {
             return PastedPlanStore.EntryFor(planId);
         }
