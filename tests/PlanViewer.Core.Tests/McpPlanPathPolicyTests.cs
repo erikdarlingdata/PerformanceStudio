@@ -36,7 +36,7 @@ public sealed class McpPlanPathPolicyTests
     {
         var roots = new HangingClientRoots();
 
-        var exception = await Assert.ThrowsAsync<UnauthorizedAccessException>(async () =>
+        var exception = await Assert.ThrowsAsync<TimeoutException>(async () =>
             await McpPlanPathPolicy.OpenAsync(
                 "probe.sqlplan",
                 roots,
@@ -56,6 +56,33 @@ public sealed class McpPlanPathPolicyTests
                 "probe.sqlplan",
                 roots,
                 TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task OpenAsync_ForAClientWithoutRoots_AllowsOnlyTheCurrentDirectory()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var roots = new StubClientRoots(isSupported: false, hasSoftRoots: false, []);
+        var name = $"no-roots-{Guid.NewGuid():N}.sqlplan";
+        var inside = Path.Combine(Directory.GetCurrentDirectory(), name);
+        var outside = Path.Combine(Path.GetTempPath(), name);
+        try
+        {
+            await File.WriteAllTextAsync(inside, "<plan />", cancellationToken);
+            await File.WriteAllTextAsync(outside, "<plan />", cancellationToken);
+
+            await using (var authorized = await McpPlanPathPolicy.OpenAsync(name, roots, cancellationToken))
+                Assert.Equal(name, authorized.Label);
+
+            var refused = await Assert.ThrowsAsync<UnauthorizedAccessException>(async () =>
+                await McpPlanPathPolicy.OpenAsync(outside, roots, cancellationToken));
+            Assert.Equal(McpPlanPathPolicy.RefusedMessage, refused.Message);
+        }
+        finally
+        {
+            File.Delete(inside);
+            File.Delete(outside);
+        }
     }
 
     [Fact]
