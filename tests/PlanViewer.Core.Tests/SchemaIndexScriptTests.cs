@@ -123,7 +123,9 @@ public class SchemaIndexScriptTests
             SynonymBase = (null, null, null),
         };
 
-        var script = await Script(synonym, Table);
+        var script = await SchemaQueryService.ReadIndexScriptAsync(
+            Commands(synonym), Table, TestContext.Current.CancellationToken,
+            (_, _) => Task.FromException<Func<string, DbCommand>>(new Refused("No base is opened for this name.")));
 
         Assert.EndsWith("-- Its base object's name could not be read, so no indexes are shown.", script);
         Assert.DoesNotContain("another server", script);

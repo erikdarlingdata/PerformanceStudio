@@ -149,8 +149,9 @@ public class RecentPlansTwoInstancesTests
             AppSettingsService.Save(mine);
             Assert.Equal(Plans("c"), OnDisk());
 
-            Assert.False(AppSettingsService.ReloadRecentPlans(mine));
+            Assert.True(AppSettingsService.ReloadRecentPlans(mine));
             Assert.Equal(Plans("c"), mine.RecentPlans);
+            Assert.False(AppSettingsService.ReloadRecentPlans(mine));
         });
     }
 
