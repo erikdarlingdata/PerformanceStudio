@@ -306,7 +306,7 @@ public partial class QueryStoreGridControl : UserControl
         ShowRows(rows);
         ResultsGrid.SelectedItem = selected;
 
-        if (top > 0)
+        if (top >= 0)
         {
             /* The grid starts again at the top. Going to the last row first means the row that was
                first comes back into view at the top edge, not at the bottom one. */

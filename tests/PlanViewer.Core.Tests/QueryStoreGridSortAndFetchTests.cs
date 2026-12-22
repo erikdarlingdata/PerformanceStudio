@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -108,6 +109,39 @@ public class QueryStoreGridSortAndFetchTests
     }
 
     [Fact]
+    public void ARowsGridAtItsTopStaysThereWhenTheSelectedRowMovesFarDown()
+    {
+        HeadlessUi.Run(() => With(NewGrid(waits: true), grid =>
+        {
+            var waits = new TaskCompletionSource<List<(long PlanId, WaitCategoryTotal Wait)>>();
+            grid.PlanWaitsFetcher = (_, _, _) => waits.Task;
+            grid.TopPlansFetcher = (_, _) =>
+                Task.FromResult(Enumerable.Range(1, 200).Select(i => Plan(i)).ToList());
+            var window = new Window { Width = 1200, Height = 800, Content = grid };
+            window.Show();
+            try
+            {
+                ClickHeader(grid, "WaitGrandTotalSort");
+                Fetch(grid);
+                Settle(window);
+                var selected = Visible(grid)[0];
+                Results(grid).SelectedItem = selected;
+
+                waits.SetResult(Enumerable.Range(1, 200).Select(i => Wait(i, "CPU", i)).ToList());
+                Settle(window);
+
+                Assert.Same(selected, Results(grid).SelectedItem);
+                Assert.Equal(0, FirstInView(grid));
+            }
+            finally
+            {
+                window.Close();
+                Dispatcher.UIThread.RunJobs();
+            }
+        }));
+    }
+
+    [Fact]
     public void TheRowScrolledToStaysWhereItWasWhenTheWaitsReorderTheRows()
     {
         HeadlessUi.Run(() => With(NewGrid(waits: true), grid =>
@@ -129,8 +163,15 @@ public class QueryStoreGridSortAndFetchTests
                 Settle(window);
                 results.ScrollIntoView(Visible(grid)[100], null);
                 Settle(window);
+                // Sideways too, to a column part of the way along.
+                results.ScrollIntoView(Visible(grid)[100], results.Columns.Single(c => c.SortMemberPath == "TotalWritesSort"));
+                Settle(window);
                 var top = FirstInView(grid);
                 Assert.True(top > 50, $"the grid is at row {top}, not scrolled down");
+                var sideways = results.GetVisualDescendants().OfType<ScrollBar>()
+                    .Single(b => b.Name == "PART_HorizontalScrollbar");
+                var across = sideways.Value;
+                Assert.True(across > 0, "the grid is not scrolled across");
 
                 // Longer waits for later plans: the order turns around.
                 waits.SetResult(Enumerable.Range(1, 200).Select(i => Wait(i, "CPU", i)).ToList());
@@ -138,6 +179,7 @@ public class QueryStoreGridSortAndFetchTests
 
                 Assert.Equal(200, Visible(grid)[0].PlanId);
                 Assert.Equal(top, FirstInView(grid));
+                Assert.Equal(across, sideways.Value);
             }
             finally
             {
