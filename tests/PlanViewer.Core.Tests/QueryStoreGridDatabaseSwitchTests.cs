@@ -156,7 +156,7 @@ public class QueryStoreGridDatabaseSwitchTests
                 {
                     Assert.StartsWith("Query Store not enabled on B", status.Text);
                     if (!fetchLandsFirst)
-                        Assert.EndsWith("1 plan", status.Text);
+                        Assert.EndsWith(". 1 plan.", status.Text);
                 }
                 else
                 {
