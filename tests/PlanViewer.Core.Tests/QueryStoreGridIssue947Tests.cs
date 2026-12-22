@@ -192,7 +192,7 @@ public class QueryStoreGridIssue947Tests
                     Assert.Contains("[ ]", suggested);
                     Assert.Contains("%", suggested);
                     Assert.Contains("_", suggested);
-                    Assert.Contains("Treat [ ] __ as literals", tip);
+                    Assert.Contains("\"Treat [ ] _ as literals\"", tip);
                 }
                 else
                 {

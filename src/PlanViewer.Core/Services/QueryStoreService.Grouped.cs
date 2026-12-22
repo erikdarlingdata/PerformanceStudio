@@ -11,20 +11,51 @@ namespace PlanViewer.Core.Services;
 
 public static partial class QueryStoreService
 {
+    // The object a query belongs to. Query Store keeps each plan variant (SQL Server 2022 and later)
+    // as a query of its own with object_id 0, and the module is on the parent query. Every read of a
+    // query's object goes through this expression, with the join below after the join to
+    // sys.query_store_query AS q.
+    private const string QueryObjectIdSql = "ISNULL(vm.object_id, q.object_id)";
+
+    private const string VariantModuleJoinSql = "LEFT JOIN #variant_modules AS vm ON vm.query_id = q.query_id";
+
+    // Fills #variant_modules at the start of a batch: each variant query with the object of its parent.
+    // The view does not exist before SQL Server 2022, where a direct reference does not compile, so the
+    // read goes through sp_executesql and the table stays empty. A variant can be listed once for each
+    // dispatcher plan, hence the GROUP BY.
+    private const string VariantModulesSql = @"/* Plan variants take the module of their parent query */
+DROP TABLE IF EXISTS #variant_modules;
+CREATE TABLE #variant_modules (query_id bigint NOT NULL PRIMARY KEY CLUSTERED, object_id bigint NOT NULL);
+IF OBJECT_ID(N'sys.query_store_query_variant', N'V') IS NOT NULL
+BEGIN
+    EXECUTE sys.sp_executesql N'
+INSERT INTO #variant_modules (query_id, object_id)
+SELECT
+    v.query_variant_query_id,
+    MAX(pq.object_id)
+FROM sys.query_store_query_variant AS v
+JOIN sys.query_store_query AS pq
+  ON pq.query_id = v.parent_query_id
+WHERE pq.object_id <> 0
+GROUP BY
+    v.query_variant_query_id
+OPTION (RECOMPILE);';
+END;";
+
     // Module name for the module-mode steps. A NULL name (a dropped procedure, or a login that may not
     // see the object) gets a placeholder built from the object id: a NULL group takes a top-N slot and
     // then never joins to its children, because NULL = NULL is never true. The same text is used in
     // every step, so the name is stable and each dropped object stays its own group.
-    private const string ModuleNameSql = @"CASE WHEN q.object_id <> 0
-         THEN ISNULL(OBJECT_SCHEMA_NAME(q.object_id) + N'.' + OBJECT_NAME(q.object_id),
-                     N'(object_id ' + CAST(q.object_id AS nvarchar(20)) + N')')
+    private const string ModuleNameSql = $@"CASE WHEN {QueryObjectIdSql} <> 0
+         THEN ISNULL(OBJECT_SCHEMA_NAME({QueryObjectIdSql}) + N'.' + OBJECT_NAME({QueryObjectIdSql}),
+                     N'(object_id ' + CAST({QueryObjectIdSql} AS nvarchar(20)) + N')')
          ELSE N'' END";
 
     // Module name for the query-hash steps, where it is only a label and part of the child row's key.
     // A NULL name reads as blank here, the same as an ad hoc query, so the child rows and the plans
     // listed for them match.
-    private const string ModuleLabelSql = @"CASE WHEN q.object_id <> 0
-             THEN ISNULL(OBJECT_SCHEMA_NAME(q.object_id) + N'.' + OBJECT_NAME(q.object_id), N'')
+    private const string ModuleLabelSql = $@"CASE WHEN {QueryObjectIdSql} <> 0
+             THEN ISNULL(OBJECT_SCHEMA_NAME({QueryObjectIdSql}) + N'.' + OBJECT_NAME({QueryObjectIdSql}), N'')
              ELSE N'' END";
 
     // Execution type of a group: the type of the plan that ran last. MAX over the type name is biased
@@ -201,7 +232,8 @@ public static partial class QueryStoreService
 
     /// <summary>
     /// Builds the filter predicates shared by both grouped fetches. The aliases are the ones every
-    /// ranking step uses: ps (#plan_stats), p (sys.query_store_plan), q (sys.query_store_query).
+    /// ranking step uses: ps (#plan_stats), p (sys.query_store_plan), q (sys.query_store_query) and,
+    /// for the module, vm (#variant_modules).
     /// The same text goes in the WHERE of every step (rank, children, leaves), so a filtered-out
     /// plan is neither ranked nor shown nor counted in a group total. The execution-type clause is
     /// separate: it applies when #plan_stats is filled, so it already covers every step.
@@ -235,9 +267,9 @@ public static partial class QueryStoreService
         {
             var moduleVal = filter.ModuleName.Trim();
             if (moduleVal.Contains('%'))
-                filterClauses.Add("AND OBJECT_SCHEMA_NAME(q.object_id) + N'.' + OBJECT_NAME(q.object_id) LIKE @filterModule");
+                filterClauses.Add($"AND OBJECT_SCHEMA_NAME({QueryObjectIdSql}) + N'.' + OBJECT_NAME({QueryObjectIdSql}) LIKE @filterModule");
             else
-                filterClauses.Add("AND OBJECT_SCHEMA_NAME(q.object_id) + N'.' + OBJECT_NAME(q.object_id) = @filterModule");
+                filterClauses.Add($"AND OBJECT_SCHEMA_NAME({QueryObjectIdSql}) + N'.' + OBJECT_NAME({QueryObjectIdSql}) = @filterModule");
             parameters.Add(new SqlParameter("@filterModule", moduleVal));
         }
         var escapeBrackets = filter?.EscapeBrackets ?? false;
@@ -361,6 +393,8 @@ public static partial class QueryStoreService
         var sql = $@"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 
+{VariantModulesSql}
+
 /* Phase 1: Pre-filter matching interval IDs */
 DROP TABLE IF EXISTS #intervals;
 CREATE TABLE #intervals (runtime_stats_interval_id bigint NOT NULL PRIMARY KEY CLUSTERED);
@@ -415,6 +449,7 @@ DROP TABLE IF EXISTS #top_hashes;
     FROM #plan_stats ps
     JOIN sys.query_store_plan p ON ps.plan_id = p.plan_id
     JOIN sys.query_store_query q ON p.query_id = q.query_id
+    {VariantModuleJoinSql}
     WHERE 1=1{filterSql}
     GROUP BY q.query_hash
 )
@@ -447,6 +482,7 @@ DROP TABLE IF EXISTS #plan_hash_rows;
     FROM #plan_stats ps
     JOIN sys.query_store_plan p ON ps.plan_id = p.plan_id
     JOIN sys.query_store_query q ON p.query_id = q.query_id
+    {VariantModuleJoinSql}
     WHERE EXISTS (SELECT 1 FROM #top_hashes th WHERE th.query_hash = q.query_hash){filterSql}
     GROUP BY q.query_hash, p.query_plan_hash,
              {ModuleLabelSql}
@@ -493,6 +529,7 @@ FROM ph WHERE rnum <= 5;
     FROM #plan_stats ps
     JOIN sys.query_store_plan p ON ps.plan_id = p.plan_id
     JOIN sys.query_store_query q ON p.query_id = q.query_id
+    {VariantModuleJoinSql}
     WHERE EXISTS (SELECT 1 FROM #plan_hash_rows phr
                   WHERE phr.query_hash = CONVERT(varchar(18), q.query_hash, 1)
                     AND phr.plan_hash = CONVERT(varchar(18), p.query_plan_hash, 1)
@@ -550,6 +587,7 @@ SELECT
 FROM #plan_stats AS ps
 JOIN sys.query_store_plan AS p ON ps.plan_id = p.plan_id
 JOIN sys.query_store_query AS q ON p.query_id = q.query_id
+{VariantModuleJoinSql}
 WHERE EXISTS (SELECT 1 FROM #top_hashes AS th WHERE th.query_hash = q.query_hash){filterSql};
 ";
         }
@@ -667,6 +705,8 @@ WHERE EXISTS (SELECT 1 FROM #top_hashes AS th WHERE th.query_hash = q.query_hash
         var sql = $@"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 
+{VariantModulesSql}
+
 /* Phase 1: Pre-filter matching interval IDs */
 DROP TABLE IF EXISTS #intervals;
 CREATE TABLE #intervals (runtime_stats_interval_id bigint NOT NULL PRIMARY KEY CLUSTERED);
@@ -721,7 +761,8 @@ DROP TABLE IF EXISTS #top_modules;
     FROM #plan_stats ps
     JOIN sys.query_store_plan p ON ps.plan_id = p.plan_id
     JOIN sys.query_store_query q ON p.query_id = q.query_id
-    WHERE q.object_id <> 0{filterSql}
+    {VariantModuleJoinSql}
+    WHERE {QueryObjectIdSql} <> 0{filterSql}
     GROUP BY {ModuleNameSql}
 )
 SELECT TOP ({topN}) *
@@ -753,6 +794,7 @@ DROP TABLE IF EXISTS #qhash_rows;
     FROM #plan_stats ps
     JOIN sys.query_store_plan p ON ps.plan_id = p.plan_id
     JOIN sys.query_store_query q ON p.query_id = q.query_id
+    {VariantModuleJoinSql}
     WHERE EXISTS (SELECT 1 FROM #top_modules tm
                   WHERE tm.module_name = {ModuleNameSql}){filterSql}
     GROUP BY {ModuleNameSql},
@@ -802,6 +844,7 @@ FROM qh WHERE rnum <= 5;
     FROM #plan_stats ps
     JOIN sys.query_store_plan p ON ps.plan_id = p.plan_id
     JOIN sys.query_store_query q ON p.query_id = q.query_id
+    {VariantModuleJoinSql}
     WHERE EXISTS (SELECT 1 FROM #qhash_rows qhr
                   WHERE qhr.module_name = {ModuleNameSql}
                     AND qhr.query_hash = CONVERT(varchar(18), q.query_hash, 1)){filterSql}
@@ -858,6 +901,7 @@ SELECT
 FROM #plan_stats AS ps
 JOIN sys.query_store_plan AS p ON ps.plan_id = p.plan_id
 JOIN sys.query_store_query AS q ON p.query_id = q.query_id
+{VariantModuleJoinSql}
 WHERE EXISTS (SELECT 1 FROM #top_modules AS tm WHERE tm.module_name = {ModuleNameSql}){filterSql};
 ";
         }

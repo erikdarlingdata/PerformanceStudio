@@ -550,9 +550,9 @@ public partial class TimeRangeSlicerControl : UserControl
         UpdateRangeLabel();
         SlicerCanvas.Children.Clear();
         // The metric's name is in the header, outside the plot. The tooltip is for a bar too narrow for it.
-        MetricLabel.Text = _data.Count < 2 ? "" : GetMetricLabel();
-        ToolTip.SetTip(MetricLabel, _data.Count < 2 ? null : MetricLabel.Text);
-        if (_data.Count < 2) return;
+        MetricLabel.Text = _data.Count == 0 ? "" : GetMetricLabel();
+        ToolTip.SetTip(MetricLabel, _data.Count == 0 ? null : MetricLabel.Text);
+        if (_data.Count == 0) return;
 
         // Use the parent Border bounds — Canvas has no intrinsic size
         var w = SlicerBorder.Bounds.Width;
@@ -579,6 +579,9 @@ public partial class TimeRangeSlicerControl : UserControl
             var y = chartBottom - (values[i] / max) * chartHeight;
             linePoints.Add(new Point(x, y));
         }
+        /* One bucket has no neighbour to draw a line to: it is a flat block across the box. */
+        if (n == 1)
+            linePoints = new List<Point> { new(0, linePoints[0].Y), new(w, linePoints[0].Y) };
         // Area fill
         var fillBrush = TryFindBrush("SlicerChartFillBrush", FallbackChartFillBrush);
         var areaGeometry = new StreamGeometry();
@@ -665,6 +668,13 @@ public partial class TimeRangeSlicerControl : UserControl
                 // Right of its line or not at all: moved left it would name the day at another line.
                 AxisLabels.Place(SlicerCanvas, dayLabel, xDay + 2, chartTop, w, AxisLabelInset, ref dayLabelsEnd);
             }
+        }
+
+        /* One bucket leaves nothing to select: no handles and no move bar. */
+        if (n == 1)
+        {
+            AddBucketHitRects(values, stepX, chartTop, chartBottom);
+            return;
         }
 
         // ── Overlays + selection ───────────────────────────────────────────
@@ -792,47 +802,14 @@ public partial class TimeRangeSlicerControl : UserControl
             Canvas.SetTop(SlicerCanvas.Children[^1], 0);
         }
 
-        // ── Per-bucket hit rectangles: tooltip + hover dot ───────────────────────────
-        // Drawn last so they are on top of all overlays and receive pointer events.
-        var metricLabel = GetMetricLabel();
-        var dotBrush = TryFindBrush("SlicerChartLineBrush", FallbackChartLineBrush);
-        for (int i = 0; i < n; i++)
-        {
-            var val              = values[i];
-            var valText          = _metric is "executions" ? $"{val:N0}" : $"{val:N2}";
-
-            var tipContent = new TextBlock
-            {
-                Text = $"{metricLabel}: {valText}\n{BucketRangeText(_data[i].IntervalStartUtc, _step, ServerOffset)}",
-                FontSize   = 12,
-                FontFamily = TooltipFont,
-                Padding    = new Thickness(6, 4),
-            };
-
-            var hitRect = new Rectangle
-            {
-                Width   = Math.Max(1, stepX),
-                Height  = chartBottom - chartTop,
-                Fill    = Brushes.Transparent,
-                Opacity = 1,
-            };
-
-            ToolTip.SetTip(hitRect, tipContent);
-            ToolTip.SetPlacement(hitRect, PlacementMode.Pointer);
-            ToolTip.SetHorizontalOffset(hitRect, 0);
-            ToolTip.SetVerticalOffset(hitRect, -16);
-            ToolTip.SetShowDelay(hitRect, 300);
-
-            Canvas.SetLeft(hitRect, i * stepX);
-            Canvas.SetTop(hitRect, chartTop);
-            SlicerCanvas.Children.Add(hitRect);
-        }
+        AddBucketHitRects(values, stepX, chartTop, chartBottom);
 
         // ── Peak dot: fixed at the maximum-value bucket within the selection ──
         var selStartIdx = (int)Math.Floor(_rangeStart * n);
         var selEndIdx   = Math.Min(n - 1, (int)Math.Ceiling(_rangeEnd * n) - 1);
         if (selStartIdx <= selEndIdx)
         {
+            var dotBrush = TryFindBrush("SlicerChartLineBrush", FallbackChartLineBrush);
             var peakIdx = selStartIdx;
             for (int pi = selStartIdx + 1; pi <= selEndIdx; pi++)
                 if (values[pi] > values[peakIdx]) peakIdx = pi;
@@ -876,6 +853,43 @@ public partial class TimeRangeSlicerControl : UserControl
         Canvas.SetLeft(rightHitZone, selRight - HandleGripWidthPx);
         Canvas.SetTop(rightHitZone, 0);
         SlicerCanvas.Children.Add(rightHitZone);
+    }
+
+    /// <summary>A see-through rectangle over each bucket, which carries its tooltip.</summary>
+    private void AddBucketHitRects(double[] values, double stepX, double chartTop, double chartBottom)
+    {
+        var metricLabel = GetMetricLabel();
+        for (int i = 0; i < values.Length; i++)
+        {
+            var val              = values[i];
+            var valText          = _metric is "executions" ? $"{val:N0}" : $"{val:N2}";
+
+            var tipContent = new TextBlock
+            {
+                Text = $"{metricLabel}: {valText}\n{BucketRangeText(_data[i].IntervalStartUtc, _step, ServerOffset)}",
+                FontSize   = 12,
+                FontFamily = TooltipFont,
+                Padding    = new Thickness(6, 4),
+            };
+
+            var hitRect = new Rectangle
+            {
+                Width   = Math.Max(1, stepX),
+                Height  = chartBottom - chartTop,
+                Fill    = Brushes.Transparent,
+                Opacity = 1,
+            };
+
+            ToolTip.SetTip(hitRect, tipContent);
+            ToolTip.SetPlacement(hitRect, PlacementMode.Pointer);
+            ToolTip.SetHorizontalOffset(hitRect, 0);
+            ToolTip.SetVerticalOffset(hitRect, -16);
+            ToolTip.SetShowDelay(hitRect, 300);
+
+            Canvas.SetLeft(hitRect, i * stepX);
+            Canvas.SetTop(hitRect, chartTop);
+            SlicerCanvas.Children.Add(hitRect);
+        }
     }
 
     /// <summary>
