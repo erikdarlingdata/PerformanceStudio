@@ -357,19 +357,46 @@ public class AdviceWindowIssue932Tests
             window.LoadPlanFile(PlanPath(WidePlan));
             var planTab = SelectedTab(window);
             var advice = OpenFileAdvice(window, ViewerIn(planTab));
-            var note = advice.GetLogicalDescendants().OfType<TextBlock>().Single(t => t.Text == ClosedNote);
-            var said = new List<object?>();
-            ControlAutomationPeer.CreatePeerForElement(note).PropertyChanged += (_, e) =>
-            {
-                if (e.Property == AutomationElementIdentifiers.NameProperty)
-                    said.Add(e.NewValue);
-            };
+            var note = ClosedNoteOf(advice);
+            var said = NamesSaidBy(note);
             Assert.Equal(AutomationLiveSetting.Polite, AutomationProperties.GetLiveSetting(note));
             Assert.Empty(said);
 
             Close(planTab);
 
             Assert.Equal(ClosedNote, Assert.Single(said));
+        }));
+    }
+
+    [Fact]
+    public void AClosedPlanIsSaidOnceForALinkAndThenTheClose()
+    {
+        HeadlessUi.Run(() => WithWindow(window =>
+        {
+            // A plan in no window: a link followed on it says it is closed before its close does.
+            var (viewer, advice) = ShowAdviceForAPlanInNoWindow(window);
+            var said = NamesSaidBy(ClosedNoteOf(advice));
+            FollowFirstLink(advice);
+
+            viewer.ReleaseOnClose();
+
+            Assert.Equal(ClosedNote, Assert.Single(said));
+        }));
+    }
+
+    [Fact]
+    public void AThrowWhileTheNoteIsSaidDoesNotStopTheCloseOrLeaveALink()
+    {
+        HeadlessUi.Run(() => WithWindow(window =>
+        {
+            var (viewer, advice) = ShowAdviceForAPlanInNoWindow(window);
+            var linkColour = LinkColour(advice);
+            ControlAutomationPeer.CreatePeerForElement(ClosedNoteOf(advice)).PropertyChanged +=
+                (_, _) => throw new InvalidOperationException("the screen reader would not listen");
+
+            viewer.ReleaseOnClose();
+
+            AssertSaysClosedWithNoLiveLinks(advice, linkColour);
         }));
     }
 
@@ -389,6 +416,40 @@ public class AdviceWindowIssue932Tests
 
             Assert.Null(link.TextDecorations);
             Assert.NotSame(linked, link.Foreground);
+        });
+    }
+
+    [Fact]
+    public void ARetiredLinksBlockGetsItsOwnCursorBack()
+    {
+        HeadlessUi.Run(() =>
+        {
+            // A background, as the window gives its blocks, so that the pointer finds it.
+            var block = new SelectableTextBlock { Text = "Node 4 scans", Background = Brushes.Transparent };
+            var panel = new StackPanel { Children = { block } };
+            var window = new Window { Width = 400, Height = 200, Content = panel };
+            try
+            {
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                var own = block.Cursor;
+                AdviceContentBuilder.MakeNodeRefsClickable(panel, 0, _ => { });
+                Dispatcher.UIThread.RunJobs();
+                window.CaptureRenderedFrame();
+                var onLink = block.TranslatePoint(new Point(3, block.Bounds.Height / 2), window)!.Value;
+                window.MouseMove(onLink);
+                Assert.NotSame(own, block.Cursor);
+
+                AdviceContentBuilder.RetireNodeLinks(panel);
+                Assert.Same(own, block.Cursor);
+
+                window.MouseMove(onLink + new Point(1, 0));
+                Assert.Same(own, block.Cursor);
+            }
+            finally
+            {
+                window.Close();
+            }
         });
     }
 
@@ -415,11 +476,47 @@ public class AdviceWindowIssue932Tests
                 Assert.Same(content, sentHome);
                 Assert.Null(content.Parent);
                 Assert.False(open, "the detached window is still open");
+                Assert.StartsWith(HeadlessUi.SettingsRedirectRoot, CrashLogger.LogPath);
+                Assert.Contains("the Advice window would not move", File.ReadAllText(CrashLogger.LogPath));
             }
             finally
             {
                 if (open)
                     detached.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void AnAdviceWindowThatCannotMoveIsClosedAndTheNextOneStillMoves()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var from = new Window();
+            var to = new Window();
+            try
+            {
+                from.Show();
+                to.Show();
+                AdviceWindowHelper.Show(from, "Advice for Humans", "text");
+                AdviceWindowHelper.Show(from, "Advice for Robots", "text");
+                var advice = from.OwnedWindows.ToList();
+                Assert.Equal(2, advice.Count);
+                var closed = false;
+                advice[0].Closed += (_, _) => closed = true;
+                advice[0].Opened += (_, _) => throw new InvalidOperationException("the window would not move");
+
+                AdviceWindowHelper.MoveAdviceWindows(from, to);
+
+                Assert.True(closed, "the window that could not move is still there");
+                Assert.Same(advice[1], Assert.Single(to.OwnedWindows));
+                Assert.True(advice[1].IsVisible);
+                Assert.Empty(from.OwnedWindows);
+            }
+            finally
+            {
+                from.Close();
+                to.Close();
             }
         });
     }
@@ -700,15 +797,36 @@ public class AdviceWindowIssue932Tests
         return Assert.Single(window.OwnedWindows);
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static (WeakReference Viewer, Color LinkColour) ShowAdviceThenCloseItsPlan(MainWindow window)
+    private static (PlanViewerControl Viewer, Window Advice) ShowAdviceForAPlanInNoWindow(MainWindow window)
     {
         var viewer = new PlanViewerControl();
         Assert.True(viewer.LoadPlan(File.ReadAllText(PlanPath(WidePlan)), "plan", "SELECT 1"), viewer.LastLoadError);
         var analysis = ResultMapper.Map(viewer.CurrentPlan!, "file");
         AdviceWindowHelper.Show(window, "Advice for Humans", "text", analysis, viewer);
         Dispatcher.UIThread.RunJobs();
-        var linkColour = LinkColour(Assert.Single(window.OwnedWindows));
+        return (viewer, Assert.Single(window.OwnedWindows));
+    }
+
+    private static TextBlock ClosedNoteOf(Window advice) =>
+        advice.GetLogicalDescendants().OfType<TextBlock>().Single(t => t.Text == ClosedNote);
+
+    /// <summary>The names a screen reader is told of from here on, by <paramref name="note"/>.</summary>
+    private static List<object?> NamesSaidBy(TextBlock note)
+    {
+        var said = new List<object?>();
+        ControlAutomationPeer.CreatePeerForElement(note).PropertyChanged += (_, e) =>
+        {
+            if (e.Property == AutomationElementIdentifiers.NameProperty)
+                said.Add(e.NewValue);
+        };
+        return said;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (WeakReference Viewer, Color LinkColour) ShowAdviceThenCloseItsPlan(MainWindow window)
+    {
+        var (viewer, advice) = ShowAdviceForAPlanInNoWindow(window);
+        var linkColour = LinkColour(advice);
 
         viewer.ReleaseOnClose();
         return (new WeakReference(viewer), linkColour);

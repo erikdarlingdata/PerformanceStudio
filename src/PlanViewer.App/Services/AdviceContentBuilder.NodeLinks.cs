@@ -66,7 +66,7 @@ internal static partial class AdviceContentBuilder
                 run.TextDecorations = null;
             }
 
-            stb.Cursor = Avalonia.Input.Cursor.Default;
+            stb.ClearValue(InputElement.CursorProperty);
         }
     }
 
@@ -239,6 +239,10 @@ internal static partial class AdviceContentBuilder
         // Change cursor on hover over link runs
         stb.PointerMoved += (_, e) =>
         {
+            // A retired block has no links, and keeps the cursor it would have had.
+            if (!NodeClickCallbacks.TryGetValue(stb, out var _))
+                return;
+
             var point = e.GetPosition(stb);
             var hit = stb.TextLayout.HitTestPoint(point);
             if (!hit.IsInside)

@@ -128,6 +128,9 @@ internal static class HeadlessUi
         // connection would have rewritten the developer's own list.
         ConnectionStore.RedirectForTestHost(SettingsRedirectRoot);
 
+        // The crash log, which a test that makes a guarded call throw would otherwise write to.
+        CrashLogger.RedirectForTestHost(SettingsRedirectRoot);
+
         // And the credential store. Proxy passwords live in the OS credential manager, not in
         // any of the JSON files above, so redirecting those still left a test able to read — or
         // delete — the developer's real saved credential.

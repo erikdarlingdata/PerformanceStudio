@@ -26,15 +26,23 @@ internal static class AdviceWindowHelper
     /// <summary>
     /// Hands the Advice windows that <paramref name="from"/> owns to <paramref name="to"/>, so that
     /// they outlive <paramref name="from"/>. A window cannot change owner while it is shown.
-    /// A detached window that is closed, not re-docked, still closes its Advice windows with it.
     /// </summary>
     public static void MoveAdviceWindows(Window from, Window to)
     {
         foreach (var advice in from.OwnedWindows.Where(w => w.Classes.Contains(WindowClass)).ToList())
         {
-            advice.Hide();
-            advice.ShowActivated = false;
-            advice.Show(to);
+            try
+            {
+                advice.Hide();
+                advice.ShowActivated = false;
+                advice.Show(to);
+            }
+            catch (Exception ex)
+            {
+                // Left hidden it would be out of reach. The others still have to move.
+                CrashLogger.Write("AdviceWindowHelper.MoveAdviceWindows", ex);
+                advice.Close();
+            }
         }
     }
 
@@ -69,11 +77,24 @@ internal static class AdviceWindowHelper
         // The text stays worth reading after the plan is closed, so the window says why nothing moves.
         void SayPlanIsClosed()
         {
-            closedNote.IsVisible = true;
-            // A screen reader is told of a live region by a name change, not by its showing.
-            ControlAutomationPeer.CreatePeerForElement(closedNote)
-                .RaisePropertyChangedEvent(AutomationElementIdentifiers.NameProperty, null, ClosedNoteText);
             AdviceContentBuilder.RetireNodeLinks(styledContent!);
+
+            // A link followed on a closed plan has said it before ClosedForGood does.
+            if (closedNote.IsVisible)
+                return;
+
+            closedNote.IsVisible = true;
+            try
+            {
+                // A screen reader is told of a live region by a name change, not by its showing.
+                ControlAutomationPeer.CreatePeerForElement(closedNote)
+                    .RaisePropertyChangedEvent(AutomationElementIdentifiers.NameProperty, null, ClosedNoteText);
+            }
+            catch (Exception ex)
+            {
+                // This runs while the plan's tab closes, and the close has to go on.
+                CrashLogger.Write("AdviceWindowHelper.SayPlanIsClosed", ex);
+            }
         }
 
         Action<AdviceNodeLink>? onNodeClick = plan == null

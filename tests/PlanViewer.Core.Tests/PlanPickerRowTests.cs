@@ -1,8 +1,6 @@
-using System.Linq;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Threading;
-using Avalonia.VisualTree;
 using PlanViewer.App.Dialogs;
 
 namespace PlanViewer.Core.Tests;
@@ -19,11 +17,14 @@ public class PlanPickerRowTests
         {
             var box = new ComboBox { ItemsSource = new[] { "a plan" }, SelectedIndex = 0 };
             var window = new Window { Width = 400, Height = 200, Content = PlanPickerRow.Create("Plan A:", box) };
+            // The same lookup as the row's: by name, in the template's own name scope.
+            Popup? list = null;
+            box.TemplateApplied += (_, e) => list = e.NameScope.Find<Popup>("PART_Popup");
             try
             {
                 window.Show();
                 Dispatcher.UIThread.RunJobs();
-                var list = box.GetVisualDescendants().OfType<Popup>().Single(popup => popup.Name == "PART_Popup");
+                Assert.NotNull(list);
 
                 box.IsDropDownOpen = true;
                 Dispatcher.UIThread.RunJobs();
