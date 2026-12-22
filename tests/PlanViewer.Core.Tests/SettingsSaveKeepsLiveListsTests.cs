@@ -11,8 +11,8 @@ namespace PlanViewer.Core.Tests;
 /// <summary>
 /// The Settings window holds a copy of the app settings from the moment it opens. The app goes on
 /// changing the recent plans and the open tabs while the dialog is up (a plan handed over by a
-/// second launch, a detached window that closes). Save must not put the old copy of those two
-/// lists back on disk.
+/// second launch, a detached window that closes), and the Query Store filter panel's state (a
+/// toggle in a detached window). Save must not put the old copies back on disk.
 ///
 /// <para>Shares a collection with the other tests that write the redirected settings file.</para>
 /// </summary>
@@ -57,6 +57,43 @@ public class SettingsSaveKeepsLiveListsTests
 
             Assert.Equal([handedOver, before], saved.RecentPlans);
             Assert.Equal([before, handedOver], saved.OpenTabs);
+        }
+        finally
+        {
+            AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
+        }
+    }
+
+    /// <summary>A detached Query Store window saves its filter panel while Settings is open (#962).</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Save_KeepsTheFilterPanelStateThatChangedWhileTheWindowWasOpen(bool shown)
+    {
+        AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
+        AppSettingsService.Load();
+        var live = new AppSettings { QueryStoreFilterPanelExpanded = !shown };
+        AppSettingsService.Save(live);
+
+        try
+        {
+            HeadlessUi.Run(() =>
+            {
+                var window = new SettingsWindow(live);
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+
+                // What the panel's toggle does.
+                live.QueryStoreFilterPanelExpanded = shown;
+                AppSettingsService.Save(live);
+
+                window.FindControl<Button>("SaveButton")!
+                      .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+            });
+
+            AppSettingsService.Invalidate();
+            Assert.Equal(shown, AppSettingsService.Load().QueryStoreFilterPanelExpanded);
         }
         finally
         {
