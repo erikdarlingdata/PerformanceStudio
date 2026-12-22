@@ -20,10 +20,10 @@ namespace PlanViewer.App;
 /// work to an already-running instance, and the receiver side in <see cref="MainWindow"/>'s
 /// pipe server that acts on what arrives.
 ///
-/// <para><b>Why single-instance at all.</b> Every instance holds a whole-file
-/// <c>AppSettings</c> snapshot and Save writes the whole file, so two instances make the
-/// settings file last-write-wins: whichever exits second silently clobbers the other's
-/// open_tabs and every other setting. AtomicFile prevents torn files, not lost updates.
+/// <para><b>Why single-instance at all.</b> Every instance held a whole-file
+/// <c>AppSettings</c> snapshot and Save wrote the whole file, so two instances made the
+/// settings file last-write-wins: whichever exited second silently clobbered the other's
+/// open_tabs and every other setting. Save writes only what changed since #928.
 /// A launch with a file argument already forwarded to the running instance over the named
 /// pipe; a bare launch ran a full second instance and was exactly the clobber case.</para>
 ///
@@ -63,8 +63,8 @@ internal static class SingleInstance
 
     /// <summary>
     /// Escape hatch (#489): open a window of its own instead of handing the launch to the
-    /// running instance. A user who runs two on purpose accepts settings last-write-wins as
-    /// their informed choice — but not a duplicated session: the launch claims the slot
+    /// running instance. A user who runs two on purpose accepts last-write-wins for a setting
+    /// both change as their informed choice — but not a duplicated session: the launch claims the slot
     /// first, and when another instance already holds it this process runs as a secondary
     /// (see <see cref="IsSecondaryInstance"/>). Stripped from argv before any file-open
     /// logic sees it.

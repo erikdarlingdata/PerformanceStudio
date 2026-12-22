@@ -44,10 +44,10 @@ class Program
         }
         velopack.Run();
 
-        /* #489: every instance holds a whole-file AppSettings snapshot and Save writes the
-           whole file, so a second instance makes the settings file last-write-wins — the
-           instance that exits second silently clobbers the other's open_tabs and every
-           other setting (AtomicFile prevents torn writes, not lost updates). File-argument
+        /* #489: every instance held a whole-file AppSettings snapshot and Save wrote the
+           whole file, so a second instance made the settings file last-write-wins — the
+           instance that exited second silently clobbered the other's open_tabs and every
+           other setting (Save writes only what changed since #928). File-argument
            launches already forwarded to the running instance over the pipe; a BARE second
            launch ran a full instance and was exactly the clobber case. So unless the user
            explicitly asks for a second instance, a launch that finds one running hands it

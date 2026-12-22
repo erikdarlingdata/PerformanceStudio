@@ -12,6 +12,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Shapes;
 using Avalonia.Controls.Templates;
 using Avalonia.Data;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -206,8 +207,8 @@ internal partial class SettingsWindow : Window
 		panel.Children.Add(CreateChapterHeader("Query Store"));
 
 		var slicerDays = CreateNumericUpDown(_settings.QueryStoreSlicerDays, 1, 365);
-		slicerDays.ValueChanged += (_, _) =>
-			Commit(token, () => _settings.QueryStoreSlicerDays = (int)(slicerDays.Value ?? 30));
+		OnNumberChanged(slicerDays, value =>
+			Commit(token, () => _settings.QueryStoreSlicerDays = value));
 		panel.Children.Add(CreateRow("Default history length (days)", slicerDays));
 
 		var defaultMetric = CreateTagComboBox(MetricOptions, _settings.QueryStoreDefaultMetric);
@@ -216,8 +217,8 @@ internal partial class SettingsWindow : Window
 		panel.Children.Add(CreateRow("Default metric for top queries", defaultMetric));
 
 		var topLimit = CreateNumericUpDown(_settings.QueryStoreTopLimit, 1, 200);
-		topLimit.ValueChanged += (_, _) =>
-			Commit(token, () => _settings.QueryStoreTopLimit = (int)(topLimit.Value ?? 25));
+		OnNumberChanged(topLimit, value =>
+			Commit(token, () => _settings.QueryStoreTopLimit = value));
 		panel.Children.Add(CreateRow("Top elements limit", topLimit));
 
 		var timeRange = CreateTagComboBox(TimeRangeOptions, _settings.QueryStoreDefaultTimeRange);
@@ -240,11 +241,11 @@ internal partial class SettingsWindow : Window
 
 		var topDbCount = CreateNumericUpDown(_settings.MultiQsTopDbCount, 2, 20);
 		_topDbCountBox = topDbCount;
-		topDbCount.ValueChanged += (_, _) => Commit(token, () =>
+		OnNumberChanged(topDbCount, value => Commit(token, () =>
 		{
-			_settings.MultiQsTopDbCount = (int)(topDbCount.Value ?? 5);
+			_settings.MultiQsTopDbCount = value;
 			RebuildColorList(token);
-		});
+		}));
 		panel.Children.Add(CreateRow("Number of top databases", topDbCount));
 
 		_colorListPanel = new StackPanel { Spacing = 4 };
@@ -353,8 +354,8 @@ internal partial class SettingsWindow : Window
 		/* Every plan is fetched and drawn. This only decides how many get their own colour and
 		   legend entry; the palette is the ceiling, and the rest are drawn grey. */
 		var maxPlans = CreateNumericUpDown(_settings.QueryHistoryMaxPlans, 1, PlanViewer.App.Controls.QueryStoreHistoryControl.MaxColoredPlans);
-		maxPlans.ValueChanged += (_, _) =>
-			Commit(token, () => _settings.QueryHistoryMaxPlans = (int)(maxPlans.Value ?? PlanViewer.App.Controls.QueryStoreHistoryControl.MaxColoredPlans));
+		OnNumberChanged(maxPlans, value =>
+			Commit(token, () => _settings.QueryHistoryMaxPlans = value));
 		panel.Children.Add(CreateRow("Max plans shown in colour (the rest are grey)", maxPlans));
 
 		return panel;
@@ -400,7 +401,9 @@ internal partial class SettingsWindow : Window
 		{
 			Text = "Lets an AI assistant read plans you have open in Performance Studio. "
 				 + "The server listens on this machine only.",
-			FontSize = 12, Opacity = 0.8, TextWrapping = TextWrapping.Wrap, MaxWidth = 520
+			FontSize = 12, Opacity = 0.8, TextWrapping = TextWrapping.Wrap, MaxWidth = 520,
+			// Stretched with a MaxWidth, it would sit in the middle.
+			HorizontalAlignment = HorizontalAlignment.Left
 		});
 
 		var enabledBox = new CheckBox
@@ -413,7 +416,7 @@ internal partial class SettingsWindow : Window
 		panel.Children.Add(enabledBox);
 
 		var portBox = CreateNumericUpDown(_mcpPort, 1024, 65535);
-		portBox.ValueChanged += (_, _) => Commit(token, () => _mcpPort = (int)(portBox.Value ?? 5152));
+		OnNumberChanged(portBox, value => Commit(token, () => _mcpPort = value));
 		panel.Children.Add(CreateRow("Port", portBox));
 
 		panel.Children.Add(new TextBlock
@@ -701,6 +704,9 @@ internal partial class SettingsWindow : Window
 				BoolValue = isBool && currentVal is true,
 				DefaultBoolValue = isBool && defaultVal is true,
 				ChoiceOptions = choiceOptions,
+				Limits = prop.Name == nameof(SqlFormatSettings.IndentationSize)
+					? (SqlFormatSettings.MinIndentationSize, SqlFormatSettings.MaxIndentationSize)
+					: null,
 				PropertyInfo = prop
 			};
 			row.PropertyChanged += (_, _) => Commit(token, CommitFormatOptions);
@@ -785,6 +791,10 @@ internal partial class SettingsWindow : Window
 				};
 				container.Children.Add(combo);
 			}
+			else if (row.Limits is { } limits)
+			{
+				container.Children.Add(CreateFormatNumberBox(row, limits.Min, limits.Max));
+			}
 			else
 			{
 				var tb = new TextBox
@@ -861,6 +871,27 @@ internal partial class SettingsWindow : Window
 		return panel;
 	}
 
+	private static NumericUpDown CreateFormatNumberBox(FormatOptionRow row, int min, int max)
+	{
+		var box = CreateNumericUpDown(int.TryParse(row.CurrentValue, out var start) ? start : min, min, max);
+		box.Width = double.NaN;
+		box.Height = double.NaN;
+		box.HorizontalAlignment = HorizontalAlignment.Stretch;
+		box.Margin = new Thickness(4, 0);
+		OnNumberChanged(box, value => row.CurrentValue = value.ToString());
+
+		// Revert Format to Defaults sets the row, so the box follows it.
+		void Follow(object? sender, PropertyChangedEventArgs e)
+		{
+			if (!box.IsKeyboardFocusWithin && int.TryParse(row.CurrentValue, out var value))
+				box.Value = value;
+		}
+
+		box.AttachedToVisualTree += (_, _) => row.PropertyChanged += Follow;
+		box.DetachedFromVisualTree += (_, _) => row.PropertyChanged -= Follow;
+		return box;
+	}
+
 	private static string SplitPascalCase(string name)
 	{
 		var sb = new StringBuilder(name.Length + 8);
@@ -931,6 +962,37 @@ internal partial class SettingsWindow : Window
 		TextAlignment = TextAlignment.Left,
 	};
 
+	/// <summary>
+	/// Hands each number the box takes to <paramref name="apply"/>. An emptied box is not a value:
+	/// the setting goes back to the one it had when the box got the focus (a number backspaced
+	/// away digit by digit passes through shorter ones), and the box shows it again when the focus
+	/// leaves.
+	/// </summary>
+	private static void OnNumberChanged(NumericUpDown box, Action<int> apply)
+	{
+		var kept = box.Value;
+		box.ValueChanged += (_, _) =>
+		{
+			if (box.Value is { } value)
+			{
+				if (!box.IsKeyboardFocusWithin)
+					kept = value;
+				apply((int)value);
+			}
+			else if (kept is { } had)
+				apply((int)had);
+		};
+		box.PropertyChanged += (_, e) =>
+		{
+			if (e.Property != InputElement.IsKeyboardFocusWithinProperty) return;
+
+			if (box.IsKeyboardFocusWithin)
+				kept = box.Value ?? kept;
+			else if (box.Value == null)
+				box.Value = kept;
+		};
+	}
+
 	private static string GetComboTag(ComboBox box) =>
 		(box.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "";
 
@@ -988,7 +1050,8 @@ internal partial class SettingsWindow : Window
 	/// <para>Validated against the settings rather than the text boxes, because the boxes only
 	/// exist while their section is on screen. Saving from another section used to redden a set of
 	/// detached controls nobody could see and then refuse to save, with no visible reason; now an
-	/// invalid colour brings its section forward and marks itself.</para>
+	/// invalid colour brings its section forward, marks itself, is scrolled to and is named beside
+	/// Save.</para>
 	/// </summary>
 	private bool ColorsAreValid()
 	{
@@ -1017,6 +1080,18 @@ internal partial class SettingsWindow : Window
 		foreach (var i in bad)
 			if (i < _colorTextBoxes.Count)
 				_colorTextBoxes[i].BorderBrush = Brushes.Red;
+
+		var numbers = string.Join(", ", bad.Select(i => $"#{i + 1}"));
+		SaveErrorText.Text = (bad.Count == 1
+				? $"Top database color {numbers} is not a color: \"{colors[bad[0]]}\"."
+				: $"Top database colors {numbers} are not colors.")
+			+ " Use a value like #4E79A7.";
+		SaveErrorText.IsVisible = true;
+
+		// A section built just now has no positions until it is laid out.
+		UpdateLayout();
+		if (bad[0] < _colorTextBoxes.Count)
+			_colorTextBoxes[bad[0]].BringIntoView();
 
 		return false;
 	}

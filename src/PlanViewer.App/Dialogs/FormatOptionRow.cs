@@ -35,7 +35,10 @@ internal class FormatOptionRow : INotifyPropertyChanged
 
 	public bool IsChoice => ChoiceOptions != null;
 
-	public bool IsText => !IsBool && !IsChoice;
+	/// <summary>The range of a number option, which gets a number box. Null for the others.</summary>
+	public (int Min, int Max)? Limits { get; set; }
+
+	public bool IsText => !IsBool && !IsChoice && Limits == null;
 
 	public string CurrentValue
 	{
