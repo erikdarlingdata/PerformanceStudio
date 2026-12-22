@@ -443,6 +443,10 @@ internal static class SingleInstance
     /// is there, and makes a new server when it is not. First a sender that had already connected
     /// has <paramref name="socketGrace"/> (<see cref="GoneSocketGrace"/> when null) to be taken,
     /// which <paramref name="delay"/> waits for too.</para>
+    ///
+    /// <para>Off Windows <paramref name="disconnect"/> lets go of a sender,
+    /// <see cref="NamedPipeServerStream.Disconnect"/> when null. A server that cannot is closed, and
+    /// a new one is made.</para>
     /// </summary>
     internal static async Task ListenAsync(
         Func<NamedPipeServerStream> createServer,
@@ -452,7 +456,8 @@ internal static class SingleInstance
         Func<TimeSpan, CancellationToken, Task>? delay = null,
         Func<string>? socketFile = null,
         TimeSpan? socketCheck = null,
-        TimeSpan? socketGrace = null)
+        TimeSpan? socketGrace = null,
+        Action<NamedPipeServerStream>? disconnect = null)
     {
         delay ??= Task.Delay;
         var retryDelay = FirstRetryDelay;
@@ -489,17 +494,30 @@ internal static class SingleInstance
                     line = await reader.ReadLineAsync(limit.Token);
                 }
 
+                // Before the server lets go of the sender, so that a failure there does not lose the line.
+                await receive(line);
+
+                if (OperatingSystem.IsWindows())
+                {
+                    Close();
+                    continue;
+                }
+
                 /* Off Windows a sender that connects before the next wait is queued on this
                    server's listening socket and told its line was delivered, and closing the
                    server would drop it. Several files arrive back to back, so it is kept. On
                    Windows such a sender cannot connect until there is a server for it. */
-                if (!OperatingSystem.IsWindows())
-                    server.Disconnect();
-
-                await receive(line);
-
-                if (OperatingSystem.IsWindows())
+                try
+                {
+                    if (disconnect != null)
+                        disconnect(server);
+                    else
+                        server.Disconnect();
+                }
+                catch (Exception)
+                {
                     Close();
+                }
             }
             catch (OperationCanceledException)
             {
