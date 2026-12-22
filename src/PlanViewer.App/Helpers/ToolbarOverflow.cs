@@ -47,7 +47,7 @@ public sealed class ToolbarOverflow
     /// <param name="Icon">The geometry the button wears, so the menu entry can wear the same one.
     /// Passed rather than dug out of the button's content: the content is a StackPanel built by
     /// <see cref="AppIcons.MakeContent"/> and reaching into it to find the PathIcon would break the
-    /// first time that shape changed.</param>
+    /// first time that shape changed. Null for a button that wears none.</param>
     /// <param name="Label">The button's label, which becomes the menu entry's header.</param>
     /// <param name="GroupSeparator">The divider immediately in FRONT of this button, when this
     /// button is the first of its group. Collapsing happens from the end of the row backwards, so
@@ -55,16 +55,16 @@ public sealed class ToolbarOverflow
     /// divider exactly the one with nothing left to divide.</param>
     public sealed record Item(
         Button Button,
-        StreamGeometry Icon,
+        StreamGeometry? Icon,
         string Label,
-        Border? GroupSeparator = null);
+        Control? GroupSeparator = null);
 
     private sealed class Candidate(Item item)
     {
         internal Button Button { get; } = item.Button;
-        internal StreamGeometry Icon { get; } = item.Icon;
+        internal StreamGeometry? Icon { get; } = item.Icon;
         internal string Label { get; } = item.Label;
-        internal Border? GroupSeparator { get; } = item.GroupSeparator;
+        internal Control? GroupSeparator { get; } = item.GroupSeparator;
 
         /// <summary>What the row loses when this button leaves it: the button, its margins, this
         /// panel's spacing, and the leading divider's share where this button owns one. Measured
@@ -431,7 +431,7 @@ public sealed class ToolbarOverflow
         var proxy = new MenuItem
         {
             Header = candidate.Label,
-            Icon = AppIcons.MakeIcon(candidate.Icon)
+            Icon = candidate.Icon is { } icon ? AppIcons.MakeIcon(icon) : null
         };
 
         SyncProxyEnabled(proxy, candidate.Button.IsEnabled);

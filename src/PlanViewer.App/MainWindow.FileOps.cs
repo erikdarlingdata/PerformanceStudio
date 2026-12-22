@@ -840,6 +840,7 @@ public partial class MainWindow : Window
 
         var viewer = new PlanViewerControl();
         viewer.SetConnectionServices(_credentialService, _connectionStore);
+        viewer.PlanSource = "pasted";
         viewer.LoadPlan(xml, "Pasted Plan");
 
         var content = CreatePlanTabContent(viewer);

@@ -79,7 +79,7 @@ internal sealed class PlanResourceBudget
     {
         lock (_syncRoot)
         {
-            if (_catalog.GetAllSessions().Count >= maxSessions)
+            if (_catalog.SessionCount >= maxSessions)
                 return RegisterOutcome.SessionLimit;
 
             if (!_catalog.TryRegister(session))
@@ -105,7 +105,7 @@ internal sealed class PlanResourceBudget
     {
         lock (_syncRoot)
         {
-            if (_catalog.GetAllSessions().Count >= maxSessions)
+            if (_catalog.SessionCount >= maxSessions)
                 throw SessionLimitReached(maxSessions);
         }
     }
@@ -154,7 +154,7 @@ internal sealed class PlanResourceBudget
                     closableBytes += bytes;
             }
 
-            return _catalog.GetAllSessions().Count - closable < maxSessions &&
+            return _catalog.SessionCount - closable < maxSessions &&
                 _reservedAndRetainedEstimate - closableBytes + estimate <= DefaultMaxEstimatedRetainedBytes;
         }
     }
