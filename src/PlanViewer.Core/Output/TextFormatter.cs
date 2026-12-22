@@ -167,7 +167,7 @@ public static class TextFormatter
                 foreach (var w in stmt.WaitStats.OrderByDescending(w => w.WaitTimeMs))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var benefitTag = benefitLookup.TryGetValue(w.WaitType, out var pct)
+                    var benefitTag = benefitLookup.TryGetValue(w.WaitType, out var pct) && MetricFormatter.ShowsBenefit(pct)
                         ? $" (up to {(pct >= 100 ? pct.ToString("N0", provider) : pct.ToString("N1", provider))}% benefit)"
                         : "";
                     writer.WriteLine(string.Create(provider, $"  {w.WaitType}: {w.WaitTimeMs:N0}ms{benefitTag}"));
@@ -199,8 +199,8 @@ public static class TextFormatter
                 foreach (var w in sortedWarnings)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var benefitTag = w.MaxBenefitPercent.HasValue
-                        ? $" (up to {(w.MaxBenefitPercent.Value >= 100 ? w.MaxBenefitPercent.Value.ToString("N0", provider) : w.MaxBenefitPercent.Value.ToString("N1", provider))}% benefit)"
+                    var benefitTag = MetricFormatter.ShowsBenefit(w.MaxBenefitPercent)
+                        ? $" (up to {(w.MaxBenefitPercent!.Value >= 100 ? w.MaxBenefitPercent.Value.ToString("N0", provider) : w.MaxBenefitPercent.Value.ToString("N1", provider))}% benefit)"
                         : "";
                     var legacyTag = w.IsLegacy ? " [legacy]" : "";
                     writer.WriteLine($"  [{w.Severity}] {w.Type}{SourceTag(w.Source)}{legacyTag}{SuppressedTag(w)}{benefitTag}: {IndentContinuationLines(w.Message, writer.NewLine)}");
@@ -395,8 +395,8 @@ public static class TextFormatter
                 foreach (var item in items)
                 {
                     var legacyTag = item.IsLegacy ? " [legacy]" : "";
-                    var benefitTag = item.Benefit.HasValue
-                        ? $" (up to {(item.Benefit.Value >= 100 ? item.Benefit.Value.ToString("N0", provider) : item.Benefit.Value.ToString("N1", provider))}% benefit)"
+                    var benefitTag = MetricFormatter.ShowsBenefit(item.Benefit)
+                        ? $" (up to {(item.Benefit!.Value >= 100 ? item.Benefit.Value.ToString("N0", provider) : item.Benefit.Value.ToString("N1", provider))}% benefit)"
                         : "";
                     writer.WriteLine($"  [{item.Severity}] {item.Operator}{SourceTag(item.Source)}{legacyTag}{item.SuppressedTag}{benefitTag}: {IndentContinuationLines(item.Data, writer.NewLine)}");
                 }
@@ -409,8 +409,8 @@ public static class TextFormatter
                 {
                     var full = item.Explanation != null ? $"{item.Data}. {item.Explanation}" : item.Data;
                     var legacyTag = item.IsLegacy ? " [legacy]" : "";
-                    var benefitTag = item.Benefit.HasValue
-                        ? $" (up to {(item.Benefit.Value >= 100 ? item.Benefit.Value.ToString("N0", provider) : item.Benefit.Value.ToString("N1", provider))}% benefit)"
+                    var benefitTag = MetricFormatter.ShowsBenefit(item.Benefit)
+                        ? $" (up to {(item.Benefit!.Value >= 100 ? item.Benefit.Value.ToString("N0", provider) : item.Benefit.Value.ToString("N1", provider))}% benefit)"
                         : "";
                     writer.WriteLine($"  [{item.Severity}] {item.Operator}{SourceTag(item.Source)}{legacyTag}{item.SuppressedTag}{benefitTag}: {IndentContinuationLines(full, writer.NewLine)}");
                 }

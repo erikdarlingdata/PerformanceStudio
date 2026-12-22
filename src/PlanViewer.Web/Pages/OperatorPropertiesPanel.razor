@@ -4,7 +4,7 @@
                     <img src="icons/@(Node.IconName).png" class="prop-header-icon" alt="" />
                     <div>
                         <div class="prop-header-op">@GetOperatorLabel(Node)</div>
-                        <div class="prop-header-sub">Node @Node.NodeId · Cost: @(Node.OperatorCostUnknown ? OperatorCostNote.Unknown : $"{Node.CostPercent}%")</div>
+                        <div class="prop-header-sub">@PanelSubtitle(Node)</div>
                     </div>
                 </div>
                 <button class="prop-close" @onclick="OnClose" title="Close">&times;</button>
@@ -18,7 +18,10 @@
                     <div class="prop-grid">
                         <div class="prop-row"><span class="prop-label">Physical Op</span><span class="prop-value">@Node.PhysicalOp</span></div>
                         <div class="prop-row"><span class="prop-label">Logical Op</span><span class="prop-value">@Node.LogicalOp</span></div>
-                        <div class="prop-row"><span class="prop-label">Node ID</span><span class="prop-value">@Node.NodeId</span></div>
+                        @if (HasPlanNodeId(Node))
+                        {
+                            <div class="prop-row"><span class="prop-label">Node ID</span><span class="prop-value">@Node.NodeId</span></div>
+                        }
                         @if (!string.IsNullOrEmpty(Node.ExecutionMode))
                         {
                             <div class="prop-row"><span class="prop-label">Execution Mode</span><span class="prop-value">@Node.ExecutionMode</span></div>
@@ -945,7 +948,7 @@
                 }
 
                 @* Memory Grant Info (root only) *@
-                @if (IsRoot && StmtPlan?.MemoryGrant != null)
+                @if (IsRoot && StmtPlan?.MemoryGrant != null && HasMemoryGrantRows(StmtPlan.MemoryGrant))
                 {
                     <details class="prop-section">
                         <summary>Memory Grant Info</summary>

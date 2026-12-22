@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text.RegularExpressions;
 using PlanViewer.Core.Models;
 using PlanViewer.Core.Output;
 using PlanViewer.Core.Services;
@@ -29,6 +30,50 @@ public static class PlanViewFormat
 
     /// <summary>The inline style for a connector line.</summary>
     public static string ConnectorStyle(double thickness) => "stroke-width: " + SvgCoordinate(thickness);
+
+    public const string NotAPlanMessage = "This is not a SQL Server execution plan.";
+    public const string CutOffPlanMessage = "The plan XML is cut off.";
+    public const string UnreadablePlanMessage = "The plan XML could not be read.";
+
+    private static readonly Regex ShowPlanStart = new(@"<(\w+:)?ShowPlanXML\b");
+    private static readonly Regex ShowPlanEnd = new(@"</(\w+:)?ShowPlanXML\s*>");
+
+    /// <summary>The message for text the parser refused: plain words first, then the parser's detail.</summary>
+    public static string PlanParseErrorMessage(string xml, string detail)
+    {
+        var plain = !ShowPlanStart.IsMatch(xml) ? NotAPlanMessage
+            : !ShowPlanEnd.IsMatch(xml) ? CutOffPlanMessage
+            : UnreadablePlanMessage;
+        return $"{plain} {detail}";
+    }
+
+    /// <summary>The message for XML that parsed but has no statements in it.</summary>
+    public static string NoStatementsErrorMessage(string xml, string noStatements) =>
+        ShowPlanStart.IsMatch(xml) ? noStatements : NotAPlanMessage;
+
+    /// <summary>
+    /// The statement indexes in the order of their tabs: by elapsed time, or by estimated cost when
+    /// no statement has one, highest first. The first one is the statement selected after a load.
+    /// </summary>
+    public static IEnumerable<int> StatementTabOrder(IReadOnlyList<StatementResult> statements)
+    {
+        var indexes = Enumerable.Range(0, statements.Count);
+        // Keyed on whether any statement has an elapsed time, not on the plan being actual: an
+        // actual plan with no QueryTimeStats would otherwise sort every tab by 0, i.e. not at all.
+        if (statements.Any(s => s.QueryTime != null))
+            return indexes.OrderByDescending(i => statements[i].QueryTime?.ElapsedTimeMs ?? 0);
+        return indexes.OrderByDescending(i => statements[i].EstimatedCost);
+    }
+
+    /// <summary>False for the statement box (SELECT, INSERT and so on), which is not an operator and has no node id.</summary>
+    public static bool HasPlanNodeId(PlanNode node) => node.NodeId >= 0;
+
+    /// <summary>The line under the operator name in the properties panel.</summary>
+    public static string PanelSubtitle(PlanNode node)
+    {
+        var cost = node.OperatorCostUnknown ? $"Cost: {OperatorCostNote.Unknown}" : $"Cost: {node.CostPercent}%";
+        return HasPlanNodeId(node) ? $"Node {node.NodeId} \u00b7 {cost}" : cost;
+    }
 
     public static string FormatKB(long kb)
     {
@@ -102,15 +147,21 @@ public static class PlanViewFormat
     public static string BuildTooltip(PlanNode node)
     {
         var parts = new List<string>();
-        parts.Add($"{node.PhysicalOp} (Node {node.NodeId})");
+        parts.Add(HasPlanNodeId(node) ? $"{node.PhysicalOp} (Node {node.NodeId})" : node.PhysicalOp);
 
         if (!string.IsNullOrEmpty(node.LogicalOp) && node.LogicalOp != node.PhysicalOp)
             parts.Add($"Logical: {node.LogicalOp}");
 
         if (node.HasActualStats)
         {
-            parts.Add($"Actual rows: {node.ActualRows:N0}");
-            parts.Add($"Estimated rows: {MetricFormatter.FormatEstimatedRows(node.EstimateRows)}");
+            /* ActualRows is the total for all executions, so the estimate beside it is the total
+               too, printed by the same helpers as the operator box. */
+            var expectedRows = RowEstimateHelper.GetExpectedRows(node);
+            var (actualText, expectedText, _) = PlanRowAccuracy.PrintActualOfExpected(node.ActualRows, expectedRows);
+            parts.Add($"Actual rows: {actualText}");
+            parts.Add($"Estimated rows: {expectedText}");
+            if (expectedRows != node.EstimateRows)
+                parts.Add($"Estimated rows per execution: {MetricFormatter.FormatEstimatedRows(node.EstimateRows)}");
             if (node.ActualLogicalReads > 0) parts.Add($"Logical reads: {node.ActualLogicalReads:N0}");
             if (node.ActualPhysicalReads > 0) parts.Add($"Physical reads: {node.ActualPhysicalReads:N0}");
         }
@@ -185,7 +236,15 @@ public static class PlanViewFormat
         node.OptimizedHalloweenProtectionUsed ||
         node.NonClusteredIndexCount > 0 || node.TopRows > 0 ||
         node.RollupHighestLevel > 0 || node.ForceSeekColumnCount > 0 ||
+        node.RollupLevels.Count > 0 || node.PrimaryNodeId > 0 ||
         node.StatsCollectionId > 0;
+
+    /// <summary>True when the Memory Grant Info section has at least one row to show.</summary>
+    public static bool HasMemoryGrantRows(MemoryGrantInfo grant) =>
+        grant.GrantedMemoryKB > 0 || grant.MaxUsedMemoryKB > 0 || grant.RequestedMemoryKB > 0 ||
+        grant.DesiredMemoryKB > 0 || grant.RequiredMemoryKB > 0 || grant.SerialRequiredMemoryKB > 0 ||
+        grant.SerialDesiredMemoryKB > 0 || grant.GrantWaitTimeMs > 0 || grant.LastRequestedMemoryKB > 0 ||
+        !string.IsNullOrEmpty(grant.IsMemoryGrantFeedbackAdjusted);
 
     public static bool HasMemoryInfo(PlanNode node) =>
         (node.MemoryGrantKB.HasValue && node.MemoryGrantKB > 0) ||
