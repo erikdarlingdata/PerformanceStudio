@@ -186,7 +186,7 @@ else
                 <svg class="plan-connectors" style="width: @(CssPixels(extents.width))px; height: @(CssPixels(extents.height))px;">
                     @RenderConnectors(ActiveStmtPlan!.RootNode)
                 </svg>
-                @RenderPlanNodes(ActiveStmtPlan!.RootNode, true)
+                @RenderPlanNodes(ActiveStmtPlan!.RootNode)
             </div>
         </div>
     }
@@ -489,7 +489,16 @@ else
         }
     }
 
-    private RenderFragment RenderPlanNodes(PlanNode node, bool isRoot) => builder =>
+    /* The boxes and the lines are positioned by the layout, so the page needs no nesting of them.
+       They are drawn in a loop: a fragment that rendered its own children overflowed the browser's
+       stack on a deep plan. */
+    private RenderFragment RenderPlanNodes(PlanNode root) => builder =>
+    {
+        foreach (var node in OperatorsInTreeOrder(root))
+            builder.AddContent(0, RenderPlanNode(node));
+    };
+
+    private RenderFragment RenderPlanNode(PlanNode node) => builder =>
     {
         var height = PlanLayoutEngine.GetNodeHeight(node);
         var costClass = node.CostPercent >= 25 ? " expensive" : "";
@@ -605,13 +614,11 @@ else
         }
 
         builder.CloseElement(); // plan-node
-
-        foreach (var child in node.Children)
-            builder.AddContent(37, RenderPlanNodes(child, false));
     };
 
-    private RenderFragment RenderConnectors(PlanNode node) => builder =>
+    private RenderFragment RenderConnectors(PlanNode root) => builder =>
     {
+        foreach (var node in OperatorsInTreeOrder(root))
         foreach (var child in node.Children)
         {
             var rows = child.HasActualStats ? child.ActualRows : (long)child.EstimateRows;
@@ -630,8 +637,6 @@ else
             builder.AddAttribute(5, "class", "connector");
             builder.AddAttribute(6, "style", ConnectorStyle(thickness));
             builder.CloseElement();
-
-            builder.AddContent(7, RenderConnectors(child));
         }
     };
 
