@@ -157,7 +157,8 @@ public partial class QueryStoreGridControl : UserControl
         var row = ResultsGrid.SelectedItem as QueryStoreRow;
         var hasRow = row != null;
 
-        ViewHistoryItem.IsEnabled = hasRow;
+        // A module row has no query hash, and a History is one query hash's.
+        ViewHistoryItem.IsEnabled = hasRow && !string.IsNullOrEmpty(row!.QueryHash);
         // Grouped parent rows have no id of their own, so there is nothing to copy — same
         // rule the hash and module items already follow when their value is missing.
         CopyQueryIdItem.IsEnabled = hasRow && row!.QueryId > 0;

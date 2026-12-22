@@ -95,6 +95,7 @@ public partial class QueryStoreHistoryControl : UserControl
 	// Legend state
 	private bool _legendExpanded;
 	private bool _isLoadingPlan;
+	private bool _canLoadPlans = true;
 	private string _dataSummaryText = "";
 
 	// Legend highlight: which plan hash is currently highlighted (null = none)

@@ -359,6 +359,12 @@ public partial class QuerySessionControl : UserControl
     }
 
     /// <summary>
+    /// Raised when the session is closed for good (<see cref="ReleaseOnClose"/>), not when it moves
+    /// to a window or back. A History window it popped out subscribes while that window is open.
+    /// </summary>
+    private event Action? ClosedForGood;
+
+    /// <summary>
     /// Detaches a history sub-tab into a standalone free-floating window.
     /// Close = destroy. A Re-dock button allows explicit return to sub-tabs.
     /// </summary>
@@ -380,7 +386,7 @@ public partial class QuerySessionControl : UserControl
         /* The window's title is the control's own heading, with the full hash. The tab header's
            label is shortened to fit a tab strip and cut the hash in a title bar; it is kept for
            the redock below, where it is a tab header again. */
-        return DetachedWindowHelper.ShowDetached(
+        var window = DetachedWindowHelper.ShowDetached(
             content,
             title: content.HeadingText,
             icon: mainWindow?.Icon,
@@ -401,5 +407,20 @@ public partial class QuerySessionControl : UserControl
                 if (c is QueryStoreHistoryControl hc)
                     hc.CancelFetch();
             });
+
+        /* With the session gone there is nothing to dock back into, and a plan opened from the
+           window would land in a tab nobody can see. The window itself stays. */
+        void OnSessionClosed()
+        {
+            DetachedWindowHelper.RemoveRedock(window);
+            content.PlanLoadRequested -= OnHistoryPlanLoadRequested;
+            content.DisablePlanLoad();
+        }
+
+        ClosedForGood += OnSessionClosed;
+        // Closed covers Re-dock as well as the window's own close button.
+        window.Closed += (_, _) => ClosedForGood -= OnSessionClosed;
+
+        return window;
     }
 }

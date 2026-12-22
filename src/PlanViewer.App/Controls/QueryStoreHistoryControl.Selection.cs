@@ -238,8 +238,10 @@ public partial class QueryStoreHistoryControl : UserControl
 			if (found && _tooltipText != null && _tooltip != null)
 			{
 				var time = DateTime.FromOADate(bestPoint.X);
-				var metricLabel = (MetricSelector.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "";
-				_tooltipText.Text = $"{bestLabel}\n{metricLabel}: {bestPoint.Y:N2}\n{time:MM/dd HH:mm}";
+				var metric = MetricSelector.SelectedItem as ComboBoxItem;
+				var metricLabel = metric?.Content?.ToString() ?? "";
+				var metricValue = FormatMetricValue(metric?.Tag?.ToString() ?? "", bestPoint.Y);
+				_tooltipText.Text = $"{bestLabel}\n{metricLabel}: {metricValue}\n{time:MM/dd HH:mm}";
 				_tooltip.IsOpen = true;
 			}
 			else

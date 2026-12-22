@@ -51,15 +51,70 @@ public partial class QueryStoreHistoryControl : UserControl
 			Items = { loadFirstItem, loadLastItem }
 		};
 
-		menu.Opening += (_, _) =>
-		{
-			var hasSelection = GetSelectedPlanHash(fromChart) != null;
-			foreach (var item in menu.Items.OfType<MenuItem>())
-				item.IsEnabled = hasSelection;
-		};
+		void EnableLoadItems() => loadFirstItem.IsEnabled = loadLastItem.IsEnabled =
+			_canLoadPlans && GetSelectedPlanHash(fromChart) != null;
+
+		menu.Opening += (_, _) => EnableLoadItems();
+
+		if (fromChart)
+			UseAsChartMenu(menu, EnableLoadItems);
 
 		return menu;
 	}
+
+	/// <summary>
+	/// The plot library opens a menu of its own on a right-click and keeps the pointer from raising
+	/// the control's context request, so a ContextMenu set on the chart never showed. This puts the
+	/// library's items (Save Image, Copy, Autoscale) into <paramref name="menu"/> and has its
+	/// right-click open that menu. A right-drag still zooms: the library asks for a menu only when
+	/// the button did not move.
+	/// </summary>
+	private void UseAsChartMenu(ContextMenu menu, Action beforeOpen)
+	{
+		if (HistoryChart.Menu is not { } plotMenu)
+			return;
+
+		menu.Items.Add(new Separator());
+		foreach (var own in plotMenu.ContextMenuItems)
+		{
+			if (own.IsSeparator)
+			{
+				menu.Items.Add(new Separator());
+				continue;
+			}
+
+			var item = new MenuItem { Header = own.Label };
+			item.Click += (_, _) => own.OnInvoke(HistoryChart.Plot);
+			menu.Items.Add(item);
+		}
+
+		menu.Closed += (_, _) => menu.PlacementRect = null;
+
+		HistoryChart.Menu = new ChartMenuHook(plotMenu, pixel =>
+		{
+			// Open() raises no Opening event, so the items are set here.
+			beforeOpen();
+			menu.PlacementRect = new Rect(pixel.X, pixel.Y, 1, 1);
+			menu.Open(HistoryChart);
+		});
+	}
+
+	/// <summary>The library's menu with its "show" replaced. The rest is passed through.</summary>
+	private sealed class ChartMenuHook(IPlotMenu library, Action<Pixel> show) : IPlotMenu
+	{
+		public List<ContextMenuItem> ContextMenuItems => library.ContextMenuItems;
+		public void Reset() => library.Reset();
+		public void Clear() => library.Clear();
+		public void Add(string Label, Action<Plot> action) => library.Add(Label, action);
+		public void AddSeparator() => library.AddSeparator();
+		public void ShowContextMenu(Pixel pixel) => show(pixel);
+	}
+
+	/// <summary>
+	/// The query tab this History came from has closed, so there is no tab left to open a plan in.
+	/// The Load Plan items are off from here on.
+	/// </summary>
+	internal void DisablePlanLoad() => _canLoadPlans = false;
 
 	private void BuildContextMenu()
 	{
@@ -69,7 +124,7 @@ public partial class QueryStoreHistoryControl : UserControl
 
 	private async void LoadPlanFromSelection(bool oldest, bool fromChart)
 	{
-		if (_isLoadingPlan) return;
+		if (_isLoadingPlan || !_canLoadPlans) return;
 		var planHash = GetSelectedPlanHash(fromChart);
 		if (string.IsNullOrEmpty(planHash)) return;
 
