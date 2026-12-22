@@ -150,7 +150,7 @@
 				</DataGridTemplateColumn>
 				<DataGridTextColumn Header="Plan Hash" Binding="{ReflectionBinding QueryPlanHash}" Width="205"/>
 				<DataGridTextColumn Header="Interval Start (Local)" Binding="{ReflectionBinding IntervalStartLocal}" Width="205"/>
-				<DataGridTextColumn Header="Executions" Binding="{ReflectionBinding CountExecutions}" Width="120"/>
+				<DataGridTextColumn Header="Executions" Binding="{ReflectionBinding CountExecutionsDisplay}" SortMemberPath="CountExecutions" Width="120"/>
 				<DataGridTextColumn Header="Avg Duration (ms)" Binding="{ReflectionBinding AvgDurationMsDisplay}" SortMemberPath="AvgDurationMs" Width="165"/>
 				<DataGridTextColumn Header="Avg CPU (ms)" Binding="{ReflectionBinding AvgCpuMsDisplay}" SortMemberPath="AvgCpuMs" Width="130"/>
 				<DataGridTextColumn Header="Avg Reads" Binding="{ReflectionBinding AvgLogicalReadsDisplay}" SortMemberPath="AvgLogicalReads" Width="130"/>

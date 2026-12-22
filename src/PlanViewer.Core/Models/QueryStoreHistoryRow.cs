@@ -41,6 +41,7 @@ public class QueryStoreHistoryRow : INotifyPropertyChanged
     public string ExecutionTypeDesc { get; set; } = "";
 
     // The cells' text, in the grid and in its copy
+    public string CountExecutionsDisplay => QueryStoreMetricFormat.Format(nameof(CountExecutions), CountExecutions);
     public string AvgDurationMsDisplay => QueryStoreMetricFormat.Format(nameof(AvgDurationMs), AvgDurationMs);
     public string AvgCpuMsDisplay => QueryStoreMetricFormat.Format(nameof(AvgCpuMs), AvgCpuMs);
     public string AvgLogicalReadsDisplay => QueryStoreMetricFormat.Format(nameof(AvgLogicalReads), AvgLogicalReads);
@@ -85,6 +86,9 @@ public static class QueryStoreMetricFormat
     /// <summary>
     /// Two decimals, or none for a whole number of a metric that counts. A value under 0.01 gets one
     /// significant digit instead, so that only zero reads as zero (#910).
+    /// <para>So Total Reads, Total Writes and Total Phys Reads read as whole numbers ("1,235"), as
+    /// their fixed format wrote them before #910, and one with a real fraction, which the average of
+    /// several rows can have, reads with two decimals ("1,234.50").</para>
     /// </summary>
     public static string Format(string metric, double value)
     {
