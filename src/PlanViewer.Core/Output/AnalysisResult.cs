@@ -658,6 +658,12 @@ public class ServerContextResult
     [JsonPropertyName("is_azure")]
     public bool IsAzure { get; set; }
 
+    /* Present only when is_azure, where it tells the services apart: 5 is Azure SQL Database,
+       which cannot USE another database, and 8 is Managed Instance, which can. */
+    [JsonPropertyName("engine_edition")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? EngineEdition { get; set; }
+
     /* 0 means unknown (sys.dm_os_sys_info needs VIEW SERVER STATE), so the key is left out. */
     [JsonPropertyName("cpu_count")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]

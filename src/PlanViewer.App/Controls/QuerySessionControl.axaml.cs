@@ -404,12 +404,16 @@ public partial class QuerySessionControl : UserControl
     }
 
 
-    private bool IsAzureConnection =>
-        _serverConnection != null && IsAzureServer(_serverConnection);
-
-    private static bool IsAzureServer(ServerConnection connection) =>
-        connection.ServerName.Contains(".database.windows.net", StringComparison.OrdinalIgnoreCase) ||
-        connection.ServerName.Contains(".database.azure.com", StringComparison.OrdinalIgnoreCase);
+    /// <summary>
+    /// Whether the server of <paramref name="origin"/> cannot <c>USE</c> another database. The
+    /// facts are that server's, whatever the toolbar is on by now.
+    /// </summary>
+    private bool IsAzureSqlDatabase(PlanOrigin origin)
+    {
+        var facts = origin.ServerFacts
+            ?? (ReferenceEquals(origin.Connection, _serverConnection) ? _serverMetadata : null);
+        return AzureSql.IsAzureSqlDatabase(facts?.EngineEdition, origin.Connection.ServerName);
+    }
 
 
     internal (AnalysisResult? Analysis, PlanViewerControl? Viewer) GetCurrentAnalysisWithViewer()

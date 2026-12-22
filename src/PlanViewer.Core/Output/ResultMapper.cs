@@ -75,6 +75,7 @@ public static class ResultMapper
                 ProductLevel = metadata.ProductLevel,
                 Edition = metadata.Edition,
                 IsAzure = metadata.IsAzure,
+                EngineEdition = metadata.IsAzure ? metadata.EngineEdition : null,
                 CpuCount = metadata.CpuCount,
                 PhysicalMemoryMB = metadata.PhysicalMemoryMB,
                 HardwareNote = metadata.HardwareUnavailable ? ServerMetadata.NotReadNote : null,

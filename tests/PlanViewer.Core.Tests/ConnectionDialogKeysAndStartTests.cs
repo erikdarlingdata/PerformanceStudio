@@ -94,7 +94,7 @@ public class ConnectionDialogKeysAndStartTests
         WithStore([Windows("alpha"), Windows("beta")], () =>
         {
             var (window, session) = SessionHarness.NewSession();
-            session.ServerMetadataFetcher = (_, _) => Task.FromResult(new ServerMetadata());
+            session.ServerMetadataFetcher = _ => Task.FromResult(new ServerMetadata());
             session.DatabaseMetadataFetcher = (_, _, _) => Task.FromResult(new DatabaseMetadata());
             session.ServerUtcOffsetFetcher = (_, _) => Task.CompletedTask;
             Assert.True(session.UseConnectionAsync(Windows("beta"), "master", ["master"])
@@ -776,7 +776,7 @@ public class ConnectionDialogKeysAndStartTests
     /// <summary>Replaces everything a connect asks a server, so nothing opens a connection.</summary>
     private static void Offline(QuerySessionControl session, Action queryStoreChecked)
     {
-        session.ServerMetadataFetcher = (_, _) => Task.FromResult(new ServerMetadata());
+        session.ServerMetadataFetcher = _ => Task.FromResult(new ServerMetadata());
         session.DatabaseMetadataFetcher = (_, _, _) => Task.FromResult(new DatabaseMetadata());
         session.ServerUtcOffsetFetcher = (_, _) => Task.CompletedTask;
         session.QueryStoreEnabledFetcher = _ =>

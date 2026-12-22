@@ -14,7 +14,8 @@ public static class ServerMetadataService
 SELECT @@SERVERNAME,
        SERVERPROPERTY('ProductVersion'),
        SERVERPROPERTY('ProductLevel'),
-       SERVERPROPERTY('Edition');
+       SERVERPROPERTY('Edition'),
+       CONVERT(integer, SERVERPROPERTY('EngineEdition'));
 
 SELECT name, CAST(value_in_use AS bigint)
 FROM sys.configurations
@@ -24,7 +25,8 @@ WHERE name IN (
     'max server memory (MB)'
 );";
 
-    /* Read on its own: it needs VIEW SERVER STATE, and nothing above does. */
+    /* Read on its own: it needs VIEW SERVER STATE, and nothing above does. Not read on an Azure
+       service, where it describes the machine that hosts the database or the instance. */
     private const string HardwareQuery = @"
 SELECT cpu_count, physical_memory_kb FROM sys.dm_os_sys_info;";
 
@@ -71,24 +73,28 @@ FROM sys.database_scoped_configurations;";
 
     public static async Task<ServerMetadata> FetchServerMetadataAsync(
         string connectionString,
-        bool isAzure,
         CancellationToken cancellationToken = default)
     {
         await using var conn = new SqlConnection(connectionString);
         await conn.OpenAsync(cancellationToken);
 
-        return await ReadServerMetadataAsync(conn, isAzure, cancellationToken);
+        return await ReadServerMetadataAsync(conn, cancellationToken);
     }
 
     /// <summary>The reads of <see cref="FetchServerMetadataAsync"/>, on an open connection.</summary>
     internal static async Task<ServerMetadata> ReadServerMetadataAsync(
         DbConnection conn,
-        bool isAzure,
         CancellationToken cancellationToken)
     {
-        var metadata = new ServerMetadata { IsAzure = isAzure };
+        var metadata = new ServerMetadata();
 
         await ReadInstanceAsync(conn, metadata, cancellationToken);
+        metadata.IsAzure = AzureSql.IsAzureService(metadata.EngineEdition, conn.DataSource);
+
+        /* The host machine's CPUs and memory are not the database's (sys.dm_os_sys_info says so
+           for Azure SQL Database), so they stay unknown without having failed. */
+        if (metadata.IsAzure)
+            return metadata;
 
         try
         {
@@ -118,6 +124,7 @@ FROM sys.database_scoped_configurations;";
             metadata.ProductVersion = reader.IsDBNull(1) ? null : reader.GetValue(1)?.ToString();
             metadata.ProductLevel = reader.IsDBNull(2) ? null : reader.GetValue(2)?.ToString();
             metadata.Edition = reader.IsDBNull(3) ? null : reader.GetValue(3)?.ToString();
+            metadata.EngineEdition = reader.IsDBNull(4) ? null : reader.GetInt32(4);
         }
 
         // Result set 2: configurations

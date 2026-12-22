@@ -541,12 +541,12 @@ public static class AnalyzeCommand
             return;
         }
 
-        var isAzure = CliConnectionResolver.IsAzureSqlDb(server);
         var planType = estimated ? "estimated" : "actual";
         Console.Error.WriteLine($"Capturing {planType} plans from {server}/{database}");
 
         // Fetch server metadata for Rule 38 (Standard Edition DOP limitation)
-        var serverMetadata = await CliConnectionResolver.FetchServerMetadataAsync(connectionString, server);
+        var serverMetadata = await CliConnectionResolver.FetchServerMetadataAsync(connectionString);
+        var isAzureSqlDb = AzureSql.IsAzureSqlDatabase(serverMetadata?.EngineEdition, server);
 
         Console.Error.WriteLine();
 
@@ -566,7 +566,7 @@ public static class AnalyzeCommand
                     : ActualPlanExecutor.ExecuteForActualPlanAsync(
                         connectionString, database, sqlText,
                         planXml: null, isolationLevel: null,
-                        isAzureSqlDb: isAzure, timeoutSeconds: timeout,
+                        isAzureSqlDb: isAzureSqlDb, timeoutSeconds: timeout,
                         CancellationToken.None,
                         transactionLeftOpen: leftOpen),
                 outDir, outputFormat, compact, warningsOnly, analyzerConfig, serverMetadata, Console.Error);

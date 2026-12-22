@@ -15,7 +15,13 @@ public class ServerMetadata
     public string? ProductVersion { get; set; }
     public string? ProductLevel { get; set; }
     public string? Edition { get; set; }
+    /// <summary>An Azure or Fabric service, Managed Instance included.</summary>
     public bool IsAzure { get; set; }
+    /// <summary>
+    /// <c>SERVERPROPERTY('EngineEdition')</c>, the server's own answer to what it is. Null when it
+    /// was not read.
+    /// </summary>
+    public int? EngineEdition { get; set; }
 
     // Hardware. 0 means unknown: reading it needs VIEW SERVER STATE.
     public int CpuCount { get; set; }
@@ -45,14 +51,18 @@ public class ServerMetadata
         int.TryParse(ProductVersion?.Split('.')[0], out var major) ? major : 0;
 
     /// <summary>
-    /// Whether sys.database_scoped_configurations is available (SQL 2016+ or Azure).
+    /// Whether sys.database_scoped_configurations is available (SQL 2016+ or Azure SQL).
     /// </summary>
-    public bool SupportsScopedConfigs => IsAzure || MajorVersion >= 13;
+    public bool SupportsScopedConfigs => HasAzureSqlViews || MajorVersion >= 13;
 
     /// <summary>
-    /// Whether sys.query_store_wait_stats is available (SQL 2017+ or Azure).
+    /// Whether sys.query_store_wait_stats is available (SQL 2017+ or Azure SQL).
     /// </summary>
-    public bool SupportsQueryStoreWaitStats => IsAzure || MajorVersion >= 14;
+    public bool SupportsQueryStoreWaitStats => HasAzureSqlViews || MajorVersion >= 14;
+
+    /* Azure SQL reports version 12 and has both views. Synapse (6, and 11 with the Fabric
+       warehouse) does not, so there the version still decides. */
+    private bool HasAzureSqlViews => IsAzure && EngineEdition is not (6 or 11);
 }
 
 public class DatabaseMetadata

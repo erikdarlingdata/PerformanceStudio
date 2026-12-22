@@ -743,6 +743,32 @@ public class FocusReturnTests
         });
     }
 
+    /* A plan tab that Run Repro made has no session: it keeps the server it ran on, and its
+       script has no USE for an Azure SQL Database, which refuses one. */
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("sql2022", true)]
+    [InlineData("made-up.database.usgovcloudapi.net", false)]
+    public void CopyReproOnAPlanTabFollowsTheServerItRanOn(string? runServer, bool writesUse)
+    {
+        WithSession((window, _) =>
+        {
+            var viewer = OpenPlanTab(window);
+            viewer.RunServer = runServer;
+            var tab = (TabItem)window.FindControl<TabControl>("MainTabControl")!.SelectedItem!;
+            var button = MainWindow.PlanToolbarRow((DockPanel)tab.Content!)!.Children.OfType<Button>()
+                .Single(candidate => candidate.Content is StackPanel content
+                    && content.Children.OfType<TextBlock>().Any(label => label.Text == "Copy Repro"));
+            HeadlessUi.WaitFor(window.Clipboard!.ClearAsync());
+
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+            string? copied = null;
+            HeadlessUi.WaitUntil(() => (copied = Pasted(window)) != null, "no repro script was copied");
+            Assert.Equal(writesUse, copied!.Contains("USE ["));
+        });
+    }
+
     [Fact]
     public void ThePlanMenuInAQuerySessionRunsWhatItSays()
     {

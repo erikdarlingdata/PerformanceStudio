@@ -570,6 +570,20 @@ public partial class PlanViewerControl : UserControl
     internal string? RunDatabase { get; set; }
 
     /// <summary>
+    /// The server a plan was captured on by a run with no session, which has no
+    /// <see cref="Origin"/>. It stays when the tab's toolbar moves to another server.
+    /// </summary>
+    internal string? RunServer { get; set; }
+
+    /// <summary>
+    /// Whether the server this plan was captured on cannot <c>USE</c> another database. False for
+    /// a plan from no server.
+    /// </summary>
+    internal bool CapturedOnAzureSqlDatabase =>
+        (Origin?.Connection.ServerName ?? RunServer) is { } server
+        && AzureSql.IsAzureSqlDatabase(Metadata?.EngineEdition, server);
+
+    /// <summary>
     /// The name the Compare Plans picker shows for this tab. The tabs belong to the UI thread and MCP
     /// calls arrive on others, so the read is made there. A UI thread that does not answer, a failed
     /// read and a viewer that is in no tab all give the name last read, or null when none was.
@@ -957,6 +971,7 @@ public partial class PlanViewerControl : UserControl
             Source = PlanSource,
             ConnectionInfo = fromServer ? Origin?.Connection.ServerName ?? PlanConnection?.ServerName : null,
             OriginDatabase = fromServer ? Origin?.Database ?? RunDatabase : null,
+            CapturedOnAzureSqlDatabase = fromServer ? () => CapturedOnAzureSqlDatabase : null,
             Plan = _currentPlan,
             QueryText = queryText,
             DatabaseName = SourceDatabase,

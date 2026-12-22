@@ -51,6 +51,13 @@ public sealed class PlanSession
     public string? OriginDatabase { get; init; }
 
     /// <summary>
+    /// Whether the plan was captured on a server that cannot <c>USE</c> another database, which a
+    /// repro script has to know. Null for a plan from no server. It is read when the script is
+    /// asked for, on whatever thread asks, because the server's facts can arrive after the plan.
+    /// </summary>
+    public Func<bool>? CapturedOnAzureSqlDatabase { get; init; }
+
+    /// <summary>
     /// The database the plan list names, for the whole plan: <see cref="DatabaseName"/>, else the one
     /// its statements' object references name, those inside a function included. A plan that names
     /// none has <see cref="OriginDatabase"/>, and one that names several has null. The repro script

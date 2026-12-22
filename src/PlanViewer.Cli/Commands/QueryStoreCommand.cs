@@ -450,7 +450,7 @@ public static class QueryStoreCommand
         Console.Error.WriteLine();
 
         // Fetch server metadata for Rule 38 (Standard Edition DOP limitation)
-        var serverMetadata = await CliConnectionResolver.FetchServerMetadataAsync(connectionString, server);
+        var serverMetadata = await CliConnectionResolver.FetchServerMetadataAsync(connectionString);
 
         // Resolve output directory
         var outDir = outputDir?.FullName ?? Directory.GetCurrentDirectory();

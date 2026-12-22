@@ -60,7 +60,9 @@ public partial class QuerySessionControl : UserControl
             planXml,
             isolationLevel: null,
             source: "Performance Studio",
-            isAzureSqlDb: viewer.Origin is { } origin ? IsAzureServer(origin.Connection) : IsAzureConnection,
+            isAzureSqlDb: viewer.Origin is { } origin
+                ? IsAzureSqlDatabase(origin)
+                : CurrentOrigin(database) is { } current && IsAzureSqlDatabase(current),
             databaseNote: databaseNote);
 
         if (await ClipboardHelper.TrySetTextAsync(this, reproScript))

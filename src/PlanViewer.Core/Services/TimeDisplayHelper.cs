@@ -31,6 +31,12 @@ public sealed class ServerUtcOffset
     public int Minutes { get; set; }
 
     /// <summary>
+    /// The server's engine edition, when the connect has already read it with the server's facts.
+    /// The time zone query depends on it.
+    /// </summary>
+    public int? EngineEdition { get; set; }
+
+    /// <summary>
     /// The server's time zone, or null when it is not known. With it each time gets the offset that
     /// was in force then, and not the one in force today (#837).
     /// </summary>

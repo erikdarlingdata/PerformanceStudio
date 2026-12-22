@@ -80,8 +80,8 @@ public static class MetricFormatter
     /// 2,147,483,647 MB is, limits nothing, so the share is then of physical memory and says so.
     /// Null when there is nothing real to divide by.
     /// </summary>
-    /// <param name="isAzure">Azure SQL, where physical memory is that of the machine that hosts the
-    /// database and not the database's limit, so no share is taken of it.</param>
+    /// <param name="isAzure">An Azure service, Managed Instance included, where physical memory is
+    /// that of the machine that hosts it and not its own limit, so no share is taken of it.</param>
     public static string? FormatGrantShare(
         long grantedKB, long maxServerMemoryMB, long physicalMemoryMB, bool isAzure,
         IFormatProvider? provider = null)

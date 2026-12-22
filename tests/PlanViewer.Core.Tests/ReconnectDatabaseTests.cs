@@ -31,7 +31,7 @@ public class ReconnectDatabaseTests
         HeadlessUi.Run(() =>
         {
             var session = new QuerySessionControl(new InMemoryCredentialService(), new ConnectionStore());
-            session.ServerMetadataFetcher = (_, _) => Task.FromResult(new ServerMetadata());
+            session.ServerMetadataFetcher = _ => Task.FromResult(new ServerMetadata());
             session.DatabaseMetadataFetcher = (_, _, _) => Task.FromResult(new DatabaseMetadata());
             session.ServerUtcOffsetFetcher = (_, _) => Task.CompletedTask;
             var picker = session.FindControl<ComboBox>("DatabaseBox")!;
@@ -162,7 +162,7 @@ public class ReconnectDatabaseTests
     private static QuerySessionControl OfflineSession()
     {
         var session = new QuerySessionControl(new InMemoryCredentialService(), new ConnectionStore());
-        session.ServerMetadataFetcher = (_, _) => Task.FromResult(new ServerMetadata());
+        session.ServerMetadataFetcher = _ => Task.FromResult(new ServerMetadata());
         session.DatabaseMetadataFetcher = (_, _, _) => Task.FromResult(new DatabaseMetadata());
         session.ServerUtcOffsetFetcher = (_, _) => Task.CompletedTask;
         return session;

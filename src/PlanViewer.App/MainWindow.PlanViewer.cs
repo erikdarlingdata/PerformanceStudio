@@ -212,7 +212,8 @@ public partial class MainWindow : Window
 
             var reproScript = ReproScriptBuilder.BuildReproScript(
                 queryText, viewer.SourceDatabase ?? planDatabase, planXml,
-                isolationLevel: null, source: "Performance Studio", databaseNote: databaseNote);
+                isolationLevel: null, source: "Performance Studio",
+                isAzureSqlDb: viewer.CapturedOnAzureSqlDatabase, databaseNote: databaseNote);
 
             var said = await ClipboardHelper.TrySetTextAsync(this, reproScript)
                 ? "Copied!"
@@ -569,11 +570,6 @@ public partial class MainWindow : Window
             return;
         }
 
-        var isAzure = dialog.ResultConnection.ServerName.Contains(".database.windows.net",
-                          StringComparison.OrdinalIgnoreCase) ||
-                      dialog.ResultConnection.ServerName.Contains(".database.azure.com",
-                          StringComparison.OrdinalIgnoreCase);
-
         var cts = new System.Threading.CancellationTokenSource();
 
         // Create a loading placeholder tab immediately
@@ -588,14 +584,16 @@ public partial class MainWindow : Window
             ServerMetadata? metadata = null;
             try
             {
-                metadata = await ServerMetadataService.FetchServerMetadataAsync(
-                    connectionString, isAzure);
+                metadata = await ServerMetadataService.FetchServerMetadataAsync(connectionString);
                 metadata.Database = await ServerMetadataService.FetchDatabaseMetadataAsync(
                     connectionString, metadata);
             }
             catch { /* Non-fatal — advice will just lack server context */ }
 
             progress.StatusLabel.Text = "Capturing actual plan...";
+
+            var isAzureSqlDb = AzureSql.IsAzureSqlDatabase(
+                metadata?.EngineEdition, dialog.ResultConnection.ServerName);
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
 
@@ -606,7 +604,7 @@ public partial class MainWindow : Window
                 actualPlanXml = await ActualPlanExecutor.ExecuteForActualPlanAsync(
                     connectionString, database, queryText,
                     viewer.RawXml, isolationLevel: null,
-                    isAzureSqlDb: isAzure, timeoutSeconds: 0, cts.Token,
+                    isAzureSqlDb: isAzureSqlDb, timeoutSeconds: 0, cts.Token,
                     transactionLeftOpen: () => leftOpen = true,
                     connected: () => ran = true);
             }
@@ -643,6 +641,7 @@ public partial class MainWindow : Window
             actualViewer.AdoptConnection(dialog.ResultConnection, database, dialog.ResultDatabases);
             actualViewer.PlanSource = "executed";
             actualViewer.RunDatabase = database;
+            actualViewer.RunServer = dialog.ResultConnection.ServerName;
             actualViewer.LoadPlan(actualPlanXml, "Actual Plan", queryText);
             if (failure != null)
                 actualViewer.ShowRunMessage(failure, isError: true);
