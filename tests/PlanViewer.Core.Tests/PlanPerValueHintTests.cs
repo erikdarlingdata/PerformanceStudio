@@ -87,6 +87,6 @@ public class PlanPerValueHintTests
 
         Assert.DoesNotContain("PLAN PER VALUE", script);
         Assert.Contains("OPTION( MAXDOP 1)'", script);
-        Assert.Contains("@owner_id = (1);", script);
+        Assert.Contains("@owner_id = 1;", script);
     }
 }
