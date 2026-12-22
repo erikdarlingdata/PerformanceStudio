@@ -86,6 +86,9 @@ public partial class QuerySessionControl : UserControl
            makes itself is the newest pick and owns the result. */
         _databaseMetadataCts?.Cancel();
 
+        // The last server's facts are not this one's, and its own are not read yet.
+        _serverMetadata = null;
+
         ServerLabel.Text = _serverConnection.ApplicationIntentReadOnly
             ? $"{_serverConnection.ServerName} (Read-only)"
             : _serverConnection.ServerName;
@@ -112,8 +115,8 @@ public partial class QuerySessionControl : UserControl
         DatabaseBox.ItemsSource = databases;
         DatabaseBox.IsEnabled = true;
 
-        await FetchServerMetadataAsync();
-        await FetchServerUtcOffset(offsetConnectionString, serverOffset);
+        await FetchServerMetadataAsync(serverOffset);
+        await ServerUtcOffsetFetcher(offsetConnectionString, serverOffset);
 
         if (_selectedDatabase != null)
         {
@@ -197,20 +200,37 @@ public partial class QuerySessionControl : UserControl
         return false;
     }
 
-    private async Task FetchServerMetadataAsync()
+    /// <param name="connect">
+    /// The offset holder of the connect that is asking. Every connect makes its own, so it also
+    /// says whether a later connect has taken the session over while this fetch was out.
+    /// </param>
+    private async Task FetchServerMetadataAsync(ServerUtcOffset connect)
     {
         if (_connectionString == null) return;
+        ServerMetadata? facts = null;
         try
         {
-            _serverMetadata = await ServerMetadataService.FetchServerMetadataAsync(
-                _connectionString, IsAzureConnection);
+            facts = await ServerMetadataFetcher(_connectionString, IsAzureConnection);
         }
         catch
         {
             // Non-fatal — advice will just lack server context
-            _serverMetadata = null;
         }
+
+        if (!ReferenceEquals(connect, _serverOffset)) return;
+
+        _serverMetadata = facts;
+        GiveFactsToWaitingPlans();
     }
+
+    /// <summary>
+    /// How a connect asks the server for its facts and for its offset from UTC. Seams for tests,
+    /// which have no server to ask. The database facts use <see cref="DatabaseMetadataFetcher"/>.
+    /// </summary>
+    internal Func<string, bool, Task<ServerMetadata>> ServerMetadataFetcher { get; set; }
+        = (connectionString, isAzure) => ServerMetadataService.FetchServerMetadataAsync(connectionString, isAzure);
+
+    internal Func<string?, ServerUtcOffset, Task> ServerUtcOffsetFetcher { get; set; } = FetchServerUtcOffset;
 
     /// <summary>
     /// Starts the offset holder for a new connection. A connect replaces the holder instead of
@@ -226,9 +246,10 @@ public partial class QuerySessionControl : UserControl
 
     /// <summary>
     /// Asks the server it just connected to for its offset from UTC and fills
-    /// <paramref name="target"/> with it. Takes the connection string and the holder rather than
-    /// reading the session's fields, so the answer lands on the connection that asked even if the
-    /// session has reconnected in the meantime. A failed query leaves the holder at zero.
+    /// <paramref name="target"/> with it, then asks for its time zone. Takes the connection string
+    /// and the holder rather than reading the session's fields, so the answer lands on the
+    /// connection that asked even if the session has reconnected in the meantime. A failed offset
+    /// query leaves the holder at zero, and a failed zone query leaves it with the offset alone.
     /// </summary>
     private static async Task FetchServerUtcOffset(string? connectionString, ServerUtcOffset target)
     {
@@ -242,13 +263,60 @@ public partial class QuerySessionControl : UserControl
             var offset = await cmd.ExecuteScalarAsync();
             if (offset is int mins)
                 target.Minutes = mins;
+
+            // The zone, in commands of their own: a failure here leaves the offset set above.
+            await using var editionCmd = new SqlCommand(
+                "SELECT CONVERT(integer, SERVERPROPERTY('EngineEdition'));", conn);
+            if (await editionCmd.ExecuteScalarAsync() is not int edition)
+                return;
+
+            await using var zoneCmd = new SqlCommand(ServerTimeZoneSql(edition, conn.ServerVersion), conn);
+            target.UseTimeZone(await zoneCmd.ExecuteScalarAsync() as string, DateTime.UtcNow);
         }
         catch { }
     }
 
+    /// <summary>
+    /// The query for the server's Windows time zone id. SQL Server 2022 and later, Azure SQL
+    /// Database (engine edition 5), Managed Instance (8) and SQL database in Fabric (12) have
+    /// CURRENT_TIMEZONE_ID(). Naming it on an older version is a compile error, so the version
+    /// chooses. Those read the Windows registry, which fails on Linux and for a login that may not
+    /// run xp_regread.
+    /// </summary>
+    internal static string ServerTimeZoneSql(int engineEdition, string serverVersion)
+    {
+        var hasFunction = engineEdition is 5 or 8 or 12
+            || (int.TryParse(serverVersion.Split('.')[0], out var major) && major >= 16);
+
+        return hasFunction
+            ? @"
+SELECT
+    time_zone_id = CURRENT_TIMEZONE_ID();"
+            : @"
+DECLARE
+    @time_zone_id nvarchar(256);
+
+EXECUTE master.dbo.xp_regread
+    N'HKEY_LOCAL_MACHINE',
+    N'SYSTEM\CurrentControlSet\Control\TimeZoneInformation',
+    N'TimeZoneKeyName',
+    @time_zone_id OUTPUT;
+
+SELECT
+    time_zone_id = @time_zone_id;";
+    }
+
     private async Task FetchDatabaseMetadataAsync()
     {
-        if (_connectionString == null || _serverMetadata == null) return;
+        /* Before the early return: a pick whose login cannot be read has no connection string,
+           and the fetch before it must still not land. The facts held now describe the database
+           before this pick, so they go at once and a failed fetch leaves none (#819). */
+        _databaseMetadataCts?.Cancel();
+        if (_serverMetadata != null)
+            _serverMetadata.Database = null;
+
+        var facts = _serverMetadata;
+        if (_connectionString == null || facts == null) return;
 
         /* The database picker can change again before this lands — Database_SelectionChanged
            calls this on every pick, and nothing stopped an older fetch from landing after a
@@ -256,17 +324,16 @@ public partial class QuerySessionControl : UserControl
            (E7). Same shape as the Query Store grid's own database check
            (QueryStoreGridControl.QsDatabase_SelectionChanged). Cancelled, never disposed: the
            older fetch reads its own token when it wakes, and Token on a disposed source throws. */
-        _databaseMetadataCts?.Cancel();
         var cts = new CancellationTokenSource();
         _databaseMetadataCts = cts;
 
         try
         {
-            var database = await ServerMetadataService.FetchDatabaseMetadataAsync(
-                _connectionString, _serverMetadata.SupportsScopedConfigs, cts.Token);
+            var database = await DatabaseMetadataFetcher(
+                _connectionString, facts, cts.Token);
             if (cts.Token.IsCancellationRequested) return; // superseded — the newer pick owns this
 
-            _serverMetadata.Database = database;
+            facts.Database = database;
         }
         catch (OperationCanceledException)
         {

@@ -309,13 +309,13 @@ public static partial class QueryStoreService
         string intervalWhereClause;
         if (startUtc.HasValue && endUtc.HasValue)
         {
-            intervalWhereClause = "WHERE rsi.start_time >= @rangeStart AND rsi.start_time < @rangeEnd";
+            intervalWhereClause = "WHERE rsi.end_time > @rangeStart AND rsi.start_time < @rangeEnd";
             parameters.Add(new SqlParameter("@rangeStart", startUtc.Value));
             parameters.Add(new SqlParameter("@rangeEnd", endUtc.Value));
         }
         else
         {
-            intervalWhereClause = "WHERE rsi.start_time >= DATEADD(HOUR, -24, GETUTCDATE())";
+            intervalWhereClause = "WHERE rsi.end_time > DATEADD(HOUR, -24, GETUTCDATE())";
         }
 
         var (filterSql, phase2ExecutionTypeClause) = BuildGroupedFilterSql(filter, parameters);
@@ -585,13 +585,13 @@ FROM #top_hashes AS g;
         string intervalWhereClause;
         if (startUtc.HasValue && endUtc.HasValue)
         {
-            intervalWhereClause = "WHERE rsi.start_time >= @rangeStart AND rsi.start_time < @rangeEnd";
+            intervalWhereClause = "WHERE rsi.end_time > @rangeStart AND rsi.start_time < @rangeEnd";
             parameters.Add(new SqlParameter("@rangeStart", startUtc.Value));
             parameters.Add(new SqlParameter("@rangeEnd", endUtc.Value));
         }
         else
         {
-            intervalWhereClause = "WHERE rsi.start_time >= DATEADD(HOUR, -24, GETUTCDATE())";
+            intervalWhereClause = "WHERE rsi.end_time > DATEADD(HOUR, -24, GETUTCDATE())";
         }
 
         var (filterSql, phase2ExecutionTypeClause) = BuildGroupedFilterSql(filter, parameters);

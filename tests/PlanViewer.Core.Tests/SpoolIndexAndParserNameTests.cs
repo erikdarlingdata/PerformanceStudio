@@ -90,6 +90,8 @@ public class SpoolIndexAndParserNameTests
             Suggestion(spool));
     }
 
+    // Known gap: the columns that the expression is computed from are not in the spool's OutputList,
+    // so they are not in INCLUDE and the suggested index may not cover the query.
     [Fact]
     public void ComputeScalarUnderTheSpool_ItsExpressionIsNotIncluded()
     {
@@ -104,10 +106,16 @@ public class SpoolIndexAndParserNameTests
     [Fact]
     public void LookupOnTheSameTable_IsStillOneTable()
     {
+        var seek = RelOp(3, "Index Seek", "Index Seek", "",
+            "<IndexScan Ordered=\"1\"><Object Database=\"[db]\" Schema=\"[dbo]\" Table=\"[t]\" Index=\"[w]\" " +
+            "IndexKind=\"NonClustered\" /></IndexScan>");
+        var lookup = RelOp(4, "Clustered Index Seek", "Clustered Index Seek", "",
+            "<IndexScan Lookup=\"1\" Ordered=\"1\"><Object Database=\"[db]\" Schema=\"[dbo]\" Table=\"[t]\" " +
+            "Index=\"[pk]\" TableReferenceId=\"-1\" IndexKind=\"Clustered\" /></IndexScan>");
         var spool = Spool(
             Seek("Prefix", Col("a")),
             Col("b"),
-            RelOp(2, "Nested Loops", "Inner Join", "", $"<NestedLoops>{Scan(3)}{Scan(4)}</NestedLoops>"));
+            RelOp(2, "Nested Loops", "Inner Join", "", $"<NestedLoops Optimized=\"0\">{seek}{lookup}</NestedLoops>"));
 
         Assert.Equal("CREATE INDEX [a] ON [dbo].[t] ([a]) INCLUDE ([b]);", Suggestion(spool));
     }
@@ -154,6 +162,8 @@ public class SpoolIndexAndParserNameTests
         Assert.Null(Suggestion(spool));
     }
 
+    // SQL Server ignores the schema name on a temp table, so this statement runs in the session that
+    // owns the table, also in the same batch as its CREATE TABLE (checked on SQL Server 2016 and 2022).
     [Fact]
     public void TempTable_IsNamedAsTheQueryNamesIt()
     {
@@ -208,6 +218,16 @@ public class SpoolIndexAndParserNameTests
         var join = AdaptiveJoin(Thread(0, 0, "Nested Loops") + Thread(1, 1, "Hash Match"));
 
         Assert.Equal("Hash Match", Node(Parse(join), 1).ActualJoinType);
+    }
+
+    [Theory]
+    [InlineData("Hash Match", "Nested Loops")]
+    [InlineData("Nested Loops", "Hash Match")]
+    public void ActualJoinType_WhenThreadsThatRanDisagree_IsTheFirstThreads(string first, string second)
+    {
+        var join = AdaptiveJoin(Thread(1, 1, first) + Thread(2, 1, second));
+
+        Assert.Equal(first, Node(Parse(join), 1).ActualJoinType);
     }
 
     [Fact]

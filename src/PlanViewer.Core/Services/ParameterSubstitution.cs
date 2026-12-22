@@ -148,9 +148,15 @@ public static class ParameterSubstitution
             i++;
         }
 
-        return substitutions == 0
-            ? new ParameterSubstitutionResult(statementText, 0)
-            : new ParameterSubstitutionResult(CommentOutOptimizeFor(sb.ToString(), replaced), substitutions);
+        if (substitutions == 0)
+            return new ParameterSubstitutionResult(statementText, 0);
+
+        /* With the declaration list gone, no parameter it named is declared any more, whether or
+           not the statement read it (#817). */
+        if (bodyStart > 0)
+            replaced.UnionWith(FindVariableNames(statementText[..bodyStart]));
+
+        return new ParameterSubstitutionResult(CommentOutOptimizeFor(sb.ToString(), replaced), substitutions);
     }
 
     private readonly record struct Token(int Start, int End, string Text);
@@ -248,14 +254,10 @@ public static class ParameterSubstitution
         return hints;
     }
 
-    /// <summary>
-    /// Comments out each <c>OPTIMIZE FOR (…)</c> hint that names a variable whose reads were given a
-    /// value (#812). Left in place, the hint names a variable the statement no longer has, which is
-    /// error 137 when it is not declared and 322 when it is. The hint's comma goes with it, and a
-    /// hint that is alone in its <c>OPTION</c> takes the whole clause, because <c>OPTION ()</c> does
-    /// not parse.
-    /// </summary>
-    private static string CommentOutOptimizeFor(string text, HashSet<string> replaced)
+    /// <summary>Comments out each <c>OPTIMIZE FOR</c> item whose variable the text no longer has, which
+    /// would be error 137 or 322 (#812, #817). A hint with no item left goes whole, with the comma or the
+    /// <c>OPTION</c> clause that would otherwise be left broken.</summary>
+    private static string CommentOutOptimizeFor(string text, HashSet<string> gone)
     {
         var tokens = Tokenize(text);
         var hints = FindOptimizeForHints(text, tokens);
@@ -264,45 +266,82 @@ public static class ParameterSubstitution
         for (var h = hints.Count - 1; h >= 0; h--)
         {
             var (first, close, _, _) = hints[h];
-            if (close < 0
-                || !tokens.GetRange(first, close - first).Exists(t => replaced.Contains(t.Text)))
+            if (close < 0)
                 continue;
 
-            var before = first > 0 ? tokens[first - 1].Text : "";
-            var after = close + 1 < tokens.Count ? tokens[close + 1].Text : "";
-            int start, end;
+            // The list's items as token ranges. A value is one literal, so every comma separates two.
+            var items = new List<(int First, int Last)>();
+            var itemFirst = first + 3;
+            for (var t = itemFirst; t <= close; t++)
+            {
+                if (t < close && tokens[t].Text != ",")
+                    continue;
 
-            if (after == ",")
-            {
-                start = tokens[first].Start;
-                end = tokens[close + 1].End;
+                if (t > itemFirst)
+                    items.Add((itemFirst, t - 1));
+                itemFirst = t + 1;
             }
-            else if (before == ",")
+
+            bool IsGone(int item) => gone.Contains(tokens[items[item].First].Text);
+
+            var goneCount = 0;
+            for (var item = 0; item < items.Count; item++)
+                goneCount += IsGone(item) ? 1 : 0;
+
+            if (goneCount == 0)
+                continue;
+
+            if (goneCount < items.Count)
             {
-                start = tokens[first - 1].Start;
-                end = tokens[close].End;
-            }
-            else if (before == "(" && after == ")" && first > 1
-                && tokens[first - 2].Text.Equals("OPTION", StringComparison.OrdinalIgnoreCase))
-            {
-                start = tokens[first - 2].Start;
-                end = tokens[close + 1].End;
+                /* Each run of gone items goes with the comma after it, and the run that ends the
+                   list with the comma before it. Last run first, so the positions in front hold. */
+                for (var last = items.Count - 1; last >= 0; last--)
+                {
+                    if (!IsGone(last))
+                        continue;
+
+                    var from = last;
+                    while (from > 0 && IsGone(from - 1))
+                        from--;
+
+                    text = last == items.Count - 1
+                        ? CommentOut(text, tokens[items[from].First - 1].Start, tokens[items[last].Last].End)
+                        : CommentOut(text, tokens[items[from].First].Start, tokens[items[last].Last + 1].End);
+                    last = from;
+                }
             }
             else
             {
-                continue;
+                var before = first > 0 ? tokens[first - 1].Text : "";
+                var after = close + 1 < tokens.Count ? tokens[close + 1].Text : "";
+
+                if (after == ",")
+                    text = CommentOut(text, tokens[first].Start, tokens[close + 1].End);
+                else if (before == ",")
+                    text = CommentOut(text, tokens[first - 1].Start, tokens[close].End);
+                else if (before == "(" && after == ")" && first > 1
+                    && tokens[first - 2].Text.Equals("OPTION", StringComparison.OrdinalIgnoreCase))
+                    text = CommentOut(text, tokens[first - 2].Start, tokens[close + 1].End);
+                else
+                    continue;
             }
 
-            /* A comment marker inside the hint, in a string value for instance, would end the
-               comment early or open one that never ends. */
-            var hint = text[start..end].Replace("*/", "* /").Replace("/*", "/ *");
-            text = text[..start] + "/* " + hint + " */" + text[end..];
             tokens = Tokenize(text);
             hints = FindOptimizeForHints(text, tokens);
             h = hints.Count;
         }
 
         return text;
+    }
+
+    /// <summary>
+    /// Puts a block comment around a span. A comment marker inside it, in a string value for
+    /// instance, would end the comment early or open one that never ends.
+    /// </summary>
+    private static string CommentOut(string text, int start, int end)
+    {
+        var span = text[start..end].Replace("*/", "* /").Replace("/*", "/ *");
+        return text[..start] + "/* " + span + " */" + text[end..];
     }
 
     /// <summary>

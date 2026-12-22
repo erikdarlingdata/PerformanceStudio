@@ -1470,7 +1470,7 @@ SELECT c = COUNT_BIG(*), r = MAX(u.Reputation)  FROM dbo.Badges AS b  JOIN dbo.U
   Logical reads:      60,169 -> N/A
   Memory grant:       12.7 MB -> N/A
   DOP:                8 -> 1
-  Warnings:           1 -> 2  (1 new)
+  Warnings:           1 -> 2
   Missing indexes:    1 -> 0  (1 resolved)
 
   Wait stats:
@@ -1498,7 +1498,7 @@ SELECT E.EmployeeID, O.OrderID, O.OrderDate, O.CustomerID FROM dbo.Employees AS 
   Logical reads:      N/A -> 89,696
   Memory grant:       N/A -> 0.3 MB
   DOP:                1 -> 8
-  Warnings:           2 -> 1  (1 resolved)
+  Warnings:           2 -> 1
   Missing indexes:    0 -> 1  (1 new)
 
   Wait stats:
@@ -1527,7 +1527,7 @@ SELECT [u].* FROM [dbo].[Users] [u] WHERE [u].[DisplayName]=case when getdate()<
   Logical reads:      89,696 -> N/A
   Memory grant:       0.3 MB -> N/A
   DOP:                8 -> 0
-  Warnings:           1 -> 1  (no change)
+  Warnings:           1 -> 1
   Missing indexes:    1 -> 0  (1 resolved)
 
   Wait stats:
@@ -1568,7 +1568,7 @@ select * from dbo . Orders where @0 = year ( OrderDate )
   CPU time:           N/A -> 2ms
   Logical reads:      N/A -> 481
   DOP:                0 -> 1
-  Warnings:           1 -> 1  (no change)
+  Warnings:           1 -> 1
 
 
 ##### convert_implicit_parameter_side_plan.sqlplan vs convert_implicit_plan.sqlplan
@@ -1658,7 +1658,7 @@ SELECT --TOP (40)      u.Id,      u.DisplayName,      b.*  FROM dbo.Users AS u  
   Logical reads:      139,250 -> N/A
   Memory grant:       5.4 MB -> N/A
   DOP:                8 -> 0
-  Warnings:           3 -> 1  (2 resolved)
+  Warnings:           3 -> 1
   Missing indexes:    1 -> 0  (1 resolved)
 
   Wait stats:
@@ -1728,7 +1728,7 @@ BEGIN             SELECT TOP ( 5000 )                  @bmax = [Sequence]       
   Logical reads:      N/A -> 107,117
   Memory grant:       N/A -> 7.2 MB
   DOP:                0 -> 4
-  Warnings:           1 -> 8  (7 new)
+  Warnings:           1 -> 8
 
   Wait stats:
     Plan A: not measured
@@ -1805,7 +1805,7 @@ SELECT * FROM dbo.Test ORDER BY Col1
   CPU time:           50.0s -> N/A
   Memory grant:       4.0 MB -> N/A
   DOP:                8 -> 0
-  Warnings:           2 -> 1  (1 resolved)
+  Warnings:           2 -> 1
 
 --- Statement 2 (only in Plan B) ---
 EXEC dbo.ReproProc @code = N'123'
@@ -1849,7 +1849,7 @@ SELECT COUNT_BIG(*) FROM dbo.Orders WHERE Code = N'123'
   Estimated cost:     0.2696 -> 0.0135  (95.0% cheaper)
   Estimated rows:     1 -> 1  (0.0% more)
   Logical reads:      N/A -> 9
-  Warnings:           1 -> 0  (1 resolved)
+  Warnings:           1 -> 0
 
 --- Statement 4 (only in Plan A) ---
 ;      /* a scan with a residual predicate */     SELECT TOP (10) * FROM dbo.Orders WHERE Amount > 0.5 ORDER BY Amount DESC
@@ -1877,7 +1877,7 @@ select COUNT(*) from [TimeCard].[Cards] as [t] where exists (select 1 from [Time
   Estimated cost:     0.0135 -> 5  (9,999% costlier)
   Estimated rows:     1 -> 1,000  (9,999% more)
   Logical reads:      9 -> N/A
-  Warnings:           0 -> 2  (2 new)
+  Warnings:           0 -> 2
 
 
 ##### implicit_convert_seek_plan.sqlplan vs in_list_dynamic_seek_plan.sqlplan
@@ -1896,7 +1896,7 @@ SELECT * FROM dbo.Users WHERE DisplayName = @d
   CPU time:           N/A -> 6ms
   Memory grant:       N/A -> 1.0 MB
   DOP:                0 -> 1
-  Warnings:           2 -> 0  (2 resolved)
+  Warnings:           2 -> 0
 
 
 ##### in_list_dynamic_seek_plan.sqlplan vs isnull_plan.sqlplan
@@ -2340,7 +2340,7 @@ SELECT COUNT(*) FROM dbo.Posts WHERE YEAR(CreationDate) = 2013
   Logical reads:      4,226,624 -> N/A
   Memory grant:       24.2 MB -> N/A
   DOP:                8 -> 0
-  Warnings:           1 -> 2  (1 new)
+  Warnings:           1 -> 2
 
   Wait stats:
     Plan A:
@@ -2369,7 +2369,7 @@ SELECT * FROM dbo.Users WHERE Reputation > @rep OPTION (OPTIMIZE FOR UNKNOWN)
   CPU time:           N/A -> 0ms
   Logical reads:      N/A -> 4
   DOP:                0 -> 1
-  Warnings:           2 -> 1  (1 resolved)
+  Warnings:           2 -> 1
 
 
 ##### outer_reference_function_aliased_plan.sqlplan vs outer_reference_function_on_scanned_column_plan.sqlplan
@@ -2658,7 +2658,7 @@ SELECT      p.*  FROM dbo.Posts AS p  WHERE p.OwnerUserId = 22656      ORDER BY 
   Physical reads:     181 -> N/A
   Memory grant:       172.1 MB -> N/A
   DOP:                1 -> 0
-  Warnings:           1 -> 1  (no change)
+  Warnings:           1 -> 1
 
   Wait stats:
     Plan A:
@@ -2688,7 +2688,7 @@ SELECT * FROM dbo.HeapTable WHERE col1 = 42
   Physical reads:     N/A -> 18
   Memory grant:       N/A -> 257.0 MB
   DOP:                0 -> 6
-  Warnings:           1 -> 5  (4 new)
+  Warnings:           1 -> 5
   Missing indexes:    0 -> 1  (1 new)
 
   Wait stats:
@@ -2722,7 +2722,7 @@ SELECT COUNT(*)  FROM #NewUsers AS nu  WHERE nu.UserId NOT IN (SELECT ou.UserId 
   Physical reads:     18 -> N/A
   Memory grant:       257.0 MB -> N/A
   DOP:                6 -> 0
-  Warnings:           5 -> 1  (4 resolved)
+  Warnings:           5 -> 1
   Missing indexes:    1 -> 0  (1 resolved)
 
   Wait stats:
@@ -2754,7 +2754,7 @@ SELECT TOP (1) * FROM dbo.Users u JOIN dbo.Posts p ON p.OwnerUserId = u.Id
   CPU time:           N/A -> 498ms
   Logical reads:      N/A -> 4
   DOP:                0 -> 1
-  Warnings:           1 -> 0  (1 resolved)
+  Warnings:           1 -> 0
 
 --- Statement 2 (only in Plan B) ---
 SELECT s.Id FROM dbo.Settings AS s WHERE s.IsActive = 1
@@ -2872,7 +2872,7 @@ SELECT      u.DisplayName,      p.Score      , p.Title      , p.Tags      , p.Bo
   Logical reads:      4,229,245 -> N/A
   Memory grant:       10,597.0 MB -> N/A
   DOP:                8 -> 0
-  Warnings:           6 -> 1  (5 resolved)
+  Warnings:           6 -> 1
   Missing indexes:    1 -> 0  (1 resolved)
 
   Wait stats:
@@ -2919,7 +2919,7 @@ SELECT o.OrderId FROM dbo.Orders AS o JOIN #orders AS t ON t.OrderId = o.OrderId
   CPU time:           N/A -> 0ms
   Logical reads:      N/A -> 1
   DOP:                0 -> 1
-  Warnings:           1 -> 2  (1 new)
+  Warnings:           1 -> 2
 
 --- Statement 3 (only in Plan A) ---
 SELECT COUNT(*) FROM dbo.Orders

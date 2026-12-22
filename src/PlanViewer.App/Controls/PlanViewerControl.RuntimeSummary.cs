@@ -82,8 +82,9 @@ public partial class PlanViewerControl : UserControl
         }
 
         // E7: rename the panel title for estimated plans
-        var isEstimated = statement.QueryTimeStats == null;
-        RuntimeSummaryTitle.Text = isEstimated ? "Predicted Runtime" : "Runtime Summary";
+        // An actual plan can have operator figures and no QueryTimeStats: it has no Elapsed or CPU rows.
+        var isActual = PlanStatements.HasActualStats(statement);
+        RuntimeSummaryTitle.Text = isActual ? "Runtime Summary" : "Predicted Runtime";
 
         var hasSpillInTree = statement.RootNode != null && HasSpillInPlanTree(statement.RootNode);
 
@@ -160,6 +161,14 @@ public partial class PlanViewerControl : UserControl
                     $"{TextFormatter.FormatMemoryGrantKB(mg.GrantedMemoryKB)} granted, {TextFormatter.FormatMemoryGrantKB(mg.MaxUsedMemoryKB)} used ({grantPct:N0}%){spillTag}",
                     grantBrushKey);
             }
+            else if (!isActual && mg.EstimatedDesiredMemoryKB > 0)
+            {
+                // Nothing is granted before the query runs. The same rows and words as HtmlExporter.
+                var desiredKB = mg.EstimatedDesiredMemoryKB;
+                AddRow("Memory (estimated)", $"{TextFormatter.FormatMemoryGrantKB(desiredKB)} desired");
+                if (mg.SerialRequiredMemoryKB > 0 && mg.SerialRequiredMemoryKB != desiredKB)
+                    AddRow("Serial required", TextFormatter.FormatMemoryGrantKB(mg.SerialRequiredMemoryKB));
+            }
             else
             {
                 // #595: a 0 KB grant isn't "0 KB used (100%)" — there was nothing to use a
@@ -209,6 +218,7 @@ public partial class PlanViewerControl : UserControl
         }
         else
         {
+            RuntimeSummaryEmpty.Text = isActual ? "No runtime stats in this plan" : "Estimated plan: no runtime stats";
             RuntimeSummaryEmpty.IsVisible = true;
         }
         SetInsightQuiet(RuntimeSummaryTitle, RuntimeSummaryAccent, grid.Children.Count == 0);
@@ -280,6 +290,8 @@ public partial class PlanViewerControl : UserControl
         // Hardware
         if (m.CpuCount > 0)
             AddRow("Hardware", $"{m.CpuCount} CPUs, {m.PhysicalMemoryMB:N0} MB RAM");
+        else if (m.HardwareUnavailable)
+            AddRow("Hardware", ServerMetadata.NotReadNote);
 
         // Instance settings
         AddRow("MAXDOP", m.MaxDop.ToString());
@@ -289,6 +301,8 @@ public partial class PlanViewerControl : UserControl
         // Database
         if (m.Database != null)
             AddRow("Database", $"{m.Database.Name} (compat {m.Database.CompatibilityLevel})");
+        if (m.Database?.ScopedConfigsUnavailable == true)
+            AddRow("Scoped configs", ServerMetadata.NotReadNote);
 
         ServerContextContent.Children.Add(grid);
         ServerContextBorder.IsVisible = true;

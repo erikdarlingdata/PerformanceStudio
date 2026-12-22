@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient;
@@ -27,6 +28,8 @@ public sealed class IndexInfo
     public long UserScans { get; init; }
     public long UserLookups { get; init; }
     public long UserUpdates { get; init; }
+    /// <summary>The four usage numbers were not read, so none of them means anything.</summary>
+    public bool UsageNotRead { get; init; }
     public int FillFactor { get; init; }
     public bool IsPadded { get; init; }
     public bool AllowRowLocks { get; init; } = true;
@@ -47,6 +50,9 @@ public sealed class IndexInfo
     public IReadOnlyList<string>? GridLevels { get; init; }
     public int? CellsPerObject { get; init; }
     public int? BucketCount { get; init; }
+    public bool IsUniqueConstraint { get; init; }
+    /// <summary>sys.tables.durability_desc of a memory-optimized table, null for any other table.</summary>
+    public string? MemoryOptimizedDurability { get; init; }
 }
 
 public sealed class ColumnInfo
@@ -69,7 +75,32 @@ public sealed class ColumnInfo
 /// </summary>
 public static class SchemaQueryService
 {
-    private const string IndexQuery = @"
+    /* sys.dm_db_index_usage_stats needs VIEW SERVER STATE and nothing else here does, so the
+       query has a second form that leaves it out and returns NULL for the four usage columns.
+       Both forms read sys.dm_db_partition_stats, which still needs VIEW DATABASE STATE. */
+    internal const string IndexQuery =
+        IndexQueryStart + UsageColumns + IndexQueryColumns + UsageJoin + IndexQueryEnd;
+
+    internal const string IndexQueryWithoutUsage =
+        IndexQueryStart + NoUsageColumns + IndexQueryColumns + IndexQueryEnd;
+
+    private const string UsageColumns = @"
+    ISNULL(us.user_seeks, 0) AS user_seeks,
+    ISNULL(us.user_scans, 0) AS user_scans,
+    ISNULL(us.user_lookups, 0) AS user_lookups,
+    ISNULL(us.user_updates, 0) AS user_updates,";
+
+    private const string NoUsageColumns = @"
+    CAST(NULL AS bigint) AS user_seeks,
+    CAST(NULL AS bigint) AS user_scans,
+    CAST(NULL AS bigint) AS user_lookups,
+    CAST(NULL AS bigint) AS user_updates,";
+
+    private const string UsageJoin = @"
+LEFT JOIN sys.dm_db_index_usage_stats AS us
+    ON us.object_id = i.object_id AND us.index_id = i.index_id AND us.database_id = DB_ID()";
+
+    private const string IndexQueryStart = @"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 SELECT
     i.name AS index_name,
@@ -81,6 +112,9 @@ SELECT
         FROM sys.index_columns AS ic2
         JOIN sys.columns AS c ON c.object_id = ic2.object_id AND c.column_id = ic2.column_id
         WHERE ic2.object_id = i.object_id AND ic2.index_id = i.index_id AND ic2.is_included_column = 0
+        /* A partitioning column that SQL Server added to the index has key_ordinal 0 and is not
+           a key. XML and spatial index columns have key_ordinal 0 too, and stay. */
+        AND (ic2.key_ordinal > 0 OR ic2.partition_ordinal = 0)
         ORDER BY ic2.key_ordinal
         FOR XML PATH(''), TYPE
     ).value('.', 'nvarchar(max)'), 1, 2, '') AS key_columns,
@@ -94,12 +128,10 @@ SELECT
     ).value('.', 'nvarchar(max)'), 1, 2, ''), '') AS include_columns,
     i.filter_definition,
     p.row_count,
-    CAST(ROUND(p.reserved_page_count * 8.0 / 1024, 2) AS float) AS size_mb,
-    ISNULL(us.user_seeks, 0) AS user_seeks,
-    ISNULL(us.user_scans, 0) AS user_scans,
-    ISNULL(us.user_lookups, 0) AS user_lookups,
-    ISNULL(us.user_updates, 0) AS user_updates,
-    CAST(i.fill_factor AS int),
+    CAST(ROUND(p.reserved_page_count * 8.0 / 1024, 2) AS float) AS size_mb,";
+
+    private const string IndexQueryColumns = @"
+    CAST(i.fill_factor AS int) AS fill_factor,
     i.is_padded,
     i.allow_row_locks,
     i.allow_page_locks,
@@ -120,8 +152,12 @@ SELECT
     st.level_3_grid_desc,
     st.level_4_grid_desc,
     st.cells_per_object,
-    hi.bucket_count
+    hi.bucket_count,
+    i.is_unique_constraint,
+    CASE WHEN tb.is_memory_optimized = 1 THEN tb.durability_desc END AS memory_optimized_durability
 FROM sys.indexes AS i
+LEFT JOIN sys.tables AS tb
+    ON tb.object_id = i.object_id
 CROSS APPLY (
     SELECT ISNULL(SUM(ps.row_count), 0) AS row_count,
            ISNULL(SUM(ps.reserved_page_count), 0) AS reserved_page_count,
@@ -129,9 +165,9 @@ CROSS APPLY (
     FROM sys.dm_db_partition_stats AS ps
     JOIN sys.partitions AS pt ON pt.partition_id = ps.partition_id
     WHERE ps.object_id = i.object_id AND ps.index_id = i.index_id
-) AS p
-LEFT JOIN sys.dm_db_index_usage_stats AS us
-    ON us.object_id = i.object_id AND us.index_id = i.index_id AND us.database_id = DB_ID()
+) AS p";
+
+    private const string IndexQueryEnd = @"
 LEFT JOIN sys.partition_schemes AS psch
     ON psch.data_space_id = i.data_space_id
 LEFT JOIN sys.index_columns AS pic
@@ -197,15 +233,44 @@ SELECT OBJECT_DEFINITION(OBJECT_ID(@objectName));";
     public static async Task<IReadOnlyList<IndexInfo>> FetchIndexesAsync(
         string connectionString, string objectName, string? database = null, CancellationToken ct = default)
     {
-        var results = new List<IndexInfo>();
-
         await using var conn = new SqlConnection(ConnectionStringFor(connectionString, database));
         await conn.OpenAsync(ct);
 
-        await using var cmd = new SqlCommand(IndexQuery, conn);
-        cmd.CommandTimeout = 10;
-        cmd.Parameters.AddWithValue("@objectName", objectName);
+        return await ReadIndexesAsync(query =>
+        {
+            var cmd = new SqlCommand(query, conn) { CommandTimeout = 10 };
+            cmd.Parameters.AddWithValue("@objectName", objectName);
+            return cmd;
+        }, ct);
+    }
 
+    /// <summary>"VIEW SERVER STATE permission was denied", or PERFORMANCE STATE from 2022.</summary>
+    private const int ServerStateDenied = 300;
+
+    /// <summary>
+    /// The reads of <see cref="FetchIndexesAsync"/>. A login that may not read the usage numbers
+    /// still gets the indexes, each marked <see cref="IndexInfo.UsageNotRead"/>.
+    /// </summary>
+    internal static async Task<IReadOnlyList<IndexInfo>> ReadIndexesAsync(
+        Func<string, DbCommand> createCommand, CancellationToken ct)
+    {
+        try
+        {
+            return await ReadIndexRowsAsync(createCommand, IndexQuery, ct);
+        }
+        catch (SqlException ex) when (ex.Number == ServerStateDenied
+            && !CancellationHelper.IsCancellation(ex, ct))
+        {
+            return await ReadIndexRowsAsync(createCommand, IndexQueryWithoutUsage, ct);
+        }
+    }
+
+    private static async Task<List<IndexInfo>> ReadIndexRowsAsync(
+        Func<string, DbCommand> createCommand, string query, CancellationToken ct)
+    {
+        var results = new List<IndexInfo>();
+
+        await using var cmd = createCommand(query);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
 
         while (await reader.ReadAsync(ct))
@@ -221,10 +286,11 @@ SELECT OBJECT_DEFINITION(OBJECT_ID(@objectName));";
                 FilterDefinition = reader.IsDBNull(6) ? null : reader.GetString(6),
                 RowCount = reader.GetInt64(7),
                 SizeMB = reader.GetDouble(8),
-                UserSeeks = reader.GetInt64(9),
-                UserScans = reader.GetInt64(10),
-                UserLookups = reader.GetInt64(11),
-                UserUpdates = reader.GetInt64(12),
+                UsageNotRead = reader.IsDBNull(9),
+                UserSeeks = reader.IsDBNull(9) ? 0 : reader.GetInt64(9),
+                UserScans = reader.IsDBNull(10) ? 0 : reader.GetInt64(10),
+                UserLookups = reader.IsDBNull(11) ? 0 : reader.GetInt64(11),
+                UserUpdates = reader.IsDBNull(12) ? 0 : reader.GetInt64(12),
                 FillFactor = reader.GetInt32(13),
                 IsPadded = reader.GetBoolean(14),
                 AllowRowLocks = reader.GetBoolean(15),
@@ -244,7 +310,9 @@ SELECT OBJECT_DEFINITION(OBJECT_ID(@objectName));";
                     ? null
                     : new[] { reader.GetString(29), reader.GetString(30), reader.GetString(31), reader.GetString(32) },
                 CellsPerObject = reader.IsDBNull(33) ? null : reader.GetInt32(33),
-                BucketCount = reader.IsDBNull(34) ? null : reader.GetInt32(34)
+                BucketCount = reader.IsDBNull(34) ? null : reader.GetInt32(34),
+                IsUniqueConstraint = reader.GetBoolean(35),
+                MemoryOptimizedDurability = reader.IsDBNull(36) ? null : reader.GetString(36)
             });
         }
 

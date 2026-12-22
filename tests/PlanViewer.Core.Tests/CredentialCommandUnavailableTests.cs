@@ -9,6 +9,8 @@ namespace PlanViewer.Core.Tests;
 /// alternatives. Before, Linux got the in-memory store: `credential add` printed "Credential saved"
 /// and the next planview run had nothing. Dropping the command instead would turn every
 /// `credential ...` line into the parser's "Unrecognized command" error.
+///
+/// <para>In the shared collection because these tests swap the process-wide Console.Error.</para>
 /// </summary>
 [Collection("EntraInteractiveAuth process-wide state")]
 public sealed class CredentialCommandUnavailableTests

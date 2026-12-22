@@ -39,13 +39,26 @@ public partial class QueryStoreOverviewControl : UserControl
     /// token (<see cref="_cts"/> stays non-null after a load succeeds, so it cannot answer that on
     /// its own).
     ///
-    /// <para>By identity rather than a flag because the two overlap on every ordinary load: loading
-    /// the slicer raises RangeChanged, whose handler cancels the load's token and runs the long
-    /// metrics phase on a token of its own, while the cancelled load unwinds and reaches its
-    /// <c>finally</c> first. A flag cleared there would say nothing is running for the whole of
-    /// the slowest phase — exactly when a switch away is likeliest.</para>
+    /// <para>By identity rather than a flag because the two can overlap: a range picked while a load
+    /// is reading its metrics cancels that load's token and runs the long phase again on a token of
+    /// its own, and the cancelled load then unwinds. A flag cleared there would say nothing is
+    /// running for the whole of the slowest phase — exactly when a switch away is likeliest.
+    /// Only the run named here may clear the loading bar.</para>
     /// </summary>
     private CancellationTokenSource? _runningCts;
+
+    /// <summary>
+    /// The token source of the load that has not reached its metrics yet. While it is the current
+    /// one, a range change is only recorded: the load reads the range when it gets there.
+    /// </summary>
+    private CancellationTokenSource? _loadingSlicerCts;
+
+    /// <summary>
+    /// Completes when the newest load or refresh has ended. A load that was replaced waits for it,
+    /// because its caller takes the load's end as the end of the loading (the session clears its
+    /// status strip then).
+    /// </summary>
+    private Task _newestRun = Task.CompletedTask;
 
     /// <summary>
     /// The token of the load or refresh that started most recently, or a token that is never
@@ -71,6 +84,10 @@ public partial class QueryStoreOverviewControl : UserControl
     private List<DatabaseTimeSlice> _timeSlices = new();
     private List<DatabaseWaitAmountTimeSlice> _waitSlices = new();
     private List<string> _activeDbs = new();
+
+    /* Databases the last fetch could not read, by the phase that could not read them. */
+    private List<(string Database, string Error)> _unreadMetrics = new();
+    private List<(string Database, string Error)> _unreadTimeSlices = new();
 
     private DateTime _slicerStartUtc;
     private DateTime _slicerEndUtc;
@@ -103,6 +120,16 @@ public partial class QueryStoreOverviewControl : UserControl
 
     public event EventHandler<DrillDownEventArgs>? DrillDownRequested;
 
+    /* Test seams: each stands in for one of the four fetches, so a test can hold a phase open or
+       fail a database without a server. */
+    internal Func<CancellationToken, Task<List<DatabaseQueryStoreState>>> FetchStates { get; set; }
+    internal Func<List<string>, CancellationToken,
+        Task<(List<DatabaseTimeSlice> Slices, List<(string Database, string Error)> Errors)>> FetchTimeSlices { get; set; }
+    internal Func<List<string>, DateTime, DateTime, CancellationToken,
+        Task<(List<DatabaseMetrics> Metrics, List<(string Database, string Error)> Errors)>> FetchMetrics { get; set; }
+    internal Func<List<string>, DateTime, DateTime, CancellationToken,
+        Task<(List<DatabaseWaitAmountTimeSlice> Slices, List<(string Database, string Error)> Errors)>> FetchWaits { get; set; }
+
     public QueryStoreOverviewControl(ServerConnection serverConnection,
         ICredentialService credentialService, ServerUtcOffset serverOffset,
         int maxDop = 8, int? topN = null, bool supportsWaitStats = true)
@@ -112,6 +139,14 @@ public partial class QueryStoreOverviewControl : UserControl
         _serverOffset = serverOffset;
         _masterConnectionString = serverConnection.GetConnectionString(credentialService, "master");
         _maxDop = maxDop;
+
+        FetchStates = ct => QueryStoreOverviewService.FetchAllStatesAsync(_masterConnectionString, _maxDop, ct);
+        FetchTimeSlices = (databases, ct) => QueryStoreOverviewService.FetchAllTimeSlicesAsync(
+            _masterConnectionString, databases, _daysBack, _maxDop, ct);
+        FetchMetrics = (databases, start, end, ct) => QueryStoreOverviewService.FetchAllMetricsAsync(
+            _masterConnectionString, databases, start, end, _maxDop, ct);
+        FetchWaits = (databases, start, end, ct) => QueryStoreOverviewService.FetchAllWaitStatsWithErrorsAsync(
+            _masterConnectionString, databases, start, end, _maxDop, ct);
 
         var userSettings = AppSettingsService.Load();
         _topN = topN ?? userSettings.MultiQsTopDbCount;
@@ -167,6 +202,8 @@ public partial class QueryStoreOverviewControl : UserControl
             _runningCts = null;
             _cts?.Cancel();
             _cts = null;
+            // The runs just cancelled no longer own the bar, so it is put away here.
+            LoadingBar.IsIndeterminate = false;
         };
 
         /* The session detaches this control's whole host when the user switches to another
@@ -216,36 +253,49 @@ public partial class QueryStoreOverviewControl : UserControl
 
     public async Task LoadAsync()
     {
-        _cts?.Cancel();
+        var previous = _cts;
         var cts = new CancellationTokenSource();
         _cts = cts;
         _runningCts = cts;
+        _loadingSlicerCts = cts;
         var ct = cts.Token;
-
-        await Dispatcher.UIThread.InvokeAsync(() =>
-        {
-            LoadingBar.IsIndeterminate = true;
-            // A badge left over from the last attempt is not about this one.
-            ClearRefreshError();
-        });
+        var done = new TaskCompletionSource();
+        _newestRun = done.Task;
 
         try
         {
+            /* Cancelled only now that this run is the registered one: the cancelled run can carry
+               on inside Cancel(), and it has to see that it was replaced. Inside the try, because a
+               cancel callback that throws must not leave done unfinished. */
+            previous?.Cancel();
+
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                LoadingBar.IsIndeterminate = true;
+                // A badge left over from the last attempt is not about this one.
+                ClearRefreshError();
+            });
+
             // Phase 1: Get states
-            var states = await QueryStoreOverviewService.FetchAllStatesAsync(
-                _masterConnectionString, _maxDop, ct);
+            var states = await FetchStates(ct);
 
-            await Dispatcher.UIThread.InvokeAsync(() => ApplyStates(states));
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                // States that land after their load was replaced are neither drawn nor kept.
+                ct.ThrowIfCancellationRequested();
+                ApplyStates(states);
 
-            // Phase 2: Get time slices for active databases (cache the list)
-            _activeDbs = _states
-                .Where(s => s.State.HasReadableData())
-                .Select(s => s.DatabaseName).ToList();
+                // Phase 2: Get time slices for active databases (cache the list)
+                _activeDbs = _states
+                    .Where(s => s.State.HasReadableData())
+                    .Select(s => s.DatabaseName).ToList();
+            });
 
             if (_activeDbs.Count == 0) return;
 
-            _timeSlices = await QueryStoreOverviewService.FetchAllTimeSlicesAsync(
-                _masterConnectionString, _activeDbs, _daysBack, _maxDop, ct);
+            var (timeSlices, unread) = await FetchTimeSlices(_activeDbs, ct);
+            ct.ThrowIfCancellationRequested();
+            _timeSlices = timeSlices;
 
             // Consolidate time slices across databases into QueryStoreTimeSlice for the slicer
             var consolidated = _timeSlices
@@ -265,7 +315,8 @@ public partial class QueryStoreOverviewControl : UserControl
                 .ToList();
 
             /* Captured before LoadData, because LoadData resets the selection and raises
-               RangeChanged — and these two fields are what that handler writes.
+               RangeChanged — and these two fields are what that handler writes. They hold the
+               newest range the user picked, one picked while this load was running included.
 
                Asking for this view always reloads it, which is the only way it ever refreshes: it
                has no timer. So a reload has to keep the range the user dragged to, or coming back
@@ -277,8 +328,14 @@ public partial class QueryStoreOverviewControl : UserControl
 
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
+                // A newer load can start while this one waits for the UI thread.
+                ct.ThrowIfCancellationRequested();
+                _unreadTimeSlices = unread;
+                UpdateUnreadNotice();
                 OverviewTimeSlicer.LoadData(consolidated, "cpu", previousStart, previousEnd);
                 _loaded = true;
+                // From here on a range change replaces this load's last phase.
+                if (ReferenceEquals(_loadingSlicerCts, cts)) _loadingSlicerCts = null;
             });
 
             // Phase 3: Metrics and wait stats for selected time range
@@ -288,9 +345,8 @@ public partial class QueryStoreOverviewControl : UserControl
         {
             /* Not a failure, and not worth a word. The caller puts this control's outcome on the
                session's status strip, where "A task was canceled." says nothing about which task —
-               and the thing that cancelled it is a later load already in flight, which will report
-               for itself. Loading the slicer is one of the cancellers: it raises RangeChanged,
-               whose handler takes the token over to run the same last phase.
+               and the thing that cancelled it is a later load or a range change, which reports
+               for itself, or a detach.
 
                The token decides, not the exception type. A cancel that lands while the server is
                still running a query comes back from SqlClient as a SqlException ("Operation
@@ -299,13 +355,25 @@ public partial class QueryStoreOverviewControl : UserControl
         }
         finally
         {
-            /* Only if the claim is still this run's. Loading the slicer hands the token to
-               OnSlicerRangeChanged, so on the ordinary path this run unwinds while the refresh it
-               started is only beginning its slowest phase — and that refresh's claim is the one
-               that has to survive. */
-            if (ReferenceEquals(_runningCts, cts)) _runningCts = null;
-            await Dispatcher.UIThread.InvokeAsync(() => LoadingBar.IsIndeterminate = false);
+            if (ReferenceEquals(_loadingSlicerCts, cts)) _loadingSlicerCts = null;
+            done.SetResult();
+
+            // Replaced: this load is not over for its caller until what replaced it is.
+            while (!_newestRun.IsCompleted)
+                await _newestRun;
+
+            await Dispatcher.UIThread.InvokeAsync(() => EndRun(cts));
         }
+    }
+
+    /// <summary>
+    /// Puts the loading bar away for the run that owns it. A run that was replaced owns nothing.
+    /// </summary>
+    private void EndRun(CancellationTokenSource run)
+    {
+        if (!ReferenceEquals(_runningCts, run)) return;
+        _runningCts = null;
+        LoadingBar.IsIndeterminate = false;
     }
 
     private async Task RefreshMetricsAndWaitStatsAsync(CancellationToken ct)
@@ -313,36 +381,61 @@ public partial class QueryStoreOverviewControl : UserControl
         if (_activeDbs.Count == 0) return;
 
         await Dispatcher.UIThread.InvokeAsync(() => LoadingBar.IsIndeterminate = true);
-        try
+
+        var (metrics, unread) = await FetchMetrics(_activeDbs, _slicerStartUtc, _slicerEndUtc, ct);
+
+        if (_supportsWaitStats)
         {
-            var metrics = await QueryStoreOverviewService.FetchAllMetricsAsync(
-                _masterConnectionString, _activeDbs, _slicerStartUtc, _slicerEndUtc, _maxDop, ct);
-
-            if (_supportsWaitStats)
-            {
-                var (slices, errors) = await QueryStoreOverviewService.FetchAllWaitStatsWithErrorsAsync(
-                    _masterConnectionString, _activeDbs, _slicerStartUtc, _slicerEndUtc, _maxDop, ct);
-                _waitSlices = slices;
-
-                await Dispatcher.UIThread.InvokeAsync(() => UpdateWaitStatsWarning(errors));
-            }
-            else
-            {
-                _waitSlices.Clear();
-                await Dispatcher.UIThread.InvokeAsync(() =>
-                    UpdateWaitStatsWarning(new List<(string Database, string Error)>()));
-            }
+            var (slices, errors) = await FetchWaits(_activeDbs, _slicerStartUtc, _slicerEndUtc, ct);
+            ct.ThrowIfCancellationRequested();
+            _waitSlices = slices;
 
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
-                ApplyMetrics(metrics);
-                DrawWaitStatsChart();
+                ct.ThrowIfCancellationRequested();
+                UpdateWaitStatsWarning(errors);
             });
         }
-        finally
+        else
         {
-            await Dispatcher.UIThread.InvokeAsync(() => LoadingBar.IsIndeterminate = false);
+            _waitSlices.Clear();
+            await Dispatcher.UIThread.InvokeAsync(() =>
+                UpdateWaitStatsWarning(new List<(string Database, string Error)>()));
         }
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            ct.ThrowIfCancellationRequested();
+            _unreadMetrics = unread;
+            UpdateUnreadNotice();
+            ApplyMetrics(metrics);
+            DrawWaitStatsChart();
+        });
+    }
+
+    /// <summary>
+    /// Names the databases that could not be read. They have no bar and are in no total, so without
+    /// this an unread database looks the same as one that did nothing.
+    /// </summary>
+    private void UpdateUnreadNotice()
+    {
+        var lines = new List<string>();
+        var details = new List<string>();
+
+        void Add(string leftOutOf, List<(string Database, string Error)> unread)
+        {
+            if (unread.Count == 0) return;
+            var ordered = unread.OrderBy(u => u.Database, StringComparer.OrdinalIgnoreCase).ToList();
+            lines.Add($"Not read, left out of the {leftOutOf}: {string.Join(", ", ordered.Select(u => u.Database))}");
+            details.AddRange(ordered.Select(u => $"[{u.Database}] {u.Error}"));
+        }
+
+        Add("cards", _unreadMetrics);
+        Add("time slicer totals", _unreadTimeSlices);
+
+        UnreadNotice.Text = string.Join("\n", lines);
+        UnreadNotice.IsVisible = lines.Count > 0;
+        ToolTip.SetTip(UnreadNotice, lines.Count > 0 ? string.Join("\n", lines.Concat(details)) : null);
     }
 
     /// <summary>
@@ -407,19 +500,26 @@ public partial class QueryStoreOverviewControl : UserControl
         _slicerStartUtc = e.StartUtc;
         _slicerEndUtc = e.EndUtc;
 
+        /* A load that has not reached its metrics yet uses the range just recorded, the one its own
+           slicer load raises included. Cancelling it here would lose its states and time slices. */
+        if (_loadingSlicerCts != null && ReferenceEquals(_loadingSlicerCts, _cts)) return;
+
         // Don't dispose the previous CTS — the in-flight refresh still holds its token.
         // Cancel signals the previous run; GC reclaims the source after both runs unwind.
         // This is the control's rule, not this site's: LoadAsync and the detach handler cancel
         // the same way, because a create-once view means any of the three can be the one that
         // pulls the source out from under a run that is still using it.
-        _cts?.Cancel();
+        var previous = _cts;
         var newCts = new CancellationTokenSource();
         _cts = newCts;
         _runningCts = newCts;
+        var done = new TaskCompletionSource();
+        _newestRun = done.Task;
 
-        ClearRefreshError();
         try
         {
+            previous?.Cancel(); // after the lines above and inside the try, as in LoadAsync
+            ClearRefreshError();
             await RefreshMetricsAndWaitStatsAsync(newCts.Token);
         }
         catch (Exception ex) when (CancellationHelper.IsCancellation(ex, newCts.Token))
@@ -432,7 +532,8 @@ public partial class QueryStoreOverviewControl : UserControl
         }
         finally
         {
-            if (ReferenceEquals(_runningCts, newCts)) _runningCts = null;
+            EndRun(newCts);
+            done.SetResult();
         }
     }
 

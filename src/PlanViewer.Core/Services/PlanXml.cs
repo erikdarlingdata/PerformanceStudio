@@ -91,6 +91,27 @@ internal static class PlanXml
     }
 
     /// <summary>
+    /// Reads plan XML from a stream that has no length to check first, such as standard input. It
+    /// finds the encoding as <see cref="ReadFileAsync"/> does and keeps the same two limits.
+    /// </summary>
+    internal static async Task<string> ReadStreamAsync(Stream input, CancellationToken cancellationToken = default)
+    {
+        using var bytes = new MemoryStream();
+        var buffer = new byte[81920];
+        int read;
+        while ((read = await input.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            if (bytes.Length + read > MaxFileBytes)
+                throw TooLarge();
+            bytes.Write(buffer, 0, read);
+        }
+
+        bytes.Position = 0;
+        using var reader = new StreamReader(bytes, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return await ReadLimitedAsync(reader, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Reads <paramref name="reader"/> to its end, and throws the "too large" <see cref="XmlException"/>
     /// as soon as it has more than <see cref="MaxCharacters"/> characters, without reading the rest.
     /// For standard input, which has no length to check first.

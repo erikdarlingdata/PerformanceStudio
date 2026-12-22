@@ -53,7 +53,9 @@ public partial class QueryStoreOverviewControl : UserControl
         if (chartH <= 0) return;
 
         // Consolidate: sum ALL wait ratios per database per hour (ignore wait category)
+        var unread = _unreadMetrics.Select(u => u.Database).ToHashSet();
         var dbHourData = _waitSlices
+            .Where(s => !unread.Contains(s.DatabaseName)) // left out here as they are from the cards
             .GroupBy(s => new { s.DatabaseName, s.IntervalStartUtc })
             .Select(g => (Db: g.Key.DatabaseName, Hour: g.Key.IntervalStartUtc, Total: g.Sum(x => x.WaitAmountHours)))
             .ToList();
@@ -153,7 +155,7 @@ public partial class QueryStoreOverviewControl : UserControl
 
         // X-axis labels at day boundaries (midnight in the display mode)
         var labelBrush = new SolidColorBrush(Color.Parse("#E4E6EB"));
-        foreach (var i in DayBoundaries.Indices(allHours, _serverOffset.Minutes))
+        foreach (var i in DayBoundaries.Indices(allHours, _serverOffset))
         {
             var xDay = i * stepX;
             WaitStatsCanvas.Children.Add(new Line
@@ -167,7 +169,7 @@ public partial class QueryStoreOverviewControl : UserControl
             });
             var tb = new TextBlock
             {
-                Text = TimeDisplayHelper.FormatForDisplay(allHours[i], _serverOffset.Minutes, "MM/dd"),
+                Text = TimeDisplayHelper.FormatForDisplay(allHours[i], _serverOffset, "MM/dd"),
                 FontSize = 8,
                 Foreground = labelBrush,
             };

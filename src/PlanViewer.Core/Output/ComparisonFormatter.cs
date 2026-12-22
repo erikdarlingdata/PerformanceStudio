@@ -73,7 +73,8 @@ public static class ComparisonFormatter
 
             if (match.A != null && match.B != null)
             {
-                statements.Add(BuildStatement(match.A, match.B, index, provider));
+                statements.Add(BuildStatement(
+                    match.A, match.B, index, planA.SqlServerBuild, planB.SqlServerBuild, provider));
                 matchedPairs.Add((match.A, match.B));
             }
             else if (match.A != null)
@@ -202,7 +203,8 @@ public static class ComparisonFormatter
         };
 
     private static ComparisonStatement BuildStatement(
-        StatementResult a, StatementResult b, int index, IFormatProvider provider)
+        StatementResult a, StatementResult b, int index,
+        string? aBuild, string? bBuild, IFormatProvider provider)
     {
         var metrics = new List<ComparisonMetric>();
 
@@ -276,16 +278,24 @@ public static class ComparisonFormatter
             });
         }
 
-        // Warning and missing index counts
-        AddCount(metrics, "Warnings", CountWarnings(a), CountWarnings(b), provider);
+        /* Warning and missing index counts. Some findings need runtime figures (spills, row estimate
+           mismatches) and some are raised only without them, so between an actual and an estimated
+           statement a difference in the warning count is not a change to claim. The findings need
+           operator figures, so those are the test here, and not the query times that the waits
+           below and the page note go by. */
+        AddCount(metrics, "Warnings", CountWarnings(a), CountWarnings(b), provider,
+            comparable: aHasRuntime == bHasRuntime);
         AddCount(metrics, "Missing indexes", a.MissingIndexes.Count, b.MissingIndexes.Count, provider);
 
         var orderedWaitsA = a.WaitStats.OrderByDescending(w => w.WaitTimeMs).ToList();
         var orderedWaitsB = b.WaitStats.OrderByDescending(w => w.WaitTimeMs).ToList();
 
-        // Waits are runtime figures too. A side that lists some has measured them.
-        var aMeasuredWaits = aHasRuntime || orderedWaitsA.Count > 0;
-        var bMeasuredWaits = bHasRuntime || orderedWaitsB.Count > 0;
+        /* Waits are runtime figures too, but operator runtime data does not show that the server
+           records them. A side that lists some has measured them. A side that lists none measured
+           them only when it has the statement's query times and its build writes wait stats: the
+           plan XML leaves the element out when there is no wait to report. */
+        var aMeasuredWaits = orderedWaitsA.Count > 0 || (a.QueryTime != null && RecordsWaitStats(aBuild));
+        var bMeasuredWaits = orderedWaitsB.Count > 0 || (b.QueryTime != null && RecordsWaitStats(bBuild));
 
         var (netDirection, netBasis) = NetOf(a, b);
 
@@ -297,7 +307,9 @@ public static class ComparisonFormatter
             Metrics = metrics,
             OrderedWaitsA = orderedWaitsA,
             OrderedWaitsB = orderedWaitsB,
-            Waits = MergeWaits(orderedWaitsA, orderedWaitsB, aMeasuredWaits, bMeasuredWaits, provider),
+            Waits = MergeWaits(orderedWaitsA, orderedWaitsB,
+                type => aMeasuredWaits && RecordsWaitType(aBuild, type),
+                type => bMeasuredWaits && RecordsWaitType(bBuild, type), provider),
             NetDirection = netDirection,
             NetBasis = netBasis
         };
@@ -405,8 +417,11 @@ public static class ComparisonFormatter
     /// A count of findings. No percentage: one warning becoming three is not usefully "200% more",
     /// and a chip saying so would be the loudest thing on a card that has real percentages on it.
     /// </summary>
+    /// <param name="comparable">False when the two counts do not come from the same kind of plan.
+    /// Both are shown and no change is claimed.</param>
     private static void AddCount(
-        List<ComparisonMetric> metrics, string label, int countA, int countB, IFormatProvider provider)
+        List<ComparisonMetric> metrics, string label, int countA, int countB, IFormatProvider provider,
+        bool comparable = true)
     {
         if (countA == 0 && countB == 0) return;
 
@@ -423,8 +438,10 @@ public static class ComparisonFormatter
             ValueB = countB,
             DisplayA = countA.ToString(provider),
             DisplayB = countB.ToString(provider),
-            DeltaLabel = deltaLabel,
-            Direction = DirectionOf(countA, countB, ComparisonPolarity.LowerIsBetter),
+            DeltaLabel = comparable ? deltaLabel : null,
+            Direction = comparable
+                ? DirectionOf(countA, countB, ComparisonPolarity.LowerIsBetter)
+                : ComparisonDirection.Neutral,
             Polarity = ComparisonPolarity.LowerIsBetter
         });
     }
@@ -448,12 +465,12 @@ public static class ComparisonFormatter
 
     /// <summary>
     /// Pairs the two plans' waits by type for a side-by-side view. Plan A's waits keep their order,
-    /// longest first; types only Plan B waited on follow, in theirs. A side that measured no waits
-    /// reads "not measured", and nothing is claimed to be new or eliminated against it.
+    /// longest first; types only Plan B waited on follow, in theirs. A side that did not measure a
+    /// type reads "not measured", and nothing is claimed to be new or eliminated against it.
     /// </summary>
     private static List<ComparisonWait> MergeWaits(
         IReadOnlyList<WaitStatResult> orderedA, IReadOnlyList<WaitStatResult> orderedB,
-        bool aMeasured, bool bMeasured, IFormatProvider provider)
+        Func<string, bool> aMeasured, Func<string, bool> bMeasured, IFormatProvider provider)
     {
         var totalsA = TotalsByType(orderedA);
         var totalsB = TotalsByType(orderedB);
@@ -464,7 +481,8 @@ public static class ComparisonFormatter
         foreach (var wait in orderedA.Concat(orderedB))
         {
             if (seen.Add(wait.WaitType))
-                waits.Add(BuildWait(wait.WaitType, totalsA, totalsB, aMeasured, bMeasured, provider));
+                waits.Add(BuildWait(wait.WaitType, totalsA, totalsB,
+                    aMeasured(wait.WaitType), bMeasured(wait.WaitType), provider));
         }
 
         return waits;
@@ -481,6 +499,9 @@ public static class ComparisonFormatter
     {
         var hasA = totalsA.TryGetValue(waitType, out var msA);
         var hasB = totalsB.TryGetValue(waitType, out var msB);
+        // A side that lists the type measured it, whatever its build says.
+        aMeasured |= hasA;
+        bMeasured |= hasB;
 
         string? deltaLabel = null;
         double? deltaPercent = null;
@@ -780,14 +801,54 @@ public static class ComparisonFormatter
         Operators(root).Any(node => node.ActualRows != null);
 
     /// <summary>
-    /// The warnings the analysis summary counts for one statement: its own and its operators',
-    /// without suppressed findings (#651). The "Wait: X" findings are left out, because each wait
-    /// has a row of its own.
+    /// The warnings of one statement: its own and its operators', without suppressed findings
+    /// (#651). The analysis summary also counts the "Wait: X" findings. They are left out here,
+    /// because each wait has a row of its own, so the two counts differ for a plan with waits.
     /// </summary>
     private static int CountWarnings(StatementResult statement) =>
         statement.Warnings
             .Concat(Operators(statement.OperatorTree).SelectMany(node => node.Warnings))
             .Count(w => !w.IsSuppressed && !w.Type.StartsWith("Wait: ", StringComparison.Ordinal));
+
+    /// <summary>
+    /// Whether a server of this build writes wait stats into an actual plan. SQL Server 2016 SP1
+    /// (13.0.4001) was the first. 2012 SP4 and 2014 SP3 write query times and no waits. Azure SQL
+    /// Database and Managed Instance report 12.0.2000 and do write them. SQL Server 2014 RTM has
+    /// that number too, but it writes no query times, so its plans are never asked about here. A
+    /// plan that names no build, or only part of one, is taken to come from a server that does.
+    /// </summary>
+    private static bool RecordsWaitStats(string? build)
+    {
+        if (!Version.TryParse(build, out var version) || version.Build < 0)
+            return true;
+
+        return version.Major switch
+        {
+            < 12 => false,
+            12 => version.Build == 2000,
+            13 => version.Build >= 4001,
+            _ => true
+        };
+    }
+
+    /// <summary>
+    /// Whether a build that writes wait stats lists this type. The plan left CXPACKET out until
+    /// SQL Server 2016 SP2 (13.0.5026) and 2017 CU3 (14.0.3015), KB4046914. CXCONSUMER was split
+    /// from it in the same builds.
+    /// </summary>
+    private static bool RecordsWaitType(string? build, string waitType)
+    {
+        if (waitType is not ("CXPACKET" or "CXCONSUMER")
+            || !Version.TryParse(build, out var version) || version.Build < 0)
+            return true;
+
+        return version.Major switch
+        {
+            13 => version.Build >= 5026,
+            14 => version.Build >= 3015,
+            _ => true
+        };
+    }
 
     private static IEnumerable<OperatorResult> Operators(OperatorResult? root)
     {

@@ -20,6 +20,8 @@ public partial class QueryStoreHistoryControl : UserControl
 {
 	private async System.Threading.Tasks.Task LoadHistoryAsync()
 	{
+		// Cleared first: the load being replaced must not take its cancel for the user's.
+		_runningLoad = null;
 		_fetchCts?.Cancel();
 		_fetchCts?.Dispose();
 		var thisLoad = new CancellationTokenSource();
@@ -32,23 +34,31 @@ public partial class QueryStoreHistoryControl : UserControl
 
 		try
 		{
-			if (_useFullHistory)
+			List<QueryStoreHistoryRow> rows;
+			if (HistoryFetcher != null)
 			{
-				_historyData = await QueryStoreService.FetchAggregateHistoryAsync(
+				rows = await HistoryFetcher(ct);
+			}
+			else if (_useFullHistory)
+			{
+				rows = await QueryStoreService.FetchAggregateHistoryAsync(
 					_connectionString, _queryHash, _maxHoursBack, ct);
 			}
 			else if (_slicerStartUtc.HasValue && _slicerEndUtc.HasValue)
 			{
-				_historyData = await QueryStoreService.FetchAggregateHistoryAsync(
+				rows = await QueryStoreService.FetchAggregateHistoryAsync(
 					_connectionString, _queryHash, ct: ct,
 					startUtc: _slicerStartUtc.Value, endUtc: _slicerEndUtc.Value);
 			}
 			else
 			{
-				_historyData = await QueryStoreService.FetchAggregateHistoryAsync(
+				rows = await QueryStoreService.FetchAggregateHistoryAsync(
 					_connectionString, _queryHash, _maxHoursBack, ct);
 			}
 
+			// A result that arrives after its load was replaced or cancelled is not put on screen.
+			ct.ThrowIfCancellationRequested();
+			_historyData = rows;
 			ShowLoadedHistory();
 		}
 		catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct))
@@ -61,10 +71,12 @@ public partial class QueryStoreHistoryControl : UserControl
 			   it (the Cancel button, a detach) leaves no other load, so it is still reported. */
 			if (!IsSupersededLoad(thisLoad))
 				StatusText.Text = "Cancelled.";
+			ReturnToShownRange(thisLoad);
 		}
 		catch (Exception ex)
 		{
 			StatusText.Text = ex.Message;
+			ReturnToShownRange(thisLoad);
 		}
 		finally
 		{
@@ -74,6 +86,20 @@ public partial class QueryStoreHistoryControl : UserControl
 			if (!IsSupersededLoad(thisLoad))
 				LoadingPanel.IsVisible = false;
 		}
+	}
+
+	/// <summary>
+	/// After a load that did not finish, lights the button of the range still on screen, which also
+	/// lets the user press the other one again. Only the running load does this: one that a newer
+	/// load replaced, or that a detach cut off, leaves the range the user asked for.
+	/// </summary>
+	private void ReturnToShownRange(CancellationTokenSource load)
+	{
+		if (!ReferenceEquals(_runningLoad, load) || _shownFullHistory is not { } shown)
+			return;
+
+		_useFullHistory = shown;
+		UpdateRangeButtons();
 	}
 
 	/// <summary>
@@ -89,6 +115,7 @@ public partial class QueryStoreHistoryControl : UserControl
 		foreach (var row in _historyData)
 			row.ServerOffset = _serverOffset;
 
+		_shownFullHistory = _useFullHistory;
 		ApplyTimeZoneHeaders();
 		ClearChartSelection();
 
@@ -115,8 +142,8 @@ public partial class QueryStoreHistoryControl : UserControl
 	{
 		var planCount = _historyData.Select(r => r.QueryPlanHash).Distinct().Count();
 		var totalExec = _historyData.Sum(r => r.CountExecutions);
-		var first = TimeDisplayHelper.ConvertForDisplay(_historyData.Min(r => r.IntervalStartUtc), _serverOffset.Minutes);
-		var last = TimeDisplayHelper.ConvertForDisplay(_historyData.Max(r => r.IntervalStartUtc), _serverOffset.Minutes);
+		var first = TimeDisplayHelper.ConvertForDisplay(_historyData.Min(r => r.IntervalStartUtc), _serverOffset);
+		var last = TimeDisplayHelper.ConvertForDisplay(_historyData.Max(r => r.IntervalStartUtc), _serverOffset);
 		return FormatHistoryStatus(_historyData.Count, planCount, totalExec, first, last);
 	}
 
@@ -145,7 +172,6 @@ public partial class QueryStoreHistoryControl : UserControl
 
 		UpdateChart();
 		HighlightDotsOnChart(_selectedRowIndices);
-		UpdateLegendVisuals();
 	}
 
 	/// <summary>

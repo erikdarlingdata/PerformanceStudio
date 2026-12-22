@@ -45,6 +45,9 @@ public partial class TimeRangeSlicerControl : UserControl
     private static readonly Cursor CursorSizeWE      = new(StandardCursorType.SizeWestEast);
     private static readonly FontFamily TooltipFont   = new("Cascadia Mono,Consolas,monospace");
 
+    /// <summary>How close to a bucket edge, in buckets, counts as on it.</summary>
+    private const double BucketEdgeSlack = 1e-6;
+
     private enum DragMode { None, MoveRange, DragStart, DragEnd, SelectRect }
     private DragMode _dragMode = DragMode.None;
     private double _dragOriginX;
@@ -161,7 +164,7 @@ public partial class TimeRangeSlicerControl : UserControl
         : null;
 
     public DateTime? SelectionEnd => _data.Count > 0
-        ? GetDateTimeAtNorm(_rangeEnd)
+        ? GetEndDateTimeAtNorm(_rangeEnd)
         : null;
 
     private DateTime GetDateTimeAtNorm(double norm)
@@ -170,6 +173,7 @@ public partial class TimeRangeSlicerControl : UserControl
         var n = _data.Count;
         // norm is in bucket-index space: 0 = start of first bucket, 1 = end of last bucket
         var pos = norm * n;                       // fractional bucket index
+        if (Math.Abs(pos - Math.Round(pos)) < BucketEdgeSlack) pos = Math.Round(pos);
         var idx = (int)Math.Floor(pos);
         idx = Math.Clamp(idx, 0, n - 1);
         var frac = pos - idx;                     // fraction within that bucket [0..1)
@@ -178,6 +182,20 @@ public partial class TimeRangeSlicerControl : UserControl
         var last = _data[^1].IntervalStartUtc.AddHours(1);
         ticks = Math.Clamp(ticks, _data[0].IntervalStartUtc.Ticks, last.Ticks);
         return new DateTime(ticks, DateTimeKind.Utc);
+    }
+
+    /// <summary>
+    /// The time a selection ends at. On a bucket edge that is the end of the bucket before it, not
+    /// the start of the next: with a gap in the data the two differ, and the selection stops at the
+    /// last hour it covers. The queries take the same intervals either way.
+    /// </summary>
+    private DateTime GetEndDateTimeAtNorm(double norm)
+    {
+        var pos = norm * _data.Count;
+        var edge = (int)Math.Round(pos);
+        if (edge >= 1 && edge <= _data.Count && Math.Abs(pos - edge) < BucketEdgeSlack)
+            return DateTime.SpecifyKind(_data[edge - 1].IntervalStartUtc.AddHours(1), DateTimeKind.Utc);
+        return GetDateTimeAtNorm(norm);
     }
 
     private double GetNormFromDateTime(DateTime dt)
@@ -209,6 +227,28 @@ public partial class TimeRangeSlicerControl : UserControl
             start = Math.Max(0, end - minInterval);
         }
         return (start, end);
+    }
+
+    /// <summary>
+    /// Widens a range to every bucket it touches, so that the handles and the labels name whole
+    /// hours. The queries take every interval that overlaps the range (#822, #837).
+    /// </summary>
+    internal static (double Start, double End) SnapToBuckets(double start, double end, int buckets)
+    {
+        var first = Math.Clamp((int)Math.Floor(start * buckets + BucketEdgeSlack), 0, buckets - 1);
+        var last = Math.Clamp((int)Math.Ceiling(end * buckets - BucketEdgeSlack), first + 1, buckets);
+        return ((double)first / buckets, (double)last / buckets);
+    }
+
+    /// <summary>
+    /// The same for a range that was moved: it keeps its width and goes to the nearest bucket edge,
+    /// where widening it outward would add a bucket on every move.
+    /// </summary>
+    internal static (double Start, double End) SnapMovedRange(double start, double end, int buckets)
+    {
+        var width = Math.Clamp((int)Math.Ceiling((end - start) * buckets - BucketEdgeSlack), 1, buckets);
+        var first = Math.Clamp((int)Math.Round(start * buckets), 0, buckets - width);
+        return ((double)first / buckets, (double)(first + width) / buckets);
     }
 
     /// <summary>
@@ -265,13 +305,18 @@ public partial class TimeRangeSlicerControl : UserControl
             return;
         }
 
+        /* A range no bucket overlaps used to be moved to the nearest hour that has data, without a
+           word (#822). */
+        if (!_data.Any(b => b.IntervalStartUtc < endUtc!.Value && b.IntervalStartUtc.AddHours(1) > startUtc!.Value))
+        {
+            ShowRangeValidation("There is no data in this range.");
+            return;
+        }
+
         ClearRangeValidation();
 
-        _rangeStart = GetNormFromDateTime(startUtc!.Value);
-        _rangeEnd = GetNormFromDateTime(endUtc!.Value);
-
-        // Enforce minimum interval, on both sides: a range after the last bucket maps both ends to 1.0
-        (_rangeStart, _rangeEnd) = EnforceMinimumInterval(_rangeStart, _rangeEnd, MinNormInterval);
+        (_rangeStart, _rangeEnd) = SnapToBuckets(
+            GetNormFromDateTime(startUtc!.Value), GetNormFromDateTime(endUtc!.Value), _data.Count);
 
         MarkSelectionCustom();
 
@@ -377,8 +422,8 @@ public partial class TimeRangeSlicerControl : UserControl
     {
         if (_data.Count == 0) return;
 
-        var startDisplay = TimeDisplayHelper.ConvertForDisplay(GetDateTimeAtNorm(_rangeStart), ServerOffset.Minutes);
-        var endDisplay = TimeDisplayHelper.ConvertForDisplay(GetDateTimeAtNorm(_rangeEnd), ServerOffset.Minutes);
+        var startDisplay = TimeDisplayHelper.ConvertForDisplay(GetDateTimeAtNorm(_rangeStart), ServerOffset);
+        var endDisplay = TimeDisplayHelper.ConvertForDisplay(GetEndDateTimeAtNorm(_rangeEnd), ServerOffset);
 
         StartDatePicker.SelectedDate = startDisplay.Date;
         StartTimePicker.SelectedTime = startDisplay.TimeOfDay;
@@ -387,8 +432,8 @@ public partial class TimeRangeSlicerControl : UserControl
         EndTimePicker.SelectedTime = endDisplay.TimeOfDay;
 
         // Set display date range limits from data bounds
-        var firstDisplay = TimeDisplayHelper.ConvertForDisplay(_data[0].IntervalStartUtc, ServerOffset.Minutes);
-        var lastDisplay = TimeDisplayHelper.ConvertForDisplay(_data[^1].IntervalStartUtc.AddHours(1), ServerOffset.Minutes);
+        var firstDisplay = TimeDisplayHelper.ConvertForDisplay(_data[0].IntervalStartUtc, ServerOffset);
+        var lastDisplay = TimeDisplayHelper.ConvertForDisplay(_data[^1].IntervalStartUtc.AddHours(1), ServerOffset);
         StartDatePicker.DisplayDateStart = firstDisplay.Date;
         StartDatePicker.DisplayDateEnd = lastDisplay.Date;
         EndDatePicker.DisplayDateStart = firstDisplay.Date;
@@ -396,9 +441,9 @@ public partial class TimeRangeSlicerControl : UserControl
     }
 
     /// <summary>
-    /// The inverse of <see cref="TimeDisplayHelper.ConvertForDisplay(DateTime, int)"/>: what the
-    /// custom-range popup was typed in, back to UTC. Server mode subtracts this slicer's own
-    /// connection's offset (E5). Internal so a test can pin it without driving two pickers.
+    /// The inverse of <see cref="TimeDisplayHelper.ConvertForDisplay(DateTime, ServerUtcOffset)"/>:
+    /// what the custom-range popup was typed in, back to UTC. Server mode reads it on this slicer's
+    /// own connection's clock (E5, <see cref="ServerUtcOffset.ToUtc"/>). Internal so a test can pin it without driving two pickers.
     /// </summary>
     internal DateTime ConvertFromDisplay(DateTime displayTime)
     {
@@ -406,7 +451,7 @@ public partial class TimeRangeSlicerControl : UserControl
         {
             TimeDisplayMode.Local => displayTime.ToUniversalTime(),
             TimeDisplayMode.Utc => DateTime.SpecifyKind(displayTime, DateTimeKind.Utc),
-            TimeDisplayMode.Server => displayTime.AddMinutes(-ServerOffset.Minutes),
+            TimeDisplayMode.Server => ServerOffset.ToUtc(displayTime),
             _ => displayTime.ToUniversalTime()
         };
     }
@@ -528,7 +573,7 @@ public partial class TimeRangeSlicerControl : UserControl
         for (int i = 0; i < n; i += labelInterval)
         {
             var x = i * stepX + stepX / 2;
-            var dt = TimeDisplayHelper.ConvertForDisplay(_data[i].IntervalStartUtc, ServerOffset.Minutes);
+            var dt = TimeDisplayHelper.ConvertForDisplay(_data[i].IntervalStartUtc, ServerOffset);
             var label = dt.ToString("MM/dd HH:mm");
             var tb = new TextBlock
             {
@@ -557,8 +602,8 @@ public partial class TimeRangeSlicerControl : UserControl
         var dayLineBrush = TryFindBrush("SlicerLabelBrush", FallbackDayLineBrush);
         for (int di = 1; di < n; di++)
         {
-            var prevDisplay = TimeDisplayHelper.ConvertForDisplay(_data[di - 1].IntervalStartUtc, ServerOffset.Minutes);
-            var curDisplay  = TimeDisplayHelper.ConvertForDisplay(_data[di].IntervalStartUtc, ServerOffset.Minutes);
+            var prevDisplay = TimeDisplayHelper.ConvertForDisplay(_data[di - 1].IntervalStartUtc, ServerOffset);
+            var curDisplay  = TimeDisplayHelper.ConvertForDisplay(_data[di].IntervalStartUtc, ServerOffset);
             if (curDisplay.Date != prevDisplay.Date)
             {
                 var xDay = di * stepX; // left edge of the bucket where the new day starts
@@ -715,8 +760,8 @@ public partial class TimeRangeSlicerControl : UserControl
         var dotBrush = TryFindBrush("SlicerChartLineBrush", FallbackChartLineBrush);
         for (int i = 0; i < n; i++)
         {
-            var bucketDisplay    = TimeDisplayHelper.ConvertForDisplay(_data[i].IntervalStartUtc, ServerOffset.Minutes);
-            var bucketDisplayEnd = bucketDisplay.AddHours(1);
+            var bucketDisplay    = TimeDisplayHelper.ConvertForDisplay(_data[i].IntervalStartUtc, ServerOffset);
+            var bucketDisplayEnd = TimeDisplayHelper.ConvertForDisplay(_data[i].IntervalStartUtc.AddHours(1), ServerOffset);
             var val              = values[i];
             var valText          = _metric is "executions" ? $"{val:N0}" : $"{val:N2}";
 
@@ -974,6 +1019,7 @@ public partial class TimeRangeSlicerControl : UserControl
     private void Canvas_PointerReleased(object? sender, PointerReleasedEventArgs e)
     {
         if (_dragMode == DragMode.None) return;
+        var released = _dragMode;
 
         if (_dragMode == DragMode.SelectRect)
         {
@@ -987,8 +1033,6 @@ public partial class TimeRangeSlicerControl : UserControl
                 {
                     _rangeStart = Math.Clamp(rx1 / w, 0, 1);
                     _rangeEnd   = Math.Clamp(rx2 / w, 0, 1);
-                    // Enforce minimum interval
-                    (_rangeStart, _rangeEnd) = EnforceMinimumInterval(_rangeStart, _rangeEnd, MinNormInterval);
                 }
             }
         }
@@ -1001,6 +1045,18 @@ public partial class TimeRangeSlicerControl : UserControl
            rectangle. Nothing but the move handler writes these fields during a drag, so exact
            equality is enough. */
         var moved = _rangeStart != _dragOriginRangeStart || _rangeEnd != _dragOriginRangeEnd;
+
+        /* A drag ends anywhere inside a bucket, and the selection is made of whole ones. A move too
+           small to reach another bucket lands back where it started, which is no change. One bucket
+           counts too: a press is ignored there, but new data can arrive while a drag is held. */
+        if (moved && _data.Count > 0)
+        {
+            (_rangeStart, _rangeEnd) = released == DragMode.MoveRange
+                ? SnapMovedRange(_rangeStart, _rangeEnd, _data.Count)
+                : SnapToBuckets(_rangeStart, _rangeEnd, _data.Count);
+            moved = Math.Abs(_rangeStart - _dragOriginRangeStart) > 1e-9
+                || Math.Abs(_rangeEnd - _dragOriginRangeEnd) > 1e-9;
+        }
 
         _dragMode = DragMode.None;
         e.Pointer.Capture(null);
@@ -1029,30 +1085,43 @@ public partial class TimeRangeSlicerControl : UserControl
         if (w <= 0) return;
 
         var pos = e.GetPosition(SlicerCanvas);
-        var pivot = Math.Clamp(pos.X / w, 0, 1);
-        var span = _rangeEnd - _rangeStart;
-        var minInterval = MinNormInterval;
+        var n = _data.Count;
+        var pivot = Math.Clamp(pos.X / w, 0, 1) * n; // in buckets, as everything below is
+        var (from, to) = SnapToBuckets(_rangeStart, _rangeEnd, n);
+        var width = (int)Math.Round((to - from) * n);
 
-        // Zoom in (wheel up) → shrink span; zoom out (wheel down) → expand span
-        var zoomFactor = e.Delta.Y > 0 ? 0.85 : 1.0 / 0.85;
-        var newSpan = Math.Clamp(span * zoomFactor, minInterval, 1.0);
+        /* Zoom in (wheel up) shrinks the range, zoom out (wheel down) widens it, by about 15% and
+           never by less than one whole bucket: rounding a smaller step outward would undo it. */
+        var newWidth = e.Delta.Y > 0
+            ? Math.Max(1, (int)Math.Floor(width * 0.85))
+            : Math.Min(n, (int)Math.Ceiling(width / 0.85));
 
         // Keep the pivot point stable in the range
-        var pivotInRange = (pivot - _rangeStart) / span;
-        var newStart = pivot - pivotInRange * newSpan;
-        var newEnd = newStart + newSpan;
+        var pivotInRange = (pivot - _rangeStart * n) / ((_rangeEnd - _rangeStart) * n);
+        var first = (int)Math.Round(pivot - pivotInRange * newWidth);
+        if (pivotInRange is >= 0 and <= 1)
+        {
+            // Rounding must not push the bucket under the pointer out of the range.
+            var under = Math.Min(n - 1, (int)Math.Floor(pivot));
+            first = Math.Clamp(first, under - newWidth + 1, under);
+        }
+        first = Math.Clamp(first, 0, n - newWidth);
 
-        if (newStart < 0) { newStart = 0; newEnd = newSpan; }
-        if (newEnd > 1) { newEnd = 1; newStart = 1 - newSpan; }
+        var newStart = (double)first / n;
+        var newEnd = (double)(first + newWidth) / n;
+        e.Handled = true;
 
-        _rangeStart = Math.Max(0, newStart);
-        _rangeEnd = Math.Min(1, newEnd);
+        // At one bucket, or the whole chart, there is nothing to change: keep the preset, skip the refetch.
+        if (Math.Abs(newStart - _rangeStart) <= 1e-9 && Math.Abs(newEnd - _rangeEnd) <= 1e-9)
+            return;
+
+        _rangeStart = newStart;
+        _rangeEnd = newEnd;
 
         MarkSelectionCustom();
         UpdateRangeLabel();
         Redraw();
         FireRangeChanged();
-        e.Handled = true;
     }
 
     private void Canvas_KeyDown(object? sender, KeyEventArgs e)
@@ -1111,9 +1180,12 @@ public partial class TimeRangeSlicerControl : UserControl
             RangeLabel.Text = "";
             return;
         }
-        var start = TimeDisplayHelper.ConvertForDisplay(GetDateTimeAtNorm(_rangeStart), ServerOffset.Minutes);
-        var end = TimeDisplayHelper.ConvertForDisplay(GetDateTimeAtNorm(_rangeEnd), ServerOffset.Minutes);
-        var span = end - start;
+        var startUtc = GetDateTimeAtNorm(_rangeStart);
+        var endUtc = GetEndDateTimeAtNorm(_rangeEnd);
+        var start = TimeDisplayHelper.ConvertForDisplay(startUtc, ServerOffset);
+        var end = TimeDisplayHelper.ConvertForDisplay(endUtc, ServerOffset);
+        // The length is taken in UTC: a clock change inside the range is not an hour of it.
+        var span = endUtc - startUtc;
         var spanText = span.TotalHours >= 48
             ? $"{span.TotalDays:F1}d"
             : $"{span.TotalHours:F0}h";
@@ -1125,7 +1197,7 @@ public partial class TimeRangeSlicerControl : UserControl
         if (_data.Count == 0) return;
         RangeChanged?.Invoke(this, new TimeRangeChangedEventArgs(
             GetDateTimeAtNorm(_rangeStart),
-            GetDateTimeAtNorm(_rangeEnd)));
+            GetEndDateTimeAtNorm(_rangeEnd)));
     }
 }
 

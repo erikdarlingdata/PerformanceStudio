@@ -494,11 +494,10 @@ public partial class PlanViewerControl : UserControl
     /// <summary>
     /// The database this plan came from, when that is a Query Store grid's own database picker
     /// (or a History control opened from one) rather than the session's toolbar — null for every
-    /// other plan tab (executed or pasted), which keep using the toolbar's database. A grid's picker is
+    /// other plan tab, whose database is in <see cref="Origin"/>. A grid's picker is
     /// independent of the toolbar's, so a plan pulled from one can be sitting on a different
-    /// database than DatabaseBox shows; Get Actual Plan (QuerySessionControl.Execution.cs) reads
-    /// this back to re-run such a plan against the database it actually came from, instead of
-    /// silently switching it to whatever the toolbar happens to show (E1). Set once, in
+    /// database than DatabaseBox shows (E1). Copy Repro names this database first; Get Actual Plan
+    /// runs on <see cref="Origin"/>, and reads this only for a tab without one. Set once, in
     /// QuerySessionControl.AddPlanTab, from the grid's <c>Database</c> at the moment the plan was
     /// opened — not kept in sync with the grid afterward, the same way <see cref="ConnectionString"/>
     /// is a snapshot rather than a live link back to the session.
@@ -659,28 +658,13 @@ public partial class PlanViewerControl : UserControl
         // Select the node (highlights it and shows properties)
         SelectNode(targetBorder, targetNode);
 
-        // Ensure zoom level makes the node comfortably visible
-        var viewWidth = PlanScrollViewer.Bounds.Width;
-        var viewHeight = PlanScrollViewer.Bounds.Height;
-        if (viewWidth <= 0 || viewHeight <= 0)
-            return;
-
-        // If the node is too small at the current zoom, zoom in so it's ~1/3 of the viewport
+        // If the node is too small at the current zoom, zoom in so it's ~1/4 of the viewport
         var nodeW = PlanLayoutEngine.NodeWidth;
         var nodeH = PlanLayoutEngine.GetNodeHeight(targetNode);
-        var minVisibleZoom = Math.Min(viewWidth / (nodeW * 4), viewHeight / (nodeH * 4));
-        if (_zoomLevel < minVisibleZoom)
-            SetZoom(Math.Min(minVisibleZoom, 1.0));
-
-        // Scroll to center the node in the viewport
-        var centerX = (targetNode.X + nodeW / 2) * _zoomLevel - viewWidth / 2;
-        var centerY = (targetNode.Y + nodeH / 2) * _zoomLevel - viewHeight / 2;
-        centerX = Math.Max(0, centerX);
-        centerY = Math.Max(0, centerY);
-
-        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        ScrollToNodeAfterLayout(targetNode, (viewWidth, viewHeight) =>
         {
-            PlanScrollViewer.Offset = new Vector(centerX, centerY);
+            var minVisibleZoom = Math.Min(viewWidth / (nodeW * 4), viewHeight / (nodeH * 4));
+            return _zoomLevel < minVisibleZoom ? Math.Min(minVisibleZoom, 1.0) : _zoomLevel;
         });
     }
 
@@ -893,13 +877,26 @@ public partial class PlanViewerControl : UserControl
         var result = await dialog.ShowDialog<bool?>(parentWindow);
         if (result != true || dialog.ResultConnection == null) return;
 
-        // The toolbar keeps the login this connection opened with.
-        _planCredentialService = dialog.ResultCredentials;
-        var connectionString = TryBuildPlanConnectionString(dialog.ResultConnection, dialog.ResultDatabase);
+        UsePlanConnection(dialog.ResultConnection, dialog.ResultDatabase, dialog.ResultDatabases,
+            dialog.ResultCredentials!);
+    }
+
+    /// <summary>
+    /// Moves the toolbar to a connection the dialog has just opened. Internal so a test can do it
+    /// without a dialog.
+    /// </summary>
+    internal void UsePlanConnection(ServerConnection connection, string? database,
+        IReadOnlyList<string> databases, ICredentialService credentials)
+    {
+        // A failed reconnect leaves the connection before it in place and working.
+        var stillOn = ConnectionString != null ? _planConnection : null;
+        var connectionString = TryBuildPlanConnectionString(connection, database, credentials, stillOn);
         if (connectionString == null) return;
 
-        _planConnection = dialog.ResultConnection;
-        _planSelectedDatabase = dialog.ResultDatabase;
+        // The toolbar keeps the login this connection opened with, paired with its server.
+        _planCredentialService = credentials;
+        _planConnection = connection;
+        _planSelectedDatabase = database;
         ConnectionString = connectionString;
         PlanConnectButton.Content = AppIcons.MakeContent(AppIcons.Connect, "Reconnect");
 
@@ -909,21 +906,25 @@ public partial class PlanViewerControl : UserControl
            again here through a second, hardcoded-master connection was a wasted round trip
            whose swallowed failure left a green toolbar over a dead database picker. Same
            hand-over QuerySessionControl's connect block takes. */
-        PlanDatabaseBox.ItemsSource = dialog.ResultDatabases;
+        PlanDatabaseBox.ItemsSource = databases;
         PlanDatabaseBox.IsEnabled = true;
         SelectPlanDatabase();
     }
 
     /// <summary>
     /// The connection string for <paramref name="database"/>, with the toolbar's label showing
-    /// the server, or null with the label showing why the stored login cannot be read. The
-    /// callers are event handlers, where an exception that escapes ends the app.
+    /// the server, or null with the label showing why the stored login cannot be read. When
+    /// <paramref name="stillOn"/> is a connection the tab keeps despite the failure, the label
+    /// goes on naming it and the reason is in the tooltip. Otherwise the tab has no connection
+    /// string, and the label says so in the error colour. The callers are event handlers, where
+    /// an exception that escapes ends the app.
     /// </summary>
-    private string? TryBuildPlanConnectionString(ServerConnection connection, string? database)
+    private string? TryBuildPlanConnectionString(ServerConnection connection, string? database,
+        ICredentialService credentials, ServerConnection? stillOn)
     {
         try
         {
-            var connectionString = connection.GetConnectionString(_planCredentialService!, database);
+            var connectionString = connection.GetConnectionString(credentials, database);
             PlanServerLabel.Text = connection.ServerName;
             PlanServerLabel.Foreground = FindBrushResource("SuccessBrush");
             ToolTip.SetTip(PlanServerLabel, null);
@@ -931,8 +932,16 @@ public partial class PlanViewerControl : UserControl
         }
         catch (Exception ex)
         {
-            PlanServerLabel.Text = ex.Message;
-            PlanServerLabel.Foreground = FindBrushResource("ErrorBrush");
+            if (stillOn != null)
+            {
+                PlanServerLabel.Text = $"{stillOn.ServerName} (reconnect failed)";
+            }
+            else
+            {
+                PlanServerLabel.Text = $"{connection.ServerName}: {ex.Message}";
+                PlanServerLabel.Foreground = FindBrushResource("ErrorBrush");
+            }
+
             ToolTip.SetTip(PlanServerLabel, ex.Message);
             return null;
         }
@@ -962,7 +971,8 @@ public partial class PlanViewerControl : UserControl
         if (_planConnection == null || _planCredentialService == null || PlanDatabaseBox.SelectedItem == null) return;
 
         _planSelectedDatabase = PlanDatabaseBox.SelectedItem.ToString();
-        ConnectionString = TryBuildPlanConnectionString(_planConnection, _planSelectedDatabase);
+        ConnectionString = TryBuildPlanConnectionString(
+            _planConnection, _planSelectedDatabase, _planCredentialService, stillOn: null);
     }
 
     #endregion

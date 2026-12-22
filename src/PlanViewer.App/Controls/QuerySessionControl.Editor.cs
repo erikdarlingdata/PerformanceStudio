@@ -391,27 +391,21 @@ public partial class QuerySessionControl : UserControl
     /// <summary>True while the keyword completion list is open.</summary>
     internal bool IsCompletionOpen => _completionWindow != null;
 
+    /// <summary>
+    /// Only Tab and Enter accept a suggestion, and the list takes those keys itself. A character that
+    /// cannot be part of a word closes the list and is typed as it is: "ord" and a space is an alias,
+    /// not ORDER, and "sys." is a qualifier, not SYSDATETIME (#744, #823). Closing is still needed:
+    /// left alone, a list that matches nothing only hides, and no new one opens while it is there.
+    /// </summary>
     internal void OnTextEntering(object? sender, TextInputEventArgs e)
     {
         if (_completionWindow == null || string.IsNullOrEmpty(e.Text)) return;
 
         var ch = e.Text[0];
-
-        // A "." starts a qualifier (sys.objects, dbo.Orders), never a pick from the keyword
-        // list: close the list and let the typed text stand. Committing here turned
-        // "sys." into "SYSDATETIME." with SYSDATETIME on top of the list (#744).
-        if (ch == '.')
+        if (!char.IsLetterOrDigit(ch) && ch != '_')
         {
             _completionWindow.Close();
             _completionWindow = null;
-            return;
-        }
-
-        // If the user types any other non-identifier character, let the completion window
-        // decide whether to commit (it handles Tab/Enter/Space automatically)
-        if (!char.IsLetterOrDigit(ch) && ch != '_')
-        {
-            _completionWindow.CompletionList.RequestInsertion(e);
         }
     }
 
@@ -496,10 +490,11 @@ public partial class QuerySessionControl : UserControl
 
     /// <summary>
     /// The batch the caret is in, cut by the same splitter the executors use, so a GO inside a
-    /// comment or a string is not a boundary and "GO 5" is one. A caret on a batch's GO line
-    /// belongs to that batch, and one on any line after it belongs to the next; one past the last
-    /// GO line gets the batch above it. Null when there is nothing to run there: a GO 0 block, or
-    /// the second of two GO lines. A neighbour never runs in its place (#829).
+    /// comment or a string is not a boundary and "GO 5" is one. A caret on a batch's own lines or
+    /// on its GO line belongs to that batch, the end of a GO line with no line break after it
+    /// included. A caret on any line after a GO line, the empty last line too, belongs to the next
+    /// batch. Null when that batch has nothing to run: nothing but blanks after the last GO, a
+    /// GO 0 block, or the second of two GO lines. A neighbour never runs in its place (#829, #853).
     /// </summary>
     internal static string? CurrentBatchAt(string text, int caretOffset)
     {
@@ -511,7 +506,9 @@ public partial class QuerySessionControl : UserControl
         while (index < batches.Count - 1 && caretOffset >= batches[index].SeparatorEndOffset)
             index++;
 
-        if (index > 0 && index == batches.Count - 1 && batches[index].Text.Length == 0)
+        /* With no line break after the last GO, the end of the text is still on that GO line. */
+        if (index > 0 && index == batches.Count - 1 && batches[index].Text.Length == 0
+            && text[batches[index].StartOffset - 1] is not ('\r' or '\n'))
             index--;
 
         return batches[index].Text.Length == 0 ? null : batches[index].Text;

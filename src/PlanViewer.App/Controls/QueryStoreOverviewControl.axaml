@@ -240,13 +240,18 @@
         </Grid>
 
         <!-- Row 2: the legend every card shares, and the Total/Avg switch for all of them -->
-        <Grid Grid.Row="2" Margin="10,0,10,6" ColumnDefinitions="*,Auto">
+        <Grid Grid.Row="2" Margin="10,0,10,6" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
             <!-- Wraps rather than scrolls. At the top of MultiQsTopDbCount this is 21 entries, and
                  a horizontal scroller with its rail hidden would leave the overflow reachable only
                  by a mouse wheel nothing on screen suggests using. The row is Auto-height, so a
                  second line costs the cards a line and hides nothing. -->
             <WrapPanel x:Name="DatabaseLegend" Grid.Column="0" Orientation="Horizontal"
                        VerticalAlignment="Center"/>
+
+            <!-- The databases a fetch could not read, which have no bar and are in no total -->
+            <TextBlock x:Name="UnreadNotice" Grid.Row="1" Grid.ColumnSpan="2" IsVisible="False"
+                       FontSize="11" Foreground="{DynamicResource WarningBrush}"
+                       TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"/>
 
             <!-- No GroupName. Avalonia groups an ungrouped RadioButton by its PARENT, which is this
                  StackPanel and is therefore per instance; a named group is process-wide across

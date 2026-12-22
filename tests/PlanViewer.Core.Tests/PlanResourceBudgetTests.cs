@@ -117,15 +117,10 @@ public sealed class PlanResourceBudgetTests
         var path = Path.Combine(Path.GetTempPath(), $"budget-too-large-{Guid.NewGuid():N}.sqlplan");
         try
         {
-            var xml = new System.Text.StringBuilder(
-                "<ShowPlanXML xmlns=\"http://schemas.microsoft.com/sqlserver/2004/07/showplan\">");
-            for (var index = 0; index < 100_000; index++)
-                xml.Append("<Element A=\"1\" B=\"2\" C=\"3\" D=\"4\" E=\"5\" />");
-            xml.Append("</ShowPlanXML>");
-            await File.WriteAllTextAsync(path, xml.ToString(), TestContext.Current.CancellationToken);
+            await File.WriteAllTextAsync(path, PlanXmlOverTheWholeBudget(), TestContext.Current.CancellationToken);
             var operations = new PlanOperations(new InMemoryPlanCatalog());
 
-            var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            var error = await Assert.ThrowsAsync<PlanTooLargeException>(
                 () => operations.OpenAsync(path, TestContext.Current.CancellationToken));
 
             Assert.Contains("too large", error.Message, StringComparison.Ordinal);
@@ -136,6 +131,17 @@ public sealed class PlanResourceBudgetTests
         {
             File.Delete(path);
         }
+    }
+
+    /// <summary>A small file whose retained-analysis estimate alone is over the whole budget.</summary>
+    internal static string PlanXmlOverTheWholeBudget()
+    {
+        var xml = new System.Text.StringBuilder(
+            "<ShowPlanXML xmlns=\"http://schemas.microsoft.com/sqlserver/2004/07/showplan\">");
+        for (var index = 0; index < 100_000; index++)
+            xml.Append("<Element A=\"1\" B=\"2\" C=\"3\" D=\"4\" E=\"5\" />");
+        xml.Append("</ShowPlanXML>");
+        return xml.ToString();
     }
 
     [Fact]

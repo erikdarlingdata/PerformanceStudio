@@ -39,7 +39,7 @@ internal static class DayBoundaries
         return result;
     }
 
-    /// <summary>The same, in the user's current display mode and the connection's server offset.</summary>
-    internal static List<int> Indices(IReadOnlyList<DateTime> bucketStartsUtc, int serverUtcOffsetMinutes) =>
-        Indices(bucketStartsUtc, utc => TimeDisplayHelper.ConvertForDisplay(utc, serverUtcOffsetMinutes));
+    /// <summary>The same, in the user's current display mode and the connection's server time.</summary>
+    internal static List<int> Indices(IReadOnlyList<DateTime> bucketStartsUtc, ServerUtcOffset server) =>
+        Indices(bucketStartsUtc, utc => TimeDisplayHelper.ConvertForDisplay(utc, server));
 }

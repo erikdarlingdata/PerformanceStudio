@@ -25,8 +25,10 @@ public partial class PlanViewerControl : UserControl
     internal static string WaitRowText(long waitTimeMs, long waitCount) =>
         string.Create(CultureInfo.InvariantCulture, $"{waitTimeMs:N0} ms ({waitCount:N0} {(waitCount == 1 ? "wait" : "waits")})");
 
-    private void ShowWaitStats(List<WaitStatInfo> waits, List<WaitBenefit> benefits, bool isActualPlan)
+    private void ShowWaitStats(PlanStatement statement)
     {
+        var waits = statement.WaitStats;
+        var benefits = statement.WaitBenefits;
         WaitStatsContent.Children.Clear();
 
         if (waits.Count == 0)
@@ -35,9 +37,11 @@ public partial class PlanViewerControl : UserControl
             // The populated branch hangs the previous statement's totals on this tooltip;
             // without clearing it, an empty statement still answers hover with stale numbers.
             ToolTip.SetTip(WaitStatsHeader, null);
-            WaitStatsEmpty.Text = isActualPlan
-                ? "No wait stats recorded"
-                : "No wait stats (estimated plan)";
+            /* An actual plan with no QueryTimeStats may come from a server that records no waits,
+               so it does not say that none were recorded. */
+            WaitStatsEmpty.Text = !PlanStatements.HasActualStats(statement) ? "No wait stats (estimated plan)"
+                : statement.QueryTimeStats != null ? "No wait stats recorded"
+                : "No wait stats in this plan";
             WaitStatsEmpty.IsVisible = true;
             SetInsightQuiet(WaitStatsHeader, WaitStatsAccent, true);
             return;
