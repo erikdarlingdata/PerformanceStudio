@@ -15,11 +15,11 @@
         <TextBlock Grid.Row="0" Text="Server name" Foreground="{DynamicResource ForegroundBrush}"
                    FontSize="12" Margin="0,0,0,4"/>
         <Grid Grid.Row="1" x:Name="ServerNameGrid" ColumnDefinitions="*,Auto" Margin="0,0,0,12" ColumnSpacing="0">
-            <TextBox x:Name="ServerNameBox"
+            <TextBox AutomationProperties.Name="Server name" x:Name="ServerNameBox"
                      PlaceholderText="e.g. sql2022 or server.database.windows.net"
                      TextChanged="RequiredField_TextChanged"
                      FontSize="13" Height="32"/>
-            <Button Grid.Column="1" Click="DropdownButton_Click"
+            <Button AutomationProperties.Name="Saved servers" Grid.Column="1" Click="DropdownButton_Click"
                     Height="32" Width="32" Padding="0"
                     Background="Black" CornerRadius="0,4,4,0"
                     BorderBrush="White" BorderThickness="1">
@@ -36,7 +36,7 @@
                    MaxHeight="200">
                 <Border Background="{DynamicResource BackgroundBrush}"
                         BorderBrush="#555" BorderThickness="1" CornerRadius="4">
-                    <ListBox x:Name="ServerList"
+                    <ListBox AutomationProperties.Name="Saved servers" x:Name="ServerList"
                              SelectionChanged="ServerList_SelectionChanged"
                              FontSize="13"/>
                 </Border>
@@ -46,7 +46,7 @@
         <!-- Authentication -->
         <TextBlock Grid.Row="2" Text="Authentication" Foreground="{DynamicResource ForegroundBrush}"
                    FontSize="12" Margin="0,0,0,4"/>
-        <ComboBox Grid.Row="3" x:Name="AuthTypeBox" Height="32" FontSize="13"
+        <ComboBox AutomationProperties.Name="Authentication" Grid.Row="3" x:Name="AuthTypeBox" Height="32" FontSize="13"
                   Margin="0,0,0,12" HorizontalAlignment="Stretch"
                   SelectionChanged="AuthType_SelectionChanged">
             <ComboBoxItem Content="Windows Authentication" Tag="Windows"/>
@@ -58,7 +58,7 @@
         <StackPanel Grid.Row="4" x:Name="LoginPanel" IsVisible="False" Margin="0,0,0,12">
             <TextBlock Text="Login" Foreground="{DynamicResource ForegroundBrush}"
                        FontSize="12" Margin="0,0,0,4"/>
-            <TextBox x:Name="LoginBox" FontSize="13" Height="32" PlaceholderText="sa"
+            <TextBox AutomationProperties.Name="Login" x:Name="LoginBox" FontSize="13" Height="32" PlaceholderText="sa"
                      TextChanged="RequiredField_TextChanged"/>
         </StackPanel>
 
@@ -66,7 +66,7 @@
         <StackPanel Grid.Row="5" x:Name="PasswordPanel" IsVisible="False" Margin="0,0,0,12">
             <TextBlock Text="Password" Foreground="{DynamicResource ForegroundBrush}"
                        FontSize="12" Margin="0,0,0,4"/>
-            <TextBox x:Name="PasswordBox" FontSize="13" Height="32"
+            <TextBox AutomationProperties.Name="Password" x:Name="PasswordBox" FontSize="13" Height="32"
                      PasswordChar="&#x25CF;" PlaceholderText="Password"
                      TextChanged="RequiredField_TextChanged"/>
         </StackPanel>
@@ -76,7 +76,7 @@
             <StackPanel Orientation="Horizontal" Spacing="16">
                 <CheckBox x:Name="TrustCertBox" Content="Trust server certificate"
                           Foreground="{DynamicResource ForegroundBrush}" FontSize="12"/>
-                <ComboBox x:Name="EncryptBox" Height="28" FontSize="11" MinWidth="140">
+                <ComboBox AutomationProperties.Name="Encryption" x:Name="EncryptBox" Height="28" FontSize="11" MinWidth="140">
                     <ComboBoxItem Content="Encrypt: Mandatory" Tag="Mandatory" IsSelected="True"/>
                     <ComboBoxItem Content="Encrypt: Optional" Tag="Optional"/>
                     <ComboBoxItem Content="Encrypt: Strict" Tag="Strict"/>
@@ -94,7 +94,7 @@
             <StackPanel Spacing="4">
                 <TextBlock Text="Initial database (optional)"
                            Foreground="{DynamicResource ForegroundBrush}" FontSize="12"/>
-                <TextBox x:Name="DatabaseInputBox" FontSize="13" Height="32"
+                <TextBox AutomationProperties.Name="Initial database (optional)" x:Name="DatabaseInputBox" FontSize="13" Height="32"
                          PlaceholderText="Leave empty to connect to master"
                          ToolTip.Tip="Connects directly to this database instead of master. Useful for Azure SQL Database or Just-In-Time access where the login can't open master. It is pre-selected below once the database list loads."/>
             </StackPanel>
@@ -124,7 +124,7 @@
         <StackPanel Grid.Row="1">
             <TextBlock Text="Database" Foreground="{DynamicResource ForegroundBrush}"
                        FontSize="12" Margin="0,0,0,4"/>
-            <ComboBox x:Name="DatabaseBox" Height="32" FontSize="13"
+            <ComboBox AutomationProperties.Name="Database" x:Name="DatabaseBox" Height="32" FontSize="13"
                       HorizontalAlignment="Stretch" Margin="0,0,0,12"
                       IsEnabled="False" PlaceholderText="Optional - Test Connection to browse databases"/>
         </StackPanel>

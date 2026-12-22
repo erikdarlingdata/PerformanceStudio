@@ -162,6 +162,7 @@ public partial class QuerySessionControl : UserControl
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center
         };
+        Avalonia.Automation.AutomationProperties.SetName(closeBtn, "Close tab");
 
         var header = new StackPanel
         {

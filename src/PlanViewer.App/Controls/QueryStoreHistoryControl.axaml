@@ -37,7 +37,7 @@
 					 the last line. A query with no long line has no bar. -->
 				<ScrollViewer Grid.Column="0" HorizontalScrollBarVisibility="Auto"
 							  VerticalScrollBarVisibility="Auto" AllowAutoHide="False">
-					<TextBox x:Name="QueryTextBox" IsReadOnly="True"
+					<TextBox AutomationProperties.Name="Query text" x:Name="QueryTextBox" IsReadOnly="True"
 							 TextWrapping="Wrap" AcceptsReturn="True"
 							 FontFamily="Cascadia Mono,Consolas,monospace"
 							 FontSize="12" Padding="8,6"
@@ -57,7 +57,7 @@
 				Margin="0,0,0,8">
 			<Grid ColumnDefinitions="Auto,*,Auto">
 				<StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12">
-					<ComboBox x:Name="MetricSelector" Width="200" Height="32" FontSize="13"
+					<ComboBox AutomationProperties.Name="Metric" x:Name="MetricSelector" Width="200" Height="32" FontSize="13"
 							  VerticalAlignment="Center"
 							  SelectionChanged="MetricSelector_SelectionChanged">
 						<ComboBoxItem Content="Avg CPU (ms)" Tag="AvgCpuMs" IsSelected="True"/>

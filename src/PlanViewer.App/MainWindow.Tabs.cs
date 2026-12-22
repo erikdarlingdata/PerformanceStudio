@@ -81,6 +81,7 @@ public partial class MainWindow : Window
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center
         };
+        Avalonia.Automation.AutomationProperties.SetName(closeBtn, "Close tab");
 
         var header = new StackPanel
         {
@@ -482,6 +483,7 @@ public partial class MainWindow : Window
             Padding = new Avalonia.Thickness(2, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
+        Avalonia.Automation.AutomationProperties.SetName(textBox, "Tab name");
 
         // Hide the text, show the textbox
         headerText.IsVisible = false;

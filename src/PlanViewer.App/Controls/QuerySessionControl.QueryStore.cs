@@ -71,6 +71,7 @@ public partial class QuerySessionControl : UserControl
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center
         };
+        Avalonia.Automation.AutomationProperties.SetName(closeBtn, "Close tab");
 
         var header = new StackPanel
         {
@@ -327,6 +328,7 @@ public partial class QuerySessionControl : UserControl
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center
         };
+        Avalonia.Automation.AutomationProperties.SetName(detachBtn, "Open in a window");
         Avalonia.Controls.ToolTip.SetTip(detachBtn, "Detach to Window");
 
         var tab = CreateSubTab(label, control, detachBtn);

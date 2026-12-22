@@ -18,7 +18,7 @@
                     <GridSplitter x:Name="WaitStatsSplitter" Grid.Column="1" Width="14"
                                   Background="{DynamicResource BorderBrush}"
                                   ResizeDirection="Columns"/>
-                    <Button x:Name="WaitStatsChevronButton" Grid.Column="1"
+                    <Button AutomationProperties.Name="Collapse or expand wait stats" x:Name="WaitStatsChevronButton" Grid.Column="1"
                             Content="»"
                             Width="14" Height="28" Padding="0"
                             FontSize="11" FontWeight="Bold"
@@ -43,7 +43,7 @@
                     <WrapPanel Orientation="Horizontal" ItemSpacing="12" LineSpacing="6">
                         <StackPanel Spacing="4">
                             <TextBlock Text="Database" Foreground="{DynamicResource ForegroundBrush}" FontSize="11"/>
-                            <ComboBox x:Name="QsDatabaseBox" Width="200" Height="36" FontSize="13"
+                            <ComboBox AutomationProperties.Name="Database" x:Name="QsDatabaseBox" Width="200" Height="36" FontSize="13"
                                       SelectionChanged="QsDatabase_SelectionChanged"/>
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <Button x:Name="SelectToggleButton" Content="Select All" Click="SelectToggle_Click"
@@ -56,13 +56,13 @@
                         </StackPanel>
                         <StackPanel Spacing="4">
                             <TextBlock Text="Top N" Foreground="{DynamicResource ForegroundBrush}" FontSize="11"/>
-                            <NumericUpDown x:Name="TopNBox" Value="25" Minimum="1" Maximum="100"
+                            <NumericUpDown AutomationProperties.Name="Top N" x:Name="TopNBox" Value="25" Minimum="1" Maximum="100"
                                            Width="120" Height="36" FontSize="14" FormatString="0"
                                            HorizontalContentAlignment="Center"/>
                         </StackPanel>
                         <StackPanel Spacing="4">
                             <TextBlock Text="Order by" Foreground="{DynamicResource ForegroundBrush}" FontSize="11"/>
-                            <ComboBox x:Name="OrderByBox" Width="160" Height="36" FontSize="13"
+                            <ComboBox AutomationProperties.Name="Order by" x:Name="OrderByBox" Width="160" Height="36" FontSize="13"
                                       SelectedIndex="0" SelectionChanged="OrderBy_SelectionChanged">
                                 <ComboBoxItem Content="Total CPU" Tag="cpu"/>
                                 <ComboBoxItem Content="Avg CPU" Tag="avg-cpu"/>
@@ -81,7 +81,7 @@
                         </StackPanel>
                         <StackPanel Spacing="4">
                             <TextBlock Text="Group by" Foreground="{DynamicResource ForegroundBrush}" FontSize="11"/>
-                            <ComboBox x:Name="GroupByBox" Width="130" Height="36" FontSize="13"
+                            <ComboBox AutomationProperties.Name="Group by" x:Name="GroupByBox" Width="130" Height="36" FontSize="13"
                                       SelectedIndex="1" SelectionChanged="GroupBy_SelectionChanged">
                                 <ComboBoxItem Content="None" Tag="none"/>
                                 <ComboBoxItem Content="Query Hash" Tag="query-hash"/>
@@ -90,7 +90,7 @@
                         </StackPanel>
                         <StackPanel Spacing="4">
                             <TextBlock Text="Search by" Foreground="{DynamicResource ForegroundBrush}" FontSize="11"/>
-                            <ComboBox x:Name="SearchTypeBox" Width="140" Height="36" FontSize="13"
+                            <ComboBox AutomationProperties.Name="Search by" x:Name="SearchTypeBox" Width="140" Height="36" FontSize="13"
                                       SelectedIndex="0" SelectionChanged="SearchType_SelectionChanged">
                                 <ComboBoxItem Content="(none)" Tag=""/>
                                 <ComboBoxItem Content="Query ID" Tag="query-id"/>
@@ -104,12 +104,12 @@
                         </StackPanel>
                         <StackPanel x:Name="SearchValuePanel" Spacing="4">
                             <TextBlock Text=" " FontSize="11"/>
-                            <TextBox x:Name="SearchValueBox" Width="200" Height="36" FontSize="13"
+                            <TextBox AutomationProperties.Name="Search value" x:Name="SearchValueBox" Width="200" Height="36" FontSize="13"
                                  KeyDown="SearchValue_KeyDown"/>
                         </StackPanel>
                         <StackPanel x:Name="ExecutionTypePanel" Spacing="4" IsVisible="False">
                             <TextBlock Text="Execution Type" Foreground="{DynamicResource ForegroundBrush}" FontSize="11"/>
-                            <ComboBox x:Name="ExecutionTypeBox" Width="120" Height="36" FontSize="13"
+                            <ComboBox AutomationProperties.Name="Execution type" x:Name="ExecutionTypeBox" Width="120" Height="36" FontSize="13"
                                       SelectedIndex="0">
                                 <ComboBoxItem Content="(any)" Tag="any"/>
                                 <ComboBoxItem Content="Regular" Tag="Regular"/>
@@ -120,7 +120,7 @@
                         </StackPanel>
                         <StackPanel Spacing="4">
                             <TextBlock Text="Time display" Foreground="{DynamicResource ForegroundBrush}" FontSize="11"/>
-                            <ComboBox x:Name="TimeDisplayBox" Width="100" Height="36" FontSize="13"
+                            <ComboBox AutomationProperties.Name="Time display" x:Name="TimeDisplayBox" Width="100" Height="36" FontSize="13"
                                       SelectedIndex="0" SelectionChanged="TimeDisplay_SelectionChanged">
                                 <ComboBoxItem Content="Local" Tag="Local"/>
                                 <ComboBoxItem Content="UTC" Tag="Utc"/>
@@ -163,17 +163,17 @@
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="Min executions" FontSize="11"
                                                Foreground="{DynamicResource ForegroundBrush}"/>
-                                    <NumericUpDown x:Name="MinExecBox" Minimum="0" Width="130" Height="32" FormatString="0"/>
+                                    <NumericUpDown AutomationProperties.Name="Min executions" x:Name="MinExecBox" Minimum="0" Width="175" Height="32" FormatString="0"/>
                                 </StackPanel>
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="Min avg CPU (ms)" FontSize="11"
                                                Foreground="{DynamicResource ForegroundBrush}"/>
-                                    <NumericUpDown x:Name="MinCpuBox" Minimum="0" Width="130" Height="32" FormatString="0"/>
+                                    <NumericUpDown AutomationProperties.Name="Min avg CPU (ms)" x:Name="MinCpuBox" Minimum="0" Width="175" Height="32" FormatString="0"/>
                                 </StackPanel>
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="Min avg duration (ms)" FontSize="11"
                                                Foreground="{DynamicResource ForegroundBrush}"/>
-                                    <NumericUpDown x:Name="MinDurBox" Minimum="0" Width="130" Height="32" FormatString="0"/>
+                                    <NumericUpDown AutomationProperties.Name="Min avg duration (ms)" x:Name="MinDurBox" Minimum="0" Width="175" Height="32" FormatString="0"/>
                                 </StackPanel>
                             </StackPanel>
                             <!-- Row B: query text search -->
@@ -181,12 +181,12 @@
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="Query text contains" FontSize="11"
                                                Foreground="{DynamicResource ForegroundBrush}"/>
-                                    <TextBox x:Name="TextSearchBox" Width="220" Height="32" PlaceholderText="e.g. Votes"/>
+                                    <TextBox AutomationProperties.Name="Query text contains" x:Name="TextSearchBox" Width="220" Height="32" PlaceholderText="e.g. Votes"/>
                                 </StackPanel>
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="Query text excludes" FontSize="11"
                                                Foreground="{DynamicResource ForegroundBrush}"/>
-                                    <TextBox x:Name="TextExcludeBox" Width="220" Height="32" PlaceholderText="e.g. #temp"/>
+                                    <TextBox AutomationProperties.Name="Query text excludes" x:Name="TextExcludeBox" Width="220" Height="32" PlaceholderText="e.g. #temp"/>
                                 </StackPanel>
                                 <CheckBox x:Name="EscapeBracketsBox" Content="Treat [ ] __ as literals"
                                           VerticalAlignment="Bottom"
@@ -197,22 +197,22 @@
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="Include query IDs" FontSize="11"
                                                Foreground="{DynamicResource ForegroundBrush}"/>
-                                    <TextBox x:Name="IncludeQueryIdsBox" Width="180" Height="32" PlaceholderText="1, 2, 3"/>
+                                    <TextBox AutomationProperties.Name="Include query IDs" x:Name="IncludeQueryIdsBox" Width="180" Height="32" PlaceholderText="1, 2, 3"/>
                                 </StackPanel>
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="Ignore query IDs" FontSize="11"
                                                Foreground="{DynamicResource ForegroundBrush}"/>
-                                    <TextBox x:Name="IgnoreQueryIdsBox" Width="180" Height="32" PlaceholderText="4, 5"/>
+                                    <TextBox AutomationProperties.Name="Ignore query IDs" x:Name="IgnoreQueryIdsBox" Width="180" Height="32" PlaceholderText="4, 5"/>
                                 </StackPanel>
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="Include plan IDs" FontSize="11"
                                                Foreground="{DynamicResource ForegroundBrush}"/>
-                                    <TextBox x:Name="IncludePlanIdsBox" Width="180" Height="32" PlaceholderText="10, 11"/>
+                                    <TextBox AutomationProperties.Name="Include plan IDs" x:Name="IncludePlanIdsBox" Width="180" Height="32" PlaceholderText="10, 11"/>
                                 </StackPanel>
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="Ignore plan IDs" FontSize="11"
                                                Foreground="{DynamicResource ForegroundBrush}"/>
-                                    <TextBox x:Name="IgnorePlanIdsBox" Width="180" Height="32" PlaceholderText="12"/>
+                                    <TextBox AutomationProperties.Name="Ignore plan IDs" x:Name="IgnorePlanIdsBox" Width="180" Height="32" PlaceholderText="12"/>
                                 </StackPanel>
                             </StackPanel>
                             <!-- Actions -->
@@ -246,7 +246,7 @@
                                         <TextBlock Text="{Binding Label}" FontSize="11"
                                                    VerticalAlignment="Center"
                                                    Foreground="{DynamicResource ForegroundBrush}"/>
-                                        <Button Content="✕" Tag="{Binding Kind}" Click="ChipRemove_Click"
+                                        <Button AutomationProperties.Name="{Binding Label, StringFormat='Remove filter {0}'}" Content="✕" Tag="{Binding Kind}" Click="ChipRemove_Click"
                                                 Width="16" Height="16" Padding="0" FontSize="10"
                                                 Background="Transparent" BorderThickness="0"
                                                 Foreground="{DynamicResource ForegroundMutedBrush}"/>
@@ -297,7 +297,7 @@
                         <DataTemplate x:DataType="local:QueryStoreRow">
                             <DockPanel Margin="{Binding IndentMargin}"
                                         VerticalAlignment="Stretch">
-                                <Button Content="{Binding ExpandChevron}" DockPanel.Dock="Left"
+                                <Button AutomationProperties.Name="Expand or collapse group" Content="{Binding ExpandChevron}" DockPanel.Dock="Left"
                                         IsVisible="{Binding HasChildren}"
                                         MinWidth="20" Padding="2,0"
                                         FontSize="18" FontWeight="Bold"
@@ -327,7 +327,7 @@
                 <DataGridTemplateColumn Header="" Width="40">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate x:DataType="local:QueryStoreRow">
-                            <CheckBox IsChecked="{Binding IsSelected}" HorizontalAlignment="Center"/>
+                            <CheckBox AutomationProperties.Name="Select row" IsChecked="{Binding IsSelected}" HorizontalAlignment="Center"/>
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>

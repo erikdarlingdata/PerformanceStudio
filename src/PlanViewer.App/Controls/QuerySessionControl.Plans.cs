@@ -221,6 +221,7 @@ public partial class QuerySessionControl : UserControl
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center
         };
+        Avalonia.Automation.AutomationProperties.SetName(closeBtn, "Close tab");
 
         var header = new StackPanel
         {
@@ -279,6 +280,7 @@ public partial class QuerySessionControl : UserControl
             Padding = new Avalonia.Thickness(2, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
+        Avalonia.Automation.AutomationProperties.SetName(textBox, "Tab name");
 
         headerText.IsVisible = false;
         header.Children.Insert(0, textBox);
