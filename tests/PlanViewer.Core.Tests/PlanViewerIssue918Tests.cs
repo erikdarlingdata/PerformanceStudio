@@ -82,10 +82,14 @@ public class PlanViewerIssue918Tests
     {
         HeadlessUi.Run(() =>
         {
-            var memory = MemorySectionFor(new MemoryGrantInfo { GrantedMemoryKB = 1024 });
+            var memory = MemorySectionFor(new MemoryGrantInfo { GrantedMemoryKB = 1024, HasMaxUsedMemory = true });
             Assert.NotNull(memory);
             Assert.Equal(new[] { "Granted", "Max Used" }, memory!.Keys.ToArray());
             Assert.Equal("0 KB", memory["Max Used"]);
+
+            // A plan that does not report the value is not one that used nothing.
+            var unreported = MemorySectionFor(new MemoryGrantInfo { GrantedMemoryKB = 1024 });
+            Assert.Equal(new[] { "Granted" }, unreported!.Keys.ToArray());
         });
     }
 
@@ -106,16 +110,25 @@ public class PlanViewerIssue918Tests
     {
         HeadlessUi.Run(() =>
         {
-            var viewer = Render(Statement(Node("Table Scan", actual, estimate)));
+            var saved = CultureInfo.CurrentCulture;
+            CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+            try
+            {
+                var viewer = Render(Statement(Node("Table Scan", actual, estimate)));
 
-            var line = RowLine(viewer);
-            Assert.Equal(label, line.Text);
-            Assert.Equal(TextTrimming.None, line.TextTrimming);
-            Assert.True(line.Text!.Length * line.FontSize <= NodeTextRoom + 0.5,
-                $"\"{line.Text}\" at {line.FontSize} is wider than the box's {NodeTextRoom}");
+                var line = RowLine(viewer);
+                Assert.Equal(label, line.Text);
+                Assert.Equal(TextTrimming.None, line.TextTrimming);
+                Assert.True(line.Text!.Length * line.FontSize <= NodeTextRoom + 0.5,
+                    $"\"{line.Text}\" at {line.FontSize} is wider than the box's {NodeTextRoom}");
 
-            var tooltip = TooltipRows((Border)ToolTip.GetTip(NodeBoxes(viewer).Single())!);
-            Assert.Equal(((long)actual).ToString("N0", CultureInfo.CurrentCulture), tooltip["Actual Rows"]);
+                var tooltip = TooltipRows((Border)ToolTip.GetTip(NodeBoxes(viewer).Single())!);
+                Assert.Equal(((long)actual).ToString("N0", CultureInfo.InvariantCulture), tooltip["Actual Rows"]);
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = saved;
+            }
         });
     }
 
@@ -340,18 +353,21 @@ public class PlanViewerIssue918Tests
 
     // ---- #917's rule 8, in the Properties panel -------------------------------------------
 
-    [Fact]
-    public void ASerialOperatorsThreadBreakdown_DoesNotSaySkewed()
+    /// <summary>The serial Top at node 5, and the Gather Streams under it, which puts its rows out on one thread.</summary>
+    [Theory]
+    [InlineData(5, false)]
+    [InlineData(6, true)]
+    public void AThreadBreakdownWithOneWorker_DoesNotSaySkewed(int nodeId, bool parallel)
     {
         HeadlessUi.Run(() =>
         {
             var (viewer, window) = Load("excellent-parallel-spill.sqlplan");
-            var top = StatementRows(viewer)
+            var op = StatementRows(viewer)
                 .SelectMany(r => Operators(r.Statement.RootNode!))
-                .First(n => n.NodeId == 5);
-            Assert.False(top.Parallel);
+                .First(n => n.NodeId == nodeId);
+            Assert.Equal(parallel, op.Parallel);
 
-            Invoke(viewer, "ShowPropertiesPanel", top);
+            Invoke(viewer, "ShowPropertiesPanel", op);
             window.UpdateLayout();
 
             var texts = viewer.GetLogicalDescendants().OfType<TextBlock>().Select(t => t.Text ?? "").ToList();

@@ -1298,7 +1298,6 @@ public partial class PlanViewerControl : UserControl
 
         // Thread 0 is the coordinator and normally moves no rows in a parallel operator.
         var workers = node.PerThreadStats.Where(t => t.ThreadId > 0).ToList();
-        if (workers.Count < 2) workers = node.PerThreadStats;
         if (workers.Count < 2) return (false, 0, 0);
 
         var maxRows = workers.Max(t => t.ActualRows);
@@ -1619,8 +1618,8 @@ public partial class PlanViewerControl : UserControl
 
     /// <summary>
     /// The statement's memory grant, without the values the plan does not have: a zero row is left out, and the section
-    /// with it when every row is. "Max Used" stays at zero when memory was granted, since none of a real grant being used
-    /// is worth knowing.
+    /// with it when every row is. "Max Used" stays at zero when memory was granted and the plan reports what was used, since
+    /// none of a real grant being used is worth knowing.
     /// </summary>
     private void AddMemoryGrantSection(MemoryGrantInfo grant)
     {
@@ -1632,7 +1631,7 @@ public partial class PlanViewerControl : UserControl
         }
 
         AddKB("Granted", grant.GrantedMemoryKB);
-        AddKB("Max Used", grant.MaxUsedMemoryKB, evenWhenZero: grant.GrantedMemoryKB > 0);
+        AddKB("Max Used", grant.MaxUsedMemoryKB, evenWhenZero: grant.HasMaxUsedMemory && grant.GrantedMemoryKB > 0);
         AddKB("Requested", grant.RequestedMemoryKB);
         AddKB("Desired", grant.DesiredMemoryKB);
         AddKB("Required", grant.RequiredMemoryKB);
