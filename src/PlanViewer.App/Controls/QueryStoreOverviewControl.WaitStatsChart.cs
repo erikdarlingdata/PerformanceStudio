@@ -74,8 +74,7 @@ public partial class QueryStoreOverviewControl : UserControl
             stepAt = _ => guess;
         }
         var axisHours = waitHours.Union(OverviewTimeSlicer.BucketStartsIn(_waitRange.Start, _waitRange.End));
-        var allHours = QueryStoreTimeline.FillGaps(axisHours, h => h, h => h, stepAt,
-            OverviewTimeSlicer.BucketMinutesAt);
+        var allHours = QueryStoreTimeline.FillGaps(axisHours, h => h, h => h, stepAt);
         var n = allHours.Count;
         if (n == 0) return;
 
