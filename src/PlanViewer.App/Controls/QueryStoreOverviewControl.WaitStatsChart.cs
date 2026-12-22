@@ -62,8 +62,12 @@ public partial class QueryStoreOverviewControl : UserControl
 
         if (dbHourData.Count == 0) return;
 
-        // Build complete hourly timeline
-        var allHours = dbHourData.Select(x => x.Hour).Distinct().OrderBy(x => x).ToList();
+        /* The hours from the first with waits to the last, the ones with none included (#911). The
+           step is read from the time range bar's buckets too: waits alone can be hours apart on a
+           server whose interval is an hour. */
+        var waitHours = dbHourData.Select(x => x.Hour).Distinct().ToList();
+        var step = QueryStoreTimeline.BucketStep(waitHours.Concat(_timeSlices.Select(s => s.IntervalStartUtc)));
+        var allHours = QueryStoreTimeline.FillGaps(waitHours, h => h, h => h, step);
         var n = allHours.Count;
         if (n == 0) return;
 
@@ -109,6 +113,7 @@ public partial class QueryStoreOverviewControl : UserControl
                     othersTotal += item.Total;
             }
 
+            var hourText = TimeRangeSlicerControl.BucketHourText(hour, _serverOffset);
             double y = paddingTop + chartH; // bottom
             var x = i * stepX;
 
@@ -131,7 +136,7 @@ public partial class QueryStoreOverviewControl : UserControl
                 Canvas.SetTop(rect, y);
                 WaitStatsCanvas.Children.Add(rect);
 
-                ToolTip.SetTip(rect, $"{db}: {WaitRatioFormatter.Format(val)}");
+                ToolTip.SetTip(rect, $"{db}: {WaitRatioFormatter.Format(val)}\n{hourText}");
                 ToolTip.SetShowDelay(rect, 200);
             }
 
@@ -148,13 +153,14 @@ public partial class QueryStoreOverviewControl : UserControl
                 Canvas.SetLeft(rect, x);
                 Canvas.SetTop(rect, y);
                 WaitStatsCanvas.Children.Add(rect);
-                ToolTip.SetTip(rect, $"Others: {WaitRatioFormatter.Format(othersTotal)}");
+                ToolTip.SetTip(rect, $"Others: {WaitRatioFormatter.Format(othersTotal)}\n{hourText}");
                 ToolTip.SetShowDelay(rect, 200);
             }
         }
 
         // X-axis labels at day boundaries (midnight in the display mode)
         var labelBrush = new SolidColorBrush(Color.Parse("#E4E6EB"));
+        var labelsEnd = double.NegativeInfinity;
         foreach (var i in DayBoundaries.Indices(allHours, _serverOffset))
         {
             var xDay = i * stepX;
@@ -173,9 +179,8 @@ public partial class QueryStoreOverviewControl : UserControl
                 FontSize = 8,
                 Foreground = labelBrush,
             };
-            Canvas.SetLeft(tb, xDay + 2);
-            Canvas.SetTop(tb, h - paddingBottom + 1);
-            WaitStatsCanvas.Children.Add(tb);
+            AxisLabels.Measure(WaitStatsCanvas, tb);
+            AxisLabels.Place(WaitStatsCanvas, tb, xDay + 2, h - paddingBottom + 1, w, inset: 1, ref labelsEnd);
         }
 
         // ── Horizontal dashed average line ─────────────────────────────────

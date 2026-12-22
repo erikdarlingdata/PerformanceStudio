@@ -178,6 +178,16 @@ public partial class QueryStoreOverviewControl : UserControl
     {
         DatabaseLegend.Children.Clear();
 
+        // With databases left over, say how the named ones were picked: it is not by each card's own measure (#911).
+        if (hasOthers)
+        {
+            DatabaseLegend.Children.Add(new TextBlock
+            {
+                Text = $"Top {topDbs.Count} databases by total CPU",
+                Classes = { "legendNote" }
+            });
+        }
+
         foreach (var db in topDbs)
             DatabaseLegend.Children.Add(BuildLegendEntry(db, _dbColorMap.GetValueOrDefault(db, OthersColor)));
 

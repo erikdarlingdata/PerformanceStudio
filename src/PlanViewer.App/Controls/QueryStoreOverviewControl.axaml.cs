@@ -91,7 +91,8 @@ public partial class QueryStoreOverviewControl : UserControl
 
     private DateTime _slicerStartUtc;
     private DateTime _slicerEndUtc;
-    private int _daysBack = 30;
+    /// <summary>Settings, Query Store, "Default history length (days)", as the grid reads it.</summary>
+    private readonly int _daysBack;
 
     // Color palette for databases — loaded from user settings
     private readonly Color[] _palette;
@@ -149,6 +150,7 @@ public partial class QueryStoreOverviewControl : UserControl
             _masterConnectionString, databases, start, end, _maxDop, ct);
 
         var userSettings = AppSettingsService.Load();
+        _daysBack = userSettings.QueryStoreSlicerDays;
         _topN = topN ?? userSettings.MultiQsTopDbCount;
         _palette = userSettings.MultiQsTopDbColors
             .Select(hex => { try { return Color.Parse(hex); } catch { return Color.Parse("#555555"); } })
@@ -156,9 +158,9 @@ public partial class QueryStoreOverviewControl : UserControl
         if (_palette.Length == 0)
             _palette = AppSettingsService.DefaultTopDbColors.Select(hex => Color.Parse(hex)).ToArray();
 
-        /* Settings clamp MultiQsTopDbCount at 20 and ship eight colours. Asking for twelve used to
-           paint databases nine through twelve in the same grey as the Others aggregate, in the
-           legend AND in all seven cards — which breaks the one promise the shared legend makes,
+        /* Settings clamp MultiQsTopDbCount at 20 and ship that many colours, but a saved list can
+           hold fewer. Asking for twelve of eight used to paint databases nine through twelve in the
+           same grey as the Others aggregate, in the legend AND in all seven cards — which breaks the one promise the shared legend makes,
            that a colour identifies a database everywhere. A database this palette cannot name
            belongs in Others, where the grey means what it says. */
         _topN = Math.Min(_topN, _palette.Length);

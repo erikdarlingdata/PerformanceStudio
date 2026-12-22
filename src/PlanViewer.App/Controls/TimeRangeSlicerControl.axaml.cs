@@ -16,7 +16,12 @@ namespace PlanViewer.App.Controls;
 
 public partial class TimeRangeSlicerControl : UserControl
 {
+    /// <summary>The buckets on the time axis: the ones read, and an empty one for each step with no data (#911).</summary>
     private List<QueryStoreTimeSlice> _data = new();
+
+    /// <summary>The buckets read alone, for the question whether a range has any data.</summary>
+    private List<QueryStoreTimeSlice> _read = new();
+
     private string _metric = "cpu";
 
     // Range as normalised [0..1] positions within _data
@@ -29,7 +34,6 @@ public partial class TimeRangeSlicerControl : UserControl
     private const double ChartPaddingBottom = 20;
     private const double MoveBarHeight = 14; // height of the draggable move bar at the top of the selection
     private const double AxisLabelInset = HandleWidthPx + 1; // keeps a label at an edge clear of the handle there
-    private const double AxisLabelGap = 4;
 
     // Cached brushes and objects to avoid allocations on every Redraw
     private static readonly SolidColorBrush FallbackChartFillBrush   = new(Color.Parse("#332EAEF1"));
@@ -105,7 +109,10 @@ public partial class TimeRangeSlicerControl : UserControl
     public void LoadData(List<QueryStoreTimeSlice> data, string metric,
         DateTime? selectionStart = null, DateTime? selectionEnd = null)
     {
-        _data = data;
+        _read = data;
+        _data = QueryStoreTimeline.FillGaps(data, d => d.IntervalStartUtc,
+            start => new QueryStoreTimeSlice { IntervalStartUtc = start },
+            QueryStoreTimeline.BucketStep(data.Select(d => d.IntervalStartUtc)));
         _metric = metric;
 
         /* A selection that came from a preset (24h, 7d, ...) is not a range to keep: it is a window
@@ -197,8 +204,8 @@ public partial class TimeRangeSlicerControl : UserControl
 
     /// <summary>
     /// The time a selection ends at. On a bucket edge that is the end of the bucket before it, not
-    /// the start of the next: with a gap in the data the two differ, and the selection stops at the
-    /// last hour it covers. The queries take the same intervals either way.
+    /// the start of the next: with an interval longer than an hour the two differ, and the selection
+    /// stops at the last hour it covers. The queries take the same intervals either way.
     /// </summary>
     private DateTime GetEndDateTimeAtNorm(double norm)
     {
@@ -309,7 +316,7 @@ public partial class TimeRangeSlicerControl : UserControl
 
         /* A range no bucket overlaps used to be moved to the nearest hour that has data, without a
            word (#822). */
-        if (!_data.Any(b => b.IntervalStartUtc < endUtc!.Value && b.IntervalStartUtc.AddHours(1) > startUtc!.Value))
+        if (!_read.Any(b => b.IntervalStartUtc < endUtc!.Value && b.IntervalStartUtc.AddHours(1) > startUtc!.Value))
         {
             ShowRangeValidation("There is no data in this range.");
             return;
@@ -609,8 +616,8 @@ public partial class TimeRangeSlicerControl : UserControl
                 FontSize = 9,
                 Foreground = labelBrush,
             };
-            var labelWidth = MeasureInPlot(tb);
-            AddAxisLabel(tb, x - labelWidth / 2, chartBottom + 2, w, ref timeLabelsEnd);
+            var labelWidth = AxisLabels.Measure(SlicerCanvas, tb);
+            AxisLabels.Place(SlicerCanvas, tb, x - labelWidth / 2, chartBottom + 2, w, AxisLabelInset, ref timeLabelsEnd);
         }
 
         // ── Day-boundary vertical dashed lines ─────────────────────────────
@@ -640,8 +647,8 @@ public partial class TimeRangeSlicerControl : UserControl
                     Foreground = dayLineBrush,
                     Opacity = 0.8,
                 };
-                MeasureInPlot(dayLabel);
-                AddAxisLabel(dayLabel, xDay + 2, chartTop, w, ref dayLabelsEnd);
+                AxisLabels.Measure(SlicerCanvas, dayLabel);
+                AxisLabels.Place(SlicerCanvas, dayLabel, xDay + 2, chartTop, w, AxisLabelInset, ref dayLabelsEnd);
             }
         }
 
@@ -776,15 +783,12 @@ public partial class TimeRangeSlicerControl : UserControl
         var dotBrush = TryFindBrush("SlicerChartLineBrush", FallbackChartLineBrush);
         for (int i = 0; i < n; i++)
         {
-            var bucketDisplay    = TimeDisplayHelper.ConvertForDisplay(_data[i].IntervalStartUtc, ServerOffset);
-            var bucketDisplayEnd = TimeDisplayHelper.ConvertForDisplay(_data[i].IntervalStartUtc.AddHours(1), ServerOffset);
             var val              = values[i];
             var valText          = _metric is "executions" ? $"{val:N0}" : $"{val:N2}";
 
             var tipContent = new TextBlock
             {
-                Text = $"{metricLabel}: {valText}\n" +
-                       $"{bucketDisplay:yyyy-MM-dd HH:mm} \u2013 {bucketDisplayEnd:HH:mm}{TimeDisplayHelper.Suffix}",
+                Text = $"{metricLabel}: {valText}\n{BucketHourText(_data[i].IntervalStartUtc, ServerOffset)}",
                 FontSize   = 12,
                 FontFamily = TooltipFont,
                 Padding    = new Thickness(6, 4),
@@ -864,31 +868,15 @@ public partial class TimeRangeSlicerControl : UserControl
     /// The width a label takes. It goes into the plot first, so that it measures in the font it will
     /// be drawn in.
     /// </summary>
-    private double MeasureInPlot(TextBlock label)
-    {
-        SlicerCanvas.Children.Add(label);
-        label.Measure(Size.Infinity);
-        return label.DesiredSize.Width;
-    }
-
     /// <summary>
-    /// Places a measured label whole inside the plot, or takes it out again when it would touch the
-    /// one before it in its row (#906).
+    /// The hour a bucket covers, in the display mode: the second line of this bar's tooltip and of
+    /// the Overview wait chart's (#911).
     /// </summary>
-    private void AddAxisLabel(TextBlock label, double left, double top, double plotWidth, ref double rowEnd)
+    internal static string BucketHourText(DateTime startUtc, ServerUtcOffset server)
     {
-        var width = label.DesiredSize.Width;
-        var last = plotWidth - AxisLabelInset - width;
-        left = Math.Max(AxisLabelInset, Math.Min(left, last));
-        if (last < AxisLabelInset || left < rowEnd + AxisLabelGap)
-        {
-            SlicerCanvas.Children.Remove(label);
-            return;
-        }
-
-        Canvas.SetLeft(label, left);
-        Canvas.SetTop(label, top);
-        rowEnd = left + width;
+        var start = TimeDisplayHelper.ConvertForDisplay(startUtc, server);
+        var end = TimeDisplayHelper.ConvertForDisplay(startUtc.AddHours(1), server);
+        return $"{start:yyyy-MM-dd HH:mm} \u2013 {end:HH:mm}{TimeDisplayHelper.Suffix}";
     }
 
     private void DrawHandle(double x, double canvasHeight, IBrush brush)

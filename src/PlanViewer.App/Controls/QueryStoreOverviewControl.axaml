@@ -115,6 +115,12 @@
             <Setter Property="VerticalAlignment" Value="Center"/>
             <Setter Property="Margin" Value="0,0,5,0"/>
         </Style>
+        <Style Selector="TextBlock.legendNote">
+            <Setter Property="FontSize" Value="10"/>
+            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="0,0,14,2"/>
+        </Style>
         <Style Selector="TextBlock.legendLabel">
             <Setter Property="FontSize" Value="10"/>
             <Setter Property="Foreground" Value="{DynamicResource ForegroundMutedBrush}"/>
@@ -207,8 +213,10 @@
                 <Grid RowDefinitions="Auto,*" Margin="8,6">
                     <TextBlock x:Name="StatesHeadline" Grid.Row="0" Classes="statesHeadline"
                                Text="Query Store state unknown"/>
+                    <!-- AllowAutoHide off gives the scrollbar a strip of its own when there is one, so it
+                         does not cover the states at the right edge (#911). The same below. -->
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
-                                  HorizontalScrollBarVisibility="Disabled">
+                                  HorizontalScrollBarVisibility="Disabled" AllowAutoHide="False">
                         <StackPanel x:Name="StatesList"/>
                     </ScrollViewer>
                 </Grid>
@@ -283,7 +291,7 @@
              it would without it. -->
         <ScrollViewer Grid.Row="3" Margin="10,0,10,10"
                       VerticalScrollBarVisibility="Auto"
-                      HorizontalScrollBarVisibility="Disabled">
+                      HorizontalScrollBarVisibility="Disabled" AllowAutoHide="False">
             <Grid x:Name="MetricsGrid"/>
         </ScrollViewer>
     </Grid>
