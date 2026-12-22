@@ -100,4 +100,39 @@ public class SettingsSaveKeepsLiveListsTests
             AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
         }
     }
+
+    /// <summary>Settings does not show the panel's state, so Reset All does not reset it.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Save_AfterResetAllKeepsTheFilterPanelState(bool shown)
+    {
+        AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
+        AppSettingsService.Load();
+        var live = new AppSettings { QueryStoreFilterPanelExpanded = shown };
+        AppSettingsService.Save(live);
+
+        try
+        {
+            HeadlessUi.Run(() =>
+            {
+                var window = new SettingsWindow(live);
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+
+                window.FindControl<Button>("ResetAllButton")!
+                      .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                window.FindControl<Button>("SaveButton")!
+                      .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+            });
+
+            AppSettingsService.Invalidate();
+            Assert.Equal(shown, AppSettingsService.Load().QueryStoreFilterPanelExpanded);
+        }
+        finally
+        {
+            AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
+        }
+    }
 }
