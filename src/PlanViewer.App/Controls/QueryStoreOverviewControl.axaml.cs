@@ -257,6 +257,9 @@ public partial class QueryStoreOverviewControl : UserControl
     /// </remarks>
     private bool _loaded;
 
+    /// <summary>Whether a load or a range refresh is running.</summary>
+    internal bool IsLoading => _runningCts != null;
+
     public async Task LoadAsync()
     {
         var previous = _cts;

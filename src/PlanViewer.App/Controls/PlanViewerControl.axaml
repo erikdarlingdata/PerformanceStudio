@@ -575,6 +575,11 @@
                                  KeyDown="PropertiesFilter_KeyDown"/>
                     </Border>
 
+                    <TextBlock x:Name="PropertiesNoMatchText" DockPanel.Dock="Top"
+                               Text="No properties match the filter." IsVisible="False"
+                               FontSize="11" Margin="10,8" TextWrapping="Wrap"
+                               Foreground="{DynamicResource ForegroundBrush}"/>
+
                     <!-- Properties Content -->
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                                   Padding="0">

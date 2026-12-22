@@ -18,6 +18,23 @@ namespace PlanViewer.App.Controls;
 
 public partial class QueryStoreHistoryControl : UserControl
 {
+	/// <summary>F5: reads the range on screen again, unless a load is running.</summary>
+	internal void Refresh()
+	{
+		if (_runningLoad == null)
+			_ = LoadHistoryAsync();
+	}
+
+	/// <summary>F5 for a window that holds this control alone, with no session to hear the key.</summary>
+	internal void OnWindowKeyDown(object? sender, KeyEventArgs e)
+	{
+		if (e.Key != Key.F5 || e.KeyModifiers != KeyModifiers.None)
+			return;
+
+		Refresh();
+		e.Handled = true;
+	}
+
 	private async System.Threading.Tasks.Task LoadHistoryAsync()
 	{
 		// Cleared first: the load being replaced must not take its cancel for the user's.

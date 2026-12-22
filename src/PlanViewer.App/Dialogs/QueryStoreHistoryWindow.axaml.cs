@@ -36,6 +36,7 @@ public partial class QueryStoreHistoryWindow : Window
 		control.ShowCloseButton(true);
 		Content = control;
 		HistoryControlInstance = control;
+		KeyDown += control.OnWindowKeyDown;
 
 		Title = control.HeadingText;
 	}

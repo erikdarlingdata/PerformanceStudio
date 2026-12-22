@@ -288,10 +288,50 @@ public partial class QuerySessionControl : UserControl
         QueryEditor.Focus();
     }
 
+    /// <summary>
+    /// Whether a Query Store view is what the session shows, and with <paramref name="refresh"/>
+    /// reads it again unless it is reading already.
+    /// </summary>
+    private bool RefreshShownView(bool refresh)
+    {
+        var shown = _surface switch
+        {
+            SessionSurface.Documents => SelectedDocument?.Content as Control,
+            SessionSurface.Overview => OverviewHost.Content as Control,
+            _ => null,
+        };
+
+        switch (shown)
+        {
+            case QueryStoreGridControl grid:
+                if (refresh)
+                    grid.Refresh();
+                return true;
+            case QueryStoreHistoryControl history:
+                if (refresh)
+                    history.Refresh();
+                return true;
+            case QueryStoreOverviewControl overview:
+                // Through the session, which reports the load on its status strip.
+                if (refresh && !overview.IsLoading)
+                    _ = ShowOverviewAsync();
+                return true;
+            default:
+                return false;
+        }
+    }
+
     private void OnKeyDown(object? sender, KeyEventArgs e)
     {
+        /* F5 in a Query Store view reads that view again. The editor is covered there, so its
+           script must not run (#967). Decided by what is on screen: the focus may be on the tab's
+           header or the toolbar. With a modifier it does nothing at all. */
+        if (e.Key == Key.F5 && RefreshShownView(refresh: e.KeyModifiers == KeyModifiers.None))
+        {
+            e.Handled = true;
+        }
         // F5 or Ctrl+E → Execute (actual plan)
-        if ((e.Key == Key.F5 || (e.Key == Key.E && e.KeyModifiers == KeyModifiers.Control))
+        else if ((e.Key == Key.F5 || (e.Key == Key.E && e.KeyModifiers == KeyModifiers.Control))
             && ExecuteButton.IsEnabled)
         {
             Execute_Click(this, new RoutedEventArgs());
