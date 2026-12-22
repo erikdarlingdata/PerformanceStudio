@@ -47,16 +47,25 @@ public class CliErrorTextTests
     [InlineData("query-store", "--server", "s", "--database", "d")]
     public async Task AnAuthErrorThatEchoesAControlCharacterIsPrintedWithoutIt(params string[] command)
     {
-        // Where there is a credential store the message names the auth value; where there is none
-        // the command stops earlier. Either way nothing with an escape character reaches stderr.
         var args = command.Concat(new[] { "--auth", $"bad{Escape}[2J" }).ToArray();
 
         var run = await RunInEmptyDirectoryAsync(args);
 
         Assert.Equal(1, run.ExitCode);
         AssertNoEscape(run.StandardError);
-        if (!OperatingSystem.IsLinux())
-            Assert.Contains("Unknown auth type: bad?[2J", run.StandardError);
+        Assert.Contains("Unknown auth type: bad?[2J", run.StandardError);
+    }
+
+    [Theory]
+    [InlineData("--output", "analyze", "plan.sqlplan")]
+    [InlineData("--order-by", "query-store", "--server", "s", "--database", "d")]
+    public async Task AnOptionValueErrorThatEchoesAControlCharacterIsPrintedWithoutIt(string option, params string[] command)
+    {
+        var run = await RunInEmptyDirectoryAsync([.. command, option, $"bad{Escape}[2J"]);
+
+        Assert.Equal(1, run.ExitCode);
+        Assert.Contains($"Argument 'bad?[2J' not recognized for {option}", run.StandardError);
+        AssertNoEscape(run.StandardError);
     }
 
     [Fact]

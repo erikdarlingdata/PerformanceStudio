@@ -752,15 +752,9 @@ public sealed class PlanOperations
     }
 
     // Same inclusion rule as the "Expensive operators" list in TextFormatter.CollectNodeTimings:
-    // exchanges are skipped; with CPU data only nodes with own CPU count, otherwise own elapsed.
-    private static bool IsEligibleForOwnTimeRanking(OperatorResult node)
-    {
-        if (node.PhysicalOp == "Parallelism")
-            return false;
-        return node.ActualCpuMs.HasValue
-            ? (node.OwnCpuMs ?? 0) > 0
-            : (node.OwnElapsedMs ?? 0) > 0;
-    }
+    // exchanges are skipped, and a node counts with own CPU or own elapsed (a wait uses no CPU).
+    private static bool IsEligibleForOwnTimeRanking(OperatorResult node) =>
+        node.PhysicalOp != "Parallelism" && OwnTimeScore(node) > 0;
 
     private static long OwnTimeScore(OperatorResult node) =>
         Math.Max(node.OwnCpuMs ?? 0, node.OwnElapsedMs ?? 0);
