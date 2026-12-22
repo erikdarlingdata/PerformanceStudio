@@ -263,7 +263,9 @@ public static partial class SchemaQueryService
             update_action = fk.update_referential_action_desc,
             is_disabled = fk.is_disabled,
             is_not_trusted = fk.is_not_trusted,
-            is_not_for_replication = fk.is_not_for_replication
+            is_not_for_replication = fk.is_not_for_replication,
+            /* The table's own disabled index is made first and disabled last, so it does not count. */
+            is_key_disabled = CASE WHEN fk.referenced_object_id <> fk.parent_object_id THEN ri.is_disabled END
         FROM sys.foreign_keys AS fk
         JOIN sys.foreign_key_columns AS fkc
           ON fkc.constraint_object_id = fk.object_id
@@ -275,6 +277,9 @@ public static partial class SchemaQueryService
         JOIN sys.columns AS rc
           ON  rc.object_id = fkc.referenced_object_id
           AND rc.column_id = fkc.referenced_column_id
+        LEFT JOIN sys.indexes AS ri
+          ON  ri.object_id = fk.referenced_object_id
+          AND ri.index_id = fk.key_index_id
         WHERE fk.parent_object_id = OBJECT_ID(@objectName)
         ORDER BY
             fk.name,
@@ -653,7 +658,8 @@ public static partial class SchemaQueryService
                     new TableName(null, first.Text("referenced_schema"), first.Name("referenced_table")),
                     g.Select(r => r.Name("referenced_column")).ToList(),
                     first.Text("delete_action") ?? "NO_ACTION", first.Text("update_action") ?? "NO_ACTION",
-                    first.Flag("is_disabled"), first.Flag("is_not_trusted"), first.Flag("is_not_for_replication"));
+                    first.Flag("is_disabled"), first.Flag("is_not_trusted"), first.Flag("is_not_for_replication"),
+                    first.Flag("is_key_disabled"));
             }).ToList(),
             EdgeConstraints = sets[8].GroupBy(r => r.Name("constraint_name")).Select(g =>
             {

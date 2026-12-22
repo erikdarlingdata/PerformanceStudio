@@ -1,0 +1,361 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using PlanViewer.Core.Services;
+
+namespace PlanViewer.Core.Tests;
+
+/// <summary>The table and object definition scripts (#936).</summary>
+public class SchemaDefinitionScriptTests
+{
+    private static readonly TableName T = new(null, "dbo", "t");
+
+    private static TableColumn Col(string name, string type = "int") =>
+        new() { Name = name, TypeName = type, IsNullable = true };
+
+    private static string Script(TableDefinition definition) =>
+        DdlScripter.FormatTable(T, definition).ReplaceLineEndings("\n");
+
+    private static TableIndex Heap(string? space = null, string? spaceType = null, string? partitionColumn = null,
+        params PartitionCompression[] partitions) => new()
+        {
+            IndexId = 0,
+            Type = 0,
+            DataSpace = space,
+            DataSpaceType = spaceType,
+            Columns = partitionColumn == null ? [] : [new IndexColumn(partitionColumn, 0, PartitionOrdinal: 1)],
+            Partitions = partitions
+        };
+
+    private static TableIndex Key(string name, bool primary = true, bool disabled = false, params IndexColumn[] columns) => new()
+    {
+        IndexId = primary ? 1 : 2,
+        Name = name,
+        Type = primary ? 1 : 2,
+        IsUnique = true,
+        IsPrimaryKey = primary,
+        IsUniqueConstraint = !primary,
+        IsDisabled = disabled,
+        Columns = columns.Length > 0 ? columns : [new IndexColumn("id", 1)]
+    };
+
+    [Fact]
+    public void UniqueCheckAndForeignKeyConstraintsAreScripted()
+    {
+        var script = Script(new TableDefinition
+        {
+            Columns = [Col("id")],
+            Indexes = [Key("uq_t", primary: false)],
+            Checks = [new CheckConstraint("ck_t", false, "([id]>(0))")],
+            ForeignKeys = [new ForeignKey("fk_t", false, ["id"], new TableName(null, "dbo", "p"), ["pid"], "CASCADE", "SET_NULL")]
+        });
+
+        Assert.Contains("CONSTRAINT [uq_t]\n        UNIQUE NONCLUSTERED ([id])", script);
+        Assert.Contains("CONSTRAINT [ck_t] CHECK ([id]>(0))", script);
+        Assert.Contains("ADD CONSTRAINT [fk_t]\n    FOREIGN KEY ([id])\n    REFERENCES [dbo].[p] ([pid])\n    ON DELETE CASCADE\n    ON UPDATE SET NULL;", script);
+    }
+
+    [Theory]
+    [InlineData(true, false, "-- Check constraint ck_t is disabled", true)]
+    [InlineData(false, true, "-- Check constraint ck_t is not trusted", false)]
+    public void ADisabledOrUntrustedCheckIsAddedUnchecked(bool disabled, bool notTrusted, string note, bool turnedOff)
+    {
+        var script = Script(new TableDefinition
+        {
+            Columns = [Col("id")],
+            Checks = [new CheckConstraint("ck_t", false, "([id]>(0))", disabled, notTrusted)]
+        });
+
+        Assert.Contains(note, script);
+        Assert.Contains("ALTER TABLE [dbo].[t] WITH NOCHECK\nADD CONSTRAINT [ck_t]", script);
+        Assert.Equal(turnedOff, script.Contains("NOCHECK CONSTRAINT [ck_t]"));
+    }
+
+    [Fact]
+    public void ADisabledKeyIsDisabledAfterEveryOtherStatement()
+    {
+        /* A disabled clustered index stops every ALTER TABLE ... ADD that follows it. */
+        var script = Script(new TableDefinition
+        {
+            Columns = [Col("id")],
+            Indexes = [Key("pk_t", disabled: true)],
+            ForeignKeys = [new ForeignKey("fk_t", false, ["id"], T, ["id"], IsDisabled: true)]
+        });
+
+        Assert.EndsWith("ALTER INDEX [pk_t] ON [dbo].[t] DISABLE;\n", script);
+    }
+
+    [Fact]
+    public void AForeignKeyToADisabledKeyIsNamedAndNotScripted()
+    {
+        var script = Script(new TableDefinition
+        {
+            Columns = [Col("id")],
+            ForeignKeys = [new ForeignKey("fk_t", false, ["id"], new TableName(null, "dbo", "p"), ["id"], IsKeyDisabled: true)]
+        });
+
+        Assert.Contains("-- Not scripted: foreign key fk_t, which references a disabled index of dbo.p", script);
+        Assert.DoesNotContain("FOREIGN KEY", script);
+    }
+
+    public static TheoryData<string, string> ColumnProperties => new()
+    {
+        { "sparse", "[c] int SPARSE NULL" },
+        { "column set", "[c] xml COLUMN_SET FOR ALL_SPARSE_COLUMNS" },
+        { "mask", "[c] varchar(10) MASKED WITH (FUNCTION = N'partial(1, \"a''b\", 1)') NULL" },
+        { "collation", "[c] varchar(10) COLLATE Latin1_General_BIN2 NULL" },
+        { "rowguid", "[c] uniqueidentifier NULL ROWGUIDCOL" },
+        { "typed xml", "[c] xml(DOCUMENT [dbo].[x]) NULL" },
+        { "vector", "[c] vector(3) NULL" },
+        { "identity", "[c] int IDENTITY(-10, -1) NOT FOR REPLICATION NULL" },
+        { "named default", "[c] int NULL CONSTRAINT [df_c] DEFAULT ((7))" },
+        { "system named default", "[c] int NULL DEFAULT ((7))" }
+    };
+
+    [Theory]
+    [MemberData(nameof(ColumnProperties))]
+    public void AColumnKeepsItsProperties(string property, string expected)
+    {
+        var column = property switch
+        {
+            "sparse" => new TableColumn { Name = "c", TypeName = "int", IsNullable = true, IsSparse = true },
+            "column set" => new TableColumn { Name = "c", TypeName = "xml", IsColumnSet = true },
+            // The catalog keeps the function's quotes doubled.
+            "mask" => new TableColumn { Name = "c", TypeName = "varchar", MaxLength = 10, IsNullable = true, MaskingFunction = "partial(1, \"a''b\", 1)" },
+            "collation" => new TableColumn { Name = "c", TypeName = "varchar", MaxLength = 10, IsNullable = true, Collation = "Latin1_General_BIN2" },
+            "rowguid" => new TableColumn { Name = "c", TypeName = "uniqueidentifier", IsNullable = true, IsRowGuid = true },
+            "typed xml" => new TableColumn { Name = "c", TypeName = "xml", IsNullable = true, XmlCollectionName = "x", XmlCollectionSchema = "dbo", IsXmlDocument = true },
+            "vector" => new TableColumn { Name = "c", TypeName = "vector", MaxLength = 20, IsNullable = true },
+            "identity" => new TableColumn { Name = "c", TypeName = "int", IsNullable = true, IsIdentity = true, IdentitySeed = "-10", IdentityIncrement = "-1", IdentityNotForReplication = true },
+            _ => new TableColumn
+            {
+                Name = "c",
+                TypeName = "int",
+                IsNullable = true,
+                HasDefault = true,
+                DefaultName = "df_c",
+                DefaultDefinition = "((7))",
+                DefaultIsSystemNamed = property == "system named default"
+            }
+        };
+
+        var script = Script(new TableDefinition { DatabaseCollation = "SQL_Latin1_General_CP1_CI_AS", Columns = [column] });
+
+        Assert.Contains("    " + expected + "\n", script);
+    }
+
+    [Fact]
+    public void APartitionedHeapKeepsItsSchemeAndCompression()
+    {
+        var script = Script(new TableDefinition
+        {
+            Columns = [Col("id")],
+            Indexes = [Heap("ps", "PS", "id", new(1, "PAGE"), new(2, "ROW"), new(3, "ROW"))]
+        });
+
+        Assert.Contains("ON [ps]([id])\nWITH (DATA_COMPRESSION = PAGE ON PARTITIONS (1), DATA_COMPRESSION = ROW ON PARTITIONS (2 TO 3));", script);
+    }
+
+    [Theory]
+    [InlineData(0, "    INDEX [cci] CLUSTERED COLUMNSTORE\n")]
+    [InlineData(1, "-- Not scripted: clustered columnstore index cci: see Show Indexes")]
+    public void AClusteredColumnstoreIsScriptedOrNamed(int orderOrdinal, string expected)
+    {
+        var script = Script(new TableDefinition
+        {
+            Columns = [Col("id")],
+            Indexes = [new TableIndex { IndexId = 1, Type = 5, Name = "cci", Columns = [new IndexColumn("id", 0, StoreOrderOrdinal: orderOrdinal)] }]
+        });
+
+        Assert.Contains(expected, script);
+    }
+
+    [Theory]
+    [InlineData(true, "WITH (SYSTEM_VERSIONING = ON (HISTORY_TABLE = [dbo].[h], HISTORY_RETENTION_PERIOD = 6 MONTHS));")]
+    [InlineData(false, "-- Not scripted: system versioning: the history table could not be read")]
+    public void ATemporalTableKeepsItsPeriodAndVersioning(bool historyRead, string expected)
+    {
+        var script = Script(new TableDefinition
+        {
+            TemporalType = 2,
+            HistoryTable = historyRead ? new TableName(null, "dbo", "h") : null,
+            RetentionPeriod = 6,
+            RetentionUnit = "MONTH",
+            Period = ("a", "b"),
+            Columns = [new TableColumn { Name = "a", TypeName = "datetime2", Scale = 7, GeneratedAlwaysType = 1, IsHidden = true }]
+        });
+
+        Assert.Contains("[a] datetime2(7) GENERATED ALWAYS AS ROW START HIDDEN NOT NULL", script);
+        Assert.Contains("PERIOD FOR SYSTEM_TIME ([a], [b])", script);
+        Assert.Contains(expected, script);
+    }
+
+    [Fact]
+    public void AnEdgeTableUsesThePseudoColumnsAndItsConnection()
+    {
+        var script = Script(new TableDefinition
+        {
+            IsEdge = true,
+            Columns = [Col("w"), new TableColumn { Name = "from_id_1", TypeName = "bigint", GraphType = 5 }],
+            Indexes = [Key("uq_t", primary: false, columns: [new IndexColumn("from_obj_id_1", 1, GraphType: 4), new IndexColumn("from_id_1", 2, GraphType: 3), new IndexColumn("to_id_1", 3, GraphType: 7)])],
+            EdgeConstraints = [new EdgeConstraint("ec", false, [(new TableName(null, "dbo", "a"), new TableName(null, "dbo", "b"))], "CASCADE")]
+        });
+
+        Assert.Contains("UNIQUE NONCLUSTERED ($from_id, $to_id)", script);
+        Assert.Contains("CONSTRAINT [ec] CONNECTION ([dbo].[a] TO [dbo].[b]) ON DELETE CASCADE", script);
+        Assert.Contains("\nAS EDGE;", script);
+        Assert.DoesNotContain("from_id_1", script);
+    }
+
+    [Fact]
+    public void ANameInACommentCannotEndIt()
+    {
+        var script = Script(new TableDefinition
+        {
+            Columns = [Col("a]\r\nDROP TABLE x")],
+            NotScripted = ["trigger a]\r\nDROP TABLE x"]
+        });
+
+        Assert.StartsWith("-- Not scripted: trigger a]  DROP TABLE x\nCREATE TABLE", script);
+        Assert.Contains("[a]]", script);
+    }
+
+    private static Dictionary<string, object?> Found(string? type, string? definition = null, bool encrypted = false,
+        bool newer = true, bool canView = true)
+    {
+        var row = new Dictionary<string, object?>
+        {
+            ["database_name"] = "db",
+            ["object_type"] = type,
+            ["type_desc"] = "SEQUENCE_OBJECT",
+            ["object_name"] = "t",
+            ["schema_name"] = "dbo",
+            ["synonym_base"] = "[dbo].[other]",
+            ["definition"] = definition,
+            ["is_encrypted"] = encrypted,
+            ["can_view_definition"] = canView
+        };
+        foreach (var feature in new[] { "graph", "retention", "ledger", "vector", "vector_base", "edge_constraints", "xml_compression", "sequential_key", "store_order" })
+            row["has_" + feature] = newer ? 1 : null;
+        return row;
+    }
+
+    private static IReadOnlyList<IReadOnlyDictionary<string, object?>> Rows(params Dictionary<string, object?>[] rows) => rows;
+
+    /// <summary>The ten result sets of a table with one column.</summary>
+    private static IReadOnlyList<IReadOnlyDictionary<string, object?>>[] TableSets(
+        Dictionary<string, object?> column, params Dictionary<string, object?>[] other)
+    {
+        var sets = Enumerable.Range(0, 10).Select(_ => Rows()).ToArray();
+        sets[2] = Rows(column);
+        sets[9] = Rows(other);
+        return sets;
+    }
+
+    private static Dictionary<string, object?> CatalogColumn(string name, bool computed = false, int defaultId = 0) => new()
+    {
+        ["column_name"] = name,
+        ["type_name"] = "int",
+        ["is_nullable"] = true,
+        ["is_ansi_padded"] = true,
+        ["is_computed"] = computed,
+        ["default_object_id"] = defaultId
+    };
+
+    [Theory]
+    [InlineData(null, "-- dbo.t does not exist in database db, or this login cannot see it.")]
+    [InlineData("SN", "-- dbo.t is a synonym for [dbo].[other].")]
+    [InlineData("SO", "-- dbo.t is a sequence object. This script does not create it.")]
+    [InlineData("PC", "-- dbo.t is a CLR or extended object. It has no T-SQL definition.")]
+    [InlineData("P", "-- The definition of dbo.t could not be read. The login may be missing VIEW DEFINITION.")]
+    public async Task AnObjectWithNoScriptSaysWhatItIs(string? type, string expected)
+    {
+        Assert.Equal(expected, await new FakeCatalog(Found(type)).ScriptAsync(T));
+    }
+
+    [Fact]
+    public async Task AnEncryptedModuleSaysSo()
+    {
+        var script = await new FakeCatalog(Found("P", encrypted: true)).ScriptAsync(T);
+
+        Assert.Equal("-- dbo.t is encrypted. SQL Server does not give out its definition.", script);
+    }
+
+    [Fact]
+    public async Task ATempTableIsNotLookedUp()
+    {
+        var catalog = new FakeCatalog(Found("U"));
+
+        var script = await catalog.ScriptAsync(new TableName(null, null, "#work"));
+
+        Assert.StartsWith("-- #work is a temp table.", script);
+        Assert.Empty(catalog.Batches);
+    }
+
+    [Theory]
+    [InlineData("CREATE PROCEDURE dbo.old AS SELECT 1;", true)]
+    [InlineData("/* create proc x */ CREATE OR ALTER PROC [dbo].[t] AS SELECT 1;", false)]
+    public async Task ARenamedModuleSaysItsTextCreatesTheOldName(string definition, bool renamed)
+    {
+        var script = await new FakeCatalog(Found("P", definition)).ScriptAsync(T);
+
+        Assert.Equal(renamed, script.StartsWith("-- The text below creates dbo.old, but the object is now dbo.t."));
+        Assert.EndsWith(definition, script);
+    }
+
+    [Fact]
+    public async Task AViewShowsItsOwnDefinitionAndNamesItsIndexesAndTriggers()
+    {
+        const string definition = "CREATE VIEW dbo.t AS SELECT x = 1;";
+        var catalog = new FakeCatalog(Found("V", definition),
+            Rows(new Dictionary<string, object?> { ["index_count"] = 2L }),
+            Rows(new Dictionary<string, object?> { ["kind"] = "trigger", ["item"] = "tr" }));
+
+        var script = (await catalog.ScriptAsync(T)).ReplaceLineEndings("\n");
+
+        Assert.Equal("-- Not scripted: 2 indexes on this view: see Show Indexes\n-- Not scripted: trigger tr\n" + definition, script);
+    }
+
+    [Fact]
+    public async Task ATableNamesItsTriggersStatisticsAndProperties()
+    {
+        static Dictionary<string, object?> Item(string kind, string item) => new() { ["kind"] = kind, ["item"] = item };
+
+        var script = await new FakeCatalog(Found("U"), TableSets(CatalogColumn("id"),
+            Item("trigger", "tr"), Item("user statistics", "s"), Item("extended property", "a"),
+            Item("extended property", "b"), Item("permission", "SELECT"))).ScriptAsync(T);
+
+        Assert.Contains("-- Not scripted: trigger tr", script);
+        Assert.Contains("-- Not scripted: 1 user-created statistic", script);
+        Assert.Contains("-- Not scripted: 2 extended properties", script);
+        Assert.Contains("-- Not scripted: permissions granted or denied on it", script);
+        Assert.Contains("CREATE TABLE [dbo].[t]", script);
+    }
+
+    [Fact]
+    public async Task ALoginThatCannotSeeDefinitionsIsToldWhatIsMissing()
+    {
+        var sets = TableSets(CatalogColumn("d", defaultId: 5));
+        sets[2] = Rows(CatalogColumn("d", defaultId: 5), CatalogColumn("c", computed: true));
+
+        var script = await new FakeCatalog(Found("U", canView: false), sets).ScriptAsync(T);
+
+        Assert.Contains("-- This login does not have VIEW DEFINITION on the table", script);
+        Assert.Contains("-- Could not read the default of column d", script);
+        Assert.Contains("-- Could not read the expression of computed column c", script);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheTableBatchReadsOnlyTheColumnsTheServerHas(bool newer)
+    {
+        var catalog = new FakeCatalog(Found("U", newer: newer), TableSets(CatalogColumn("id")));
+
+        await catalog.ScriptAsync(T);
+
+        foreach (var column in new[] { "c.graph_type", "i.optimize_for_sequential_key", "p.xml_compression", "c.vector_dimensions", "t.history_retention_period", "sys.edge_constraints" })
+            Assert.Equal(newer, catalog.Batches[1].Contains(column));
+        Assert.DoesNotContain("{", catalog.Batches[1]);
+    }
+}

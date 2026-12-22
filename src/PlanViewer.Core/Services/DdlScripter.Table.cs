@@ -74,6 +74,8 @@ public static partial class DdlScripter
         private readonly List<string> _elements = new();
         /// <summary>The statements that follow the CREATE TABLE.</summary>
         private readonly List<string> _after = new();
+        /// <summary>The last statements: a disabled clustered index stops every ALTER TABLE ADD after it.</summary>
+        private readonly List<string> _disables = new();
 
         private bool IsMemoryOptimized => definition.MemoryOptimizedDurability != null;
 
@@ -96,6 +98,9 @@ public static partial class DdlScripter
             AddEdgeConstraints();
             if (definition.TemporalType == 2 && definition.HistoryTable is { } history)
                 _notScripted.Add($"the settings and indexes of the history table {DisplayName(history)}");
+            // A login that cannot see the history table gets no name for it.
+            if (definition.TemporalType == 2 && definition.HistoryTable == null)
+                _notScripted.Add("system versioning: the history table could not be read");
             _notScripted.AddRange(definition.NotScripted);
 
             if (definition.LockEscalation != "TABLE")
@@ -125,7 +130,7 @@ public static partial class DdlScripter
             AppendStorage(sb, inlineColumnstore);
             sb.AppendLine(";");
 
-            foreach (var statement in _after)
+            foreach (var statement in _after.Concat(_disables))
             {
                 sb.AppendLine();
                 sb.AppendLine(statement);
@@ -234,8 +239,9 @@ public static partial class DdlScripter
             if (column.IsSparse)
                 line.Append(" SPARSE");
 
+            // The catalog keeps the quotes of the function doubled, as the literal wrote them.
             if (column.MaskingFunction != null)
-                line.Append($" MASKED WITH (FUNCTION = N'{column.MaskingFunction.Replace("'", "''")}')");
+                line.Append($" MASKED WITH (FUNCTION = N'{column.MaskingFunction.Replace("''", "'").Replace("'", "''")}')");
 
             if (column.IsIdentity)
             {
@@ -435,7 +441,7 @@ public static partial class DdlScripter
             if (index.IsDisabled)
             {
                 _notes.Add($"{(index.IsPrimaryKey ? "Primary key" : "Unique constraint")} {name} is disabled");
-                _after.Add($"ALTER INDEX {BracketName(name)} ON {_tableName} DISABLE;");
+                _disables.Add($"ALTER INDEX {BracketName(name)} ON {_tableName} DISABLE;");
             }
         }
 
@@ -507,6 +513,12 @@ public static partial class DdlScripter
         {
             foreach (var key in definition.ForeignKeys)
             {
+                if (key.IsKeyDisabled)
+                {
+                    _notScripted.Add($"foreign key {key.Name}, which references a disabled index of {DisplayName(key.Referenced)}");
+                    continue;
+                }
+
                 AddState("Foreign key", key.Name, key.IsDisabled, key.IsNotTrusted);
 
                 var body = new StringBuilder();

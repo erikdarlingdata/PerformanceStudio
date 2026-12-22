@@ -120,7 +120,8 @@ internal sealed record ForeignKey(
     string Name, bool IsSystemNamed, IReadOnlyList<string> Columns,
     TableName Referenced, IReadOnlyList<string> ReferencedColumns,
     string DeleteAction = "NO_ACTION", string UpdateAction = "NO_ACTION",
-    bool IsDisabled = false, bool IsNotTrusted = false, bool IsNotForReplication = false);
+    bool IsDisabled = false, bool IsNotTrusted = false, bool IsNotForReplication = false,
+    bool IsKeyDisabled = false);
 
 internal sealed record EdgeConstraint(
     string Name, bool IsSystemNamed, IReadOnlyList<(TableName From, TableName To)> Connections,
