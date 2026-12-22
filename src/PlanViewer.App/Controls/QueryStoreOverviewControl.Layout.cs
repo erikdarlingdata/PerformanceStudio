@@ -15,17 +15,27 @@ namespace PlanViewer.App.Controls;
 /// </summary>
 public sealed class OverviewRowsPanel : Panel
 {
-    /// <summary>As high as the states, slicer and wait chart row gets: more draws nothing new.</summary>
+    /// <summary>
+    /// The states, slicer and wait chart row is not lower than this: under it the slicer's plot,
+    /// what is left below its header, has no room to draw and still takes drags.
+    /// </summary>
+    internal const double TopRowMinHeight = 170;
+
+    /// <summary>What the cards do not need goes to the top row up to this, or up to a third of the
+    /// height where that is more.</summary>
     internal const double TopRowMaxHeight = 360;
 
     /// <summary>
-    /// The top row has a third of the height, and takes what the cards do not need, up to
-    /// <see cref="TopRowMaxHeight"/>. The cards have what they need of the rest, and scroll when
-    /// that is less. What neither takes stays empty at the bottom.
+    /// The top row has a third of the height and at least <see cref="TopRowMinHeight"/>, and takes
+    /// what the cards do not need, up to the larger of <see cref="TopRowMaxHeight"/> and that third.
+    /// The cards have what they need of the rest, and scroll when that is less. What neither takes
+    /// stays empty at the bottom.
     /// </summary>
     private static (double Top, double Cards) Split(double room, double cardsNeed)
     {
-        var top = Math.Min(TopRowMaxHeight, Math.Max(room / 3, room - cardsNeed));
+        var least = Math.Max(room / 3, TopRowMinHeight);
+        var most = Math.Max(room / 3, TopRowMaxHeight);
+        var top = Math.Min(room, Math.Min(most, Math.Max(least, room - cardsNeed)));
         return (top, Math.Min(cardsNeed, room - top));
     }
 

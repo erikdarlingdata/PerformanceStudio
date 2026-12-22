@@ -19,13 +19,15 @@ namespace PlanViewer.Core.Tests;
 
 /// <summary>
 /// How the Overview shares its height. The metric cards are as high as the tallest one's content and
-/// no higher, the states, slicer and wait chart row takes what they leave up to 360, and the rest
-/// stays empty at the bottom. Also the one name the view goes by.
+/// no higher, the states, slicer and wait chart row takes what they leave, between 170 and 360 or a
+/// third of the room where that is more, and the rest stays empty at the bottom. Also the one name
+/// the view goes by.
 ///
 /// <para>The control is the whole content of its window, so the window's size is the control's.</para>
 /// </summary>
 public class QueryStoreOverviewLayoutTests
 {
+    private const double TopRowMin = 170;
     private const double TopRowMax = 360;
     private const double TopRowMargin = 20;  // Margin="10" on the row
     private const double CardsMargin = 10;   // under the cards' scroller
@@ -86,7 +88,7 @@ public class QueryStoreOverviewLayoutTests
             Assert.Equal(height - CardsMargin, parts.Scroller.Bounds.Bottom, 1.0);
 
             var room = height - parts.Bar.Bounds.Height - parts.Legend.DesiredSize.Height;
-            Assert.Equal(room / 3, parts.TopRow.Bounds.Height + TopRowMargin, 1.5);
+            Assert.Equal(Math.Max(TopRowMin, room / 3), parts.TopRow.Bounds.Height + TopRowMargin, 1.5);
 
             // And once there is little to show again, the row above takes the height back.
             var scrolledTopRow = parts.TopRow.Bounds.Height;
@@ -98,6 +100,68 @@ public class QueryStoreOverviewLayoutTests
             Assert.True(parts.TopRow.Bounds.Height > scrolledTopRow + 20,
                 $"{scrolledTopRow} -> {parts.TopRow.Bounds.Height}");
         });
+    }
+
+    /// <summary>Under about 54px of canvas the slicer draws nothing, and still takes drags.</summary>
+    [Theory]
+    [InlineData(640, 480)]
+    [InlineData(640, 360)]
+    public void TheSlicerIsStillDrawnInAShortWindow(double width, double height)
+    {
+        With(width, height, (overview, window) =>
+        {
+            Load(overview, window, databases: 8);
+
+            var slicer = overview.FindControl<TimeRangeSlicerControl>("OverviewTimeSlicer")!;
+            var canvas = slicer.FindControl<Canvas>("SlicerCanvas")!;
+            Assert.True(canvas.Children.Count > 0, $"nothing drawn on a canvas {canvas.Bounds.Height} high");
+
+            var parts = Parts(overview);
+            Assert.Equal(TopRowMin, parts.TopRow.Bounds.Height + TopRowMargin, 1.5);
+            Assert.True(parts.Scroller.Extent.Height > parts.Scroller.Viewport.Height + 1, "the cards do not scroll");
+        });
+    }
+
+    [Fact]
+    public void ATallWindowGivesTheTopRowAThirdOfTheRoom()
+    {
+        With(1000, 1400, (overview, window) =>
+        {
+            Fill(overview, 3);
+            Settle(window);
+
+            var parts = Parts(overview);
+            var room = 1400 - parts.Bar.Bounds.Height - parts.Legend.DesiredSize.Height;
+            Assert.True(room / 3 > TopRowMax);
+            Assert.Equal(room / 3, parts.TopRow.Bounds.Height + TopRowMargin, 1.5);
+        });
+    }
+
+    /// <summary>The cards have their height before they have their bars, so nothing jumps.</summary>
+    [Theory]
+    [InlineData(3)]
+    [InlineData(6)]
+    [InlineData(12)]
+    public void TheTopRowDoesNotMoveWhenTheMetricsArrive(int databases)
+    {
+        With(1000, 500, (overview, window) =>
+        {
+            var parts = Parts(overview);
+            var atFirst = parts.TopRow.Bounds.Height;
+
+            overview.ApplyStates(States(databases));
+            Settle(window);
+            var waiting = parts.TopRow.Bounds.Height;
+
+            overview.ApplyMetrics(Metrics(databases));
+            Settle(window);
+            var loaded = parts.TopRow.Bounds.Height;
+
+            Assert.Equal(loaded, waiting, 8.0);
+            // Before the states name the databases, a full set is assumed.
+            if (databases > 5)
+                Assert.Equal(loaded, atFirst, 8.0);
+        }, topN: 5);
     }
 
     /// <summary>More databases arrive without the window moving: the cards take the room there is.</summary>
@@ -126,21 +190,7 @@ public class QueryStoreOverviewLayoutTests
     {
         With(1000, 700, (overview, window) =>
         {
-            var epoch = DateTime.UtcNow.Date.AddDays(-1);
-            var none = new List<(string Database, string Error)>();
-            overview.FetchStates = _ => Task.FromResult(States(1));
-            overview.FetchTimeSlices = (_, _) => Task.FromResult((Enumerable.Range(0, 48)
-                .Select(h => new DatabaseTimeSlice { DatabaseName = Name(0), IntervalStartUtc = epoch.AddHours(h - 24), TotalCpu = 100 })
-                .ToList(), none));
-            overview.FetchMetrics = (_, _, _, _) => Task.FromResult((Metrics(1), none));
-            overview.FetchWaits = (_, start, _, _) => Task.FromResult((new List<DatabaseWaitAmountTimeSlice>
-                { new() { DatabaseName = Name(0), IntervalStartUtc = start.Date.AddHours(start.Hour + 1), WaitAmountHours = 1 } }, none));
-
-            var load = overview.LoadAsync();
-            for (var i = 0; i < 200 && !load.IsCompleted; i++)
-                Dispatcher.UIThread.RunJobs();
-            Assert.True(load.IsCompleted, "the dispatcher ran out of work first");
-            Settle(window);
+            Load(overview, window, databases: 1);
 
             var waits = overview.FindControl<Border>("WaitStatsBorder")!;
             var before = waits.Bounds.Height;
@@ -195,13 +245,34 @@ public class QueryStoreOverviewLayoutTests
 
     // ── Harness ─────────────────────────────────────────────────────────────
 
-    private static void With(double width, double height, Action<QueryStoreOverviewControl, Window> body)
+    /// <summary>A whole load, from fetches that answer at once.</summary>
+    private static void Load(QueryStoreOverviewControl overview, Window window, int databases)
+    {
+        var epoch = DateTime.UtcNow.Date.AddDays(-1);
+        var none = new List<(string Database, string Error)>();
+        overview.FetchStates = _ => Task.FromResult(States(databases));
+        overview.FetchTimeSlices = (_, _) => Task.FromResult((Enumerable.Range(0, 48)
+            .Select(h => new DatabaseTimeSlice { DatabaseName = Name(0), IntervalStartUtc = epoch.AddHours(h - 24), TotalCpu = 100 })
+            .ToList(), none));
+        overview.FetchMetrics = (_, _, _, _) => Task.FromResult((Metrics(databases), none));
+        overview.FetchWaits = (_, start, _, _) => Task.FromResult((new List<DatabaseWaitAmountTimeSlice>
+            { new() { DatabaseName = Name(0), IntervalStartUtc = start.Date.AddHours(start.Hour + 1), WaitAmountHours = 1 } }, none));
+
+        var load = overview.LoadAsync();
+        for (var i = 0; i < 200 && !load.IsCompleted; i++)
+            Dispatcher.UIThread.RunJobs();
+        Assert.True(load.IsCompleted, "the dispatcher ran out of work first");
+        Settle(window);
+    }
+
+    private static void With(double width, double height, Action<QueryStoreOverviewControl, Window> body,
+        int topN = 20)
     {
         HeadlessUi.Run(() =>
         {
             var overview = new QueryStoreOverviewControl(
                 new ServerConnection { ServerName = "tcp:127.0.0.1,1", DisplayName = "unit test" },
-                new InMemoryCredentialService(), new ServerUtcOffset(), topN: 20);
+                new InMemoryCredentialService(), new ServerUtcOffset(), topN: topN);
             var window = new Window { Content = overview, Width = width, Height = height };
             try
             {

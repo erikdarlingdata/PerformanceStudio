@@ -175,6 +175,9 @@ public partial class QueryStoreOverviewControl : UserControl
 
         InitializeComponent();
 
+        // Until the states say how many databases there are: a full set of bars.
+        AssumeCardsHeight(_topN + 1);
+
         // Declared in XAML, so handed the holder here, before any data reaches it.
         OverviewTimeSlicer.ServerOffset = serverOffset;
 
@@ -498,6 +501,8 @@ public partial class QueryStoreOverviewControl : UserControl
     {
         _states = states;
         DrawStatesCard();
+        if (MetricsGrid.Children.Count == 0)
+            AssumeCardsHeight(states.Count(s => s.State.HasReadableData()));
     }
 
     /// <summary>
@@ -506,6 +511,7 @@ public partial class QueryStoreOverviewControl : UserControl
     internal void ApplyMetrics(List<DatabaseMetrics> metrics)
     {
         _metrics = metrics;
+        MetricsGrid.MinHeight = 0;
         DrawBarCards();
     }
 
