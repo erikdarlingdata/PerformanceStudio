@@ -116,6 +116,7 @@ public partial class QuerySessionControl : UserControl
                         }
                     }
                 };
+                Helpers.DialogKeys.CloseOnEnterOrEscape(dialog);
                 await dialog.ShowDialog(GetParentWindow());
                 SetErrorStatus($"Format failed: {errors.Count} {(errors.Count == 1 ? "error" : "errors")}");
                 return;

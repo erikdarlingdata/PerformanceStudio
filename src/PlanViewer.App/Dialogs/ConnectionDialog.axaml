@@ -2,8 +2,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="PlanViewer.App.Dialogs.ConnectionDialog"
         Title="Connect to Server"
-        Width="480" Height="588"
-        MinWidth="400" MinHeight="548"
+        Width="480" Height="640"
+        MinWidth="400" MinHeight="600"
         WindowStartupLocation="CenterOwner"
         CanResize="False"
         Icon="avares://PlanViewer.App/EDD.ico"
@@ -75,7 +75,7 @@
             <StackPanel Orientation="Horizontal" Spacing="16">
                 <CheckBox x:Name="TrustCertBox" Content="Trust server certificate"
                           Foreground="{DynamicResource ForegroundBrush}" FontSize="12"/>
-                <ComboBox x:Name="EncryptBox" Height="28" FontSize="11" Width="140">
+                <ComboBox x:Name="EncryptBox" Height="28" FontSize="11" MinWidth="140">
                     <ComboBoxItem Content="Encrypt: Mandatory" Tag="Mandatory" IsSelected="True"/>
                     <ComboBoxItem Content="Encrypt: Optional" Tag="Optional"/>
                     <ComboBoxItem Content="Encrypt: Strict" Tag="Strict"/>
@@ -104,8 +104,11 @@
             <Button x:Name="TestButton" Content="Test Connection" Click="TestConnection_Click"
                     Height="32" Padding="12,0" FontSize="12" HorizontalAlignment="Left"
                     Theme="{StaticResource AppButton}"/>
-            <TextBlock x:Name="StatusText" FontSize="12" TextWrapping="Wrap"
-                       Foreground="{DynamicResource ForegroundBrush}"/>
+            <!-- A long error scrolls here, so it cannot push the buttons out of the window. -->
+            <ScrollViewer x:Name="StatusScroll" MaxHeight="64" HorizontalScrollBarVisibility="Disabled">
+                <SelectableTextBlock x:Name="StatusText" FontSize="12" TextWrapping="Wrap"
+                                     Foreground="{DynamicResource ForegroundBrush}"/>
+            </ScrollViewer>
         </StackPanel>
 
         <!-- Database -->
@@ -120,10 +123,10 @@
 
         <!-- Buttons -->
         <StackPanel Grid.Row="11" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
-            <Button Content="Connect" Click="Connect_Click" x:Name="ConnectButton"
+            <Button Content="Connect" Click="Connect_Click" x:Name="ConnectButton" IsDefault="True"
                     Height="32" Padding="20,0" FontSize="13"
                     Theme="{StaticResource AppButton}"/>
-            <Button Content="Cancel" Click="Cancel_Click"
+            <Button Content="Cancel" Click="Cancel_Click" x:Name="CancelButton" IsCancel="True"
                     Height="32" Padding="20,0" FontSize="13"
                     Theme="{StaticResource AppButton}"/>
         </StackPanel>

@@ -1253,7 +1253,8 @@ internal partial class SettingsWindow : Window
 		};
 		var cancelBtn = new Button
 		{
-			Content = "Cancel", Height = 32, Width = 90,
+			// Escape is Cancel. Enter must not discard, so there is no default button.
+			Content = "Cancel", IsCancel = true, Height = 32, Width = 90,
 			Padding = new Thickness(16, 0), FontSize = 12,
 			Margin = new Thickness(8, 0, 0, 0),
 			HorizontalContentAlignment = HorizontalAlignment.Center,

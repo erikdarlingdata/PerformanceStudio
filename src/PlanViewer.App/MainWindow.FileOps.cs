@@ -672,6 +672,8 @@ public partial class MainWindow : Window
             }
         };
 
+        Helpers.DialogKeys.CloseOnEnterOrEscape(dialog);
+
         if (IsVisible)
             dialog.ShowDialog(this);
         else

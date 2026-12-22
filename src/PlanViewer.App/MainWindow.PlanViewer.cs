@@ -224,16 +224,7 @@ public partial class MainWindow : Window
             Theme = (Avalonia.Styling.ControlTheme)this.FindResource("AppButton")!
         };
         ToolTip.SetTip(queryStoreBtn, "Open a Query Store session");
-        queryStoreBtn.Click += (_, _) =>
-        {
-            _queryCounter++;
-            var session = new QuerySessionControl(_credentialService, _connectionStore);
-            var tab = CreateTab($"Query {_queryCounter}", session);
-            MainTabControl.Items.Add(tab);
-            MainTabControl.SelectedItem = tab;
-            UpdateEmptyOverlay();
-            session.TriggerQueryStore();
-        };
+        queryStoreBtn.Click += async (_, _) => await OpenQueryStoreForPlanAsync(viewer);
 
         var toolbar = new StackPanel
         {
@@ -248,6 +239,31 @@ public partial class MainWindow : Window
         panel.Children.Add(viewer);
 
         return panel;
+    }
+
+    /// <summary>
+    /// Opens Query Store from a plan tab: asks for the connection first, and adds the query tab
+    /// that holds it only when there is one, so that Cancel leaves nothing behind.
+    /// </summary>
+    private async Task OpenQueryStoreForPlanAsync(PlanViewerControl viewer)
+    {
+        var dialog = new Dialogs.ConnectionDialog(_credentialService, _connectionStore,
+            currentConnection: viewer.PlanConnection);
+        var result = await dialog.ShowDialog<bool?>(this);
+        if (result != true || dialog.ResultConnection == null)
+            return;
+
+        _queryCounter++;
+        var session = new QuerySessionControl(_credentialService, _connectionStore);
+        var tab = CreateTab($"Query {_queryCounter}", session);
+        MainTabControl.Items.Add(tab);
+        MainTabControl.SelectedItem = tab;
+        UpdateEmptyOverlay();
+
+        // A login that cannot be read leaves the tab with the reason on its status line.
+        if (await session.UseConnectionAsync(dialog.ResultConnection, dialog.ResultDatabase,
+                dialog.ResultDatabases, dialog.ResultCredentials))
+            session.TriggerQueryStore();
     }
 
     private void ShowAdviceWindow(string title, string content, AnalysisResult? analysis = null, PlanViewerControl? sourceViewer = null)
@@ -394,6 +410,8 @@ public partial class MainWindow : Window
         };
 
         cancelBtn.Click += (_, _) => dialog.Close();
+        compareBtn.IsDefault = true;
+        cancelBtn.IsCancel = true;
 
         dialog.ShowDialog(this);
     }
@@ -428,7 +446,8 @@ public partial class MainWindow : Window
         /* The plan's own database is the dialog's default (#810). The dialog always returns a
            database, so a fallback after it closed never applied and the query ran in master. */
         var planDatabase = viewer.SourceDatabase ?? PlanDatabase.Find(viewer.RawXml).Name;
-        var dialog = new Dialogs.ConnectionDialog(_credentialService, _connectionStore, planDatabase);
+        var dialog = new Dialogs.ConnectionDialog(_credentialService, _connectionStore, planDatabase,
+            currentConnection: viewer.PlanConnection);
         var result = await dialog.ShowDialog<bool?>(this);
         if (result != true || dialog.ResultConnection == null)
             return;
