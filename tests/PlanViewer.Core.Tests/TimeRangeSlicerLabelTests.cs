@@ -316,7 +316,10 @@ public class TimeRangeSlicerLabelTests
                 TimeDisplayHelper.ConvertForDisplay(data[i].IntervalStartUtc, slicer.ServerOffset).Date
                 != TimeDisplayHelper.ConvertForDisplay(data[i - 1].IntervalStartUtc, slicer.ServerOffset).Date);
             data[peak].TotalCpu = 1000;
-            slicer.LoadData(data, "cpu", data[0].IntervalStartUtc, data[^1].IntervalStartUtc.AddHours(1));
+            slicer.LoadData(data, "cpu");
+            Settle(window);
+            // The whole range, so that the peak is inside the selection.
+            slicer.FindControl<Button>("QF_720")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             Settle(window);
 
             var canvas = slicer.FindControl<Canvas>("SlicerCanvas")!;

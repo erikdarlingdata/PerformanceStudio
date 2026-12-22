@@ -56,6 +56,9 @@ public class QueryStoreGridIssue947Tests
             var fetchBounds = In(fetch, grid);
             Assert.True(fetchBounds.Top >= 0 && fetchBounds.Bottom <= resultsBounds.Top + 0.5,
                 $"Fetch is at {fetchBounds}, the grid starts at {resultsBounds.Top}");
+            // A hit test reads the last frame drawn.
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            Settle(window);
             var hit = window.InputHitTest(fetch.TranslatePoint(
                 new Point(fetch.Bounds.Width / 2, fetch.Bounds.Height / 2), window)!.Value) as Visual;
             Assert.Same(fetch, hit?.FindAncestorOfType<Button>(includeSelf: true));
