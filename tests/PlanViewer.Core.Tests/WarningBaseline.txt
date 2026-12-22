@@ -103,7 +103,7 @@ Non-SARGable Predicate | Warning | ISNULL/COALESCE wrapping a column prevents an
 ### join_or_clause_plan.sqlplan
 Wait: CXSYNC_PORT | Warning | CXSYNC_PORT Observed 33,039 ms across 9 waits.
 Wait: PAGEIOLATCH_SH | Warning | PAGEIOLATCH_SH Observed 24,302 ms across 107,639 waits. Effective latency: 226 µs per wait.
-Wait: RESERVED_MEMORY_ALLOCATION_EXT | Warning | RESERVED_MEMORY_ALLOCATION_EXT Observed 12,902 ms across 34,187,554 waits.
+Wait: RESERVED_MEMORY_ALLOCATION_EXT | Info | RESERVED_MEMORY_ALLOCATION_EXT Observed 12,902 ms across 34,187,554 waits.
 Wait: MEMORY_ALLOCATION_EXT | Info | MEMORY_ALLOCATION_EXT Observed 8,410 ms across 18,440,194 waits.
 Wait: SOS_SCHEDULER_YIELD | Info | SOS_SCHEDULER_YIELD Observed 6,269 ms across 43,687 waits.
 Wait: HTBUILD | Info | HTBUILD Observed 5,194 ms across 14 waits.
@@ -169,7 +169,7 @@ Wait: CXSYNC_PORT | Critical | CXSYNC_PORT Observed 202,414 ms across 57 waits.
 Wait: CXPACKET | Critical | CXPACKET Observed 132,945 ms across 1,160,672 waits.
 Wait: LOGBUFFER | Warning | LOGBUFFER Observed 42,691 ms across 5,112 waits.
 Wait: IO_COMPLETION | Critical | IO_COMPLETION Observed 27,534 ms across 164,349 waits.
-Wait: RESERVED_MEMORY_ALLOCATION_EXT | Warning | RESERVED_MEMORY_ALLOCATION_EXT Observed 5,444 ms across 1,280,982 waits.
+Wait: RESERVED_MEMORY_ALLOCATION_EXT | Info | RESERVED_MEMORY_ALLOCATION_EXT Observed 5,444 ms across 1,280,982 waits.
 Wait: SOS_PHYS_PAGE_CACHE | Warning | SOS_PHYS_PAGE_CACHE Observed 3,243 ms across 24,114 waits.
 Wait: PAGEIOLATCH_EX | Info | PAGEIOLATCH_EX Observed 873 ms across 2 waits. Effective latency: 436 ms per wait.
 Wait: MEMORY_ALLOCATION_EXT | Info | MEMORY_ALLOCATION_EXT Observed 256 ms across 243,262 waits.
@@ -341,7 +341,7 @@ Wait: CXSYNC_PORT | Critical | CXSYNC_PORT Observed 202,414 ms across 57 waits.
 Wait: CXPACKET | Critical | CXPACKET Observed 132,945 ms across 1,160,672 waits.
 Wait: LOGBUFFER | Warning | LOGBUFFER Observed 42,691 ms across 5,112 waits.
 Wait: IO_COMPLETION | Critical | IO_COMPLETION Observed 27,534 ms across 164,349 waits.
-Wait: RESERVED_MEMORY_ALLOCATION_EXT | Warning | RESERVED_MEMORY_ALLOCATION_EXT Observed 5,444 ms across 1,280,982 waits.
+Wait: RESERVED_MEMORY_ALLOCATION_EXT | Info | RESERVED_MEMORY_ALLOCATION_EXT Observed 5,444 ms across 1,280,982 waits.
 Wait: SOS_PHYS_PAGE_CACHE | Warning | SOS_PHYS_PAGE_CACHE Observed 3,243 ms across 24,114 waits.
 Wait: PAGEIOLATCH_EX | Info | PAGEIOLATCH_EX Observed 873 ms across 2 waits. Effective latency: 436 ms per wait.
 Wait: MEMORY_ALLOCATION_EXT | Info | MEMORY_ALLOCATION_EXT Observed 256 ms across 243,262 waits.
