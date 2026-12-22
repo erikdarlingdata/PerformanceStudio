@@ -143,7 +143,15 @@ public class QueryStoreGridIssue947Tests
     [InlineData("select\t1;", "\"select\t1;\"")]
     [InlineData("select \"c\";", "\"select \"\"c\"\";\"")]
     [InlineData("select 1, 'a';", "select 1, 'a';")]
-    public void OnlyAValueWithATabABreakOrAQuoteIsQuoted(string text, string copied)
+    // A spreadsheet would read these as formulas.
+    [InlineData("-- a comment", "'-- a comment")]
+    [InlineData("@a = 1", "'@a = 1")]
+    [InlineData("=1+1", "'=1+1")]
+    [InlineData("  +a", "'  +a")]
+    [InlineData("-- a\nselect 1;", "\"'-- a\nselect 1;\"")]
+    [InlineData("-5", "-5")]
+    [InlineData("", "")]
+    public void OnlyAValueThatWouldBreakItsCellIsChanged(string text, string copied)
     {
         HeadlessUi.Run(() =>
         {

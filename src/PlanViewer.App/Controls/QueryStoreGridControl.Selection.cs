@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -260,8 +261,25 @@ public partial class QueryStoreGridControl : UserControl
     /// value, and one with a double quote, is wrapped in quotes with its own quotes doubled, as a
     /// CSV or TSV file has it.
     /// </summary>
-    private static string QuoteForClipboard(string value) =>
-        value.IndexOfAny(['\t', '\r', '\n', '"']) < 0 ? value : $"\"{value.Replace("\"", "\"\"")}\"";
+    private static string QuoteForClipboard(string value)
+    {
+        var cell = KeepAsText(value);
+        return cell.IndexOfAny(['\t', '\r', '\n', '"']) < 0 ? cell : $"\"{cell.Replace("\"", "\"\"")}\"";
+    }
+
+    /// <summary>
+    /// A spreadsheet reads a pasted cell that starts with one of <c>= + - @</c> as a formula, and
+    /// looks past leading white space. Query text often starts with a comment, so such a cell gets
+    /// the apostrophe that marks text there. A number stays a number.
+    /// </summary>
+    private static string KeepAsText(string value)
+    {
+        var start = value.AsSpan().TrimStart();
+        return start.Length > 0 && start[0] is '=' or '+' or '-' or '@'
+            && !double.TryParse(start, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.CurrentCulture, out _)
+                ? "'" + value
+                : value;
+    }
 
     private System.Threading.Tasks.Task SetClipboardTextAsync(string text)
         => ClipboardHelper.TrySetTextAsync(this, text);
