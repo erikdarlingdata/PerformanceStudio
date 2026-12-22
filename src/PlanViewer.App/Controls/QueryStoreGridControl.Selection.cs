@@ -246,15 +246,31 @@ public partial class QueryStoreGridControl : UserControl
             await SetClipboardTextAsync(text);
     }
 
-    /// <summary>One results row as a tab-separated line, shared by Copy Row and Ctrl+C.</summary>
-    private static string FormatRowForClipboard(QueryStoreRow row) => string.Join('\t', new[]
-    {
-        row.QueryIdDisplay, row.PlanIdDisplay, row.QueryHash, row.QueryPlanHash, row.ModuleName,
-        row.LastExecutedLocal, row.ExecsDisplay, row.TotalCpuDisplay, row.AvgCpuDisplay,
+    /// <summary>
+    /// A row's text for each grid column, by the column's place in the XAML, so there is one entry
+    /// per column. Null for the expand, tick and wait columns, which hold no text.
+    /// </summary>
+    private static string?[] ClipboardCells(QueryStoreRow row) =>
+    [
+        null, null, row.QueryIdDisplay, row.PlanIdDisplay, row.QueryHash, row.QueryPlanHash, row.ModuleName,
+        null, row.LastExecutedLocal, row.ExecsDisplay, row.TotalCpuDisplay, row.AvgCpuDisplay,
         row.TotalDurDisplay, row.AvgDurDisplay, row.TotalReadsDisplay, row.AvgReadsDisplay,
         row.TotalWritesDisplay, row.AvgWritesDisplay, row.TotalPhysReadsDisplay, row.AvgPhysReadsDisplay,
         row.TotalMemDisplay, row.AvgMemDisplay, row.FullQueryText, row.ExecutionTypeDesc,
-    }.Select(QuoteForClipboard));
+    ];
+
+    /// <summary>
+    /// One results row as a tab-separated line, shared by Copy Row and Ctrl+C, with the columns in
+    /// the order on screen: a grouped view and a dragged header move them (#970).
+    /// </summary>
+    private string FormatRowForClipboard(QueryStoreRow row)
+    {
+        return string.Join('\t', ClipboardCells(row)
+            .Select((cell, i) => (Cell: cell, Order: ResultsGrid.Columns[i].DisplayIndex))
+            .Where(c => c.Cell != null)
+            .OrderBy(c => c.Order)
+            .Select(c => QuoteForClipboard(c.Cell!)));
+    }
 
     /// <summary>
     /// A tab or a line break inside a value would start a new cell or row where it is pasted. Such a
