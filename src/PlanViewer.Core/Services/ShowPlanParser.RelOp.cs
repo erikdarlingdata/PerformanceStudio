@@ -816,6 +816,8 @@ public static partial class ShowPlanParser
         var indexName = string.Join("_", keyColumns);
         if (indexName.Length > 128) indexName = indexName[..128];
 
+        // A temp table keeps its schema: SQL Server ignores the schema name on one, so [dbo].[#t] runs
+        // in the session that owns the table (checked on SQL Server 2016 and 2022).
         var target = string.IsNullOrEmpty(table.Schema)
             ? BracketName(table.Table)
             : $"{BracketName(table.Schema)}.{BracketName(table.Table)}";
