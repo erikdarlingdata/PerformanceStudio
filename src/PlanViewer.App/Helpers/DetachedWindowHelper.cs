@@ -180,6 +180,7 @@ internal static class DetachedWindowHelper
 
 		// The content has dialogs of its own here too (#952).
 		FocusReturn.Attach(detachedWindow, () => content);
+		FocusReturn.TakeOnOpen(detachedWindow, content);
 
 		detachedWindow.Show();
 		return detachedWindow;

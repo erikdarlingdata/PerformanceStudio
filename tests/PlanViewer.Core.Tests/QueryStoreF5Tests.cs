@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using PlanViewer.App;
 using PlanViewer.App.Controls;
 using PlanViewer.App.Dialogs;
@@ -127,6 +128,7 @@ public class QueryStoreF5Tests
             {
                 for (var i = 0; i < 5; i++)
                     Dispatcher.UIThread.RunJobs();
+                Assert.True(((Control)shown.Targets[0]).FindAncestorOfType<QueryStoreHistoryControl>()!.IsKeyboardFocusWithin);
                 var before = shown.Fetches();
 
                 Press(window, PhysicalKey.F5);
@@ -161,6 +163,7 @@ public class QueryStoreF5Tests
             {
                 for (var i = 0; i < 5; i++)
                     Dispatcher.UIThread.RunJobs();
+                Assert.True(window.HistoryControlInstance!.IsKeyboardFocusWithin);
                 var before = fetches;
 
                 Press(window, PhysicalKey.F5);
