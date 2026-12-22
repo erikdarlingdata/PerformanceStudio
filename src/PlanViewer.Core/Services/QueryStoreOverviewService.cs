@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Data;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -396,23 +397,66 @@ ORDER BY bucket_hour;";
         return rows;
     }
 
-	/// <summary>
-	/// Hourly wait amount for one database. Idle and User Wait are left out, the same exclusion the
-	/// per-database wait ribbon uses, so the overview and the ribbon count the same waits.
-	/// </summary>
-	internal const string DatabaseWaitAmountSql = @"
+    /// <summary>
+    /// Wait amount for one database, by the hour an interval started in. Idle and User Wait are left
+    /// out, the same exclusion the per-database wait ribbon uses, so the overview and the ribbon
+    /// count the same waits. The wait_ratio is per hour: <see cref="ReadWaitAmount"/> divides it by
+    /// the hours the bucket covers, which come from all of its intervals, as on the ribbon.
+    /// </summary>
+    internal const string DatabaseWaitAmountSql = @"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 SELECT
-    DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0) AS bucket_hour,
-    cast(COALESCE(1.0 * SUM(ws.total_query_wait_time_ms) / (3600.0 * 1000.0),0.0) AS float) AS wait_ratio
-FROM sys.query_store_wait_stats ws
-JOIN sys.query_store_runtime_stats_interval rsi
-    ON ws.runtime_stats_interval_id = rsi.runtime_stats_interval_id
-WHERE rsi.end_time > @start AND rsi.start_time < @end
-AND   ws.execution_type = 0
-" + QueryStoreService.WaitCategoryExclusion + @"
-GROUP BY DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0)
-ORDER BY bucket_hour, wait_ratio;";
+    w.bucket_hour,
+    w.wait_ratio,
+    h.bucket_minutes
+FROM
+(
+    SELECT
+        bucket_hour = DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0),
+        wait_ratio =
+            CAST
+            (
+                COALESCE(1.0 * SUM(ws.total_query_wait_time_ms) / (3600.0 * 1000.0), 0.0)
+                AS float
+            )
+    FROM sys.query_store_wait_stats AS ws
+    JOIN sys.query_store_runtime_stats_interval AS rsi
+        ON ws.runtime_stats_interval_id = rsi.runtime_stats_interval_id
+    WHERE rsi.end_time > @start AND rsi.start_time < @end
+    AND   ws.execution_type = 0
+    " + QueryStoreService.WaitCategoryExclusion + @"
+    GROUP BY
+        DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0)
+) AS w
+/* The hour's length comes from all of its intervals. A quiet one has no wait rows. */
+JOIN
+(
+    SELECT
+        bucket_hour = DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0),
+        bucket_minutes = " + QueryStoreService.BucketMinutes + @"
+    FROM sys.query_store_runtime_stats_interval AS rsi
+    WHERE rsi.end_time > @start AND rsi.start_time < @end
+    GROUP BY
+        DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0)
+) AS h
+    ON h.bucket_hour = w.bucket_hour
+ORDER BY w.bucket_hour;";
+
+    /// <summary>
+    /// One row of <see cref="DatabaseWaitAmountSql"/>. The ratio is the bucket's waits over the time
+    /// it covers: an hour, or a day for a daily interval, the open one at its full length.
+    /// </summary>
+    internal static DatabaseWaitAmountTimeSlice ReadWaitAmount(IDataRecord row, string database)
+    {
+        int? minutes = row.IsDBNull(2) ? null : row.GetInt32(2);
+        return new DatabaseWaitAmountTimeSlice
+        {
+            DatabaseName = database,
+            IntervalStartUtc = DateTime.SpecifyKind(row.GetDateTime(0), DateTimeKind.Utc),
+            WaitAmountHours = row.GetDouble(1) / QueryStoreTimeline.Coverage(minutes).TotalHours,
+            BucketMinutes = minutes,
+        };
+    }
 
 	private static async Task<List<DatabaseWaitAmountTimeSlice>> FetchDatabaseWaitAmountAsync(
 		string masterConnectionString, string database,
@@ -431,12 +475,7 @@ ORDER BY bucket_hour, wait_ratio;";
 
 		while (await reader.ReadAsync(ct))
 		{
-			rows.Add(new DatabaseWaitAmountTimeSlice
-			{
-				DatabaseName = database,
-				IntervalStartUtc = DateTime.SpecifyKind(reader.GetDateTime(0), DateTimeKind.Utc),
-				WaitAmountHours = reader.GetDouble(1),
-			});
+			rows.Add(ReadWaitAmount(reader, database));
 		}
 		return rows;
 	}

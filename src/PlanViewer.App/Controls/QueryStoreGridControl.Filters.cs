@@ -50,6 +50,18 @@ public partial class QueryStoreGridControl : UserControl
     }
 
     /// <summary>
+    /// What Fetch commits before it runs: the toolbar "Search by" entry and the panel's literal tick
+    /// box, which the toolbar's Query Text tooltip points to. False when the fetch must not go on.
+    /// </summary>
+    private bool CommitSearchByCriterion()
+    {
+        if (!CommitSearchByEntry())
+            return false;
+        _serverFilterState.SetEscapeBrackets(EscapeBracketsBox.IsChecked == true);
+        return true;
+    }
+
+    /// <summary>
     /// Commits the toolbar "Search by" selection into <see cref="_serverFilterState"/>.
     /// No-ops when no search type is chosen or the value is empty. A value that does not parse
     /// (an id that is not a whole number, a hash that is not 0x and 16 hex digits) is not committed:
@@ -58,7 +70,7 @@ public partial class QueryStoreGridControl : UserControl
     /// The value stays in the box to be corrected. On a successful commit the toolbar inputs are
     /// reset (the criterion now lives as a chip). Returns true when the fetch may go on.
     /// </summary>
-    private bool CommitSearchByCriterion()
+    private bool CommitSearchByEntry()
     {
         var searchType = (SearchTypeBox.SelectedItem as ComboBoxItem)?.Tag?.ToString();
 
@@ -102,7 +114,7 @@ public partial class QueryStoreGridControl : UserControl
                 _serverFilterState.SetModule(searchValue.Contains('.') ? searchValue : $"dbo.{searchValue}");
                 break;
             case "query-text":
-                _serverFilterState.SetQueryTextSearch(searchValue);
+                SetTextSearch(searchValue);
                 break;
             default:
                 return true;
@@ -378,12 +390,40 @@ public partial class QueryStoreGridControl : UserControl
                 else
                 {
                     if (!double.TryParse(state.Value, out var numVal)) continue;
-                    if (!MatchNumeric(numAcc(row), state.Operator, numVal)) return false;
+                    /* Equals is about the number in the cell: 12.3456 shows as "12.3", and is equal
+                       to 12.3. Ranges compare the value itself. */
+                    var data = state.Operator is FilterOperator.Equals or FilterOperator.NotEquals
+                               && ShownNumbers.TryGetValue(colId, out var cell)
+                               && double.TryParse(cell(row), out var shownNumber)
+                        ? shownNumber
+                        : numAcc(row);
+                    if (!MatchNumeric(data, state.Operator, numVal)) return false;
                 }
             }
         }
         return true;
     }
+
+    /// <summary>
+    /// The text each number column's cell shows, so its format (decimals and unit) is the cell's own.
+    /// The id columns are not here: their value is what they show.
+    /// </summary>
+    private static readonly Dictionary<string, Func<QueryStoreRow, string>> ShownNumbers = new()
+    {
+        ["Executions"]     = r => r.ExecsDisplay,
+        ["TotalCpu"]       = r => r.TotalCpuDisplay,
+        ["AvgCpu"]         = r => r.AvgCpuDisplay,
+        ["TotalDuration"]  = r => r.TotalDurDisplay,
+        ["AvgDuration"]    = r => r.AvgDurDisplay,
+        ["TotalReads"]     = r => r.TotalReadsDisplay,
+        ["AvgReads"]       = r => r.AvgReadsDisplay,
+        ["TotalWrites"]    = r => r.TotalWritesDisplay,
+        ["AvgWrites"]      = r => r.AvgWritesDisplay,
+        ["TotalPhysReads"] = r => r.TotalPhysReadsDisplay,
+        ["AvgPhysReads"]   = r => r.AvgPhysReadsDisplay,
+        ["TotalMemory"]    = r => r.TotalMemDisplay,
+        ["AvgMemory"]      = r => r.AvgMemDisplay,
+    };
 
     private static bool MatchText(string data, FilterOperator op, string val) => op switch
     {

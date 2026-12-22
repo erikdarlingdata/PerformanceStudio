@@ -37,6 +37,16 @@ public sealed class ServerUtcOffset
     public int? EngineEdition { get; set; }
 
     /// <summary>
+    /// How far the server's clock is ahead of this machine's, measured at the connect. Zero until
+    /// the fetch lands, and zero if it fails. It is not measured again, so a clock set on this
+    /// machine after the connect counts until the next one.
+    /// </summary>
+    public TimeSpan ClockAhead { get; set; }
+
+    /// <summary>The time now on the server's clock, in UTC: what "the last 24 hours" counts back from.</summary>
+    public DateTime UtcNow => DateTime.UtcNow + ClockAhead;
+
+    /// <summary>
     /// The server's time zone, or null when it is not known. With it each time gets the offset that
     /// was in force then, and not the one in force today (#837).
     /// </summary>

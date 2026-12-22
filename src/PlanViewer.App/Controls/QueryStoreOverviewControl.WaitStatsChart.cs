@@ -57,14 +57,16 @@ public partial class QueryStoreOverviewControl : UserControl
         var dbHourData = _waitSlices
             .Where(s => !unread.Contains(s.DatabaseName)) // left out here as they are from the cards
             .GroupBy(s => new { s.DatabaseName, s.IntervalStartUtc })
-            .Select(g => (Db: g.Key.DatabaseName, Hour: g.Key.IntervalStartUtc, Total: g.Sum(x => x.WaitAmountHours)))
+            .Select(g => (Db: g.Key.DatabaseName, Hour: g.Key.IntervalStartUtc, Total: g.Sum(x => x.WaitAmountHours),
+                Minutes: g.Max(x => x.BucketMinutes)))
             .ToList();
 
         if (dbHourData.Count == 0) return;
 
         /* The bar's buckets in the range the waits were read for, so the quiet hours at its edges
            show as they do on the bar, and the steps are the bar's (#911). The waits' own hours give
-           the step only when the bar has no buckets. */
+           the step only when the bar has no buckets. A daily bucket can start hours before a range
+           on an hourly axis: it has its rate in the range's hours, not an axis from its start. */
         var waitHours = dbHourData.Select(x => x.Hour).Distinct().ToList();
         var stepAt = OverviewTimeSlicer.StepAt;
         if (stepAt == null)
@@ -72,7 +74,12 @@ public partial class QueryStoreOverviewControl : UserControl
             var guess = QueryStoreTimeline.BucketStep(waitHours);
             stepAt = _ => guess;
         }
-        var axisHours = waitHours.Union(OverviewTimeSlicer.BucketStartsIn(_waitRange.Start, _waitRange.End));
+        var longBefore = dbHourData
+            .Where(x => OverviewTimeSlicer.StepAt != null && x.Hour < _waitRange.Start
+                && QueryStoreTimeline.Coverage(x.Minutes) > stepAt(x.Hour))
+            .Select(x => x.Hour);
+        var axisHours = waitHours.Except(longBefore)
+            .Union(OverviewTimeSlicer.BucketStartsIn(_waitRange.Start, _waitRange.End));
         var allHours = QueryStoreTimeline.FillGaps(axisHours, h => h, h => h, stepAt);
         var n = allHours.Count;
         if (n == 0) return;
@@ -80,9 +87,19 @@ public partial class QueryStoreOverviewControl : UserControl
         // Use the same top-N databases + Others as the bar cards
         var topDbs = _dbColorMap.Keys.ToList();
 
-        // Compute per-hour totals for each database group
+        /* A rate holds for all the time its bucket covers, so a daily database has it in every
+           hour of its day where another database makes the chart hourly. The hours say what the
+           ribbon says for the same database and time (#1012). */
         var hourLookup = dbHourData
-            .GroupBy(x => x.Hour)
+            .SelectMany(x =>
+            {
+                // The hours are in order, so each row's are found without a walk over all of them.
+                var first = allHours.BinarySearch(x.Hour);
+                var end = x.Hour + QueryStoreTimeline.Coverage(x.Minutes);
+                return allHours.Skip(first < 0 ? ~first : first).TakeWhile(h => h < end)
+                    .Select(h => (Slot: h, Item: x));
+            })
+            .GroupBy(x => x.Slot, x => x.Item)
             .ToDictionary(g => g.Key, g => g.ToList());
 
         // Find max stacked total for Y scaling
@@ -133,6 +150,13 @@ public partial class QueryStoreOverviewControl : UserControl
                 var segH = (val / maxTotal) * chartH;
                 y -= segH;
 
+                /* A database whose bucket is longer than the hour here names its own time: the
+                   value is its average over that. */
+                var own = items.First(x => x.Db == db);
+                var dbText = own.Minutes is { } minutes && QueryStoreTimeline.Coverage(minutes) > length
+                    ? TimeRangeSlicerControl.BucketRangeText(own.Hour, QueryStoreTimeline.Coverage(minutes), _serverOffset)
+                    : hourText;
+
                 var color = _dbColorMap.GetValueOrDefault(db, OthersColor);
                 var rect = new Rectangle
                 {
@@ -144,7 +168,7 @@ public partial class QueryStoreOverviewControl : UserControl
                 Canvas.SetTop(rect, y);
                 WaitStatsCanvas.Children.Add(rect);
 
-                ToolTip.SetTip(rect, $"{db}: {WaitRatioFormatter.Format(val)}\n{hourText}");
+                ToolTip.SetTip(rect, $"{db}: {WaitRatioFormatter.Format(val)}\n{dbText}");
                 ToolTip.SetShowDelay(rect, 200);
             }
 

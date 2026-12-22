@@ -81,6 +81,9 @@ public class DatabaseTimeSlice
     public double TotalPhysicalReads { get; set; }
     public double TotalMemory { get; set; }
     public long TotalExecutions { get; set; }
+
+    /// <summary>A part of a longer bucket's totals, from <see cref="Services.QueryStoreTimeline.Spread"/>.</summary>
+    public bool IsShare { get; set; }
 }
 
 /// <summary>
@@ -91,6 +94,9 @@ public class DatabaseWaitAmountTimeSlice
     public string DatabaseName { get; set; } = "";
     public DateTime IntervalStartUtc { get; set; }
 	public double WaitAmountHours { get; set; }
+
+    /// <summary>The bucket's minutes, as <see cref="DatabaseTimeSlice.BucketMinutes"/>.</summary>
+    public int? BucketMinutes { get; set; }
 }
 
 

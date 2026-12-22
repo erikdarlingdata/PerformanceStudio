@@ -54,6 +54,7 @@ public sealed class QueryStoreServerFilterState
     private long? _minCpuMs;
     private long? _minDurationMs;
     private string? _queryTextSearch;
+    private bool _queryTextSearchIsPlain;
     private string? _queryTextSearchNot;
     private long[]? _includeQueryIds;
     private long[]? _ignoreQueryIds;
@@ -150,8 +151,27 @@ public sealed class QueryStoreServerFilterState
     /// <summary>Sets the minimum duration milliseconds; null or a non-positive value clears it.</summary>
     public void SetMinDurationMs(long? v) => _minDurationMs = v is > 0 ? v : null;
 
-    /// <summary>Sets the query-text search term; null/whitespace clears, otherwise the value is trimmed.</summary>
-    public void SetQueryTextSearch(string? v) => _queryTextSearch = Normalize(v);
+    /// <summary>
+    /// Sets the query-text search term, read as a LIKE pattern; null/whitespace clears, otherwise the
+    /// value is trimmed.
+    /// </summary>
+    public void SetQueryTextSearch(string? v)
+    {
+        _queryTextSearch = Normalize(v);
+        _queryTextSearchIsPlain = false;
+    }
+
+    /// <summary>
+    /// Sets the query-text search to a text that is meant as it is written, as a column filter's value
+    /// is: the grid matched [ ] _ and % as characters, and LIKE would read them as wildcards. The text
+    /// is kept as typed and the pattern is built from it at fetch time. This is about this one search.
+    /// The excluded text and the literal mode stay as they are.
+    /// </summary>
+    public void SetPlainQueryTextSearch(string? v)
+    {
+        _queryTextSearch = Normalize(v);
+        _queryTextSearchIsPlain = _queryTextSearch is not null;
+    }
 
     /// <summary>Sets the negated query-text search term; null/whitespace clears, otherwise trimmed.</summary>
     public void SetQueryTextSearchNot(string? v) => _queryTextSearchNot = Normalize(v);
@@ -192,6 +212,9 @@ public sealed class QueryStoreServerFilterState
     /// </summary>
     public void SetEscapeBrackets(bool v) => _escapeBrackets = v;
 
+    /// <summary>The query-text search term, or null when there is none.</summary>
+    public string? QueryTextSearch => _queryTextSearch;
+
     private static string? Normalize(string? v) => string.IsNullOrWhiteSpace(v) ? null : v.Trim();
 
     /// <summary>
@@ -205,7 +228,7 @@ public sealed class QueryStoreServerFilterState
             case ServerFilterKind.MinExecutions: _minExecutions = null; break;
             case ServerFilterKind.MinCpuMs: _minCpuMs = null; break;
             case ServerFilterKind.MinDurationMs: _minDurationMs = null; break;
-            case ServerFilterKind.QueryTextSearch: _queryTextSearch = null; break;
+            case ServerFilterKind.QueryTextSearch: SetQueryTextSearch(null); break;
             case ServerFilterKind.QueryTextSearchNot: _queryTextSearchNot = null; break;
             case ServerFilterKind.IncludeQueryIds: _includeQueryIds = null; break;
             case ServerFilterKind.IgnoreQueryIds: _ignoreQueryIds = null; break;
@@ -250,6 +273,7 @@ public sealed class QueryStoreServerFilterState
         _minCpuMs = null;
         _minDurationMs = null;
         _queryTextSearch = null;
+        _queryTextSearchIsPlain = false;
         _queryTextSearchNot = null;
         _includeQueryIds = null;
         _ignoreQueryIds = null;
@@ -296,7 +320,8 @@ public sealed class QueryStoreServerFilterState
         if (_minDurationMs.HasValue)
             chips.Add(new ServerFilterChip(ServerFilterKind.MinDurationMs, $"duration ms >= {_minDurationMs.Value}"));
         if (_queryTextSearch is not null)
-            chips.Add(new ServerFilterChip(ServerFilterKind.QueryTextSearch, $"text: {_queryTextSearch}{EscapeHint()}"));
+            chips.Add(new ServerFilterChip(ServerFilterKind.QueryTextSearch,
+                $"text contains: {_queryTextSearch}{(_queryTextSearchIsPlain ? " (no wildcards)" : EscapeHint())}"));
         if (_queryTextSearchNot is not null)
             chips.Add(new ServerFilterChip(ServerFilterKind.QueryTextSearchNot, $"not text: {_queryTextSearchNot}{EscapeHint()}"));
         if (_includeQueryIds is not null)
@@ -342,6 +367,7 @@ public sealed class QueryStoreServerFilterState
             MinCpuMs = _minCpuMs,
             MinDurationMs = _minDurationMs,
             QueryTextSearch = _queryTextSearch,
+            QueryTextSearchIsPlain = _queryTextSearchIsPlain,
             QueryTextSearchNot = _queryTextSearchNot,
             IncludeQueryIds = _includeQueryIds,
             IgnoreQueryIds = _ignoreQueryIds,

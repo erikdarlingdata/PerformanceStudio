@@ -170,7 +170,7 @@ public partial class QueryStoreOverviewControl : UserControl
         _topN = Math.Min(_topN, _palette.Length);
 
         _supportsWaitStats = supportsWaitStats;
-        _slicerEndUtc = DateTime.UtcNow;
+        _slicerEndUtc = serverOffset.UtcNow;
         _slicerStartUtc = _slicerEndUtc.AddHours(-24);
 
         InitializeComponent();
@@ -300,14 +300,30 @@ public partial class QueryStoreOverviewControl : UserControl
                     .Select(s => s.DatabaseName).ToList();
             });
 
-            if (_activeDbs.Count == 0) return;
+            if (_activeDbs.Count == 0)
+            {
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    ClearLoadedData();
+                });
+                return;
+            }
 
             var (timeSlices, unread) = await FetchTimeSlices(_activeDbs, ct);
             ct.ThrowIfCancellationRequested();
             _timeSlices = timeSlices;
 
-            // Consolidate time slices across databases into QueryStoreTimeSlice for the slicer
-            var consolidated = _timeSlices
+            /* Each database can have its own interval length, and can have changed it, so the bar's
+               steps come from the databases apart, not from their sum (#920). */
+            var stepAt = QueryStoreTimeline.StepAt(_timeSlices
+                .GroupBy(s => s.DatabaseName)
+                .Select(db => db.Select(s => (s.IntervalStartUtc, s.BucketMinutes))));
+
+            /* Consolidate time slices across databases into QueryStoreTimeSlice for the slicer. A
+               daily database's totals are shared over the hours of an hourly axis first (#1012). */
+            var consolidated = QueryStoreTimeline
+                .Spread(_timeSlices, stepAt, OverviewTimeSlicer.CurrentHourEnd())
                 .GroupBy(s => s.IntervalStartUtc)
                 .Select(g => new QueryStoreTimeSlice
                 {
@@ -321,15 +337,10 @@ public partial class QueryStoreOverviewControl : UserControl
                     TotalPhysicalReads = g.Sum(x => x.TotalPhysicalReads),
                     TotalMemory = g.Sum(x => x.TotalMemory),
                     TotalExecutions = g.Sum(x => x.TotalExecutions),
+                    HasDailyShare = g.Any(x => x.IsShare),
                 })
                 .OrderBy(x => x.IntervalStartUtc)
                 .ToList();
-
-            /* Each database can have its own interval length, and can have changed it, so the bar's
-               steps come from the databases apart, not from their sum (#920). */
-            var stepAt = QueryStoreTimeline.StepAt(_timeSlices
-                .GroupBy(s => s.DatabaseName)
-                .Select(db => db.Select(s => (s.IntervalStartUtc, s.BucketMinutes))));
 
             /* Captured before LoadData, because LoadData resets the selection and raises
                RangeChanged — and these two fields are what that handler writes. They hold the
@@ -381,6 +392,23 @@ public partial class QueryStoreOverviewControl : UserControl
 
             await Dispatcher.UIThread.InvokeAsync(() => EndRun(cts));
         }
+    }
+
+    /// <summary>
+    /// Takes the last load off the bar, the cards and the wait chart, for when no database has
+    /// Query Store data to read. The range the user picked stays for the next load.
+    /// </summary>
+    private void ClearLoadedData()
+    {
+        _timeSlices = new();
+        _unreadTimeSlices = new();
+        _unreadMetrics = new();
+        _waitSlices = new();
+        UpdateUnreadNotice();
+        UpdateWaitStatsWarning(new());
+        OverviewTimeSlicer.LoadData(new(), "cpu");
+        ApplyMetrics(new());
+        DrawWaitStatsChart();
     }
 
     /// <summary>

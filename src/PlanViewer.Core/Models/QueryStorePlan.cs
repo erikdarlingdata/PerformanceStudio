@@ -22,6 +22,8 @@ public class QueryStoreFilter
     public string[]? ExecutionTypeDescs { get; set; }
 
     public string? QueryTextSearch { get; set; }
+    /// <summary>True when <see cref="QueryTextSearch"/> is meant as written, with no wildcards.</summary>
+    public bool QueryTextSearchIsPlain { get; set; }
 
     public long? MinExecutions { get; set; }
     public long? MinDurationMs { get; set; }
@@ -88,6 +90,19 @@ public class QueryStoreFilter
         if (escapeBrackets)
             s = s.Replace("\\", "\\\\").Replace("[", "\\[").Replace("]", "\\]").Replace("_", "\\_");
         return s;
+    }
+
+    /// <summary>
+    /// The LIKE pattern for a query-text search that is meant as written, for use with ESCAPE '\':
+    /// the text is found anywhere, and \ % _ [ ] in it are characters. Returns null for
+    /// null/whitespace input (no filter).
+    /// </summary>
+    public static string? BuildPlainTextSearchPattern(string? input)
+    {
+        if (string.IsNullOrWhiteSpace(input)) return null;
+        var s = input.Trim().Replace("\\", "\\\\").Replace("%", "\\%")
+            .Replace("[", "\\[").Replace("]", "\\]").Replace("_", "\\_");
+        return "%" + s + "%";
     }
 
     /// <summary>

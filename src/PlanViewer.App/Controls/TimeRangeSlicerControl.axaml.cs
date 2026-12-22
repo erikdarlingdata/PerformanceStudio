@@ -124,6 +124,9 @@ public partial class TimeRangeSlicerControl : UserControl
     /// </summary>
     public ServerUtcOffset ServerOffset { get; set; } = new();
 
+    /// <summary>The time now on the server, in UTC. A test sets its own.</summary>
+    internal Func<DateTime> ServerUtcNow { get; set; }
+
     /// <summary>
     /// What one end's pickers were filled with, and the UTC time behind it. On the night the clocks
     /// go back a wall time happens twice, so reading an untouched picker back can land an hour off.
@@ -136,7 +139,9 @@ public partial class TimeRangeSlicerControl : UserControl
     public TimeRangeSlicerControl()
     {
         _activeFilterTag = AppSettingsService.Load().QueryStoreDefaultTimeRange;
+        ServerUtcNow = () => ServerOffset.UtcNow;
         InitializeComponent();
+        SlicerCanvas.PointerCaptureLost += Canvas_PointerCaptureLost;
         HeaderPanel.RequireChildren();
         SlicerBorder.SizeChanged += (_, _) => Redraw();
         /* The control keeps its height when the header takes a second line, so nothing below it
@@ -159,7 +164,7 @@ public partial class TimeRangeSlicerControl : UserControl
         _stepAt = stepAt ?? QueryStoreTimeline.StepAt(
             [data.Select(d => (d.IntervalStartUtc, d.BucketMinutes))]);
         _data = QueryStoreTimeline.FillGaps(data, d => d.IntervalStartUtc,
-            start => new QueryStoreTimeSlice { IntervalStartUtc = start }, _stepAt);
+            start => new QueryStoreTimeSlice { IntervalStartUtc = start }, _stepAt, d => d.BucketMinutes);
         _metric = metric;
         /* With one bucket no other range can be picked. A button that lit anyway changed what the
            next load selected (#970). */
@@ -214,9 +219,23 @@ public partial class TimeRangeSlicerControl : UserControl
             HighlightActiveFilter();
         }
 
+        /* A drag held over new data goes on from the range that data got, and so does a lost one. */
+        if (_dragMode != DragMode.None)
+        {
+            _dragOriginRangeStart = _rangeStart;
+            _dragOriginRangeEnd = _rangeEnd;
+        }
+
         UpdateRangeLabel();
         Redraw();
         FireRangeChanged();
+    }
+
+    /// <summary>The end of the server's current hour: where an hourly interval that is open now ends.</summary>
+    internal DateTime CurrentHourEnd()
+    {
+        var now = ServerUtcNow();
+        return new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0, DateTimeKind.Utc).AddHours(1);
     }
 
     public void SetMetric(string metric)
@@ -411,11 +430,20 @@ public partial class TimeRangeSlicerControl : UserControl
     }
 
     /// <summary>
-    /// Where a quick range of this many hours starts, counted back from the end of the last bucket,
-    /// on a bucket edge: 3 hours of a daily interval are the whole last day.
+    /// Where a quick range of this many hours starts, on a bucket edge. It counts back from the end
+    /// of the last bucket, or from the end of the current hour when that is earlier: an open day
+    /// ends at the coming midnight, and 24 hours back from there is only today.
     /// </summary>
-    private double QuickRangeStart(int hours) => SnapToBuckets(
-        GetNormFromDateTime(EndOf(_data.Count - 1).AddHours(-hours)), 1.0, _data.Count).Start;
+    private double QuickRangeStart(int hours)
+    {
+        var end = EndOf(_data.Count - 1);
+        var hourEnd = CurrentHourEnd();
+        /* Only a last bucket that is still open ends after now. A clock that reads earlier than its
+           start says nothing about it. */
+        if (hourEnd < end && hourEnd > _data[^1].IntervalStartUtc)
+            end = hourEnd;
+        return SnapToBuckets(GetNormFromDateTime(end.AddHours(-hours)), 1.0, _data.Count).Start;
+    }
 
     private void HighlightActiveFilter()
     {
@@ -894,11 +922,13 @@ public partial class TimeRangeSlicerControl : UserControl
         for (int i = 0; i < values.Length; i++)
         {
             var val              = values[i];
-            var valText          = _metric is "executions" ? $"{val:N0}" : $"{val:N2}";
+            var valText          = _metric is "executions" ? $"{val:N0}" : QueryStoreMetricFormat.FormatCell(val, 2);
+
+            var share            = _data[i].HasDailyShare ? "\nIncludes an even share of a daily interval" : "";
 
             var tipContent = new TextBlock
             {
-                Text = $"{metricLabel}: {valText}\n{BucketRangeText(_data[i].IntervalStartUtc, LengthAt(i), ServerOffset)}",
+                Text = $"{metricLabel}: {valText}\n{BucketRangeText(_data[i].IntervalStartUtc, LengthAt(i), ServerOffset)}{share}",
                 FontSize   = 12,
                 FontFamily = TooltipFont,
                 Padding    = new Thickness(6, 4),
@@ -1165,6 +1195,22 @@ public partial class TimeRangeSlicerControl : UserControl
         UpdateRangeLabel();
         Redraw();
         FireRangeChanged();
+    }
+
+    /// <summary>
+    /// A drag whose capture was taken away (Alt+Tab, a touch cancel) gets no release: the range goes
+    /// back to where it started and nothing is fetched. A release ends the drag before it drops the
+    /// capture, so there is nothing to do here then.
+    /// </summary>
+    private void Canvas_PointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        if (_dragMode == DragMode.None) return;
+
+        _dragMode = DragMode.None;
+        _rangeStart = _dragOriginRangeStart;
+        _rangeEnd = _dragOriginRangeEnd;
+        UpdateRangeLabel();
+        Redraw();
     }
 
     private void Canvas_PointerWheelChanged(object? sender, PointerWheelEventArgs e)
