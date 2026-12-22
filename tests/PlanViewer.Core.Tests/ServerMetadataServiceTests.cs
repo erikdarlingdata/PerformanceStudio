@@ -211,6 +211,9 @@ public class ServerMetadataServiceTests
             var xml = File.ReadAllText(Path.Combine("Plans", "row_goal_plan.sqlplan"))
                 .Replace("encoding=\"utf-16\"", "encoding=\"utf-8\"");
             Assert.True(viewer.LoadPlan(xml, "row_goal_plan.sqlplan"), viewer.LastLoadError);
+            var window = new Window { Content = viewer, Width = 1400, Height = 900 };
+            window.Show();
+            window.UpdateLayout();
             viewer.Metadata = metadata;
 
             var lines = viewer.FindControl<StackPanel>("ServerContextContent")!
