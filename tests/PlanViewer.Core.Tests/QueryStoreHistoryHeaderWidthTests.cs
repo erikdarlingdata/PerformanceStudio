@@ -1,7 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
-using Avalonia.Controls.Shapes;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -44,7 +43,7 @@ public class QueryStoreHistoryHeaderWidthTests
                 Dispatcher.UIThread.RunJobs();
                 window.UpdateLayout();
                 Assert.All(headers, h => Assert.True(
-                    h.GetVisualDescendants().OfType<Path>().Single(p => p.Name == "SortIcon").IsVisible));
+                    h.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Single(p => p.Name == "SortIcon").IsVisible));
 
                 var inter = new FontFamily("avares://Avalonia.Fonts.Inter/Assets#Inter");
                 var cut = new List<string>();
