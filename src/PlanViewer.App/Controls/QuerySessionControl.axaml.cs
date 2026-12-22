@@ -345,6 +345,7 @@ public partial class QuerySessionControl : UserControl
     private MenuItem? _showIndexesItem;
     private MenuItem? _showTableDefItem;
     private MenuItem? _showObjectDefItem;
+    private MenuItem? _lookupRefusedItem;
     private Separator? _schemaSeparator;
     private ResolvedSqlObject? _contextMenuObject;
 

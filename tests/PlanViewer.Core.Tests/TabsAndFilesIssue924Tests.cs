@@ -11,6 +11,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
@@ -565,6 +566,37 @@ public class TabsAndFilesIssue924Tests
             {
                 if (session != null)
                     session.QueryEditor.Text = "";
+                ChromeTestCleanup.PutAway(window);
+            }
+        });
+    }
+
+    /* A script refused for its size has no parse error, and its first line says nothing */
+    [Fact]
+    public void TheFormatErrorBoxSaysWhatToDoAboutAScriptThatIsTooLong()
+    {
+        const string message = SqlFormattingService.TooLongMessage;
+        HeadlessUi.Run(() =>
+        {
+            var window = new MainWindow();
+            try
+            {
+                Forget();
+                window.Show();
+                var session = NewQuery(window, "");
+
+                string[] Texts(params ParseError[] errors) => ((Control)session.FormatErrorBox(errors).Content!)
+                    .GetLogicalDescendants().OfType<TextBlock>().Select(t => t.Text ?? "").ToArray();
+
+                var one = Texts(new ParseError(0, 0, 1, 1, message));
+                Assert.Contains("Could not format", one);
+                Assert.Contains(message, one);
+                var batches = Texts(new ParseError(0, 0, 1, 8, "bad"), new ParseError(0, 9, 40, 1, message));
+                Assert.Contains("Could not format: 1 parse error", batches);
+                Assert.Contains($"Line 1: bad\nFrom line 40: {message}", batches);
+            }
+            finally
+            {
                 ChromeTestCleanup.PutAway(window);
             }
         });

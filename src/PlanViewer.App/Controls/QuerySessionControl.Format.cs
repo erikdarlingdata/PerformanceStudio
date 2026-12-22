@@ -117,20 +117,31 @@ public partial class QuerySessionControl : UserControl
             Background = (IBrush)this.FindResource("BackgroundBrush")!,
             Foreground = (IBrush)this.FindResource("ForegroundBrush")!
         };
+        /* A text that was refused for its size has no error to count, and no line to look at unless
+           it is one of several batches. */
+        static bool Refused(ParseError error) => error.Message == SqlFormattingService.TooLongMessage;
+        static string Line(ParseError error) =>
+            !Refused(error) ? $"Line {error.Line}: {error.Message}"
+            : error.Line > 1 ? $"From line {error.Line}: {error.Message}"
+            : error.Message;
+        var parseErrors = errors.Count(error => !Refused(error));
+
         Helpers.DialogKeys.SetMessage(dialog, this, new StackPanel
         {
             Children =
             {
                 new TextBlock
                 {
-                    Text = $"Could not format: {errors.Count} parse {(errors.Count == 1 ? "error" : "errors")}",
+                    Text = parseErrors == 0
+                        ? "Could not format"
+                        : $"Could not format: {parseErrors} parse {(parseErrors == 1 ? "error" : "errors")}",
                     FontWeight = Avalonia.Media.FontWeight.Bold,
                     FontSize = 14,
                     Margin = new Avalonia.Thickness(0, 0, 0, 10)
                 },
                 new TextBlock
                 {
-                    Text = string.Join("\n", errors.Select(err => $"Line {err.Line}: {err.Message}")),
+                    Text = string.Join("\n", errors.Select(Line)),
                     TextWrapping = TextWrapping.Wrap,
                     FontSize = 12
                 }

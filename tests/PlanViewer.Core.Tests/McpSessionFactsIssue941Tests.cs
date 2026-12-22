@@ -394,6 +394,16 @@ public class McpSessionFactsIssue941Tests
         Assert.Contains("USE [Sales]", McpPlanTools.GetReproScript(manager, "two", 2));
     }
 
+    /* The databases are read side by side, which wraps an error in an AggregateException */
+    [Fact]
+    public void AnErrorWhileTheDatabasesAreReadIsGivenAsItIs()
+    {
+        var manager = new PlanSessionManager();
+        manager.Register(new PlanSession { SessionId = "none", Label = "none", Source = "file", Plan = null! });
+
+        Assert.Throws<System.NullReferenceException>(() => manager.GetAllSessions());
+    }
+
     private static T WithNoWait<T>(System.Func<T> call)
     {
         var wait = UiThreadRead.WaitOverride.Value;

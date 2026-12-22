@@ -68,18 +68,21 @@ public static class SqlObjectResolver
 {
     /// <summary>
     /// Resolve the SQL object at the given zero-based character offset in the SQL text.
-    /// Returns null if no recognizable object is at that position, or if the text is too long to
-    /// parse (see <see cref="ScriptDomStack"/>).
+    /// Returns null if no recognizable object is at that position, or if the text is too long or
+    /// too deeply nested to parse while the UI thread waits (see <see cref="ScriptDomStack"/>).
     /// </summary>
-    public static ResolvedSqlObject? Resolve(string sqlText, int offset)
+    public static ResolvedSqlObject? Resolve(string sqlText, int offset) => Resolve(sqlText, offset, out _);
+
+    /// <param name="refused">True when the text was too long or too deeply nested to look in.</param>
+    internal static ResolvedSqlObject? Resolve(string sqlText, int offset, out bool refused)
     {
-        if (string.IsNullOrWhiteSpace(sqlText) || offset < 0 || offset >= sqlText.Length
-            || !ScriptDomStack.Fits(sqlText))
+        refused = false;
+        if (string.IsNullOrWhiteSpace(sqlText) || offset < 0 || offset >= sqlText.Length)
             return null;
 
-        /* The thread does not start when its stack cannot be reserved */
-        try { return ScriptDomStack.Run(sqlText, () => ResolveParsed(sqlText, offset)); }
-        catch (OutOfMemoryException) { return null; }
+        refused = !ScriptDomStack.TryRun(sqlText, () => ResolveParsed(sqlText, offset), out var found,
+            ScriptDomStack.MaxNestingOnUiThread);
+        return found;
     }
 
     private static ResolvedSqlObject? ResolveParsed(string sqlText, int offset)
@@ -103,11 +106,11 @@ public static class SqlObjectResolver
     /// </summary>
     public static IReadOnlyList<ResolvedSqlObject> ResolveAll(string sqlText)
     {
-        if (string.IsNullOrWhiteSpace(sqlText) || !ScriptDomStack.Fits(sqlText))
+        if (string.IsNullOrWhiteSpace(sqlText)
+            || !ScriptDomStack.TryRun(sqlText, () => ResolveAllParsed(sqlText), out var all))
             return Array.Empty<ResolvedSqlObject>();
 
-        try { return ScriptDomStack.Run(sqlText, () => ResolveAllParsed(sqlText)); }
-        catch (OutOfMemoryException) { return Array.Empty<ResolvedSqlObject>(); }
+        return all;
     }
 
     private static IReadOnlyList<ResolvedSqlObject> ResolveAllParsed(string sqlText)

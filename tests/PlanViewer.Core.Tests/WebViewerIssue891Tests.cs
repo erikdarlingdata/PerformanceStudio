@@ -42,10 +42,26 @@ public class WebViewerIssue891Tests
     [InlineData("https://x.test/app/?share=abc", "https://x.test/app/")]
     [InlineData("https://x.test/app/?share=abc&a=1", "https://x.test/app/?a=1")]
     [InlineData("https://x.test/?a=1&SHARE=abc#top", "https://x.test/?a=1#top")]
+    [InlineData("https://x.test/?sh%61re=abc&a=%31", "https://x.test/?a=%31")]
     [InlineData("https://x.test/?a=1", "https://x.test/?a=1")]
     [InlineData("https://x.test", "https://x.test")]
     public void TheAddressLosesOnlyTheShare(string address, string expected) =>
         Assert.Equal(expected, PlanViewFormat.AddressWithoutShare(address));
+
+    /* The cheaper statement ran longest. One with no time of its own comes last. */
+    [Fact]
+    public void TheTabsAreInOrderOfElapsedTimeWhenAnyStatementHasOne()
+    {
+        static StatementResult Statement(double cost, long? elapsedMs) => new()
+        {
+            EstimatedCost = cost,
+            QueryTime = elapsedMs is { } ms ? new QueryTimeResult { ElapsedTimeMs = ms } : null
+        };
+        List<StatementResult> statements = [Statement(90, null), Statement(50, 10), Statement(1, 700)];
+
+        Assert.Equal([2, 1, 0], PlanViewFormat.StatementTabOrder(statements));
+        Assert.Equal(2, PlanViewFormat.FirstTab(statements));
+    }
 
     [Fact]
     public void TheFirstTabOfNoStatementsIsZero() => Assert.Equal(0, PlanViewFormat.FirstTab([]));
@@ -127,6 +143,8 @@ public class WebViewerIssue891Tests
 
     [Theory]
     [InlineData(0.0, false)]
+    [InlineData(0.04, false)]
+    [InlineData(0.05, true)]
     [InlineData(12.5, true)]
     public void ThePlanAndOperatorListHeadersLeaveOutABenefitThatRoundsToZero(double benefit, bool shown)
     {
@@ -135,19 +153,23 @@ public class WebViewerIssue891Tests
         child.Warnings.Add(Warning("Sort Spill", benefit));
         root.Children.Add(child);
         var statement = new PlanStatement { RootNode = root, PlanWarnings = { Warning("Memory Grant", benefit) } };
-        var texts = new List<string>();
+        var onRoot = new List<string>();
+        var onOperator = new List<string>();
 
         HeadlessUi.Run(() =>
         {
             var control = new PlanViewerControl();
-            typeof(PlanViewerControl)
-                .GetField("_currentStatement", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(control, statement);
+            var current = typeof(PlanViewerControl)
+                .GetField("_currentStatement", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.True(current is not null, "PlanViewerControl._currentStatement no longer exists under that name.");
+            current!.SetValue(control, statement);
             Call(control, "ShowPropertiesPanel", root);
-            texts.AddRange(Texts(control));
+            onRoot.AddRange(Texts(control));
+            Call(control, "ShowPropertiesPanel", child);
+            onOperator.AddRange(Texts(control));
         });
 
-        foreach (var type in new[] { "Memory Grant", "Sort Spill" })
+        foreach (var (type, texts) in new[] { ("Memory Grant", onRoot), ("Sort Spill", onRoot), ("Sort Spill", onOperator) })
         {
             var header = Assert.Single(texts, t => t.StartsWith($"\u26A0 {type}", StringComparison.Ordinal));
             Assert.Equal(shown, header.Contains("% benefit", StringComparison.Ordinal));

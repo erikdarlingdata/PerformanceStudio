@@ -26,9 +26,11 @@ public sealed class McpPlanTools
         "statement counts, warning counts (critical and warning findings, not info findings), and source type " +
         "(file, pasted, estimated, executed or query-store). " +
         "Label is the name the app's Compare Plans picker shows. server is where the plan came from, null when unknown. " +
-        "database is for the whole plan: a Query Store plan's own, else the one the object references of all its " +
-        "statements name, which get_repro_script puts in its USE statement. When the plan names none it is the database the plan was run in. It is null " +
-        "when unknown, or when the plan names several. Use this first to discover available plans.")]
+        "database is for the whole plan: a Query Store plan's own, else the one its statements name. " +
+        "When they name none, it is the database the plan was run in. " +
+        "It is null when unknown, or when they name several. Statements inside a function count too. " +
+        "get_repro_script chooses the database for each statement on its own. " +
+        "Use this first to discover available plans.")]
     public static string ListPlans(PlanSessionManager sessionManager)
     {
         var sessions = sessionManager.GetAllSessions();

@@ -107,14 +107,28 @@ public class McpArgumentsIssue941Tests
         public override List<ServerConnection> Load() => [new() { ServerName = "the-saved-one" }];
     }
 
+    private sealed class NoSavedConnections : ConnectionStore
+    {
+        public override List<ServerConnection> Load() => [];
+    }
+
+    [Fact]
+    public async Task WithNoSavedConnections_TheAnswerSaysToAddOne()
+    {
+        const string addOne = "No saved connections. Add a connection in the application via the query editor toolbar.";
+
+        Assert.Equal(addOne, McpPlanTools.GetConnections(new NoSavedConnections()));
+        Assert.Equal(addOne, await TopByQueryHashAsync("", new NoSavedConnections()));
+    }
+
     private static void AssertNoSuchConnection(string name, string answer) =>
         Assert.StartsWith($"Connection '{name}' not found. Available: the-saved-one", answer, StringComparison.Ordinal);
 
-    private static Task<string> TopByQueryHashAsync(string hash) =>
+    private static Task<string> TopByQueryHashAsync(string hash, ConnectionStore? saved = null) =>
         McpQueryStoreTools.GetQueryStoreTop(
             new PlanSessionManager(),
             new PlanOperations(new PlanSessionManager()),
-            new OneSavedConnection(),
+            saved ?? new OneSavedConnection(),
             new InMemoryCredentialService(),
             "no-such-connection",
             "database",

@@ -14,10 +14,10 @@ namespace PlanViewer.App.Services;
 internal static class RunWarning
 {
     /* The longest text that is read to judge it, because the confirmation waits for the parse:
-       about 0.1 seconds for this many characters of ordinary SQL, and about 4 seconds when they
-       are one expression in parentheses nested as deep as they allow. A longer text gets the
-       cautious wording. */
+       about 0.1 seconds for this many characters of ordinary SQL, and about 4 seconds for the
+       most nesting that is read. A longer or deeper text gets the cautious wording. */
     internal const int MaxParsedLength = 50_000;
+    private const long MaxNesting = 500_000_000;
 
     public static string For(string queryText) =>
         queryText.Length <= MaxParsedLength && IsPlainSelect(queryText)
@@ -29,7 +29,8 @@ internal static class RunWarning
         /* A text that the parser fails on gets the cautious wording */
         try
         {
-            return ScriptDomStack.Run(queryText, () => TextOnlyReads(queryText));
+            return ScriptDomStack.TryRun(queryText, () => TextOnlyReads(queryText), out var onlyReads,
+                MaxNesting) && onlyReads;
         }
         catch (Exception)
         {
