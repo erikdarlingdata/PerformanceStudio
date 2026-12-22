@@ -348,6 +348,9 @@ internal static class SingleInstance
         using var reader = new TarReader(archive);
         var entry = reader.GetNextEntry()!;
 
+        /* Uid is an int, so a user id of 2^31 or more comes back negative, and the cast puts it
+           back. If .NET cannot carry such an id at all, this method throws, and the launch says so
+           and runs fully. */
         if (entry.EntryType != TarEntryType.Directory || unchecked((uint)entry.Uid) != GetEffectiveUserId())
             throw new IOException($"{folder} is not a directory owned by this user");
 

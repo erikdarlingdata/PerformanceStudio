@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Formats.Tar;
 using System.Threading;
 using System.Threading.Tasks;
 using System.IO;
@@ -1124,6 +1125,23 @@ public class SingleInstanceTests
         var refused = Assert.Throws<IOException>(() => SingleInstance.TryClaimSlot("slot", "/usr"));
 
         Assert.Contains("not a directory owned by this user", refused.Message);
+    }
+
+    /// <summary>
+    /// The folder check reads the owner from a tar entry, whose Uid is an int. This is the trip
+    /// through the header that a user id of 2^31 or more has to survive (#872).
+    /// </summary>
+    [Fact]
+    public void AUserIdOfTwoToThe31stOrMoreComesBackFromATarEntry()
+    {
+        const uint userId = 3_000_000_000;
+        using var archive = new MemoryStream();
+        using (var writer = new TarWriter(archive, TarEntryFormat.Gnu, leaveOpen: true))
+            writer.WriteEntry(new GnuTarEntry(TarEntryType.Directory, "folder") { Uid = unchecked((int)userId) });
+        archive.Position = 0;
+        using var reader = new TarReader(archive);
+
+        Assert.Equal(userId, unchecked((uint)reader.GetNextEntry()!.Uid));
     }
 
     /// <summary>"Uid:  real  effective  saved  filesystem"</summary>

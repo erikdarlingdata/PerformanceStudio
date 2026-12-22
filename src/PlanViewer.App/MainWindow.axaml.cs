@@ -246,7 +246,8 @@ public partial class MainWindow : Window
 
         if (SingleInstance.IsSecondaryInstance)
         {
-            /* A secondary instance (--new-instance beside a running one) does not restore.
+            /* A secondary instance does not restore: one started with --new-instance beside a
+               running one, or one that could not hand its work over, see Program.HandOverOrClaim.
                The saved list belongs to the instance that owns the slot, which rewrites it on
                every tab change: restoring it here would open a copy of every one of its tabs
                and share its scratch buffer ids. RestoreOpenPlans is skipped whole, not called
