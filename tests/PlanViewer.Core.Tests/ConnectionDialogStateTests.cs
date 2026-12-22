@@ -423,8 +423,7 @@ public class ConnectionDialogStateTests
             var session = new QuerySessionControl(credentials, new ConnectionStore());
             var connect = session.UseConnectionAsync(connection, "master", ["master", "Other"],
                 new SessionCredentialService(credentials, connection.Id, ("one", "p1")));
-            while (!connect.IsCompleted)
-                Dispatcher.UIThread.RunJobs();
+            HeadlessUi.WaitFor(connect);
             credentials.SaveCredential(connection.Id, "two", "p2");
 
             var viewer = new PlanViewerControl { SourceDatabase = "Other" };

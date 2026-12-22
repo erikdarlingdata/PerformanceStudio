@@ -115,11 +115,13 @@ public static partial class ShowPlanParser
          CleanTempTableName(UnbracketName(el.Attribute("Table")?.Value)),
          UnbracketName(el.Attribute("Alias")?.Value));
 
+    // NaN, Infinity and a number too large for a double read as 0, like any other value that is not
+    // a number. They upset every ranking and total, and JSON cannot write them.
     private static double ParseDouble(string? value)
     {
         if (string.IsNullOrEmpty(value)) return 0;
         return double.TryParse(value, System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture, out var result) ? result : 0;
+            System.Globalization.CultureInfo.InvariantCulture, out var result) && double.IsFinite(result) ? result : 0;
     }
 
     private static long ParseLong(string? value)

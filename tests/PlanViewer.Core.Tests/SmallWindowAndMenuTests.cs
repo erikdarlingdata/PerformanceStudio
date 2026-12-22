@@ -107,7 +107,10 @@ public class SmallWindowAndMenuTests
                 Assert.All(buttons, b => Assert.True(b.IsVisible));
                 Assert.Empty(MenuItems(row));
 
-                window.Width = 640; // the window's own MinWidth
+                // Narrower than a user can make it: headless text is wide, and this puts Compare
+                // and Copy Repro in the menu whatever the exact widths are.
+                window.MinWidth = 0;
+                window.Width = 400;
                 Settle(window);
 
                 var menu = MenuItems(row);
@@ -127,24 +130,41 @@ public class SmallWindowAndMenuTests
                     }
                 }
 
-                // One plan is open, so Compare is off wherever it is, and on in both places with two.
+                // One plan is open, so Compare is off, and it is in the menu at this width.
                 var compare = buttons[2];
+                Assert.False(compare.IsVisible);
                 Assert.False(compare.IsEnabled);
+                Assert.False(Assert.Single(menu, item => item.Header as string == "Compare Plans").IsEnabled);
                 var first = ((TabItem)window.FindControl<TabControl>("MainTabControl")!.SelectedItem!);
                 window.LoadPlanFile(PlanPath("key_lookup_plan.sqlplan"));
                 window.FindControl<TabControl>("MainTabControl")!.SelectedItem = first;
                 Settle(window);
                 Assert.True(compare.IsEnabled);
-                // It is in one place or the other at this width, and on there.
-                if (compare.IsVisible)
-                    Assert.DoesNotContain(MenuItems(row), item => item.Header as string == "Compare Plans");
-                else
-                    Assert.True(Assert.Single(MenuItems(row), item => item.Header as string == "Compare Plans").IsEnabled);
+                Assert.False(compare.IsVisible);
+                Assert.True(Assert.Single(MenuItems(row), item => item.Header as string == "Compare Plans").IsEnabled);
+
+                // The menu reads like the row.
+                Assert.Equal(Commands.Where((_, i) => !buttons[i].IsVisible),
+                    MenuItems(row).Select(item => item.Header as string));
 
                 window.Width = 1400;
                 Settle(window);
                 Assert.Empty(MenuItems(row));
                 Assert.Equal(wide, buttons.Select(b => Left(b, window)).ToList());
+
+                window.Width = 400;
+                Settle(window);
+
+                // Copy Repro from the menu says so, where it can be seen once the menu is gone.
+                Assert.False(buttons[3].IsVisible);
+                var said = row.GetLogicalDescendants().OfType<Avalonia.Controls.Primitives.Popup>()
+                    .Single(popup => popup.Child is Border { Child: TextBlock });
+                Assert.False(said.IsOpen);
+                MenuItems(row).Single(item => item.Header as string == "Copy Repro")
+                    .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+                Assert.True(said.IsOpen);
+                Assert.Equal("Copied!", ((TextBlock)((Border)said.Child!).Child!).Text);
             }
             finally
             {

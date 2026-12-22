@@ -31,6 +31,8 @@ public static partial class SchemaQueryService
             definition = OBJECT_DEFINITION(o.object_id),
             is_encrypted = OBJECTPROPERTY(o.object_id, N'IsEncrypted'),
             can_view_definition = HAS_PERMS_BY_NAME(QUOTENAME(SCHEMA_NAME(o.schema_id)) + N'.' + QUOTENAME(o.name), N'OBJECT', N'VIEW DEFINITION'),
+            /* Without it, the catalog views leave out rows about what the login cannot see. */
+            sees_all_definitions = HAS_PERMS_BY_NAME(QUOTENAME(DB_NAME()), N'DATABASE', N'VIEW DEFINITION'),
             /* SQL Server 2016, the oldest the table queries and the security policies run on. */
             has_temporal = COL_LENGTH(N'sys.tables', N'temporal_type'),
             has_graph = COL_LENGTH(N'sys.tables', N'is_node'),
@@ -69,6 +71,9 @@ public static partial class SchemaQueryService
             is_external = t.is_external,
             is_stretched = t.is_remote_data_archive_enabled,
             is_replicated = t.is_replicated,
+            is_published = t.is_published,
+            is_schema_published = t.is_schema_published,
+            is_merge_published = t.is_merge_published,
             is_tracked_by_cdc = t.is_tracked_by_cdc,
             large_values_out_of_row = t.large_value_types_out_of_row,
             text_in_row_limit = t.text_in_row_limit,
@@ -136,6 +141,7 @@ public static partial class SchemaQueryService
             xml_collection_id = c.xml_collection_id,
             is_xml_document = c.is_xml_document,
             generated_always_type = CONVERT(integer, c.generated_always_type),
+            is_dropped_ledger_column = {dropped_ledger_column},
             is_hidden = c.is_hidden,
             graph_type = {graph_type},
             encryption_type = c.encryption_type
@@ -188,7 +194,8 @@ public static partial class SchemaQueryService
             bucket_count = hi.bucket_count,
             data_space = ds.name,
             data_space_type = RTRIM(ds.type),
-            is_default_space = ds.is_default
+            is_default_space = ds.is_default,
+            partition_function = pf.name
         FROM sys.indexes AS i
         LEFT JOIN sys.key_constraints AS kc
           ON  kc.parent_object_id = i.object_id
@@ -201,6 +208,10 @@ public static partial class SchemaQueryService
           AND hi.index_id = i.index_id
         LEFT JOIN sys.data_spaces AS ds
           ON ds.data_space_id = i.data_space_id
+        LEFT JOIN sys.partition_schemes AS ps
+          ON ps.data_space_id = i.data_space_id
+        LEFT JOIN sys.partition_functions AS pf
+          ON pf.function_id = ps.function_id
         WHERE i.object_id = OBJECT_ID(@objectName)
         AND   i.is_hypothetical = 0
         /* A graph table makes this one itself. */
@@ -270,7 +281,9 @@ public static partial class SchemaQueryService
             is_not_trusted = fk.is_not_trusted,
             is_not_for_replication = fk.is_not_for_replication,
             /* The table's own disabled index is made first and disabled last, so it does not count. */
-            is_key_disabled = CASE WHEN fk.referenced_object_id <> fk.parent_object_id THEN ri.is_disabled END
+            is_key_disabled = CASE WHEN fk.referenced_object_id <> fk.parent_object_id THEN ri.is_disabled END,
+            is_self_reference = CASE WHEN fk.referenced_object_id = fk.parent_object_id THEN 1 ELSE 0 END,
+            references_an_index = CASE WHEN ri.is_primary_key = 0 AND ri.is_unique_constraint = 0 THEN 1 ELSE 0 END
         FROM sys.foreign_keys AS fk
         JOIN sys.foreign_key_columns AS fkc
           ON fkc.constraint_object_id = fk.object_id
@@ -300,11 +313,13 @@ public static partial class SchemaQueryService
             from_table = f.name,
             to_schema = SCHEMA_NAME(t.schema_id),
             to_table = t.name,
+            clause_number = cl.clause_number,
             delete_action = ec.delete_referential_action_desc,
             is_disabled = ec.is_disabled,
             is_not_trusted = ec.is_not_trusted
         FROM sys.edge_constraints AS ec
-        /* A login that cannot see a connected table gets no clause row for it at all. */
+        /* A login that cannot see a connected table gets no clause row for it at all, so a
+           constraint can come back with some of its clauses, or with one row of NULL. */
         LEFT JOIN sys.edge_constraint_clauses AS cl
           ON cl.object_id = ec.object_id
         LEFT JOIN sys.objects AS f
@@ -398,7 +413,10 @@ public static partial class SchemaQueryService
         AND   i.is_hypothetical = 0;
         """;
 
-    /// <summary>The queries of a table's script, in the order their rows are read.</summary>
+    /// <summary>
+    /// The queries of a table's script, in the order their rows are read. The last one, for the
+    /// other objects, runs on its own: the script is not lost when it fails.
+    /// </summary>
     internal static IReadOnlyList<string> TableQueries(IReadOnlyDictionary<string, bool> features)
     {
         bool Has(string name) => features.TryGetValue(name, out var has) && has;
@@ -411,6 +429,7 @@ public static partial class SchemaQueryService
             ["{retention_period}"] = Column("has_retention", "t.history_retention_period", "NULL"),
             ["{retention_unit}"] = Column("has_retention", "t.history_retention_period_unit_desc", "NULL"),
             ["{ledger_type}"] = Column("has_ledger", "CONVERT(integer, t.ledger_type)", "0"),
+            ["{dropped_ledger_column}"] = Column("has_ledger", "c.is_dropped_ledger_column", "0"),
             ["{vector_dimensions}"] = Column("has_vector", "c.vector_dimensions", "NULL"),
             ["{vector_base_type}"] = Column("has_vector_base", "c.vector_base_type_desc", "NULL"),
             ["{graph_type}"] = Column("has_graph", "c.graph_type", "NULL"),
@@ -594,15 +613,32 @@ public static partial class SchemaQueryService
         if (type == "SN")
             return DdlScripter.SynonymMessage(scriptName, found.Text("synonym_base") ?? "");
 
+        var seesAll = found.Value("sees_all_definitions") == null || found.Flag("sees_all_definitions");
+        // sys.database_permissions lists a limited login its own rows and no error.
+        var notChecked = new List<string>();
+        if (!seesAll)
+            notChecked.Add("permissions granted or denied on it: this login does not have VIEW DEFINITION on the database, so it may not see them all");
+
         if (type is "V" or "P" or "PC" or "RF" or "FN" or "IF" or "TF" or "FS" or "FT" or "AF" or "TR" or "TA" or "X")
         {
-            var notScripted = type == "V"
-                ? await ReadViewExtrasAsync(createCommand, found.Value("has_temporal") != null, ct)
-                : new List<string>();
+            var notScripted = new List<string>();
+            if (type == "V")
+            {
+                try
+                {
+                    notScripted = await ReadViewExtrasAsync(createCommand, found.Value("has_temporal") != null, ct);
+                }
+                catch (DbException ex) when (!ct.IsCancellationRequested)
+                {
+                    notChecked = [$"indexes, triggers, statistics, extended properties, permissions and security policies of this view. The query for them failed: {ex.Message}"];
+                }
+            }
+            else
+                notChecked.Clear();
 
             return DdlScripter.FormatModule(
                 scriptName, found.Text("schema_name") ?? "", found.Text("object_name") ?? "", type,
-                found.Text("definition"), found.Flag("is_encrypted"), notScripted);
+                found.Text("definition"), found.Flag("is_encrypted"), notScripted, notChecked);
         }
 
         if (type != "U")
@@ -617,11 +653,22 @@ public static partial class SchemaQueryService
 
         var features = found.Names.Where(n => n.StartsWith("has_", StringComparison.Ordinal))
             .ToDictionary(n => n, n => found.Value(n) != null);
-        var sets = await ReadSetsAsync(
-            createCommand, string.Join(Environment.NewLine, TableQueries(features)), ct);
+        var queries = TableQueries(features);
+        var sets = await ReadSetsAsync(createCommand, string.Join(Environment.NewLine, queries.SkipLast(1)), ct);
 
-        return DdlScripter.FormatTable(
-            scriptName, ToTableDefinition(sets, found.Value("can_view_definition") == null || found.Flag("can_view_definition")));
+        var others = new List<CatalogRow>();
+        try
+        {
+            others = (await ReadSetsAsync(createCommand, queries[^1], ct))[0];
+        }
+        catch (DbException ex) when (!ct.IsCancellationRequested)
+        {
+            notChecked = [$"triggers, statistics, extended properties, permissions, full-text index, change tracking and security policies. The query for them failed: {ex.Message}"];
+        }
+
+        return DdlScripter.FormatTable(scriptName, ToTableDefinition(
+            sets, others, found.Value("can_view_definition") == null || found.Flag("can_view_definition"),
+            seesAll, notChecked));
     }
 
     private static async Task<List<string>> ReadViewExtrasAsync(
@@ -679,7 +726,9 @@ public static partial class SchemaQueryService
         public bool Flag(string name) => Value(name) is { } v && Convert.ToBoolean(v, CultureInfo.InvariantCulture);
     }
 
-    private static TableDefinition ToTableDefinition(List<List<CatalogRow>> sets, bool canViewDefinition)
+    private static TableDefinition ToTableDefinition(
+        List<List<CatalogRow>> sets, List<CatalogRow> others, bool canViewDefinition,
+        bool seesAllDefinitions, IReadOnlyList<string> notChecked)
     {
         var table = sets[0].Count > 0 ? sets[0][0] : new CatalogRow(new Dictionary<string, object?>());
         var period = sets[1].Count > 0 ? sets[1][0] : null;
@@ -691,21 +740,27 @@ public static partial class SchemaQueryService
             r.Number("partition_number"), r.Text("data_compression") ?? "NONE", r.Flag("xml_compression")));
 
         var notScripted = new List<string>();
-        if (table.Number("ledger_type") != 0) notScripted.Add("ledger settings");
+        if (LedgerSettings(table) is { } ledger) notScripted.Add(ledger);
         if (table.Flag("is_filetable")) notScripted.Add("FileTable settings");
         if (table.Flag("is_external")) notScripted.Add("the external data source: this is an external table");
         if (table.Flag("is_stretched")) notScripted.Add("Stretch Database settings");
-        if (table.Flag("is_replicated")) notScripted.Add("replication");
+        if (table.Flag("is_replicated") || table.Flag("is_published") || table.Flag("is_schema_published")
+            || table.Flag("is_merge_published"))
+        {
+            notScripted.Add("replication");
+        }
         if (table.Flag("is_tracked_by_cdc")) notScripted.Add("change data capture");
         if (table.Flag("large_values_out_of_row")) notScripted.Add("the table option large value types out of row");
         if (table.Number("text_in_row_limit") > 0) notScripted.Add("the table option text in row");
         if (table.Value("uses_ansi_nulls") != null && !table.Flag("uses_ansi_nulls")) notScripted.Add("ANSI_NULLS OFF");
-        notScripted.AddRange(OtherItems(sets[9]));
+        notScripted.AddRange(OtherItems(others));
 
         return new TableDefinition
         {
             DatabaseCollation = table.Text("database_collation"),
             CanViewDefinition = canViewDefinition,
+            SeesAllDefinitions = seesAllDefinitions,
+            NotChecked = notChecked,
             MemoryOptimizedDurability = table.Text("durability"),
             IsNode = table.Flag("is_node"),
             IsEdge = table.Flag("is_edge"),
@@ -757,6 +812,7 @@ public static partial class SchemaQueryService
                 IsXmlCollectionHidden = r.Number("xml_collection_id") != 0 && r.Text("xml_collection") == null,
                 IsXmlDocument = r.Flag("is_xml_document"),
                 GeneratedAlwaysType = r.Number("generated_always_type"),
+                IsDroppedLedgerColumn = r.Flag("is_dropped_ledger_column"),
                 IsHidden = r.Flag("is_hidden"),
                 GraphType = r.NumberOrNull("graph_type"),
                 IsEncrypted = r.Value("encryption_type") != null
@@ -784,6 +840,7 @@ public static partial class SchemaQueryService
                 DataSpace = r.Text("data_space"),
                 DataSpaceType = r.Text("data_space_type"),
                 IsDefaultDataSpace = r.Value("is_default_space") == null || r.Flag("is_default_space"),
+                PartitionFunction = r.Text("partition_function"),
                 Columns = indexColumns[r.Number("index_id")].ToList(),
                 Partitions = partitions[r.Number("index_id")].ToList()
             }).ToList(),
@@ -802,12 +859,15 @@ public static partial class SchemaQueryService
                     g.Select(r => r.Name("referenced_column")).ToList(),
                     first.Text("delete_action") ?? "NO_ACTION", first.Text("update_action") ?? "NO_ACTION",
                     first.Flag("is_disabled"), first.Flag("is_not_trusted"), first.Flag("is_not_for_replication"),
-                    first.Flag("is_key_disabled"));
+                    first.Flag("is_key_disabled"), first.Flag("is_self_reference"), first.Flag("references_an_index"));
             }).ToList(),
             EdgeConstraints = sets[8].GroupBy(r => r.Name("constraint_name")).Select(g =>
             {
                 var first = g.First();
-                var readable = g.All(r => r.Text("from_table") != null && r.Text("to_table") != null);
+                /* The clauses are numbered from 1, so a gap is one the login cannot see. A hidden
+                   last clause leaves no gap: the script's own note is for that one. */
+                var readable = g.All(r => r.Text("from_table") != null && r.Text("to_table") != null)
+                    && g.Select((r, i) => (r.NumberOrNull("clause_number") ?? i + 1) == i + 1).All(inOrder => inOrder);
                 return new EdgeConstraint(
                     g.Key, first.Flag("is_system_named"),
                     readable
@@ -820,6 +880,18 @@ public static partial class SchemaQueryService
             NotScripted = notScripted
         };
     }
+
+    /// <summary>What a ledger table loses, by sys.tables.ledger_type, or null for any other table.</summary>
+    private static string? LedgerSettings(CatalogRow table) => table.Number("ledger_type") switch
+    {
+        0 => null,
+        1 => "ledger settings of this ledger history table",
+        3 => "ledger settings of this append-only ledger table, and its ledger view",
+        // With period columns it is written as system-versioned, and the history table is named there.
+        _ when table.Number("temporal_type") != 2 && table.Text("history_table") is { } history =>
+            $"ledger settings of this updatable ledger table, its ledger view and its history table {table.Name("history_schema")}.{history}",
+        _ => "ledger settings of this updatable ledger table, and its ledger view"
+    };
 
     /// <summary>
     /// The rows of the other things a table or view has, as comment lines: triggers, security

@@ -149,7 +149,17 @@ public class QueryStoreGridIssue947Tests
     [InlineData("=1+1", "'=1+1")]
     [InlineData("  +a", "'  +a")]
     [InlineData("-- a\nselect 1;", "\"'-- a\nselect 1;\"")]
+    // Control characters and a byte order mark are looked past as white space is (#959).
+    [InlineData("\u0001=1", "'\u0001=1")]
+    [InlineData("\uFEFF=1", "'\uFEFF=1")]
+    [InlineData("\t=1", "\"'\t=1\"")]
+    [InlineData("-", "'-")]
+    [InlineData("@", "'@")]
+    [InlineData("-5 rows", "'-5 rows")]
+    // A number stays a number.
     [InlineData("-5", "-5")]
+    [InlineData("+5", "+5")]
+    [InlineData("-1e5", "-1e5")]
     [InlineData("", "")]
     public void OnlyAValueThatWouldBreakItsCellIsChanged(string text, string copied)
     {

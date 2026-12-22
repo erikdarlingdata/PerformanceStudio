@@ -33,6 +33,9 @@ namespace PlanViewer.Core.Tests;
 [Collection("SettingsFileStore serial")]
 public class TabsAndFilesIssue924Tests
 {
+    // Another class's leftover scratch buffer would come back as a tab in a window built here.
+    public TabsAndFilesIssue924Tests() => HeadlessUi.Run(ScratchBufferPersistenceTests.ResetScratchState);
+
     private const string ModifiedGlyph = "\u25CF";
     private const string Separator = "  \u2014  ";
 

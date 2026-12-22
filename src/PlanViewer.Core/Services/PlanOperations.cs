@@ -779,7 +779,10 @@ public sealed class PlanOperations
         {
             var item = ranked[insertAt];
             var score = rankByActuals ? OwnTimeScore(item.Node) : item.Node.EstimatedCost;
-            if (candidateScore > score)
+            // An own cost is a subtraction, so two equal ones can differ by rounding noise. Equal
+            // costs keep the order they came in, the earlier statement first.
+            if (candidateScore > score &&
+                (rankByActuals || !OperatorCostNote.CostsMatch(candidateScore, score)))
             {
                 break;
             }

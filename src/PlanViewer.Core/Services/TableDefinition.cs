@@ -11,6 +11,11 @@ internal sealed class TableDefinition
     public string? DatabaseCollation { get; init; }
     /// <summary>False when the login has no VIEW DEFINITION on the table, so some of it reads as NULL.</summary>
     public bool CanViewDefinition { get; init; } = true;
+    /// <summary>
+    /// False when the login has no VIEW DEFINITION on the database, so the catalog views can
+    /// leave rows out without a word.
+    /// </summary>
+    public bool SeesAllDefinitions { get; init; } = true;
     /// <summary>sys.tables.durability_desc of a memory-optimized table, null for any other table.</summary>
     public string? MemoryOptimizedDurability { get; init; }
     public bool IsNode { get; init; }
@@ -34,6 +39,8 @@ internal sealed class TableDefinition
 
     /// <summary>Things the table has and the script does not create, each as it reads in the comment.</summary>
     public IReadOnlyList<string> NotScripted { get; init; } = new List<string>();
+    /// <summary>What could not be read, so the script does not say whether the table has it.</summary>
+    public IReadOnlyList<string> NotChecked { get; init; } = new List<string>();
 }
 
 internal sealed class TableColumn
@@ -78,6 +85,8 @@ internal sealed class TableColumn
     public bool IsXmlCollectionHidden { get; init; }
     /// <summary>1 and 2 are the period columns, 5 and up belong to a ledger table.</summary>
     public int GeneratedAlwaysType { get; init; }
+    /// <summary>A ledger table keeps a dropped column, hidden and under a new name.</summary>
+    public bool IsDroppedLedgerColumn { get; init; }
     public bool IsHidden { get; init; }
     /// <summary>sys.columns.graph_type: not null for a column the graph table made itself.</summary>
     public int? GraphType { get; init; }
@@ -112,6 +121,8 @@ internal sealed class TableIndex
     public string? DataSpace { get; init; }
     /// <summary>sys.data_spaces.type: PS is a partition scheme, FG a filegroup.</summary>
     public string? DataSpaceType { get; init; }
+    /// <summary>The partition function of the scheme, when <see cref="DataSpaceType"/> is PS.</summary>
+    public string? PartitionFunction { get; init; }
     public bool IsDefaultDataSpace { get; init; } = true;
     public IReadOnlyList<IndexColumn> Columns { get; init; } = new List<IndexColumn>();
     public IReadOnlyList<PartitionCompression> Partitions { get; init; } = new List<PartitionCompression>();
@@ -126,7 +137,7 @@ internal sealed record ForeignKey(
     TableName? Referenced, IReadOnlyList<string> ReferencedColumns,
     string DeleteAction = "NO_ACTION", string UpdateAction = "NO_ACTION",
     bool IsDisabled = false, bool IsNotTrusted = false, bool IsNotForReplication = false,
-    bool IsKeyDisabled = false);
+    bool IsKeyDisabled = false, bool IsSelfReference = false, bool ReferencesAnIndex = false);
 
 /// <summary><see cref="Connections"/> is null when the login cannot see a connected table.</summary>
 internal sealed record EdgeConstraint(

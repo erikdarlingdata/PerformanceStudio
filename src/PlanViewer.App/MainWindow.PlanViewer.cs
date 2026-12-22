@@ -163,6 +163,23 @@ public partial class MainWindow : Window
             Theme = (Avalonia.Styling.ControlTheme)this.FindResource("AppButton")!
         };
 
+        /* What the button says, said under the chevron when the button has gone into its menu
+           (#954): the label is not on screen then. */
+        var copyReproNote = new TextBlock { FontSize = 12 };
+        var copyReproPopup = new Popup
+        {
+            Placement = PlacementMode.BottomEdgeAlignedRight,
+            Child = new Border
+            {
+                Padding = new Avalonia.Thickness(10, 6),
+                BorderThickness = new Avalonia.Thickness(1),
+                BorderBrush = (IBrush)this.FindResource("BorderBrush")!,
+                Background = (IBrush)this.FindResource("BackgroundDarkBrush")!,
+                Child = copyReproNote
+            }
+        };
+        var copies = 0;
+
         Func<System.Threading.Tasks.Task> copyRepro = async () =>
         {
             if (viewer.CurrentPlan == null) return;
@@ -174,11 +191,19 @@ public partial class MainWindow : Window
                 queryText, viewer.SourceDatabase ?? planDatabase, planXml,
                 isolationLevel: null, source: "Performance Studio", databaseNote: databaseNote);
 
-            copyReproLabel.Text = await ClipboardHelper.TrySetTextAsync(this, reproScript)
+            var said = await ClipboardHelper.TrySetTextAsync(this, reproScript)
                 ? "Copied!"
                 : "Clipboard busy";
+            // A second copy's word is not taken down by the first one's timer.
+            var copy = ++copies;
+            copyReproLabel.Text = copyReproNote.Text = said;
+            copyReproPopup.IsOpen = !copyReproBtn.IsVisible;
             await Task.Delay(1500);
+            if (copy != copies)
+                return;
+
             copyReproLabel.Text = "Copy Repro";
+            copyReproPopup.IsOpen = false;
         };
 
         copyReproBtn.Click += async (_, _) => await copyRepro();
@@ -266,10 +291,12 @@ public partial class MainWindow : Window
             Content = toolbar
         };
 
+        copyReproPopup.PlacementTarget = chevron;
         var bar = new DockPanel
         {
             Margin = new Avalonia.Thickness(8, 6),
-            Children = { chevron, scroll }
+            // The popup takes no room, and the scroller has to stay last to fill the row.
+            Children = { copyReproPopup, chevron, scroll }
         };
 
         // In the order they leave the row: the end of it first.

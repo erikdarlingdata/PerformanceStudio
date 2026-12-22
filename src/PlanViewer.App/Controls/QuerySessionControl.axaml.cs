@@ -293,7 +293,7 @@ public partial class QuerySessionControl : UserControl
                same in a real window on Avalonia 11 and 12, invisible headlessly because no
                arbitration runs there). One Loaded-priority hop later the layout pass is done and
                the editor's claim sticks. */
-            Dispatcher.UIThread.Post(FocusShown, DispatcherPriority.Loaded);
+            Dispatcher.UIThread.Post(FocusAttached, DispatcherPriority.Loaded);
 
             /* The empty state's recent plans come off the owning window, which a session built
                moments ago cannot see yet. Attaching is when it can. */

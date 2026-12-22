@@ -497,7 +497,9 @@ public static class AnalyzeCommand
             }
             if (ext != ".sql")
             {
-                Console.Error.WriteLine($"Unsupported file type: {ext}. Use .sql or .sqlplan");
+                Console.Error.WriteLine(TerminalText.Safe(
+                    $"Unsupported file type: {fileOrDir.Name}. With --server, use a .sql file to run or a .sqlplan file to read. " +
+                    "Without --server, any file that does not end in .sql is read as a plan file."));
                 Environment.ExitCode = 1;
                 return;
             }

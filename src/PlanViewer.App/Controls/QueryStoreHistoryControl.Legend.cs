@@ -143,7 +143,7 @@ public partial class QueryStoreHistoryControl : UserControl
 			{
 				var avg = relevantRows.Select(r => GetMetricValue(r, tag)).Average();
 				_avgLine.Y = avg;
-				_avgLine.Text = $"avg: {FormatMetricValue(tag, avg)}";
+				_avgLine.Text = $"avg: {QueryStoreMetricFormat.Format(tag, avg)}";
 				_avgLine.IsVisible = true;
 			}
 			else

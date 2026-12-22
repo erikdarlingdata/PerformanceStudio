@@ -303,7 +303,9 @@ public static partial class DdlScripter
     private static string NotScripted(IndexInfo ix)
     {
         var kind = ix.XmlIndexType >= 2 ? "selective XML" : ix.IndexType;
-        return $"-- {CommentText(ix.IndexName)} is a {CommentText(kind)} index. This script does not create it.";
+        // "an XML": the name is said by its letters.
+        var article = kind == "XML" ? "an" : "a";
+        return $"-- {CommentText(ix.IndexName)} is {article} {CommentText(kind)} index. This script does not create it.";
     }
 
     private static IEnumerable<string> BuildSpatialOptions(IndexInfo ix)

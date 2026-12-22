@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
@@ -7,6 +8,7 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using PlanViewer.App;
 using PlanViewer.App.Controls;
 using PlanViewer.Core.Interfaces;
@@ -73,6 +75,101 @@ public class QueryStoreHistoryMenuAndLabelTests
 
             var value = double.Parse(average, System.Globalization.CultureInfo.InvariantCulture);
             Assert.Equal("avg: " + value.ToString(format), AverageText(history));
+        });
+    }
+
+    // ---- values under 0.01 (#910) -------------------------------------------------------
+
+    [Theory]
+    [InlineData("AvgCpuMs", 0.0, "0.00")]
+    [InlineData("AvgCpuMs", 0.003, "0.003")]
+    [InlineData("AvgCpuMs", 0.00004, "0.00004")]
+    [InlineData("AvgMemoryMb", 0.0096, "0.01")]
+    [InlineData("AvgMemoryMb", 0.01, "0.01")]
+    [InlineData("TotalCpuMs", 1234.5, "1,234.50")]
+    [InlineData("TotalLogicalReads", 1234.9999999999, "1,235")]
+    [InlineData("TotalLogicalReads", 1234.5, "1,234.50")]
+    [InlineData("TotalLogicalReads", 0.0005, "0.0005")]
+    public void OnlyZeroReadsAsZero(string metric, double value, string text)
+    {
+        var before = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        try
+        {
+            Assert.Equal(text, QueryStoreMetricFormat.Format(metric, value));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = before;
+        }
+    }
+
+    [Fact]
+    public void EveryMetricOfTheSelectorReadsAlikeInItsCellAndOnTheLabel()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var history = NewHistory();
+            var row = Row("0xAAAA", 0);
+            foreach (var property in typeof(QueryStoreHistoryRow).GetProperties().Where(p => p.PropertyType == typeof(double)))
+                property.SetValue(row, 0.003);
+            Seed(history, row);
+            var window = Show(history);
+            try
+            {
+                var grid = history.FindControl<DataGrid>("HistoryDataGrid")!;
+                var selector = history.FindControl<ComboBox>("MetricSelector")!;
+                foreach (var item in selector.Items.OfType<ComboBoxItem>().ToList())
+                {
+                    var metric = (string)item.Tag!;
+                    selector.SelectedItem = item;
+                    Invoke(history, "UpdateChart");
+
+                    // The Executions column binds the count itself, which also sorts it.
+                    var column = grid.Columns.Single(c => metric == "CountExecutions"
+                        ? (string?)c.Header == "Executions"
+                        : c.SortMemberPath == metric);
+                    var cell = ((TextBlock)column.GetCellContent(row)!).Text;
+
+                    Assert.Equal(AverageText(history), "avg: " + cell);
+                }
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void AMetricColumnSortsByItsNumberNotByItsText()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var history = NewHistory();
+            var ten = Row("0xAAAA", 0);
+            var nine = Row("0xBBBB", 1);
+            ten.AvgCpuMs = 10;
+            nine.AvgCpuMs = 9;
+            Seed(history, ten, nine);
+            var window = Show(history);
+            try
+            {
+                var grid = history.FindControl<DataGrid>("HistoryDataGrid")!;
+                grid.Columns.Single(c => c.SortMemberPath == "AvgCpuMs").Sort(ListSortDirection.Ascending);
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+
+                var shown = grid.GetVisualDescendants().OfType<DataGridRow>()
+                    .Where(r => r.IsVisible)
+                    .OrderBy(r => r.Bounds.Y)
+                    .Select(r => r.DataContext);
+                Assert.Equal(new object[] { nine, ten }, shown);
+            }
+            finally
+            {
+                window.Close();
+            }
         });
     }
 

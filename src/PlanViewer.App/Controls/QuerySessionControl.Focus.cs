@@ -1,5 +1,4 @@
 using System;
-using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Threading;
 using PlanViewer.App.Helpers;
@@ -26,10 +25,21 @@ public partial class QuerySessionControl : UserControl
         // No top level means another tab of the window is in front.
         if (TopLevel.GetTopLevel(this) is not Window window
             || !(held || window.IsActive)
-            || !FocusIsNowhere(window))
+            || !FocusReturn.IsNowhere(window))
             return;
 
         FocusShown();
+    }
+
+    /// <summary>
+    /// The focus a session takes when it arrives on screen. Not in a window that is not active,
+    /// where it would take the keys from the one that is (a plan in its own window can open a
+    /// query tab here). Not from a user who is walking the window's tabs with the keys (#954).
+    /// </summary>
+    private void FocusAttached()
+    {
+        if (TopLevel.GetTopLevel(this) is Window { IsActive: true } window && !FocusReturn.OnWalkedTab(window))
+            FocusShown();
     }
 
     /// <summary>Gives the focus to what the session shows: the editor, or the whole of a tab or
@@ -50,15 +60,6 @@ public partial class QuerySessionControl : UserControl
         }
 
         FocusReturn.FocusWhole(shown);
-    }
-
-    private static bool FocusIsNowhere(Window window)
-    {
-        if (window.FocusManager?.GetFocusedElement() is not Visual focused || ReferenceEquals(focused, window))
-            return true;
-
-        var home = TopLevel.GetTopLevel(focused);
-        return home == null || (ReferenceEquals(home, window) && !focused.IsEffectivelyVisible);
     }
 
     /// <summary>Ends a run that has no plan to show, in its loading tab.</summary>

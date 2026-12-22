@@ -188,6 +188,7 @@ internal sealed class AppSettingsService
                 settings.MultiQsTopDbColors = new List<string>(DefaultTopDbColors);
 
             ReplaceRepeatedTopDbColors(settings.MultiQsTopDbColors);
+            ReplaceRetiredTopDbColor(settings.MultiQsTopDbColors);
 
             /* After the clamps and the colour repairs, so that a value only counts as this
                process's change when its user changes it. Written by the next save otherwise,
@@ -616,7 +617,7 @@ internal sealed class AppSettingsService
         "#9085E9", "#E66767", "#D55181", "#D95926",
         "#CCE442", "#7EEAFC", "#FCBAE4", "#00FC9C",
         "#FCD29C", "#0096A8", "#9C9C60", "#F06CEA",
-        "#5ABA30", "#96C0FC", "#FCAE9C", "#00D2BA",
+        "#5ABA30", "#96C0FC", "#B800FC", "#00D2BA",
     };
 
     /// <summary>
@@ -637,6 +638,19 @@ internal sealed class AppSettingsService
                 ? DefaultTopDbColors[i]
                 : DefaultTopDbColors.FirstOrDefault(IsFree) ?? colors[i];
         }
+    }
+
+    /// <summary>
+    /// The nineteenth default was a salmon that looked like the peach of the thirteenth (#920). A
+    /// saved list holds every default, so one that still has it there gets the colour that took its
+    /// place. The same colour in another slot was chosen, and stays.
+    /// </summary>
+    private static void ReplaceRetiredTopDbColor(List<string> colors)
+    {
+        const int slot = 18;
+        if (colors.Count > slot && string.Equals(colors[slot], "#FCAE9C", StringComparison.OrdinalIgnoreCase)
+            && !colors.Contains(DefaultTopDbColors[slot], StringComparer.OrdinalIgnoreCase))
+            colors[slot] = DefaultTopDbColors[slot];
     }
 
     /// <summary>
