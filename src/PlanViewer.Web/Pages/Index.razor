@@ -151,9 +151,9 @@ else
                     {
                         <span class="stmt-tab-cost">@s.EstimatedCost.ToString("N2")</span>
                     }
-                    @if (GetAllWarnings(s).Count > 0)
+                    @if (CountWarnings(s) is > 0 and var warns)
                     {
-                        <span class="stmt-tab-warns">@GetAllWarnings(s).Count</span>
+                        <span class="stmt-tab-warns">@warns</span>
                     }
                 </button>
             }
