@@ -692,8 +692,7 @@ public static class BenefitScorer
     /// <summary>
     /// Determines if an operator is relevant for a wait of the given type and category.
     /// The IO_COMPLETION waits come from spills as much as from reads (<see cref="PlanAnalyzer.GetWaitLabel"/>),
-    /// so an operator that spills counts for them; the other I/O waits need physical reads, in row
-    /// pages or in LOB pages.
+    /// so an operator that spills counts for them; the other I/O waits need physical reads.
     /// </summary>
     private static bool IsOperatorRelevantForWait(OperatorWaitProfile profile, string waitType, string category)
     {
@@ -745,9 +744,7 @@ public static class BenefitScorer
                     MaxThreadWaitMs = maxThreadWait,
                     TotalWaitMs = totalWait,
                     MaxThreadCpuMs = maxThreadCpu,
-                    // A columnstore scan's reads are all LOB reads, from disk and read ahead alike.
-                    HasPhysicalReads = node.ActualPhysicalReads > 0
-                                    || node.ActualLobPhysicalReads > 0 || node.ActualLobReadAheads > 0,
+                    HasPhysicalReads = node.ActualPhysicalReads > 0,
                     HasCpuWork = node.ActualCPUMs > 0,
                     IsExchange = node.PhysicalOp == "Parallelism",
                     IsHashOperator = node.PhysicalOp.StartsWith("Hash", StringComparison.OrdinalIgnoreCase),

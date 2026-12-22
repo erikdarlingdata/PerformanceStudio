@@ -355,57 +355,6 @@ public class ComparisonIssue1004Tests
         }));
     }
 
-    /// <summary>A columnstore scan reads from disk with no physical reads at all. It is still one of
-    /// the operators that waited for the pages.</summary>
-    [Theory]
-    [InlineData(40_000, 0)] // LOB physical reads
-    [InlineData(0, 40_000)] // LOB read-aheads
-    public void AnIoWaitCountsTheScanThatReadLobPagesFromDisk(long lobPhysical, long lobReadAheads)
-    {
-        // Every thread of the seek waited 100ms. One thread of the scan waited 1,000ms.
-        var seek = Waiter(1, 100, 100, 100, 100);
-        seek.ActualPhysicalReads = 10;
-        var scan = Waiter(2, 1000, 0, 0, 0);
-        scan.ActualLobPhysicalReads = lobPhysical;
-        scan.ActualLobReadAheads = lobReadAheads;
-        var join = new PlanNode { NodeId = 0, PhysicalOp = "Hash Match", Children = { seek, scan } };
-        var statement = new PlanStatement
-        {
-            RootNode = join,
-            DegreeOfParallelism = 4,
-            QueryTimeStats = new QueryTimeInfo { ElapsedTimeMs = 10_000, CpuTimeMs = 1_000 },
-            WaitStats = { new WaitStatInfo { WaitType = "PAGEIOLATCH_SH", WaitTimeMs = 4_000, WaitCount = 1 } }
-        };
-        var plan = new ParsedPlan();
-        plan.Batches.Add(new PlanBatch { Statements = { statement } });
-
-        BenefitScorer.Score(plan);
-
-        // (100 + 1,000) * 4,000 / (400 + 1,000) = 3,143ms of 10,000ms. The seek alone would give 10%.
-        Assert.Equal(31.4, Assert.Single(statement.WaitBenefits).MaxBenefitPercent);
-    }
-
-    private static PlanNode Waiter(int nodeId, params long[] threadElapsedMs)
-    {
-        var node = new PlanNode
-        {
-            NodeId = nodeId,
-            PhysicalOp = "Clustered Index Scan",
-            HasActualStats = true,
-            ActualElapsedMs = threadElapsedMs.Max()
-        };
-        for (var thread = 0; thread < threadElapsedMs.Length; thread++)
-        {
-            node.PerThreadStats.Add(new PerThreadRuntimeInfo
-            {
-                ThreadId = thread + 1,
-                ActualElapsedMs = threadElapsedMs[thread]
-            });
-        }
-
-        return node;
-    }
-
     private static PlanNode ColumnstoreScan(long logical, long physical, long readAheads, bool actual = true) => new()
     {
         NodeId = 0,
