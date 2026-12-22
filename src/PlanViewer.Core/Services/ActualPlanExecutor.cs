@@ -27,11 +27,11 @@ namespace PlanViewer.Core.Services;
 public static class ActualPlanExecutor
 {
     /// <summary>
-    /// What the app and the CLI say when a script ends with a transaction still open. It is said
-    /// when the connection is closed: after a large change the server may still be rolling back,
-    /// and holding locks, for a while after that.
+    /// What the app and the CLI say when a script ends with a transaction still open. It does not
+    /// say that the rollback is done: after a large change the server may still be rolling back,
+    /// and holding locks, for a while after the connection closes.
     /// </summary>
-    public const string OpenTransactionRolledBack = "The script left a transaction open. It was rolled back.";
+    public const string OpenTransactionRolledBack = "The script left a transaction open. Closing the connection rolls it back.";
 
     /// <summary>What the app says when an actual plan run is cancelled.</summary>
     public const string CancelledRun =
@@ -50,6 +50,8 @@ public static class ActualPlanExecutor
     /// <param name="cancellationToken">Cancellation token for user abort.</param>
     /// <param name="transactionRolledBack">Called when the script ran to its end with a transaction
     /// still open. The connection closes on return, which rolls it back.</param>
+    /// <param name="connected">Called when the connection is open, before anything is sent on it. A
+    /// run cancelled before that has changed nothing.</param>
     /// <returns>The actual execution plan XML, or null if no plan was captured.</returns>
     /// <exception cref="CaptureFailedException">A batch failed. It carries the plans captured
     /// before the failure.</exception>
@@ -62,9 +64,10 @@ public static class ActualPlanExecutor
         bool isAzureSqlDb,
         int timeoutSeconds,
         CancellationToken cancellationToken,
-        Action? transactionRolledBack = null) =>
+        Action? transactionRolledBack = null,
+        Action? connected = null) =>
         ExecuteOnAsync(text => new SqlConnection(text), connectionString, databaseName, queryText, planXml,
-            isolationLevel, isAzureSqlDb, timeoutSeconds, cancellationToken, transactionRolledBack);
+            isolationLevel, isAzureSqlDb, timeoutSeconds, cancellationToken, transactionRolledBack, connected);
 
     /// <summary>
     /// <see cref="ExecuteForActualPlanAsync"/> on the connection that <paramref name="connect"/>
@@ -80,7 +83,8 @@ public static class ActualPlanExecutor
         bool isAzureSqlDb,
         int timeoutSeconds,
         CancellationToken cancellationToken,
-        Action? transactionRolledBack)
+        Action? transactionRolledBack,
+        Action? connected = null)
     {
         /* The text is cut into batches at GO lines, because the server does not know GO. */
         var batches = BuildBatchScripts(queryText, databaseName, planXml, isolationLevel, isAzureSqlDb,
@@ -90,6 +94,7 @@ public static class ActualPlanExecutor
         await using var connection = connect(
             CaptureConnectionString(connectionString, databaseName, isAzureSqlDb));
         await connection.OpenAsync(cancellationToken);
+        connected?.Invoke();
 
         return await CaptureAsync(
             sessionSettings,

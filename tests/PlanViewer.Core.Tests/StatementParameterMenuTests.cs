@@ -96,6 +96,9 @@ public class StatementParameterMenuTests
             Assert.NotNull(opened);
             Assert.DoesNotContain("OPTION", opened);
             Assert.Contains("[t].[StatusId] in (5,6,7,8,9)", opened);
+            Assert.Equal(
+                "Open in Query Editor (with values, without PLAN PER VALUE)",
+                MenuItemNamed(grid, "OpenStatementInEditorItem").Header);
         });
     }
 

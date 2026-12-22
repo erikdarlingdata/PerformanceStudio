@@ -63,7 +63,7 @@ public class CaptureRunTests
     [Theory]
     [InlineData(0, "Only changes that were already committed stay.")]
     [InlineData(null, "Only changes that were already committed stay.")]
-    [InlineData(1, "The script left a transaction open. It was rolled back. Changes committed outside it stay.")]
+    [InlineData(1, "The script left a transaction open. Closing the connection rolls it back. Changes committed outside it stay.")]
     public async Task AFailedRunKeepsItsPlansAndSaysWhatRan(int? open, string ending)
     {
         var error = await Assert.ThrowsAsync<CaptureFailedException>(
@@ -186,6 +186,24 @@ public class CaptureRunTests
             server.Sent.Skip(1));
     }
 
+    /* A run that is cancelled before its connection is open has sent nothing. */
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheRunSaysWhenItsConnectionIsOpen(bool refused)
+    {
+        var server = new RecordingConnection { Refuses = refused };
+        var sentWhenConnected = new List<int>();
+        var run = RunOn(server, azure: false, () => { }, () => sentWhenConnected.Add(server.Sent.Count));
+
+        if (refused)
+            await Assert.ThrowsAsync<ServerError>(() => run);
+        else
+            await run;
+
+        Assert.Equal(refused ? new int[0] : new[] { 0 }, sentWhenConnected);
+    }
+
     [Theory]
     [InlineData("SET STATISTICS XML OFF;")]
     [InlineData("SET SHOWPLAN_XML OFF;")]
@@ -234,7 +252,7 @@ public class CaptureRunTests
         Assert.All(others, e => Assert.Equal($"ERROR: {e.Message}", AnalyzeCommand.DescribeFailure(e)));
     }
 
-    private static Task<string?> RunOn(RecordingConnection server, bool azure, Action rolledBack) =>
+    private static Task<string?> RunOn(RecordingConnection server, bool azure, Action rolledBack, Action? connected = null) =>
         ActualPlanExecutor.ExecuteOnAsync(
             text =>
             {
@@ -243,7 +261,7 @@ public class CaptureRunTests
             },
             "Server=x;Initial Catalog=master;Integrated Security=true;MultipleActiveResultSets=true",
             "Sales", "BEGIN TRAN", planXml: null, isolationLevel: null, azure, timeoutSeconds: 0,
-            TestContext.Current.CancellationToken, rolledBack);
+            TestContext.Current.CancellationToken, rolledBack, connected);
 
     /* The server is the delegates: every batch that runs hands back one plan, and the run of the
        batch holding failOn that is number failAt throws instead. */
@@ -280,6 +298,7 @@ public class CaptureRunTests
     private sealed class RecordingConnection(string? fails = null) : DbConnection
     {
         public List<string> Sent { get; } = new();
+        public bool Refuses { get; init; }
 
         [AllowNull]
         public override string ConnectionString { get; set; } = "";
@@ -289,7 +308,11 @@ public class CaptureRunTests
         public override ConnectionState State => ConnectionState.Open;
         public override void ChangeDatabase(string databaseName) => throw new NotSupportedException();
         public override void Close() { }
-        public override void Open() { }
+        public override void Open()
+        {
+            if (Refuses) throw new ServerError();
+        }
+
         protected override DbTransaction BeginDbTransaction(IsolationLevel isolationLevel) =>
             throw new NotSupportedException();
         protected override DbCommand CreateDbCommand() => new Command(this);

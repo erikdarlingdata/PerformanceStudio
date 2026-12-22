@@ -41,7 +41,9 @@ internal static class RunWarning
             try { plain = TextOnlyReads(queryText); }
             catch (Exception) { plain = false; }
         }, ParserStackBytes) { IsBackground = true };
-        parse.Start();
+        /* Start throws when the stack cannot be reserved. */
+        try { parse.Start(); }
+        catch (OutOfMemoryException) { return false; }
         parse.Join();
         return plain;
     }

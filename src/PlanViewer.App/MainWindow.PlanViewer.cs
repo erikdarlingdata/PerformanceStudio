@@ -537,7 +537,7 @@ public partial class MainWindow : Window
         var progress = new CaptureProgressPanel(this, "Executing query...", cts);
         var tab = AddLoadingTab("Actual Plan", progress.Root, cts);
 
-        /* Whether the query was on its way to the server, where a cancel leaves changes behind. */
+        /* Whether the run had its connection: from there a cancel can leave changes behind. */
         var ran = false;
         try
         {
@@ -560,12 +560,12 @@ public partial class MainWindow : Window
             string? actualPlanXml, failure = null;
             try
             {
-                ran = !cts.IsCancellationRequested;
                 actualPlanXml = await ActualPlanExecutor.ExecuteForActualPlanAsync(
                     connectionString, database, queryText,
                     viewer.RawXml, isolationLevel: null,
                     isAzureSqlDb: isAzure, timeoutSeconds: 0, cts.Token,
-                    transactionRolledBack: () => rolledBack = true);
+                    transactionRolledBack: () => rolledBack = true,
+                    connected: () => ran = true);
             }
             catch (CaptureFailedException ex) when (ex.PlanXml != null && !cts.IsCancellationRequested)
             {
