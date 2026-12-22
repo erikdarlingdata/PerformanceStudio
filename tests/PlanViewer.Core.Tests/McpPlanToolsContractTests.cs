@@ -24,7 +24,8 @@ public sealed class McpPlanToolsContractTests
         using var document = JsonDocument.Parse(
             McpPlanTools.GetPlanWarnings(manager, new PlanOperations(manager), session.SessionId));
 
-        Assert.True(document.RootElement.GetProperty("warning_count").GetInt32() > 0);
+        // The lookup is an info finding, which is counted apart from critical and warning findings (#929).
+        Assert.True(document.RootElement.GetProperty("info_count").GetInt32() > 0);
         var lookup = document.RootElement.GetProperty("warnings").EnumerateArray()
             .First(w => w.GetProperty("type").GetString() == "Key Lookup");
         Assert.NotEqual(JsonValueKind.Null, lookup.GetProperty("node_id").ValueKind);

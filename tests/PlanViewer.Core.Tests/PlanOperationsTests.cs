@@ -74,7 +74,8 @@ public sealed class PlanOperationsTests
         Assert.Matches("^row_goal_plan-[0-9a-f]{12}$", opened.SessionId);
         Assert.Equal("row_goal_plan.sqlplan", opened.Label);
         Assert.Equal(1, opened.StatementCount);
-        Assert.Equal(1, opened.WarningCount);
+        // The plan's one finding is an info finding, which is not counted as a warning (#929).
+        Assert.Equal(0, opened.WarningCount);
         var session = catalog.GetSession(opened.SessionId);
         Assert.NotNull(session);
         Assert.Equal("row_goal_plan.sqlplan", session.Source);
@@ -98,7 +99,7 @@ public sealed class PlanOperationsTests
 
         Assert.Same(captured, afterMutation);
         Assert.Equal(1, afterMutation.Summary.TotalStatements);
-        Assert.Equal(1, afterMutation.Summary.TotalWarnings);
+        Assert.Equal(1, afterMutation.Summary.InfoFindings);
     }
 
     [Fact]
@@ -112,7 +113,8 @@ public sealed class PlanOperationsTests
 
         Assert.Equal(opened.SessionId, summary.SessionId);
         Assert.Equal(1, summary.TotalStatements);
-        Assert.Equal(1, summary.TotalWarnings);
+        Assert.Equal(0, summary.TotalWarnings);
+        Assert.Equal(1, summary.InfoFindings);
         Assert.Equal(0, summary.CriticalWarnings);
         Assert.False(summary.HasActualStats);
         Assert.Contains("Row Goal", summary.WarningTypes);
