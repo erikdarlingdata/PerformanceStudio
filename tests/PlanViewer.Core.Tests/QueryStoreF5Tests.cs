@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using PlanViewer.App;
 using PlanViewer.App.Controls;
 using PlanViewer.App.Dialogs;
@@ -106,6 +107,68 @@ public class QueryStoreF5Tests
                 Press(window, PhysicalKey.F5);
 
                 Assert.Equal(before + 1, shown.Fetches());
+            }
+            finally
+            {
+                window.Close();
+                Dispatcher.UIThread.RunJobs();
+            }
+        });
+    }
+
+    /// <summary>The session gives the focus to what it shows next, which is in the other window.</summary>
+    [Fact]
+    public void F5RefreshesAHistoryThatHadTheFocusWhenItWasDetached()
+    {
+        WithView(View.History, (session, shown) =>
+        {
+            Assert.True(shown.Targets[0].Focus());
+            var window = session.DetachHistorySubTabToWindow(SessionHarness.Documents(session).Single())!;
+            try
+            {
+                for (var i = 0; i < 5; i++)
+                    Dispatcher.UIThread.RunJobs();
+                Assert.True(((Control)shown.Targets[0]).FindAncestorOfType<QueryStoreHistoryControl>()!.IsKeyboardFocusWithin);
+                var before = shown.Fetches();
+
+                Press(window, PhysicalKey.F5);
+
+                Assert.Equal(before + 1, shown.Fetches());
+            }
+            finally
+            {
+                window.Close();
+                Dispatcher.UIThread.RunJobs();
+            }
+        });
+    }
+
+    [Fact]
+    public void F5RefreshesTheHistoryWindowWhenTheFocusWasInTheWindowItWasOpenedFrom()
+    {
+        WithView(View.Grid, (session, shown) =>
+        {
+            var fetches = 0;
+            Assert.True(shown.Targets[0].Focus());
+            var window = new QueryStoreHistoryWindow("", "0xABC", "select 1;", "master", new ServerUtcOffset());
+            window.HistoryControlInstance!.HistoryFetcher = _ =>
+            {
+                fetches++;
+                return Task.FromResult(new List<QueryStoreHistoryRow>());
+            };
+            window.Show();
+            // The menu the window is opened from gives the focus back to the grid as it closes.
+            shown.Targets[0].Focus();
+            try
+            {
+                for (var i = 0; i < 5; i++)
+                    Dispatcher.UIThread.RunJobs();
+                Assert.True(window.HistoryControlInstance!.IsKeyboardFocusWithin);
+                var before = fetches;
+
+                Press(window, PhysicalKey.F5);
+
+                Assert.Equal(before + 1, fetches);
             }
             finally
             {

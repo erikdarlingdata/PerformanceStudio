@@ -213,6 +213,12 @@ public partial class QuerySessionControl : UserControl
         // Initialize editor with empty text so the document is ready
         QueryEditor.Text = "";
         ZoomBox.SelectedIndex = 2; // 100%
+        // The theme draws a placeholder at half strength. Here it is the editor's real size.
+        ZoomBox.TemplateApplied += (_, e) =>
+        {
+            if (e.NameScope.Find<TextBlock>("PlaceholderTextBlock") is { } placeholder)
+                placeholder.Opacity = 1;
+        };
 
         SetupSyntaxHighlighting();
         SetupEditorContextMenu();

@@ -84,6 +84,21 @@ internal static class FocusReturn
         }
     }
 
+    /// <summary>
+    /// Gives a window's content the focus once the window is open. A new window has nothing
+    /// focused, and what it was opened from may still have the keyboard, so its keys do nothing
+    /// until something in it is clicked.
+    /// </summary>
+    public static void TakeOnOpen(Window window, Control content)
+    {
+        // Posted last: the session a tab was taken from first gives the focus to what it shows next.
+        window.Opened += (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            if (ReferenceEquals(TopLevel.GetTopLevel(content), window) && !content.IsKeyboardFocusWithin)
+                FocusContent(content);
+        }, DispatcherPriority.Background);
+    }
+
     /// <summary>Gives the focus to what a tab holds: a query session, a plan, or anything else
     /// as a whole.</summary>
     private static void FocusContent(Control content)

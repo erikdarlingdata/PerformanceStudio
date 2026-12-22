@@ -443,23 +443,24 @@ public partial class QuerySessionControl : UserControl
 
     private void SyncZoomDropdown()
     {
-        // Find the closest matching zoom level
+        /* A preset is selected only when the font is at its size. Any other size shows its own
+           percentage of 13 (100%) with nothing selected, so that every preset can be picked. */
         var fontSize = (int)Math.Round(QueryEditor.FontSize);
-        int bestIdx = 2; // default 100%
-        int bestDist = int.MaxValue;
+        int match = -1;
 
         for (int i = 0; i < ZoomBox.Items.Count; i++)
         {
             if (ZoomBox.Items[i] is ComboBoxItem item && item.Tag is string tagStr
-                && int.TryParse(tagStr, out var size))
+                && int.TryParse(tagStr, out var size) && size == fontSize)
             {
-                var dist = Math.Abs(size - fontSize);
-                if (dist < bestDist) { bestDist = dist; bestIdx = i; }
+                match = i;
+                break;
             }
         }
 
+        ZoomBox.PlaceholderText = $"{Math.Round(fontSize * 100 / 13.0)}%";
         ZoomBox.SelectionChanged -= Zoom_SelectionChanged;
-        ZoomBox.SelectedIndex = bestIdx;
+        ZoomBox.SelectedIndex = match;
         ZoomBox.SelectionChanged += Zoom_SelectionChanged;
     }
 

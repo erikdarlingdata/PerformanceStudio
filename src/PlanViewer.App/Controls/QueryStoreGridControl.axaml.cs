@@ -720,6 +720,9 @@ public class QueryStoreRow : INotifyPropertyChanged
     public string QueryHash => Plan.QueryHash;
     public string QueryPlanHash => Plan.QueryPlanHash;
     public string ModuleName => Plan.ModuleName;
+
+    /// <summary>The Module cell's tooltip: none for a row that is in no module.</summary>
+    public string? ModuleTip => string.IsNullOrEmpty(ModuleName) ? null : ModuleName;
     public string ExecutionTypeDesc => Plan.ExecutionTypeDesc;
 
     public string ExecsDisplay => Plan.CountExecutions.ToString("N0");

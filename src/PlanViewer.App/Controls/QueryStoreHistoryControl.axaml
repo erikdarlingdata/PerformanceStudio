@@ -32,8 +32,10 @@
 				BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="3"
 				Margin="0,0,0,8" MaxHeight="96" MinHeight="40">
 			<Grid ColumnDefinitions="*,Auto">
+				<!-- The bars take room of their own here: laid over the text, the horizontal one hides
+					 the last line. A query with no long line has no bar. -->
 				<ScrollViewer Grid.Column="0" HorizontalScrollBarVisibility="Auto"
-							  VerticalScrollBarVisibility="Auto">
+							  VerticalScrollBarVisibility="Auto" AllowAutoHide="False">
 					<TextBox x:Name="QueryTextBox" IsReadOnly="True"
 							 TextWrapping="Wrap" AcceptsReturn="True"
 							 FontFamily="Cascadia Mono,Consolas,monospace"
