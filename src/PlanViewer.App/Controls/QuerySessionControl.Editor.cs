@@ -488,8 +488,9 @@ public partial class QuerySessionControl : UserControl
     /// <summary>
     /// Only Tab and Enter accept a suggestion, and the list takes those keys itself. A character that
     /// cannot be part of a word closes the list and is typed as it is: "ord" and a space is an alias,
-    /// not ORDER, and "sys." is a qualifier, not SYSDATETIME (#744, #823). AvaloniaEdit closes a list
-    /// that matches nothing by itself, so this is for a list that the character would leave open.
+    /// not ORDER, and "sys." is a qualifier, not SYSDATETIME (#744, #823). While its CloseAutomatically is
+    /// on, AvaloniaEdit closes a list that matches nothing by itself, so this is for a list that the
+    /// character would leave open.
     /// </summary>
     internal void OnTextEntering(object? sender, TextInputEventArgs e)
     {

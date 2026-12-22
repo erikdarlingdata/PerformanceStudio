@@ -91,11 +91,11 @@ public class QueryStoreViewsIssue822Tests
     }
 
     /// <summary>
-    /// With a daily interval, a selection ends an hour after the start of its last bucket, not at
-    /// the start of the next day. The queries filter by the interval's start, so both take the same.
+    /// With a daily interval, a selection ends with the last day it covers. The queries take the
+    /// intervals that start before it, so the next day is not read.
     /// </summary>
     [Fact]
-    public void ABoxOverDailyBucketsEndsAnHourAfterItsLastBucketStarts()
+    public void ABoxOverDailyBucketsEndsWithItsLastDay()
     {
         HeadlessUi.Run(() =>
         {
@@ -106,7 +106,7 @@ public class QueryStoreViewsIssue822Tests
             rig.Drag(0.1 / 4, 1.5 / 4);
 
             AssertNear(Epoch, rig.Slicer.SelectionStart);
-            AssertNear(Epoch.AddHours(25), rig.Slicer.SelectionEnd);
+            AssertNear(Epoch.AddHours(48), rig.Slicer.SelectionEnd);
         });
     }
 

@@ -92,7 +92,22 @@ public static class QueryStoreMetricFormat
         if (WholeNumbers.Contains(metric) && Math.Abs(value - Math.Round(value)) <= Math.Abs(value) * 1e-9)
             return value.ToString("N0");
 
-        if (value == 0 || Math.Abs(value) >= 0.01)
+        return value == 0 ? value.ToString("N2") : FormatNonZero(value);
+    }
+
+    /// <summary>
+    /// A cell of the Query Store grid: its column's <paramref name="decimals"/>, and a value that
+    /// they would write as zero the way <see cref="Format"/> writes it.
+    /// </summary>
+    public static string FormatCell(double value, int decimals)
+    {
+        var text = value.ToString("N" + decimals);
+        return value == 0 || text.AsSpan().IndexOfAnyInRange('1', '9') >= 0 ? text : FormatNonZero(value);
+    }
+
+    private static string FormatNonZero(double value)
+    {
+        if (Math.Abs(value) >= 0.01)
             return value.ToString("N2");
 
         var places = -(int)Math.Floor(Math.Log10(Math.Abs(value)));

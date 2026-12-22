@@ -192,7 +192,7 @@ public partial class QueryStoreGridControl : UserControl
             text.Text = label;
             // The new text has no arrow. It goes back in through the one method that writes it (#906).
             UpdateSortIndicators(ResultsGrid.Columns.FirstOrDefault(c =>
-                _sortedColumnTag != null && (c.Tag as string ?? c.SortMemberPath) == _sortedColumnTag));
+                _sortedColumnTag != null && SortTagOf(c) == _sortedColumnTag));
         }
     }
 
