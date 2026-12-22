@@ -63,6 +63,9 @@ public static class ComparisonFormatter
                    "Runtime metrics only available for the actual plan.";
         }
 
+        var aRecordsWaits = RecordsWaitStats(planA.SqlServerBuild);
+        var bRecordsWaits = RecordsWaitStats(planB.SqlServerBuild);
+
         var statements = new List<ComparisonStatement>();
         var matchedPairs = new List<(StatementResult A, StatementResult B)>();
 
@@ -73,7 +76,8 @@ public static class ComparisonFormatter
 
             if (match.A != null && match.B != null)
             {
-                statements.Add(BuildStatement(match.A, match.B, index, provider));
+                statements.Add(BuildStatement(
+                    match.A, match.B, index, aRecordsWaits, bRecordsWaits, provider));
                 matchedPairs.Add((match.A, match.B));
             }
             else if (match.A != null)
@@ -202,7 +206,8 @@ public static class ComparisonFormatter
         };
 
     private static ComparisonStatement BuildStatement(
-        StatementResult a, StatementResult b, int index, IFormatProvider provider)
+        StatementResult a, StatementResult b, int index,
+        bool aRecordsWaits, bool bRecordsWaits, IFormatProvider provider)
     {
         var metrics = new List<ComparisonMetric>();
 
@@ -276,16 +281,22 @@ public static class ComparisonFormatter
             });
         }
 
-        // Warning and missing index counts
-        AddCount(metrics, "Warnings", CountWarnings(a), CountWarnings(b), provider);
+        /* Warning and missing index counts. Some findings need runtime figures (spills, row estimate
+           mismatches) and some are raised only without them, so between an actual and an estimated
+           statement a difference in the warning count is not a change to claim. */
+        AddCount(metrics, "Warnings", CountWarnings(a), CountWarnings(b), provider,
+            comparable: aHasRuntime == bHasRuntime);
         AddCount(metrics, "Missing indexes", a.MissingIndexes.Count, b.MissingIndexes.Count, provider);
 
         var orderedWaitsA = a.WaitStats.OrderByDescending(w => w.WaitTimeMs).ToList();
         var orderedWaitsB = b.WaitStats.OrderByDescending(w => w.WaitTimeMs).ToList();
 
-        // Waits are runtime figures too. A side that lists some has measured them.
-        var aMeasuredWaits = aHasRuntime || orderedWaitsA.Count > 0;
-        var bMeasuredWaits = bHasRuntime || orderedWaitsB.Count > 0;
+        /* Waits are runtime figures too, but operator runtime data does not show that the server
+           records them. A side that lists some has measured them. A side that lists none measured
+           them only when it has the statement's query times and its build writes wait stats: the
+           plan XML leaves the element out when there is no wait to report. */
+        var aMeasuredWaits = orderedWaitsA.Count > 0 || (a.QueryTime != null && aRecordsWaits);
+        var bMeasuredWaits = orderedWaitsB.Count > 0 || (b.QueryTime != null && bRecordsWaits);
 
         var (netDirection, netBasis) = NetOf(a, b);
 
@@ -405,8 +416,11 @@ public static class ComparisonFormatter
     /// A count of findings. No percentage: one warning becoming three is not usefully "200% more",
     /// and a chip saying so would be the loudest thing on a card that has real percentages on it.
     /// </summary>
+    /// <param name="comparable">False when the two counts do not come from the same kind of plan.
+    /// Both are shown and no change is claimed.</param>
     private static void AddCount(
-        List<ComparisonMetric> metrics, string label, int countA, int countB, IFormatProvider provider)
+        List<ComparisonMetric> metrics, string label, int countA, int countB, IFormatProvider provider,
+        bool comparable = true)
     {
         if (countA == 0 && countB == 0) return;
 
@@ -423,8 +437,10 @@ public static class ComparisonFormatter
             ValueB = countB,
             DisplayA = countA.ToString(provider),
             DisplayB = countB.ToString(provider),
-            DeltaLabel = deltaLabel,
-            Direction = DirectionOf(countA, countB, ComparisonPolarity.LowerIsBetter),
+            DeltaLabel = comparable ? deltaLabel : null,
+            Direction = comparable
+                ? DirectionOf(countA, countB, ComparisonPolarity.LowerIsBetter)
+                : ComparisonDirection.Neutral,
             Polarity = ComparisonPolarity.LowerIsBetter
         });
     }
@@ -780,14 +796,34 @@ public static class ComparisonFormatter
         Operators(root).Any(node => node.ActualRows != null);
 
     /// <summary>
-    /// The warnings the analysis summary counts for one statement: its own and its operators',
-    /// without suppressed findings (#651). The "Wait: X" findings are left out, because each wait
-    /// has a row of its own.
+    /// The warnings of one statement: its own and its operators', without suppressed findings
+    /// (#651). The analysis summary also counts the "Wait: X" findings. They are left out here,
+    /// because each wait has a row of its own, so the two counts differ for a plan with waits.
     /// </summary>
     private static int CountWarnings(StatementResult statement) =>
         statement.Warnings
             .Concat(Operators(statement.OperatorTree).SelectMany(node => node.Warnings))
             .Count(w => !w.IsSuppressed && !w.Type.StartsWith("Wait: ", StringComparison.Ordinal));
+
+    /// <summary>
+    /// Whether a server of this build writes wait stats into an actual plan. SQL Server 2016 SP1
+    /// (13.0.4001) was the first. 2012 SP4 and 2014 SP3 write query times and no waits. Azure SQL
+    /// Database and Managed Instance report 12.0.2000 and do write them. A plan that names no build
+    /// is taken to come from a server that does.
+    /// </summary>
+    private static bool RecordsWaitStats(string? build)
+    {
+        if (!Version.TryParse(build, out var version))
+            return true;
+
+        return version.Major switch
+        {
+            < 12 => false,
+            12 => version.Build == 2000,
+            13 => version.Build >= 4001,
+            _ => true
+        };
+    }
 
     private static IEnumerable<OperatorResult> Operators(OperatorResult? root)
     {

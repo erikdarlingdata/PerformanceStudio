@@ -262,7 +262,7 @@ public class ComparisonModelTests
     }
 
     [Fact]
-    public void TheWarningsMetricCountsOperatorWarningsAsTheSummaryDoes()
+    public void TheWarningsMetricCountsOperatorWarningsAndLeavesOutSuppressedOnes()
     {
         // Three findings on operators, one of them below the root and one more suppressed.
         var before = Statement(io: (Logical: 400, Physical: 10));
@@ -292,6 +292,31 @@ public class ComparisonModelTests
 
         Assert.Equal("1", metric.DisplayB);
         Assert.Equal("no change", metric.DeltaLabel);
+    }
+
+    [Theory]
+    [InlineData(1, 2)]
+    [InlineData(2, 2)]
+    [InlineData(2, 0)]
+    public void TheWarningsMetricClaimsNoChangeBetweenAnEstimatedAndAnActualPlan(
+        int estimatedWarnings, int actualWarnings)
+    {
+        var estimated = Plan(Statement(warnings: estimatedWarnings));
+        var actual = Plan(Statement(warnings: actualWarnings, elapsedMs: 100, runtime: true));
+
+        foreach (var (a, b) in new[] { (estimated, actual), (actual, estimated) })
+        {
+            var metric = Metric(Compare(a, b), "Warnings");
+
+            Assert.NotNull(metric.ValueA);
+            Assert.NotNull(metric.ValueB);
+            Assert.Null(metric.DeltaLabel);
+            Assert.Equal(ComparisonDirection.Neutral, metric.Direction);
+        }
+
+        Assert.Contains(
+            $"Warnings:           {estimatedWarnings} -> {actualWarnings}{Environment.NewLine}",
+            ComparisonFormatter.Compare(estimated, actual, "A", "B"));
     }
 
     // --- Statement pairing ---------------------------------------------------------------------
@@ -397,6 +422,56 @@ public class ComparisonModelTests
         Assert.Null(result.Verdict);
     }
 
+    [Fact]
+    public void ALeftoverWithNoPartnerOfItsKindLeftIsOnlyInItsOwnPlan()
+    {
+        var result = Compare(
+            Plan(
+                Statement(hash: "0x01", text: "select a from t;", cost: 10),
+                Statement(hash: "0x02", text: "select b from t;", cost: 20)),
+            Plan(Statement(hash: "0x11", text: "select z from u;", cost: 5)));
+
+        Assert.Equal(
+            [StatementPresence.Both, StatementPresence.OnlyInA],
+            result.Statements.Select(statement => statement.Presence));
+        Assert.Equal("select b from t;", result.Statements[1].StatementText);
+
+        var cost = result.Statements[0].Metrics.Single(metric => metric.Label == "Estimated cost");
+        Assert.Equal("10", cost.DisplayA);
+        Assert.Equal("5", cost.DisplayB);
+    }
+
+    [Fact]
+    public void LeftoverStatementTypesPairWhateverTheirCase()
+    {
+        var result = Compare(
+            Plan(Statement(hash: "0x01", text: "select a from t;", kind: "Select")),
+            Plan(Statement(hash: "0x11", text: "select z from u;", kind: "SELECT")));
+
+        var only = Assert.Single(result.Statements);
+        Assert.Equal(StatementPresence.Both, only.Presence);
+    }
+
+    [Fact]
+    public void StatementsOnlyInPlanBComeAfterThePlanAEntries()
+    {
+        // Plan B's unpaired INSERT is its first statement and still lists last.
+        var result = Compare(
+            Plan(
+                Statement(hash: "0x01", text: "select a from t;"),
+                Statement(hash: "0x02", text: "update t set a = 1;", kind: "UPDATE")),
+            Plan(
+                Statement(hash: "0x11", text: "insert u values (1);", kind: "INSERT"),
+                Statement(hash: "0x12", text: "select z from u;")));
+
+        Assert.Equal(
+            [StatementPresence.Both, StatementPresence.OnlyInA, StatementPresence.OnlyInB],
+            result.Statements.Select(statement => statement.Presence));
+        Assert.Equal(
+            ["select a from t;", "update t set a = 1;", "insert u values (1);"],
+            result.Statements.Select(statement => statement.StatementText));
+    }
+
     // --- Waits ---------------------------------------------------------------------------------
 
     [Fact]
@@ -425,12 +500,48 @@ public class ComparisonModelTests
     public void AWaitMissingFromARunThatWasMeasuredIsStillEliminated()
     {
         var wait = Assert.Single(Compare(
-            Plan(Statement(runtime: true, waits: [("CXPACKET", 400)])),
-            Plan(Statement(runtime: true)))
+            Plan(Statement(elapsedMs: 500, runtime: true, waits: [("CXPACKET", 400)])),
+            Plan(Statement(elapsedMs: 100, runtime: true)))
             .Statements.Single().Waits);
 
         Assert.Equal("eliminated", wait.DeltaLabel);
         Assert.Equal(ComparisonDirection.Better, wait.Direction);
+    }
+
+    [Fact]
+    public void WaitsAgainstAnActualPlanWithNoQueryTimesReadAsNotMeasured()
+    {
+        // A plan from before SQL Server 2016 SP1 can have operator figures, no query times and no waits.
+        var newer = Plan(Statement(elapsedMs: 500, runtime: true, waits: [("CXPACKET", 400)]));
+        var older = Plan(Statement(runtime: true));
+
+        var wait = Assert.Single(Compare(newer, older).Statements.Single().Waits);
+
+        Assert.Equal("not measured", wait.DisplayB);
+        Assert.Null(wait.DeltaLabel);
+        Assert.Equal(ComparisonDirection.Neutral, wait.Direction);
+    }
+
+    [Theory]
+    [InlineData("11.0.7001.0", false)] // 2012 SP4: query times, no waits
+    [InlineData("12.0.6024.0", false)] // 2014 SP3: query times, no waits
+    [InlineData("12.0.2000.8", true)]  // Azure SQL Database
+    [InlineData("13.0.4001.0", true)]  // 2016 SP1
+    [InlineData("16.0.4255.1", true)]
+    public void AnActualPlanWithNoWaitsMeasuredThemOnlyWhenItsServerRecordsThem(string build, bool records)
+    {
+        var newer = Plan(Statement(elapsedMs: 500, runtime: true, waits: [("CXPACKET", 400)]));
+        newer.SqlServerBuild = "16.0.4255.1";
+        var other = Plan(Statement(elapsedMs: 100, runtime: true));
+        other.SqlServerBuild = build;
+
+        var forward = Assert.Single(Compare(newer, other).Statements.Single().Waits);
+        Assert.Equal(records ? "eliminated" : null, forward.DeltaLabel);
+        Assert.Equal(records, forward.DisplayB != "not measured");
+
+        var reversed = Assert.Single(Compare(other, newer).Statements.Single().Waits);
+        Assert.Equal(records ? "new" : null, reversed.DeltaLabel);
+        Assert.Equal(records, reversed.DisplayA != "not measured");
     }
 
     [Fact]
