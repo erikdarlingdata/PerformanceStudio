@@ -22,15 +22,15 @@ public class PlanViewerStatementListTests
     private const string AppFont = "avares://Avalonia.Fonts.Inter/Assets#Inter";
     private const string Ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
 
+    /// <summary>Rows of different heights, and more of them than the usual window here holds.</summary>
+    private static readonly string[] MixedTexts = Enumerable.Range(1, 8)
+        .Select(i => string.Join("\n", Enumerable.Repeat($"select {i}", 1 + i % 5)))
+        .ToArray();
+
     [Fact]
     public void TheLastRowScrollsClearOfTheHorizontalBar()
     {
-        // Rows of different heights, and more of them than the window holds.
-        var texts = Enumerable.Range(1, 8)
-            .Select(i => string.Join("\n", Enumerable.Repeat($"select {i}", 1 + i % 5)))
-            .ToArray();
-
-        WithList(texts, (window, grid, rows) =>
+        WithList(MixedTexts, (window, grid, rows) =>
         {
             // Too wide for the panel: the list needs its horizontal bar.
             grid.Columns[^1].MinWidth = 400;
@@ -53,19 +53,26 @@ public class PlanViewerStatementListTests
     [Fact]
     public void ColumnsThatFitGetNoHorizontalBarAndFillTheGrid()
     {
-        var texts = Enumerable.Range(1, 40).Select(i => $"select {i}").ToArray();
-
-        WithList(texts, (window, grid, _) =>
+        WithList(MixedTexts, (window, grid, _) =>
         {
-            foreach (var height in new[] { 440, 700, 440 })
+            var wrong = new List<string>();
+            var scrolled = 0;
+            for (var height = 300; height <= 900; height += 15)
             {
                 window.Height = height;
                 Settle(window);
 
-                Assert.True(Bar(grid, "PART_VerticalScrollbar").IsVisible, $"no vertical bar at {height}");
-                Assert.False(Bar(grid, "PART_HorizontalScrollbar").IsVisible, $"a horizontal bar at {height}");
-                Assert.Equal(grid.Bounds.Width, grid.Columns.Sum(c => c.ActualWidth), 0.5);
+                if (Bar(grid, "PART_VerticalScrollbar").IsVisible)
+                    scrolled++;
+                if (Bar(grid, "PART_HorizontalScrollbar").IsVisible)
+                    wrong.Add($"a horizontal bar at {height}");
+                var columns = grid.Columns.Sum(c => c.ActualWidth);
+                if (Math.Abs(grid.Bounds.Width - columns) > 0.5)
+                    wrong.Add($"columns of {columns} in {grid.Bounds.Width} at {height}");
             }
+
+            Assert.InRange(scrolled, 1, 40);
+            Assert.True(wrong.Count == 0, string.Join("\n", wrong));
         });
     }
 
