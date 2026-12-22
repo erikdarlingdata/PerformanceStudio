@@ -175,10 +175,27 @@ internal static class HeadlessUi
     /// <c>Application.Current</c> are the real App's and stay put, and a window a test leaves open
     /// stays in memory until the process exits. Nothing in this suite swaps App-level state between
     /// tests, which is what full-suite runs at this isolation level confirm.</para>
+    ///
+    /// <para><b>The app's shared brushes and icons are made here too.</b> A class makes its static
+    /// brushes when it is first used, and a brush belongs to the thread that made it. A plain test
+    /// that called a static method of <c>PlanViewerControl</c> before any UI test had used that
+    /// class made them on its own thread. Every later test that drew a plan then failed with "a
+    /// different thread owns it", or found a window that had stopped laying out, depending on the
+    /// order the tests ran in. In the app, only the UI thread uses these classes.</para>
     /// </summary>
     private static void ClaimUiThread()
     {
-        var failure = Dispatch(CreateSharedObjects);
+        /* The list is built on this thread. The module initializer is still running, so code on the
+           session thread that reads a static of this assembly would wait for it for good. */
+        var owners = SharedObjectFields().Select(field => field.DeclaringType!.TypeHandle).Distinct().ToArray();
+
+        var failure = Dispatch(() =>
+        {
+            foreach (var owner in owners)
+            {
+                RuntimeHelpers.RunClassConstructor(owner);
+            }
+        });
 
         if (failure is not null)
         {
@@ -186,24 +203,6 @@ internal static class HeadlessUi
                 "The headless Avalonia session could not build the test Application, so no UI test " +
                 "in this assembly can run. See #544.",
                 failure);
-        }
-    }
-
-    /// <summary>
-    /// Creates the app's shared brushes and icons here, on the UI thread, before any test runs.
-    ///
-    /// <para>A class makes its static brushes when it is first used, and a brush belongs to the
-    /// thread that made it. A plain test that called a static method of <c>PlanViewerControl</c>
-    /// before any UI test had used that class made them on its own thread. Every later test that
-    /// drew a plan then failed with "a different thread owns it", or found a window that had
-    /// stopped laying out. It depended on the order the tests ran in. In the app, only the UI
-    /// thread uses these classes.</para>
-    /// </summary>
-    private static void CreateSharedObjects()
-    {
-        foreach (var type in SharedObjectFields().Select(field => field.DeclaringType!).Distinct())
-        {
-            RuntimeHelpers.RunClassConstructor(type.TypeHandle);
         }
     }
 
