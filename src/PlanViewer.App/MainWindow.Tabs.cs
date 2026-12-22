@@ -49,6 +49,11 @@ public partial class MainWindow : Window
        entry evaporates with the key. */
     private readonly ConditionalWeakTable<TabItem, Action> _tabDirtyGlyphUnhooks = new();
 
+    /* #924: the name the user gave a tab, kept with its content rather than the tab, because
+       detach and redock keep the content and make a new tab. A name here is one the user typed:
+       it is what SaveOpenPlans writes down next to the content's session entry. */
+    private readonly ConditionalWeakTable<Control, string> _userTabNames = new();
+
     private TabItem CreateTab(string label, Control content)
     {
         var headerText = new TextBlock
@@ -150,7 +155,7 @@ public partial class MainWindow : Window
         {
             Items =
             {
-                new MenuItem { Header = "Rename Tab", Tag = new object[] { header, headerText } },
+                new MenuItem { Header = "Rename Tab", Tag = new object[] { tab, header, headerText } },
                 copyPathItem,
                 new Separator(),
                 detachItem,
@@ -286,7 +291,7 @@ public partial class MainWindow : Window
         {
             case "Rename Tab":
                 if (item.Tag is object[] parts)
-                    StartRename((StackPanel)parts[0], (TextBlock)parts[1]);
+                    StartRename((TabItem)parts[0], (StackPanel)parts[1], (TextBlock)parts[2]);
                 break;
 
             case "Copy Path":
@@ -327,6 +332,16 @@ public partial class MainWindow : Window
     {
         if (tab.Header is StackPanel header && header.Children.Count > 0 && header.Children[0] is TextBlock text)
             text.Text = label;
+    }
+
+    /// <summary>
+    /// Puts a name the user gave on a tab, and keeps it for the session list (#924).
+    /// </summary>
+    private void SetUserTabName(TabItem tab, string name)
+    {
+        SetTabLabel(tab, name);
+        if (tab.Content is Control content)
+            _userTabNames.AddOrUpdate(content, name);
     }
 
     /// <summary>
@@ -389,7 +404,7 @@ public partial class MainWindow : Window
         return null;
     }
 
-    private void StartRename(StackPanel header, TextBlock headerText)
+    private void StartRename(TabItem tab, StackPanel header, TextBlock headerText)
     {
         var textBox = new TextBox
         {
@@ -409,11 +424,19 @@ public partial class MainWindow : Window
         void CommitRename()
         {
             var newName = textBox.Text?.Trim();
-            if (!string.IsNullOrEmpty(newName))
+            var renamed = !string.IsNullOrEmpty(newName) && newName != headerText.Text;
+            if (renamed)
                 headerText.Text = newName;
 
             headerText.IsVisible = true;
             header.Children.Remove(textBox);
+
+            if (renamed)
+            {
+                SetUserTabName(tab, newName!);
+                // The tab watcher sees no rename, so the session save is asked for here.
+                RequestSessionPersist();
+            }
         }
 
         textBox.KeyDown += (_, ke) =>
@@ -479,6 +502,7 @@ public partial class MainWindow : Window
         if (IsCaptureRunning(content)) return null;
 
         var label = GetTabLabel(tab);
+        var pathAtDetach = GetContentFilePath(content);
 
         /* The session is about to leave this tab behind. Take the glyph subscription off it
            first: the handler is the one reference that would keep the discarded TabItem alive
@@ -509,7 +533,7 @@ public partial class MainWindow : Window
 
                 if (!IsShuttingDown)
                 {
-                    var newTab = CreateTab(label, c);
+                    var newTab = CreateTab(RedockLabel(c, label, pathAtDetach), c);
                     MainTabControl.Items.Add(newTab);
                     MainTabControl.SelectedItem = newTab;
                     UpdateEmptyOverlay();
@@ -575,5 +599,20 @@ public partial class MainWindow : Window
         }
 
         return detachedWindow;
+    }
+
+    /// <summary>
+    /// The label of a re-docked tab: the name the user gave, which a save to a file takes away
+    /// (#924). Without one, content that got another file while it was detached takes that
+    /// file's name, as a save in a tab does. Otherwise the label it left with.
+    /// </summary>
+    private string RedockLabel(Control content, string label, string? pathAtDetach)
+    {
+        if (_userTabNames.TryGetValue(content, out var name))
+            return name;
+
+        var path = GetContentFilePath(content);
+        var sameFile = path == null || (pathAtDetach != null && SamePath(path, pathAtDetach));
+        return sameFile ? label : Path.GetFileName(path!);
     }
 }

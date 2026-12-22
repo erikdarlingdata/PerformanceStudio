@@ -249,6 +249,7 @@ public partial class MainWindow : Window
                it. A scratch session (and a BOM-less file) has null here and keeps the default
                UTF-8-without-BOM this always wrote. */
             var text = session.QueryEditor.Text;
+            var previousPath = session.SourceFilePath;
             var encoding = session.SourceFileEncoding;
             string? encodingNotice = null;
             /* A file opened as ANSI keeps that code page, but text typed since may hold a
@@ -269,6 +270,10 @@ public partial class MainWindow : Window
                 session.SourceFileEncoding = encoding;
                 session.ShowSaveNotice(encodingNotice);
             }
+            /* #924: a name the user gave goes when the content gets its first file or moves to
+               another one, and the tab takes the file's name. A save to the same file keeps it. */
+            if (previousPath == null || !SamePath(previousPath, path))
+                _userTabNames.Remove(session);
             session.SourceFilePath = path;
             /* #496: a successful save is the user CHOOSING where this content lives — the
                real file just written — so the scratch buffer that was protecting it retires
@@ -291,7 +296,7 @@ public partial class MainWindow : Window
             session.MarkClean();
 
             if (tab != null)
-                SetTabLabel(tab, Path.GetFileName(path));
+                SetTabLabel(tab, _userTabNames.TryGetValue(session, out var name) ? name : Path.GetFileName(path));
 
             return true;
         }
@@ -472,13 +477,14 @@ public partial class MainWindow : Window
     /// <summary>
     /// Reads a .sql file and works out the encoding a save must write it back in.
     ///
-    /// <para>A byte order mark decides it, as before (null for none). A file with no mark is
-    /// UTF-8 when its bytes are valid UTF-8, and then the encoding stays null so a save writes
-    /// UTF-8 without a mark, as it always did. When the bytes are not valid UTF-8 the file is
-    /// an ANSI file (older SSMS and other Windows tools write them): it is read with the
-    /// system ANSI code page and that encoding is returned, so the save writes the same bytes
-    /// back. Reading it as UTF-8 turned every accented letter and curly quote into U+FFFD, and
-    /// the save then wrote the replacement characters over the user's only copy.</para>
+    /// <para>A byte order mark decides it. A file with no mark that starts as UTF-16 text does
+    /// is read as UTF-16, and its encoding writes no mark. Any other file with no mark is UTF-8
+    /// when its bytes are valid UTF-8, and then the encoding is null, so a save writes UTF-8
+    /// without a mark. When the bytes are not valid UTF-8 the file is an ANSI file (older SSMS
+    /// and other Windows tools write them): it is read with the system ANSI code page and that
+    /// encoding is returned, so the save writes the same bytes back. Read as UTF-8, every
+    /// accented letter and curly quote would become U+FFFD, and the save would write those over
+    /// the user's only copy.</para>
     /// </summary>
     internal static string ReadSqlText(string filePath, out Encoding? encoding) =>
         DecodeSqlText(File.ReadAllBytes(filePath), out encoding);
@@ -491,6 +497,14 @@ public partial class MainWindow : Window
         {
             using var reader = new StreamReader(new MemoryStream(bytes), detectEncodingFromByteOrderMarks: true);
             return reader.ReadToEnd();
+        }
+
+        /* #924: before the UTF-8 read, which takes UTF-16 text without a mark as valid, with a
+           NUL between all letters. */
+        if (PlanXml.UnmarkedUtf16(bytes) is { } utf16)
+        {
+            encoding = utf16;
+            return utf16.GetString(bytes);
         }
 
         try
@@ -651,28 +665,27 @@ public partial class MainWindow : Window
             Title = title,
             Width = 450,
             Height = 200,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = new StackPanel
-            {
-                Margin = new Avalonia.Thickness(20),
-                Children =
-                {
-                    new TextBlock
-                    {
-                        Text = headline,
-                        FontWeight = FontWeight.Bold,
-                        Margin = new Avalonia.Thickness(0, 0, 0, 10)
-                    },
-                    new TextBlock
-                    {
-                        Text = detail,
-                        TextWrapping = TextWrapping.Wrap
-                    }
-                }
-            }
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
 
-        Helpers.DialogKeys.CloseOnEnterOrEscape(dialog);
+        Helpers.DialogKeys.SetMessage(dialog, this, new StackPanel
+        {
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = headline,
+                    FontWeight = FontWeight.Bold,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Avalonia.Thickness(0, 0, 0, 10)
+                },
+                new TextBlock
+                {
+                    Text = detail,
+                    TextWrapping = TextWrapping.Wrap
+                }
+            }
+        });
 
         if (IsVisible)
             dialog.ShowDialog(this);
@@ -883,16 +896,7 @@ public partial class MainWindow : Window
     {
         var entries = new List<string>();
 
-        foreach (var item in MainTabControl.Items)
-        {
-            if (item is not TabItem tab) continue;
-
-            var entry = GetContentSessionEntry(tab.Content as Control);
-            if (!string.IsNullOrEmpty(entry))
-                entries.Add(entry);
-        }
-
-        foreach (var content in _detachedTabContents)
+        foreach (var content in SessionContents())
         {
             var entry = GetContentSessionEntry(content);
             if (!string.IsNullOrEmpty(entry))
@@ -900,6 +904,30 @@ public partial class MainWindow : Window
         }
 
         return entries;
+    }
+
+    /// <summary>The content of every docked tab, in tab order, then of every detached window.</summary>
+    private IEnumerable<Control?> SessionContents() =>
+        MainTabControl.Items.OfType<TabItem>()
+            .Select(tab => tab.Content as Control)
+            .Concat(_detachedTabContents);
+
+    /// <summary>
+    /// The names the user gave, keyed by session entry (#924). Built from what is open now, so
+    /// a name leaves the saved file with its tab.
+    /// </summary>
+    private Dictionary<string, string> CollectOpenTabNames()
+    {
+        var names = new Dictionary<string, string>();
+
+        foreach (var content in SessionContents())
+        {
+            var entry = GetContentSessionEntry(content);
+            if (!string.IsNullOrEmpty(entry) && _userTabNames.TryGetValue(content!, out var name))
+                names[entry] = name;
+        }
+
+        return names;
     }
 
     /// <summary>
@@ -919,6 +947,7 @@ public partial class MainWindow : Window
 
         _appSettings.OpenTabs.Clear();
         _appSettings.OpenTabs.AddRange(CollectOpenTabEntries());
+        _appSettings.OpenTabNames = CollectOpenTabNames();
 
         AppSettingsService.Save(_appSettings);
     }
@@ -1095,8 +1124,10 @@ public partial class MainWindow : Window
         /* Snapshot first: SaveOpenPlans and this method share the live list, and the clear
            below would otherwise empty the very thing being iterated. */
         var savedTabs = _appSettings.OpenTabs.ToList();
+        var savedNames = new Dictionary<string, string>(_appSettings.OpenTabNames);
 
         _appSettings.OpenTabs.Clear();
+        _appSettings.OpenTabNames.Clear();
         AppSettingsService.Save(_appSettings);
 
         /* #496 orphan sweep, from the just-read snapshot and independent of the poison
@@ -1139,6 +1170,8 @@ public partial class MainWindow : Window
                 OpenFileByExtension(entry);
                 restored = true;
             }
+
+            RestoreTabName(entry, savedNames);
         }
 
         /* With the list unknown, every buffer on disk opens (#813). Left without a tab, it would
@@ -1167,5 +1200,17 @@ public partial class MainWindow : Window
             // Nothing to restore — open a fresh query editor like before
             NewQuery_Click(this, new RoutedEventArgs());
         }
+    }
+
+    /// <summary>Puts the saved name on the tab that <paramref name="entry"/> reopened, if it did (#924).</summary>
+    private void RestoreTabName(string entry, IReadOnlyDictionary<string, string> names)
+    {
+        if (!names.TryGetValue(entry, out var name) || string.IsNullOrWhiteSpace(name))
+            return;
+
+        var tab = MainTabControl.Items.OfType<TabItem>()
+            .FirstOrDefault(t => GetContentSessionEntry(t.Content as Control) == entry);
+        if (tab != null)
+            SetUserTabName(tab, name);
     }
 }

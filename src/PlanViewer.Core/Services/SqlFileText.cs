@@ -9,7 +9,8 @@ namespace PlanViewer.Core.Services;
 
 /// <summary>
 /// Reads the text of a .sql file by the rules the desktop app uses (MainWindow.ReadSqlText). A byte
-/// order mark decides the encoding. A file with no mark is UTF-8 when its bytes are valid UTF-8.
+/// order mark decides the encoding. A file with no mark that starts as UTF-16 text does is UTF-16.
+/// Any other file with no mark is UTF-8 when its bytes are valid UTF-8.
 /// Otherwise it is read with the system ANSI code page, which older SSMS and other Windows tools
 /// write. Reading such a file as UTF-8 turns every accented letter into U+FFFD.
 /// </summary>
@@ -19,7 +20,7 @@ internal static class SqlFileText
 
     /// <summary>
     /// The file's text. <c>AnsiEncoding</c> is the code page the file was read with when it was
-    /// neither UTF-8 nor marked with a byte order mark, and null otherwise.
+    /// not UTF-8 or UTF-16 and had no byte order mark, and null otherwise.
     /// </summary>
     internal static async Task<(string Text, Encoding? AnsiEncoding)> ReadAsync(
         string path, CancellationToken cancellationToken = default) =>
@@ -27,6 +28,10 @@ internal static class SqlFileText
 
     internal static (string Text, Encoding? AnsiEncoding) Decode(byte[] bytes, int ansiCodePage)
     {
+        // UTF-16 without a mark is valid UTF-8 with a NUL between all letters, so it is asked first (#924).
+        if (PlanXml.UnmarkedUtf16(bytes) is { } utf16)
+            return (utf16.GetString(bytes), null);
+
         try
         {
             // A byte order mark replaces the strict UTF-8 given here, so only unmarked bytes can throw.

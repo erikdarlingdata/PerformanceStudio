@@ -18,6 +18,7 @@ using AvaloniaEdit;
 using AvaloniaEdit.CodeCompletion;
 using AvaloniaEdit.TextMate;
 using Microsoft.Data.SqlClient;
+using Microsoft.SqlServer.TransactSql.ScriptDom;
 using PlanViewer.App.Dialogs;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Interfaces;
@@ -85,39 +86,7 @@ public partial class QuerySessionControl : UserControl
 
             if (errors != null && errors.Count > 0)
             {
-                var errorMessages = string.Join("\n", errors.Select(err => $"Line {err.Line}: {err.Message}"));
-                var dialog = new Window
-                {
-                    Title = "SQL Format Error",
-                    Width = 500,
-                    Height = 250,
-                    WindowStartupLocation = WindowStartupLocation.CenterOwner,
-                    Icon = GetParentWindow().Icon,
-                    Background = (IBrush)this.FindResource("BackgroundBrush")!,
-                    Foreground = (IBrush)this.FindResource("ForegroundBrush")!,
-                    Content = new StackPanel
-                    {
-                        Margin = new Avalonia.Thickness(20),
-                        Children =
-                        {
-                            new TextBlock
-                            {
-                                Text = $"Could not format: {errors.Count} parse {(errors.Count == 1 ? "error" : "errors")}",
-                                FontWeight = Avalonia.Media.FontWeight.Bold,
-                                FontSize = 14,
-                                Margin = new Avalonia.Thickness(0, 0, 0, 10)
-                            },
-                            new TextBlock
-                            {
-                                Text = errorMessages,
-                                TextWrapping = TextWrapping.Wrap,
-                                FontSize = 12
-                            }
-                        }
-                    }
-                };
-                Helpers.DialogKeys.CloseOnEnterOrEscape(dialog);
-                await dialog.ShowDialog(GetParentWindow());
+                await FormatErrorBox(errors).ShowDialog(GetParentWindow());
                 SetErrorStatus($"Format failed: {errors.Count} {(errors.Count == 1 ? "error" : "errors")}");
                 return;
             }
@@ -133,6 +102,41 @@ public partial class QuerySessionControl : UserControl
         {
             FormatButton.IsEnabled = true;
         }
+    }
+
+    /// <summary>The message box that lists why a script could not be formatted.</summary>
+    internal Window FormatErrorBox(IList<ParseError> errors)
+    {
+        var dialog = new Window
+        {
+            Title = "SQL Format Error",
+            Width = 500,
+            Height = 250,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Icon = GetParentWindow().Icon,
+            Background = (IBrush)this.FindResource("BackgroundBrush")!,
+            Foreground = (IBrush)this.FindResource("ForegroundBrush")!
+        };
+        Helpers.DialogKeys.SetMessage(dialog, this, new StackPanel
+        {
+            Children =
+            {
+                new TextBlock
+                {
+                    Text = $"Could not format: {errors.Count} parse {(errors.Count == 1 ? "error" : "errors")}",
+                    FontWeight = Avalonia.Media.FontWeight.Bold,
+                    FontSize = 14,
+                    Margin = new Avalonia.Thickness(0, 0, 0, 10)
+                },
+                new TextBlock
+                {
+                    Text = string.Join("\n", errors.Select(err => $"Line {err.Line}: {err.Message}")),
+                    TextWrapping = TextWrapping.Wrap,
+                    FontSize = 12
+                }
+            }
+        });
+        return dialog;
     }
 
     /// <summary>
