@@ -2083,6 +2083,24 @@ public class PlanAnalyzerTests
         Assert.Contains("If this server runs Standard Edition", warning.Message);
     }
 
+    [Theory]
+    [InlineData("Enterprise Edition (64-bit)")]
+    [InlineData("Developer Edition (64-bit)")]
+    public void Rule38_OtherEdition_Dop2_BatchMode_MaxDop0_UnknownCpus_Silent(string edition)
+    {
+        var stmt = BuildBatchModeDop2Statement();
+        var plan = BuildSyntheticPlan(stmt);
+        var metadata = new ServerMetadata
+        {
+            Edition = edition,
+            MaxDop = 0,
+            HardwareUnavailable = true
+        };
+        PlanAnalyzer.Analyze(plan, serverMetadata: metadata);
+
+        Assert.DoesNotContain(stmt.PlanWarnings, w => w.WarningType == "Standard Edition DOP Limitation");
+    }
+
     [Fact]
     public void Rule38_StandardEdition_Dop2_BatchMode_MaxDop2_NoWarning()
     {

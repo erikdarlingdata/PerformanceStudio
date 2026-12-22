@@ -303,7 +303,7 @@ pre.query-text, pre.text-output {
 
     private static void WriteRuntimeCard(StringBuilder sb, StatementResult stmt)
     {
-        var isEstimated = stmt.QueryTime == null;
+        var isEstimated = !PlanStatements.HasActualStats(stmt);
         var hasSpill = HasSpillInTree(stmt.OperatorTree);
         sb.AppendLine("<div class=\"card runtime\">");
         sb.AppendLine($"<h3>{(isEstimated ? "Predicted Runtime" : "Runtime")}</h3>");
@@ -480,7 +480,12 @@ pre.query-text, pre.text-output {
         }
         else
         {
-            sb.AppendLine($"<div class=\"card-empty\">{(hasActualStats ? "No waits recorded" : "Estimated plan: no wait stats")}</div>");
+            /* An actual plan with no QueryTimeStats may come from a server that records no waits,
+               so it does not say that none were recorded. */
+            var empty = !hasActualStats ? "Estimated plan: no wait stats"
+                : stmt.QueryTime != null ? "No waits recorded"
+                : "No wait stats in this plan";
+            sb.AppendLine($"<div class=\"card-empty\">{empty}</div>");
         }
         sb.AppendLine("</div>");
         sb.AppendLine("</details>");

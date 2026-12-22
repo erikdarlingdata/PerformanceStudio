@@ -10,6 +10,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Models;
+using PlanViewer.Core.Output;
 using PlanViewer.Core.Services;
 
 namespace PlanViewer.App.Controls;
@@ -219,7 +220,7 @@ public partial class PlanViewerControl : UserControl
     private void UpdateStatementMenuForSelection()
     {
         var substitutable = StatementsGrid.SelectedItem is StatementRow row
-            && ParameterSubstitution.Apply(row.Statement.StatementText, row.Statement.Parameters)
+            && ResultMapper.SubstituteParameters(row.Statement.StatementText, row.Statement.Parameters)
                 .SubstitutionCount > 0;
 
         // Say so on the label rather than substituting silently: the text the plan records and the
@@ -273,40 +274,23 @@ public partial class PlanViewerControl : UserControl
     /// carries no values to put back.
     /// </summary>
     private string RunnableStatementText(PlanStatement statement) =>
-        ParameterSubstitution.Apply(PlanOrCapturedStatementText(statement), statement.Parameters).Text;
+        ResultMapper.SubstituteParameters(PlanOrCapturedStatementText(statement), statement.Parameters).Text;
 
     /// <summary>
     /// The text to hand the user for a statement: the plan's copy normally, the text this plan was
     /// captured from when the plan's copy has been truncated (#502).
     ///
-    /// <para>This used to read the plan and nothing else, on the reasoning that the query editor's
-    /// buffer is only right when the user just executed from that tab. That reasoning still holds
-    /// for the buffer — but this is not the buffer. It is the text handed to <c>LoadPlan</c> at the
+    /// <para>This is not the query editor's buffer. It is the text handed to <c>LoadPlan</c> at the
     /// moment the plan was captured, which is null for a plan opened from a file and is the stored
-    /// query for one opened from Query Store. When it is there, it is the same query the plan
-    /// describes, minus SQL Server's 4,000-character cap.</para>
-    ///
-    /// <para>Single-statement plans only. The captured text is the whole batch, and showplan records
-    /// no statement offsets, so for a multi-statement batch there is no way to tell which slice of it
-    /// belongs to the row the user picked — and handing back a confidently wrong statement is worse
-    /// than handing back a short one. Rule 39 says so on the plan either way.</para>
+    /// query for one opened from Query Store. When it is taken is the reports' rule,
+    /// <see cref="ResultMapper.RecoveredStatementText"/>, over every statement of the plan. Rule 39
+    /// says on the plan that the text was cut short either way.</para>
     /// </summary>
     private string PlanOrCapturedStatementText(PlanStatement statement) =>
-        statement.IsTextTruncated && !string.IsNullOrEmpty(_queryText) && IsSingleStatementPlan
-            ? _queryText!
-            : statement.StatementText;
-
-    /// <summary>
-    /// True when the plan holds exactly one statement — counted the way the grid counts, over
-    /// <see cref="_allStatements"/>.
-    ///
-    /// <para>Not <c>Batches</c>: that stops at the outer batch and does not descend into stored
-    /// procedure and UDF bodies, which the grid does list. A plan captured around
-    /// <c>EXEC dbo.SomeProc</c> has one batch statement and several rows, so counting batches would
-    /// call it single-statement and hand the outer EXEC back for a truncated body statement — the
-    /// confidently wrong answer this guard exists to prevent.</para>
-    /// </summary>
-    private bool IsSingleStatementPlan => _allStatements?.Count == 1;
+        _currentPlan == null
+            ? statement.StatementText
+            : ResultMapper.RecoveredStatementText(PlanStatements.EnumerateAll(_currentPlan).ToList(), _queryText)
+                ?? statement.StatementText;
 
     private static void CollectNodeWarnings(PlanNode node, List<PlanWarning> warnings)
     {

@@ -82,8 +82,10 @@ public partial class PlanViewerControl : UserControl
         }
 
         // E7: rename the panel title for estimated plans
-        var isEstimated = statement.QueryTimeStats == null;
-        RuntimeSummaryTitle.Text = isEstimated ? "Predicted Runtime" : "Runtime Summary";
+        // An actual plan can have operator figures and no QueryTimeStats: it has no Elapsed or CPU rows.
+        var isActual = PlanStatements.HasActualStats(statement);
+        RuntimeSummaryTitle.Text = isActual ? "Runtime Summary" : "Predicted Runtime";
+        RuntimeSummaryEmpty.Text = isActual ? "No runtime stats in this plan" : "Estimated plan: no runtime stats";
 
         var hasSpillInTree = statement.RootNode != null && HasSpillInPlanTree(statement.RootNode);
 
@@ -159,6 +161,14 @@ public partial class PlanViewerControl : UserControl
                 AddRow("Memory grant",
                     $"{TextFormatter.FormatMemoryGrantKB(mg.GrantedMemoryKB)} granted, {TextFormatter.FormatMemoryGrantKB(mg.MaxUsedMemoryKB)} used ({grantPct:N0}%){spillTag}",
                     grantBrushKey);
+            }
+            else if (!isActual && mg.EstimatedDesiredMemoryKB > 0)
+            {
+                // Nothing is granted before the query runs. The same rows and words as HtmlExporter.
+                var desiredKB = mg.EstimatedDesiredMemoryKB;
+                AddRow("Memory (estimated)", $"{TextFormatter.FormatMemoryGrantKB(desiredKB)} desired");
+                if (mg.SerialRequiredMemoryKB > 0 && mg.SerialRequiredMemoryKB != desiredKB)
+                    AddRow("Serial required", TextFormatter.FormatMemoryGrantKB(mg.SerialRequiredMemoryKB));
             }
             else
             {

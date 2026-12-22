@@ -391,27 +391,21 @@ public partial class QuerySessionControl : UserControl
     /// <summary>True while the keyword completion list is open.</summary>
     internal bool IsCompletionOpen => _completionWindow != null;
 
+    /// <summary>
+    /// Only Tab and Enter accept a suggestion, and the list takes those keys itself. A character that
+    /// cannot be part of a word closes the list and is typed as it is: "ord" and a space is an alias,
+    /// not ORDER, and "sys." is a qualifier, not SYSDATETIME (#744, #823). Closing is still needed:
+    /// left alone, a list that matches nothing only hides, and no new one opens while it is there.
+    /// </summary>
     internal void OnTextEntering(object? sender, TextInputEventArgs e)
     {
         if (_completionWindow == null || string.IsNullOrEmpty(e.Text)) return;
 
         var ch = e.Text[0];
-
-        // A "." starts a qualifier (sys.objects, dbo.Orders), never a pick from the keyword
-        // list: close the list and let the typed text stand. Committing here turned
-        // "sys." into "SYSDATETIME." with SYSDATETIME on top of the list (#744).
-        if (ch == '.')
+        if (!char.IsLetterOrDigit(ch) && ch != '_')
         {
             _completionWindow.Close();
             _completionWindow = null;
-            return;
-        }
-
-        // If the user types any other non-identifier character, let the completion window
-        // decide whether to commit (it handles Tab/Enter/Space automatically)
-        if (!char.IsLetterOrDigit(ch) && ch != '_')
-        {
-            _completionWindow.CompletionList.RequestInsertion(e);
         }
     }
 
