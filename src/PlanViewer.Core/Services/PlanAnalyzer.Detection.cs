@@ -125,14 +125,16 @@ public static partial class PlanAnalyzer
 
     /// <summary>
     /// Returns true for rowstore scan operators (Index Scan, Clustered Index Scan,
-    /// Table Scan). Excludes columnstore scans, spools, and constant scans.
+    /// Table Scan). Excludes columnstore scans, spools, and constant scans. A columnstore scan
+    /// can carry a rowstore operator name, so the Storage attribute is read too (#811).
     /// </summary>
     private static bool IsRowstoreScan(PlanNode node)
     {
         return node.PhysicalOp.Contains("Scan", StringComparison.OrdinalIgnoreCase) &&
                !node.PhysicalOp.Contains("Spool", StringComparison.OrdinalIgnoreCase) &&
                !node.PhysicalOp.Contains("Constant", StringComparison.OrdinalIgnoreCase) &&
-               !node.PhysicalOp.Contains("Columnstore", StringComparison.OrdinalIgnoreCase);
+               !node.PhysicalOp.Contains("Columnstore", StringComparison.OrdinalIgnoreCase) &&
+               !string.Equals(node.StorageType, "ColumnStore", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -274,7 +276,7 @@ public static partial class PlanAnalyzer
     {
         // CASE expression in predicate — check first because CASE bodies
         // often contain CONVERT_IMPLICIT that isn't the root cause
-        if (CaseInPredicateRegex.IsMatch(predicate))
+        if (CaseReadsColumn(predicate, identity))
             return "CASE expression in predicate";
 
         // CONVERT_IMPLICIT — most common non-SARGable pattern, but only when it converts the
@@ -315,6 +317,46 @@ public static partial class PlanAnalyzer
             return "Leading wildcard LIKE pattern";
 
         return null;
+    }
+
+    /// <summary>
+    /// Whether any CASE in a predicate has a column inside it (#811). A CASE built only from
+    /// parameters and constants is worked out once, and the column it is compared to still seeks.
+    /// </summary>
+    private static bool CaseReadsColumn(string predicate, ScanIdentity? identity)
+    {
+        // Where the last CASE read ends: a CASE nested inside it was checked as part of it.
+        var readUpTo = 0;
+
+        foreach (Match match in CaseInPredicateRegex.Matches(predicate))
+        {
+            if (match.Index < readUpTo)
+                continue;
+
+            var depth = 0;
+            var end = -1;
+            for (var token = CaseTokenRegex.Match(predicate, match.Index); token.Success; token = token.NextMatch())
+            {
+                var keyword = token.Groups[1].Value;
+                if (keyword.Length == 0)
+                    continue; // a string literal or a bracketed name
+
+                depth += keyword.Equals("CASE", StringComparison.OrdinalIgnoreCase) ? 1 : -1;
+                if (depth == 0)
+                {
+                    end = token.Index + token.Length;
+                    break;
+                }
+            }
+
+            // No END means the text was cut off and what it reads is unknown: keep the finding.
+            if (end < 0 || IsColumnReference(predicate[match.Index..end], identity))
+                return true;
+
+            readUpTo = end;
+        }
+
+        return false;
     }
 
     /// <summary>

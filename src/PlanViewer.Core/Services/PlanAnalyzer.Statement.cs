@@ -314,12 +314,14 @@ public static partial class PlanAnalyzer
         // cannot sniff their values and uses density-based ("unknown") estimates.
         // Skip statements with cost < 1 (can't go parallel, estimate quality rarely matters).
         // OPTIMIZE FOR UNKNOWN also leaves a parameter without a compiled value, and rule 27
-        // reports the hint, so rule 20 leaves those statements to it.
+        // reports the hint, so rule 20 leaves those statements to it. OPTIMIZE FOR (@p UNKNOWN)
+        // does the same for the variables it names (#811).
         if (!cfg.IsRuleDisabled(20) && stmt.Parameters.Count > 0 && stmt.StatementSubTreeCost >= 1.0
-            && !HasOptimizeForUnknown(stmt))
+            && !HasStatementWideOptimizeForUnknown(stmt))
         {
+            var hinted = OptimizeForUnknownVariables(stmt);
             var unsnifffedParams = stmt.Parameters
-                .Where(p => string.IsNullOrEmpty(p.CompiledValue))
+                .Where(p => string.IsNullOrEmpty(p.CompiledValue) && !hinted.Contains(p.Name))
                 .ToList();
 
             if (unsnifffedParams.Count > 0)
@@ -347,12 +349,33 @@ public static partial class PlanAnalyzer
     }
 
     /// <summary>
-    /// Rule 27's test, shared with rule 20: the OPTIMIZE FOR UNKNOWN hint in the statement's code.
-    /// The masked text (#579) keeps the phrase inside a comment or a string literal from counting.
+    /// Rule 27's test: the OPTIMIZE FOR UNKNOWN hint in the statement's code, for every variable or
+    /// for one named in a list, as in OPTIMIZE FOR (@p UNKNOWN) (#811).
     /// </summary>
     private static bool HasOptimizeForUnknown(PlanStatement stmt) =>
+        HasStatementWideOptimizeForUnknown(stmt) || OptimizeForUnknownVariables(stmt).Count > 0;
+
+    /* The masked text (#579) keeps the phrase inside a comment or a string literal from counting. */
+    private static bool HasStatementWideOptimizeForUnknown(PlanStatement stmt) =>
         !string.IsNullOrEmpty(stmt.StatementText) &&
         Regex.IsMatch(MaskCommentsAndLiterals(stmt.StatementText), @"OPTIMIZE\s+FOR\s+UNKNOWN", RegexOptions.IgnoreCase);
+
+    private static HashSet<string> OptimizeForUnknownVariables(PlanStatement stmt)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrEmpty(stmt.StatementText))
+            return names;
+
+        foreach (Match list in Regex.Matches(MaskCommentsAndLiterals(stmt.StatementText),
+                     @"OPTIMIZE\s+FOR\s*\(([^)]*)\)", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking))
+        {
+            foreach (Match variable in Regex.Matches(list.Groups[1].Value,
+                         @"(@[\w@#$]+)\s+UNKNOWN\b", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking))
+                names.Add(variable.Groups[1].Value);
+        }
+
+        return names;
+    }
 
     private static void Rule27_OptimizeForUnknown(PlanStatement stmt, AnalyzerConfig cfg, ServerMetadata? serverMetadata)
     {

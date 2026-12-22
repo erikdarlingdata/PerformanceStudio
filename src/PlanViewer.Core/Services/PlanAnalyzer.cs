@@ -24,13 +24,22 @@ public static partial class PlanAnalyzer
         @"\b(CONVERT_IMPLICIT|CONVERT|CAST|isnull|coalesce|datepart|datediff|dateadd|year|month|day|upper|lower|ltrim|rtrim|trim|substring|left|right|charindex|replace|len|datalength|abs|floor|ceiling|round|reverse|stuff|format)\s*\(",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    /* #811: the % has to open the pattern. Only brackets and the functions that keep the first
+       characters first may come between like and the literal, so like [@p]+N'%' (a trailing
+       wildcard) does not match. */
     private static readonly Regex LeadingWildcardLikeRegex = new(
-        @"\blike\b[^'""]*?N?'%",
+        @"\blike\b\s*(?:(?:\(|(?:upper|lower|ltrim|rtrim|trim|replace|concat)\s*\(|CONVERT(?:_IMPLICIT)?\s*\(\s*\w+(?:\s*\(\s*(?:\d+|max)\s*\))?\s*,)\s*)*N?'%",
         RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
     private static readonly Regex CaseInPredicateRegex = new(
         @"\bCASE\s+(WHEN\b|$)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /* The words that open and close a CASE. String literals and bracketed names are matched first, so
+       a CASE or END inside one is consumed whole and never reaches the capture group. */
+    private static readonly Regex CaseTokenRegex = new(
+        @"'(?:[^']|'')*'|\[(?:[^\]]|\]\])*\]|\b(CASE|END)\b",
+        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
     private static readonly Regex ConvertImplicitRegex = new(
         @"\bCONVERT_IMPLICIT\s*\(",

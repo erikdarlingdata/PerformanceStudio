@@ -1105,13 +1105,12 @@ public class PlanAnalyzerTests
     // ---------------------------------------------------------------
 
     [Fact]
-    public void Rule12e_NonSargable_CaseInPredicate()
+    public void Rule12e_CaseBuiltFromParametersOnly_DoesNotWarn()
     {
+        // The CASE holds only getdate() and parameters, so the column it is compared to still seeks (#811).
         var plan = PlanTestHelper.LoadAndAnalyze("case_predicate_plan.sqlplan");
-        var warnings = PlanTestHelper.WarningsOfType(plan, "Non-SARGable Predicate");
 
-        Assert.NotEmpty(warnings);
-        Assert.Contains(warnings, w => w.Message.Contains("CASE expression"));
+        Assert.Empty(PlanTestHelper.WarningsOfType(plan, "Non-SARGable Predicate"));
     }
 
     // ---------------------------------------------------------------

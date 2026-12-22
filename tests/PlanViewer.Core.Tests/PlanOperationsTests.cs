@@ -74,7 +74,7 @@ public sealed class PlanOperationsTests
         Assert.Matches("^row_goal_plan-[0-9a-f]{12}$", opened.SessionId);
         Assert.Equal("row_goal_plan.sqlplan", opened.Label);
         Assert.Equal(1, opened.StatementCount);
-        Assert.Equal(2, opened.WarningCount);
+        Assert.Equal(1, opened.WarningCount);
         var session = catalog.GetSession(opened.SessionId);
         Assert.NotNull(session);
         Assert.Equal("row_goal_plan.sqlplan", session.Source);
@@ -98,7 +98,7 @@ public sealed class PlanOperationsTests
 
         Assert.Same(captured, afterMutation);
         Assert.Equal(1, afterMutation.Summary.TotalStatements);
-        Assert.Equal(2, afterMutation.Summary.TotalWarnings);
+        Assert.Equal(1, afterMutation.Summary.TotalWarnings);
     }
 
     [Fact]
@@ -112,7 +112,7 @@ public sealed class PlanOperationsTests
 
         Assert.Equal(opened.SessionId, summary.SessionId);
         Assert.Equal(1, summary.TotalStatements);
-        Assert.Equal(2, summary.TotalWarnings);
+        Assert.Equal(1, summary.TotalWarnings);
         Assert.Equal(0, summary.CriticalWarnings);
         Assert.False(summary.HasActualStats);
         Assert.Contains("Row Goal", summary.WarningTypes);
@@ -155,12 +155,12 @@ public sealed class PlanOperationsTests
         var path = Path.GetFullPath(Path.Combine("Plans", "row_goal_plan.sqlplan"));
         var opened = await operations.OpenAsync(path, TestContext.Current.CancellationToken);
 
-        var warnings = operations.GetWarnings(opened.SessionId, "warning", TestContext.Current.CancellationToken);
+        var warnings = operations.GetWarnings(opened.SessionId, "info", TestContext.Current.CancellationToken);
 
         var warning = Assert.Single(warnings.Warnings);
         Assert.Equal(1, warnings.WarningCount);
-        Assert.Equal("Warning", warning.Severity);
-        Assert.Equal("Top Above Scan", warning.Type);
+        Assert.Equal("Info", warning.Severity);
+        Assert.Equal("Row Goal", warning.Type);
         Assert.NotNull(warning.NodeId);
         Assert.NotEmpty(warning.Statement);
     }
