@@ -37,7 +37,7 @@
     <PackageVersion Include="Microsoft.VSSDK.BuildTools" Version="17.14.2142" />
     <!-- Issue #650: Microsoft.VisualStudio.SDK 17.14.40265 (the newest 17.x) brings in MessagePack
          2.5.192 (GHSA-hv8m-jj95-wg3x, high, patched in 2.5.301). PlanViewer.Ssms references this
-         directly so 2.5.307 wins. Drop this pin and the Ssms reference once a Microsoft.VisualStudio.SDK
+         directly so the pinned version wins. Drop this pin and the Ssms reference once a Microsoft.VisualStudio.SDK
          release depends on MessagePack 2.5.301 or later. -->
     <PackageVersion Include="MessagePack" Version="2.5.315" />
     <PackageVersion Include="ModelContextProtocol" Version="2.5.0" />
