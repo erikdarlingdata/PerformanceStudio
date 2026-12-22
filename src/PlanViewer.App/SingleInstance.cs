@@ -2,6 +2,8 @@ using System;
 using System.IO;
 using System.IO.Pipes;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace PlanViewer.App;
 
@@ -34,14 +36,15 @@ internal static class SingleInstance
 {
     /// <summary>
     /// The pipe every Studio sender and receiver has always shared — also written by the
-    /// SSMS extension's AppLauncher, which is why the name can never change casually.
+    /// SSMS extension's AppLauncher, which is why the name can never change casually. It is
+    /// the whole name on Windows. Elsewhere see <see cref="PipeAddress"/>.
     /// </summary>
     internal const string PipeName = "SQLPerformanceStudio_OpenFile";
 
     /// <summary>
     /// Unprefixed, so it lands in the default per-user-session <c>Local\</c> namespace on
-    /// Windows — two users (or two RDP sessions) each get their own instance, which is the
-    /// scope the settings file conflict actually has. Distinct from Lite's
+    /// Windows — two users (or two RDP sessions) each get their own instance. Elsewhere the
+    /// scope is wider than the name says, see <see cref="CreateSlotMutex"/>. Distinct from Lite's
     /// <c>PerformanceMonitorLite_SingleInstance</c>; the two apps must never see each other.
     /// </summary>
     internal const string MutexName = "SQLPerformanceStudio_SingleInstance";
@@ -91,12 +94,50 @@ internal static class SingleInstance
     internal const string ActivateSentinel = "::activate::";
 
     /// <summary>
+    /// Creates or opens the mutex that is the single-instance slot, and takes it when it is new.
+    ///
+    /// <para><b>Windows</b> keeps the plain name in its default scope: the installed release and
+    /// the next one have to see each other during an update.</para>
+    ///
+    /// <para><b>Linux and macOS</b> (#836): .NET scopes a plain name to the shell session there,
+    /// so a start from the desktop menu and a start from a terminal each found the slot free and
+    /// then both wrote the same settings and scratch files. The options widen it to all of this
+    /// user's sessions and keep it apart from every other user's. A killed owner does not keep
+    /// the slot: .NET sees that no process has the mutex's file open any more and starts it
+    /// again.</para>
+    /// </summary>
+    internal static Mutex CreateSlotMutex(string name, out bool createdNew) =>
+        OperatingSystem.IsWindows()
+            ? new Mutex(initiallyOwned: true, name, out createdNew)
+            : new Mutex(
+                initiallyOwned: true,
+                name,
+                new NamedWaitHandleOptions { CurrentUserOnly = true, CurrentSessionOnly = false },
+                out createdNew);
+
+    /// <summary>
+    /// What both ends of the pipe open for <paramref name="pipeName"/>, scoped like the slot:
+    /// one per user, shared by all of that user's sessions.
+    ///
+    /// <para>Windows takes the name as it is. Elsewhere the pipe is a socket file, and .NET puts a
+    /// bare name in the temp folder. That folder is often shared by every user, where the first
+    /// user's file stops the second user's server, and it follows <c>TMPDIR</c>, which can differ
+    /// between one user's sessions. So the path is fixed, under the <c>/tmp</c> that .NET also
+    /// uses for the mutex, and ends in the user id. It is short: macOS allows 104 bytes.</para>
+    /// </summary>
+    internal static string PipeAddress(string pipeName) =>
+        OperatingSystem.IsWindows() ? pipeName : $"/tmp/{pipeName}-{GetEffectiveUserId()}";
+
+    [DllImport("libc", EntryPoint = "geteuid")]
+    private static extern uint GetEffectiveUserId();
+
+    /// <summary>
     /// The receiver's end of the pipe. CurrentUserOnly gives the pipe an access list that
     /// names only this user, so another account on the machine can neither send it a line
     /// nor connect and hold its single server slot.
     /// </summary>
     internal static NamedPipeServerStream CreatePipeServer(string pipeName = PipeName) =>
-        new(pipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte,
+        new(PipeAddress(pipeName), PipeDirection.In, 1, PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
     /// <summary>
@@ -107,7 +148,7 @@ internal static class SingleInstance
     /// elevated, and opens its own window instead.
     /// </summary>
     internal static NamedPipeClientStream CreatePipeClient(string pipeName = PipeName) =>
-        new(".", pipeName, PipeDirection.Out, PipeOptions.CurrentUserOnly);
+        new(".", PipeAddress(pipeName), PipeDirection.Out, PipeOptions.CurrentUserOnly);
 
     /// <summary>What one received pipe line means. See <see cref="Classify"/>.</summary>
     internal enum PipeMessage

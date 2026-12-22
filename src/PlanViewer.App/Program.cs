@@ -162,7 +162,7 @@ class Program
     {
         try
         {
-            var mutex = new Mutex(initiallyOwned: true, mutexName, out var createdNew);
+            var mutex = SingleInstance.CreateSlotMutex(mutexName, out var createdNew);
             if (createdNew)
             {
                 _singleInstanceMutex = mutex;
