@@ -23,62 +23,84 @@ public class TimeRangeSlicerRepeatedHourTests
     [InlineData(8, 9)]  // both pickers say 01:00
     public void AnUnchangedRangeIsAppliedAsItWas(int from, int to)
     {
-        WithPopup(from, to, (slicer, applied) =>
+        WithPopup(from, to, (slicer, apply) =>
         {
-            Click(slicer, "PopupApplyButton");
+            var applied = apply();
 
             Assert.Null(slicer.CurrentRangeValidation);
-            Assert.Equal(Night.AddHours(from), applied().StartUtc);
-            Assert.Equal(Night.AddHours(to), applied().EndUtc);
+            Assert.Equal(Night.AddHours(from), applied.StartUtc);
+            Assert.Equal(Night.AddHours(to), applied.EndUtc);
         });
     }
 
     [Fact]
     public void ChangingOneEndLeavesTheOtherAsItWas()
     {
-        WithPopup(8, 11, (slicer, applied) =>
+        WithPopup(8, 11, (slicer, apply) =>
         {
             // 04:00 Pacific, after the change: 12:00 UTC.
             slicer.FindControl<TimePicker>("EndTimePicker")!.SelectedTime = TimeSpan.FromHours(4);
 
-            Click(slicer, "PopupApplyButton");
+            var applied = apply();
 
-            Assert.Equal(Night.AddHours(8), applied().StartUtc);
-            Assert.Equal(Night.AddHours(12), applied().EndUtc);
+            Assert.Equal(Night.AddHours(8), applied.StartUtc);
+            Assert.Equal(Night.AddHours(12), applied.EndUtc);
         });
     }
 
     [Fact]
     public void AfterAModeChangeThePickersAreReadInTheNewMode()
     {
-        WithPopup(8, 11, (slicer, applied) =>
+        WithPopup(8, 11, (slicer, apply) =>
         {
             // The pickers say 01:00 and 03:00, which are now UTC times.
             TimeDisplayHelper.Current = TimeDisplayMode.Utc;
 
-            Click(slicer, "PopupApplyButton");
+            var applied = apply();
 
-            Assert.Equal(Night.AddHours(1), applied().StartUtc);
-            Assert.Equal(Night.AddHours(3), applied().EndUtc);
+            Assert.Equal(Night.AddHours(1), applied.StartUtc);
+            Assert.Equal(Night.AddHours(3), applied.EndUtc);
         });
     }
 
     [Fact]
     public void OpeningThePopupAgainFillsFromTheNewSelection()
     {
-        WithPopup(8, 11, (slicer, applied) =>
+        WithPopup(8, 11, (slicer, apply) =>
         {
             slicer.LoadData(Hours(), "cpu", Night.AddHours(6), Night.AddHours(8));
             Click(slicer, "QF_Custom");
 
-            Click(slicer, "PopupApplyButton");
+            var applied = apply();
 
-            Assert.Equal(Night.AddHours(6), applied().StartUtc);
-            Assert.Equal(Night.AddHours(8), applied().EndUtc);
+            Assert.Equal(Night.AddHours(6), applied.StartUtc);
+            Assert.Equal(Night.AddHours(8), applied.EndUtc);
         });
     }
 
-    /// <summary>A slicer in Server mode with a range selected and the custom range popup open.</summary>
+    /// <summary>
+    /// The new start reads 01:00 as the old one did, and is an hour earlier. What the pickers were
+    /// filled from before must not stand in for it, and reading 01:00 back would give 09:00 UTC.
+    /// </summary>
+    [Fact]
+    public void ARefillWithTheSameWallTimeTakesTheNewUtcTime()
+    {
+        WithPopup(9, 11, (slicer, apply) =>
+        {
+            slicer.LoadData(Hours(), "cpu", Night.AddHours(8), Night.AddHours(11));
+            Click(slicer, "QF_Custom");
+
+            var applied = apply();
+
+            Assert.Equal(Night.AddHours(8), applied.StartUtc);
+            Assert.Equal(Night.AddHours(11), applied.EndUtc);
+        });
+    }
+
+    /// <summary>
+    /// A slicer in Server mode with a range selected and the custom range popup open. The function
+    /// passed on clicks Apply and gives the range that click raised.
+    /// </summary>
     private static void WithPopup(int from, int to,
         Action<TimeRangeSlicerControl, Func<TimeRangeChangedEventArgs>> act)
     {
@@ -104,7 +126,14 @@ public class TimeRangeSlicerRepeatedHourTests
                 slicer.RangeChanged += (_, e) => applied = e;
                 Click(slicer, "QF_Custom");
 
-                act(slicer, () => applied!);
+                act(slicer, () =>
+                {
+                    // Loading data raises the event too, so only what comes after the click counts.
+                    applied = null;
+                    Click(slicer, "PopupApplyButton");
+                    Assert.True(applied != null, $"Apply raised no range. {slicer.CurrentRangeValidation}");
+                    return applied!;
+                });
             }
             finally
             {
