@@ -83,6 +83,7 @@ public class QueryStoreTimeWindowTests
         // Open when the window began, and a day-long interval around its start.
         AssertKept(reader, from.AddMinutes(-30), from.AddMinutes(30), true);
         AssertKept(reader, from.AddHours(-23), from.AddHours(1), true);
+        AssertKept(reader, from.AddMinutes(-1439), from.AddMinutes(1), true);
     }
 
     [Theory]
@@ -146,6 +147,45 @@ public class QueryStoreTimeWindowTests
             .First();
 
         Assert.Equal(expectedPlan, first.Id);
+    }
+
+    [Theory]
+    [InlineData("avg-cpu", "total_cpu_us")]
+    [InlineData("avg-duration", "total_duration_us")]
+    [InlineData("avg-reads", "total_reads")]
+    [InlineData("avg-writes", "total_writes")]
+    [InlineData("avg-physical-reads", "total_physical_reads")]
+    [InlineData("avg-memory", "total_memory_pages")]
+    public void EqualAveragesGoToTheLowerPlanIdAndAPlanThatNeverRanIsLast(string orderBy, string column)
+    {
+        var sql = QueryStoreService.BuildTopPlansSql(25, orderBy, 24, null, null, null).Sql;
+
+        var rowNumber = Assert.Single(Collect<FunctionCall>(Parse(sql)),
+            f => string.Equals(f.FunctionName.Value, "ROW_NUMBER", StringComparison.OrdinalIgnoreCase));
+
+        // Plans 1 and 2 average 100. Plan 3 has no executions: without the NULLIF it would divide
+        // by zero, which here puts it first.
+        var plans = new[]
+        {
+            (Id: 3L, Executions: 0.0, Total: 5_000_000.0),
+            (Id: 2L, Executions: 20.0, Total: 2_000.0),
+            (Id: 1L, Executions: 10.0, Total: 1_000.0),
+        };
+
+        var ranked = plans.OrderBy(_ => 0);
+        foreach (var element in rowNumber.OverClause.OrderByClause.OrderByElements)
+        {
+            double? Key((long Id, double Executions, double Total) p) => Number(element.Expression, name =>
+                name == "plan_id" ? p.Id
+                : name == "total_executions" ? p.Executions
+                : name == column ? p.Total
+                : 0.0);
+
+            // A null key sorts last going down, as NULL does in SQL Server.
+            ranked = element.SortOrder == SortOrder.Descending ? ranked.ThenByDescending(Key) : ranked.ThenBy(Key);
+        }
+
+        Assert.Equal(new[] { 1L, 2L, 3L }, ranked.Select(p => p.Id));
     }
 
     [Theory]
