@@ -726,18 +726,18 @@ public class QueryStoreRow : INotifyPropertyChanged
     public string ExecutionTypeDesc => Plan.ExecutionTypeDesc;
 
     public string ExecsDisplay => Plan.CountExecutions.ToString("N0");
-    public string TotalCpuDisplay => (Plan.TotalCpuTimeUs / 1000.0).ToString("N0");
-    public string AvgCpuDisplay => (Plan.AvgCpuTimeUs / 1000.0).ToString("N1");
-    public string TotalDurDisplay => (Plan.TotalDurationUs / 1000.0).ToString("N0");
-    public string AvgDurDisplay => (Plan.AvgDurationUs / 1000.0).ToString("N1");
+    public string TotalCpuDisplay => QueryStoreMetricFormat.FormatCell(Plan.TotalCpuTimeUs / 1000.0, 0);
+    public string AvgCpuDisplay => QueryStoreMetricFormat.FormatCell(Plan.AvgCpuTimeUs / 1000.0, 1);
+    public string TotalDurDisplay => QueryStoreMetricFormat.FormatCell(Plan.TotalDurationUs / 1000.0, 0);
+    public string AvgDurDisplay => QueryStoreMetricFormat.FormatCell(Plan.AvgDurationUs / 1000.0, 1);
     public string TotalReadsDisplay => Plan.TotalLogicalIoReads.ToString("N0");
-    public string AvgReadsDisplay => Plan.AvgLogicalIoReads.ToString("N0");
+    public string AvgReadsDisplay => QueryStoreMetricFormat.FormatCell(Plan.AvgLogicalIoReads, 0);
     public string TotalWritesDisplay => Plan.TotalLogicalIoWrites.ToString("N0");
-    public string AvgWritesDisplay => Plan.AvgLogicalIoWrites.ToString("N0");
+    public string AvgWritesDisplay => QueryStoreMetricFormat.FormatCell(Plan.AvgLogicalIoWrites, 0);
     public string TotalPhysReadsDisplay => Plan.TotalPhysicalIoReads.ToString("N0");
-    public string AvgPhysReadsDisplay => Plan.AvgPhysicalIoReads.ToString("N0");
-    public string TotalMemDisplay => (Plan.TotalMemoryGrantPages * 8.0 / 1024.0).ToString("N1");
-    public string AvgMemDisplay => (Plan.AvgMemoryGrantPages * 8.0 / 1024.0).ToString("N1");
+    public string AvgPhysReadsDisplay => QueryStoreMetricFormat.FormatCell(Plan.AvgPhysicalIoReads, 0);
+    public string TotalMemDisplay => QueryStoreMetricFormat.FormatCell(Plan.TotalMemoryGrantPages * 8.0 / 1024.0, 1);
+    public string AvgMemDisplay => QueryStoreMetricFormat.FormatCell(Plan.AvgMemoryGrantPages * 8.0 / 1024.0, 1);
 
     // Numeric sort properties (DataGrid SortMemberPath targets)
     public long ExecsSort => Plan.CountExecutions;
