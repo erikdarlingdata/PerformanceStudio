@@ -122,7 +122,7 @@ public sealed class DeepPlanStackTests
 
             /* JSON stops at AnalysisJson.MaxDepth, about 500 operator levels, with an exception that
                every caller turns into AnalysisJson.TooDeepMessage. */
-            Assert.Throws<JsonException>(() => AnalysisJson.Serialize(result, AnalysisJson.Indented));
+            Assert.Throws<JsonException>(() => AnalysisJson.Serialize(result, AnalysisJson.Indented, CancellationToken.None));
             return plan;
         });
     }
@@ -253,7 +253,7 @@ public sealed class DeepPlanStackTests
             Assert.StartsWith(AnalysisJson.TooDeepMessage, cli.Message);
             Assert.IsType<JsonException>(cli.InnerException);
 
-            var tooDeep = Assert.Throws<JsonException>(() => AnalysisJson.Serialize(result, AnalysisJson.Indented));
+            var tooDeep = Assert.Throws<JsonException>(() => AnalysisJson.Serialize(result, AnalysisJson.Indented, CancellationToken.None));
             Assert.Equal($"Error during analyze_plan: {AnalysisJson.TooDeepMessage}", McpHelpers.FormatError("analyze_plan", tooDeep));
             Assert.Equal("Error during analyze_plan: boom", McpHelpers.FormatError("analyze_plan", new InvalidOperationException("boom")));
             return result;
