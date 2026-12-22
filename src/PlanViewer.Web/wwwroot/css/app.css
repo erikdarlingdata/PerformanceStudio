@@ -9,14 +9,14 @@
     --bg-input: #fafafa;
     --text: #333333;
     --text-secondary: #666666;
-    --text-muted: #999999;
+    --text-muted: #6b6b6b;
     --accent: var(--brand-accent);
     --accent-hover: #1a9de0;
     --border: #e0e0e0;
     --border-dark: #cccccc;
 
     --critical: #d32f2f;
-    --orange: #e67e22;
+    --orange: #a85300;
     --orange-red: #e74c3c;
     --warning-color: #f39c12;
     --info: var(--brand-accent);
@@ -882,7 +882,7 @@ details.insight-card:not([open]) { border-bottom: 1px solid var(--border); }
 .spill-tag {
     font-size: 0.7rem;
     font-weight: 600;
-    color: var(--warning-color);
+    color: var(--severity-warning-text);
     margin-left: 0.4rem;
 }
 
@@ -1340,13 +1340,15 @@ main:has(.properties-panel) {
 /* Warnings in panel */
 .prop-warn-count {
     font-size: 0.65rem;
-    background: var(--critical);
+    background: var(--text-secondary);
     color: #fff;
     padding: 0.05rem 0.4rem;
     border-radius: 8px;
     font-weight: 600;
 }
 
+.prop-warn-count.critical { background: var(--critical); }
+.prop-warn-count.warning { background: var(--severity-warning-text); }
 .prop-warn-count.info { background: var(--severity-info-text); }
 
 .prop-warning {

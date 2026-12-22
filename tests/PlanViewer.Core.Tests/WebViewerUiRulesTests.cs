@@ -108,6 +108,8 @@ public class WebViewerUiRulesTests
     [InlineData(".warn-count-badge.info")]
     [InlineData(".stmt-tab-warns")]
     [InlineData(".prop-warn-count")]
+    [InlineData(".prop-warn-count.critical")]
+    [InlineData(".prop-warn-count.warning")]
     [InlineData(".prop-warn-count.info")]
     public void WhiteDigits_ReadOnTheirBadge(string selector)
     {
@@ -133,6 +135,8 @@ public class WebViewerUiRulesTests
 
     [Theory]
     [InlineData(".warning-op")]
+    [InlineData(".spill-tag")]
+    [InlineData(".stmt-tab-cost, .stmt-tab-time")]
     [InlineData(".tab.active")]
     [InlineData(".stmt-tab.active")]
     public void SmallTextOnWhite_Reads(string selector)

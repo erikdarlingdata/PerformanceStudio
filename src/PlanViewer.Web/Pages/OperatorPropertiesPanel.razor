@@ -782,8 +782,9 @@
                                 // Counted as the operator's triangle is: info and suppressed findings are listed and are not warnings.
                                 var warningCount = Node.Warnings.Count(w => !w.IsSuppressed && w.Severity != PlanWarningSeverity.Info);
                                 var infoCount = Node.Warnings.Count(w => !w.IsSuppressed && w.Severity == PlanWarningSeverity.Info);
+                                var worst = Node.Warnings.Any(w => !w.IsSuppressed && w.Severity == PlanWarningSeverity.Critical) ? "critical" : "warning";
                             }
-                            @if (warningCount > 0) { <span class="prop-warn-count">@warningCount</span> }
+                            @if (warningCount > 0) { <span class="prop-warn-count @worst">@warningCount</span> }
                             @if (infoCount > 0) { <span class="prop-warn-count info">@infoCount info</span> }
                         </summary>
                         <div class="prop-grid">
