@@ -256,43 +256,22 @@ public partial class MainWindow : Window
         PipeServerStarted = true;
 
         var token = _pipeCts.Token;
-        Task.Run(async () =>
-        {
-            while (!token.IsCancellationRequested)
+        Task.Run(() => SingleInstance.ListenAsync(
+            () => SingleInstance.CreatePipeServer(),
+            async line =>
             {
-                try
+                /* Classified out here rather than inside the UI dispatch on purpose:
+                   Classify calls File.Exists, and a dead UNC path can block for
+                   seconds — that wait belongs on this pipe task, not the dispatcher. */
+                var kind = SingleInstance.Classify(line);
+                if (kind != SingleInstance.PipeMessage.Ignore)
                 {
-                    using var server = SingleInstance.CreatePipeServer();
-
-                    await server.WaitForConnectionAsync(token);
-
-                    using var reader = new StreamReader(server);
-                    var line = await reader.ReadLineAsync();
-
-                    /* Classified out here rather than inside the UI dispatch on purpose:
-                       Classify calls File.Exists, and a dead UNC path can block for
-                       seconds — that wait belongs on this pipe task, not the dispatcher. */
-                    var kind = SingleInstance.Classify(line);
-                    if (kind != SingleInstance.PipeMessage.Ignore)
-                    {
-                        await Dispatcher.UIThread.InvokeAsync(() =>
-                            DispatchPipeMessage(kind, line!));
-                    }
+                    await Dispatcher.UIThread.InvokeAsync(() =>
+                        DispatchPipeMessage(kind, line!));
                 }
-                catch (OperationCanceledException)
-                {
-                    break;
-                }
-                catch
-                {
-                    // Pipe error (e.g. another instance already holds the single
-                    // server slot). Back off before retrying so we don't spin at
-                    // 100% CPU recreating the listener in a tight loop.
-                    try { await Task.Delay(1000, token); }
-                    catch (OperationCanceledException) { break; }
-                }
-            }
-        }, token);
+            },
+            SingleInstance.PipeReadLimit,
+            token), token);
     }
 
     /// <summary>

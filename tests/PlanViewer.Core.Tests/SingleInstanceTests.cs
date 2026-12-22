@@ -1,13 +1,18 @@
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
+using System.Threading.Tasks;
 using System.IO;
 using System.IO.Pipes;
 using System.Linq;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Text;
 using Avalonia.Controls;
 using PlanViewer.App;
 using PlanViewer.App.Controls;
+using PlanViewer.App.Services;
 
 namespace PlanViewer.Core.Tests;
 
@@ -19,7 +24,7 @@ namespace PlanViewer.Core.Tests;
 /// (with-file launches already forwarded), with <c>--new-instance</c> as the deliberate
 /// escape hatch.
 ///
-/// <para>The process-level halves — the named mutex in Program.Main and the exit of the
+/// <para>The process-level halves — the slot claim in Program.Main and the exit of the
 /// non-owning launch — cannot run under this harness, which boots App directly and never
 /// enters Main; they are verified by inspection and commented in Program.cs. What CAN be
 /// pinned, and is here, are the two seams everything else leans on: the receiver's message
@@ -249,70 +254,319 @@ public class SingleInstanceTests
     }
 
     /// <summary>
-    /// The named-mutex machinery itself, exercised on whatever platform the suite runs on.
+    /// The slot itself, exercised on whatever platform the suite runs on.
     ///
-    /// <para>The gate review's point: Program.Main's catch-all degrades a throwing mutex to
-    /// "run fully" — the right call, but if named mutexes ever break wholesale on a platform
-    /// (the Unix shim backs them with files under /tmp, and PlatformNotSupportedException is
-    /// the classic wholesale failure), single-instancing would silently no-op there and the
-    /// #489 clobber would be back with no symptom. This runs on the ubuntu CI runner on every
-    /// push, so a platform where creating or re-opening a named mutex throws fails HERE,
-    /// loudly, instead of degrading invisibly in the field. In-process rather than
-    /// cross-process (the harness cannot spawn app instances), which still traverses the
-    /// named create and second-open paths the shim has to serve; macOS has no CI leg, so the
-    /// one-time bare-double-launch smoke there is a release-checklist item, not a test.</para>
+    /// <para>The gate review's point: Program.Main's catch-all degrades a throwing slot to
+    /// "run fully" — the right call, but if the slot ever breaks wholesale on a platform,
+    /// single-instancing would silently no-op there and the #489 clobber would be back with no
+    /// symptom. This runs on the ubuntu CI runner on every push, so a platform where claiming
+    /// or re-claiming the slot throws fails HERE, loudly, instead of degrading invisibly in the
+    /// field. In-process rather than cross-process (that is SingleInstanceSessionTests); macOS
+    /// has no CI leg, so the one-time bare-double-launch smoke there is a release-checklist
+    /// item, not a test.</para>
     /// </summary>
     [Fact]
-    public void NamedMutexMachineryWorksOnThisPlatform()
+    public void TheSlotWorksOnThisPlatform()
     {
         // A unique name per run: colliding with a real Studio instance on a dev machine
         // (or a parallel test run) would turn this into a flake about unrelated state.
         var name = $"{SingleInstance.MutexName}_selftest_{Guid.NewGuid():N}";
+        using var own = new OwnFolder();
 
-        using var first = SingleInstance.CreateSlotMutex(name, out var createdFirst);
-        Assert.True(createdFirst, "a fresh name must be created, not found");
-
-        using var second = SingleInstance.CreateSlotMutex(name, out var createdSecond);
-        Assert.False(createdSecond, "a second open of the same name must see the existing mutex");
-    }
-
-    /* ---- Scope (#836): Windows as released, one per user everywhere else ----------- */
-
-    [Fact]
-    public void OnWindowsTheSlotAndThePipeAreTheOnesTheReleasedBuildUses()
-    {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), "only Windows keeps the plain names");
-        var name = $"{SingleInstance.MutexName}_released_{Guid.NewGuid():N}";
-
-        // The released build's own call, in both orders.
-        using (new Mutex(initiallyOwned: true, name, out _))
+        using (var first = SingleInstance.TryClaimSlot(name, own.Path))
         {
-            using var mine = SingleInstance.CreateSlotMutex(name, out var createdNew);
-            Assert.False(createdNew);
+            Assert.NotNull(first);
+            using var second = SingleInstance.TryClaimSlot(name, own.Path);
+            Assert.Null(second);
         }
 
-        using (SingleInstance.CreateSlotMutex(name, out _))
+        using var afterwards = SingleInstance.TryClaimSlot(name, own.Path);
+        Assert.NotNull(afterwards);
+    }
+
+    /* ---- Scope (#836): Windows as released, one per settings folder elsewhere ------ */
+
+    /// <summary>
+    /// The released build's own call, in both orders. It is the whole slot on Windows, and off
+    /// Windows the second claim beside the lock file. The last claim also shows that the refused
+    /// one let go of the lock file.
+    /// </summary>
+    [Fact]
+    public void TheReleasedBuildsMutexAndThisSlotSeeEachOther()
+    {
+        var name = $"{SingleInstance.MutexName}_released_{Guid.NewGuid():N}";
+        using var own = new OwnFolder();
+
+        using (new Mutex(initiallyOwned: true, name, out _))
         {
+            using var mine = SingleInstance.TryClaimSlot(name, own.Path);
+            Assert.Null(mine);
+        }
+
+        using (var mine = SingleInstance.TryClaimSlot(name, own.Path))
+        {
+            Assert.NotNull(mine);
             using var released = new Mutex(initiallyOwned: true, name, out var createdNew);
             Assert.False(createdNew);
         }
 
-        Assert.Equal(SingleInstance.PipeName, SingleInstance.PipeAddress(SingleInstance.PipeName));
+        using var afterwards = SingleInstance.TryClaimSlot(name, own.Path);
+        Assert.NotNull(afterwards);
     }
 
     [Fact]
-    public void OffWindowsThePipePathNamesTheUser()
+    public void OffWindowsAMutexThatThrowsCountsAsFree()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has only the mutex");
+        // A slash is not allowed in a mutex name.
+        const string name = "not/a/mutex";
+        Assert.ThrowsAny<Exception>(() => new Mutex(initiallyOwned: false, name, out _));
+        using var own = new OwnFolder();
+
+        using var slot = SingleInstance.TryClaimSlot(name, own.Path);
+
+        Assert.NotNull(slot);
+    }
+
+    [Fact]
+    public void OnWindowsThePipeIsTheOneTheReleasedBuildUses()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "only Windows keeps the plain name");
+
+        Assert.Equal(SingleInstance.PipeName, SingleInstance.PipeAddress(SingleInstance.PipeName));
+    }
+
+    /// <summary>
+    /// Beside the settings files, which are what two instances would conflict over. That the
+    /// folder does not follow <c>TMPDIR</c> or <c>XDG_RUNTIME_DIR</c> is in
+    /// <see cref="SingleInstanceSessionTests"/>.
+    /// </summary>
+    [Fact]
+    public void TheFolderIsRunInTheSettingsFolder()
+    {
+        Assert.Equal(Path.Combine(AppSettingsService.SettingsDirectory, "run"), SingleInstance.UserFolder());
+        Assert.True(Path.IsPathRooted(AppSettingsService.DefaultSettingsDirectory));
+        Assert.Equal("PerformanceStudio", Path.GetFileName(AppSettingsService.DefaultSettingsDirectory));
+    }
+
+    /* ---- The socket's path has a length limit, the lock file's does not ------------ */
+
+    [Fact]
+    public void OffWindowsTheLongestSocketPathWorksAndALongerOneDoesNotCostTheSlot()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no socket path");
+        var longest = OperatingSystem.IsLinux() ? 107 : 103;
+        using var own = new OwnFolder();
+        // own/<padding>/pipe
+        var padding = longest - Encoding.UTF8.GetByteCount(own.Path) - "//pipe".Length;
+        Assert.True(padding > 0, $"the temp folder is too long for this test: {own.Path}");
+
+        var fits = Path.Combine(own.Path, new string('a', padding));
+        using (var server = SingleInstance.CreatePipeServer(folder: fits))
+        {
+            Assert.Equal(longest, Encoding.UTF8.GetByteCount(SingleInstance.PipeAddress(SingleInstance.PipeName, fits)));
+        }
+
+        var tooLong = Path.Combine(own.Path, new string('b', padding + 1));
+        var refused = Assert.Throws<IOException>(() => SingleInstance.CreatePipeServer(folder: tooLong));
+        Assert.Contains("too long for a socket path", refused.Message);
+        Assert.Throws<IOException>(() => SingleInstance.CreatePipeClient(folder: tooLong));
+
+        var name = $"{SingleInstance.MutexName}_long_{Guid.NewGuid():N}";
+        using var owner = SingleInstance.TryClaimSlot(name, tooLong);
+        Assert.NotNull(owner);
+        using var second = SingleInstance.TryClaimSlot(name, tooLong);
+        Assert.Null(second);
+    }
+
+    /* ---- The folder for the socket and the lock file (#848) ------------------------ */
+
+    private const UnixFileMode OwnerOnly =
+        UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+
+    private const UnixFileMode Everyone = OwnerOnly |
+        UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute |
+        UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute;
+
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void OffWindowsAMissingFolderIsCreatedForItsOwnerAlone()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the folder is not used on Windows");
+        var parent = Directory.CreateTempSubdirectory("ps-f-");
+        try
+        {
+            var folder = Path.Combine(parent.FullName, "new");
+
+            using var slot = SingleInstance.TryClaimSlot("slot", folder);
+
+            Assert.NotNull(slot);
+            Assert.Equal(OwnerOnly, File.GetUnixFileMode(folder));
+        }
+        finally
+        {
+            parent.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void OffWindowsAFolderWithOtherModeBitsIsSetToItsOwnerAlone()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the folder is not used on Windows");
+        var folder = Directory.CreateTempSubdirectory("ps-f-");
+        try
+        {
+            File.SetUnixFileMode(folder.FullName, Everyone);
+            using (SingleInstance.CreatePipeServer("pipe", folder.FullName))
+                Assert.Equal(OwnerOnly, File.GetUnixFileMode(folder.FullName));
+
+            // Each server checks again, not only the first.
+            File.SetUnixFileMode(folder.FullName, Everyone);
+            using (SingleInstance.CreatePipeServer("pipe", folder.FullName))
+                Assert.Equal(OwnerOnly, File.GetUnixFileMode(folder.FullName));
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void OffWindowsALinkInPlaceOfTheFolderIsNotUsed()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "the folder is not used on Windows");
+        var parent = Directory.CreateTempSubdirectory("ps-f-");
+        try
+        {
+            var target = Path.Combine(parent.FullName, "target");
+            var link = Path.Combine(parent.FullName, "link");
+            Directory.CreateDirectory(target);
+            File.SetUnixFileMode(target, Everyone);
+            Directory.CreateSymbolicLink(link, target);
+
+            Assert.Throws<IOException>(() => SingleInstance.CreatePipeServer("pipe", link));
+            Assert.Throws<IOException>(() => SingleInstance.CreatePipeClient("pipe", link));
+            Assert.Throws<IOException>(() => SingleInstance.TryClaimSlot("slot", link));
+
+            Assert.Equal(Everyone, File.GetUnixFileMode(target));
+            Assert.Empty(Directory.GetFileSystemEntries(target));
+        }
+        finally
+        {
+            parent.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void OffWindowsAFolderOfAnotherUserIsNotUsed()
     {
         Assert.SkipUnless(OperatingSystem.IsLinux(), "reads the user id from /proc");
+        Assert.SkipWhen(LinuxUserId() == "0", "root owns the folder this test uses");
 
-        // "Uid:  real  effective  saved  filesystem"
-        var userId = File.ReadLines("/proc/self/status")
+        // A real directory that belongs to root.
+        var refused = Assert.Throws<IOException>(() => SingleInstance.TryClaimSlot("slot", "/usr"));
+
+        Assert.Contains("not a directory owned by this user", refused.Message);
+    }
+
+    /// <summary>"Uid:  real  effective  saved  filesystem"</summary>
+    private static string LinuxUserId() =>
+        File.ReadLines("/proc/self/status")
             .First(l => l.StartsWith("Uid:", StringComparison.Ordinal))
             .Split('\t')[2];
 
-        Assert.Equal(
-            $"/tmp/{SingleInstance.PipeName}-{userId}",
-            SingleInstance.PipeAddress(SingleInstance.PipeName));
+    /* ---- The receiver's loop (#848) ------------------------------------------------ */
+
+    /// <summary>
+    /// A sender that connects and sends nothing is dropped after the read limit, and the next
+    /// one is served. The send is repeated: off Windows, a connection made while the silent one
+    /// still holds the server is closed along with it.
+    /// </summary>
+    [Fact]
+    public async Task ASilentSenderDoesNotKeepThePipe()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        // Windows tells pipes apart by the name, the others by the folder.
+        var name = $"{SingleInstance.PipeName}_{Guid.NewGuid().ToString("N")[..8]}";
+        using var own = new OwnFolder();
+        var received = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+
+        var loop = Task.Run(
+            () => SingleInstance.ListenAsync(
+                () => SingleInstance.CreatePipeServer(name, own.Path),
+                line =>
+                {
+                    if (line != null)
+                        received.TrySetResult(line);
+                    return Task.CompletedTask;
+                },
+                TimeSpan.FromMilliseconds(500),
+                stop.Token),
+            cancellationToken);
+
+        try
+        {
+            using var silent = SingleInstance.CreatePipeClient(name, own.Path);
+            await silent.ConnectAsync(5000, cancellationToken);
+
+            var clock = Stopwatch.StartNew();
+            while (!received.Task.IsCompleted && clock.Elapsed < TimeSpan.FromSeconds(20))
+            {
+                try
+                {
+                    using var client = SingleInstance.CreatePipeClient(name, own.Path);
+                    await client.ConnectAsync(500, cancellationToken);
+                    using var writer = new StreamWriter(client);
+                    await writer.WriteLineAsync(SingleInstance.ActivateSentinel);
+                }
+                catch (Exception ex) when (ex is IOException or TimeoutException)
+                {
+                    // The server is still with the silent sender.
+                }
+
+                await Task.WhenAny(received.Task, Task.Delay(500, cancellationToken));
+            }
+
+            Assert.True(received.Task.IsCompleted, "nothing arrived behind the silent sender");
+            Assert.Equal(SingleInstance.ActivateSentinel, await received.Task);
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await loop.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Off Windows a folder that cannot be used stays that way, so the delay between tries doubles,
+    /// up to a minute. The delays the loop asks for are recorded, and none is waited for.
+    /// </summary>
+    [Fact]
+    public async Task TheDelayBetweenTriesGrowsToAMinuteOffWindows()
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var asked = new List<double>();
+
+        await SingleInstance.ListenAsync(
+            () => throw new IOException("no folder"),
+            _ => Task.CompletedTask,
+            SingleInstance.PipeReadLimit,
+            stop.Token,
+            (delay, _) =>
+            {
+                asked.Add(delay.TotalSeconds);
+                if (asked.Count == 9)
+                    stop.Cancel();
+                return Task.CompletedTask;
+            });
+
+        double[] expected = OperatingSystem.IsWindows()
+            ? [1, 1, 1, 1, 1, 1, 1, 1, 1]
+            : [1, 2, 4, 8, 16, 32, 60, 60, 60];
+        Assert.Equal(expected, asked);
     }
 
     /* ---- The pipe: both ends open it for the current user only --------------------- */
@@ -321,15 +575,16 @@ public class SingleInstanceTests
     public async Task ALineSentByTheClientReachesTheServer()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        // A unique name, for the same reason as the mutex self-test above. Kept short: off
-        // Windows the pipe is a socket file, and macOS allows 104 bytes for its whole path.
+        // A unique name, for the same reason as the mutex self-test above. Off Windows the folder
+        // is what keeps this pipe to itself.
         var name = $"{SingleInstance.PipeName}_{Guid.NewGuid().ToString("N")[..8]}";
+        using var own = new OwnFolder();
 
-        using var server = SingleInstance.CreatePipeServer(name);
+        using var server = SingleInstance.CreatePipeServer(name, own.Path);
         // Reading starts before the client writes: a write to the pipe can wait for its reader.
         var received = ReceiveOneLineAsync(server, cancellationToken);
 
-        using (var client = SingleInstance.CreatePipeClient(name))
+        using (var client = SingleInstance.CreatePipeClient(name, own.Path))
         {
             await client.ConnectAsync(5000, cancellationToken);
             using var writer = new StreamWriter(client);
@@ -379,4 +634,17 @@ public class SingleInstanceTests
 
     private static System.Collections.Generic.IEnumerable<TabItem> QueryTabs(MainWindow window) =>
         window.MainTabControl.Items.OfType<TabItem>().Where(t => t.Content is QuerySessionControl);
+}
+
+/// <summary>
+/// A test's own folder for the socket and the lock file off Windows, removed with what is in it.
+/// Short, because a socket path has little room.
+/// </summary>
+internal sealed class OwnFolder : IDisposable
+{
+    private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("ps-");
+
+    public string Path => _folder.FullName;
+
+    public void Dispose() => _folder.Delete(recursive: true);
 }
