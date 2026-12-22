@@ -73,7 +73,8 @@ public class QueryStoreFilter
     /// @query_text_search default behavior: trims, then wraps the term in leading/
     /// trailing % wildcards when not already present. When <paramref name="escapeBrackets"/>
     /// is true, escapes [ ] _ with a backslash for use with ESCAPE '\' (so they match
-    /// literally); % always stays a LIKE wildcard. The default (false) preserves phase-1
+    /// literally), and a backslash with another, so that it stays a backslash; % always stays a
+    /// LIKE wildcard. The default (false) preserves phase-1
     /// behavior: %, _, [, ] all remain LIKE wildcards (sp_QuickieStore's default
     /// @escape_brackets = 0). Returns null for null/whitespace input (no filter),
     /// matching ParseExecutionType's contract.
@@ -85,7 +86,7 @@ public class QueryStoreFilter
         if (!s.StartsWith('%')) s = "%" + s;
         if (!s.EndsWith('%')) s += "%";
         if (escapeBrackets)
-            s = s.Replace("[", "\\[").Replace("]", "\\]").Replace("_", "\\_");
+            s = s.Replace("\\", "\\\\").Replace("[", "\\[").Replace("]", "\\]").Replace("_", "\\_");
         return s;
     }
 

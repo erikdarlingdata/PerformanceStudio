@@ -172,7 +172,14 @@ public static class CredentialCommand
         cmd.SetAction(parseResult =>
         {
             var server = parseResult.GetValue(serverArg)!;
-            if (!credentialService.CredentialExists(server))
+            // Any case: the Windows store takes __PROXY__ for the same entry.
+            if (server.Equals(CredentialServiceFactory.ProxyCredentialId, StringComparison.OrdinalIgnoreCase))
+            {
+                Console.Error.WriteLine(
+                    $"{CredentialServiceFactory.ProxyCredentialId} is the proxy login of the Performance Studio app. Change it in the app's settings.");
+                Environment.ExitCode = 1;
+            }
+            else if (!credentialService.CredentialExists(server))
             {
                 Console.Error.WriteLine($"No credential found for {server}");
                 Environment.ExitCode = 1;

@@ -12,7 +12,7 @@ internal enum ProxyMode
 
 internal sealed class ProxySettings
 {
-    private const string CredentialServerId = "__proxy__";
+    private const string CredentialServerId = CredentialServiceFactory.ProxyCredentialId;
 
     public ProxyMode Mode { get; set; } = ProxyMode.System;
     public string Address { get; set; } = "";

@@ -38,6 +38,24 @@ public static class PlanAnalysisRunner
             : PlanStatements.NoStatementsMessage(plan);
 
     /// <summary>
+    /// Creates the output directory. When it cannot, it writes one line that names the folder to
+    /// <paramref name="error"/> and returns false.
+    /// </summary>
+    public static bool TryCreateOutputDirectory(string outDir, TextWriter error)
+    {
+        try
+        {
+            Directory.CreateDirectory(outDir);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            error.WriteLine(TerminalText.Safe($"Could not create the output directory {outDir}: {ex.Message}"));
+            return false;
+        }
+    }
+
+    /// <summary>
     /// Serializes an analysis result, and says what went wrong when the operator tree is too
     /// deep for AnalysisJson.MaxDepth, instead of the serializer's "possible object cycle" (#589).
     /// </summary>

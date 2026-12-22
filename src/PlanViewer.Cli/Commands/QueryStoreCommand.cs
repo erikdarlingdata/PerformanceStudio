@@ -489,7 +489,7 @@ public static class QueryStoreCommand
         var (metricHeader, metricFmt) = GetMetricFormatter(orderBy);
 
         var summaryLines = new List<string>();
-        summaryLines.Add($"=== Query Store Analysis: {database} ({plans.Count} queries, top by {orderBy}, last {hoursBack}h) ===");
+        summaryLines.Add($"=== Query Store Analysis: {database} ({plans.Count} {(plans.Count == 1 ? "plan" : "plans")}, top by {orderBy}, last {hoursBack}h) ===");
         summaryLines.Add("");
         summaryLines.Add(string.Format(" {0,-4} {1,-10} {2,-10} {3,-20} {4,-20} {5,14} {6,12} {7,8} {8,8} {9,8}",
             "#", "Query ID", "Plan ID", "Query Hash", "Module", metricHeader, "Executions", "Warns", "Crit", "Info"));

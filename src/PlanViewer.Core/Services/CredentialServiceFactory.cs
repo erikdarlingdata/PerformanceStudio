@@ -4,6 +4,12 @@ namespace PlanViewer.Core.Services;
 
 public static class CredentialServiceFactory
 {
+    /// <summary>
+    /// The store id the desktop app keeps its proxy login under. It is not a server, so
+    /// <c>planview credential</c> does not list it or remove it.
+    /// </summary>
+    public const string ProxyCredentialId = "__proxy__";
+
     private static ICredentialService? _testHostService;
 
     // One for the process: with no system store, a login saved through one Create() is read
