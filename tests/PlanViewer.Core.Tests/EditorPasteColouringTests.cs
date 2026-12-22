@@ -18,6 +18,7 @@ namespace PlanViewer.Core.Tests;
 /// still building them, which is when the highlighter drops its own redraw. The test puts the
 /// tokenizer exactly there: it holds it until the layout is at the last pasted line, then holds the
 /// layout until the tokenizer has reported every line. No step depends on how fast either one is.
+/// The lines that a taller window brings into view are held to the same (#993).
 /// </summary>
 public class EditorPasteColouringTests
 {
@@ -134,6 +135,97 @@ public class EditorPasteColouringTests
         return wrong;
     }
 
+    /// <summary>
+    /// The tokenizer's model. No public member of the installation or of the highlighter gives it
+    /// out, so it is read from the highlighter's private field.
+    /// </summary>
+    private static TMModel ModelOf(TextView view)
+    {
+        var highlighter = view.LineTransformers.OfType<TextMateColoringTransformer>().Single();
+        var model = typeof(TextMateColoringTransformer)
+            .GetField("_model", BindingFlags.Instance | BindingFlags.NonPublic)
+            ?.GetValue(highlighter) as TMModel;
+        Assert.True(model != null,
+            "AvaloniaEdit.TextMate's TextMateColoringTransformer has no TMModel in a field named _model, "
+            + "which this test reads. Find where the library holds the model now.");
+        return model;
+    }
+
+    public enum Editor
+    {
+        Query,
+        SessionSchemaTab,
+        PlanSchemaWindow
+    }
+
+    [Theory]
+    [InlineData(Editor.Query)]
+    [InlineData(Editor.SessionSchemaTab)]
+    [InlineData(Editor.PlanSchemaWindow)]
+    public void EveryLineATallerEditorShowsIsColoured(Editor kind)
+    {
+        const int lines = 12;
+        var text = string.Join("\n", Enumerable.Repeat("select 1 as a;", lines));
+
+        HeadlessUi.Run(() =>
+        {
+            var (window, session) = SessionHarness.NewSession();
+            var editor = session.QueryEditor;
+            var shownIn = window;
+            if (kind == Editor.Query)
+            {
+                editor.Document.Text = text;
+            }
+            else if (kind == Editor.SessionSchemaTab)
+            {
+                session.AddSchemaTab("dbo.t", text, isSql: true);
+                editor = (AvaloniaEdit.TextEditor)((TabItem)SessionHarness.Strip(session).SelectedItem!).Content!;
+            }
+            else
+            {
+                var viewer = new PlanViewer.App.Controls.PlanViewerControl();
+                window.Content = viewer;
+                window.UpdateLayout();
+                viewer.ShowSchemaResult("dbo.t", text);
+                shownIn = window.OwnedWindows.Single();
+                editor = (AvaloniaEdit.TextEditor)shownIn.Content!;
+            }
+
+            var view = editor.TextArea.TextView;
+            editor.Height = editor.FontSize * 5;
+            Assert.True(PumpUntil(shownIn, () => MiscolouredLines(view).Count == 0), "no colours to start with");
+            Assert.InRange(view.VisualLines.Count, 1, lines - 3);
+
+            var model = ModelOf(view);
+            var gate = new TokenizerGate();
+            model.AddModelTokensChangedListener(gate);
+            gate.Hold();
+            model.InvalidateLine(0);
+            Assert.True(gate.WaitUntilHolding(), "the tokenizer did not start again");
+            Dispatcher.UIThread.RunJobs();
+
+            // As in a script that has just opened: no line has its colours yet, and all are waiting.
+            for (var line = 0; line < lines; line++)
+            {
+                model.GetLines().Get(line).Tokens = null;
+                model.InvalidateLine(line);
+            }
+
+            // The taller layout builds its new lines plain, and the tokenizer finishes before it does.
+            var reportedInTime = false;
+            view.LineTransformers.Add(new OnceAtLine(lines, () => reportedInTime = gate.Release(lines)));
+            editor.Height = editor.FontSize * 4 * lines;
+            shownIn.UpdateLayout();
+            Assert.True(reportedInTime, "the layout never reached the last line, or the tokenizer did not finish");
+            Assert.Equal(lines, view.VisualLines.Count);
+
+            PumpUntil(shownIn, () => MiscolouredLines(view).Count == 0);
+            Assert.Empty(MiscolouredLines(view));
+            if (shownIn != window) shownIn.Close();
+            window.Close();
+        });
+    }
+
     [Theory]
     [InlineData("\n")]
     [InlineData("\r")]
@@ -149,17 +241,8 @@ public class EditorPasteColouringTests
             editor.Document.Text = "select 'old' as was;";
             Assert.True(PumpUntil(window, () => MiscolouredLines(view).Count == 0), "no colours to start with");
 
-            var highlighter = view.LineTransformers.OfType<TextMateColoringTransformer>().Single();
-            /* No public member of the installation or of the highlighter gives out the tokenizer's
-               model, so it is read from the highlighter's private field. */
-            var model = typeof(TextMateColoringTransformer)
-                .GetField("_model", BindingFlags.Instance | BindingFlags.NonPublic)
-                ?.GetValue(highlighter) as TMModel;
-            Assert.True(model != null,
-                "AvaloniaEdit.TextMate's TextMateColoringTransformer has no TMModel in a field named _model, "
-                + "which this test reads. Find where the library holds the model now.");
             var gate = new TokenizerGate();
-            model.AddModelTokensChangedListener(gate);
+            ModelOf(view).AddModelTokensChangedListener(gate);
             gate.Hold();
             editor.Document.Insert(editor.Document.TextLength, " ");
             Assert.True(gate.WaitUntilHolding(), "the tokenizer did not report the edit");

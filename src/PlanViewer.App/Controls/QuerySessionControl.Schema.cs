@@ -19,6 +19,7 @@ using AvaloniaEdit.CodeCompletion;
 using AvaloniaEdit.TextMate;
 using Microsoft.Data.SqlClient;
 using PlanViewer.App.Dialogs;
+using PlanViewer.App.Helpers;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Interfaces;
 using PlanViewer.Core.Models;
@@ -116,6 +117,7 @@ public partial class QuerySessionControl : UserControl
                 tm?.Dispose();
                 tm = null;
             };
+            SqlColours.KeepOnResize(editor, () => tm);
         }
 
         // The text area takes the focus, not the editor around it, so it has the tab's label.
