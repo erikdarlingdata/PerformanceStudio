@@ -537,6 +537,7 @@ public sealed class PlanOperations
                 OwnCpuMs = item.Node.OwnCpuMs,
                 LogicalReads = item.Node.ActualLogicalReads,
                 PhysicalReads = item.Node.ActualPhysicalReads,
+                ReadAheads = item.Node.ActualReadAheads,
                 ObjectName = useBareObjectNames ? item.Node.BareObjectName : item.Node.ObjectName,
                 Statement = item.Statement
             }).ToList(),

@@ -574,6 +574,11 @@ public class OperatorResult
     [JsonPropertyName("actual_physical_reads")]
     public long? ActualPhysicalReads { get; set; }
 
+    /// <summary>Pages read ahead of the operator asking for them. They came from disk, and
+    /// <see cref="ActualPhysicalReads"/> does not count them.</summary>
+    [JsonPropertyName("actual_read_aheads")]
+    public long? ActualReadAheads { get; set; }
+
     // Warnings on this operator
     [JsonPropertyName("warnings")]
     public List<WarningResult> Warnings { get; set; } = new();

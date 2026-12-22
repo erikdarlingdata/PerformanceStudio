@@ -596,6 +596,7 @@ public static class ResultMapper
             result.OwnCpuMs = PlanAnalyzer.GetOperatorOwnCpuMs(node);
             result.ActualLogicalReads = node.ActualLogicalReads;
             result.ActualPhysicalReads = node.ActualPhysicalReads;
+            result.ActualReadAheads = node.ActualReadAheads;
         }
 
         // Operator warnings

@@ -635,11 +635,12 @@ public partial class PlanViewerControl : UserControl
         };
     }
 
-    private static string FormatBytes(double bytes)
+    internal static string FormatBytes(double bytes)
     {
-        if (bytes < 1024) return $"{bytes:N0} B";
-        if (bytes < 1024 * 1024) return $"{bytes / 1024:N0} KB";
-        if (bytes < 1024L * 1024 * 1024) return $"{bytes / (1024 * 1024):N0} MB";
+        // Each limit is where the number, rounded as it prints, reaches 1,024 of its unit.
+        if (bytes < 1023.5) return $"{bytes:N0} B";
+        if (bytes < 1023.5 * 1024) return $"{bytes / 1024:N0} KB";
+        if (bytes < 1023.5 * 1024 * 1024) return $"{bytes / (1024 * 1024):N0} MB";
         return $"{bytes / (1024L * 1024 * 1024):N1} GB";
     }
 

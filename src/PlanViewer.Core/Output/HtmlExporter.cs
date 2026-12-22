@@ -656,12 +656,7 @@ pre.query-text, pre.text-output {
             CollectNodeWarnings(child, warnings);
     }
 
-    private static string FormatKB(long kb)
-    {
-        if (kb < 1024) return $"{kb:N0} KB";
-        if (kb < 1024 * 1024) return $"{kb / 1024.0:N1} MB";
-        return $"{kb / (1024.0 * 1024.0):N2} GB";
-    }
+    private static string FormatKB(long kb) => TextFormatter.FormatMemoryGrantKB(kb);
 
     private static string Encode(string text) => HttpUtility.HtmlEncode(text);
 

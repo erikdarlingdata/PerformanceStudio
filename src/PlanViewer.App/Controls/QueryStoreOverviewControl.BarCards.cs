@@ -387,10 +387,11 @@ public partial class QueryStoreOverviewControl : UserControl
     /// A busy instance's Total Memory over a month runs to millions of them, so this climbs to GB
     /// and TB rather than printing seven digits of megabyte.
     /// </summary>
-    private static string FormatMegabytes(double mb)
+    internal static string FormatMegabytes(double mb)
     {
-        if (mb < 1024) return FormatMagnitude(mb) + " MB";
-        if (mb < 1024 * 1024) return (mb / 1024).ToString("0.#") + " GB";
+        // Each limit is where the number, rounded as it prints, reaches 1,024 of its unit.
+        if (mb < 1023.5) return FormatMagnitude(mb) + " MB";
+        if (mb < 1023.95 * 1024) return (mb / 1024).ToString("0.#") + " GB";
         return (mb / (1024.0 * 1024.0)).ToString("0.#") + " TB";
     }
 

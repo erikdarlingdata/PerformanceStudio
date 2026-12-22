@@ -90,12 +90,11 @@ public static class TextFormatter
             {
                 var pctUsed = stmt.MemoryGrant.GrantedKB > 0
                     ? (double)stmt.MemoryGrant.MaxUsedKB / stmt.MemoryGrant.GrantedKB * 100 : 0;
-                var pctContext = "";
-                if (result.ServerContext?.MaxServerMemoryMB > 0)
-                {
-                    var grantedMB = stmt.MemoryGrant.GrantedKB / 1024.0;
-                    pctContext = string.Create(provider, $", {grantedMB / result.ServerContext.MaxServerMemoryMB * 100:N1}% of max server memory");
-                }
+                var share = result.ServerContext is { } server
+                    ? MetricFormatter.FormatGrantShare(
+                        stmt.MemoryGrant.GrantedKB, server.MaxServerMemoryMB, server.PhysicalMemoryMB, provider)
+                    : null;
+                var pctContext = share == null ? "" : $", {share}";
                 writer.WriteLine(string.Create(provider, $"Memory grant: {FormatMemoryGrantKB(stmt.MemoryGrant.GrantedKB, provider)} granted, {FormatMemoryGrantKB(stmt.MemoryGrant.MaxUsedKB, provider)} used ({pctUsed:N0}% utilized{pctContext})"));
             }
 
@@ -148,6 +147,8 @@ public static class TextFormatter
                             details.Add(string.Create(provider, $"{n.ActualLogicalReads:N0} logical reads"));
                         if (n.ActualPhysicalReads > 0)
                             details.Add(string.Create(provider, $"{n.ActualPhysicalReads:N0} physical reads"));
+                        if (n.ActualReadAheads > 0)
+                            details.Add(string.Create(provider, $"{n.ActualReadAheads:N0} read-ahead reads"));
                         if (details.Count > 0)
                             writer.WriteLine($"    {string.Join(", ", details)}");
                     }
@@ -457,7 +458,8 @@ public static class TextFormatter
 
         if (kb < 1024)
             return kb.ToString("N0", provider) + " KB";
-        if (kb < 1024 * 1024)
+        // From 1,048,525 KB one decimal of a megabyte rounds to "1,024.0", so those are a gigabyte.
+        if (kb < 1_048_525)
             return (kb / 1024.0).ToString("N1", provider) + " MB";
         return (kb / (1024.0 * 1024.0)).ToString("N2", provider) + " GB";
     }

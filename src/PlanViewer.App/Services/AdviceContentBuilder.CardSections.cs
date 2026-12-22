@@ -141,9 +141,10 @@ internal static partial class AdviceContentBuilder
         if (stmt.MemoryGrant is { GrantedKB: > 0 } grant)
         {
             var usedPct = (double)grant.MaxUsedKB / grant.GrantedKB * 100;
-            var context = analysis.ServerContext?.MaxServerMemoryMB > 0
-                ? $", {grant.GrantedKB / 1024.0 / analysis.ServerContext.MaxServerMemoryMB * 100:N1}% of max server memory"
-                : "";
+            var share = analysis.ServerContext is { } server
+                ? MetricFormatter.FormatGrantShare(grant.GrantedKB, server.MaxServerMemoryMB, server.PhysicalMemoryMB)
+                : null;
+            var context = share == null ? "" : $", {share}";
             /* The grant in full, coloured by the same utilisation verdict the triage band gives
                it — which is why the band is told to leave it alone: one grant, said once. */
             body.Children.Add(DetailLine(
@@ -438,6 +439,8 @@ internal static partial class AdviceContentBuilder
                 details.Add($"{n.ActualLogicalReads:N0} logical reads");
             if (n.ActualPhysicalReads > 0)
                 details.Add($"{n.ActualPhysicalReads:N0} physical reads");
+            if (n.ActualReadAheads > 0)
+                details.Add($"{n.ActualReadAheads:N0} read-ahead reads");
 
             lines.Add((
                 $"  {label} (Node {n.NodeId}):",

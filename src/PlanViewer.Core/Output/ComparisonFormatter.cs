@@ -64,7 +64,7 @@ public static class ComparisonFormatter
         }
 
         var statements = new List<ComparisonStatement>();
-        var matchedPairs = new List<(StatementResult A, StatementResult B)>();
+        var matchedPairs = new List<VerdictPair>();
 
         int index = 0;
         foreach (var match in MatchStatements(planA, planB))
@@ -73,10 +73,11 @@ public static class ComparisonFormatter
 
             if (match.A != null && match.B != null)
             {
-                statements.Add(BuildStatement(
+                var statement = BuildStatement(
                     match.A, match.B, match.By!.Value, index,
-                    planA.SqlServerBuild, planB.SqlServerBuild, provider));
-                matchedPairs.Add((match.A, match.B));
+                    planA.SqlServerBuild, planB.SqlServerBuild, provider);
+                statements.Add(statement);
+                matchedPairs.Add(new VerdictPair(match.A, match.B, statement.PairingNote != null));
             }
             else if (match.A != null)
             {
@@ -94,9 +95,7 @@ public static class ComparisonFormatter
             LabelB = labelB,
             EstimatedPlanNote = note,
             Statements = statements,
-            Verdict = BuildVerdict(
-                matchedPairs, statements.Count,
-                statements.Count(statement => statement.PairingNote != null), provider),
+            Verdict = BuildVerdict(matchedPairs, statements.Count, provider),
             FormatProvider = provider
         };
     }
@@ -262,8 +261,8 @@ public static class ComparisonFormatter
         var bHasRuntime = HasOperatorRuntimeData(b.OperatorTree);
 
         // I/O from operator tree
-        var (aLogical, aPhysical) = SumTreeIO(a.OperatorTree);
-        var (bLogical, bPhysical) = SumTreeIO(b.OperatorTree);
+        var (aLogical, aPhysical, aReadAhead) = SumTreeIO(a.OperatorTree);
+        var (bLogical, bPhysical, bReadAhead) = SumTreeIO(b.OperatorTree);
         if (aLogical > 0 || bLogical > 0)
             AddMetric(metrics, "Logical reads",
                 aHasRuntime ? (double?)aLogical : null, bHasRuntime ? (double?)bLogical : null,
@@ -271,6 +270,12 @@ public static class ComparisonFormatter
         if (aPhysical > 0 || bPhysical > 0)
             AddMetric(metrics, "Physical reads",
                 aHasRuntime ? (double?)aPhysical : null, bHasRuntime ? (double?)bPhysical : null,
+                v => FormatCount(v, provider), "fewer", "more", ComparisonPolarity.LowerIsBetter, provider);
+        /* A row of its own: pages a scan reads ahead are read from disk and are not in the physical
+           figure, so a cold scan can show few or no physical reads. */
+        if (aReadAhead > 0 || bReadAhead > 0)
+            AddMetric(metrics, "Read-ahead reads",
+                aHasRuntime ? (double?)aReadAhead : null, bHasRuntime ? (double?)bReadAhead : null,
                 v => FormatCount(v, provider), "fewer", "more", ComparisonPolarity.LowerIsBetter, provider);
 
         // Memory grant
@@ -613,81 +618,84 @@ public static class ComparisonFormatter
 
     // --- Verdict -------------------------------------------------------------------------------
 
+    /// <summary>Two statements that were matched, and whether only their position matched them
+    /// (<see cref="ComparisonStatement.PairingNote"/>).</summary>
+    private readonly record struct VerdictPair(StatementResult A, StatementResult B, bool ByPosition);
+
     /// <summary>
     /// The headline, when the numbers honestly support one.
     ///
-    /// <para>Elapsed time is only used when every matched statement was timed on both sides, which
-    /// rules out comparing an actual plan against an estimated one — that pairing has no runtime to
-    /// compare and would otherwise produce a confident sentence out of half a measurement.
-    /// Estimated cost is the fallback and says so. Neither available, or Plan A summing to zero so
-    /// there is nothing to be a percentage of, and there is no verdict at all.</para>
+    /// <para>It compares elapsed time when no matched pair was timed on one side only. A pair that
+    /// neither plan timed (a SELECT that only assigns a variable carries no query times) is left out
+    /// of the sum, and the sentence then says it covers the timed statements.</para>
+    ///
+    /// <para>A pair timed on one side only has no elapsed time to compare, so the sum is of
+    /// estimated cost and says so: an actual plan against an estimated one. Where other pairs were
+    /// timed on both sides, and their elapsed time does not go the way the cost does, there is no
+    /// headline: it would contradict the statements below it.</para>
+    ///
+    /// <para>No matched pair gives no verdict, and neither does estimated cost summing to zero in
+    /// Plan A. Elapsed time summing to zero in Plan A gives one without a percentage.</para>
     /// </summary>
-    /// <param name="positionPairs">How many of the pairs carry a
-    /// <see cref="ComparisonStatement.PairingNote"/>: two different statements matched by their
-    /// position. The sentence says so, because its figure compares those too.</param>
     private static ComparisonVerdict? BuildVerdict(
-        IReadOnlyList<(StatementResult A, StatementResult B)> matchedPairs, int totalStatements,
-        int positionPairs, IFormatProvider provider)
+        IReadOnlyList<VerdictPair> matchedPairs, int totalStatements, IFormatProvider provider)
     {
         if (matchedPairs.Count == 0) return null;
 
-        double elapsedA = 0, elapsedB = 0, costA = 0, costB = 0;
-        var everyPairTimed = true;
+        var timed = matchedPairs.Where(pair => pair.A.QueryTime != null && pair.B.QueryTime != null).ToList();
+        var elapsedA = timed.Sum(pair => (double)pair.A.QueryTime!.ElapsedTimeMs);
+        var elapsedB = timed.Sum(pair => (double)pair.B.QueryTime!.ElapsedTimeMs);
+        var timedOnOneSide = matchedPairs.Any(pair => (pair.A.QueryTime == null) != (pair.B.QueryTime == null));
 
-        foreach (var (a, b) in matchedPairs)
-        {
-            if (a.QueryTime != null && b.QueryTime != null)
-            {
-                elapsedA += a.QueryTime.ElapsedTimeMs;
-                elapsedB += b.QueryTime.ElapsedTimeMs;
-            }
-            else
-            {
-                everyPairTimed = false;
-            }
-
-            costA += a.EstimatedCost;
-            costB += b.EstimatedCost;
-        }
-
+        IReadOnlyList<VerdictPair> summed;
         string basis, betterWord, worseWord;
         double valueA, valueB;
 
-        if (everyPairTimed && elapsedA > 0)
+        if (timed.Count > 0 && !timedOnOneSide)
         {
+            summed = timed;
             (basis, betterWord, worseWord) = ("elapsed time", "faster", "slower");
             (valueA, valueB) = (elapsedA, elapsedB);
         }
-        else if (costA > 0)
-        {
-            (basis, betterWord, worseWord) = ("estimated cost", "cheaper", "costlier");
-            (valueA, valueB) = (costA, costB);
-        }
         else
         {
-            return null;
+            summed = matchedPairs;
+            (basis, betterWord, worseWord) = ("estimated cost", "cheaper", "costlier");
+            valueA = matchedPairs.Sum(pair => pair.A.EstimatedCost);
+            valueB = matchedPairs.Sum(pair => pair.B.EstimatedCost);
+
+            if (valueA <= 0) return null;
+
+            if (timed.Count > 0
+                && DirectionOf(valueA, valueB, ComparisonPolarity.LowerIsBetter)
+                    != DirectionOf(elapsedA, elapsedB, ComparisonPolarity.LowerIsBetter))
+                return null;
         }
 
         /* "overall" is only true when nothing was left out of the sum. When the plans do not hold
-           the same statements, the sentence names what it actually covered. */
-        var everyStatementPaired = matchedPairs.Count == totalStatements;
-        var count = matchedPairs.Count.ToString(provider);
-        var statementWord = matchedPairs.Count == 1 ? "statement" : "statements";
+           the same statements, or some were not timed, the sentence names what it covered. */
+        var everyStatementSummed = summed.Count == totalStatements;
+        var positionPairs = summed.Count(pair => pair.ByPosition);
+        var count = summed.Count.ToString(provider);
+        var statementWord = summed.Count == 1 ? "statement" : "statements";
+        var untimedLeftOut = summed.Count < matchedPairs.Count;
         var qualifier = basis == "estimated cost" ? " (estimated cost)" : "";
 
         string scope;
-        if (positionPairs == matchedPairs.Count)
+        if (positionPairs == summed.Count)
         {
-            scope = $"across the {count} {statementWord} paired by position{qualifier}";
+            var timedWord = untimedLeftOut ? "timed " : "";
+            scope = $"across the {count} {timedWord}{statementWord} paired by position{qualifier}";
         }
         else
         {
-            scope = (everyStatementPaired ? "overall" : $"across the {count} paired {statementWord}") + qualifier;
+            var coveredWord = untimedLeftOut ? "timed" : "paired";
+            scope = (everyStatementSummed ? "overall" : $"across the {count} {coveredWord} {statementWord}") + qualifier;
 
             // "overall" names no statements for "of them" to point back to.
             if (positionPairs > 0)
             {
-                var ofWhich = everyStatementPaired ? $"the {count} statements" : "them";
+                var ofWhich = everyStatementSummed ? $"the {count} statements" : "them";
                 scope += $", {positionPairs.ToString(provider)} of {ofWhich} paired by position";
             }
         }
@@ -702,11 +710,12 @@ public static class ComparisonFormatter
             };
         }
 
-        var pct = Math.Abs((valueB - valueA) / valueA) * 100;
         var improved = valueB < valueA;
+        // Plan A at 0ms has nothing to be a percentage of. It is still the faster of the two.
+        var size = valueA > 0 ? FormatChange(Math.Abs((valueB - valueA) / valueA) * 100, provider) + " " : "";
         return new ComparisonVerdict
         {
-            Text = $"Plan B is {FormatChange(pct, provider)} {(improved ? betterWord : worseWord)} {scope}",
+            Text = $"Plan B is {size}{(improved ? betterWord : worseWord)} {scope}",
             Direction = improved ? ComparisonDirection.Better : ComparisonDirection.Worse,
             Basis = basis
         };
@@ -723,22 +732,57 @@ public static class ComparisonFormatter
         var usedA = new HashSet<int>();
         var usedB = new HashSet<int>();
 
-        // Pass 1: match by QueryHash
+        var textsA = planA.Statements.Select(s => NormalizeStatementText(s.StatementText)).ToArray();
+        var textsB = planB.Statements.Select(s => NormalizeStatementText(s.StatementText)).ToArray();
+
+        /* Pass 1: match by QueryHash, equal text first. Statements that differ only in their
+           literals share a hash, and pairing them in order alone set "id = 1" against "id = 2"
+           while its own copy was listed as only in one plan. What has no equal text then pairs in
+           order within its hash. Queues keep both steps linear in the number of statements. */
+        var partners = new int?[planA.Statements.Count];
+
+        var sameText = new Dictionary<(string Hash, string Text), Queue<int>>();
+        for (int j = 0; j < planB.Statements.Count; j++)
+        {
+            var hash = planB.Statements[j].QueryHash;
+            if (!string.IsNullOrEmpty(hash))
+                Enqueue(sameText, (hash, textsB[j]), j);
+        }
+
         for (int i = 0; i < planA.Statements.Count; i++)
         {
-            var a = planA.Statements[i];
-            if (string.IsNullOrEmpty(a.QueryHash)) continue;
-
-            for (int j = 0; j < planB.Statements.Count; j++)
+            var hash = planA.Statements[i].QueryHash;
+            if (!string.IsNullOrEmpty(hash)
+                && sameText.TryGetValue((hash, textsA[i]), out var queue) && queue.TryDequeue(out var j))
             {
-                if (usedB.Contains(j)) continue;
-                if (a.QueryHash == planB.Statements[j].QueryHash)
-                {
-                    matches.Add(new StatementMatch(a, planB.Statements[j], StatementMatchBasis.QueryHash));
-                    usedA.Add(i);
-                    usedB.Add(j);
-                    break;
-                }
+                partners[i] = j;
+                usedB.Add(j);
+            }
+        }
+
+        var sameHash = new Dictionary<string, Queue<int>>(StringComparer.Ordinal);
+        for (int j = 0; j < planB.Statements.Count; j++)
+        {
+            var hash = planB.Statements[j].QueryHash;
+            if (!usedB.Contains(j) && !string.IsNullOrEmpty(hash))
+                Enqueue(sameHash, hash, j);
+        }
+
+        for (int i = 0; i < planA.Statements.Count; i++)
+        {
+            var hash = planA.Statements[i].QueryHash;
+            if (partners[i] == null && !string.IsNullOrEmpty(hash)
+                && sameHash.TryGetValue(hash, out var queue) && queue.TryDequeue(out var j))
+            {
+                partners[i] = j;
+                usedB.Add(j);
+            }
+
+            if (partners[i] is { } partner)
+            {
+                matches.Add(new StatementMatch(
+                    planA.Statements[i], planB.Statements[partner], StatementMatchBasis.QueryHash));
+                usedA.Add(i);
             }
         }
 
@@ -750,19 +794,15 @@ public static class ComparisonFormatter
         for (int j = 0; j < planB.Statements.Count; j++)
         {
             if (usedB.Contains(j)) continue;
-            var key = NormalizeStatementText(planB.Statements[j].StatementText);
-            if (key.Length == 0) continue;
-            if (!textKeys.TryGetValue(key, out var queue))
-                textKeys[key] = queue = new Queue<int>();
-            queue.Enqueue(j);
+            if (textsB[j].Length == 0) continue;
+            Enqueue(textKeys, textsB[j], j);
         }
 
         for (int i = 0; i < planA.Statements.Count; i++)
         {
             if (usedA.Contains(i)) continue;
-            var key = NormalizeStatementText(planA.Statements[i].StatementText);
-            if (key.Length == 0) continue;
-            if (textKeys.TryGetValue(key, out var queue) && queue.Count > 0)
+            if (textsA[i].Length == 0) continue;
+            if (textKeys.TryGetValue(textsA[i], out var queue) && queue.Count > 0)
             {
                 var j = queue.Dequeue();
                 matches.Add(new StatementMatch(
@@ -808,6 +848,14 @@ public static class ComparisonFormatter
         }
 
         return matches;
+    }
+
+    private static void Enqueue<TKey>(Dictionary<TKey, Queue<int>> queues, TKey key, int index)
+        where TKey : notnull
+    {
+        if (!queues.TryGetValue(key, out var queue))
+            queues[key] = queue = new Queue<int>();
+        queue.Enqueue(index);
     }
 
     /// <summary>Statement text with runs of white space collapsed, so two copies of one statement
@@ -959,16 +1007,17 @@ public static class ComparisonFormatter
         }
     }
 
-    private static (long logicalReads, long physicalReads) SumTreeIO(OperatorResult? root)
+    private static (long logicalReads, long physicalReads, long readAheadReads) SumTreeIO(OperatorResult? root)
     {
-        long logical = 0, physical = 0;
+        long logical = 0, physical = 0, readAhead = 0;
         foreach (var node in Operators(root))
         {
             logical += node.ActualLogicalReads ?? 0;
             physical += node.ActualPhysicalReads ?? 0;
+            readAhead += node.ActualReadAheads ?? 0;
         }
 
-        return (logical, physical);
+        return (logical, physical, readAhead);
     }
 
     /// <summary>
