@@ -132,7 +132,8 @@ public class ConnectionDialogKeysAndStartTests
     {
         WithStore([], () =>
         {
-            var (window, _) = PlanTab();
+            var (window, viewer) = PlanTab();
+            viewer.SourceDatabase = "Sales";
             var tabs = window.FindControl<TabControl>("MainTabControl")!;
             var before = tabs.Items.Count;
             var button = window.GetLogicalDescendants().OfType<Button>()
@@ -145,13 +146,14 @@ public class ConnectionDialogKeysAndStartTests
 
             if (connect)
             {
-                dialog.ListDatabasesAsync = _ => Task.FromResult(new List<string> { "master" });
+                dialog.ListDatabasesAsync = _ => Task.FromResult(new List<string> { "master", "Sales" });
                 Box(dialog, "ServerNameBox").Text = "tcp:127.0.0.1,1";
                 Press(dialog.FindControl<Button>("ConnectButton")!);
 
                 Assert.Equal(before + 1, tabs.Items.Count);
                 var session = (QuerySessionControl)((TabItem)tabs.SelectedItem!).Content!;
                 Assert.Equal("tcp:127.0.0.1,1", session.FindControl<TextBlock>("ServerLabel")!.Text);
+                Assert.Equal("Sales", session.FindControl<ComboBox>("DatabaseBox")!.SelectedItem);
             }
             else
             {

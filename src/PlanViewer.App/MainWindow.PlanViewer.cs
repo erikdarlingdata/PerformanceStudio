@@ -247,7 +247,9 @@ public partial class MainWindow : Window
     /// </summary>
     private async Task OpenQueryStoreForPlanAsync(PlanViewerControl viewer)
     {
-        var dialog = new Dialogs.ConnectionDialog(_credentialService, _connectionStore,
+        // The plan's own database is the default, as it is for Get Actual Plan.
+        var planDatabase = viewer.SourceDatabase ?? PlanDatabase.Find(viewer.RawXml).Name;
+        var dialog = new Dialogs.ConnectionDialog(_credentialService, _connectionStore, planDatabase,
             currentConnection: viewer.PlanConnection);
         var result = await dialog.ShowDialog<bool?>(this);
         if (result != true || dialog.ResultConnection == null)
