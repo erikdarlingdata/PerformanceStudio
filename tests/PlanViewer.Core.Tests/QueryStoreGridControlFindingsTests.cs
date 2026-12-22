@@ -91,7 +91,7 @@ public class QueryStoreGridControlFindingsTests
             roots.Add(Parent(Leaf(1, 100)));
 
             // The picker's own Query Store check needs a server; the switch it ends in does not.
-            Invoke(grid, "SwitchToDatabase", "other", NotAConnectionString);
+            Invoke(grid, "SwitchToDatabase", "other", NotAConnectionString, false);
 
             Assert.Empty(roots);
         });

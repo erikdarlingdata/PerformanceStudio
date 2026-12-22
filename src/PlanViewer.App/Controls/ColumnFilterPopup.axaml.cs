@@ -12,6 +12,9 @@ public partial class ColumnFilterPopup : UserControl
     public event EventHandler<FilterAppliedEventArgs>? SearchServerRequested;
 
     private string _currentColumnName = "";
+    private ColumnFilterKind _kind = ColumnFilterKind.Text;
+    /// <summary>The operators the current column offers, in the order the box lists them.</summary>
+    private (string Display, FilterOperator Op)[] _offered = [];
 
     private static readonly (string Display, FilterOperator Op)[] Operators =
     [
@@ -31,10 +34,28 @@ public partial class ColumnFilterPopup : UserControl
     public ColumnFilterPopup()
     {
         InitializeComponent();
-        foreach (var (display, _) in Operators)
+        OfferOperators(ColumnFilterKind.Text);
+    }
+
+    /// <summary>Lists what a column of this kind can do: text has no greater or less than, and a
+    /// number or a date is never empty.</summary>
+    private void OfferOperators(ColumnFilterKind kind)
+    {
+        _kind = kind;
+        _offered = Array.FindAll(Operators, o => kind == ColumnFilterKind.Text
+            ? o.Op is not (FilterOperator.GreaterThan or FilterOperator.GreaterThanOrEqual
+                or FilterOperator.LessThan or FilterOperator.LessThanOrEqual)
+            : o.Op is not (FilterOperator.IsEmpty or FilterOperator.IsNotEmpty));
+        OperatorComboBox.Items.Clear();
+        foreach (var (display, _) in _offered)
             OperatorComboBox.Items.Add(display);
         OperatorComboBox.SelectedIndex = 0;
     }
+
+    private FilterOperator SelectedOperator =>
+        OperatorComboBox.SelectedIndex is var idx && idx >= 0 && idx < _offered.Length
+            ? _offered[idx].Op
+            : FilterOperator.Contains;
 
     /// <summary>
     /// Prepares the popup for one column. <paramref name="columnName"/> is the internal column id
@@ -46,10 +67,11 @@ public partial class ColumnFilterPopup : UserControl
         _currentColumnName = columnName;
         HeaderText.Text = $"Filter: {(string.IsNullOrEmpty(displayName) ? columnName : displayName)}";
         SearchServerButton.IsVisible = canSearchServer;
+        OfferOperators(QueryStoreGridControl.KindOfColumn(columnName));
 
         if (existingFilter?.IsActive == true)
         {
-            var idx = Array.FindIndex(Operators, o => o.Op == existingFilter.Operator);
+            var idx = Array.FindIndex(_offered, o => o.Op == existingFilter.Operator);
             OperatorComboBox.SelectedIndex = idx >= 0 ? idx : 0;
             ValueTextBox.Text = existingFilter.Value;
         }
@@ -60,6 +82,7 @@ public partial class ColumnFilterPopup : UserControl
         }
 
         UpdateValueVisibility();
+        ValueError.IsVisible = false;
     }
 
     /// <summary>
@@ -71,8 +94,7 @@ public partial class ColumnFilterPopup : UserControl
 
     private void UpdateValueVisibility()
     {
-        var idx = OperatorComboBox.SelectedIndex;
-        var op = (idx >= 0 && idx < Operators.Length) ? Operators[idx].Op : FilterOperator.Contains;
+        var op = SelectedOperator;
         var showValue = op != FilterOperator.IsEmpty && op != FilterOperator.IsNotEmpty;
         ValueLabel.IsVisible = showValue;
         ValueTextBox.IsVisible = showValue;
@@ -81,19 +103,33 @@ public partial class ColumnFilterPopup : UserControl
     private void OperatorComboBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
         UpdateValueVisibility();
+        ValueError.IsVisible = false;
+    }
+
+    private void ValueTextBox_TextChanged(object? sender, TextChangedEventArgs e)
+    {
+        // Raised after the text is set, so a refusal shown for this very text stays.
+        if (ValueError.IsVisible && ColumnFilterValue.Refusal(_kind, SelectedOperator, ValueTextBox.Text) is null)
+            ValueError.IsVisible = false;
     }
 
     private FilterAppliedEventArgs? BuildFilterArgs()
     {
         var idx = OperatorComboBox.SelectedIndex;
-        if (idx < 0 || idx >= Operators.Length) return null;
+        if (idx < 0 || idx >= _offered.Length) return null;
+
+        // A value the column cannot read used to be applied and ignored, under a lit filter button.
+        var refusal = ColumnFilterValue.Refusal(_kind, _offered[idx].Op, ValueTextBox.Text);
+        ValueError.Text = refusal;
+        ValueError.IsVisible = refusal is not null;
+        if (refusal is not null) return null;
 
         return new FilterAppliedEventArgs
         {
             FilterState = new ColumnFilterState
             {
                 ColumnName = _currentColumnName,
-                Operator   = Operators[idx].Op,
+                Operator   = _offered[idx].Op,
                 Value      = ValueTextBox.Text ?? "",
             }
         };

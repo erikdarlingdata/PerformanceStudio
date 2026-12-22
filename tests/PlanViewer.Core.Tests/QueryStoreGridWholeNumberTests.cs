@@ -233,7 +233,7 @@ public class QueryStoreGridWholeNumberTests
             Invoke(grid, "ShowEmptyResult", "No Query Store data found for the selected range.");
             Assert.True(empty.IsVisible);
 
-            Invoke(grid, "SwitchToDatabase", "other", "this is not a connection string");
+            Invoke(grid, "SwitchToDatabase", "other", "this is not a connection string", false);
 
             Assert.False(empty.IsVisible);
         });

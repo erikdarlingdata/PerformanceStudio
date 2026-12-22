@@ -110,6 +110,10 @@ public partial class QueryStoreGridControl : UserControl
             "None" => "none",
             _ => "query-hash"
         });
+        /* The box's handler stands down until the first fetch is away, so the grouping it names is
+           read here: the grid used to open grouped by query hash under a box saying None or Module.
+           Before the headers are built, which ask the grouping what can be filtered. */
+        _groupByMode = GroupByInBox();
 
         /* The time display mode is one setting for the whole app, so the box opens on the mode in
            effect. It used to open on Local whatever the setting or another grid had chosen, and
@@ -137,6 +141,7 @@ public partial class QueryStoreGridControl : UserControl
         };
 
         ResultsGrid.ItemsSource = _filteredRows;
+        ResultsGrid.Columns[0].IsVisible = _groupByMode != QueryStoreGroupBy.None;
         Helpers.DataGridBehaviors.Attach(ResultsGrid);
         Helpers.DataGridBehaviors.AttachCopyGuard(ResultsGrid,
             item => item is QueryStoreRow row ? FormatRowForClipboard(row) : null);
@@ -151,17 +156,7 @@ public partial class QueryStoreGridControl : UserControl
         WaitStatsProfile.CollapsedChanged += OnWaitStatsCollapsedChanged;
 
         if (!_waitStatsSupported)
-        {
-            // Hide wait stats panel and column when server doesn't support it
-            WaitStatsProfile.Collapse();
-            WaitStatsChevronButton.IsVisible = false;
-            WaitStatsSplitter.IsVisible = false;
-            SlicerRow.ColumnDefinitions[2].Width = new GridLength(0);
-            var waitProfileCol = ResultsGrid.Columns
-                .FirstOrDefault(c => c.SortMemberPath == "WaitGrandTotalSort");
-            if (waitProfileCol != null)
-                waitProfileCol.IsVisible = false;
-        }
+            ShowWaitStatsSupport();
 
         // Auto-fetch with default settings on connect
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
@@ -188,92 +183,126 @@ public partial class QueryStoreGridControl : UserControl
         QsDatabaseBox.SelectedItem = selectedDatabase;
     }
 
+    /* ── The database this grid shows ───────────────────────────────────────
+       _database, _connectionString, the rows, the wait stats, the wait panel and the slicer all
+       belong to one database. SwitchToDatabase is the one place that changes it, and it changes
+       them together: Database tags every plan the grid sends out, and that tag decides where a
+       captured query runs, so a row must never be shown under another database's name. A pick is
+       only a request until the check for it lands; a newer pick, or picking the shown database
+       again, calls it off, and a failed check puts the picker back. */
+
+    private const string CheckingStatus = "Checking Query Store...";
+
     private async void QsDatabase_SelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (QsDatabaseBox.SelectedItem is not string db || db == _database) return;
+        if (QsDatabaseBox.SelectedItem is not string db) return;
+
+        if (db == _database)
+        {
+            /* Back to what is shown, so the pick still being checked is off: it used to land later
+               and switch the grid under a picker saying otherwise. Also where a failed check's own
+               revert arrives, with nothing pending and its message to keep. */
+            if (_databaseCheckCts is { } pending)
+            {
+                _databaseCheckCts = null;
+                pending.Cancel();
+                if (StatusText.Text == CheckingStatus)
+                {
+                    StatusText.Text = "";
+                    UpdateStatusText();
+                }
+            }
+            return;
+        }
 
         _fetchCts?.Cancel();
 
-        /* Picking a second database before the first one's CheckEnabledAsync lands used to let
-           whichever finished last win, even for a database the user had already clicked past
-           (E6). Cancelling the previous check's token here, and this call bailing out below if
-           it turns out to be the one that got cancelled, makes only the newest pick able to
-           write _database/_connectionString — same shape as the Overview's load generation
-           (QuerySessionControl.Views.cs). This has to stay below the early-out above: a revert
-           below re-fires this handler with the OLD database, which must hit that early-out and
-           return before it ever reaches here — otherwise the revert's own re-entry would cancel
-           the very check that superseded it.
-
-           Cancelled, never disposed: the superseded check is still awaiting and reads its own
-           token when it wakes, and Token on a disposed source throws — same rule as the
-           Overview's OnSlicerRangeChanged. */
+        /* Only the newest pick may switch the grid (E6). The older check is cancelled, never
+           disposed: it is still awaiting and reads its own token when it wakes, and Token on a
+           disposed source throws — same rule as the Overview's OnSlicerRangeChanged. */
         _databaseCheckCts?.Cancel();
         var cts = new CancellationTokenSource();
         _databaseCheckCts = cts;
 
-        // Check if Query Store is enabled on the new database
         string newConnStr;
+        bool waitStats;
         try
         {
             newConnStr = _serverConnection.GetConnectionString(_credentialService, db);
-        }
-        catch (Exception ex)
-        {
-            StatusText.Text = ex.Message;
-            QsDatabaseBox.SelectedItem = _database; // revert
-            return;
-        }
+            StatusText.Text = CheckingStatus;
 
-        StatusText.Text = "Checking Query Store...";
-
-        try
-        {
-            var (enabled, state, readOnlyReplica) =
-                await QueryStoreCheck(newConnStr, cts.Token);
+            var (enabled, state, readOnlyReplica) = await QueryStoreCheck(newConnStr, cts.Token);
             if (cts.Token.IsCancellationRequested) return; // superseded — the newer pick owns this
 
             if (!enabled)
             {
-                StatusText.Text = readOnlyReplica
+                KeepShownDatabase(readOnlyReplica
                     ? $"{db} is a read-only replica with no Query Store data ({state ?? "unknown"})"
-                    : $"Query Store not enabled on {db} ({state ?? "unknown"})";
-                QsDatabaseBox.SelectedItem = _database; // revert
+                    : $"Query Store not enabled on {db} ({state ?? "unknown"})");
                 return;
             }
+
+            // False on a server without wait stats capture (2016, or turned off), never an error.
+            waitStats = await WaitCaptureCheck(newConnStr, cts.Token);
+            if (cts.Token.IsCancellationRequested) return;
         }
-        catch (OperationCanceledException)
+        catch (Exception) when (cts.Token.IsCancellationRequested)
         {
             return; // superseded — the newer pick owns this
         }
         catch (Exception ex)
         {
-            if (cts.Token.IsCancellationRequested) return; // superseded
-
-            /* Was cut to 60 characters + "..." before display. Trimming to the space available
-               is the display layer's job — the strip clips at its own edge — and pre-cutting
-               here also destroyed the only recovery path: the tooltip the constructor mirrors
-               onto StatusText now carries the full message on hover. Same family as #452. */
-            StatusText.Text = ex.Message;
-            QsDatabaseBox.SelectedItem = _database; // revert
+            /* The full message: the strip clips it at its own edge and the tooltip carries the
+               rest (#452). A cancel nothing here asked for is a failed check like any other. */
+            KeepShownDatabase(ex.Message);
             return;
         }
 
-        SwitchToDatabase(db, newConnStr);
+        SwitchToDatabase(db, newConnStr, waitStats);
+    }
+
+    /// <summary>A pick that cannot be shown: says why, and puts the picker back on what is shown.</summary>
+    private void KeepShownDatabase(string reason)
+    {
+        _databaseCheckCts = null;
+        StatusText.Text = reason;
+        QsDatabaseBox.SelectedItem = _database;
     }
 
     /// <summary>
-    /// Points the grid at another database and drops everything it showed for the old one. The
-    /// grouped root rows are the source a sort or filter rebuilds the visible list from, so they go
-    /// too: left behind, a header click brought the old database's groups back under the new one.
+    /// Points the grid at another database and drops everything it showed or was fetching for the
+    /// old one. The grouped root rows are the source a sort or filter rebuilds the visible list
+    /// from, so they go too: left behind, a header click brought the old database's groups back
+    /// under the new one.
     /// </summary>
-    private void SwitchToDatabase(string db, string newConnStr)
+    private void SwitchToDatabase(string db, string newConnStr, bool supportsWaitStats)
     {
+        _databaseCheckCts = null;
+        /* A fetch started while the check was out read the old connection, and would have added its
+           rows after this cleared them. */
+        DropFetch();
+
         _database = db;
         _connectionString = newConnStr;
         _rows.Clear();
         _filteredRows.Clear();
         _groupedRootRows.Clear();
         LoadButton.IsEnabled = false;
+        SelectToggleButton.Content = "Select All";
+
+        // Empty until the next fetch: a slicer with no buckets fires no range change.
+        if (TimeRangeSlicer.SelectionStart != null)
+            TimeRangeSlicer.LoadData(new List<QueryStoreTimeSlice>(), _lastFetchedOrderBy);
+        _waitHighlightCategory = null;
+        WaitStatsProfile.SetHighlight(null);
+        WaitStatsProfile.SetBarProfile(null);
+        WaitStatsProfile.SetRibbonData(new List<WaitCategoryTimeSlice>());
+        if (_waitStatsSupported != supportsWaitStats)
+        {
+            _waitStatsSupported = supportsWaitStats;
+            ShowWaitStatsSupport();
+        }
+
         /* Query and plan ids (the Search by chips and the panel's id lists) belong to one database:
            the same number names another query, or none, in the next. Left on, the next fetch
            searched the new database for ids from the old one and found nothing, under a chip that
@@ -286,6 +315,19 @@ public partial class QueryStoreGridControl : UserControl
         StatusText.Text = "";
         GridEmptyMessage.IsVisible = false;
         DatabaseChanged?.Invoke(this, db);
+    }
+
+    /// <summary>
+    /// Cancels whatever fetch is running and leaves nothing looking busy. The cancelled run is no
+    /// longer the current one, so it writes nothing when it wakes.
+    /// </summary>
+    private void DropFetch()
+    {
+        _fetchCts?.Cancel();
+        _fetchCts = null;
+        GridLoadingOverlay.IsVisible = false;
+        WaitStatsProfile.SetLoading(false);
+        FetchButton.IsEnabled = true;
     }
 
 
@@ -305,9 +347,15 @@ public partial class QueryStoreGridControl : UserControl
         ["QueryHash"]     = r => r.QueryHash,
         ["PlanHash"]      = r => r.QueryPlanHash,
         ["ModuleName"]    = r => r.ModuleName,
-        ["LastExecuted"]  = r => r.LastExecutedLocal,
+        ["LastExecuted"]  = r => r.LastExecutedLocal, // text operators; comparisons read the date
         ["QueryText"]     = r => r.FullQueryText,
     };
+
+    /// <summary>What a column holds, which says what a filter on it can do.</summary>
+    internal static ColumnFilterKind KindOfColumn(string columnId) =>
+        columnId == "LastExecuted" ? ColumnFilterKind.Date
+        : NumericAccessors.ContainsKey(columnId) ? ColumnFilterKind.Number
+        : ColumnFilterKind.Text;
 
     private static readonly Dictionary<string, Func<QueryStoreRow, double>> NumericAccessors = new()
     {
@@ -366,6 +414,14 @@ public partial class QueryStoreGridControl : UserControl
         ["TotalMemSort"]       = "TotalMemory",
         ["AvgMemSort"]         = "AvgMemory",
     };
+
+    private QueryStoreGroupBy GroupByInBox() =>
+        (GroupByBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() switch
+        {
+            "query-hash" => QueryStoreGroupBy.QueryHash,
+            "module" => QueryStoreGroupBy.Module,
+            _ => QueryStoreGroupBy.None,
+        };
 
     private static void SelectComboByTag(ComboBox box, string tag)
     {
@@ -624,6 +680,10 @@ public class QueryStoreRow : INotifyPropertyChanged
     public double AvgMemSort => Plan.AvgMemoryGrantPages;
 
     public string LastExecutedLocal => TimeDisplayHelper.FormatForDisplay(Plan.LastExecutedUtc, _serverOffset.Minutes);
+
+    /// <summary>The date and time <see cref="LastExecutedLocal"/> shows, in the current display mode.</summary>
+    internal DateTime LastExecutedShown =>
+        TimeDisplayHelper.ConvertForDisplay(Plan.LastExecutedUtc, _serverOffset.Minutes);
 
     public void NotifyTimeDisplayChanged() => OnPropertyChanged(nameof(LastExecutedLocal));
 

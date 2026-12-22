@@ -125,6 +125,7 @@ public partial class QueryStoreGridControl : UserControl
         // Also clear every accumulated server filter and its panel input, then re-fetch.
         _serverFilterState.Clear();
         ResetServerFilterPanelInputs();
+        DropPromotedColumnFilters();
         RebuildChips();
         await FetchPlansForRangeAsync();
     }
@@ -330,7 +331,14 @@ public partial class QueryStoreGridControl : UserControl
         foreach (var (colId, state) in _activeFilters)
         {
             if (!state.IsActive) continue;
-            if (TextAccessors.TryGetValue(colId, out var textAcc))
+            if (colId == "LastExecuted" && ColumnFilterValue.IsComparison(state.Operator))
+            {
+                if (!ColumnFilterValue.TryReadDate(state.Value, out var date, out var precision)) continue;
+                // To the precision typed: "<= 2026-12-21" takes in the whole of that day.
+                var shown = row.LastExecutedShown.Ticks;
+                if (!MatchNumeric(shown - shown % precision.Ticks, state.Operator, date.Ticks)) return false;
+            }
+            else if (TextAccessors.TryGetValue(colId, out var textAcc))
             {
                 if (!MatchText(textAcc(row), state.Operator, state.Value)) return false;
             }
