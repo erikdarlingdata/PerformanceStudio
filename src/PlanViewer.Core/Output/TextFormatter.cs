@@ -300,6 +300,8 @@ public static class TextFormatter
         writer.WriteLine(string.Create(provider, $"  MAXDOP: {ctx.MaxDop}  |  Cost threshold: {ctx.CostThresholdForParallelism}  |  Max memory: {ctx.MaxServerMemoryMB:N0} MB"));
 
         // Database
+        if (ctx.DatabaseNote != null)
+            writer.WriteLine($"  Database: {ctx.DatabaseNote}");
         if (ctx.Database != null)
         {
             var db = ctx.Database;
@@ -334,20 +336,23 @@ public static class TextFormatter
                     writer.WriteLine($"    {n}");
                 }
             }
+        }
 
-            if (db.NonDefaultScopedConfigs.Count > 0)
+        // Scoped configs: inside the database's facts, or beside the note that says there are none
+        var scopedConfigs = ctx.Database?.NonDefaultScopedConfigs ?? ctx.NonDefaultScopedConfigs;
+        var scopedConfigsNote = ctx.Database?.ScopedConfigsNote ?? ctx.ScopedConfigsNote;
+        if (scopedConfigs is { Count: > 0 })
+        {
+            writer.WriteLine("  Non-default scoped configs:");
+            foreach (var sc in scopedConfigs)
             {
-                writer.WriteLine("  Non-default scoped configs:");
-                foreach (var sc in db.NonDefaultScopedConfigs)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    writer.WriteLine($"    {sc.Describe()}");
-                }
+                cancellationToken.ThrowIfCancellationRequested();
+                writer.WriteLine($"    {sc.Describe()}");
             }
-            else if (db.ScopedConfigsNote != null)
-            {
-                writer.WriteLine($"  Database scoped configs: {db.ScopedConfigsNote}");
-            }
+        }
+        else if (scopedConfigsNote != null)
+        {
+            writer.WriteLine($"  Database scoped configs: {scopedConfigsNote}");
         }
 
         writer.WriteLine();

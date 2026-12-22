@@ -236,17 +236,20 @@ public class ParameterSubstitutionTests
         Assert.Equal(1, result.SubstitutionCount);
     }
 
-    [Fact]
-    public void NameInsideADelimitedIdentifierOrComment_IsLeftAlone()
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    [InlineData("\r")]
+    public void NameInsideADelimitedIdentifierOrComment_IsLeftAlone(string newline)
     {
-        var result = ParameterSubstitution.Apply(
-            "SELECT [@0] /* not @0 either */ FROM t -- and not @0\nWHERE a = @0",
-            new List<PlanParameter> { Param("@0", "(1)") });
+        /* A lone CR ends a -- comment too, as seen on SQL Server 2022. */
+        var text = "SELECT [@0] /* not @0 either */ FROM t -- and not @1" + newline + "WHERE a = @0";
 
-        Assert.Equal(
-            "SELECT [@0] /* not @0 either */ FROM t -- and not @0\nWHERE a = 1",
-            result.Text);
+        var result = ParameterSubstitution.Apply(text, new List<PlanParameter> { Param("@0", "(1)") });
+
+        Assert.Equal(text.Replace("a = @0", "a = 1"), result.Text);
         Assert.Equal(1, result.SubstitutionCount);
+        Assert.Equal(new[] { "@0" }, ParameterSubstitution.FindVariableNames(text));
     }
 
     [Fact]

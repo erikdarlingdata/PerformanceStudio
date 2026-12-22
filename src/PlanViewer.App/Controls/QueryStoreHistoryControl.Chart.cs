@@ -113,21 +113,21 @@ public partial class QueryStoreHistoryControl : UserControl
 			HistoryChart.Plot.Axes.Bottom.TickLabelStyle.ForeColor = ScottPlot.Color.FromHex("#E4E6EB");
 			HistoryChart.Plot.Axes.Bottom.TickGenerator = new ScottPlot.TickGenerators.DateTimeAutomatic
 			{
-				LabelFormatter = dt => dt.ToString("HH:mm\nMM/dd")
+				LabelFormatter = dt => dt.ToString("HH:mm\nMM/dd", TimeDisplayHelper.Culture)
 			};
 		}
 		else if (span.TotalDays <= 14)
 		{
 			HistoryChart.Plot.Axes.Bottom.TickGenerator = new ScottPlot.TickGenerators.DateTimeAutomatic
 			{
-				LabelFormatter = dt => dt.ToString("HH:mm\nMM/dd")
+				LabelFormatter = dt => dt.ToString("HH:mm\nMM/dd", TimeDisplayHelper.Culture)
 			};
 		}
 		else
 		{
 			HistoryChart.Plot.Axes.Bottom.TickGenerator = new ScottPlot.TickGenerators.DateTimeAutomatic
 			{
-				LabelFormatter = dt => dt.ToString("MM/dd\nyyyy")
+				LabelFormatter = dt => dt.ToString("MM/dd\nyyyy", TimeDisplayHelper.Culture)
 			};
 		}
 	}

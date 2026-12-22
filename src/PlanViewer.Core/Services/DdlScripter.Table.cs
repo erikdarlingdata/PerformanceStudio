@@ -389,11 +389,17 @@ public static partial class DdlScripter
             if (column.IsSparse)
                 line.Append(" SPARSE");
 
-            /* The catalog keeps the quotes of the function doubled, as the literal wrote them: a quote
-               inside the function reads back as two, and a run of two as four. Seen on SQL Server 2022
-               (16.0.4255). No other version was checked. */
+            /* The catalog holds the function as the server read the literal, not as it was typed: a
+               backslash it holds before a line break is one the server kept, so it is written again as
+               KeepBackslashBreaks says. Quotes are the exception: a quote inside the function reads back
+               as two, and a run of two as four. Seen on SQL Server 2022 (16.0.4255). No other version
+               was checked. */
             if (column.MaskingFunction != null)
-                line.Append($" MASKED WITH (FUNCTION = N'{column.MaskingFunction.Replace("''", "'").Replace("'", "''")}')");
+            {
+                var function = ParameterSubstitution.KeepBackslashBreaks(
+                    column.MaskingFunction.Replace("''", "'").Replace("'", "''"));
+                line.Append($" MASKED WITH (FUNCTION = N'{function}')");
+            }
 
             if (column.IsIdentity)
             {

@@ -8,6 +8,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -144,7 +145,7 @@ public static class ReproScriptBuilder
         {
             sb.AppendLine($"Database: [{CommentSafe(databaseName)}]");
         }
-        sb.AppendLine($"Generated: {(clock ?? TimeProvider.System).GetLocalNow():yyyy-MM-dd HH:mm:ss}");
+        sb.AppendLine($"Generated: {(clock ?? TimeProvider.System).GetLocalNow().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)}");
 
         if (warnings.Count > 0)
         {
@@ -396,7 +397,7 @@ public static class ReproScriptBuilder
                with wrong data */
             var value = string.IsNullOrEmpty(p.CompiledValue) || !IsSafeLiteral(p.CompiledValue)
                 ? "?"
-                : p.CompiledValue;
+                : ParameterSubstitution.KeepBackslashBreaks(p.CompiledValue);
             return $"    {p.Name} = {value}";
         });
 
@@ -599,11 +600,12 @@ public static class ReproScriptBuilder
     }
 
     /// <summary>
-    /// Escapes single quotes in SQL strings for use inside N'...' literals.
+    /// Escapes text for use inside an N'...' literal: quotes, and a backslash before a line break,
+    /// which would otherwise join a comment's next line, such as a WHERE, to the comment.
     /// </summary>
     private static string EscapeSqlString(string value)
     {
-        return value.Replace("'", "''");
+        return ParameterSubstitution.KeepBackslashBreaks(value.Replace("'", "''"));
     }
 
     /// <summary>

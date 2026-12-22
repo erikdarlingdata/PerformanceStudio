@@ -83,7 +83,13 @@ public static class ResultMapper
                 MaxServerMemoryMB = metadata.MaxServerMemoryMB
             };
 
-            if (metadata.Database != null)
+            if (metadata.Database is { Unavailable: true } unread)
+            {
+                result.ServerContext.DatabaseNote = ServerMetadata.NotAvailableNote;
+                result.ServerContext.NonDefaultScopedConfigs = ScopedConfigs(unread);
+                result.ServerContext.ScopedConfigsNote = unread.ScopedConfigsUnavailable ? ServerMetadata.NotReadNote : null;
+            }
+            else if (metadata.Database != null)
             {
                 var dbm = metadata.Database;
                 result.ServerContext.Database = new DatabaseContextResult
@@ -97,18 +103,9 @@ public static class ResultMapper
                     AutoUpdateStats = dbm.IsAutoUpdateStatsOn,
                     AutoUpdateStatsAsync = dbm.IsAutoUpdateStatsAsyncOn,
                     ParameterizationForced = dbm.IsParameterizationForced,
-                    ScopedConfigsNote = dbm.ScopedConfigsUnavailable ? ServerMetadata.NotReadNote : null
+                    ScopedConfigsNote = dbm.ScopedConfigsUnavailable ? ServerMetadata.NotReadNote : null,
+                    NonDefaultScopedConfigs = ScopedConfigs(dbm)
                 };
-
-                foreach (var sc in dbm.NonDefaultScopedConfigs)
-                {
-                    result.ServerContext.Database.NonDefaultScopedConfigs.Add(new ScopedConfigResult
-                    {
-                        Name = sc.Name,
-                        Value = sc.Value,
-                        ValueForSecondary = sc.ValueForSecondary
-                    });
-                }
             }
         }
 
@@ -232,6 +229,11 @@ public static class ResultMapper
 
         return names;
     }
+
+    private static List<ScopedConfigResult> ScopedConfigs(DatabaseMetadata database) =>
+        database.NonDefaultScopedConfigs
+            .Select(sc => new ScopedConfigResult { Name = sc.Name, Value = sc.Value, ValueForSecondary = sc.ValueForSecondary })
+            .ToList();
 
     private static StatementResult MapStatement(
         PlanStatement stmt,

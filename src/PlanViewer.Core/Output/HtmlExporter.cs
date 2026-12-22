@@ -637,7 +637,7 @@ pre.query-text, pre.text-output {
     private static void WriteFooter(StringBuilder sb)
     {
         var year = DateTime.Now.Year;
-        var date = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
+        var date = DateTime.Now.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
         sb.AppendLine("<div class=\"export-footer\">");
         sb.AppendLine($"<div>Exported {date} &mdash; <a href=\"https://github.com/erikdarlingdata/PerformanceStudio\">Performance Studio</a></div>");
         sb.AppendLine($"<div>Copyright &copy; 2019-{year} Darling Data</div>");
