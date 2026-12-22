@@ -120,14 +120,22 @@ public class UiButtonsAndSelectionTests
     [Fact]
     public void AHistoryWithASlicerRangeStartsOnItAndLoadsNothingForTheChoice() => HeadlessUi.Run(() =>
     {
+        var asked = 0;
         var start = new System.DateTime(2026, 1, 1, 0, 0, 0, System.DateTimeKind.Utc);
         var history = new QueryStoreHistoryControl("", "0x1", "select 1;", "master", new ServerUtcOffset(),
-            slicerStartUtc: start, slicerEndUtc: start.AddHours(1));
+            slicerStartUtc: start, slicerEndUtc: start.AddHours(1))
+        {
+            HistoryFetcher = _ =>
+            {
+                asked++;
+                return Task.FromResult(new List<QueryStoreHistoryRow>());
+            },
+        };
         Settle();
 
         Assert.True(history.FindControl<RadioButton>("RangePeriodButton")!.IsChecked);
         Assert.False(history.FindControl<RadioButton>("FullHistoryButton")!.IsChecked);
-        Assert.NotEqual("Loading...", history.FindControl<TextBlock>("StatusText")!.Text);
+        Assert.Equal(0, asked);
     });
 
     /// <summary>The range label is in the body font, and a drag changes its digits.</summary>
