@@ -212,6 +212,14 @@ internal static partial class AdviceContentBuilder
                 continue;
             }
 
+            // A multi-line finding or fix is one block: take its indented lines with it.
+            if (line.StartsWith("  [Critical] ") || line.StartsWith("  [Warning] ")
+                || line.StartsWith("  [Info] ") || line.StartsWith("    Fix: "))
+            {
+                while (i + 1 < lines.Length && lines[i + 1].StartsWith(TextFormatter.ContinuationIndent))
+                    line += "\x1F" + lines[++i].TrimEnd('\r')[TextFormatter.ContinuationIndent.Length..];
+            }
+
             // Warning lines: [Critical], [Warning], [Info] — with left accent border
             if (line.Contains("[Critical]"))
             {

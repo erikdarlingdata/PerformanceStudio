@@ -106,7 +106,6 @@ public static class TextFormatter
                 CollectNodeTimings(stmt.OperatorTree, nodeTimings, cancellationToken);
 
                 var topNodes = nodeTimings
-                    .Where(t => t.OwnCpuMs > 0 || t.OwnElapsedMs > 0)
                     .OrderByDescending(t => Math.Max(t.OwnCpuMs, t.OwnElapsedMs))
                     .Take(5)
                     .ToList();
@@ -204,9 +203,9 @@ public static class TextFormatter
                         ? $" (up to {(w.MaxBenefitPercent.Value >= 100 ? w.MaxBenefitPercent.Value.ToString("N0", provider) : w.MaxBenefitPercent.Value.ToString("N1", provider))}% benefit)"
                         : "";
                     var legacyTag = w.IsLegacy ? " [legacy]" : "";
-                    writer.WriteLine($"  [{w.Severity}] {w.Type}{SourceTag(w.Source)}{legacyTag}{SuppressedTag(w)}{benefitTag}: {EscapeNewlines(w.Message)}");
+                    writer.WriteLine($"  [{w.Severity}] {w.Type}{SourceTag(w.Source)}{legacyTag}{SuppressedTag(w)}{benefitTag}: {IndentContinuationLines(w.Message)}");
                     if (!string.IsNullOrEmpty(w.ActionableFix))
-                        writer.WriteLine($"    Fix: {EscapeNewlines(w.ActionableFix)}");
+                        writer.WriteLine($"    Fix: {IndentContinuationLines(w.ActionableFix)}");
                 }
             }
 
@@ -393,7 +392,7 @@ public static class TextFormatter
                     var benefitTag = item.Benefit.HasValue
                         ? $" (up to {(item.Benefit.Value >= 100 ? item.Benefit.Value.ToString("N0", provider) : item.Benefit.Value.ToString("N1", provider))}% benefit)"
                         : "";
-                    writer.WriteLine($"  [{item.Severity}] {item.Operator}{SourceTag(item.Source)}{legacyTag}{item.SuppressedTag}{benefitTag}: {EscapeNewlines(item.Data)}");
+                    writer.WriteLine($"  [{item.Severity}] {item.Operator}{SourceTag(item.Source)}{legacyTag}{item.SuppressedTag}{benefitTag}: {IndentContinuationLines(item.Data)}");
                 }
                 writer.WriteLine($"  -> {group.Key.Item2}");
             }
@@ -407,7 +406,7 @@ public static class TextFormatter
                     var benefitTag = item.Benefit.HasValue
                         ? $" (up to {(item.Benefit.Value >= 100 ? item.Benefit.Value.ToString("N0", provider) : item.Benefit.Value.ToString("N1", provider))}% benefit)"
                         : "";
-                    writer.WriteLine($"  [{item.Severity}] {item.Operator}{SourceTag(item.Source)}{legacyTag}{item.SuppressedTag}{benefitTag}: {EscapeNewlines(full)}");
+                    writer.WriteLine($"  [{item.Severity}] {item.Operator}{SourceTag(item.Source)}{legacyTag}{item.SuppressedTag}{benefitTag}: {IndentContinuationLines(full)}");
                 }
             }
         }
@@ -434,11 +433,6 @@ public static class TextFormatter
     }
 
     /// <summary>
-    /// Replaces newlines with unit separator (U+001F) so multi-line warning messages
-    /// survive the top-level line split in AdviceContentBuilder.Build().
-    /// CreateWarningBlock splits on U+001F to restore the internal structure.
-    /// </summary>
-    /// <summary>
     /// #436: marks the warnings SQL Server itself put in the plan, so they read differently from our
     /// inferences. Only the engine's are tagged — they are the minority and the ones carrying extra
     /// authority, and tagging all of them would just be noise on every line.
@@ -451,10 +445,21 @@ public static class TextFormatter
         w.IsSuppressed
             ? string.IsNullOrWhiteSpace(w.SuppressionReason)
                 ? " [suppressed]"
-                : $" [suppressed: {EscapeNewlines(w.SuppressionReason)}]"
+                : $" [suppressed: {IndentContinuationLines(w.SuppressionReason)}]"
             : "";
 
-    private static string EscapeNewlines(string text) => text.Replace('\n', '\x1F');
+    /// <summary>
+    /// What the second and later lines of a multi-line finding start with. It is deeper than any
+    /// line the report writes after a finding, so AdviceContentBuilder can tell where one ends.
+    /// </summary>
+    public const string ContinuationIndent = "      ";
+
+    /// <summary>
+    /// Gives a multi-line message real line breaks, with its later lines indented under the finding.
+    /// Every reader of this report (terminal, saved file, MCP, HTML export) shows the text as is.
+    /// </summary>
+    private static string IndentContinuationLines(string text) =>
+        text.Replace("\r\n", "\n").Replace("\n", Environment.NewLine + ContinuationIndent);
 
     private static void CollectNodeTimings(
         OperatorResult node,
@@ -472,18 +477,10 @@ public static class TextFormatter
             var ownCpu = node.OwnCpuMs ?? 0;
             var ownElapsed = node.OwnElapsedMs ?? 0;
 
-            // When CPU data is available, only include operators that did real CPU work.
-            // Row-mode elapsed with 0 CPU is a cumulative timing artifact, not real work.
-            if (node.ActualCpuMs.HasValue)
-            {
-                if (ownCpu > 0)
-                    timings.Add((node, ownCpu, ownElapsed));
-            }
-            else if (ownElapsed > 0)
-            {
-                // No CPU data (estimated plans) — fall back to elapsed only
-                timings.Add((node, 0, ownElapsed));
-            }
+            // Own elapsed with no own CPU counts too: the children are already subtracted, so it
+            // is time this operator spent waiting (a seek blocked on a lock, for one).
+            if (ownCpu > 0 || ownElapsed > 0)
+                timings.Add((node, ownCpu, ownElapsed));
         }
 
         foreach (var child in node.Children)
