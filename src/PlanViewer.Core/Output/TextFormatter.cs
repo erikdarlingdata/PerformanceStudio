@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using PlanViewer.Core.Services;
 
 namespace PlanViewer.Core.Output;
 
@@ -72,11 +73,10 @@ public static class TextFormatter
             if (stmt.DegreeOfParallelism > 0)
             {
                 var dopLine = string.Create(provider, $"DOP: {stmt.DegreeOfParallelism}");
-                if (stmt.QueryTime != null && stmt.QueryTime.ElapsedTimeMs > 0
-                    && stmt.QueryTime.CpuTimeMs > 0 && stmt.DegreeOfParallelism > 1)
+                if (stmt.QueryTime != null && BenefitScorer.ParallelEfficiencyPercent(
+                        stmt.QueryTime.CpuTimeMs, stmt.QueryTime.ExternalWaitMs,
+                        stmt.QueryTime.ElapsedTimeMs, stmt.DegreeOfParallelism) is { } efficiency)
                 {
-                    var speedup = (double)stmt.QueryTime.CpuTimeMs / stmt.QueryTime.ElapsedTimeMs;
-                    var efficiency = Math.Clamp((speedup - 1.0) / (stmt.DegreeOfParallelism - 1.0) * 100.0, 0, 100);
                     dopLine += string.Create(provider, $" ({efficiency:N0}% efficient)");
                 }
                 writer.WriteLine(dopLine);

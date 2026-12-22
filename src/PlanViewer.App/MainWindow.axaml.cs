@@ -182,7 +182,7 @@ public partial class MainWindow : Window
         }, RoutingStrategies.Tunnel);
 
         // Accept command-line argument or restore previously open plans
-        OpenFromStartupArgs(Environment.GetCommandLineArgs());
+        OpenFromStartupArgs(SingleInstance.StartupArguments ?? []);
 
         // Start MCP server if enabled in settings.
         // Not in the test host (#451): this reads the user's real ~/.planview settings and,
@@ -193,7 +193,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Routes the file handed over on the command line — a double-clicked file association, or
+    /// Routes the files handed over on the command line — a double-clicked file association, or
     /// "PerformanceStudio.exe path" from a shell. Split from the constructor so the routing can
     /// be tested with an argv of the test's choosing.
     ///
@@ -228,7 +228,8 @@ public partial class MainWindow : Window
            this only changes the cold start. The restore's new-tab fallback stays out of the
            way when a file is about to open — a stray empty scratch tab beside the file the
            user asked for is nobody's intent. */
-        var hasFileArg = args.Length > 1 && File.Exists(args[1]);
+        var files = args.Skip(1).Where(File.Exists).ToList();
+        var hasFileArg = files.Count > 0;
 
         if (SingleInstance.IsSecondaryInstance)
         {
@@ -247,8 +248,9 @@ public partial class MainWindow : Window
             RestoreOpenPlans(createFallbackTab: !hasFileArg);
         }
 
-        if (hasFileArg)
-            OpenFileByExtension(args[1]);
+        // In the order given, so the last one is the one selected.
+        foreach (var file in files)
+            OpenFileByExtension(file);
     }
 
     private void StartPipeServer()
@@ -258,22 +260,42 @@ public partial class MainWindow : Window
         var token = _pipeCts.Token;
         Task.Run(() => SingleInstance.ListenAsync(
             () => SingleInstance.CreatePipeServer(),
-            async line =>
-            {
-                /* Classified out here rather than inside the UI dispatch on purpose:
-                   Classify calls File.Exists, and a dead UNC path can block for
-                   seconds — that wait belongs on this pipe task, not the dispatcher. */
-                var kind = SingleInstance.Classify(line);
-                if (kind != SingleInstance.PipeMessage.Ignore)
-                {
-                    await Dispatcher.UIThread.InvokeAsync(() =>
-                        DispatchPipeMessage(kind, line!));
-                }
-            },
+            ReceivePipeLine,
             SingleInstance.PipeReadLimit,
             token,
             // Off Windows the pipe is a socket file, which can be removed under a running window.
             socketFile: () => SingleInstance.PipeAddress(SingleInstance.PipeName)), token);
+    }
+
+    /// <summary>
+    /// Takes one line from the pipe, on the listener's task. It queues the work for the UI
+    /// thread and does not wait for it, so the next sender is taken while a plan loads or the
+    /// window is still starting. The queue keeps the order of arrival, and a line that comes
+    /// while the constructor restores the session is acted on after it.
+    /// </summary>
+    internal Task ReceivePipeLine(string? line)
+    {
+        /* Classified out here rather than inside the UI dispatch on purpose:
+           Classify calls File.Exists, and a dead UNC path can block for
+           seconds — that wait belongs on this pipe task, not the dispatcher. */
+        var kind = SingleInstance.Classify(line);
+        if (kind != SingleInstance.PipeMessage.Ignore)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                // Nothing awaits this, so an exception here would end the app.
+                try
+                {
+                    DispatchPipeMessage(kind, line!);
+                }
+                catch (Exception ex)
+                {
+                    CrashLogger.Write("MainWindow.ReceivePipeLine", ex);
+                }
+            });
+        }
+
+        return Task.CompletedTask;
     }
 
     /// <summary>

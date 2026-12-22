@@ -33,6 +33,8 @@ public class StatementRow
     public int Index { get; set; }
     public string QueryText { get; set; } = "";
     public string FullQueryText { get; set; } = "";
+    /// <summary>False when the plan records no times for the statement: its CPU and Elapsed cells are empty.</summary>
+    public bool HasTimes { get; set; }
     public long CpuMs { get; set; }
     public long ElapsedMs { get; set; }
     public long UdfMs { get; set; }
@@ -43,8 +45,8 @@ public class StatementRow
 
     // Display helpers. The duration ladder this grid used to carry privately is now
     // MetricFormatter's, so the panels and tooltips scale the same numbers the same way.
-    public string CpuDisplay => MetricFormatter.FormatDuration(CpuMs);
-    public string ElapsedDisplay => MetricFormatter.FormatDuration(ElapsedMs);
+    public string CpuDisplay => HasTimes ? MetricFormatter.FormatDuration(CpuMs) : "";
+    public string ElapsedDisplay => HasTimes ? MetricFormatter.FormatDuration(ElapsedMs) : "";
     public string UdfDisplay => UdfMs > 0 ? MetricFormatter.FormatDuration(UdfMs) : "";
     public string CostDisplay => EstCost > 0 ? MetricFormatter.FormatCost(EstCost) : "";
 }

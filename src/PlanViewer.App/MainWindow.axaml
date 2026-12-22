@@ -59,10 +59,11 @@
 
                      The rail stays on this one, unlike the session toolbar's: dragging it is the
                      affordance that says there are more tabs off-screen. Auto, so there is a rail
-                     only when the tabs do not fit, and AllowAutoHide off (#924), so that rail has
-                     a row of its own under the headers. App.axaml runs scrollbars as overlay
-                     auto-hide, and an overlay rail here lay across the bottom of the headers,
-                     through the selected-tab underline. -->
+                     only when the tabs do not fit. AllowAutoHide is off (#924), so that rail has a
+                     row of its own under the headers, and the strip is one rail row taller while
+                     the tabs overflow. The overlay auto-hide rail that App.axaml sets for the
+                     rest of the app takes no row, and here it would lie across the bottom of the
+                     headers, through the selected-tab underline. -->
                 <TabControl.Template>
                     <ControlTemplate TargetType="TabControl">
                         <Border Background="{TemplateBinding Background}"

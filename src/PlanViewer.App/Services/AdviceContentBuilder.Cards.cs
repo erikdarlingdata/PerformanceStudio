@@ -105,14 +105,24 @@ internal static partial class AdviceContentBuilder
         {
             Chip(Plural(summary.TotalStatements, "statement"), AccentTokenBrush)
         };
-        if (summary.CriticalWarnings > 0)
-            stats.Add(Chip($"{summary.CriticalWarnings:N0} critical", CriticalBrush));
-        var nonCritical = Math.Max(0, summary.TotalWarnings - summary.CriticalWarnings);
-        if (nonCritical > 0)
-            stats.Add(Chip(Plural(nonCritical, "warning"), WarningBrush));
+        /* The counts the cards below are built from, so the strip is their sum: suppressed findings
+           out, info findings apart from warnings (#917). */
+        var live = analysis.Statements
+            .SelectMany(CollectFindings)
+            .Where(f => !f.Warning.IsSuppressed)
+            .ToList();
+        var critical = live.Count(f => IsSeverity(f.Warning.Severity, "Critical"));
+        var warning = live.Count(f => IsSeverity(f.Warning.Severity, "Warning"));
+        var info = live.Count - critical - warning;
+        if (critical > 0)
+            stats.Add(Chip($"{critical:N0} critical", CriticalBrush));
+        if (warning > 0)
+            stats.Add(Chip(Plural(warning, "warning"), WarningBrush));
+        if (info > 0)
+            stats.Add(Chip($"{info:N0} info", SeverityBrush("Info")));
         if (summary.MissingIndexes > 0)
             stats.Add(Chip(Plural(summary.MissingIndexes, "missing index", "missing indexes"), MissingIndexTokenBrush));
-        if (summary.TotalWarnings == 0 && summary.MissingIndexes == 0)
+        if (live.Count == 0 && summary.MissingIndexes == 0)
             stats.Add(Chip("nothing flagged", QuietTextBrush));
         stats.Add(Chip(summary.HasActualStats ? "actual stats" : "estimated plan", QuietTextBrush));
         body.Children.Add(ChipRow(stats));

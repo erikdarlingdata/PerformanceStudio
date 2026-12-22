@@ -28,22 +28,21 @@ internal static partial class AdviceContentBuilder
         };
 
         int pos = 0;
-        var text = line.TrimStart();
-        while (pos < text.Length)
+        while (pos < line.Length)
         {
-            if (!char.IsLetterOrDigit(text[pos]) && text[pos] != '_')
+            if (!char.IsLetterOrDigit(line[pos]) && line[pos] != '_')
             {
                 int start = pos;
-                while (pos < text.Length && !char.IsLetterOrDigit(text[pos]) && text[pos] != '_')
+                while (pos < line.Length && !char.IsLetterOrDigit(line[pos]) && line[pos] != '_')
                     pos++;
-                tb.Inlines!.Add(new Run(text[start..pos]) { Foreground = ValueBrush });
+                tb.Inlines!.Add(new Run(line[start..pos]) { Foreground = ValueBrush });
                 continue;
             }
 
             int wordStart = pos;
-            while (pos < text.Length && (char.IsLetterOrDigit(text[pos]) || text[pos] == '_'))
+            while (pos < line.Length && (char.IsLetterOrDigit(line[pos]) || line[pos] == '_'))
                 pos++;
-            var word = text[wordStart..pos];
+            var word = line[wordStart..pos];
 
             if (SqlKeywords.Contains(word))
                 tb.Inlines!.Add(new Run(word) { Foreground = SqlKeywordBrush, FontWeight = FontWeight.SemiBold });

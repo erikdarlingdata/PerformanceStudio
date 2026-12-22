@@ -318,12 +318,16 @@ public static partial class PlanAnalyzer
     private static void Rule08_ParallelThreadSkew(PlanNode node, PlanStatement stmt, AnalyzerConfig cfg)
     {
         // Rule 8: Parallel thread skew (actual plans with per-thread stats)
+        // A serial operator inside a parallel plan runs on one thread by design: nothing to skew.
+        if (!node.Parallel) return;
+
         // Only warn when there are enough rows to meaningfully distribute across threads
         // Filter out thread 0 (coordinator) which typically does 0 rows in parallel operators
         if (!cfg.IsRuleDisabled(8) && node.PerThreadStats.Count > 1)
         {
             var workerThreads = node.PerThreadStats.Where(t => t.ThreadId > 0).ToList();
-            if (workerThreads.Count < 2) workerThreads = node.PerThreadStats; // fallback
+            // One worker thread has nothing to be skewed against: a Gather Streams above it always puts out its rows on one.
+            if (workerThreads.Count < 2) return;
             var totalRows = workerThreads.Sum(t => t.ActualRows);
             var minRowsForSkew = workerThreads.Count * 1000;
             if (totalRows >= minRowsForSkew)

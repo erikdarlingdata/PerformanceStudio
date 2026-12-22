@@ -477,14 +477,14 @@ public partial class MainWindow : Window
     /// <summary>
     /// Reads a .sql file and works out the encoding a save must write it back in.
     ///
-    /// <para>A byte order mark decides it, as before (null for none). A file with no mark that
-    /// starts as UTF-16 text does is read as UTF-16, and its encoding writes no mark. Any other
-    /// file with no mark is UTF-8 when its bytes are valid UTF-8, and then the encoding stays
-    /// null so a save writes UTF-8 without a mark, as it always did. When the bytes are not valid UTF-8 the file is
-    /// an ANSI file (older SSMS and other Windows tools write them): it is read with the
-    /// system ANSI code page and that encoding is returned, so the save writes the same bytes
-    /// back. Reading it as UTF-8 turned every accented letter and curly quote into U+FFFD, and
-    /// the save then wrote the replacement characters over the user's only copy.</para>
+    /// <para>A byte order mark decides it. A file with no mark that starts as UTF-16 text does
+    /// is read as UTF-16, and its encoding writes no mark. Any other file with no mark is UTF-8
+    /// when its bytes are valid UTF-8, and then the encoding is null, so a save writes UTF-8
+    /// without a mark. When the bytes are not valid UTF-8 the file is an ANSI file (older SSMS
+    /// and other Windows tools write them): it is read with the system ANSI code page and that
+    /// encoding is returned, so the save writes the same bytes back. Read as UTF-8, every
+    /// accented letter and curly quote would become U+FFFD, and the save would write those over
+    /// the user's only copy.</para>
     /// </summary>
     internal static string ReadSqlText(string filePath, out Encoding? encoding) =>
         DecodeSqlText(File.ReadAllBytes(filePath), out encoding);
