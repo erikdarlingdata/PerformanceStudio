@@ -262,7 +262,7 @@ public partial class QuerySessionControl : UserControl
             RefreshEmptyState();
         };
 
-        // Focus the editor when the control is attached to the visual tree
+        // Focus the editor, or the plan or view in its place, when the control is attached to the visual tree
         // Re-install TextMate if it was disposed on detach (tab switching disposes it)
         AttachedToVisualTree += (_, _) =>
         {
@@ -275,7 +275,7 @@ public partial class QuerySessionControl : UserControl
                same in a real window on Avalonia 11 and 12, invisible headlessly because no
                arbitration runs there). One Loaded-priority hop later the layout pass is done and
                the editor's claim sticks. */
-            Dispatcher.UIThread.Post(FocusEditor, DispatcherPriority.Loaded);
+            Dispatcher.UIThread.Post(FocusShown, DispatcherPriority.Loaded);
 
             /* The empty state's recent plans come off the owning window, which a session built
                moments ago cannot see yet. Attaching is when it can. */

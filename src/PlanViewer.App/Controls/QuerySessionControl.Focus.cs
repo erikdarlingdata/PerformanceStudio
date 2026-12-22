@@ -30,6 +30,13 @@ public partial class QuerySessionControl : UserControl
             || !FocusIsNowhere(window))
             return;
 
+        FocusShown();
+    }
+
+    /// <summary>Gives the focus to what the session shows: the editor, or the whole of a tab or
+    /// a view.</summary>
+    private void FocusShown()
+    {
         var shown = _surface switch
         {
             SessionSurface.Documents => SelectedDocument?.Content as Control,
