@@ -11,8 +11,8 @@ using PlanViewer.App;
 namespace PlanViewer.Core.Tests;
 
 /// <summary>
-/// #836: off Windows, .NET scopes a named mutex to the shell session unless it is told otherwise,
-/// so a start from the desktop menu and a start from a terminal both believed they were first. One
+/// #836: off Windows, a start from the desktop menu and a start from a terminal are in different
+/// shell sessions, and both believed they were first. One
 /// process cannot show that, so each test here runs the test assembly a second time, in a session
 /// of its own (<c>setsid</c>), where it runs only <see cref="RunsAsTheSecondProcess"/>. Linux only:
 /// macOS has no <c>setsid</c> command and no CI leg, and Windows sessions cannot be made this way.
@@ -26,20 +26,7 @@ public class SingleInstanceSessionTests
 
     private const string HoldRole = "hold";
     private const string SendRole = "send";
-
-    /// <summary>The reason for the rest of this class: what a name with no prefix does here.</summary>
-    [Fact]
-    public void AnUnprefixedMutexIsNotSeenFromAnotherSession()
-    {
-        Assert.SkipUnless(OperatingSystem.IsLinux(), "needs setsid");
-        var name = UniqueMutexName();
-        using var other = SecondProcess.Start(HoldRole, name);
-        var report = other.ReadReport();
-
-        using var mine = new Mutex(initiallyOwned: false, name + "_plain", out var createdNew);
-
-        Assert.True(createdNew, $"session {CurrentSession()} saw the plain mutex. Other process: {report}");
-    }
+    private const string ServeRole = "serve";
 
     [Fact]
     public void ASlotHeldInAnotherSessionIsSeenAndIsFreeAgainAfterACrash()
@@ -49,6 +36,7 @@ public class SingleInstanceSessionTests
         using var other = SecondProcess.Start(HoldRole, name);
         var report = other.ReadReport();
         Assert.Contains("secondary=False", report);
+        AssertFromAnotherSession(report);
 
         try
         {
@@ -73,7 +61,7 @@ public class SingleInstanceSessionTests
     {
         Assert.SkipUnless(OperatingSystem.IsLinux(), "needs setsid");
         var cancellationToken = TestContext.Current.CancellationToken;
-        var pipeName = $"{SingleInstance.PipeName}_{Guid.NewGuid().ToString("N")[..8]}";
+        var pipeName = UniquePipeName();
         var otherTemp = Directory.CreateTempSubdirectory("ps-other-temp-");
 
         try
@@ -85,6 +73,7 @@ public class SingleInstanceSessionTests
             var report = other.ReadReport();
 
             Assert.True(report.Contains("sent=True"), report);
+            AssertFromAnotherSession(report);
             Assert.Equal(
                 SingleInstance.ActivateSentinel,
                 await received.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken));
@@ -126,22 +115,38 @@ public class SingleInstanceSessionTests
     }
 
     [Fact]
-    public void ProbeWhatTheMutexConstructorDoesWithAFolderItCannotUse()
+    public async Task APipeOwnerThatWasKilledLeavesItsSocketAndTheNextServerBindsAnyway()
     {
         Assert.SkipUnless(OperatingSystem.IsLinux(), "needs setsid");
-        var asFile = Directory.CreateTempSubdirectory("ps-probe-");
-        var noAccess = Directory.CreateTempSubdirectory("ps-probe-");
-        File.WriteAllText(Path.Combine(asFile.FullName, ".dotnet"), "");
-        Directory.CreateDirectory(Path.Combine(noAccess.FullName, ".dotnet"), UnixFileMode.None);
-        var reports = new StringBuilder();
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var pipeName = UniquePipeName();
+        var socket = Path.Combine(SingleInstance.UserFolder(), pipeName);
 
-        foreach (var folder in new[] { asFile, noAccess })
+        using var other = SecondProcess.Start(ServeRole, pipeName);
+        other.ReadReport();
+        other.Kill(); // SIGKILL: the socket file is not removed
+
+        try
         {
-            using var other = SecondProcess.Start("probe", UniqueMutexName(), ("XDG_RUNTIME_DIR", folder.FullName));
-            reports.AppendLine(other.ReadReport());
-        }
+            Assert.True(File.Exists(socket), "the killed owner was to leave its socket behind");
 
-        Assert.Fail(reports.ToString());
+            using var server = SingleInstance.CreatePipeServer(pipeName);
+            var received = ReceiveOneLineAsync(server, cancellationToken);
+            using (var client = SingleInstance.CreatePipeClient(pipeName))
+            {
+                await client.ConnectAsync(5000, cancellationToken);
+                using var writer = new StreamWriter(client);
+                await writer.WriteLineAsync(SingleInstance.ActivateSentinel);
+            }
+
+            Assert.Equal(
+                SingleInstance.ActivateSentinel,
+                await received.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken));
+        }
+        finally
+        {
+            File.Delete(socket);
+        }
     }
 
     /// <summary>The other end of the tests above. Skipped unless one of them started this process.</summary>
@@ -154,33 +159,22 @@ public class SingleInstanceSessionTests
         var name = Environment.GetEnvironmentVariable(NameVariable)!;
         var reportPath = Environment.GetEnvironmentVariable(ReportVariable)!;
 
-        if (role == "probe")
+        if (role == ServeRole)
         {
-            var results = new StringBuilder($"runtime={Environment.Version}");
-            for (var launch = 1; launch <= 2; launch++)
-            {
-                try
-                {
-                    var mutex = SingleInstance.CreateSlotMutex(name, out var createdNew);
-                    results.Append($" launch{launch}: createdNew={createdNew}");
-                }
-                catch (Exception ex)
-                {
-                    results.Append($" launch{launch}: {ex.GetType().Name}: {ex.Message}");
-                }
-            }
+            using var server = SingleInstance.CreatePipeServer(name);
+            Report(reportPath, $"session={CurrentSession()} serving");
 
-            Report(reportPath, results.ToString());
+            // Holds the pipe until the test kills this process.
+            Thread.Sleep(TimeSpan.FromSeconds(60));
             return;
         }
 
         if (role == HoldRole)
         {
-            using var plain = new Mutex(initiallyOwned: true, name + "_plain", out _);
             PlanViewer.App.Program.ClaimSlotForNewInstance(name);
             Report(reportPath, $"session={CurrentSession()} secondary={SingleInstance.IsSecondaryInstance}");
 
-            // Holds both until the test kills this process. The limit is for a test that dies first.
+            // Holds the slot until the test kills this process. The limit is for a test that dies first.
             Thread.Sleep(TimeSpan.FromSeconds(60));
             return;
         }
@@ -210,6 +204,14 @@ public class SingleInstanceSessionTests
 
     private static string UniqueMutexName() =>
         $"{SingleInstance.MutexName}_session_{Guid.NewGuid():N}";
+
+    /// <summary>Short, because the whole socket path has to fit in about 100 bytes.</summary>
+    private static string UniquePipeName() =>
+        $"{SingleInstance.PipeName}_{Guid.NewGuid().ToString("N")[..8]}";
+
+    /// <summary>Without this the tests would pass without ever leaving the session.</summary>
+    private static void AssertFromAnotherSession(string report) =>
+        Assert.DoesNotContain($"session={CurrentSession()} ", report);
 
     /// <summary>The session id from <c>/proc/self/stat</c>: the fourth field after the process name.</summary>
     private static string CurrentSession()

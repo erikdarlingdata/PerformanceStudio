@@ -1,9 +1,12 @@
 using System;
+using System.Formats.Tar;
 using System.IO;
 using System.IO.Pipes;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace PlanViewer.App;
 
@@ -37,14 +40,14 @@ internal static class SingleInstance
     /// <summary>
     /// The pipe every Studio sender and receiver has always shared — also written by the
     /// SSMS extension's AppLauncher, which is why the name can never change casually. It is
-    /// the whole name on Windows. Elsewhere see <see cref="PipeAddress"/>.
+    /// the whole name on Windows. Elsewhere see <see cref="PipeAddress"/> and <see cref="UserFolder"/>.
     /// </summary>
     internal const string PipeName = "SQLPerformanceStudio_OpenFile";
 
     /// <summary>
     /// Unprefixed, so it lands in the default per-user-session <c>Local\</c> namespace on
     /// Windows — two users (or two RDP sessions) each get their own instance. Elsewhere the
-    /// scope is wider than the name says, see <see cref="CreateSlotMutex"/>. Distinct from Lite's
+    /// slot is a lock file and one per user, see <see cref="TryClaimSlot"/>. Distinct from Lite's
     /// <c>PerformanceMonitorLite_SingleInstance</c>; the two apps must never see each other.
     /// </summary>
     internal const string MutexName = "SQLPerformanceStudio_SingleInstance";
@@ -93,40 +96,118 @@ internal static class SingleInstance
     /// </summary>
     internal const string ActivateSentinel = "::activate::";
 
+    /// <summary>How long a connected sender has to send its line before the next one is served.</summary>
+    internal static readonly TimeSpan PipeReadLimit = TimeSpan.FromSeconds(5);
+
+    private static readonly TimeSpan FirstRetryDelay = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan LongestRetryDelay = TimeSpan.FromMinutes(1);
+
+    private const UnixFileMode OwnerOnly =
+        UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+
     /// <summary>
-    /// Creates or opens the mutex that is the single-instance slot, and takes it when it is new.
+    /// Takes the single-instance slot. The result holds it until it is disposed or the process
+    /// ends. Null means another process holds it. Throws where the slot cannot be used at all.
     ///
-    /// <para><b>Windows</b> keeps the plain name in its default scope: the installed release and
-    /// the next one have to see each other during an update.</para>
+    /// <para><b>Windows</b> uses a named mutex under the plain name in its default scope: the
+    /// installed release and the next one have to see each other during an update.</para>
     ///
-    /// <para><b>Linux and macOS</b> (#836): .NET scopes a plain name to the shell session there,
-    /// so a start from the desktop menu and a start from a terminal each found the slot free and
-    /// then both wrote the same settings and scratch files. The options widen it to all of this
-    /// user's sessions and keep it apart from every other user's. A killed owner does not keep
-    /// the slot: .NET sees that no process has the mutex's file open any more and starts it
-    /// again.</para>
+    /// <para><b>Linux and macOS</b> (#836, #848) lock a file in <see cref="UserFolder"/>. A named
+    /// mutex is not used there: .NET 10 builds the folder for it from <c>XDG_RUNTIME_DIR</c> or
+    /// <c>HOME</c> on Linux and from <c>TMPDIR</c> on macOS, so two sessions of one user can get two
+    /// slots. A killed owner does not keep the slot, because the kernel drops its lock.</para>
     /// </summary>
-    internal static Mutex CreateSlotMutex(string name, out bool createdNew) =>
-        OperatingSystem.IsWindows()
-            ? new Mutex(initiallyOwned: true, name, out createdNew)
-            : new Mutex(
-                initiallyOwned: true,
-                name,
-                new NamedWaitHandleOptions { CurrentUserOnly = true, CurrentSessionOnly = false },
-                out createdNew);
+    /// <param name="name">The slot's name.</param>
+    /// <param name="folder">Where the lock file goes off Windows, <see cref="UserFolder"/> when null.</param>
+    internal static IDisposable? TryClaimSlot(string name, string? folder = null)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var mutex = new Mutex(initiallyOwned: true, name, out var createdNew);
+            if (createdNew)
+                return mutex;
+
+            /* Another process owns it. Close our handle right away: if this launch ends up
+               running anyway (the pipe fallback in Program), a lingering handle would keep the
+               kernel object alive after the real owner exits, and a THIRD launch would then
+               see the name taken with nobody serving the pipe behind it. */
+            mutex.Dispose();
+            return null;
+        }
+
+        folder ??= UserFolder();
+        RequirePrivateFolder(folder);
+
+        try
+        {
+            // FileShare.None is an exclusive flock here. The file stays when the owner exits.
+            return new FileStream(
+                Path.Combine(folder, name + ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (IOException ex) when (ex.HResult == LockHeldError)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>EWOULDBLOCK, which .NET gives as the HResult when another process holds the lock.</summary>
+    private static int LockHeldError => OperatingSystem.IsLinux() ? 11 : 35;
+
+    /// <summary>
+    /// The folder, off Windows, for the pipe's socket and the slot's lock file. The path is fixed
+    /// and ends in the user id, so every session of one user gets the same one, whatever its
+    /// <c>TMPDIR</c> or <c>XDG_RUNTIME_DIR</c> says. It is short: a socket path can have 104 bytes
+    /// on macOS.
+    /// </summary>
+    internal static string UserFolder() => $"/tmp/SQLPerformanceStudio-{GetEffectiveUserId()}";
+
+    /// <summary>
+    /// Creates <paramref name="folder"/> when it is missing, and throws <see cref="IOException"/>
+    /// unless it is then a real directory, owned by this user, that only this user has rights to.
+    /// A directory of this user's own with other mode bits is set to 0700. A link, or anything
+    /// another user owns, is left as it is and not used.
+    /// </summary>
+    [UnsupportedOSPlatform("windows")]
+    private static void RequirePrivateFolder(string folder)
+    {
+        // Leaves an existing entry as it is.
+        Directory.CreateDirectory(folder, OwnerOnly);
+
+        /* .NET has no call that returns a file's owner, but its tar writer records it. One entry
+           is one lstat, so the type, owner and mode are read together and a link is seen as a
+           link. Trying a chmod instead would not do: it succeeds for root on any user's folder. */
+        using var archive = new MemoryStream();
+        using (var writer = new TarWriter(archive, TarEntryFormat.Gnu, leaveOpen: true))
+            writer.WriteEntry(folder, "folder");
+        archive.Position = 0;
+        using var reader = new TarReader(archive);
+        var entry = reader.GetNextEntry()!;
+
+        if (entry.EntryType != TarEntryType.Directory || unchecked((uint)entry.Uid) != GetEffectiveUserId())
+            throw new IOException($"{folder} is not a directory owned by this user");
+
+        // /tmp is sticky, so no other user can put something else where this user's directory is.
+        if (entry.Mode != OwnerOnly)
+            File.SetUnixFileMode(folder, OwnerOnly);
+    }
 
     /// <summary>
     /// What both ends of the pipe open for <paramref name="pipeName"/>, scoped like the slot:
     /// one per user, shared by all of that user's sessions.
     ///
-    /// <para>Windows takes the name as it is. Elsewhere the pipe is a socket file, and .NET puts a
-    /// bare name in the temp folder. That folder is often shared by every user, where the first
-    /// user's file stops the second user's server, and it follows <c>TMPDIR</c>, which can differ
-    /// between one user's sessions. So the path is fixed, under the <c>/tmp</c> that .NET also
-    /// uses for the mutex, and ends in the user id. It is short: macOS allows 104 bytes.</para>
+    /// <para>Windows takes the name as it is. Elsewhere the pipe is a socket file in
+    /// <see cref="UserFolder"/>, and this throws <see cref="IOException"/> when that folder cannot
+    /// be used. The folder is checked on every call, so for every server and client.</para>
     /// </summary>
-    internal static string PipeAddress(string pipeName) =>
-        OperatingSystem.IsWindows() ? pipeName : $"/tmp/{pipeName}-{GetEffectiveUserId()}";
+    internal static string PipeAddress(string pipeName, string? folder = null)
+    {
+        if (OperatingSystem.IsWindows())
+            return pipeName;
+
+        folder ??= UserFolder();
+        RequirePrivateFolder(folder);
+        return Path.Combine(folder, pipeName);
+    }
 
     [DllImport("libc", EntryPoint = "geteuid")]
     private static extern uint GetEffectiveUserId();
@@ -136,8 +217,8 @@ internal static class SingleInstance
     /// names only this user, so another account on the machine can neither send it a line
     /// nor connect and hold its single server slot.
     /// </summary>
-    internal static NamedPipeServerStream CreatePipeServer(string pipeName = PipeName) =>
-        new(PipeAddress(pipeName), PipeDirection.In, 1, PipeTransmissionMode.Byte,
+    internal static NamedPipeServerStream CreatePipeServer(string pipeName = PipeName, string? folder = null) =>
+        new(PipeAddress(pipeName, folder), PipeDirection.In, 1, PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
     /// <summary>
@@ -147,8 +228,72 @@ internal static class SingleInstance
     /// an elevated launch does not hand its file to a running instance that is not
     /// elevated, and opens its own window instead.
     /// </summary>
-    internal static NamedPipeClientStream CreatePipeClient(string pipeName = PipeName) =>
-        new(".", PipeAddress(pipeName), PipeDirection.Out, PipeOptions.CurrentUserOnly);
+    internal static NamedPipeClientStream CreatePipeClient(string pipeName = PipeName, string? folder = null) =>
+        new(".", PipeAddress(pipeName, folder), PipeDirection.Out, PipeOptions.CurrentUserOnly);
+
+    /// <summary>
+    /// The receiver's loop: a new server for each connection, one line from each, until
+    /// <paramref name="cancellationToken"/> is cancelled.
+    ///
+    /// <para>A sender that sends nothing within <paramref name="readLimit"/> is dropped, so it
+    /// cannot keep the one server slot. A server that cannot be made or served is retried after a
+    /// second. Off Windows that delay doubles up to a minute, because a folder that cannot be used
+    /// does not mend by itself. On Windows it stays at a second, so that a second window takes the
+    /// pipe soon after its owner exits.</para>
+    /// </summary>
+    internal static async Task ListenAsync(
+        Func<NamedPipeServerStream> createServer,
+        Func<string?, Task> receive,
+        TimeSpan readLimit,
+        CancellationToken cancellationToken)
+    {
+        var retryDelay = FirstRetryDelay;
+
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                using var server = createServer();
+
+                await server.WaitForConnectionAsync(cancellationToken);
+                retryDelay = FirstRetryDelay;
+
+                using var reader = new StreamReader(server, leaveOpen: true);
+                using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                limit.CancelAfter(readLimit);
+
+                string? line;
+                try
+                {
+                    line = await reader.ReadLineAsync(limit.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    // Closing is not enough on Windows: the instance stays taken while the
+                    // sender keeps its end open.
+                    server.Disconnect();
+                    throw;
+                }
+
+                await receive(line);
+            }
+            catch (OperationCanceledException)
+            {
+                // Shutting down, which ends the loop, or a sender that ran out of time.
+            }
+            catch
+            {
+                // Pipe error (e.g. another instance already holds the single
+                // server slot). Back off before retrying so we don't spin at
+                // 100% CPU recreating the listener in a tight loop.
+                try { await Task.Delay(retryDelay, cancellationToken); }
+                catch (OperationCanceledException) { break; }
+
+                if (!OperatingSystem.IsWindows() && retryDelay < LongestRetryDelay)
+                    retryDelay *= 2;
+            }
+        }
+    }
 
     /// <summary>What one received pipe line means. See <see cref="Classify"/>.</summary>
     internal enum PipeMessage

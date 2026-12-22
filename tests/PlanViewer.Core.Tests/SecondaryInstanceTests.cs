@@ -230,8 +230,8 @@ public class SecondaryInstanceTests
     public void ANewInstanceLaunchBesideAnOwnerRunsAsASecondary()
     {
         var name = UniqueMutexName();
-        using var runningOwner = SingleInstance.CreateSlotMutex(name, out var held);
-        Assert.True(held);
+        using var runningOwner = SingleInstance.TryClaimSlot(name);
+        Assert.NotNull(runningOwner);
 
         try
         {
@@ -262,8 +262,8 @@ public class SecondaryInstanceTests
 
                 /* And it holds the slot now: the next launch finds the name taken and hands its
                    work over, which is the whole point of claiming it. */
-                using (SingleInstance.CreateSlotMutex(name, out var created))
-                    Assert.False(created);
+                using (var second = SingleInstance.TryClaimSlot(name))
+                    Assert.Null(second);
 
                 window = new MainWindow();
                 window.Show();
@@ -330,8 +330,8 @@ public class SecondaryInstanceTests
             try
             {
                 var name = UniqueMutexName();
-                using var runningOwner = SingleInstance.CreateSlotMutex(name, out var held);
-                Assert.True(held);
+                using var runningOwner = SingleInstance.TryClaimSlot(name);
+                Assert.NotNull(runningOwner);
                 PlanViewer.App.Program.ClaimSlotForNewInstance(name);
                 Assert.True(SingleInstance.IsSecondaryInstance, "the slot is held, so this launch is a secondary");
 
