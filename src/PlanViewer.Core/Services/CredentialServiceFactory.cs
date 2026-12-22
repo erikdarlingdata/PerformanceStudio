@@ -6,6 +6,10 @@ public static class CredentialServiceFactory
 {
     private static ICredentialService? _testHostService;
 
+    // One for the process: with no system store, a login saved through one Create() is read
+    // back through another.
+    private static readonly InMemoryCredentialService ProcessStore = new();
+
     /// <summary>
     /// Sends every credential read and write to one in-memory store for the test host.
     ///
@@ -23,20 +27,23 @@ public static class CredentialServiceFactory
 
     public static ICredentialService Create()
     {
-        if (_testHostService != null)
-            return _testHostService;
+        return _testHostService ?? CreateForPlatform(OperatingSystem.IsWindows(), OperatingSystem.IsMacOS());
+    }
 
+    /// <summary><see cref="Create"/> with the platform named, so any platform can test each choice.</summary>
+    internal static ICredentialService CreateForPlatform(bool isWindows, bool isMacOS)
+    {
         // CA1416: the underlying CredentialManager API declares "windows5.1.2600" (XP+);
         // .NET 10 won't run on anything below Windows 10, so OperatingSystem.IsWindows() is sufficient.
 #pragma warning disable CA1416
-        if (OperatingSystem.IsWindows())
+        if (isWindows)
             return new WindowsCredentialService();
 #pragma warning restore CA1416
 
-        if (OperatingSystem.IsMacOS())
+        if (isMacOS)
             return new KeychainCredentialService();
 
         // Linux and other platforms: use in-memory storage (credentials not persisted across sessions)
-        return new InMemoryCredentialService();
+        return ProcessStore;
     }
 }

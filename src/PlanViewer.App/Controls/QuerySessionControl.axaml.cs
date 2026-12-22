@@ -34,6 +34,9 @@ namespace PlanViewer.App.Controls;
 public partial class QuerySessionControl : UserControl
 {
     private readonly ICredentialService _credentialService;
+    /* What the current connection reads its login through: it holds the login the connection
+       opened with until the session connects again. The dialog gets _credentialService. */
+    private ICredentialService _sessionCredentials;
     private readonly ConnectionStore _connectionStore;
 
     /// <summary>
@@ -150,6 +153,7 @@ public partial class QuerySessionControl : UserControl
     public QuerySessionControl(ICredentialService credentialService, ConnectionStore connectionStore)
     {
         _credentialService = credentialService;
+        _sessionCredentials = credentialService;
         _connectionStore = connectionStore;
         InitializeComponent();
 

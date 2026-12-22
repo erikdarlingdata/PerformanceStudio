@@ -451,7 +451,18 @@ public partial class MainWindow : Window
 
         if (!confirmed) return;
 
-        var connectionString = dialog.ResultConnection.GetConnectionString(_credentialService, database);
+        string connectionString;
+        try
+        {
+            connectionString = dialog.ResultConnection.GetConnectionString(dialog.ResultCredentials, database);
+        }
+        catch (Exception ex)
+        {
+            // The login cannot be read. This runs in an event handler, so nothing above catches.
+            ShowError(ex.Message);
+            return;
+        }
+
         var isAzure = dialog.ResultConnection.ServerName.Contains(".database.windows.net",
                           StringComparison.OrdinalIgnoreCase) ||
                       dialog.ResultConnection.ServerName.Contains(".database.azure.com",
@@ -505,7 +516,7 @@ public partial class MainWindow : Window
             // (Show Indexes, Show Table Definition) remain available on the
             // new plan tab.
             actualViewer.ConnectionString = connectionString;
-            actualViewer.SetConnectionServices(_credentialService, _connectionStore);
+            actualViewer.SetConnectionServices(dialog.ResultCredentials, _connectionStore);
             /* Adopt, not just paint: this tab's toolbar is visible, and status alone left the
                database picker disabled and empty under a green server label. The dialog already
                enumerated the databases this login can see. */

@@ -170,14 +170,18 @@ public static class CredentialCommand
         cmd.SetAction(parseResult =>
         {
             var server = parseResult.GetValue(serverArg)!;
-            if (credentialService.CredentialExists(server))
+            if (!credentialService.CredentialExists(server))
             {
-                credentialService.DeleteCredential(server);
+                Console.Error.WriteLine($"No credential found for {server}");
+                Environment.ExitCode = 1;
+            }
+            else if (credentialService.DeleteCredential(server))
+            {
                 Console.WriteLine($"Credential removed for {server}");
             }
             else
             {
-                Console.Error.WriteLine($"No credential found for {server}");
+                Console.Error.WriteLine($"Failed to remove credential for {server}");
                 Environment.ExitCode = 1;
             }
         });
