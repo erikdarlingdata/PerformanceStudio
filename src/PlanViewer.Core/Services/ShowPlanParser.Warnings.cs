@@ -105,29 +105,28 @@ public static partial class ShowPlanParser
 
         if (warningsEl.Attribute("UnmatchedIndexes")?.Value is "true" or "1")
         {
-            // Parse child UnmatchedIndexes detail if present
+            // The index names are beside Warnings, under QueryPlan/UnmatchedIndexes/Parameterization.
             var unmatchedMsg = "Indexes could not be matched due to parameterization";
-            var unmatchedEl = warningsEl.Element(Ns + "UnmatchedIndexes");
-            if (unmatchedEl != null)
+            var unmatchedDetails = new List<string>();
+            var objects = warningsEl.Parent?
+                .Element(Ns + "UnmatchedIndexes")?
+                .Elements(Ns + "Parameterization")
+                .Elements(Ns + "Object") ?? Enumerable.Empty<XElement>();
+            foreach (var objEl in objects)
             {
-                var unmatchedDetails = new List<string>();
-                foreach (var paramEl in unmatchedEl.Elements(Ns + "Parameterization"))
+                var parts = new[]
                 {
-                    var db = UnbracketOptional(paramEl.Attribute("Database")?.Value);
-                    var schema = UnbracketOptional(paramEl.Attribute("Schema")?.Value);
-                    var table = UnbracketOptional(paramEl.Attribute("Table")?.Value);
-                    var index = UnbracketOptional(paramEl.Attribute("Index")?.Value);
-                    var parts = new List<string>();
-                    if (!string.IsNullOrEmpty(db)) parts.Add(db);
-                    if (!string.IsNullOrEmpty(schema)) parts.Add(schema);
-                    if (!string.IsNullOrEmpty(table)) parts.Add(table);
-                    if (!string.IsNullOrEmpty(index)) parts.Add(index);
-                    if (parts.Count > 0)
-                        unmatchedDetails.Add(string.Join(".", parts));
-                }
-                if (unmatchedDetails.Count > 0)
-                    unmatchedMsg += ": " + string.Join(", ", unmatchedDetails);
+                    UnbracketName(objEl.Attribute("Database")?.Value),
+                    UnbracketName(objEl.Attribute("Schema")?.Value),
+                    CleanTempTableName(UnbracketName(objEl.Attribute("Table")?.Value)),
+                    UnbracketName(objEl.Attribute("Index")?.Value)
+                };
+                var name = string.Join(".", parts.Where(part => !string.IsNullOrEmpty(part)));
+                if (name.Length > 0)
+                    unmatchedDetails.Add(name);
             }
+            if (unmatchedDetails.Count > 0)
+                unmatchedMsg += ": " + string.Join(", ", unmatchedDetails);
             result.Add(new PlanWarning
             {
                 WarningType = "Unmatched Indexes",

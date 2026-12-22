@@ -10,39 +10,41 @@ namespace PlanViewer.Core.Services;
 
 public static partial class ShowPlanParser
 {
+    /* SQL Server's internal name for a local temp table is 128 characters: the name padded with
+       underscores to 116, then 12 hex digits. */
+    private const int InternalTempNameLength = 128;
+    private const int InternalTempSuffixLength = 12;
+
+    /* A padded name shorter than that is not one the server wrote, but a saved plan can be edited.
+       It is taken for the internal form only with a run of padding no typed name is likely to have. */
+    private const int ShortenedTempNamePadding = 20;
+
     /// <summary>
     /// Strips the internal padding and hex session suffix from temp table names.
-    /// SQL Server internally pads #temp names with underscores to 116 chars, then appends a hex suffix.
-    /// e.g. "#comment_sil_vous_plait_______________________________0000000000A86" → "#comment_sil_vous_plait"
-    /// A global ##temp table gets neither, so its name is left as it is.
+    /// e.g. "#comment_sil_vous_plait_______________________________0000000000A8" → "#comment_sil_vous_plait"
+    /// Plans also write the name as typed, and that one is never cut: "#orders_20240101" ends in an
+    /// underscore and hex digits too. Only the full length, or a long run of underscores before 12 hex
+    /// digits, marks the internal form. In that form a name's own trailing underscores cannot be told
+    /// from the padding, so "#tmp_" comes back as "#tmp". A global ##temp table gets neither, so its name
+    /// is left as it is.
     /// </summary>
     internal static string CleanTempTableName(string name)
     {
-        if (name.Length == 0 || name[0] != '#' || name.StartsWith("##", StringComparison.Ordinal)) return name;
+        if (name.Length <= InternalTempSuffixLength || name[0] != '#' || name.StartsWith("##", StringComparison.Ordinal)) return name;
 
-        // Find the end of the real name: trim trailing hex suffix, then trailing underscores
-        // The hex suffix is 8-16 hex chars at the end; the padding is consecutive underscores before it
-        var i = name.Length - 1;
+        var suffixStart = name.Length - InternalTempSuffixLength;
+        for (var i = suffixStart; i < name.Length; i++)
+        {
+            if (!IsHexDigit(name[i])) return name;
+        }
 
-        // Skip trailing hex digits (0-9, A-F, a-f)
-        while (i > 0 && IsHexDigit(name[i])) i--;
+        var end = suffixStart;
+        while (end > 0 && name[end - 1] == '_') end--;
 
-        // Real SQL-internal #temp names always carry underscore padding between the visible
-        // name and the hex suffix. If there is no underscore right after the hex run, this is
-        // not that pattern (e.g. a user name that is itself all hex, like "#deadbeef1", or a
-        // table variable's internal name, like "#A1B2C3D4") — leave it untouched rather than
-        // stripping it down to "#". Ported from PerformanceMonitor b31e5d18.
-        if (i == 0 || name[i] != '_') return name;
+        if (name.Length != InternalTempNameLength && suffixStart - end < ShortenedTempNamePadding) return name;
 
-        // Skip trailing underscores (the padding)
-        while (i > 0 && name[i] == '_') i--;
-
-        // Only clean if we removed a meaningful amount (at least 8 chars of padding+hex) and a
-        // real name still remains — never collapse to just "#".
-        if (i > 0 && name.Length - i > 8)
-            return name[..(i + 1)];
-
-        return name;
+        // Never collapse to just "#".
+        return end > 1 ? name[..end] : name;
     }
 
     private static bool IsHexDigit(char c) =>
