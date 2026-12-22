@@ -58,6 +58,17 @@ public class SettingsAdviceMcpIssue813Tests
         Assert.Equal("http://proxy:8080/", proxy!.Address!.AbsoluteUri);
 
         Assert.DoesNotContain("secret", ProxyHttpHandlerFactory.BadAddressMessage("http://me:secret@bad host"));
+        Assert.DoesNotContain("secret", ProxyHttpHandlerFactory.BadAddressMessage("http://me:secret"));
+    }
+
+    [Theory]
+    [InlineData("ftp://proxy:21", false)]
+    [InlineData("https://proxy:8443", true)]
+    [InlineData("socks5://proxy:1080", true)]
+    public void OnlyASchemeTheRequestCanUseIsAccepted(string address, bool accepted)
+    {
+        Assert.Equal(accepted, ProxyHttpHandlerFactory.TryCreateManualProxy(address, out _));
+        Assert.Contains(address, ProxyHttpHandlerFactory.BadAddressMessage(address));
     }
 
     [Fact]
@@ -206,6 +217,40 @@ public class SettingsAdviceMcpIssue813Tests
         });
     }
 
+    [Fact]
+    public void AnOverviewWithNoDataYetTakesAModeChangeOnAndOffScreen()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var before = TimeDisplayHelper.Current;
+            var window = new Window { Width = 1200, Height = 700 };
+            try
+            {
+                TimeDisplayHelper.Current = TimeDisplayMode.Local;
+                var overview = new QueryStoreOverviewControl(
+                    new ServerConnection { ServerName = "tcp:127.0.0.1,1", DisplayName = "unit test" },
+                    new NoCredentials(), new ServerUtcOffset());
+                window.Content = overview;
+                window.Show();
+                window.UpdateLayout();
+                TimeDisplayHelper.Current = TimeDisplayMode.Utc;
+
+                window.Content = null;
+                TimeDisplayHelper.Current = TimeDisplayMode.Server;
+                window.Content = overview;
+                window.UpdateLayout();
+                Dispatcher.UIThread.RunJobs();
+
+                Assert.True(overview.IsAttachedToVisualTree());
+            }
+            finally
+            {
+                window.Close();
+                TimeDisplayHelper.Current = before;
+            }
+        });
+    }
+
     // ---- 8. the triage card ----------------------------------------------------------------------
 
     [Fact]
@@ -261,13 +306,53 @@ public class SettingsAdviceMcpIssue813Tests
                 Dispatcher.UIThread.RunJobs();
                 Assert.Equal(!wasExpanded, expander.IsExpanded);
 
+                // Away from the click, so that this press is not the second of a double click.
                 window.UpdateLayout();
                 var end = start + new Point(30, 0);
-                window.MouseDown(start, MouseButton.Left);
+                window.MouseDown(start + new Point(10, 0), MouseButton.Left);
                 window.MouseMove(end, RawInputModifiers.LeftMouseButton);
                 window.MouseUp(end, MouseButton.Left);
                 Dispatcher.UIThread.RunJobs();
                 Assert.Equal(!wasExpanded, expander.IsExpanded);
+                Assert.NotEqual(block.SelectionStart, block.SelectionEnd);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData("Statement 1")]
+    [InlineData("SELECT something_long_enough FROM t;")]
+    public void ADoubleClickOnHeaderTextSelectsAWordAndLeavesTheCardAsItWas(string prefix)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var panel = Cards(new StatementResult { StatementText = "SELECT something_long_enough FROM t;" });
+            var window = new Window { Content = panel, Width = 900, Height = 600 };
+            window.Show();
+            window.UpdateLayout();
+            try
+            {
+                var expander = panel.GetLogicalDescendants().OfType<Expander>().First();
+                var block = ((Control)expander.Header!).GetLogicalDescendants().OfType<SelectableTextBlock>()
+                    .First(b => b.Text!.StartsWith(prefix, StringComparison.Ordinal));
+                var point = block.TranslatePoint(new Point(3, block.Bounds.Height / 2), window)!.Value;
+                var wasExpanded = expander.IsExpanded;
+
+                for (var click = 0; click < 3; click++)
+                {
+                    window.MouseDown(point, MouseButton.Left);
+                    window.MouseUp(point, MouseButton.Left);
+                    Dispatcher.UIThread.RunJobs();
+                    window.UpdateLayout();
+
+                    // The first click toggles, the second takes it back, and a third leaves it.
+                    Assert.Equal(click == 0 ? !wasExpanded : wasExpanded, expander.IsExpanded);
+                }
+
                 Assert.NotEqual(block.SelectionStart, block.SelectionEnd);
             }
             finally

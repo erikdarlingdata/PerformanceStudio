@@ -328,16 +328,20 @@ internal static partial class AdviceContentBuilder
     /// text blocks, which take the press to start a selection, so the Expander's header button never
     /// saw it and only the chevron and the gaps worked. The text stays selectable: a press that
     /// moves, or leaves characters selected, is a selection and toggles nothing. A press that no
-    /// text block took reaches the header button, which toggles by itself.
+    /// text block took reaches the header button, which toggles by itself. A double click selects a
+    /// word, so its second press takes back what the first click toggled.
     /// </summary>
     private static void ToggleOnTextClick(Expander expander, Control header)
     {
         SelectableTextBlock? pressedBlock = null;
         var pressedAt = default(Avalonia.Point);
+        var toggledByLastClick = false;
 
         header.AddHandler(InputElement.PointerPressedEvent, (_, e) =>
         {
             pressedBlock = null;
+            var undoToggle = toggledByLastClick && e.ClickCount > 1;
+            toggledByLastClick = false;
             if (!e.Handled || !e.GetCurrentPoint(header).Properties.IsLeftButtonPressed)
                 return;
 
@@ -345,6 +349,13 @@ internal static partial class AdviceContentBuilder
             // A "Node N" link in the query line goes to its operator and does only that.
             if (block == null || IsOnNodeLink(block, e.GetPosition(block)))
                 return;
+
+            if (e.ClickCount > 1)
+            {
+                if (undoToggle)
+                    expander.IsExpanded = !expander.IsExpanded;
+                return;
+            }
 
             pressedBlock = block;
             pressedAt = e.GetPosition(header);
@@ -363,6 +374,7 @@ internal static partial class AdviceContentBuilder
                 return;
 
             expander.IsExpanded = !expander.IsExpanded;
+            toggledByLastClick = true;
         }, RoutingStrategies.Bubble, handledEventsToo: true);
     }
 
