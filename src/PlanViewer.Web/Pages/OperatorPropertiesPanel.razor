@@ -18,10 +18,6 @@
                     <div class="prop-grid">
                         <div class="prop-row"><span class="prop-label">Physical Op</span><span class="prop-value">@Node.PhysicalOp</span></div>
                         <div class="prop-row"><span class="prop-label">Logical Op</span><span class="prop-value">@Node.LogicalOp</span></div>
-                        @if (HasPlanNodeId(Node))
-                        {
-                            <div class="prop-row"><span class="prop-label">Node ID</span><span class="prop-value">@Node.NodeId</span></div>
-                        }
                         @if (!string.IsNullOrEmpty(Node.ExecutionMode))
                         {
                             <div class="prop-row"><span class="prop-label">Execution Mode</span><span class="prop-value">@Node.ExecutionMode</span></div>
@@ -46,10 +42,22 @@
                             {
                                 <div class="prop-row"><span class="prop-label">Scan Direction</span><span class="prop-value">@Node.ScanDirection</span></div>
                             }
-                            <div class="prop-row"><span class="prop-label">Forced Index</span><span class="prop-value">@(Node.ForcedIndex ? "True" : "False")</span></div>
-                            <div class="prop-row"><span class="prop-label">ForceScan</span><span class="prop-value">@(Node.ForceScan ? "True" : "False")</span></div>
-                            <div class="prop-row"><span class="prop-label">ForceSeek</span><span class="prop-value">@(Node.ForceSeek ? "True" : "False")</span></div>
-                            <div class="prop-row"><span class="prop-label">NoExpandHint</span><span class="prop-value">@(Node.NoExpandHint ? "True" : "False")</span></div>
+                            @if (Node.ForcedIndex)
+                            {
+                                <div class="prop-row"><span class="prop-label">Forced Index</span><span class="prop-value flag">Yes</span></div>
+                            }
+                            @if (Node.ForceScan)
+                            {
+                                <div class="prop-row"><span class="prop-label">ForceScan</span><span class="prop-value flag">Yes</span></div>
+                            }
+                            @if (Node.ForceSeek)
+                            {
+                                <div class="prop-row"><span class="prop-label">ForceSeek</span><span class="prop-value flag">Yes</span></div>
+                            }
+                            @if (Node.NoExpandHint)
+                            {
+                                <div class="prop-row"><span class="prop-label">NoExpandHint</span><span class="prop-value flag">Yes</span></div>
+                            }
                             @if (Node.Lookup)
                             {
                                 <div class="prop-row"><span class="prop-label">Lookup</span><span class="prop-value flag">Yes</span></div>
@@ -782,14 +790,15 @@
                                 // Counted as the operator's triangle is: info and suppressed findings are listed and are not warnings.
                                 var warningCount = Node.Warnings.Count(w => !w.IsSuppressed && w.Severity != PlanWarningSeverity.Info);
                                 var infoCount = Node.Warnings.Count(w => !w.IsSuppressed && w.Severity == PlanWarningSeverity.Info);
+                                var worst = Node.Warnings.Any(w => !w.IsSuppressed && w.Severity == PlanWarningSeverity.Critical) ? "critical" : "warning";
                             }
-                            @if (warningCount > 0) { <span class="prop-warn-count">@warningCount</span> }
+                            @if (warningCount > 0) { <span class="prop-warn-count @worst">@warningCount</span> }
                             @if (infoCount > 0) { <span class="prop-warn-count info">@infoCount info</span> }
                         </summary>
                         <div class="prop-grid">
                             @foreach (var w in Node.Warnings)
                             {
-                                <div class="prop-warning">
+                                <div class="prop-warning @w.Severity.ToString().ToLowerInvariant()">
                                     <span class="prop-warning-type">@w.WarningType</span>
                                     <span class="prop-warning-msg">@w.Message</span>
                                 </div>

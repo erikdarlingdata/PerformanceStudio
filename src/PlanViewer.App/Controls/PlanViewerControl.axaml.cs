@@ -51,6 +51,9 @@ public class StatementRow
     public string ElapsedDisplay => HasTimes ? MetricFormatter.FormatDuration(ElapsedMs) : "";
     public string UdfDisplay => UdfMs > 0 ? MetricFormatter.FormatDuration(UdfMs) : "";
     public string CostDisplay => EstCost > 0 ? MetricFormatter.FormatCost(EstCost) : "";
+    // A count of none is an empty cell, so the statements that have findings stand out. It still sorts as 0.
+    public string CriticalDisplay => Critical > 0 ? Critical.ToString() : "";
+    public string WarningsDisplay => Warnings > 0 ? Warnings.ToString() : "";
 }
 
 public partial class PlanViewerControl : UserControl
@@ -254,7 +257,8 @@ public partial class PlanViewerControl : UserControl
     /// Bounds the insights grid's width: the strip's width, so in a wide window the star columns share it
     /// and the Wait Stats rows ellipsize as their column allows; or, when the strip is narrower than that,
     /// the two content-sized columns (Server Context and Runtime Summary, each capped at 360 px) plus the
-    /// star columns' minimums, so the grid keeps its minimums and the strip scrolls to the rest.
+    /// star columns' minimums, so the grid keeps its minimums and the strip scrolls to the rest. A hidden
+    /// card's column has no width and no minimum (ArrangeInsightCards), so only the shown cards count.
     /// </summary>
     private void BoundInsightsGridToStrip()
     {

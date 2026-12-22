@@ -130,8 +130,8 @@ public static class PlanViewFormat
     /// <summary>The line under the operator name in the properties panel.</summary>
     public static string PanelSubtitle(PlanNode node)
     {
-        var cost = node.OperatorCostUnknown ? $"Cost: {OperatorCostNote.Unknown}" : $"Cost: {node.CostPercent}%";
-        return HasPlanNodeId(node) ? $"Node {node.NodeId} \u00b7 {cost}" : cost;
+        var cost = node.OperatorCostUnknown ? OperatorCostNote.Unknown : $"{node.CostPercent}%";
+        return HasPlanNodeId(node) ? $"Node {node.NodeId}, cost {cost}" : $"Cost: {cost}";
     }
 
     public static string FormatKB(long kb) => TextFormatter.FormatMemoryGrantKB(kb);

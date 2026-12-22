@@ -43,7 +43,39 @@ public partial class PlanViewerControl : UserControl
            statement's operators, and a panel hidden for lack of width would come back with it. */
         ClosePropertiesPanel();
 
-        if (statement.RootNode == null) return;
+        DrawOperatorTree(statement);
+
+        /* The rest runs for a statement with no operator tree too, so nothing of the previous statement stays. */
+        ShowMissingIndexes(statement.MissingIndexes);
+        ShowParameters(statement);
+        ShowWaitStats(statement);
+        ShowRuntimeSummary(statement);
+        ShowInsightsPanel();
+
+        // Scroll to top-left so the plan root is immediately visible
+        PlanScrollViewer.Offset = new Avalonia.Vector(0, 0);
+
+        // Canvas-level context menu (zoom, advice, repro, save)
+        // Set on ScrollViewer, not Canvas — Canvas has no background so it's not hit-testable
+        PlanScrollViewer.ContextMenu = BuildCanvasContextMenu();
+
+        CostText.Text = "";
+
+        // Update minimap if visible
+        if (MinimapPanel.IsVisible)
+            Avalonia.Threading.Dispatcher.UIThread.Post(RenderMinimap, Avalonia.Threading.DispatcherPriority.Loaded);
+    }
+
+    /// <summary>Lays the statement's operators out on the canvas. A statement with no operator tree leaves the canvas
+    /// empty and without a size.</summary>
+    private void DrawOperatorTree(PlanStatement statement)
+    {
+        if (statement.RootNode == null)
+        {
+            PlanCanvas.Width = 0;
+            PlanCanvas.Height = 0;
+            return;
+        }
 
         // Layout
         PlanLayoutEngine.Layout(statement);
@@ -61,26 +93,6 @@ public partial class PlanViewerControl : UserControl
         CollectWarnings(statement.RootNode, findings);
         findings.RemoveAll(w => w.IsSuppressed);
         RenderNodes(statement.RootNode, divergenceLimit, findings);
-
-        // Update banners
-        ShowMissingIndexes(statement.MissingIndexes);
-        ShowParameters(statement);
-        ShowWaitStats(statement);
-        ShowRuntimeSummary(statement);
-        UpdateInsightsHeader();
-
-        // Scroll to top-left so the plan root is immediately visible
-        PlanScrollViewer.Offset = new Avalonia.Vector(0, 0);
-
-        // Canvas-level context menu (zoom, advice, repro, save)
-        // Set on ScrollViewer, not Canvas — Canvas has no background so it's not hit-testable
-        PlanScrollViewer.ContextMenu = BuildCanvasContextMenu();
-
-        CostText.Text = "";
-
-        // Update minimap if visible
-        if (MinimapPanel.IsVisible)
-            Avalonia.Threading.Dispatcher.UIThread.Post(RenderMinimap, Avalonia.Threading.DispatcherPriority.Loaded);
     }
 
     private void RenderNodes(PlanNode node, double divergenceLimit, List<PlanWarning>? statementFindings = null)
@@ -653,8 +665,8 @@ public partial class PlanViewerControl : UserControl
     /// </summary>
     private static string OperatorOriginLabel(PlanNode node) =>
         string.IsNullOrEmpty(node.FullObjectName)
-            ? $"Node {node.NodeId} \u00B7 {node.PhysicalOp}"
-            : $"Node {node.NodeId} \u00B7 {node.PhysicalOp} on {node.FullObjectName}";
+            ? $"Node {node.NodeId}: {node.PhysicalOp}"
+            : $"Node {node.NodeId}: {node.PhysicalOp} on {node.FullObjectName}";
 
     /// <summary>
     /// Turns a warning header into a link to the operator it came from (#440).
@@ -756,13 +768,8 @@ public partial class PlanViewerControl : UserControl
         : "AccentBrush");
 
     /// <summary>
-    /// Flips one Plan Insights card between its normal and its quiet state. A card with nothing to
-    /// report drops its header to the muted foreground and dims its accent edge, so an empty panel
-    /// reads as empty instead of shouting in the panel's accent colour.
+    /// Mutes the header of a Plan Insights card that is shown with nothing to report, so it does not shout in the
+    /// card's colour.
     /// </summary>
-    private static void SetInsightQuiet(TextBlock header, Border accentEdge, bool isQuiet)
-    {
-        header.Classes.Set("empty", isQuiet);
-        accentEdge.Classes.Set("empty", isQuiet);
-    }
+    private static void SetInsightQuiet(TextBlock header, bool isQuiet) => header.Classes.Set("empty", isQuiet);
 }

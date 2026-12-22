@@ -19,11 +19,11 @@ public partial class PlanViewerControl : UserControl
     private void ShowMissingIndexes(List<MissingIndex> indexes)
     {
         MissingIndexContent.Children.Clear();
+        MissingIndexCard.IsVisible = indexes.Count > 0;
 
         if (indexes.Count > 0)
         {
             MissingIndexHeader.Text = $"Missing Index Suggestions ({indexes.Count})";
-            SetInsightQuiet(MissingIndexHeader, MissingIndexAccent, false);
 
             var textBrush = FindBrushResource("ForegroundBrush");
             var impactBrush = FindBrushResource("WarningBrush");
@@ -74,14 +74,6 @@ public partial class PlanViewerControl : UserControl
 
                 MissingIndexContent.Children.Add(itemPanel);
             }
-
-            MissingIndexEmpty.IsVisible = false;
-        }
-        else
-        {
-            MissingIndexHeader.Text = "Missing Index Suggestions";
-            MissingIndexEmpty.IsVisible = true;
-            SetInsightQuiet(MissingIndexHeader, MissingIndexAccent, true);
         }
     }
 

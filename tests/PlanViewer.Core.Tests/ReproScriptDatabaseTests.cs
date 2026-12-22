@@ -94,13 +94,17 @@ public class ReproScriptDatabaseTests
         HeadlessUi.Run(() =>
         {
             var dialog = new ConnectionDialog(new InMemoryCredentialService(), new ConnectionStore(), "Sales");
-            var box = dialog.FindControl<ComboBox>("DatabaseBox")!;
+            var box = dialog.FindControl<ListBox>("DatabaseList")!;
+            var shown = dialog.FindControl<TextBox>("DatabaseInputBox")!;
+            Assert.Equal("Sales", shown.Text);
 
             Show(new List<string> { "master", "Other" });
             Assert.Equal("master", box.SelectedItem);
+            Assert.Equal("", shown.Text);
 
             Show(new List<string> { "master", "Sales" });
             Assert.Equal("Sales", box.SelectedItem);
+            Assert.Equal("Sales", shown.Text);
 
             void Show(List<string> databases) =>
                 dialog.SelectPreferredDatabase(databases, "srv", typedDatabase: null, databaseEntered: false);
