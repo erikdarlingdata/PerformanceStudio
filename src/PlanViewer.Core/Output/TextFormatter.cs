@@ -241,7 +241,8 @@ public static class TextFormatter
 
     /// <summary>
     /// Both values when the plan has both and they differ, otherwise the one it has. A local variable
-    /// has no compiled value, so an actual plan shows its runtime value. "?" when it has neither.
+    /// has no compiled value, so an actual plan shows its runtime value. With neither it is "UNKNOWN" when
+    /// an OPTIMIZE FOR hint says so, else "?".
     /// </summary>
     private static string ParameterValue(ParameterResult p)
     {
@@ -249,7 +250,7 @@ public static class TextFormatter
         var runtime = string.IsNullOrEmpty(p.RuntimeValue) ? null : p.RuntimeValue;
         if (compiled != null && runtime != null && compiled != runtime)
             return $"compiled {compiled}, runtime {runtime}";
-        return compiled ?? runtime ?? "?";
+        return compiled ?? runtime ?? p.CompiledText;
     }
 
     private static void WriteServerContext(

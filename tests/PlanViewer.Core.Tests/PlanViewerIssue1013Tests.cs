@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
@@ -109,6 +110,29 @@ public class PlanViewerIssue1013Tests
         var note = Assert.Single(notes, n => n.StartsWith("OPTIMIZE FOR UNKNOWN"));
         Assert.StartsWith("OPTIMIZE FOR UNKNOWN on @p:", note);
         Assert.DoesNotContain("@q", note);
+    }
+
+    [Theory]
+    [InlineData("OPTIMIZE FOR (@p UNKNOWN)", "UNKNOWN")]
+    [InlineData("OPTIMIZE FOR UNKNOWN", "UNKNOWN")]
+    [InlineData("MAXDOP 1", "?")]
+    public void TheReportsSayUnknownWhereTheHintGivesIt(string hint, string expected)
+    {
+        var plan = ShowPlanParser.Parse(Plan(
+            $"SELECT c FROM t WHERE c = @p AND d = @q OPTION ({hint})",
+            Parameter("@q", "int", compiled: "(4)", runtime: null) + Parameter("@p", "int", compiled: null, runtime: null)));
+        var result = ResultMapper.Map(plan, "plan.sqlplan");
+
+        var p = result.Statements.Single().Parameters.Single(x => x.Name == "@p");
+        Assert.Equal(expected, p.CompiledText);
+        Assert.Contains($"@p int = {expected}", TextFormatter.Format(result));
+        Assert.Contains($"<td>{expected}</td>", HtmlExporter.Export(result, ""));
+
+        // A shared plan page reads the result back from its JSON.
+        var json = JsonSerializer.Serialize(result, AnalysisJson.Wire);
+        Assert.Equal(expected == "UNKNOWN", json.Contains("optimize_for_unknown"));
+        Assert.Equal(expected, JsonSerializer.Deserialize<AnalysisResult>(json, AnalysisJson.Wire)!
+            .Statements.Single().Parameters.Single(x => x.Name == "@p").CompiledText);
     }
 
     [Fact]
@@ -543,10 +567,10 @@ public class PlanViewerIssue1013Tests
         return (viewer, window);
     }
 
-    private static string Parameter(string name, string type, string? compiled, string runtime) =>
+    private static string Parameter(string name, string type, string? compiled, string? runtime) =>
         $"<ColumnReference Column=\"{name}\" ParameterDataType=\"{type}\""
         + (compiled == null ? "" : $" ParameterCompiledValue=\"{compiled}\"")
-        + $" ParameterRuntimeValue=\"{runtime}\"/>";
+        + (runtime == null ? "" : $" ParameterRuntimeValue=\"{runtime}\"") + "/>";
 
     private static string Wait(string type, int ms) => $"<Wait WaitType=\"{type}\" WaitTimeMs=\"{ms}\" WaitCount=\"1\"/>";
 
