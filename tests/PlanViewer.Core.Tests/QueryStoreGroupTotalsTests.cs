@@ -356,6 +356,10 @@ public class QueryStoreGroupTotalsTests
         }
 
         var grid = NewGrid(mode, supportsWaitStats: true);
+        /* The constructor posts the first fetch. Run it now, on a slicer with nothing to show, or it
+           lands in a test's own Pump and writes over what that test is about to read. */
+        grid.TimeSliceFetcher = (_, _) => Task.FromResult(new List<QueryStoreTimeSlice>());
+        Pump();
         Set(grid, "_slicerStartUtc", Earlier);
         Set(grid, "_slicerEndUtc", Latest);
         grid.GroupedFetcher = (_, _, _) => Task.FromResult(grouped);
