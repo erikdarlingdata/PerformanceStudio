@@ -358,13 +358,114 @@ public class SchemaDefinitionScriptTests
 
     [Theory]
     [InlineData(null, "-- dbo.t does not exist in database db, or this login cannot see it.")]
-    [InlineData("SN", "-- dbo.t is a synonym for [dbo].[other].")]
     [InlineData("SO", "-- dbo.t is a sequence object. This script does not create it.")]
     [InlineData("PC", "-- dbo.t is a CLR or extended object. It has no T-SQL definition.")]
     [InlineData("P", "-- The definition of dbo.t could not be read. The login may be missing VIEW DEFINITION.")]
     public async Task AnObjectWithNoScriptSaysWhatItIs(string? type, string expected)
     {
         Assert.Equal(expected, await new FakeCatalog(Found(type)).ScriptAsync(T));
+    }
+
+    /// <summary>The parts of a synonym's base name, as PARSENAME gives them.</summary>
+    private static IReadOnlyList<IReadOnlyDictionary<string, object?>> BaseName(
+        string? database = null, string? server = null, string? name = "u") => Rows(new Dictionary<string, object?>
+        {
+            ["server_name"] = server,
+            ["database_name"] = database,
+            ["schema_name"] = name == null ? null : "dbo",
+            ["object_name"] = name
+        });
+
+    private static Dictionary<string, object?> FoundBase(string type, string? definition = null)
+    {
+        var row = Found(type, definition);
+        row["object_name"] = "u";
+        return row;
+    }
+
+    private const string SynonymLine = "-- dbo.t is a synonym for [dbo].[other].";
+
+    [Theory]
+    [InlineData("U", null)]
+    [InlineData("U", "other")]
+    [InlineData("V", null)]
+    [InlineData("P", "other")]
+    [InlineData("FN", null)]
+    public async Task ASynonymGetsItsBaseObjectsDefinitionUnderThatObjectsName(string type, string? database)
+    {
+        var definition = type switch
+        {
+            "U" => null,
+            "V" => "CREATE VIEW dbo.u AS SELECT x = 1;",
+            "P" => "CREATE PROCEDURE dbo.u AS SELECT 1;",
+            _ => "CREATE FUNCTION dbo.u() RETURNS int AS BEGIN RETURN 1; END;"
+        };
+        // A view reads its indexes and other objects too, and here has none.
+        var sets = type switch
+        {
+            "U" => TableSets(CatalogColumn("id")),
+            "V" => [Rows(), Rows()],
+            _ => []
+        };
+        var baseObject = new FakeCatalog(FoundBase(type, definition), sets);
+        var synonym = new FakeCatalog(Found("SN"), BaseName(database)) { Base = baseObject };
+
+        var script = (await synonym.ScriptAsync(T)).ReplaceLineEndings("\n");
+
+        Assert.Equal((database, "[dbo].[u]"), synonym.Opened);
+        Assert.StartsWith(SynonymLine + "\n\n", script);
+        var expected = definition
+            ?? (database == null ? "CREATE TABLE [dbo].[u]" : "CREATE TABLE [other].[dbo].[u]");
+        Assert.Contains(expected, script);
+        Assert.DoesNotContain("[dbo].[t]", script);
+    }
+
+    [Fact]
+    public async Task ASynonymForAnObjectThatIsNotThereSaysSo()
+    {
+        var synonym = new FakeCatalog(Found("SN"), BaseName()) { Base = new FakeCatalog(Found(null)) };
+
+        var script = await synonym.ScriptAsync(T);
+
+        Assert.StartsWith(SynonymLine, script);
+        Assert.EndsWith("-- dbo.u does not exist in database db, or this login cannot see it.", script);
+    }
+
+    /// <summary>One made before the synonym that it names, which SQL Server does not run.</summary>
+    [Fact]
+    public async Task ASynonymForASynonymNamesBothAndGoesNoFurther()
+    {
+        var baseObject = new FakeCatalog(FoundBase("SN"));
+        var synonym = new FakeCatalog(Found("SN"), BaseName()) { Base = baseObject };
+
+        var script = await synonym.ScriptAsync(T);
+
+        Assert.EndsWith("-- dbo.u is a synonym for [dbo].[other].", script);
+        Assert.Single(baseObject.Batches);
+    }
+
+    [Theory]
+    [InlineData("database", "-- Its definition is in a database that could not be opened: Cannot open database. Login failed.")]
+    [InlineData("server", "-- Its definition is on another server, which is not read.")]
+    [InlineData("dropped", "-- The synonym was dropped while it was being read, so no definition is shown.")]
+    [InlineData("unreadable", "-- Its base object's name could not be read, so no definition is shown.")]
+    public async Task ASynonymWhoseBaseCannotBeReadSaysWhy(string why, string expected)
+    {
+        var rows = why switch
+        {
+            "database" => BaseName("other"),
+            "server" => BaseName("other", "linked"),
+            "dropped" => Rows(),
+            _ => BaseName(name: null)
+        };
+        // With no Base, opening one fails as a database that the login cannot open does.
+        var synonym = new FakeCatalog(Found("SN"), rows);
+
+        var script = (await synonym.ScriptAsync(T)).ReplaceLineEndings("\n");
+
+        Assert.Equal(SynonymLine + "\n" + expected, script);
+        if (why != "database")
+            Assert.Null(synonym.Opened);
     }
 
     [Fact]

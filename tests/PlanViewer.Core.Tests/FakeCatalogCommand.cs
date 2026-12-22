@@ -14,6 +14,7 @@ namespace PlanViewer.Core.Tests;
 /// The catalog rows of one object, served to <see cref="SchemaQueryService.ReadDefinitionScriptAsync"/>
 /// in place of a server: the object's own row, then the result sets of its table or view batch.
 /// A table's last set is the other objects, which it reads with a command of their own.
+/// A synonym's one set is the parts of its base name, and <see cref="Base"/> is that object.
 /// </summary>
 internal sealed class FakeCatalog(
     IReadOnlyDictionary<string, object?> found,
@@ -25,23 +26,37 @@ internal sealed class FakeCatalog(
     /// <summary>The number of the command that fails as a server error would, counted from 1.</summary>
     public int? FailingBatch { get; init; }
 
+    /// <summary>The object a synonym stands for. Without one, its database cannot be opened.</summary>
+    public FakeCatalog? Base { get; init; }
+
+    /// <summary>The database and name that were opened for the base object.</summary>
+    public (string? Database, string Name)? Opened { get; private set; }
+
     public Task<string> ScriptAsync(TableName name) =>
         SchemaQueryService.ReadDefinitionScriptAsync(
-            query =>
+            CreateCommand, name, CancellationToken.None,
+            (database, lookupName) =>
             {
-                Batches.Add(query);
-                if (Batches.Count == FailingBatch)
-                    throw new Failure();
+                Opened = (database, lookupName);
+                return Base is { } baseObject
+                    ? Task.FromResult<Func<string, DbCommand>>(baseObject.CreateCommand)
+                    : Task.FromException<Func<string, DbCommand>>(new Failure("Cannot open database.\r\nLogin failed."));
+            });
 
-                var served = Batches.Count == 1 ? [[found]]
-                    : found.GetValueOrDefault("object_type") as string != "U" ? sets
-                    : Batches.Count == 2 ? sets[..^1]
-                    : sets[^1..];
-                return new Command(Data(served)) { CommandText = query };
-            },
-            name, CancellationToken.None);
+    private DbCommand CreateCommand(string query)
+    {
+        Batches.Add(query);
+        if (Batches.Count == FailingBatch)
+            throw new Failure("The server refused the query.");
 
-    private sealed class Failure() : DbException("The server refused the query.");
+        var served = Batches.Count == 1 ? [[found]]
+            : found.GetValueOrDefault("object_type") as string != "U" ? sets
+            : Batches.Count == 2 ? sets[..^1]
+            : sets[^1..];
+        return new Command(Data(served)) { CommandText = query };
+    }
+
+    private sealed class Failure(string message) : DbException(message);
 
     private static DataSet Data(IReadOnlyList<IReadOnlyList<IReadOnlyDictionary<string, object?>>> sets)
     {
