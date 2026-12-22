@@ -623,7 +623,9 @@ details.insight-card:not([open]) { border-bottom: 1px solid var(--border); }
 }
 
 /* Card colors */
+/* Its values sit at the right edge, so a wide card would part them from their labels. */
 .insight-card.runtime {
+    max-width: 480px;
     background: var(--card-runtime);
     border-color: var(--card-runtime-border);
 }
@@ -1139,9 +1141,11 @@ details.insight-card:not([open]) { border-bottom: 1px solid var(--border); }
 /* === Responsive === */
 @media (max-width: 600px) {
     .insight-card,
+    .insight-card.runtime,
     .insight-card.params,
     .insight-card.waits.has-items {
         flex-basis: 100%;
+        max-width: none;
     }
     header {
         padding: 0.6rem 1rem;
