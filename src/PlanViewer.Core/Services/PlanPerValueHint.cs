@@ -17,8 +17,10 @@ public static class PlanPerValueHint
     /// <paramref name="queryText"/> without the hint. Other hints of the same OPTION clause stay,
     /// and the clause goes when the hint was all it held. A text that can't be read with certainty
     /// (cut off inside a string or the clause, for example) comes back as it is.
+    /// <paramref name="keepLines"/> leaves the line breaks of what is removed, so that a line
+    /// number in the server's error message still points at the same line of the text.
     /// </summary>
-    public static string Remove(string queryText)
+    public static string Remove(string queryText, bool keepLines = false)
     {
         if (!queryText.Contains("VALUE", StringComparison.OrdinalIgnoreCase)) return queryText;
 
@@ -47,7 +49,9 @@ public static class PlanPerValueHint
             else if (type == TSqlTokenType.RightParenthesis && open.Count > 0) closing[open.Pop()] = c;
         }
 
-        var removed = new bool[tokens.Count];
+        /* Every hint first, by its first word, with where its ")" is: what separates them from the
+           other entries depends on all the hints of the list. */
+        var hints = new Dictionary<int, int>();
         for (var c = 0; c + 3 < code.Count; c++)
         {
             if (!Is(c, "PLAN") || !Is(c + 1, "PER") || !Is(c + 2, "VALUE") || !Is(c + 3, "(")) continue;
@@ -57,19 +61,33 @@ public static class PlanPerValueHint
             if (list < 1 || !Is(list - 1, "OPTION") || !(c - 1 == list || Is(c - 1, ","))) continue;
             if (!closing.TryGetValue(c + 3, out var end) || !closing.TryGetValue(list, out var listEnd)) continue;
 
-            if (Is(end + 1, ","))
+            if (Is(end + 1, ",") || end + 1 == listEnd) hints.Add(c, end);
+        }
+
+        /* A hint with an entry to keep after it takes the comma that follows it. One with only
+           hints after it takes the comma before it, and the first entry takes the clause. Going
+           from the last hint back, the answer for the entry after is already known. */
+        var removed = new bool[tokens.Count];
+        var nothingKeptFrom = new HashSet<int>();
+        foreach (var (c, end) in hints.OrderByDescending(h => h.Key))
+        {
+            var list = enclosing[c];
+            if (end + 1 != closing[list] && !nothingKeptFrom.Contains(end + 2))
                 RemoveComma(end + 1);
-            else if (end + 1 != listEnd)
-                continue;
-            else if (c - 1 != list)
-                RemoveComma(c - 1);
             else
-                RemoveClause(code[list - 1], code[listEnd]);
+            {
+                nothingKeptFrom.Add(c);
+                if (c - 1 != list)
+                    RemoveComma(c - 1);
+                else
+                    RemoveClause(code[list - 1], code[closing[list]]);
+            }
 
             for (var i = code[c]; i <= code[end]; i++) removed[i] = true;
         }
 
-        return string.Concat(tokens.Where((_, i) => !removed[i]).Select(t => t.Text));
+        return string.Concat(tokens.Select((t, i) =>
+            !removed[i] ? t.Text : keepLines ? string.Concat(t.Text.Where(ch => ch is '\r' or '\n')) : ""));
 
         /* The comma and the space after it. */
         void RemoveComma(int c)
