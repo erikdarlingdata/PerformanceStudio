@@ -279,7 +279,7 @@ public static partial class ShowPlanParser
     }
 
     /// <summary>
-    /// Handles StmtSimple, StmtCond (IF/ELSE), and StmtCursor recursively.
+    /// Handles StmtSimple, StmtCond (IF/ELSE), StmtCursor and StmtReceive recursively.
     /// Returns a flat list of all parseable statements found.
     /// </summary>
     private static List<PlanStatement> ParseStatementAndChildren(
@@ -376,6 +376,24 @@ public static partial class ShowPlanParser
                         results.Add(stmt);
                     }
                 }
+            }
+        }
+        else if (localName == "StmtReceive")
+        {
+            /* Service Broker RECEIVE in the schema's StmtReceive form: no QueryPlan of its own, one
+               under each ReceivePlan/Operation. Each becomes a statement, as a cursor's operations do. */
+            foreach (var opEl in stmtEl.Elements(Ns + "ReceivePlan").Elements(Ns + "Operation"))
+            {
+                var qpEl = opEl.Element(Ns + "QueryPlan");
+                var relOpEl = qpEl?.Element(Ns + "RelOp");
+                if (qpEl == null || relOpEl == null) continue;
+
+                var stmt = ParseQueryPlanAsStatement(stmtEl, qpEl, relOpEl, cancellationToken);
+                if (stmt == null) continue;
+
+                if (string.IsNullOrEmpty(stmt.StatementText))
+                    stmt.StatementText = $"Receive ({opEl.Attribute("OperationType")?.Value ?? "ReceivePlan"})";
+                results.Add(stmt);
             }
         }
         else
@@ -592,7 +610,7 @@ public static partial class ShowPlanParser
     }
 
     /// <summary>
-    /// Parse a QueryPlan element that comes from a cursor Operation (no parent StmtSimple attributes).
+    /// Parse a QueryPlan element that comes from a cursor or RECEIVE Operation (no parent StmtSimple).
     /// </summary>
     private static PlanStatement? ParseQueryPlanAsStatement(
         XElement stmtEl,
@@ -608,7 +626,8 @@ public static partial class ShowPlanParser
         {
             StatementText = statementText,
             StatementType = stmtEl.Attribute("StatementType")?.Value ?? "SELECT",
-            StatementSubTreeCost = ParseDouble(stmtEl.Attribute("StatementSubTreeCost")?.Value)
+            StatementSubTreeCost = ParseDouble(stmtEl.Attribute("StatementSubTreeCost")?.Value),
+            StatementEstRows = ParseDouble(stmtEl.Attribute("StatementEstRows")?.Value)
         };
 
         stmt.HasQueryPlan = true;

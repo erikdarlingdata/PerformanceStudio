@@ -110,7 +110,7 @@ internal static class PlanXmlPreflight
                 var isCursorOperation =
                     isShowPlanElement &&
                     reader.LocalName == "Operation" &&
-                    parent.LocalName == "CursorPlan" &&
+                    parent.LocalName is "CursorPlan" or "ReceivePlan" &&
                     parent.NamespaceUri == ShowPlanNamespace;
                 var isConditionalStatement =
                     isShowPlanElement &&
