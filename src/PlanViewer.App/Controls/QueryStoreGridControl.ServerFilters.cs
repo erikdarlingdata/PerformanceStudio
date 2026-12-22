@@ -64,7 +64,7 @@ public partial class QueryStoreGridControl : UserControl
         _serverFilterState.SetIgnorePlanIds(ignorePlanIds);
 
         RebuildChips();
-        await FetchPlansForRangeAsync();
+        await FetchForUserChangeAsync();
     }
 
     /// <summary>Clears all server filters, resets the panel inputs, and re-fetches.</summary>
@@ -74,7 +74,7 @@ public partial class QueryStoreGridControl : UserControl
         ResetServerFilterPanelInputs();
         DropPromotedColumnFilters();
         RebuildChips();
-        await FetchPlansForRangeAsync();
+        await FetchForUserChangeAsync();
     }
 
     /// <summary>Removes the single criterion behind the clicked chip, clears its matching panel input, and re-fetches.</summary>
@@ -87,7 +87,7 @@ public partial class QueryStoreGridControl : UserControl
             if (ColumnForPromotedKind(kind) is { } columnId)
                 DropPromotedColumnFilter(columnId);
             RebuildChips();
-            await FetchPlansForRangeAsync();
+            await FetchForUserChangeAsync();
         }
     }
 
@@ -310,7 +310,7 @@ public partial class QueryStoreGridControl : UserControl
         }
 
         RebuildChips();
-        await FetchPlansForRangeAsync();
+        await FetchForUserChangeAsync();
     }
 
     /// <summary>

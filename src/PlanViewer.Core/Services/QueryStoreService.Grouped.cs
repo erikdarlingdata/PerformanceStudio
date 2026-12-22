@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -19,6 +20,13 @@ public static partial class QueryStoreService
                      N'(object_id ' + CAST(q.object_id AS nvarchar(20)) + N')')
          ELSE N'' END";
 
+    // Module name for the query-hash steps, where it is only a label and part of the child row's key.
+    // A NULL name reads as blank here, the same as an ad hoc query, so the child rows and the plans
+    // listed for them match.
+    private const string ModuleLabelSql = @"CASE WHEN q.object_id <> 0
+             THEN ISNULL(OBJECT_SCHEMA_NAME(q.object_id) + N'.' + OBJECT_NAME(q.object_id), N'')
+             ELSE N'' END";
+
     // Execution type of a group: the type of the plan that ran last. MAX over the type name is biased
     // toward 'Regular' ('Regular' sorts above 'Exception' and 'Aborted'), so any Regular row would win.
     // Same approach as the #plan_stats fill: sort on the last execution time, then read the type behind it.
@@ -28,12 +36,15 @@ public static partial class QueryStoreService
         ), 28, 60) AS nvarchar(60)))";
 
     // What a grouped fetch ranks on, for a group (over its #plan_stats rows) and for one plan. An
-    // avg- metric is the total divided by the executions, as the flat view ranks it.
+    // avg- metric is the total divided by the executions, as the flat view ranks it. A group's average
+    // is rounded: it comes from float sums, whose last bit depends on the order the engine adds in, and
+    // two equal averages must stay equal for the key after them to settle the order. Four decimals of a
+    // microsecond, a read or a page are far below what the grid shows.
     private static (string Group, string Plan) GroupRankSql(string orderBy)
     {
         var (col, perExecution) = ResolveGroupMetric(orderBy);
         return perExecution
-            ? ($"SUM(ps.{col}) / NULLIF(SUM(ps.total_executions), 0)", $"ps.{col} / NULLIF(ps.total_executions, 0)")
+            ? ($"ROUND(SUM(ps.{col}) / NULLIF(SUM(ps.total_executions), 0), 4)", $"ps.{col} / NULLIF(ps.total_executions, 0)")
             : ($"SUM(ps.{col})", $"ps.{col}");
     }
 
@@ -59,7 +70,27 @@ public static partial class QueryStoreService
     g.last_execution_time,
     g.execution_type_desc";
 
-    /// <summary>Reads the group result set, the last one of a grouped batch.</summary>
+    /// <summary>
+    /// Reads the fourth result set of a grouped batch: the plans behind the shown groups. A batch that
+    /// did not ask for them has no such set, and the list stays empty.
+    /// </summary>
+    internal static async Task ReadPlanKeysAsync(
+        DbDataReader reader, QueryStoreGroupedResult result, CancellationToken ct)
+    {
+        if (!await reader.NextResultAsync(ct))
+            return;
+
+        while (await reader.ReadAsync(ct))
+        {
+            result.PlanKeys.Add(new QueryStoreGroupedPlanKey(
+                reader.IsDBNull(0) ? "" : reader.GetString(0),
+                reader.IsDBNull(1) ? "" : reader.GetString(1),
+                reader.IsDBNull(2) ? "" : reader.GetString(2),
+                reader.GetInt64(3)));
+        }
+    }
+
+    /// <summary>Reads the group result set, the third of a grouped batch.</summary>
     private static async Task ReadGroupRowsAsync(
         SqlDataReader reader, QueryStoreGroupedResult result,
         Action<QueryStoreGroupedPlanRow, string> setKey, CancellationToken ct)
@@ -97,9 +128,10 @@ public static partial class QueryStoreService
     public static async Task<QueryStoreGroupedResult> FetchGroupedByQueryHashAsync(
         string connectionString, int topN = 25, string orderBy = "cpu",
         QueryStoreFilter? filter = null, CancellationToken ct = default,
-        DateTime? startUtc = null, DateTime? endUtc = null)
+        DateTime? startUtc = null, DateTime? endUtc = null, bool includePlanKeys = true)
     {
-        var (sql, parameters) = BuildGroupedByQueryHashSql(topN, orderBy, filter, startUtc, endUtc);
+        var (sql, parameters) = BuildGroupedByQueryHashSql(
+            topN, orderBy, filter, startUtc, endUtc, includePlanKeys);
 
         var result = new QueryStoreGroupedResult();
         await using var conn = new SqlConnection(connectionString);
@@ -158,6 +190,9 @@ public static partial class QueryStoreService
 
         // Result set 3: Group rows (query_hash totals)
         await ReadGroupRowsAsync(reader, result, (row, key) => row.QueryHash = key, ct);
+
+        // Result set 4: the plans behind the group rows
+        await ReadPlanKeysAsync(reader, result, ct);
 
         return result;
     }
@@ -300,7 +335,8 @@ public static partial class QueryStoreService
     /// Split out of the fetch so tests can assert on the generated text.
     /// </summary>
     internal static (string Sql, List<SqlParameter> Parameters) BuildGroupedByQueryHashSql(
-        int topN, string orderBy, QueryStoreFilter? filter, DateTime? startUtc, DateTime? endUtc)
+        int topN, string orderBy, QueryStoreFilter? filter, DateTime? startUtc, DateTime? endUtc,
+        bool includePlanKeys = true)
     {
         var (groupRank, planRank) = GroupRankSql(orderBy);
         var parameters = new List<SqlParameter>();
@@ -383,7 +419,7 @@ DROP TABLE IF EXISTS #top_hashes;
 SELECT TOP ({topN}) *
 INTO #top_hashes
 FROM qh
-ORDER BY metric_value DESC;
+ORDER BY metric_value DESC, query_hash;
 
 /* Step 2: Top 5 plan hashes per query hash with metrics */
 DROP TABLE IF EXISTS #plan_hash_rows;
@@ -391,9 +427,7 @@ DROP TABLE IF EXISTS #plan_hash_rows;
     SELECT
         CONVERT(varchar(18), q.query_hash, 1) AS query_hash,
         CONVERT(varchar(18), p.query_plan_hash, 1) AS plan_hash,
-        CASE WHEN q.object_id <> 0
-             THEN OBJECT_SCHEMA_NAME(q.object_id) + N'.' + OBJECT_NAME(q.object_id)
-             ELSE N'' END AS module_name,
+        {ModuleLabelSql} AS module_name,
         SUM(ps.total_cpu_us) AS total_cpu_us,
         SUM(ps.total_duration_us) AS total_duration_us,
         SUM(ps.total_reads) AS total_reads,
@@ -403,15 +437,15 @@ DROP TABLE IF EXISTS #plan_hash_rows;
         SUM(ps.total_executions) AS total_executions,
         MAX(ps.last_execution_time) AS last_execution_time,
         {LatestExecutionTypeSql} AS execution_type_desc,
-        ROW_NUMBER() OVER (PARTITION BY q.query_hash ORDER BY {groupRank} DESC) AS rnum
+        ROW_NUMBER() OVER (PARTITION BY q.query_hash
+            ORDER BY {groupRank} DESC, p.query_plan_hash,
+            {ModuleLabelSql}) AS rnum
     FROM #plan_stats ps
     JOIN sys.query_store_plan p ON ps.plan_id = p.plan_id
     JOIN sys.query_store_query q ON p.query_id = q.query_id
     WHERE EXISTS (SELECT 1 FROM #top_hashes th WHERE th.query_hash = q.query_hash){filterSql}
     GROUP BY q.query_hash, p.query_plan_hash,
-             CASE WHEN q.object_id <> 0
-                  THEN OBJECT_SCHEMA_NAME(q.object_id) + N'.' + OBJECT_NAME(q.object_id)
-                  ELSE N'' END
+             {ModuleLabelSql}
 )
 SELECT query_hash, plan_hash, module_name,
        CAST(total_cpu_us AS bigint) AS total_cpu_us,
@@ -434,9 +468,7 @@ FROM ph WHERE rnum <= 5;
         q.query_id,
         ps.plan_id,
         q.query_text_id,
-        CASE WHEN q.object_id <> 0
-             THEN OBJECT_SCHEMA_NAME(q.object_id) + N'.' + OBJECT_NAME(q.object_id)
-             ELSE N'' END AS module_name,
+        {ModuleLabelSql} AS module_name,
         CAST(ps.total_cpu_us AS bigint) AS total_cpu_us,
         CAST(ps.total_duration_us AS bigint) AS total_duration_us,
         CAST(ps.total_reads AS bigint) AS total_reads,
@@ -446,8 +478,8 @@ FROM ph WHERE rnum <= 5;
         ps.total_executions,
         ps.last_execution_time,
         ps.execution_type_desc,
-        ROW_NUMBER() OVER (PARTITION BY q.query_hash, p.query_plan_hash ORDER BY {planRank} DESC) AS rn_top,
-        ROW_NUMBER() OVER (PARTITION BY q.query_hash, p.query_plan_hash ORDER BY {planRank} ASC) AS rn_bottom
+        ROW_NUMBER() OVER (PARTITION BY q.query_hash, p.query_plan_hash ORDER BY {planRank} DESC, ps.plan_id) AS rn_top,
+        ROW_NUMBER() OVER (PARTITION BY q.query_hash, p.query_plan_hash ORDER BY {planRank} ASC, ps.plan_id DESC) AS rn_bottom
     FROM #plan_stats ps
     JOIN sys.query_store_plan p ON ps.plan_id = p.plan_id
     JOIN sys.query_store_query q ON p.query_id = q.query_id
@@ -481,17 +513,35 @@ CASE WHEN r.rn_top = 1 THEN 1 ELSE 0 END AS is_top,
 r.execution_type_desc
 FROM #ranked_light r
 JOIN sys.query_store_query_text qt ON r.query_text_id = qt.query_text_id
-JOIN sys.query_store_plan p ON r.plan_id = p.plan_id;
+JOIN sys.query_store_plan p ON r.plan_id = p.plan_id
+ORDER BY r.query_hash, r.plan_hash, r.plan_id;
 
 /* Return intermediate rows (result set 2) */
-SELECT * FROM #plan_hash_rows ORDER BY query_hash, total_executions DESC;
+SELECT * FROM #plan_hash_rows ORDER BY query_hash, total_executions DESC, plan_hash, module_name;
 
 /* Return group rows (result set 3) */
 SELECT
     query_hash = CONVERT(varchar(18), g.query_hash, 1),
     {GroupRowColumnsSql}
-FROM #top_hashes AS g;
+FROM #top_hashes AS g
+ORDER BY g.query_hash;
 ";
+
+        if (includePlanKeys)
+        {
+            sql += $@"
+/* Return every plan behind the totals of the shown groups (result set 4), for their wait profiles */
+SELECT
+    module_name = {ModuleLabelSql},
+    query_hash = CONVERT(varchar(18), q.query_hash, 1),
+    plan_hash = CONVERT(varchar(18), p.query_plan_hash, 1),
+    ps.plan_id
+FROM #plan_stats AS ps
+JOIN sys.query_store_plan AS p ON ps.plan_id = p.plan_id
+JOIN sys.query_store_query AS q ON p.query_id = q.query_id
+WHERE EXISTS (SELECT 1 FROM #top_hashes AS th WHERE th.query_hash = q.query_hash){filterSql};
+";
+        }
 
         return (sql, parameters);
     }
@@ -507,9 +557,10 @@ FROM #top_hashes AS g;
     public static async Task<QueryStoreGroupedResult> FetchGroupedByModuleAsync(
         string connectionString, int topN = 25, string orderBy = "cpu",
         QueryStoreFilter? filter = null, CancellationToken ct = default,
-        DateTime? startUtc = null, DateTime? endUtc = null)
+        DateTime? startUtc = null, DateTime? endUtc = null, bool includePlanKeys = true)
     {
-        var (sql, parameters) = BuildGroupedByModuleSql(topN, orderBy, filter, startUtc, endUtc);
+        var (sql, parameters) = BuildGroupedByModuleSql(
+            topN, orderBy, filter, startUtc, endUtc, includePlanKeys);
 
         var result = new QueryStoreGroupedResult();
         await using var conn = new SqlConnection(connectionString);
@@ -568,6 +619,9 @@ FROM #top_hashes AS g;
         // Result set 3: Group rows (module totals)
         await ReadGroupRowsAsync(reader, result, (row, key) => row.ModuleName = key, ct);
 
+        // Result set 4: the plans behind the group rows
+        await ReadPlanKeysAsync(reader, result, ct);
+
         return result;
     }
 
@@ -576,7 +630,8 @@ FROM #top_hashes AS g;
     /// Split out of the fetch so tests can assert on the generated text.
     /// </summary>
     internal static (string Sql, List<SqlParameter> Parameters) BuildGroupedByModuleSql(
-        int topN, string orderBy, QueryStoreFilter? filter, DateTime? startUtc, DateTime? endUtc)
+        int topN, string orderBy, QueryStoreFilter? filter, DateTime? startUtc, DateTime? endUtc,
+        bool includePlanKeys = true)
     {
         var (groupRank, planRank) = GroupRankSql(orderBy);
         var parameters = new List<SqlParameter>();
@@ -659,7 +714,7 @@ DROP TABLE IF EXISTS #top_modules;
 SELECT TOP ({topN}) *
 INTO #top_modules
 FROM md
-ORDER BY metric_value DESC;
+ORDER BY metric_value DESC, module_name;
 
 /* Step 2: Top 5 query hashes per module with metrics */
 DROP TABLE IF EXISTS #qhash_rows;
@@ -678,7 +733,7 @@ DROP TABLE IF EXISTS #qhash_rows;
         {LatestExecutionTypeSql} AS execution_type_desc,
         ROW_NUMBER() OVER (PARTITION BY
             {ModuleNameSql}
-            ORDER BY {groupRank} DESC) AS rnum
+            ORDER BY {groupRank} DESC, q.query_hash) AS rnum
     FROM #plan_stats ps
     JOIN sys.query_store_plan p ON ps.plan_id = p.plan_id
     JOIN sys.query_store_query q ON p.query_id = q.query_id
@@ -721,11 +776,11 @@ FROM qh WHERE rnum <= 5;
         ROW_NUMBER() OVER (PARTITION BY
             {ModuleNameSql},
             q.query_hash
-            ORDER BY {planRank} DESC) AS rn_top,
+            ORDER BY {planRank} DESC, ps.plan_id) AS rn_top,
         ROW_NUMBER() OVER (PARTITION BY
             {ModuleNameSql},
             q.query_hash
-            ORDER BY {planRank} ASC) AS rn_bottom
+            ORDER BY {planRank} ASC, ps.plan_id DESC) AS rn_bottom
     FROM #plan_stats ps
     JOIN sys.query_store_plan p ON ps.plan_id = p.plan_id
     JOIN sys.query_store_query q ON p.query_id = q.query_id
@@ -759,17 +814,35 @@ SELECT
     r.execution_type_desc
 FROM #ranked_light r
 JOIN sys.query_store_query_text qt ON r.query_text_id = qt.query_text_id
-JOIN sys.query_store_plan p ON r.plan_id = p.plan_id;
+JOIN sys.query_store_plan p ON r.plan_id = p.plan_id
+ORDER BY r.module_name, r.query_hash, r.plan_id;
 
 /* Return intermediate rows (result set 2) */
-SELECT * FROM #qhash_rows ORDER BY module_name, total_executions DESC;
+SELECT * FROM #qhash_rows ORDER BY module_name, total_executions DESC, query_hash;
 
 /* Return group rows (result set 3) */
 SELECT
     g.module_name,
     {GroupRowColumnsSql}
-FROM #top_modules AS g;
+FROM #top_modules AS g
+ORDER BY g.module_name;
 ";
+
+        if (includePlanKeys)
+        {
+            sql += $@"
+/* Return every plan behind the totals of the shown groups (result set 4), for their wait profiles */
+SELECT
+    module_name = {ModuleNameSql},
+    query_hash = CONVERT(varchar(18), q.query_hash, 1),
+    plan_hash = N'',
+    ps.plan_id
+FROM #plan_stats AS ps
+JOIN sys.query_store_plan AS p ON ps.plan_id = p.plan_id
+JOIN sys.query_store_query AS q ON p.query_id = q.query_id
+WHERE EXISTS (SELECT 1 FROM #top_modules AS tm WHERE tm.module_name = {ModuleNameSql}){filterSql};
+";
+        }
 
         return (sql, parameters);
     }

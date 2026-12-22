@@ -41,7 +41,7 @@ public sealed class ServerUtcOffset
     /// with another offset is not that server's zone. Otherwise the holder stays as it is.
     ///
     /// <para>A server can have automatic clock changes turned off, and then keeps one offset all
-    /// year. The registry read on versions before SQL Server 2022 sees that and names no zone.
+    /// year. The registry read on versions before SQL Server 2022 sees that, and no zone is taken.
     /// CURRENT_TIMEZONE_ID() does not say, so such a server on a newer version, connected while its
     /// offset is the zone's, takes the zone and shows the other season's times an hour off.</para>
     /// </summary>
@@ -62,12 +62,14 @@ public sealed class ServerUtcOffset
     }
 
     /// <summary>
-    /// Windows zone ids are letters, digits, spaces and <c>. + - ( )</c>. The id is the server's
-    /// reply, and off Windows the lookup reads it as a name under the zone data folder, so anything
-    /// that could be read as a path is turned away first.
+    /// Windows zone ids are letters, digits, spaces and <c>. + - ( )</c>, start with a letter or a
+    /// digit, and are far shorter than 64 characters. The id is the server's reply, and off Windows
+    /// the lookup reads it as a name under the zone data folder, so anything that could be read as a
+    /// path is turned away first.
     /// </summary>
     private static bool IsZoneId(string id) =>
-        id.Length > 0
+        id.Length is > 0 and <= 64
+        && char.IsAsciiLetterOrDigit(id[0])
         && !id.Contains("..", StringComparison.Ordinal)
         && id.All(c => char.IsAsciiLetterOrDigit(c) || " .+-()".Contains(c));
 

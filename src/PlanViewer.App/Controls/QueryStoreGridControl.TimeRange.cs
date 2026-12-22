@@ -29,6 +29,7 @@ public partial class QueryStoreGridControl : UserControl
         _slicerStartUtc = e.StartUtc;
         _slicerEndUtc = e.EndUtc;
         if (_suppressRangeChanged) return;
-        await FetchPlansForRangeAsync();
+        if (_loadingSlicer) await FetchPlansForRangeAsync();
+        else await FetchForUserChangeAsync();
     }
 }

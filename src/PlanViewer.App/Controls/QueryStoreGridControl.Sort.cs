@@ -33,10 +33,8 @@ public partial class QueryStoreGridControl : UserControl
 
         _lastFetchedOrderBy = newOrderBy;
 
-        _fetchCts.Cancel();
-        _fetchCts.Dispose();
-        var thisFetch = new CancellationTokenSource();
-        _fetchCts = thisFetch;
+        _refusedPickReason = null;
+        var thisFetch = BeginFetch();
         var ct = thisFetch.Token;
 
         // Capture the current slicer selection so it survives the reload. After a database switch
@@ -49,8 +47,7 @@ public partial class QueryStoreGridControl : UserControl
 
         try
         {
-            var sliceData = await QueryStoreService.FetchTimeSliceDataAsync(
-                _connectionString, newOrderBy, _slicerDaysBack, ct);
+            var sliceData = await FetchTimeSlicesAsync(newOrderBy, ct);
             if (ct.IsCancellationRequested) return;
 
             if (sliceData.Count > 0)
@@ -123,7 +120,7 @@ public partial class QueryStoreGridControl : UserControl
             ApplySortAndFilters();
         // Refresh slicer labels
         TimeRangeSlicer.Redraw();
-        // Refresh the wait ribbon's labels and tips, which kept the old mode until a resize
+        // The wait ribbon's labels and tips name times too, and on its own it redraws them only on a resize
         WaitStatsProfile.RedrawRibbon();
     }
 

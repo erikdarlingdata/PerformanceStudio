@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Linq;
 using Avalonia.Controls;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
@@ -100,25 +101,42 @@ public class ServerUtcOffsetTimeZoneTests
     [InlineData("America/Los_Angeles")]
     [InlineData("zone..name")]
     [InlineData("C:zone")]
-    [InlineData("Pacific Standard Time\n")]
     [InlineData("Pacific\tStandard Time")]
     [InlineData("Pacific_Standard_Time")]
+    [InlineData(".")]
+    [InlineData(".zone")]
+    [InlineData("-zone")]
+    [InlineData("(zone)")]
     public void AnIdWithOtherCharactersIsNotLookedUp(string id)
     {
         var server = new ServerUtcOffset { Minutes = July };
         var asked = new List<string>();
 
-        // Trim takes the trailing newline off, and what is left is an ordinary id.
         server.UseTimeZone(id, InJuly, name =>
         {
             asked.Add(name);
             return CustomPacific();
         });
 
-        var ordinary = id.Trim() == PacificId;
-        Assert.Equal(ordinary ? new[] { PacificId } : Array.Empty<string>(), asked);
-        Assert.Equal(ordinary, server.TimeZone != null);
+        Assert.Empty(asked);
+        Assert.Null(server.TimeZone);
         Assert.Equal(July, server.Minutes);
+    }
+
+    [Theory]
+    [InlineData(64, true)]
+    [InlineData(65, false)]
+    public void AnIdLongerThan64CharactersIsNotLookedUp(int length, bool lookedUp)
+    {
+        var asked = new List<string>();
+
+        new ServerUtcOffset().UseTimeZone(new string('a', length), InJuly, name =>
+        {
+            asked.Add(name);
+            return null;
+        });
+
+        Assert.Equal(lookedUp ? 1 : 0, asked.Count);
     }
 
     // The shapes Windows ids take: brackets, dots, plus and minus signs, digits.
@@ -128,6 +146,11 @@ public class ServerUtcOffsetTimeZoneTests
     [InlineData("Mid-Atlantic Standard Time")]
     [InlineData("UTC+12")]
     [InlineData("UTC-02")]
+    [InlineData("UTC")]
+    [InlineData("UTC-11")]
+    [InlineData("W. Europe Standard Time")]
+    [InlineData("Russia Time Zone 3")]
+    [InlineData("Pacific Standard Time\n")] // Trim takes the newline off before the check
     public void AWindowsZoneIdIsLookedUp(string id)
     {
         var asked = new List<string>();
@@ -138,7 +161,7 @@ public class ServerUtcOffsetTimeZoneTests
             return null;
         });
 
-        Assert.Equal(new[] { id }, asked);
+        Assert.Equal(new[] { id.Trim() }, asked);
     }
 
     [Fact]
@@ -183,9 +206,29 @@ public class ServerUtcOffsetTimeZoneTests
     {
         var sql = QuerySessionControl.ServerTimeZoneSql(edition, version);
 
-        QueryStoreTimeWindowTests.Parse(sql);
+        var script = QueryStoreTimeWindowTests.Parse(sql);
         Assert.Equal(function, sql.Contains("CURRENT_TIMEZONE_ID()", StringComparison.Ordinal));
         Assert.Equal(!function, sql.Contains("xp_regread", StringComparison.Ordinal));
+
+        // Both batches give the reader the columns it asks for by name.
+        Assert.Equal(new[] { "time_zone_id", "dynamic_daylight_time_disabled" },
+            ResultColumns(script).Select(c => c.ColumnName.Value));
+    }
+
+    /// <summary>
+    /// The columns of the batch's one result. It is the last statement, outside every IF and TRY,
+    /// and reads no table, so every path returns exactly one row.
+    /// </summary>
+    private static List<SelectScalarExpression> ResultColumns(TSqlFragment script)
+    {
+        var select = Assert.Single(Collect<SelectStatement>(script));
+        Assert.Same(select, Assert.IsType<TSqlScript>(script).Batches.Single().Statements.Last());
+
+        var query = Assert.IsType<QuerySpecification>(select.QueryExpression);
+        Assert.Null(query.FromClause);
+        Assert.Null(query.WhereClause);
+
+        return query.SelectElements.Cast<SelectScalarExpression>().ToList();
     }
 
     // ---- The registry read on versions before SQL Server 2022 (#866) -----------------------------
@@ -210,32 +253,63 @@ public class ServerUtcOffsetTimeZoneTests
         Assert.Null(guard.ElseStatement);
     }
 
-    [Theory]
-    [InlineData(null, true)] // the value is missing, or the read failed
-    [InlineData(0, true)]
-    [InlineData(1, false)]   // automatic clock changes are turned off
-    public void AServerWithAutomaticClockChangesOffNamesNoZone(int? disabled, bool named)
+    /// <summary>A login granted xp_regread can be refused a key, and the batch must not fail then.</summary>
+    [Fact]
+    public void ARefusedRegistryReadDoesNotFailTheBatch()
     {
         var script = QueryStoreTimeWindowTests.Parse(QuerySessionControl.ServerTimeZoneSql(3, "15.00.4000"));
+        var guard = Assert.Single(Collect<IfStatement>(script));
+        var body = Assert.IsType<BeginEndBlockStatement>(guard.ThenStatement);
 
-        // The read that can fail is the DWORD's, inside a TRY of its own, after the zone is read.
-        var guarded = Assert.Single(Collect<TryCatchStatement>(script));
-        var read = Assert.Single(Collect<ExecuteStatement>(guarded.TryStatements.Statements[0]));
+        // All the guard holds is one TRY with both reads in it, the zone's name first. A refused
+        // name read goes to the CATCH and skips the second.
+        var outer = Assert.IsType<TryCatchStatement>(Assert.Single(body.StatementList.Statements));
+        Assert.Equal(2, Collect<ExecuteStatement>(outer.TryStatements).Count);
+        var name = Assert.IsType<ExecuteStatement>(outer.TryStatements.Statements[0]);
+
+        // The DWORD read has a TRY of its own, so a missing value keeps the name.
+        var inner = Assert.Single(Collect<TryCatchStatement>(outer.TryStatements));
+        var disabled = Assert.IsType<ExecuteStatement>(Assert.Single(inner.TryStatements.Statements));
+
+        // Neither CATCH raises the error again.
+        Assert.Empty(Collect<ThrowStatement>(script));
+        Assert.Empty(Collect<RaiseErrorStatement>(script));
+
+        // The row gives back what each read wrote.
+        Assert.Equal(
+            new[] { Output(name, "TimeZoneKeyName"), Output(disabled, "DynamicDaylightTimeDisabled") },
+            ResultColumns(script).Select(c => Assert.IsType<VariableReference>(c.Expression).Name));
+    }
+
+    /// <summary>The variable that the read of one registry value writes to.</summary>
+    private static string Output(ExecuteStatement read, string value)
+    {
         var parameters = read.ExecuteSpecification.ExecutableEntity.Parameters;
-        Assert.Equal("DynamicDaylightTimeDisabled", ((StringLiteral)parameters[2].ParameterValue).Value);
+        Assert.Equal(value, Assert.IsType<StringLiteral>(parameters[2].ParameterValue).Value);
         Assert.True(parameters[3].IsOutput);
-        var variable = ((VariableReference)parameters[3].ParameterValue).Name;
+        return Assert.IsType<VariableReference>(parameters[3].ParameterValue).Name;
+    }
 
-        var choice = Assert.Single(Collect<SearchedCaseExpression>(script));
-        var when = Assert.Single(choice.WhenClauses);
-        var test = Assert.IsType<BooleanComparisonExpression>(when.WhenExpression);
-        Assert.Equal(variable, Assert.IsType<VariableReference>(test.FirstExpression).Name);
-        Assert.Equal(BooleanComparisonType.Equals, test.ComparisonType);
-        var off = int.Parse(Assert.IsType<IntegerLiteral>(test.SecondExpression).Value);
-        Assert.IsType<NullLiteral>(when.ThenExpression);
-        Assert.Equal("@time_zone_id", Assert.IsType<VariableReference>(choice.ElseExpression).Name);
+    [Theory]
+    [InlineData(PacificId, null, true)]  // allowed, the second value is missing. Also SQL Server 2022
+    [InlineData(PacificId, 0, true)]     // allowed
+    [InlineData(PacificId, 1, false)]    // automatic clock changes are turned off
+    [InlineData(null, null, false)]      // refused: no name, and the offset stays
+    public void TheZoneRowDecidesWhetherTheZoneIsTaken(string? id, int? disabled, bool taken)
+    {
+        var table = new DataTable();
+        table.Columns.Add("time_zone_id", typeof(string));
+        table.Columns.Add("dynamic_daylight_time_disabled", typeof(int));
+        table.Rows.Add((object?)id ?? DBNull.Value, (object?)disabled ?? DBNull.Value);
+        using var row = table.CreateDataReader();
+        Assert.True(row.Read());
+        var server = new ServerUtcOffset { Minutes = July };
 
-        Assert.Equal(named, disabled != off);
+        server.UseTimeZone(QuerySessionControl.ServerTimeZoneId(row), InJuly,
+            name => name == PacificId ? CustomPacific() : null);
+
+        Assert.Equal(taken, server.TimeZone != null);
+        Assert.Equal(July, server.Minutes);
     }
 
     private static List<T> Collect<T>(TSqlFragment fragment) where T : TSqlFragment
