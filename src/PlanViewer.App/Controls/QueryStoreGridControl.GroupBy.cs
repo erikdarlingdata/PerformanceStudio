@@ -27,13 +27,7 @@ public partial class QueryStoreGridControl : UserControl
     private void GroupBy_SelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
         if (!_initialOrderByLoaded) return;
-        var tag = (GroupByBox.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "none";
-        var newMode = tag switch
-        {
-            "query-hash" => QueryStoreGroupBy.QueryHash,
-            "module" => QueryStoreGroupBy.Module,
-            _ => QueryStoreGroupBy.None,
-        };
+        var newMode = GroupByInBox();
         if (newMode == _groupByMode) return;
         _groupByMode = newMode;
 

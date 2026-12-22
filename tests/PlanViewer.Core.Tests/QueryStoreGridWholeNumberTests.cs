@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
@@ -233,7 +234,7 @@ public class QueryStoreGridWholeNumberTests
             Invoke(grid, "ShowEmptyResult", "No Query Store data found for the selected range.");
             Assert.True(empty.IsVisible);
 
-            Invoke(grid, "SwitchToDatabase", "other", "this is not a connection string");
+            Invoke(grid, "SwitchToDatabase", "other", "this is not a connection string", false);
 
             Assert.False(empty.IsVisible);
         });
@@ -267,7 +268,8 @@ public class QueryStoreGridWholeNumberTests
 
             // Order and count are as before: the column indexes SetupColumnHeaders and the grouping code use.
             Assert.Equal(24, cols.Count);
-            Assert.Equal("Execution Type", cols[23].Header);
+            var last = Assert.IsType<StackPanel>(cols[23].Header);
+            Assert.Equal("Execution Type", last.Children.OfType<TextBlock>().Single().Text);
 
             Assert.True(cols[4].Width.Value >= 180, "Query Hash: an 18-character hash");
             Assert.True(cols[5].Width.Value >= 180, "Plan Hash: an 18-character hash");
