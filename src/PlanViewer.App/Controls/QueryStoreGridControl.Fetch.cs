@@ -191,9 +191,10 @@ public partial class QueryStoreGridControl : UserControl
     private async System.Threading.Tasks.Task FetchFlatPlansAsync(
         int topN, string orderBy, QueryStoreFilter? filter, CancellationToken ct)
     {
-        var plans = await QueryStoreService.FetchTopPlansAsync(
-            _connectionString, topN, orderBy, filter: filter, ct: ct,
-            startUtc: _slicerStartUtc, endUtc: _slicerEndUtc);
+        var plans = await (TopPlansFetcher?.Invoke(_connectionString, ct)
+            ?? QueryStoreService.FetchTopPlansAsync(
+                _connectionString, topN, orderBy, filter: filter, ct: ct,
+                startUtc: _slicerStartUtc, endUtc: _slicerEndUtc));
         /* A query can finish just before its cancel lands: a range drag, a metric change or a
            database switch right at the end of the query. The method then returns normally, and
            a fetch that is already cancelled must stop here. Before this check it added its rows

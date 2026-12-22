@@ -72,6 +72,14 @@ public partial class QueryStoreGridControl : UserControl
 
     public string Database => _database;
 
+    /* What a database pick and a flat fetch ask the server, so a test can hold each answer and
+       choose the order they land in. */
+    internal Func<string, CancellationToken, System.Threading.Tasks.Task<(bool Enabled, string? State, bool ReadOnlyReplica)>> QueryStoreCheck { get; set; }
+        = QueryStoreService.CheckEnabledAsync;
+    internal Func<string, CancellationToken, System.Threading.Tasks.Task<bool>> WaitCaptureCheck { get; set; }
+        = QueryStoreService.IsWaitStatsCaptureEnabledAsync;
+    internal Func<string, CancellationToken, System.Threading.Tasks.Task<List<QueryStorePlan>>>? TopPlansFetcher { get; set; }
+
     public QueryStoreGridControl(ServerConnection serverConnection, ICredentialService credentialService,
         ServerUtcOffset serverOffset, string initialDatabase, List<string> databases, bool supportsWaitStats = false)
     {
@@ -221,7 +229,7 @@ public partial class QueryStoreGridControl : UserControl
         try
         {
             var (enabled, state, readOnlyReplica) =
-                await QueryStoreService.CheckEnabledAsync(newConnStr, cts.Token);
+                await QueryStoreCheck(newConnStr, cts.Token);
             if (cts.Token.IsCancellationRequested) return; // superseded — the newer pick owns this
 
             if (!enabled)
