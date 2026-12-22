@@ -39,7 +39,7 @@ public partial class QueryStoreGridControl : UserControl
                 finally { _loadingSlicer = false; }
             }
             else
-                StatusText.Text = "No time-slicer data available.";
+                ShowNoTimeSlices();
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex) when (ct.IsCancellationRequested)
@@ -55,6 +55,14 @@ public partial class QueryStoreGridControl : UserControl
             // #452's mirror: full message out, the status tooltip carries what the strip clips.
             StatusText.Text = $"Slicer: {ex.Message}";
         }
+    }
+
+    /// <summary>No range to fetch plans for, so no rows: the grid says why, as the strip does. The server
+    /// filters take no part in this read, so their note would mislead here.</summary>
+    private void ShowNoTimeSlices()
+    {
+        StatusText.Text = "No time-slicer data available.";
+        ShowGridMessage(StatusText.Text);
     }
 
     private System.Threading.Tasks.Task<List<QueryStoreTimeSlice>> FetchTimeSlicesAsync(

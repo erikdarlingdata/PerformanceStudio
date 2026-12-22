@@ -46,7 +46,7 @@ public class QueryStoreHistoryHeaderWidthTests
                     h.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Single(p => p.Name == "SortIcon").IsVisible));
 
                 var inter = new FontFamily("avares://Avalonia.Fonts.Inter/Assets#Inter");
-                var cut = new List<string>();
+                var left = new List<(string Header, double Room)>();
                 foreach (var header in headers)
                 {
                     var room = header.GetVisualDescendants().OfType<ContentPresenter>().First().Bounds.Width;
@@ -62,14 +62,15 @@ public class QueryStoreHistoryHeaderWidthTests
                     // Inter is narrower than an em a character. This would be the stand-in font.
                     Assert.True(needed < header.FontSize * text.Text.Length * 0.8, $"{text.Text}: not measured in Inter");
 
-                    if (needed > room)
-                        cut.Add($"{text.Text}: {needed} > {room}");
+                    left.Add((text.Text, room - needed));
                 }
 
-                Assert.Empty(cut);
+                Assert.True(left.All(h => h.Room >= 0), "Room left per header, tightest first: "
+                    + string.Join(", ", left.OrderBy(h => h.Room).Select(h => $"{h.Header} {h.Room:0.#}")));
             }
             finally
             {
+                history.CancelFetch();
                 window.Close();
                 Dispatcher.UIThread.RunJobs();
             }

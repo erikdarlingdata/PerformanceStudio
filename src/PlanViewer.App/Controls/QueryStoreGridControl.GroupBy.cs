@@ -35,6 +35,7 @@ public partial class QueryStoreGridControl : UserControl
            nothing. So they go now, along with a fetch of the old mode that is still running. */
         DropFetch();
         ClearRows();
+        _waitSortCategory = null;
         GridEmptyMessage.IsVisible = false;
 
         // A column filter on a column the group rows have no value for would hide every group.

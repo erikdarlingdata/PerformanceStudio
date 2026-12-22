@@ -38,6 +38,8 @@ public partial class QueryStoreGridControl : UserControl
         var ct = thisFetch.Token;
         // Gone now, not when the new ones land: the slicer read below can fail or find nothing.
         ClearRows();
+        // The new metric's rows come in its own order, not the old one's wait category.
+        _waitSortCategory = null;
 
         // Capture the current slicer selection so it survives the reload. After a database switch
         // the slicer is empty, and the range the grid last used is the one to keep.
@@ -66,7 +68,7 @@ public partial class QueryStoreGridControl : UserControl
             }
             else
             {
-                StatusText.Text = "No time-slicer data available.";
+                ShowNoTimeSlices();
             }
         }
         catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct))
@@ -244,15 +246,16 @@ public partial class QueryStoreGridControl : UserControl
     }
 
     /// <summary>
-    /// The rows to show, in the order they go: those the column filters let through, sorted by the
-    /// wait category that was double-clicked or else by the column with the arrow. Grouped, that is
-    /// the root rows, each expanded one followed by its children.
+    /// The rows to show, in the order they go: those the column filters let through (or those
+    /// <paramref name="shows"/> picks), sorted by the wait category that was double-clicked or else by
+    /// the column with the arrow. Grouped, that is the root rows, each expanded one followed by its
+    /// children.
     /// </summary>
-    private List<QueryStoreRow> SortedRows()
+    private List<QueryStoreRow> SortedRows(Func<QueryStoreRow, bool>? shows = null)
     {
         var grouped = _groupByMode != QueryStoreGroupBy.None;
         IEnumerable<QueryStoreRow> source = grouped ? _groupedRootRows : _rows;
-        source = source.Where(RowMatchesAllFilters);
+        source = source.Where(shows ?? RowMatchesAllFilters);
 
         if (_waitSortCategory is { } category)
         {
@@ -295,7 +298,10 @@ public partial class QueryStoreGridControl : UserControl
         if (_sortedColumnTag != "WaitGrandTotalSort" && _waitSortCategory == null)
             return;
 
-        var rows = SortedRows();
+        /* Only the order changes: which rows show is the column filters' business. A grid in a background
+           tab applies them again after a Time Display change when it comes back, and filtering here would
+           cut the list short under the place it was scrolled to. */
+        var rows = SortedRows(_filteredRows.ToHashSet().Contains);
         if (rows.SequenceEqual(_filteredRows))
             return;
 

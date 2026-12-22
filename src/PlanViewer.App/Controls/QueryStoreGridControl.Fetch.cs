@@ -71,7 +71,13 @@ public partial class QueryStoreGridControl : UserControl
         // stops here with its message in the status strip: a fetch would overwrite the message
         // and show rows the user had asked to narrow.
         if (!CommitSearchByCriterion())
+        {
+            /* With no rows to keep (a Group By change takes them) the grid says why as well. Not while
+               a fetch runs: its rows would land under the message. */
+            if (_rows.Count == 0 && FetchButton.IsEnabled)
+                ShowGridMessage(StatusText.Text ?? "");
             return;
+        }
         RebuildChips();
 
         _refusedPickReason = null;
@@ -154,13 +160,13 @@ public partial class QueryStoreGridControl : UserControl
     /// <summary>
     /// Takes every row off the grid. The rows belong to the mode and metric they were fetched in, so
     /// they also go when the Group By or Order by box changes, before anything is read for the new one.
+    /// The sort stays: a fetch of the same view shows its rows in it.
     /// </summary>
     private void ClearRows()
     {
         _rows.Clear();
         _filteredRows.Clear();
         _groupedRootRows.Clear();
-        _waitSortCategory = null;
         LoadButton.IsEnabled = false;
     }
 
@@ -298,9 +304,14 @@ public partial class QueryStoreGridControl : UserControl
     private void ShowEmptyResult(string message)
     {
         StatusText.Text = message;
-        GridEmptyMessageText.Text = _serverFilterState.IsEmpty
+        ShowGridMessage(_serverFilterState.IsEmpty
             ? message
-            : message + "\nA server filter is active: remove a chip above to widen the search.";
+            : message + "\nA server filter is active: remove a chip above to widen the search.");
+    }
+
+    private void ShowGridMessage(string message)
+    {
+        GridEmptyMessageText.Text = message;
         GridEmptyMessage.IsVisible = true;
     }
 

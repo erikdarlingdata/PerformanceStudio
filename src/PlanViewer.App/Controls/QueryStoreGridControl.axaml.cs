@@ -75,7 +75,8 @@ public partial class QueryStoreGridControl : UserControl
     private bool _loadingSlicer;
     private string? _waitHighlightCategory;
     /// <summary>The wait category the rows are sorted by (the chart's double-click), in place of a
-    /// column. Null when the sort is a column's, or there is none.</summary>
+    /// column. Null when the sort is a column's, or there is none. A fetch of the same view keeps it:
+    /// a header click, or a change of Group By, Order by or database, ends it.</summary>
     private string? _waitSortCategory;
     private const int AutoSelectTopN = 1; // number of rows auto-selected after each fetch
     private bool _waitStatsSupported;  // false until version + capture mode confirmed
@@ -326,6 +327,7 @@ public partial class QueryStoreGridControl : UserControl
         _database = db;
         _connectionString = newConnStr;
         ClearRows();
+        _waitSortCategory = null;
         /* A column filter on Query ID or Plan ID names another query or plan, or none, in the next
            database. Every other column filter means the same there and stays. */
         _activeFilters.Remove("QueryId");
