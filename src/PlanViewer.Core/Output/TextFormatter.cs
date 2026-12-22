@@ -394,8 +394,8 @@ public static class TextFormatter
         }
 
         /* Entries that share a severity and an explanation are listed together. An entry with no
-           explanation shares nothing, so it is a group of its own: one group for all of them pulled a
-           small one up beside a large one. Entries are already sorted (benefit desc, severity, type)
+           explanation shares nothing, so it is a group of its own, placed by its own benefit and severity.
+           Entries are already sorted (benefit desc, severity, type)
            and keep that order inside a group. Groups go by their largest benefit, then severity, and
            on a tie the group with no smaller entries goes first. */
         var grouped = entries

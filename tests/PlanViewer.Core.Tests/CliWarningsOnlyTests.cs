@@ -54,6 +54,19 @@ public class CliWarningsOnlyTests
         AssertListsEveryWarning(json.RootElement);
     }
 
+    [Fact]
+    public void AStatementWithNoOperatorTree_GetsAnEmptyList()
+    {
+        var result = new AnalysisResult();
+        result.Statements.Add(new StatementResult());
+
+        PlanAnalysisRunner.KeepWarningsOnly(result);
+
+        using var json = JsonDocument.Parse(PlanAnalysisRunner.SerializeResult(result, AnalysisJson.Indented));
+        var statement = json.RootElement.GetProperty("statements")[0];
+        Assert.Equal(0, statement.GetProperty("operator_warnings").GetArrayLength());
+    }
+
     private static void AssertListsEveryWarning(JsonElement result)
     {
         var listed = 0;

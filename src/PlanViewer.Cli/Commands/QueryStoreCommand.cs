@@ -392,17 +392,18 @@ public static class QueryStoreCommand
 
     private const string ExampleHash = "0x1AB2C3D4E5F60718";
 
-    /* The query converts the value to binary(8). Anything else came back as "Error converting data type
-       nvarchar to varbinary", which names no option. The conversion takes hex digits in pairs only. */
+    /* The query converts the value to binary(8), and a Query Store hash is all 8 bytes, so only 0x and 16
+       hex digits are taken. Anything else is refused here, by option name, while the command line is
+       parsed. */
     private static void RequireHash(Option<string?> option) =>
         option.Validators.Add(result =>
         {
             var value = result.GetValueOrDefault<string?>();
-            if (value is not null && !Regex.IsMatch(value.Trim(), "^0[xX](?:[0-9a-fA-F]{2}){1,8}$"))
+            if (value is not null && !Regex.IsMatch(value.Trim(), "^0[xX][0-9a-fA-F]{16}$"))
             {
                 result.AddError(
                     $"Argument '{TerminalText.Safe(value)}' not recognized for {option.Name}. " +
-                    $"Use 0x and up to 16 hex digits, an even number of them, such as {ExampleHash}.");
+                    $"Use 0x and 16 hex digits, such as {ExampleHash}.");
             }
         });
 

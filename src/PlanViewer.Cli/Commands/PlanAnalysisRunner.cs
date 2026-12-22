@@ -65,7 +65,11 @@ public static class PlanAnalysisRunner
         foreach (var statement in result.Statements)
         {
             if (statement.OperatorTree is not { } root)
+            {
+                // No operators, so none to move. The key is still written, as for every other statement.
+                statement.OperatorWarnings = [];
                 continue;
+            }
 
             var warnings = new List<WarningResult>();
             // A stack of its own, not recursion: a plan can nest about 1,000 operators deep (#589).
