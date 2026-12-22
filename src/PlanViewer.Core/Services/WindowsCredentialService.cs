@@ -69,7 +69,7 @@ public class WindowsCredentialService : ICredentialService
         return _entries()
             .Where(c => c.ApplicationName.StartsWith(Prefix, StringComparison.Ordinal))
             .Select(c => (ServerName: c.ApplicationName[Prefix.Length..], Username: c.UserName ?? ""))
-            .Where(c => !c.ServerName.Equals(CredentialServiceFactory.ProxyCredentialId, StringComparison.OrdinalIgnoreCase))
+            .Where(c => !CredentialServiceFactory.IsProxyId(c.ServerName))
             .ToList();
     }
 }

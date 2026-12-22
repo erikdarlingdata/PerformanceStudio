@@ -68,7 +68,8 @@ public static class QueryStoreCommand
 
         var outputDirOption = new Option<DirectoryInfo?>("--output-dir")
         {
-            Description = "Directory for output files (default: current directory)"
+            Description = "Directory for output files (default: current directory)",
+            CustomParser = PlanAnalysisRunner.PathParser(static path => new DirectoryInfo(path), "--output-dir")
         };
 
         var outputOption = PlanAnalysisRunner.CreateOutputOption(

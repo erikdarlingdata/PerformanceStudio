@@ -167,6 +167,8 @@ internal static class PlanXml
             return new ValueTask<int>(Read(buffer.Span));
         }
 
+        /* Peek answers -1 only at the end of the stream: .NET reads on after a short read (.NET Framework
+           did not), so a U+FFFD that the text holds is not taken for the odd byte. */
         private int Following()
         {
             var next = inner.Read();

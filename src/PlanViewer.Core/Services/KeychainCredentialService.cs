@@ -147,7 +147,7 @@ public class KeychainCredentialService : ICredentialService
             if (service == null || !service.StartsWith(ServicePrefix + ":", StringComparison.Ordinal)) continue;
 
             var server = service[(ServicePrefix.Length + 1)..];
-            if (server == CredentialServiceFactory.ProxyCredentialId) continue;
+            if (CredentialServiceFactory.IsProxyId(server)) continue;
 
             var account = ReadAttribute(entry, "acct");
             if (account == null) continue;

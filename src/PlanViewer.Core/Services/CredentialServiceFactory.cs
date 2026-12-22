@@ -10,6 +10,13 @@ public static class CredentialServiceFactory
     /// </summary>
     public const string ProxyCredentialId = "__proxy__";
 
+    /// <summary>
+    /// Whether <paramref name="serverId"/> is the reserved name of the proxy login, in any letter case:
+    /// the Windows store takes __PROXY__ for the same entry.
+    /// </summary>
+    public static bool IsProxyId(string serverId) =>
+        serverId.Equals(ProxyCredentialId, StringComparison.OrdinalIgnoreCase);
+
     private static ICredentialService? _testHostService;
 
     // One for the process: with no system store, a login saved through one Create() is read
