@@ -303,6 +303,8 @@ public partial class QuerySessionControl : UserControl
                     textBox.Text = headerText.Text;
                 CommitRename();
                 ke.Handled = true;
+                // The box took the focus with it (#991).
+                FocusShown();
             }
         };
 

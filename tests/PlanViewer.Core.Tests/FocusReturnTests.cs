@@ -525,6 +525,44 @@ public class FocusReturnTests
         });
     }
 
+    [Theory]
+    [InlineData(PhysicalKey.Enter)]
+    [InlineData(PhysicalKey.Escape)]
+    public void ARenameOfAResultTabLeavesTheKeyboardInWhatIsShown(PhysicalKey key)
+    {
+        WithSession((window, session) =>
+        {
+            var tab = SessionHarness.OpenPlanDocuments(session).Single();
+            Dispatcher.UIThread.RunJobs();
+            StartRenameOfAResultTab(tab);
+            Assert.IsType<TextBox>(Focused(window));
+            window.KeyTextInput("renamed");
+
+            Press(window, key);
+
+            Assert.Same(tab.Content, Focused(window));
+        });
+    }
+
+    [Fact]
+    public void AClickElsewhereEndsAResultTabRenameAndKeepsTheFocusThere()
+    {
+        WithSession((window, session) =>
+        {
+            var documents = SessionHarness.OpenPlanDocuments(session, 2);
+            Dispatcher.UIThread.RunJobs();
+            StartRenameOfAResultTab(documents[1]);
+            window.KeyTextInput("renamed");
+            var button = session.FindControl<Button>("ConnectButton")!;
+            button.Focus();
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Same(button, Focused(window));
+            Assert.Equal("renamed",
+                ((StackPanel)documents[1].Header!).Children.OfType<TextBlock>().First().Text);
+        });
+    }
+
     /// <summary>A screen reader that walks the tree meets these before anything has focused
     /// them.</summary>
     [Fact]
@@ -797,6 +835,14 @@ public class FocusReturnTests
             .GetProperty("PlatformImpl", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!
             .GetValue(window)!;
         ((Action)platform.GetType().GetProperty(platformEvent)!.GetValue(platform)!)();
+    }
+
+    private static void StartRenameOfAResultTab(TabItem tab)
+    {
+        ((StackPanel)tab.Header!).ContextMenu!.Items.OfType<MenuItem>()
+            .Single(item => item.Header as string == "Rename Tab")
+            .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
     }
 
     private static Menu MainMenu(Window window) =>
