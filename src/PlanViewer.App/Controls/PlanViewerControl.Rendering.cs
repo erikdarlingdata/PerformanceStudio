@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Collections.Generic;
 using System.Linq;
 using Avalonia;
@@ -20,8 +21,9 @@ public partial class PlanViewerControl : UserControl
 {
     private static void CountNodeWarnings(PlanNode node, ref int total, ref int critical)
     {
-        // Suppressed findings (#651) stay visible but do not count, matching the analysis summary.
-        total += node.Warnings.Count(w => !w.IsSuppressed);
+        /* Suppressed findings (#651) stay visible but do not count, and info findings are not warnings (#929), matching
+           the analysis summary. */
+        total += node.Warnings.Count(w => !w.IsSuppressed && w.Severity != PlanWarningSeverity.Info);
         critical += node.Warnings.Count(w => !w.IsSuppressed && w.Severity == PlanWarningSeverity.Critical);
         foreach (var child in node.Children)
             CountNodeWarnings(child, ref total, ref critical);
@@ -151,8 +153,9 @@ public partial class PlanViewerControl : UserControl
             });
         }
 
-        // Warning indicator badge (orange triangle with !). A node whose warnings are all suppressed (#651) shows none.
-        if (node.Warnings.Any(w => !w.IsSuppressed))
+        // Warning indicator badge (orange triangle with !). A node with only info findings, or only suppressed ones
+        // (#651), shows none.
+        if (node.Warnings.Any(w => !w.IsSuppressed && w.Severity != PlanWarningSeverity.Info))
         {
             var warnBadge = new Grid
             {
@@ -372,20 +375,31 @@ public partial class PlanViewerControl : UserControl
 
     private const double NodeRowLineFontSize = 10;
 
+    /// <summary>The smallest type the row line is set in to keep its percentage. A line that needs less drops it.</summary>
+    private const double NodeRowLineMinFontSize = 7;
+
     /// <summary>The text room in an operator box.</summary>
     private const double NodeTextRoom = PlanLayoutEngine.NodeWidth - 16;
 
     /// <summary>
     /// The "actual of estimated (percent)" line of an operator box. It is never trimmed, because a cut percentage reads
-    /// as another number: when the full counts do not fit the box they are written short, and when even that does not fit,
-    /// the line is set in smaller type. The tooltip has the full counts.
+    /// as another number: when the full counts do not fit the box they are written short, unless the short counts do not
+    /// give the percentage beside them, and when the line does not fit that way either it is set in smaller type. A line
+    /// that would need type under <see cref="NodeRowLineMinFontSize"/> is the short counts alone. The tooltip has the
+    /// full counts.
     /// </summary>
     private static TextBlock BuildNodeRowLine(double actualRows, double expectedRows, IBrush brush)
     {
         var (actual, expected, percent) = PlanRowAccuracy.PrintActualOfExpected(actualRows, expectedRows);
+        var (shortActual, shortActualValue) = CompactRowCount(actualRows, actual);
+        var (shortExpected, shortExpectedValue) = CompactRowCount(expectedRows, expected);
         var suffix = percent == null ? "" : $" ({percent}%)";
         var full = $"{actual} of {expected}{suffix}";
-        var compact = $"{CompactRowCount(actualRows, actual)} of {CompactRowCount(expectedRows, expected)}{suffix}";
+        var counts = $"{shortActual} of {shortExpected}";
+        var compact = percent == null
+            || GivesPercent(shortActualValue, shortExpectedValue, actualRows / expectedRows * 100, percent)
+                ? counts + suffix
+                : null;
 
         var line = new TextBlock
         {
@@ -397,53 +411,87 @@ public partial class PlanViewerControl : UserControl
 
         /* A plan can load before the viewer is in a window, and the text takes the window's font when it is, so the line
            is fitted now and again when it is attached. */
-        FitNodeRowLine(line, full, compact);
-        line.AttachedToVisualTree += (_, _) => FitNodeRowLine(line, full, compact);
+        void Fit() => (line.Text, line.FontSize) = FitNodeRowLine(full, compact, counts, text =>
+        {
+            line.FontSize = NodeRowLineFontSize;
+            line.Text = text;
+            line.Measure(Size.Infinity);
+            return line.DesiredSize.Width;
+        });
+        Fit();
+        line.AttachedToVisualTree += (_, _) => Fit();
         return line;
     }
 
-    private static void FitNodeRowLine(TextBlock line, string full, string compact)
+    /// <summary>
+    /// Whether short counts can stand beside the percentage: they give the same whole percentage, or, from 1,000% on,
+    /// where three digits of a count cannot give every digit of it, one within a hundredth of it.
+    /// </summary>
+    private static bool GivesPercent(double shownActual, double shownExpected, double exactPercent, string percent)
     {
-        double Width()
-        {
-            line.Measure(Size.Infinity);
-            return line.DesiredSize.Width;
-        }
-
-        line.FontSize = NodeRowLineFontSize;
-        line.Text = full;
-        if (Width() <= NodeTextRoom)
-            return;
-
-        line.Text = compact;
-        var width = Width();
-        if (width > NodeTextRoom)
-            line.FontSize = Math.Floor(NodeRowLineFontSize * NodeTextRoom / width * 10) / 10;
+        var shown = shownActual / shownExpected * 100;
+        return shown.ToString("N0") == percent
+            || (exactPercent >= 1000 && Math.Abs(shown - exactPercent) <= exactPercent / 100);
     }
 
     /// <summary>
-    /// A row count in few characters: "681", "12.3K", "7.39M", "2.15B". Under 100 the printed text stays, since its
-    /// decimals are what make it agree with the percentage, and under 10,000 a suffix would save nothing.
+    /// The text of the row line and its size. <paramref name="widthOf"/> gives the width of a text at
+    /// <see cref="NodeRowLineFontSize"/>.
     /// </summary>
-    private static string CompactRowCount(double value, string printed)
+    internal static (string Text, double FontSize) FitNodeRowLine(
+        string full, string? compact, string counts, Func<string, double> widthOf)
     {
+        /* The size at which a text fits the box. */
+        double SizeFor(string text)
+        {
+            var width = widthOf(text);
+            return width <= NodeTextRoom
+                ? NodeRowLineFontSize
+                : Math.Floor(NodeRowLineFontSize * NodeTextRoom / width * 10) / 10;
+        }
+
+        var size = SizeFor(full);
+        if (size >= NodeRowLineFontSize)
+            return (full, size);
+
+        if (compact != null && SizeFor(compact) is var compactSize && compactSize >= NodeRowLineMinFontSize)
+            return (compact, compactSize);
+
+        return size >= NodeRowLineMinFontSize ? (full, size) : (counts, SizeFor(counts));
+    }
+
+    /// <summary>
+    /// A row count in few characters, "681", "12.3K", "7.39M" or "2.15B", and the number those characters say. Under 100
+    /// the printed text stays, since its decimals are what make it agree with the percentage, and under 10,000 a suffix
+    /// would save nothing.
+    /// </summary>
+    private static (string Text, double Value) CompactRowCount(double value, string printed)
+    {
+        static double Read(string text) => double.Parse(text, NumberStyles.Number, CultureInfo.CurrentCulture);
+
         if (value < 100)
-            return printed;
+            return (printed, Read(printed));
         if (value < 10_000)
-            return value.ToString("N0");
+        {
+            var whole = value.ToString("N0");
+            return (whole, Read(whole));
+        }
 
         ReadOnlySpan<char> units = "KMBT";
         var scaled = value / 1000;
+        var multiplier = 1000.0;
         var unit = 0;
         // 999.5 and up rounds to 1,000, which is one of the next unit.
         while (scaled >= 999.5 && unit < units.Length - 1)
         {
             scaled /= 1000;
+            multiplier *= 1000;
             unit++;
         }
 
         var format = scaled >= 100 ? "N0" : scaled >= 10 ? "0.#" : "0.##";
-        return scaled.ToString(format) + units[unit];
+        var digits = scaled.ToString(format);
+        return (digits + units[unit], Read(digits) * multiplier);
     }
 
     private void RenderEdges(PlanNode node, double divergenceLimit)
