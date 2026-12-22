@@ -160,19 +160,17 @@
              Deliberately the same soft wash and accent border SegmentedButton gives :checked. The
              original complaint about the accent was that it meant four different things; one of
              them is worth keeping, and it is this one. A quieter mark would not survive sitting
-             next to :pointerover, which already lights the border. The weight is what separates
-             them: SemiBold plus a filled ground reads as latched, a lit border alone reads as
-             "the pointer is here". -->
+             next to :pointerover, which already lights the border. -->
         <Style Selector="^.on /template/ Border#PART_Border">
             <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
         </Style>
         <Style Selector="^.on">
-            <Setter Property="FontWeight" Value="SemiBold"/>
             <!-- The label carries the accent, not the button's ground. A wash and a lit border are
-                 what :focus-visible and :pointerover already look like, so on their own "latched"
-                 and "the pointer is here" came down to a weight change. Colouring the text settles
-                 it at a glance, and the icon comes along because AppIcons lets it inherit. -->
+                 close to what :focus-visible and :pointerover already look like, so the coloured
+                 text is what tells "latched" from "the pointer is here", and the icon comes along
+                 because AppIcons lets it inherit. The weight stays: a selection that changes weight
+                 changes width too, and the buttons beside it move. -->
             <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
         </Style>
 
@@ -182,14 +180,15 @@
     </ControlTheme>
 
     <!--
-        A segmented pick-one control: the session's view bar (Editor | Overview) and the Query Store
-        Overview's Total | Avg toggle. Both were the same forty lines in two files, differing only in
+        A segmented pick-one control: the session's view bar (Editor | Overview), the Query Store
+        Overview's Total | Avg toggle and Query Store History's range pair. They differ only in
         padding, font size and height — the three things a caller can set on the RadioButton itself,
         which is why they are not set here.
 
-        Same vocabulary as AppButton above rather than a second one: hover is the surface tint, the
-        accent appears as a soft fill plus its own border when a segment is on, and the focus ring is
-        a transparent border that is always present so lighting it cannot shift the label.
+        Same vocabulary as AppButton above rather than a second one: hover is the surface tint, a
+        segment that is on has a soft accent fill, an accent border and an accent label, and the
+        focus ring is a transparent border that is always present so lighting it cannot shift the
+        label. The weight does not change with the choice, so no segment changes width.
     -->
     <ControlTheme x:Key="SegmentedButton" TargetType="RadioButton">
         <Setter Property="Background" Value="Transparent"/>
@@ -218,8 +217,7 @@
             <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
         </Style>
         <Style Selector="^:checked">
-            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
         </Style>
         <Style Selector="^:focus-visible /template/ Border#PART_Border">
             <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>

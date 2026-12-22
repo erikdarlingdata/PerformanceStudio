@@ -201,7 +201,7 @@ public class QueryStoreGridIssue900Tests
             {
                 Pump();
                 var buttons = popup.GetVisualDescendants().OfType<Button>()
-                    .Where(b => b.Content is "Search server" or "Clear" or "Apply")
+                    .Where(b => b.Content is "Search server" or "Clear" or "Apply Filter")
                     .ToList();
                 Assert.Equal(3, buttons.Count);
 

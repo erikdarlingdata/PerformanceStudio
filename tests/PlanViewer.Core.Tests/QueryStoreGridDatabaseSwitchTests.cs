@@ -632,7 +632,7 @@ public class QueryStoreGridDatabaseSwitchTests
 
                 Box(grid).SelectedItem = "A";
                 Pump();
-                Assert.Equal($"{count} | Wait stats could not be read: Timeout expired.", status.Text);
+                Assert.Equal($"{count}. Wait stats could not be read: Timeout expired.", status.Text);
             }
             finally
             {
