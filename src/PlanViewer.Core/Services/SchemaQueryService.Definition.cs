@@ -457,6 +457,11 @@ public static partial class SchemaQueryService
         }, scriptName, ct);
     }
 
+    /// <summary>The reads of the Show Indexes script.</summary>
+    internal static async Task<string> ReadIndexScriptAsync(
+        Func<string, DbCommand> createCommand, TableName scriptName, CancellationToken ct) =>
+        DdlScripter.FormatIndexes(scriptName, await ReadIndexesAsync(createCommand, ct));
+
     /// <summary>The reads of <see cref="FetchDefinitionScriptAsync"/>.</summary>
     internal static async Task<string> ReadDefinitionScriptAsync(
         Func<string, DbCommand> createCommand, TableName scriptName, CancellationToken ct)
