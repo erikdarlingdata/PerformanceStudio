@@ -480,9 +480,8 @@ public partial class MainWindow : Window
     ///
     /// <para>A byte order mark decides it, as before (null for none). A file with no mark that
     /// starts as UTF-16 text does is read as UTF-16, and its encoding writes no mark. Any other
-    /// file with no mark is
-    /// UTF-8 when its bytes are valid UTF-8, and then the encoding stays null so a save writes
-    /// UTF-8 without a mark, as it always did. When the bytes are not valid UTF-8 the file is
+    /// file with no mark is UTF-8 when its bytes are valid UTF-8, and then the encoding stays
+    /// null so a save writes UTF-8 without a mark, as it always did. When the bytes are not valid UTF-8 the file is
     /// an ANSI file (older SSMS and other Windows tools write them): it is read with the
     /// system ANSI code page and that encoding is returned, so the save writes the same bytes
     /// back. Reading it as UTF-8 turned every accented letter and curly quote into U+FFFD, and

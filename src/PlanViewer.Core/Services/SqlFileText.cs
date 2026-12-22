@@ -20,7 +20,7 @@ internal static class SqlFileText
 
     /// <summary>
     /// The file's text. <c>AnsiEncoding</c> is the code page the file was read with when it was
-    /// neither UTF-8 nor marked with a byte order mark, and null otherwise.
+    /// not UTF-8 or UTF-16 and had no byte order mark, and null otherwise.
     /// </summary>
     internal static async Task<(string Text, Encoding? AnsiEncoding)> ReadAsync(
         string path, CancellationToken cancellationToken = default) =>
