@@ -240,7 +240,8 @@ public class CliOutputFaultsTests
     [InlineData("0X00e1987cd1c28b4c", true)]
     [InlineData("0x1AB2C3D4", false)]
     [InlineData("0x1AB2C3D4E5F607", false)]
-    [InlineData("1AB2C3D4E5F60718", false)]
+    [InlineData("1AB2C3D4E5F60718", true)]
+    [InlineData(" 1ab2c3d4e5f60718 ", true)]
     [InlineData("0x", false)]
     [InlineData("0x123", false)]
     [InlineData("0x1AB2C3D4E5F6071899", false)]
@@ -256,6 +257,19 @@ public class CliOutputFaultsTests
                 Assert.Empty(parsed.Errors);
             else
                 Assert.Contains(parsed.Errors, e => e.Message.Contains($"not recognized for {option}."));
+        }
+    }
+
+    [Theory]
+    [InlineData("1AB2C3D4E5F60718", "0x1AB2C3D4E5F60718")]
+    [InlineData(" 0X00e1987cd1c28b4c ", "0x00e1987cd1c28b4c")]
+    public void AHashValue_IsPassedOnWithIts0x(string value, string passedOn)
+    {
+        foreach (var option in new[] { "--query-hash", "--plan-hash" })
+        {
+            var parsed = CliRoot.Create(null).Parse(["query-store", "-s", "x", "-d", "y", option, value]);
+
+            Assert.Equal(passedOn, parsed.GetValue<string>(option));
         }
     }
 

@@ -106,6 +106,8 @@ public sealed class McpHostService : BackgroundService
                 .WithHttpTransport()
                 .WithTools<McpPlanTools>()
                 .WithTools<McpQueryStoreTools>()
+                /* A call with a missing or mistyped argument is answered with its name (#941). */
+                .WithRequestFilters(filters => filters.AddCallToolFilter(ToolArgumentCheckFilter.Instance))
                 /* Opt-in GCF output (PLANVIEWER_OUTPUT_FORMAT=gcf): one call-tool filter
                    re-encodes each tool's JSON result as a smaller, lossless GCF wire. */
                 .WithRequestFilters(filters => filters.AddCallToolFilter(GcfCallToolFilter.Instance));

@@ -31,7 +31,7 @@ public sealed class PlanSessionManager : IPlanCatalog
        budget lock is taken there first and then calls Unregister, which takes this one: the lock
        order is always budget, then ownership. */
     private readonly object _ownershipLock = new();
-    private readonly Dictionary<string, long> _mcpOwned = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (long Sequence, long Call)> _mcpOwned = new(StringComparer.Ordinal);
     private readonly Queue<string> _evictedOrder = new();
     private readonly HashSet<string> _evicted = new(StringComparer.Ordinal);
     private long _nextOwnershipSequence;
@@ -52,22 +52,40 @@ public sealed class PlanSessionManager : IPlanCatalog
     public PlanSession? GetSession(string sessionId) =>
         _sessions.TryGetValue(sessionId, out var session) ? session : null;
 
-    /// <summary>Records that an MCP tool created this session, so MCP may evict it later.</summary>
-    internal void MarkMcpOwned(string sessionId)
+    /// <summary>
+    /// Records that an MCP tool created this session, so MCP may evict it later.
+    /// <paramref name="call"/> is what <see cref="BeginMcpCall"/> gave the call that opened it.
+    /// </summary>
+    internal void MarkMcpOwned(string sessionId, long call)
     {
         lock (_ownershipLock)
-            _mcpOwned[sessionId] = ++_nextOwnershipSequence;
+            _mcpOwned[sessionId] = (++_nextOwnershipSequence, call);
     }
 
     /// <summary>
-    /// Marks the start of an MCP call and returns its eviction ceiling: the ownership sequence number
-    /// reached so far. The call may close only sessions numbered at or below it, so every session
-    /// opened after the call began, by the call itself or by one running beside it, is out of its reach.
+    /// Marks the start of an MCP call and returns its eviction ceiling: the next ownership sequence
+    /// number, which no other call and no session gets. The call may close only sessions numbered at or
+    /// below it, so every session opened after the call began, by the call itself or by one running
+    /// beside it, is out of its reach.
     /// </summary>
     internal long BeginMcpCall()
     {
         lock (_ownershipLock)
-            return _nextOwnershipSequence;
+            return ++_nextOwnershipSequence;
+    }
+
+    /// <summary>
+    /// The ids of the sessions that other MCP calls have opened since the call with this ceiling began.
+    /// </summary>
+    internal IReadOnlyList<string> GetMcpSessionsOpenedBeside(long call)
+    {
+        lock (_ownershipLock)
+        {
+            return _mcpOwned
+                .Where(entry => entry.Value.Sequence > call && entry.Value.Call != call)
+                .Select(entry => entry.Key)
+                .ToList();
+        }
     }
 
     /// <summary>
@@ -78,8 +96,8 @@ public sealed class PlanSessionManager : IPlanCatalog
         lock (_ownershipLock)
         {
             return _mcpOwned
-                .Where(entry => entry.Value <= evictionCeiling)
-                .OrderBy(entry => entry.Value)
+                .Where(entry => entry.Value.Sequence <= evictionCeiling)
+                .OrderBy(entry => entry.Value.Sequence)
                 .Select(entry => entry.Key)
                 .ToList();
         }
@@ -101,8 +119,8 @@ public sealed class PlanSessionManager : IPlanCatalog
             lock (_ownershipLock)
             {
                 candidate = _mcpOwned
-                    .Where(entry => entry.Value <= evictionCeiling)
-                    .OrderBy(entry => entry.Value)
+                    .Where(entry => entry.Value.Sequence <= evictionCeiling)
+                    .OrderBy(entry => entry.Value.Sequence)
                     .Select(entry => entry.Key)
                     .FirstOrDefault();
             }
