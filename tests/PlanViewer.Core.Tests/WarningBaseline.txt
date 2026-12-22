@@ -70,7 +70,6 @@ Exchange Spill | Critical | 5,786,565 writes to TempDB. The parallel exchange op
 Spill to TempDb | Warning | Spill level 0, 1 thread
 Exchange Spill | Warning | 8,890 writes to TempDB. The parallel exchange operator ran out of memory buffers and spilled rows to disk. This typically means the memory grant was too small for the data volume flowing through this exchange. Operator time: 12,939ms (6% of statement).
 Parallel Skew | Warning | Thread 1 processed 100% of rows (1,531,307/1,531,307). Work is heavily skewed to one thread, so parallelism isn't helping much. Common causes: uneven data distribution across partitions or hash buckets, or a scan/seek whose predicate sends most rows to one range. Reducing DOP or rewriting the query to avoid the skewed operation may help.
-Parallel Skew | Warning | Thread 1 processed 100% of rows (1,531,307/1,531,307). Work is heavily skewed to one thread, so parallelism isn't helping much. Common causes: uneven data distribution across partitions or hash buckets, or a scan/seek whose predicate sends most rows to one range. Reducing DOP or rewriting the query to avoid the skewed operation may help.
 
 ### exchange_spill_plan.sqlplan
 Exchange Spill | Critical | 5,000,000 writes to TempDB. The parallel exchange operator ran out of memory buffers and spilled rows to disk. This typically means the memory grant was too small for the data volume flowing through this exchange. Operator time: 10,000ms (12% of statement).
@@ -168,7 +167,7 @@ Low Impact Index | Info | Missing index suggestion for Posts has only 10% estima
 Wait: CXSYNC_PORT | Critical | CXSYNC_PORT Observed 202,414 ms across 57 waits.
 Wait: CXPACKET | Critical | CXPACKET Observed 132,945 ms across 1,160,672 waits.
 Wait: LOGBUFFER | Warning | LOGBUFFER Observed 42,691 ms across 5,112 waits.
-Wait: IO_COMPLETION | Critical | IO_COMPLETION Observed 27,534 ms across 164,349 waits.
+Wait: IO_COMPLETION | Warning | IO_COMPLETION Observed 27,534 ms across 164,349 waits.
 Wait: RESERVED_MEMORY_ALLOCATION_EXT | Info | RESERVED_MEMORY_ALLOCATION_EXT Observed 5,444 ms across 1,280,982 waits.
 Wait: SOS_PHYS_PAGE_CACHE | Warning | SOS_PHYS_PAGE_CACHE Observed 3,243 ms across 24,114 waits.
 Wait: PAGEIOLATCH_EX | Info | PAGEIOLATCH_EX Observed 873 ms across 2 waits. Effective latency: 436 ms per wait.
@@ -340,7 +339,7 @@ Low Impact Index | Info | Missing index suggestion for Posts has only 10% estima
 Wait: CXSYNC_PORT | Critical | CXSYNC_PORT Observed 202,414 ms across 57 waits.
 Wait: CXPACKET | Critical | CXPACKET Observed 132,945 ms across 1,160,672 waits.
 Wait: LOGBUFFER | Warning | LOGBUFFER Observed 42,691 ms across 5,112 waits.
-Wait: IO_COMPLETION | Critical | IO_COMPLETION Observed 27,534 ms across 164,349 waits.
+Wait: IO_COMPLETION | Warning | IO_COMPLETION Observed 27,534 ms across 164,349 waits.
 Wait: RESERVED_MEMORY_ALLOCATION_EXT | Info | RESERVED_MEMORY_ALLOCATION_EXT Observed 5,444 ms across 1,280,982 waits.
 Wait: SOS_PHYS_PAGE_CACHE | Warning | SOS_PHYS_PAGE_CACHE Observed 3,243 ms across 24,114 waits.
 Wait: PAGEIOLATCH_EX | Info | PAGEIOLATCH_EX Observed 873 ms across 2 waits. Effective latency: 436 ms per wait.

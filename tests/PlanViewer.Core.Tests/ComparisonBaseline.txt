@@ -270,7 +270,7 @@ WITH precheck AS (   SELECT TOP (2147483647)              u.Id,           p.Id A
   Logical reads:      107,117 -> 107,117  (no change)
   Memory grant:       7.2 MB -> 7.2 MB  (no change)
   DOP:                4 -> 4
-  Warnings:           8 -> 8  (no change)
+  Warnings:           7 -> 7  (no change)
 
   Wait stats:
     Plan A:
@@ -1897,7 +1897,7 @@ Plan B: WITH precheck AS (   SELECT TOP (2147483647)              u.Id,         
   Logical reads:      N/A -> 107,117
   Memory grant:       N/A -> 7.2 MB
   DOP:                N/A -> 4
-  Warnings:           1 -> 8
+  Warnings:           1 -> 7
 
   Wait stats:
     Plan A: not measured
@@ -1948,7 +1948,7 @@ Plan B: SELECT * FROM dbo.Test ORDER BY Col1
   Logical reads:      107,117 -> 0  (eliminated)
   Memory grant:       7.2 MB -> 4.0 MB  (44.8% less)
   DOP:                4 -> 8
-  Warnings:           8 -> 2  (6 resolved)
+  Warnings:           7 -> 2  (5 resolved)
 
   Wait stats:
     Plan A:
