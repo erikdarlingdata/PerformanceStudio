@@ -365,17 +365,56 @@ public class McpSessionFactsIssue941Tests
         return Listed(json, Id(viewer)).GetProperty("Label").GetString()!;
     }
 
+    [Fact]
+    public void AReadThatFailsOnTheUiThreadSaysSoWithoutThrowing()
+    {
+        HeadlessUi.Run(() => Assert.False(UiThreadRead.TryRead<int>(
+            () => throw new System.InvalidOperationException("no tab"), out _)));
+    }
+
+    /* list_plans reads the database from the whole plan, get_repro_script from the statement it writes */
+    [Fact]
+    public void APlanWhoseStatementsNameTwoDatabasesIsListedWithNone()
+    {
+        var xml = System.IO.File.ReadAllText(PlanPath(Estimated))
+            .Replace("encoding=\"utf-16\"", "encoding=\"utf-8\"");
+        var start = xml.IndexOf("<StmtSimple", System.StringComparison.Ordinal);
+        var end = xml.IndexOf("</StmtSimple>", System.StringComparison.Ordinal) + "</StmtSimple>".Length;
+        xml = xml.Insert(end, xml[start..end].Replace("[TestDB]", "[Sales]"));
+        var manager = new PlanSessionManager();
+        manager.Register(new PlanSession
+        {
+            SessionId = "two", Label = "two", Source = "file", RawPlanXml = xml,
+            Plan = PlanViewer.Core.Services.ShowPlanParser.Parse(xml)
+        });
+
+        Assert.Equal(JsonValueKind.Null,
+            Listed(McpPlanTools.ListPlans(manager), "two").GetProperty("database").ValueKind);
+        Assert.Contains("USE [TestDB]", McpPlanTools.GetReproScript(manager, "two", 1));
+        Assert.Contains("USE [Sales]", McpPlanTools.GetReproScript(manager, "two", 2));
+    }
+
+    /* The databases are read side by side, which wraps an error in an AggregateException */
+    [Fact]
+    public void AnErrorWhileTheDatabasesAreReadIsGivenAsItIs()
+    {
+        var manager = new PlanSessionManager();
+        manager.Register(new PlanSession { SessionId = "none", Label = "none", Source = "file", Plan = null! });
+
+        Assert.Throws<System.NullReferenceException>(() => manager.GetAllSessions());
+    }
+
     private static T WithNoWait<T>(System.Func<T> call)
     {
-        var wait = UiThreadRead.Wait;
-        UiThreadRead.Wait = System.TimeSpan.Zero;
+        var wait = UiThreadRead.WaitOverride.Value;
+        UiThreadRead.WaitOverride.Value = System.TimeSpan.Zero;
         try
         {
             return call();
         }
         finally
         {
-            UiThreadRead.Wait = wait;
+            UiThreadRead.WaitOverride.Value = wait;
         }
     }
 

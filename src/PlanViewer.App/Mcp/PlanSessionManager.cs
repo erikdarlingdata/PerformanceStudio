@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using PlanViewer.Core.Interfaces;
 using PlanViewer.Core.Models;
 using PlanViewer.Core.Services;
@@ -165,19 +166,42 @@ public sealed class PlanSessionManager : IPlanCatalog
     {
         var sessions = _sessions.Values.ToList();
         var labels = ReadLabels(sessions);
+        var databases = ReadDatabases(sessions);
         return sessions.Select((session, index) => new PlanSessionSummary
         {
             SessionId = session.SessionId,
             Label = labels[index],
             Source = session.Source,
             Server = session.ConnectionInfo,
-            Database = session.ListedDatabase,
+            Database = databases[index],
             StatementCount = session.StatementCount,
             WarningCount = session.WarningCount,
             CriticalWarningCount = session.CriticalWarningCount,
             MissingIndexCount = session.MissingIndexCount,
             HasActualStats = session.HasActualStats
         }).ToList();
+    }
+
+    /// <summary>
+    /// The database of each session. The first call reads each plan's XML for it, once: side by side,
+    /// because 20 plans of 5 MB take over 2 seconds one after another, but at most 4 at a time,
+    /// because each one is a whole XML document in memory while it is read.
+    /// </summary>
+    private static List<string?> ReadDatabases(List<PlanSession> sessions)
+    {
+        try
+        {
+            return sessions.AsParallel().AsOrdered()
+                .WithDegreeOfParallelism(Math.Min(Environment.ProcessorCount, 4))
+                .Select(session => session.ListedDatabase)
+                .ToList();
+        }
+        catch (AggregateException ex)
+        {
+            /* The error itself, as reading one plan after another would give it */
+            ExceptionDispatchInfo.Capture(ex.Flatten().InnerExceptions[0]).Throw();
+            throw;
+        }
     }
 
     /// <summary>

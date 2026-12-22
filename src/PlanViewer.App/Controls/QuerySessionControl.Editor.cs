@@ -163,6 +163,8 @@ public partial class QuerySessionControl : UserControl
         _showObjectDefItem = new MenuItem { Header = "Show Object Definition" };
         _showObjectDefItem.Click += async (_, _) => await ShowSchemaInfoAsync(SchemaInfoKind.ObjectDefinition);
 
+        _lookupRefusedItem = new MenuItem { Header = LookupRefusedText, IsEnabled = false };
+
         var contextMenu = new ContextMenu
         {
             Items =
@@ -171,7 +173,7 @@ public partial class QuerySessionControl : UserControl
                 new Separator(), selectAllItem,
                 new Separator(), executeFromCursorItem, executeCurrentBatchItem,
                 _schemaSeparator,
-                _showIndexesItem, _showTableDefItem, _showObjectDefItem
+                _showIndexesItem, _showTableDefItem, _showObjectDefItem, _lookupRefusedItem
             }
         };
 
@@ -193,17 +195,21 @@ public partial class QuerySessionControl : UserControl
         QueryEditor.TextArea.Caret.Position = pos.Value;
     }
 
+    internal const string LookupRefusedText =
+        "Script too long or nested for object lookup. Copy one statement to a new tab.";
+
     private void OnContextMenuOpening(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         // Resolve what object is under the cursor
         var sqlText = QueryEditor.Text;
         var offset = QueryEditor.CaretOffset;
-        _contextMenuObject = SqlObjectResolver.Resolve(sqlText, offset);
+        _contextMenuObject = SqlObjectResolver.Resolve(sqlText, offset, out var refused);
 
         var hasConnection = _connectionString != null;
         var hasObject = _contextMenuObject != null && hasConnection;
 
-        _schemaSeparator!.IsVisible = hasObject;
+        _lookupRefusedItem!.IsVisible = refused && hasConnection;
+        _schemaSeparator!.IsVisible = hasObject || _lookupRefusedItem.IsVisible;
         _showIndexesItem!.IsVisible = hasObject && _contextMenuObject!.Kind is SqlObjectKind.Table or SqlObjectKind.Unknown;
         _showTableDefItem!.IsVisible = hasObject && _contextMenuObject!.Kind is SqlObjectKind.Table or SqlObjectKind.Unknown;
         _showObjectDefItem!.IsVisible = hasObject && _contextMenuObject!.Kind is SqlObjectKind.Function or SqlObjectKind.Procedure;

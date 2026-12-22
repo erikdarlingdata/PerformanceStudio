@@ -51,9 +51,10 @@ public sealed class PlanSession
     public string? OriginDatabase { get; init; }
 
     /// <summary>
-    /// The database the plan list names. It follows the repro script's choice: <see cref="DatabaseName"/>,
-    /// else the one the plan's object references name. A plan that names none has
-    /// <see cref="OriginDatabase"/>, and one that names several has none, as its script does.
+    /// The database the plan list names, for the whole plan: <see cref="DatabaseName"/>, else the one
+    /// its statements' object references name, those inside a function included. A plan that names
+    /// none has <see cref="OriginDatabase"/>, and one that names several has null. The repro script
+    /// chooses for each statement on its own and leaves the statements inside a function out.
     /// </summary>
     internal string? ListedDatabase
     {
@@ -62,7 +63,8 @@ public sealed class PlanSession
             if (DatabaseName is not null)
                 return DatabaseName;
 
-            /* Parsed once: the plan XML does not change. */
+            /* Kept, because the plan XML does not change. Two calls at the same time can both parse
+               it. They get the same names, so it does not matter whose are kept. */
             var named = _namedDatabases ??= PlanDatabase.Names(RawPlanXml ?? Plan.RawXml);
             return named.Count switch
             {

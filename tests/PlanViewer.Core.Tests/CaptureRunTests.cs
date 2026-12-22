@@ -145,8 +145,20 @@ public class CaptureRunTests
         Assert.Contains("runs for real", RunWarning.For(longest + " "));
     }
 
-    /* ScriptDom calls itself for each level, so these need more stack than a thread has. Without
-       it the test process ends here. */
+    /* One level past the most nesting that is read, in a text short enough to be read */
+    [Fact]
+    public void ATextPastTheNestingThatIsParsedGetsTheCautiousWording()
+    {
+        const int levels = 22_361;
+        var text = "select " + new string('(', levels) + "1" + new string(')', levels) + ";";
+
+        Assert.True(text.Length <= RunWarning.MaxParsedLength);
+        Assert.InRange(ScriptDomStack.Nesting(text).Nesting, RunWarning.MaxNesting + 1, RunWarning.MaxNesting + 50_000);
+        Assert.Contains("runs for real", RunWarning.For(text));
+    }
+
+    /* ScriptDom calls itself for each level, so these need more stack than the UI thread has.
+       Without it the test process ends here. */
     [Theory]
     [InlineData("1+", "", "1")]
     [InlineData("(", ")", "1")]
@@ -156,7 +168,8 @@ public class CaptureRunTests
         var text = "select " + string.Concat(Enumerable.Repeat(open, levels)) + middle
             + string.Concat(Enumerable.Repeat(close, levels)) + ";";
 
-        Assert.DoesNotContain("runs for real", RunWarning.For(text));
+        ScriptDomStackTests.OnAnAppThreadsStack(
+            () => Assert.DoesNotContain("runs for real", RunWarning.For(text)));
     }
 
     [Theory]

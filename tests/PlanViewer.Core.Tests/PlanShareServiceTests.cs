@@ -174,7 +174,7 @@ public class PlanShareServiceTests
         var handler = new StubHandler(() => Reply(HttpStatusCode.OK));
         var service = new PlanShareService(new HttpClient(handler));
 
-        await service.DeleteAsync("abc12345", "0123456789abcdef0123456789abcdef");
+        Assert.True(await service.DeleteAsync("abc12345", "0123456789abcdef0123456789abcdef"));
 
         Assert.Equal(HttpMethod.Delete, handler.Method);
         Assert.Equal($"{PlanShareService.ApiBase}/api/plans/abc12345", handler.Uri!.ToString());
@@ -194,13 +194,12 @@ public class PlanShareServiceTests
 
     // Expired or already removed: there is nothing left to delete, so the page can drop the link (#882)
     [Fact]
-    public async Task Delete_CountsAShareThatIsGoneAsDeleted()
+    public async Task Delete_SaysWhenTheShareWasAlreadyGone()
     {
         var handler = new StubHandler(() => Reply(HttpStatusCode.NotFound));
         var service = new PlanShareService(new HttpClient(handler));
 
-        await service.DeleteAsync("abc12345", "token");
-
+        Assert.False(await service.DeleteAsync("abc12345", "token"));
         Assert.Equal(HttpMethod.Delete, handler.Method);
     }
 

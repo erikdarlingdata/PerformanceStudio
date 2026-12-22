@@ -48,7 +48,7 @@ public class ConnectionStore
     /// </summary>
     internal static string ConfigFilePath => ConfigFile;
 
-    public List<ServerConnection> Load() => Load(out _);
+    public virtual List<ServerConnection> Load() => Load(out _);
 
     private List<ServerConnection> Load(out bool unreadable)
     {

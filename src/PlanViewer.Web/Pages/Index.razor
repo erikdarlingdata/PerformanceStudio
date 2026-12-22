@@ -47,13 +47,15 @@ else
         <div class="error-message">@errorMessage</div>
     }
 
+    @if (shareNote != null)
+    {
+        <p class="shared-note">@shareNote</p>
+    }
+
     <div class="toolbar">
-        @* A share that finishes after New Plan would put its link on the next plan's page, and a delete
-           that fails after it would put its error there with the delete token already gone. *@
-        <button class="back-btn" @onclick="Reset" disabled="@(isSharing || isDeleting)">New Plan</button>
+        <button class="back-btn" @onclick="Reset" disabled="@(!CanStartOver(isSharing, isDeleting))">New Plan</button>
         <button class="back-btn" @onclick="ExportHtml">Export HTML</button>
-        @* One live share per page: a second one would replace the first link and its delete token. *@
-        <button class="share-btn" @onclick="ShowShareDialog" disabled="@(isSharing || deleteToken != null)"
+        <button class="share-btn" @onclick="ShowShareDialog" disabled="@(!CanShare(isSharing, deleteToken))"
                 title="@(deleteToken != null ? "Delete the current share before you share again." : null)">Share</button>
         <span class="toolbar-source">@sourceLabel</span>
         <span class="toolbar-plan-type @(result.Summary.HasActualStats ? "actual" : "estimated")">
@@ -230,6 +232,7 @@ else
     private string? shareUrl;
     private string? shareId;
     private string? deleteToken;
+    private string? shareNote;
     private int shareTtlDays = 7;
     private PlanNode? selectedNode;
 
@@ -245,17 +248,13 @@ else
 
     private void SelectTab(string tab)
     {
-        // A message about one tab's input says nothing about the other's.
-        if (tab != activeTab)
-            errorMessage = null;
+        errorMessage = ErrorAfterTabSwitch(activeTab, tab, errorMessage);
         activeTab = tab;
     }
 
-    /* An opened share link leaves ?share= in the address. Once the reader is on a plan of their own,
-       a reload must not replace it with the shared one. */
     private void LeaveSharedAddress()
     {
-        var withoutShare = Navigation.GetUriWithQueryParameter("share", (string?)null);
+        var withoutShare = AddressWithoutShare(Navigation.Uri);
         if (withoutShare != Navigation.Uri)
             Navigation.NavigateTo(withoutShare, replace: true);
     }
@@ -339,7 +338,8 @@ else
             textOutput = TextFormatter.Format(result, System.Globalization.CultureInfo.CurrentCulture);
             sourceLabel = source;
             isSharedView = false;
-            activeStatement = StatementTabOrder(result.Statements).FirstOrDefault();
+            activeStatement = FirstTab(result.Statements);
+            shareNote = null;
             LeaveSharedAddress();
         }
         catch (System.Xml.XmlException ex)
@@ -370,6 +370,7 @@ else
         shareId = null;
         deleteToken = null;
         sharePhase = 0;
+        shareNote = null;
         LeaveSharedAddress();
     }
 
@@ -398,6 +399,7 @@ else
         isSharing = true;
         sharePhase = 0;
         errorMessage = null;
+        shareNote = null;
         StateHasChanged();
 
         try
@@ -427,7 +429,9 @@ else
 
         try
         {
-            await ShareService.DeleteAsync(shareId, deleteToken);
+            shareNote = await ShareService.DeleteAsync(shareId, deleteToken)
+                ? null
+                : PlanShareService.AlreadyGoneMessage;
             shareUrl = null;
             shareId = null;
             deleteToken = null;
@@ -469,11 +473,11 @@ else
             }
 
             result = shared.Result;
-            textOutput = shared.Text;
+            textOutput = result == null ? null : SharedText(shared.Text, result);
             sourceLabel = "shared plan";
             isSharedView = true;
             if (result != null)
-                activeStatement = StatementTabOrder(result.Statements).FirstOrDefault();
+                activeStatement = FirstTab(result.Statements);
         }
         catch (Exception ex)
         {

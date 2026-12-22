@@ -11,6 +11,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
@@ -560,6 +561,78 @@ public class TabsAndFilesIssue924Tests
                 Dispatcher.UIThread.RunJobs();
 
                 AssertOkBoxClosesOn(Assert.Single(window.OwnedWindows), "SQL Format Error", key);
+            }
+            finally
+            {
+                if (session != null)
+                    session.QueryEditor.Text = "";
+                ChromeTestCleanup.PutAway(window);
+            }
+        });
+    }
+
+    /* A script refused for its size has no parse error, and its first line says nothing */
+    [Fact]
+    public void TheFormatErrorBoxSaysWhatToDoAboutAScriptThatIsTooLong()
+    {
+        const string message = SqlFormattingService.TooLongMessage;
+        HeadlessUi.Run(() =>
+        {
+            var window = new MainWindow();
+            try
+            {
+                Forget();
+                window.Show();
+                var session = NewQuery(window, "");
+
+                string[] Texts(params ParseError[] errors) => ((Control)session.FormatErrorBox(errors).Content!)
+                    .GetLogicalDescendants().OfType<TextBlock>().Select(t => t.Text ?? "").ToArray();
+
+                var one = Texts(new ParseError(0, 0, 1, 1, message));
+                Assert.Contains("Could not format", one);
+                Assert.Contains(message, one);
+                var batches = Texts(new ParseError(0, 0, 1, 8, "bad"), new ParseError(0, 9, 40, 1, message));
+                Assert.Contains("Could not format: 1 parse error", batches);
+                Assert.Contains($"Line 1: bad\nFrom line 40: {message}", batches);
+            }
+            finally
+            {
+                ChromeTestCleanup.PutAway(window);
+            }
+        });
+    }
+
+    /* The status line counts what the box counts: a refusal for size is not an error */
+    [Theory]
+    [InlineData("", "Format failed")]
+    [InlineData("select from\nGO\n", "Format failed: 1 error")]
+    public void TheStatusAfterAFormatRefusalCountsOnlyParseErrors(string batchBefore, string expected)
+    {
+        var tooLong = "select *\n" + string.Concat(Enumerable.Repeat(new string(' ', 99) + "\n", 10_000)) + "from dbo.t";
+        HeadlessUi.Run(() =>
+        {
+            var window = new MainWindow();
+            QuerySessionControl? session = null;
+            try
+            {
+                Forget();
+                window.Show();
+                session = NewQuery(window, batchBefore + tooLong);
+                Dispatcher.UIThread.RunJobs();
+
+                session.FindControl<Button>("FormatButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var waited = System.Diagnostics.Stopwatch.StartNew();
+                while (window.OwnedWindows.Count == 0)
+                {
+                    Assert.True(waited.Elapsed < TimeSpan.FromSeconds(30), "no format error box opened");
+                    Dispatcher.UIThread.RunJobs();
+                    System.Threading.Thread.Yield();
+                }
+
+                Assert.Single(window.OwnedWindows).Close();
+                Dispatcher.UIThread.RunJobs();
+
+                Assert.Equal(expected, session.FindControl<TextBlock>("StatusText")!.Text);
             }
             finally
             {
