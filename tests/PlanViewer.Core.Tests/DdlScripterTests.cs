@@ -212,7 +212,8 @@ public class DdlScripterTests
 
         var script = Table(resolved.ScriptName);
 
-        Assert.StartsWith("CREATE TABLE " + expected + System.Environment.NewLine, script);
+        // A schema other than dbo has a "Needs" line above the statement.
+        Assert.Contains("CREATE TABLE " + expected + System.Environment.NewLine, script);
     }
 
     [Fact]
