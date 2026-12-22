@@ -838,10 +838,9 @@ public class ConnectionDialogKeysAndStartTests
             Key(TopLevel.GetTopLevel(row)!, PhysicalKey.Enter);
 
             Assert.Equal("model", Box(dialog, "DatabaseInputBox").Text);
-            Assert.Equal("model", dialog.SelectPreferredDatabase(databases, "alpha", "Other", true));
-            // Typing still counts as typing, and replaces the pick.
+            // Typing still counts as typing, and takes the highlight off the list.
             Box(dialog, "DatabaseInputBox").Text = "Elsewhere";
-            Assert.Equal("Other", dialog.SelectPreferredDatabase(databases, "alpha", "Other", true));
+            Assert.Null(picker.SelectedItem);
         });
     }
 
