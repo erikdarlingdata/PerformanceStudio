@@ -109,12 +109,15 @@ public partial class PlanViewerControl : UserControl
             // Collect bounds of all nodes in this subtree
             double minX = double.MaxValue, minY = double.MaxValue;
             double maxX = double.MinValue, maxY = double.MinValue;
-            CollectSubtreeBounds(child, ref minX, ref minY, ref maxX, ref maxY);
+            var lastTop = double.MinValue;
+            CollectSubtreeBounds(child, ref minX, ref minY, ref maxX, ref maxY, ref lastTop);
 
             var rect = new Avalonia.Controls.Shapes.Rectangle
             {
-                Width = (maxX - minX + PlanLayoutEngine.NodeWidth) * scale + 4,
-                Height = (maxY - minY) * scale + 4, // maxY is already the lowest operator's bottom
+                // A node's box is at least 4 px each way (RenderMinimapNodes), and the area covers it. maxY is already
+                // the lowest operator's bottom.
+                Width = (maxX - minX) * scale + Math.Max(4, PlanLayoutEngine.NodeWidth * scale) + 4,
+                Height = Math.Max((maxY - minY) * scale, (lastTop - minY) * scale + 4) + 4,
                 Fill = new SolidColorBrush(color),
                 RadiusX = 2,
                 RadiusY = 2
@@ -125,16 +128,18 @@ public partial class PlanViewerControl : UserControl
         }
     }
 
-    private static void CollectSubtreeBounds(PlanNode node, ref double minX, ref double minY, ref double maxX, ref double maxY)
+    private static void CollectSubtreeBounds(PlanNode node, ref double minX, ref double minY, ref double maxX, ref double maxY,
+        ref double lastTop)
     {
         if (node.X < minX) minX = node.X;
         if (node.Y < minY) minY = node.Y;
         if (node.X > maxX) maxX = node.X;
+        if (node.Y > lastTop) lastTop = node.Y;
         var bottom = node.Y + PlanLayoutEngine.GetNodeHeight(node);
         if (bottom > maxY) maxY = bottom;
 
         foreach (var child in node.Children)
-            CollectSubtreeBounds(child, ref minX, ref minY, ref maxX, ref maxY);
+            CollectSubtreeBounds(child, ref minX, ref minY, ref maxX, ref maxY, ref lastTop);
     }
 
     private void RenderMinimapEdges(PlanNode node, double scale, double divergenceLimit)

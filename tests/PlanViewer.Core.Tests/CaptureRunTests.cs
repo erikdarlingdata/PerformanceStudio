@@ -139,7 +139,7 @@ public class CaptureRunTests
     [Fact]
     public void ATextPastTheLengthThatIsParsedGetsTheCautiousWording()
     {
-        var longest = "select 1;".PadRight(RunWarning.MaxParsedLength);
+        var longest = "select 1;".PadRight(ScriptDomStack.MaxParsedLengthOnUiThread);
 
         Assert.DoesNotContain("runs for real", RunWarning.For(longest));
         Assert.Contains("runs for real", RunWarning.For(longest + " "));
@@ -152,7 +152,7 @@ public class CaptureRunTests
         const int levels = 22_361;
         var text = "select " + new string('(', levels) + "1" + new string(')', levels) + ";";
 
-        Assert.True(text.Length <= RunWarning.MaxParsedLength);
+        Assert.True(text.Length <= ScriptDomStack.MaxParsedLengthOnUiThread);
         Assert.InRange(ScriptDomStack.Nesting(text).Nesting, RunWarning.MaxNesting + 1, RunWarning.MaxNesting + 50_000);
         Assert.Contains("runs for real", RunWarning.For(text));
     }

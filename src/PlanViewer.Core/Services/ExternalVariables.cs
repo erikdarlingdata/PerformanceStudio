@@ -50,10 +50,14 @@ internal static class ExternalVariables
     /// FETCH assignment. A name that is also read keeps the places that read it, and a compound assignment such as
     /// "+=" reads its target. The plan viewer's Parameters card reads the rest as the statement's local variables.
     /// </summary>
-    public static string BlankAssignmentTargets(string text)
+    public static string BlankAssignmentTargets(string text) => BlankAssignmentTargets(text, Parse);
+
+    /// <summary><paramref name="parse"/> is the parser. A test gives one that throws, as no text is known to make
+    /// ScriptDom do it.</summary>
+    internal static string BlankAssignmentTargets(string text, Func<string, TSqlFragment?> parse)
     {
         var blanked = new StringBuilder(BlankExecNames(text, Tokenize(text), returnCodeToo: true));
-        foreach (var target in AssignmentTargets(text))
+        foreach (var target in AssignmentTargets(text, parse))
         {
             for (var c = 0; c < target.FragmentLength; c++)
                 blanked[target.Offset + c] = ' ';
@@ -62,28 +66,42 @@ internal static class ExternalVariables
         return blanked.ToString();
     }
 
+    private static TSqlFragment? Parse(string sql) =>
+        new TSql170Parser(initialQuotedIdentifiers: true).Parse(new StringReader(sql), out _);
+
     /// <summary>Where each assignment target of <paramref name="text"/> stands. None for text the parser cannot read,
-    /// and none past the first statement it cannot.</summary>
-    private static List<(int Offset, int FragmentLength)> AssignmentTargets(string text)
+    /// fails on or is too long to wait for, and none past the first statement it cannot read.</summary>
+    private static List<(int Offset, int FragmentLength)> AssignmentTargets(string text,
+        Func<string, TSqlFragment?> parse)
     {
         var none = new List<(int, int)>();
+        // The plan viewer waits on the UI thread for this.
+        if (text.Length > ScriptDomStack.MaxParsedLengthOnUiThread)
+            return none;
+
         // The parser reads no sp_executesql declaration list, which a cached statement's text opens with.
         var bodyStart = ParameterSubstitution.DeclarationListEnd(text);
         if (bodyStart < 0 || !text.Contains('@'))
             return none;
 
         var body = text[bodyStart..];
-        var parsed = ScriptDomStack.TryRun(body, () =>
+        try
         {
-            var fragment = new TSql170Parser(initialQuotedIdentifiers: true).Parse(new StringReader(body), out _);
-            var visitor = new TargetVisitor();
-            fragment?.Accept(visitor);
-            return visitor.Targets
-                .Select(t => (bodyStart + t.StartOffset, t.FragmentLength))
-                .ToList();
-        }, out var targets, ScriptDomStack.MaxNestingOnUiThread);
+            var parsed = ScriptDomStack.TryRun(body, () =>
+            {
+                var visitor = new TargetVisitor();
+                parse(body)?.Accept(visitor);
+                return visitor.Targets
+                    .Select(t => (bodyStart + t.StartOffset, t.FragmentLength))
+                    .ToList();
+            }, out var targets, ScriptDomStack.MaxNestingOnUiThread);
 
-        return parsed ? targets! : none;
+            return parsed ? targets! : none;
+        }
+        catch (Exception)
+        {
+            return none;
+        }
     }
 
     private sealed class TargetVisitor : TSqlFragmentVisitor

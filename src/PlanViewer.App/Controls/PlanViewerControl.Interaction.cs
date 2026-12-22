@@ -292,6 +292,7 @@ public partial class PlanViewerControl : UserControl
             // Handling the press keeps Avalonia from moving the focus itself. No focus ring for a pointer.
             Focus(NavigationMethod.Pointer);
             _isPanning = true;
+            _panPointer = e.Pointer;
             _panStart = point.Position;
             _panStartOffsetX = PlanScrollViewer.Offset.X;
             _panStartOffsetY = PlanScrollViewer.Offset.Y;
@@ -303,7 +304,8 @@ public partial class PlanViewerControl : UserControl
 
     private void PlanScrollViewer_PointerMoved(object? sender, PointerEventArgs e)
     {
-        if (!_isPanning) return;
+        // A pan belongs to the pointer that started it: a mouse that moves while a pen drags is not part of it.
+        if (!_isPanning || e.Pointer != _panPointer) return;
 
         /* The release can be missed, such as one outside the window, so a move with neither pan button down ends
            the pan. */
@@ -334,7 +336,7 @@ public partial class PlanViewerControl : UserControl
 
     private void PlanScrollViewer_PointerReleased(object? sender, PointerReleasedEventArgs e)
     {
-        if (!_isPanning) return;
+        if (!_isPanning || e.Pointer != _panPointer) return;
         EndPan();
         e.Pointer.Capture(null);
         e.Handled = true;
@@ -343,6 +345,7 @@ public partial class PlanViewerControl : UserControl
     private void EndPan()
     {
         _isPanning = false;
+        _panPointer = null;
         PlanScrollViewer.Cursor = Cursor.Default;
     }
 

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
@@ -54,12 +55,45 @@ public class PlanViewerIssue1013Tests
     [Fact]
     public void OptimizeForUnknownOnTheOnlyParameter_IsGivenAsTheReason()
     {
-        var notes = Notes(
-            "SELECT c FROM t WHERE c = @p OPTION (OPTIMIZE FOR (@p UNKNOWN))",
-            Parameter("@p", "int", compiled: null, runtime: "(3)"));
+        var statement = "SELECT c FROM t WHERE c = @p OPTION (OPTIMIZE FOR (@p UNKNOWN))";
+        var parameters = Parameter("@p", "int", compiled: null, runtime: "(3)");
+        var notes = Notes(statement, parameters);
 
         Assert.Contains(notes, n => n.StartsWith("OPTIMIZE FOR UNKNOWN on @p:"));
         Assert.DoesNotContain(notes, n => n.StartsWith("Parameter values not captured"));
+        AssertCompiledCells(statement, parameters, ("@p", "UNKNOWN", "ForegroundBrush"));
+    }
+
+    /* A cached plan from SQL Server 2022 has no parameter list at all when every value is UNKNOWN. */
+    [Theory]
+    [InlineData("OPTIMIZE FOR (@p UNKNOWN)", "OPTIMIZE FOR UNKNOWN on @p:")]
+    [InlineData("OPTIMIZE FOR UNKNOWN", "OPTIMIZE FOR UNKNOWN:")]
+    public void APlanWithNoParameterList_GivesTheHintAsTheReason(string hint, string starts)
+    {
+        var notes = Notes($"SELECT c FROM t WHERE c = @p OPTION ({hint})", "");
+
+        Assert.StartsWith(starts, Assert.Single(notes));
+    }
+
+    [Fact]
+    public void APlanWithNoParameterList_StillNamesAVariableTheHintDoesNot()
+    {
+        var notes = Notes("SELECT c FROM t WHERE c = @p AND d = @q OPTION (OPTIMIZE FOR (@p UNKNOWN))", "");
+
+        Assert.Contains(notes, n => n.StartsWith("OPTIMIZE FOR UNKNOWN on @p:"));
+        Assert.Contains(notes, n => n.StartsWith("Local variables detected (@q):"));
+    }
+
+    /* OPTIMIZE FOR UNKNOWN has no list. An actual plan from SQL Server 2022 then has runtime values only. */
+    [Fact]
+    public void ThePlainOptimizeForUnknownHint_GivesEveryParameterUnknown()
+    {
+        const string statement = "SELECT c FROM t WHERE c = @p AND d = @q OPTION (OPTIMIZE FOR UNKNOWN)";
+        var parameters = Parameter("@p", "int", compiled: null, runtime: "(3)") + Parameter("@q", "int", compiled: null, runtime: "(1)");
+        var notes = Notes(statement, parameters);
+
+        Assert.StartsWith("OPTIMIZE FOR UNKNOWN:", Assert.Single(notes, n => n.Length > 0));
+        AssertCompiledCells(statement, parameters, ("@p", "UNKNOWN", "ForegroundBrush"), ("@q", "UNKNOWN", "ForegroundBrush"));
     }
 
     [Theory]
@@ -67,9 +101,10 @@ public class PlanViewerIssue1013Tests
     [InlineData("OPTIMIZE FOR (@p UNKNOWN, @q = 4)")]
     public void OptimizeForUnknownOnOneOfTwo_NamesThatOne(string hint)
     {
-        var notes = Notes(
-            $"SELECT c FROM t WHERE c = @p AND d = @q OPTION ({hint})",
-            Parameter("@q", "int", compiled: "(4)", runtime: "(1)") + Parameter("@p", "int", compiled: null, runtime: "(3)"));
+        var statement = $"SELECT c FROM t WHERE c = @p AND d = @q OPTION ({hint})";
+        var parameters = Parameter("@q", "int", compiled: "(4)", runtime: "(1)") + Parameter("@p", "int", compiled: null, runtime: "(3)");
+        var notes = Notes(statement, parameters);
+        AssertCompiledCells(statement, parameters, ("@p", "UNKNOWN", "ForegroundBrush"), ("@q", "(4)", "ForegroundBrush"));
 
         var note = Assert.Single(notes, n => n.StartsWith("OPTIMIZE FOR UNKNOWN"));
         Assert.StartsWith("OPTIMIZE FOR UNKNOWN on @p:", note);
@@ -87,11 +122,21 @@ public class PlanViewerIssue1013Tests
         Assert.Contains(notes, n => n.StartsWith("Parameter values not captured"));
     }
 
+    [Fact]
+    public void AParameterTheHintDoesNotName_KeepsTheMissingMarkBesideACompiledOne()
+    {
+        AssertCompiledCells(
+            "SELECT c FROM t WHERE c = @p AND d = @q",
+            Parameter("@p", "int", compiled: "(4)", runtime: "(3)") + Parameter("@q", "int", compiled: null, runtime: "(1)"),
+            ("@p", "(4)", "ForegroundBrush"), ("@q", "?", "ErrorBrush"));
+    }
+
     [Theory]
     [InlineData("SELECT 1 OPTION (OPTIMIZE FOR (@p UNKNOWN, @q = 'UNKNOWN', @r UNKNOWN))", "@p,@r")]
     [InlineData("SELECT 1 OPTION (RECOMPILE, OPTIMIZE /* (@z UNKNOWN) */ FOR\n(@p\tunknown))", "@p")]
     [InlineData("SELECT 'OPTIMIZE FOR (@p UNKNOWN)' -- OPTIMIZE FOR (@p UNKNOWN)", "")]
     [InlineData("SELECT 1 OPTION (OPTIMIZE FOR UNKNOWN)", "")]
+    [InlineData("SELECT 1 OPTION (OPTIMIZE FOR (@p UNKNOWN, @q", "@p")]
     public void TheNamesAnOptimizeForListGivesUnknown(string text, string expected) =>
         Assert.Equal(expected, string.Join(",", ParameterSubstitution.OptimizeForUnknownNames(text)));
 
@@ -135,6 +180,24 @@ public class PlanViewerIssue1013Tests
         Assert.Equal(
             new[] { "@n", "@p" },
             ExternalVariables.Find("SELECT @n = COUNT(*) FROM t WHERE c = @p"));
+
+    [Fact]
+    public void ATextTooLongToParse_KeepsEveryName()
+    {
+        const string select = "SELECT @n = COUNT(*) FROM t";
+        var longest = select.PadRight(ScriptDomStack.MaxParsedLengthOnUiThread);
+
+        Assert.DoesNotContain("@n", ExternalVariables.BlankAssignmentTargets(longest));
+        Assert.Contains("@n", ExternalVariables.BlankAssignmentTargets(longest + " "));
+    }
+
+    [Fact]
+    public void ATextTheParserThrowsOn_KeepsEveryName()
+    {
+        const string text = "SELECT @n = COUNT(*) FROM t";
+
+        Assert.Equal(text, ExternalVariables.BlankAssignmentTargets(text, _ => throw new InvalidOperationException("parser")));
+    }
 
     // ---- wait categories -------------------------------------------------------------------
 
@@ -223,7 +286,7 @@ public class PlanViewerIssue1013Tests
     [InlineData(MouseButton.Middle, RawInputModifiers.MiddleMouseButton)]
     public void APanWhoseReleaseIsMissed_EndsAtTheNextMove(MouseButton button, RawInputModifiers held)
     {
-        WithPan(button, (viewer, window, canvas, at, _) =>
+        WithPan(button, (viewer, window, canvas, at, pointer) =>
         {
             window.MouseMove(at + new Point(5, 5), held);
             Dispatcher.UIThread.RunJobs();
@@ -235,6 +298,28 @@ public class PlanViewerIssue1013Tests
 
             Assert.False(viewer.IsPanning);
             Assert.Same(Cursor.Default, canvas.Cursor);
+            Assert.Null(pointer.Captured);
+        });
+    }
+
+    [Fact]
+    public void APanIgnoresAnotherPointer()
+    {
+        WithPan(MouseButton.Left, (viewer, window, canvas, at, pointer) =>
+        {
+            var other = new Pointer(Pointer.GetNextFreeId(), PointerType.Pen, isPrimary: false);
+            var none = new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.Other);
+
+            canvas.RaiseEvent(new PointerEventArgs(InputElement.PointerMovedEvent, canvas, other, window, at, 0, none,
+                KeyModifiers.None));
+            canvas.RaiseEvent(new PointerReleasedEventArgs(canvas, other, window, at, 0, none, KeyModifiers.None,
+                MouseButton.Left));
+            other.Capture(canvas);
+            other.Capture(null);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.True(viewer.IsPanning);
+            Assert.Same(canvas, pointer.Captured);
         });
     }
 
@@ -301,6 +386,30 @@ public class PlanViewerIssue1013Tests
         });
     }
 
+    [Fact]
+    public void AMinimapBranchAreaCoversBoxesAtTheirSmallestHeight()
+    {
+        HeadlessUi.Run(() =>
+        {
+            // Enough operators, one under another, to scale each below the 4 px its box never goes under.
+            var (viewer, window) = Load(TallPlan(400));
+            typeof(PlanViewerControl)
+                .GetMethod("OpenMinimapPanel", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .Invoke(viewer, null);
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+
+            var canvas = viewer.FindControl<Canvas>("MinimapCanvas")!;
+            var areas = canvas.Children.OfType<Rectangle>().ToList();
+            var nodes = canvas.Children.OfType<Border>().Where(b => b.BorderThickness == new Thickness(0.5)).ToList();
+            Assert.NotEmpty(areas);
+            Assert.Contains(nodes, n => n.Height == 4);
+
+            Assert.True(nodes.Max(n => Canvas.GetTop(n) + n.Height) <= areas.Max(a => Canvas.GetTop(a) + a.Height));
+            window.Close();
+        });
+    }
+
     // ---- text cut through an emoji ---------------------------------------------------------
 
     private const string Emoji = "\U0001F600";
@@ -329,8 +438,53 @@ public class PlanViewerIssue1013Tests
         Assert.Equal(head, TextCut.Head(text, 80));
         Assert.Equal(head + Emoji, TextCut.Head(text, 81));
         Assert.Equal(text, TextCut.Head(text, 200));
+        Assert.Equal("", TextCut.Head(text, 0));
+        Assert.Equal("ab", TextCut.Head("ab\uD83Dc", 3));
         Assert.Equal(head + "... (truncated)", McpHelpers.Truncate(text, 80));
         Assert.Equal(head + "...", Assert.Single(SqlBatchSplitter.Split(text)).FirstLine);
+    }
+
+    [Fact]
+    public void TheAdviceWindowsStatementLine_DoesNotCutAnEmojiInHalf()
+    {
+        // The pair sits across positions 119 and 120.
+        var head = "SELECT '" + new string('a', 111);
+        var parsed = ShowPlanParser.Parse(Plan(head + Emoji + "';", ""));
+        PlanAnalyzer.Analyze(parsed);
+        var result = ResultMapper.Map(parsed, "plan.sqlplan");
+
+        HeadlessUi.Run(() =>
+        {
+            var panel = AdviceContentBuilder.Build("", result);
+            var window = new Window { Content = panel, Width = 1000, Height = 700 };
+            window.Show();
+            window.UpdateLayout();
+
+            Assert.Contains(panel.GetLogicalDescendants().OfType<SelectableTextBlock>(), t => t.Text == head + "\u2026");
+            window.Close();
+        });
+    }
+
+    [Fact]
+    public async Task ThePlanToolsStatementText_DoesNotCutAnEmojiInHalf()
+    {
+        // The pair sits across positions 99 and 100.
+        var head = "SELECT '" + new string('a', 91);
+        var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"{Guid.NewGuid():N}.sqlplan");
+        File.WriteAllText(path, Plan(head + Emoji + "';", ""));
+        try
+        {
+            var operations = new PlanOperations(new InMemoryPlanCatalog());
+            var opened = await operations.OpenAsync(path, TestContext.Current.CancellationToken);
+
+            var ranked = operations.GetExpensiveOperators(opened.SessionId);
+
+            Assert.Equal(head + "... (truncated)", Assert.Single(ranked.Operators).Statement);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     // ---- helpers ---------------------------------------------------------------------------
@@ -342,6 +496,25 @@ public class PlanViewerIssue1013Tests
     }
 
     private static StackPanel Card(PlanViewerControl viewer) => viewer.FindControl<StackPanel>("ParametersContent")!;
+
+    /// <summary>The Compiled cell of each named parameter: its text, and the theme brush it is drawn in.</summary>
+    private static void AssertCompiledCells(string statement, string parameters,
+        params (string Name, string Text, string Brush)[] expected) =>
+        WithViewer(Plan(statement, parameters), (viewer, _) =>
+        {
+            var cells = Card(viewer).Children.OfType<Grid>().Single().Children.OfType<TextBlock>().ToList();
+            TextBlock At(int row, int column) => cells.Single(c => Grid.GetRow(c) == row && Grid.GetColumn(c) == column);
+            var compiled = Grid.GetColumn(cells.Single(c => Grid.GetRow(c) == 0 && c.Text == "Compiled"));
+
+            foreach (var (name, text, brush) in expected)
+            {
+                var row = Grid.GetRow(cells.Single(c => Grid.GetColumn(c) == 0 && c.Text == name));
+                var cell = At(row, compiled);
+                Assert.Equal(text, cell.Text);
+                Assert.True(viewer.TryFindResource(brush, out var value), $"no {brush}");
+                Assert.Equal(((ISolidColorBrush)value!).Color, ((ISolidColorBrush)cell.Foreground!).Color);
+            }
+        });
 
     private static List<string> Notes(string statement, string parameters)
     {
@@ -376,6 +549,19 @@ public class PlanViewerIssue1013Tests
         + $" ParameterRuntimeValue=\"{runtime}\"/>";
 
     private static string Wait(string type, int ms) => $"<Wait WaitType=\"{type}\" WaitTimeMs=\"{ms}\" WaitCount=\"1\"/>";
+
+    /// <summary>A Concatenation over <paramref name="rows"/> constant scans, which lays out one under another.</summary>
+    private static string TallPlan(int rows)
+    {
+        const string costs = "EstimateRows=\"1\" EstimateIO=\"0\" EstimateCPU=\"0.0001\" AvgRowSize=\"9\" EstimatedTotalSubtreeCost=\"0.0032\" Parallel=\"0\" EstimateRebinds=\"0\" EstimateRewinds=\"0\" EstimatedExecutionMode=\"Row\"";
+        var scans = string.Concat(Enumerable.Range(1, rows).Select(i =>
+            $"<RelOp NodeId=\"{i}\" PhysicalOp=\"Constant Scan\" LogicalOp=\"Constant Scan\" {costs}><OutputList/><ConstantScan/></RelOp>"));
+        return $"<ShowPlanXML xmlns=\"{Ns}\" Version=\"1.564\" Build=\"16.0.4000.1\"><BatchSequence><Batch><Statements>"
+            + "<StmtSimple StatementText=\"SELECT 1\" StatementId=\"1\" StatementCompId=\"1\" StatementType=\"SELECT\" StatementSubTreeCost=\"0.0032\" StatementEstRows=\"1\">"
+            + "<QueryPlan CachedPlanSize=\"16\" CompileTime=\"1\" CompileCPU=\"1\" CompileMemory=\"100\">"
+            + $"<RelOp NodeId=\"0\" PhysicalOp=\"Concatenation\" LogicalOp=\"Concatenation\" {costs}><OutputList/><Concat>{scans}</Concat></RelOp>"
+            + "</QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>";
+    }
 
     private static string Plan(string statement, string parameters, string waits = "")
     {
