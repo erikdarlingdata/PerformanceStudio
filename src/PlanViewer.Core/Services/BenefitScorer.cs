@@ -18,7 +18,6 @@ public static class BenefitScorer
     {
         "Filter Operator",      // Rule 1
         "Eager Index Spool",    // Rule 2
-        "Spill",                // Rule 7
         // Key Lookup / RID Lookup (Rule 10) handled separately by ScoreKeyLookupWarning
         "Scan With Predicate",  // Rule 11
         "Non-SARGable Predicate", // Rule 12
@@ -211,7 +210,7 @@ public static class BenefitScorer
             {
                 ScoreNestedLoopsWarning(warning, node, stmt);
             }
-            else if (warning.SpillDetails != null) // Rule 7
+            else if (PlanAnalyzer.IsSpillWarning(warning)) // Rule 7
             {
                 ScoreSpillWarning(warning, node, stmt);
             }
@@ -294,7 +293,10 @@ public static class BenefitScorer
                 var benefit = (double)innerElapsed / stmtMs * 100;
                 warning.MaxBenefitPercent = Math.Round(Math.Min(100, benefit), 1);
             }
-            else if (!innerChild.HasActualStats && stmt.StatementSubTreeCost > 0 && !innerChild.CostCapped)
+            /* The estimate stands in only when nothing on the inner side was measured. A Compute
+               Scalar has no counters of its own, and the operators below it can measure 0 ms (#1003). */
+            else if (PlanAnalyzer.FindFirstNodeWithStats(innerChild) == null
+                && stmt.StatementSubTreeCost > 0 && !innerChild.CostCapped)
             {
                 var benefit = innerChild.EstimatedTotalSubtreeCost / stmt.StatementSubTreeCost * 100;
                 warning.MaxBenefitPercent = Math.Round(Math.Clamp(benefit, 0, 100), 1);
@@ -312,7 +314,7 @@ public static class BenefitScorer
         if (stmtMs <= 0) return;
 
         long operatorMs;
-        if (warning.SpillDetails?.SpillType == "Exchange")
+        if (PlanAnalyzer.IsExchangeSpill(warning, node))
             operatorMs = GetParallelismOperatorElapsedMs(node);
         else
             operatorMs = PlanAnalyzer.GetOperatorOwnElapsedMs(node);
@@ -455,7 +457,7 @@ public static class BenefitScorer
     private static PlanNode? FindHarmedOperator(PlanNode node)
     {
         // The node itself has a spill — it harmed itself
-        if (node.Warnings.Any(w => w.SpillDetails != null))
+        if (PlanAnalyzer.HasSpillWarning(node))
             return node;
 
         // Walk up through transparent operators
@@ -482,7 +484,7 @@ public static class BenefitScorer
             }
 
             // Parent Sort/Hash that spilled
-            if (ancestor.Warnings.Any(w => w.SpillDetails != null))
+            if (PlanAnalyzer.HasSpillWarning(ancestor))
                 return ancestor;
 
             // Parent Sort/Hash with no spill — benign
@@ -533,7 +535,7 @@ public static class BenefitScorer
         // uses sum-of-max-thread-cpu across operators and works for both.
         var operatorProfiles = new List<OperatorWaitProfile>();
         if (stmt.RootNode != null)
-            CollectOperatorWaitProfiles(stmt.RootNode, operatorProfiles);
+            CollectOperatorWaitProfiles(stmt.RootNode, isParallel, operatorProfiles);
 
         foreach (var wait in stmt.WaitStats)
         {
@@ -593,6 +595,27 @@ public static class BenefitScorer
         }
     }
 
+    /* Which operators and threads a parallel plan's wait is split over (#1003). CX waits are scored
+       from the parallelism gap and external waits from CPU, both above. For the rest:
+
+       Threads: an operator that ran on worker threads counts those threads only, because thread 0 is
+       the coordinator. An operator on thread 0 alone (a serial zone) counts only its own wait, own
+       elapsed less own CPU, because its counters also cover the parallel branch below it.
+
+       Operators, by category:
+         I/O              read a table from disk (physical, read-ahead, LOB), or spilled for IO_COMPLETION
+         WRITELOG         data modification operators
+         CPU              used CPU
+         Hash, Sort       the hash operators, the sorts
+         Latch            spools and spills
+         Lock and others  every operator
+       An exchange never counts, because its wait is other operators' time. The one exception is an
+       exchange that spilled, for the waits a spill causes (IO_COMPLETION and latches).
+
+       When no operator of the category measured a wait, the split is over every operator that is not
+       an exchange. A client wait (network) or a statement-level wait (memory) belongs to no operator,
+       so it is the wait over elapsed, as is every wait when no operator measured one. */
+
     /// <summary>
     /// Parallel wait benefit using Joe's formula:
     /// benefit = (SUM relevant operator max waits) * (total_wait_for_type) / (SUM relevant operator total waits)
@@ -602,15 +625,14 @@ public static class BenefitScorer
         WaitStatInfo wait, string category,
         List<OperatorWaitProfile> profiles, long stmtElapsedMs)
     {
-        // Filter to operators relevant for this wait category
         var relevant = new List<OperatorWaitProfile>();
-        foreach (var p in profiles)
+        if (category is not ("Network" or "Memory"))
         {
-            if (IsOperatorRelevantForWait(p, wait.WaitType, category))
-                relevant.Add(p);
+            relevant.AddRange(profiles.Where(p => p.TotalWaitMs > 0 && IsOperatorRelevantForWait(p, wait.WaitType, category)));
+            if (relevant.Count == 0)
+                relevant.AddRange(profiles.Where(p => p.TotalWaitMs > 0 && !p.IsExchange));
         }
 
-        // If no operators match, fall back to simple ratio
         if (relevant.Count == 0)
             return (double)wait.WaitTimeMs / stmtElapsedMs * 100;
 
@@ -625,9 +647,6 @@ public static class BenefitScorer
             sumMax += p.MaxThreadWaitMs;
             sumTotal += p.TotalWaitMs;
         }
-
-        if (sumTotal <= 0)
-            return (double)wait.WaitTimeMs / stmtElapsedMs * 100;
 
         var benefitMs = sumMax * wait.WaitTimeMs / sumTotal;
         return benefitMs / stmtElapsedMs * 100;
@@ -690,26 +709,27 @@ public static class BenefitScorer
     }
 
     /// <summary>
-    /// Determines if an operator is relevant for a wait of the given type and category.
-    /// The IO_COMPLETION waits come from spills as much as from reads (<see cref="PlanAnalyzer.GetWaitLabel"/>),
-    /// so an operator that spills counts for them; the other I/O waits need physical reads.
+    /// Whether an operator is one a wait of the given type and category is split over, by the rule
+    /// above <see cref="CalculateParallelWaitBenefit"/>.
     /// </summary>
     private static bool IsOperatorRelevantForWait(OperatorWaitProfile profile, string waitType, string category)
     {
+        // The IO_COMPLETION waits come from spills as much as from reads (PlanAnalyzer.GetWaitLabel).
+        var spillWait = category == "Latch"
+            || waitType.Contains("IO_COMPLETION", StringComparison.OrdinalIgnoreCase);
+
+        if (profile.IsExchange)
+            return spillWait && profile.HasSpill;
+
         return category switch
         {
-            "I/O" => profile.HasPhysicalReads
-                     || (profile.HasSpill
-                         && waitType.Contains("IO_COMPLETION", StringComparison.OrdinalIgnoreCase)),
+            "I/O" when waitType.StartsWith("WRITELOG", StringComparison.OrdinalIgnoreCase) => profile.IsDataModification,
+            "I/O" => profile.HasDiskReads || (spillWait && profile.HasSpill),
             "CPU" => profile.HasCpuWork,
-            "Parallelism" => profile.IsExchange,
             "Hash" => profile.IsHashOperator,
             "Sort" => profile.IsSortOperator,
             "Latch" => profile.HasTempDbActivity,
-            "Lock" => true,  // any operator can be blocked by locks
-            "Network" => false,  // ASYNC_NETWORK_IO is client-side, not attributable to operators
-            "Memory" => false,  // memory waits are statement-level
-            _ => true,  // unknown category: include all operators
+            _ => true,  // locks, and waits with no category of their own
         };
     }
 
@@ -717,19 +737,31 @@ public static class BenefitScorer
     /// Walks the operator tree and collects wait time profiles for each operator.
     /// Wait time per thread = max(0, elapsed - cpu) for that thread.
     /// </summary>
-    private static void CollectOperatorWaitProfiles(PlanNode node, List<OperatorWaitProfile> profiles)
+    private static void CollectOperatorWaitProfiles(PlanNode node, bool isParallel, List<OperatorWaitProfile> profiles)
     {
         if (node.HasActualStats && node.PerThreadStats.Count > 0)
         {
             long maxThreadWait = 0;
             long totalWait = 0;
 
-            foreach (var ts in node.PerThreadStats)
+            var hasWorkers = node.PerThreadStats.Any(t => t.ThreadId > 0);
+            if (isParallel && !hasWorkers)
             {
-                var threadWait = Math.Max(0, ts.ActualElapsedMs - ts.ActualCPUMs);
-                totalWait += threadWait;
-                if (threadWait > maxThreadWait)
-                    maxThreadWait = threadWait;
+                totalWait = maxThreadWait = Math.Max(0,
+                    PlanAnalyzer.GetOperatorOwnElapsedMs(node) - PlanAnalyzer.GetOperatorOwnCpuMs(node));
+            }
+            else
+            {
+                foreach (var ts in node.PerThreadStats)
+                {
+                    if (hasWorkers && ts.ThreadId == 0)
+                        continue;
+
+                    var threadWait = Math.Max(0, ts.ActualElapsedMs - ts.ActualCPUMs);
+                    totalWait += threadWait;
+                    if (threadWait > maxThreadWait)
+                        maxThreadWait = threadWait;
+                }
             }
 
             // Max per-thread SELF CPU (non-cumulative) — critical-path CPU contribution
@@ -738,26 +770,38 @@ public static class BenefitScorer
 
             if (totalWait > 0 || maxThreadWait > 0 || maxThreadCpu > 0)
             {
+                var hasSpill = PlanAnalyzer.HasSpillWarning(node);
+                var isHash = node.PhysicalOp.StartsWith("Hash", StringComparison.OrdinalIgnoreCase)
+                          || node.PhysicalOp == "Adaptive Join";
+                var isSort = node.PhysicalOp.StartsWith("Sort", StringComparison.OrdinalIgnoreCase);
                 profiles.Add(new OperatorWaitProfile
                 {
                     Node = node,
                     MaxThreadWaitMs = maxThreadWait,
                     TotalWaitMs = totalWait,
                     MaxThreadCpuMs = maxThreadCpu,
-                    HasPhysicalReads = node.ActualPhysicalReads > 0,
+                    // A sort or a hash reads no table. Pages it counts are its spill's, from tempdb,
+                    // and the spill's waits are IO_COMPLETION.
+                    HasDiskReads = !isHash && !isSort
+                                && (node.ActualPhysicalReads > 0 || node.ActualReadAheads > 0
+                                    || node.ActualLobPhysicalReads > 0 || node.ActualLobReadAheads > 0),
                     HasCpuWork = node.ActualCPUMs > 0,
                     IsExchange = node.PhysicalOp == "Parallelism",
-                    IsHashOperator = node.PhysicalOp.StartsWith("Hash", StringComparison.OrdinalIgnoreCase),
-                    IsSortOperator = node.PhysicalOp.StartsWith("Sort", StringComparison.OrdinalIgnoreCase),
-                    HasSpill = node.Warnings.Any(w => w.SpillDetails != null),
-                    HasTempDbActivity = node.Warnings.Any(w => w.SpillDetails != null)
+                    IsDataModification = node.PhysicalOp.EndsWith(" Insert", StringComparison.OrdinalIgnoreCase)
+                                      || node.PhysicalOp.EndsWith(" Update", StringComparison.OrdinalIgnoreCase)
+                                      || node.PhysicalOp.EndsWith(" Delete", StringComparison.OrdinalIgnoreCase)
+                                      || node.PhysicalOp.EndsWith(" Merge", StringComparison.OrdinalIgnoreCase),
+                    IsHashOperator = isHash,
+                    IsSortOperator = isSort,
+                    HasSpill = hasSpill,
+                    HasTempDbActivity = hasSpill
                                      || node.PhysicalOp.Contains("Spool", StringComparison.OrdinalIgnoreCase)
                 });
             }
         }
 
         foreach (var child in node.Children)
-            CollectOperatorWaitProfiles(child, profiles);
+            CollectOperatorWaitProfiles(child, isParallel, profiles);
     }
 
     /// <summary>
@@ -797,9 +841,11 @@ public static class BenefitScorer
         public long TotalWaitMs { get; init; }
         /// <summary>Max CPU time among this operator's threads (critical-path CPU for external-wait formula).</summary>
         public long MaxThreadCpuMs { get; init; }
-        public bool HasPhysicalReads { get; init; }
+        /// <summary>Read pages from disk, one at a time or ahead, in-row or LOB.</summary>
+        public bool HasDiskReads { get; init; }
         public bool HasCpuWork { get; init; }
         public bool IsExchange { get; init; }
+        public bool IsDataModification { get; init; }
         public bool IsHashOperator { get; init; }
         public bool IsSortOperator { get; init; }
         public bool HasSpill { get; init; }

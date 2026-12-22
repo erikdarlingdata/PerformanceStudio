@@ -268,15 +268,13 @@ public static partial class PlanAnalyzer
         if (!cfg.IsRuleDisabled(7))
             foreach (var w in node.Warnings.ToList())
             {
-                if (w.SpillDetails == null)
+                if (!IsSpillWarning(w))
                     continue;
 
-                var isExchangeSpill = w.SpillDetails.SpillType == "Exchange";
-
-                if (isExchangeSpill)
+                if (IsExchangeSpill(w, node))
                 {
                     // Exchange spills: severity based on write count since timing is unreliable
-                    var writes = w.SpillDetails.WritesToTempDb;
+                    var writes = w.SpillDetails?.WritesToTempDb ?? 0;
                     if (writes >= 1_000_000)
                         w.Severity = PlanWarningSeverity.Critical;
                     else if (writes >= 10_000)

@@ -268,9 +268,13 @@ public static partial class PlanAnalyzer
     /// </summary>
     internal static string? DetectNonSargablePattern(string predicate, ScanIdentity? identity = null)
     {
+        // The predicate with its quoted text blanked, the same length, so that a position in one is
+        // the same position in the other. Code is looked for here; names are read from predicate.
+        var code = MaskQuotedText(predicate);
+
         // CASE expression in predicate — check first because CASE bodies
         // often contain CONVERT_IMPLICIT that isn't the root cause
-        if (CaseReadsColumn(predicate, identity))
+        if (CaseReadsColumn(predicate, code, identity))
             return "CASE expression in predicate";
 
         // CONVERT_IMPLICIT — most common non-SARGable pattern, but only when it converts the
@@ -287,7 +291,7 @@ public static partial class PlanAnalyzer
         // parameter side is a runtime constant and seeks fine; flagging it contradicted this
         // warning's own "wrapping a column" message. col = ISNULL(@p, col) is still caught,
         // because the column sits inside the function, on its side of the comparison.
-        foreach (Match isnullMatch in IsnullCoalesceRegex.Matches(predicate))
+        foreach (Match isnullMatch in IsnullCoalesceRegex.Matches(code))
         {
             if (comparisons.IsFunctionOnColumnSide(isnullMatch.Index))
                 return "ISNULL/COALESCE wrapping column";
@@ -299,7 +303,7 @@ public static partial class PlanAnalyzer
         // Every match, not just the first: a parameter-side CONVERT_IMPLICIT now falls through to
         // here, and it is skipped below. Taking only the first match would let a benign conversion
         // sitting to the left of a real function-on-column hide it (#436).
-        foreach (Match funcMatch in FunctionInPredicateRegex.Matches(predicate))
+        foreach (Match funcMatch in FunctionInPredicateRegex.Matches(code))
         {
             var funcName = funcMatch.Groups[1].Value.ToUpperInvariant();
             if (funcName != "CONVERT_IMPLICIT" && comparisons.IsFunctionOnColumnSide(funcMatch.Index))
@@ -317,12 +321,12 @@ public static partial class PlanAnalyzer
     /// Whether any CASE in a predicate has a column inside it (#811). A CASE built only from
     /// parameters and constants is worked out once, and the column it is compared to still seeks.
     /// </summary>
-    private static bool CaseReadsColumn(string predicate, ScanIdentity? identity)
+    private static bool CaseReadsColumn(string predicate, string code, ScanIdentity? identity)
     {
         // Where the last CASE read ends: a CASE nested inside it was checked as part of it.
         var readUpTo = 0;
 
-        foreach (Match match in CaseInPredicateRegex.Matches(predicate))
+        foreach (Match match in CaseInPredicateRegex.Matches(code))
         {
             if (match.Index < readUpTo)
                 continue;
@@ -384,7 +388,8 @@ public static partial class PlanAnalyzer
         // Where the argument list of the last conversion read ends.
         var readUpTo = 0;
 
-        foreach (Match match in ConvertImplicitRegex.Matches(predicate))
+        var code = MaskQuotedText(predicate);
+        foreach (Match match in ConvertImplicitRegex.Matches(code))
         {
             // A conversion that starts inside the arguments of one already read is skipped. Those
             // arguments were checked for a column as a whole, and a conversion written inside a
@@ -396,7 +401,8 @@ public static partial class PlanAnalyzer
 
             // The regex ends at the opening paren, so its last character is where the args start.
             var openParenIndex = match.Index + match.Length - 1;
-            var arguments = ExtractBalancedArguments(predicate, openParenIndex);
+            var closeParenIndex = ClosingParenthesis(code, openParenIndex);
+            var arguments = closeParenIndex < 0 ? null : predicate[(openParenIndex + 1)..closeParenIndex];
 
             // Unparseable means we cannot tell what is being converted. Assume the worst, matching
             // IsFunctionOnColumnSide, rather than silently dropping a real conversion.
@@ -528,11 +534,19 @@ public static partial class PlanAnalyzer
         index >= 4 && text.AsSpan(index - 4, 4).Equals(" as ", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Returns the text between the parenthesis at <paramref name="openParenIndex"/> and its match,
-    /// or null if the parentheses do not balance. Needed because the target type of a conversion can
-    /// carry its own parentheses — numeric(18,0), varchar(50) — so the first ')' is not the end.
+    /// <paramref name="text"/> with every string literal and bracketed name overwritten, the same
+    /// length, for finding the code around them.
     /// </summary>
-    private static string? ExtractBalancedArguments(string text, int openParenIndex)
+    private static string MaskQuotedText(string text) =>
+        QuotedTextRegex.Replace(text, m => new string('_', m.Length));
+
+    /// <summary>
+    /// Where the parenthesis at <paramref name="openParenIndex"/> closes, or -1 if the parentheses do
+    /// not balance. Needed because the target type of a conversion can carry its own parentheses —
+    /// numeric(18,0), varchar(50) — so the first ')' is not the end. Pass masked text, so that a
+    /// parenthesis inside a literal is not counted.
+    /// </summary>
+    private static int ClosingParenthesis(string text, int openParenIndex)
     {
         var depth = 0;
         for (var i = openParenIndex; i < text.Length; i++)
@@ -545,11 +559,11 @@ public static partial class PlanAnalyzer
             {
                 depth--;
                 if (depth == 0)
-                    return text[(openParenIndex + 1)..i];
+                    return i;
             }
         }
 
-        return null;
+        return -1;
     }
 
     /// <summary>
@@ -595,7 +609,7 @@ public static partial class PlanAnalyzer
             if (!_comparisons.TryGetValue(start, out var comparison))
             {
                 var text = predicate[start..end];
-                comparison = (text, ComparisonOperatorRegex.Match(text));
+                comparison = (text, ComparisonOperatorRegex.Match(MaskQuotedText(text)));
                 _comparisons.Add(start, comparison);
             }
 

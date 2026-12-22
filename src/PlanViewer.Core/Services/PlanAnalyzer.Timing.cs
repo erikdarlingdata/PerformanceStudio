@@ -11,32 +11,42 @@ public static partial class PlanAnalyzer
 {
     private static void FindMemoryConsumers(PlanNode node, List<string> consumers)
     {
-        // Collect all consumers first, then sort by row count descending
-        var raw = new List<(string Label, double Rows)>();
+        // Collect all consumers first, then sort by the size of what each holds, descending
+        var raw = new List<(string Label, double Bytes)>();
         FindMemoryConsumersRecursive(node, raw);
 
-        foreach (var (label, _) in raw.OrderByDescending(c => c.Rows))
+        foreach (var (label, _) in raw.OrderByDescending(c => c.Bytes))
             consumers.Add(label);
     }
 
-    private static void FindMemoryConsumersRecursive(PlanNode node, List<(string Label, double Rows)> consumers)
+    private static void FindMemoryConsumersRecursive(PlanNode node, List<(string Label, double Bytes)> consumers)
     {
-        if (node.PhysicalOp.Contains("Sort", StringComparison.OrdinalIgnoreCase) &&
-            !node.PhysicalOp.Contains("Spool", StringComparison.OrdinalIgnoreCase))
+        var isSort = node.PhysicalOp.Contains("Sort", StringComparison.OrdinalIgnoreCase) &&
+                     !node.PhysicalOp.Contains("Spool", StringComparison.OrdinalIgnoreCase);
+        var isHash = node.PhysicalOp.Contains("Hash", StringComparison.OrdinalIgnoreCase);
+        var isAdaptiveJoin = node.PhysicalOp == "Adaptive Join";
+
+        if (isSort || isHash || isAdaptiveJoin)
         {
-            var rowCount = node.HasActualStats ? node.ActualRows : node.EstimateRows;
-            var rows = node.HasActualStats
-                ? string.Create(CultureInfo.InvariantCulture, $"{node.ActualRows:N0} actual rows")
-                : string.Create(CultureInfo.InvariantCulture, $"{node.EstimateRows:N0} estimated rows");
-            consumers.Add(($"Sort (Node {node.NodeId}, {rows})", rowCount));
-        }
-        else if (node.PhysicalOp.Contains("Hash", StringComparison.OrdinalIgnoreCase))
-        {
-            var rowCount = node.HasActualStats ? node.ActualRows : node.EstimateRows;
-            var rows = node.HasActualStats
-                ? string.Create(CultureInfo.InvariantCulture, $"{node.ActualRows:N0} actual rows")
-                : string.Create(CultureInfo.InvariantCulture, $"{node.EstimateRows:N0} estimated rows");
-            consumers.Add(($"Hash Match (Node {node.NodeId}, {rows})", rowCount));
+            /* What the memory holds is not always what the operator returns (#1003). A join holds its
+               build input, the first child. A sort holds its input, except a Top N Sort of 100 rows
+               or fewer, which keeps only the rows it will return. A hash aggregate holds its groups,
+               which are its output. */
+            var isJoin = isAdaptiveJoin || (isHash && node.LogicalOp.Contains("Join", StringComparison.OrdinalIgnoreCase));
+            var isSmallTopSort = node.LogicalOp == "TopN Sort" && node.EstimateRows <= 100;
+            var held = (isJoin || (isSort && !isSmallTopSort)) && node.Children.Count > 0
+                ? node.Children[0]
+                : node;
+            var kind = held == node ? "" : isJoin ? "build " : "input ";
+
+            // A Compute Scalar has no counters of its own, and returns as many rows as it reads.
+            var measured = node.HasActualStats ? FindFirstNodeWithStats(held) : null;
+            var rowCount = measured?.ActualRows ?? held.EstimateRows;
+            var rows = string.Create(CultureInfo.InvariantCulture,
+                $"{rowCount:N0} {(measured != null ? "actual" : "estimated")} {kind}rows");
+
+            consumers.Add(($"{node.PhysicalOp} (Node {node.NodeId}, {rows})",
+                rowCount * Math.Max(1, held.EstimatedRowSize)));
         }
 
         foreach (var child in node.Children)
@@ -129,9 +139,7 @@ public static partial class PlanAnalyzer
     /// </summary>
     private static bool HasOperatorSpill(PlanNode node) =>
         node.SpillOccurredDetail
-        || node.Warnings.Any(w =>
-            w.WarningType is "Spill to TempDb" or "Spill Occurred"
-            || w.SpillDetails is { SpillType: "Sort" or "Hash" });
+        || node.Warnings.Any(w => IsSpillWarning(w) && w.SpillDetails?.SpillType != "Exchange");
 
     /// <summary>
     /// Per-thread self-time calculation for parallel row mode operators.
@@ -257,8 +265,9 @@ public static partial class PlanAnalyzer
     }
 
     /// <summary>
-    /// Per-thread sum across a contiguous batch-mode zone, stopping at exchanges.
-    /// Batch operators pipeline, so their times add rather than nest.
+    /// Per-thread sum across a contiguous batch-mode zone. Batch operators pipeline, so their times
+    /// add rather than nest. An exchange under the zone ends it, and comes off the row-mode parent
+    /// as an exchange directly under that parent does (#1003).
     /// </summary>
     private static void AddBatchSubtreeByThread(
         PlanNode node,
@@ -274,8 +283,6 @@ public static partial class PlanAnalyzer
 
         foreach (var child in node.Children)
         {
-            if (child.PhysicalOp == "Parallelism") continue; // zone boundary
-
             var childMode = child.ActualExecutionMode ?? child.ExecutionMode;
             if (childMode == "Batch" && child.HasActualStats)
                 AddBatchSubtreeByThread(child, metric, acc, ref everyThreadMs);
@@ -406,20 +413,17 @@ public static partial class PlanAnalyzer
     }
 
     /// <summary>
-    /// Sums ActualElapsedMs across a contiguous batch-mode subtree (stops at
-    /// Parallelism exchange zone boundaries). Batch operators pipeline — elapsed
-    /// times are standalone, not cumulative — so summing gives the total work the
-    /// zone did, which is what a row-mode parent above the zone should subtract
-    /// to get its own self-time.
+    /// Sums ActualElapsedMs across a contiguous batch-mode subtree. Batch operators
+    /// pipeline — elapsed times are standalone, not cumulative — so summing gives the
+    /// total work the zone did. A child outside the zone, an exchange included, adds
+    /// what it would add to a row-mode parent, because a parent above the zone holds
+    /// that time too and has to subtract it to get its own self-time.
     /// </summary>
     private static long SumBatchSubtreeElapsedMs(PlanNode node)
     {
         long sum = node.ActualElapsedMs;
         foreach (var child in node.Children)
         {
-            // Zone boundary — stop summing
-            if (child.PhysicalOp == "Parallelism") continue;
-
             var childMode = child.ActualExecutionMode ?? child.ExecutionMode;
             if (childMode == "Batch" && child.HasActualStats)
                 sum += SumBatchSubtreeElapsedMs(child);
@@ -431,15 +435,13 @@ public static partial class PlanAnalyzer
 
     /// <summary>
     /// The CPU twin of <see cref="SumBatchSubtreeElapsedMs"/>: batch operators report
-    /// standalone CPU, so a zone's CPU adds up. Stops at exchange zone boundaries.
+    /// standalone CPU, so a zone's CPU adds up, and a child outside the zone adds its own.
     /// </summary>
     private static long SumBatchSubtreeCpuMs(PlanNode node)
     {
         long sum = node.ActualCPUMs;
         foreach (var child in node.Children)
         {
-            if (child.PhysicalOp == "Parallelism") continue;
-
             var childMode = child.ActualExecutionMode ?? child.ExecutionMode;
             if (childMode == "Batch" && child.HasActualStats)
                 sum += SumBatchSubtreeCpuMs(child);
