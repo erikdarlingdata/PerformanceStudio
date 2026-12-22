@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json.Nodes;
+using System.Threading;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
@@ -142,14 +143,166 @@ public class SettingsIssue928Tests
     }
 
     [Fact]
-    public void AValueLoadBroughtIntoRangeIsWrittenByTheNextSave()
+    public void AValueLoadBroughtIntoRangeDoesNotGoOverWhatAnotherCopySaved()
     {
-        WithSettingsFile("""{"query_store_top_limit":9999}""", () =>
+        WithSettingsFile("""{"query_store_top_limit":9999,"format_options":{"IndentationSize":99}}""", () =>
         {
-            AppSettingsService.Save(AppSettingsService.Load());
+            var mine = AppSettingsService.Load();
+            Assert.Equal(200, mine.QueryStoreTopLimit);
 
-            Assert.Equal(200, (int)OnDisk()["query_store_top_limit"]!);
+            OtherInstanceSets("query_store_top_limit", 40);
+            OtherInstanceSets("format_options", new JsonObject { ["IndentationSize"] = 2 });
+            mine.QueryStoreSlicerDays = 7;
+            AppSettingsService.Save(mine);
+
+            Assert.Equal(40, (int)OnDisk()["query_store_top_limit"]!);
+            Assert.Equal(2, (int)OnDisk()["format_options"]!["IndentationSize"]!);
+
+            // Changed by this copy's user, it is written.
+            mine.QueryStoreTopLimit = 100;
+            AppSettingsService.Save(mine);
+
+            Assert.Equal(100, (int)OnDisk()["query_store_top_limit"]!);
         });
+    }
+
+    [Fact]
+    public void ARepairedPaletteDoesNotGoOverColoursAnotherCopySaved()
+    {
+        // The ninth colour repeats the first, which Load repairs.
+        var repeated = AppSettingsService.DefaultTopDbColors.Take(8).Append(AppSettingsService.DefaultTopDbColors[0]);
+        var json = new JsonObject { ["multi_qs_top_db_colors"] = ColourArray(repeated) }.ToJsonString();
+
+        WithSettingsFile(json, () =>
+        {
+            var mine = AppSettingsService.Load();
+
+            OtherInstanceSets("multi_qs_top_db_colors", ColourArray(["#111111", "#222222"]));
+            mine.QueryStoreSlicerDays = 7;
+            AppSettingsService.Save(mine);
+
+            Assert.Equal(["#111111", "#222222"], Strings("multi_qs_top_db_colors"));
+        });
+    }
+
+    [Fact]
+    public void FormatOptionsFromTheOldFileAreBroughtIntoRangeBeforeTheyAreWritten()
+    {
+        var old = Path.Combine(
+            Path.GetDirectoryName(AppSettingsService.SettingsFilePath)!, "perfstudio_format_settings.json");
+
+        WithSettingsFile("{}", () =>
+        {
+            File.WriteAllText(old, """{"IndentationSize":99}""");
+            try
+            {
+                AppSettingsService.Load();
+
+                Assert.Equal(16, (int)OnDisk()["format_options"]!["IndentationSize"]!);
+            }
+            finally
+            {
+                File.Delete(old);
+            }
+        });
+    }
+
+    [Fact]
+    public void TwoCopiesThatChangeDifferentFormatOptionsLeaveTheLastWritersSet()
+    {
+        WithSettingsFile("""{"format_options":{"IndentationSize":4,"SqlVersion":160}}""", () =>
+        {
+            var mine = AppSettingsService.Load();
+
+            OtherInstanceSets("format_options", new JsonObject { ["IndentationSize"] = 4, ["SqlVersion"] = 150 });
+            mine.FormatOptions!.IndentationSize = 2;
+            AppSettingsService.Save(mine);
+
+            // format_options is one setting: this copy's whole object, with its older SqlVersion.
+            Assert.Equal(2, (int)OnDisk()["format_options"]!["IndentationSize"]!);
+            Assert.Equal(160, (int)OnDisk()["format_options"]!["SqlVersion"]!);
+        });
+    }
+
+    // ── two saves at once ─────────────────────────────────────────────────
+
+    [Fact]
+    public void TwoCopiesThatSaveAtTheSameTimeLoseNothing()
+    {
+        WithSettingsFile("{}", () =>
+        {
+            var first = AppSettingsService.Load().Clone();
+            var second = first.Clone();
+            var firstBaseline = AppSettingsService.WriteChanges(first, null);
+            var secondBaseline = firstBaseline;
+
+            using var together = new Barrier(2);
+            for (var round = 1; round <= 100; round++)
+            {
+                var one = TempPlanPath($"one-{round}");
+                var two = TempPlanPath($"two-{round}");
+                first.QueryStoreSlicerDays = round;
+                second.QueryStoreTopLimit = round;
+                AppSettingsService.AddRecentPlan(first, one);
+                AppSettingsService.AddRecentPlan(second, two);
+
+                var saveFirst = SaveWhenBothAreReady(together, first, firstBaseline);
+                var saveSecond = SaveWhenBothAreReady(together, second, secondBaseline);
+                firstBaseline = saveFirst();
+                secondBaseline = saveSecond();
+
+                Assert.Equal(round, (int)OnDisk()["query_store_slicer_days"]!);
+                Assert.Equal(round, (int)OnDisk()["query_store_top_limit"]!);
+                Assert.Contains(one, Strings("recent_plans"));
+                Assert.Contains(two, Strings("recent_plans"));
+            }
+        });
+    }
+
+    [Fact]
+    public void ASaveThatCannotHaveTheLockStillWrites()
+    {
+        WithSettingsFile("{}", () =>
+        {
+            var mine = AppSettingsService.Load();
+            mine.QueryStoreSlicerDays = 7;
+
+            using (new FileStream(AppSettingsService.SaveLockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+                AppSettingsService.Save(mine);
+
+            Assert.Equal(7, (int)OnDisk()["query_store_slicer_days"]!);
+        });
+    }
+
+    /// <summary>
+    /// Starts a save on a thread of its own, which waits for the other one first. The result
+    /// waits for the save and returns its new baseline.
+    /// </summary>
+    private static Func<string?> SaveWhenBothAreReady(Barrier together, AppSettings settings, string? baseline)
+    {
+        string? written = null;
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            together.SignalAndWait();
+            try
+            {
+                written = AppSettingsService.WriteChanges(settings, baseline);
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.Start();
+
+        return () =>
+        {
+            thread.Join();
+            Assert.Null(failure);
+            Assert.NotNull(written);
+            return written;
+        };
     }
 
     [Theory]
@@ -157,9 +310,9 @@ public class SettingsIssue928Tests
     [InlineData(true)]
     public void AFileThatCannotBeReadIsLeftAloneAndTheNextSaveWritesTheChange(bool secondary)
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(),
-            "Unix permissions don't reliably block a same-user read the way FileShare.None does on Windows.");
-
+        /* Off Windows FileShare.None is an flock, which .NET's own read asks about, so this
+           runs there too. A rename goes over an flock there, so an unchanged file also shows
+           that the save wrote nothing. */
         WithSettingsFile("""{"query_store_top_limit":25,"query_store_slicer_days":30}""", () =>
         {
             SingleInstance.IsSecondaryInstance = secondary;
@@ -266,6 +419,56 @@ public class SettingsIssue928Tests
 
             Press(window, "SaveButton");
             Assert.Equal(4, (int)OnDisk()["format_options"]!["IndentationSize"]!);
+        }));
+    }
+
+    [Fact]
+    public void TypingPastTheIndentationMaximumSavesNothingPastIt()
+    {
+        WithSettingsFile("{}", () => HeadlessUi.Run(() =>
+        {
+            var window = OpenSettings(2);
+            var text = IndentationBox(window).GetVisualDescendants().OfType<TextBox>().Single();
+            Assert.True(text.Focus(), "the box takes the focus");
+            Dispatcher.UIThread.RunJobs();
+
+            // Key by key, as a user would type 200.
+            foreach (var typed in new[] { "2", "20", "200" })
+            {
+                text.Text = typed;
+                Dispatcher.UIThread.RunJobs();
+            }
+
+            LeaveFor(window, "CancelButton");
+            Press(window, "SaveButton");
+
+            var saved = OnDisk()["format_options"]?["IndentationSize"];
+            Assert.InRange(saved == null ? 4 : (int)saved, 0, 16);
+        }));
+    }
+
+    [Fact]
+    public void ALongBadColourIsCutInTheErrorLine()
+    {
+        var colors = AppSettingsService.DefaultTopDbColors.ToList();
+        colors[0] = "notacolour" + new string('z', 300);
+        var json = new JsonObject { ["multi_qs_top_db_colors"] = ColourArray(colors) }.ToJsonString();
+
+        WithSettingsFile(json, () => HeadlessUi.Run(() =>
+        {
+            var window = OpenSettings(0);
+            try
+            {
+                Press(window, "SaveButton");
+
+                var error = window.FindControl<TextBlock>("SaveErrorText")!;
+                Assert.Contains("\"notacolour" + new string('z', 10) + "…\"", error.Text);
+                Assert.DoesNotContain(new string('z', 11), error.Text);
+            }
+            finally
+            {
+                CloseWithoutPrompting(window);
+            }
         }));
     }
 
@@ -412,6 +615,9 @@ public class SettingsIssue928Tests
 
     private static JsonObject OnDisk() =>
         JsonNode.Parse(File.ReadAllText(AppSettingsService.SettingsFilePath))!.AsObject();
+
+    private static JsonArray ColourArray(IEnumerable<string> colours) =>
+        new(colours.Select(c => (JsonNode?)c).ToArray());
 
     private static List<string> Strings(string property) =>
         OnDisk()[property]!.AsArray().Select(n => (string)n!).ToList();

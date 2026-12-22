@@ -174,17 +174,6 @@ internal sealed class AppSettingsService
 
             var settings = parsed ?? new AppSettings();
 
-            // Before the migrations and the clamps, so that what they change gets written.
-            _baseline = JsonSerializer.Serialize(settings, JsonOptions);
-
-            // Settings written before the open-tab list held queries use the old key.
-            // Ahead of MigrateFormatSettings, which can Save mid-load and would otherwise
-            // write the old key straight back out.
-            MigrateOpenTabs(settings);
-
-            // Migrate legacy format settings file into unified settings
-            MigrateFormatSettings(settings);
-
             // Clamp numeric values to valid ranges
             settings.QueryStoreSlicerDays = Math.Clamp(settings.QueryStoreSlicerDays, 1, 365);
             settings.QueryStoreTopLimit = Math.Clamp(settings.QueryStoreTopLimit, 1, 200);
@@ -199,6 +188,20 @@ internal sealed class AppSettingsService
                 settings.MultiQsTopDbColors = new List<string>(DefaultTopDbColors);
 
             ReplaceRepeatedTopDbColors(settings.MultiQsTopDbColors);
+
+            /* After the clamps and the colour repairs, so that a value only counts as this
+               process's change when its user changes it. Written by the next save otherwise,
+               it would go over what another copy saved since (#934). Before the migrations,
+               which move data to new places and have to be written. */
+            _baseline = JsonSerializer.Serialize(settings, JsonOptions);
+
+            // Settings written before the open-tab list held queries use the old key.
+            // Ahead of MigrateFormatSettings, which can Save mid-load and would otherwise
+            // write the old key straight back out.
+            MigrateOpenTabs(settings);
+
+            // Migrate legacy format settings file into unified settings
+            MigrateFormatSettings(settings);
 
             _cached = settings;
             return settings;
@@ -246,7 +249,8 @@ internal sealed class AppSettingsService
     /// does not know about, a newer version's settings, stays too. A list, such as the colours,
     /// and a nested object, such as format_options, each count as one setting: when both
     /// instances edit one, the last writer's stays, also when they edited different format
-    /// options. A running instance does not reload what the other one saved.</para>
+    /// options. Of what the other one saved, a running instance reads only the recent plans again
+    /// (<see cref="ReloadRecentPlans"/>).</para>
     ///
     /// <para>The recent plans are merged entry by entry: see <see cref="MergeRecentPlans"/>.</para>
     ///
@@ -254,10 +258,11 @@ internal sealed class AppSettingsService
     /// always writes its own, and a secondary instance
     /// (<see cref="SingleInstance.IsSecondaryInstance"/>) never writes them.</para>
     ///
-    /// <para>The file is read just before the write, and a lock file is held from the one to the
-    /// other, so two instances take turns (#963): see <see cref="TryTakeSaveTurn"/>. With no file, or one that will not parse (it is moved aside), the whole
-    /// object is written. A file that stays unreadable for a few tries is left alone: what it
-    /// holds is unknown, and this process's changes go out with its next save.</para>
+    /// <para>The read, the merge and the write are done while this process holds the settings
+    /// lock (<see cref="TryLockForSave"/>), so a save by another copy cannot land between them.
+    /// With no file, or one that will not parse (it is moved aside), the whole object is written.
+    /// A file that stays unreadable for a few tries is left alone: what it holds is unknown, and
+    /// this process's changes go out with its next save.</para>
     /// </summary>
     public static void Save(AppSettings settings)
     {
@@ -266,19 +271,14 @@ internal sealed class AppSettingsService
 
         try
         {
-            var current = JsonSerializer.Serialize(settings, JsonOptions);
-            Directory.CreateDirectory(SettingsDir);
-            using var turn = TryTakeSaveTurn();
-            if (!TryReadForSave(out var onDisk))
-                return;
-
-            AtomicFile.WriteAllText(SettingsPath, ContentToWrite(onDisk, current, settings.RecentPlanChanges));
-            settings.RecentPlanChanges.Clear();
-
-            // This process's own values, not the merged file: a value the other instance changed
-            // would otherwise look like a change of this one at the next save, and be put back.
-            _baseline = current;
-            _cached = settings;
+            if (WriteChanges(settings, _baseline) is { } written)
+            {
+                // This process's own values, not the merged file: a value the other instance
+                // changed would otherwise look like a change of this one at the next save, and
+                // be put back.
+                _baseline = written;
+                _cached = settings;
+            }
         }
         catch
         {
@@ -287,29 +287,24 @@ internal sealed class AppSettingsService
     }
 
     /// <summary>
-    /// Opens the lock file with no sharing, which keeps another instance's <see cref="Save"/> out
-    /// until it is disposed, or the process ends. Waits about a second for a turn. Null when none
-    /// comes, or the file cannot be opened at all; the save then goes on without it.
+    /// The write of <see cref="Save"/>: what <paramref name="settings"/> has changed since
+    /// <paramref name="baseline"/> goes onto the file. Returns the baseline for the next save,
+    /// or null when nothing was written. The baseline is a parameter so that a test can be two
+    /// copies of the app at once.
     /// </summary>
-    private static FileStream? TryTakeSaveTurn()
+    internal static string? WriteChanges(AppSettings settings, string? baseline)
     {
-        for (var attempt = 1; attempt <= 100; attempt++)
-        {
-            try
-            {
-                return new FileStream(SettingsPath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-            }
-            catch (IOException)
-            {
-                Thread.Sleep(10);
-            }
-            catch (UnauthorizedAccessException)
-            {
-                break;
-            }
-        }
+        var current = JsonSerializer.Serialize(settings, JsonOptions);
+        Directory.CreateDirectory(SettingsDir);
 
-        return null;
+        using var held = TryLockForSave();
+        if (!TryReadForSave(out var onDisk))
+            return null;
+
+        AtomicFile.WriteAllText(
+            SettingsPath, ContentToWrite(onDisk, current, baseline, settings.RecentPlanChanges));
+        settings.RecentPlanChanges.Clear();
+        return current;
     }
 
     /// <summary>
@@ -352,6 +347,39 @@ internal sealed class AppSettingsService
         }
     }
 
+    /// <summary>The file whose open handle is the settings lock. It holds nothing and stays.</summary>
+    internal static string SaveLockPath => Path.Combine(SettingsDir, "appsettings.lock");
+
+    /// <summary>How long a save waits for another copy's save to finish.</summary>
+    private static readonly TimeSpan LockWait = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>
+    /// Takes the settings lock: <see cref="SaveLockPath"/> open with no sharing, which is an
+    /// flock off Windows. The system closes the handle of a process that dies, so a crash does
+    /// not keep the lock. Null when it cannot be had within <see cref="LockWait"/>; the save then
+    /// goes ahead without it.
+    /// </summary>
+    private static FileStream? TryLockForSave()
+    {
+        var waited = Stopwatch.StartNew();
+        while (true)
+        {
+            try
+            {
+                return new FileStream(SaveLockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException) when (waited.Elapsed < LockWait)
+            {
+                Thread.Sleep(10);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Debug.WriteLine($"AppSettingsService: saving without the settings lock: {ex.Message}");
+                return null;
+            }
+        }
+    }
+
     /// <summary>
     /// Reads the settings file for <see cref="Save"/>, null when there is none to keep. Another
     /// program can hold the file for a moment (the other instance, antivirus), so a failed read
@@ -376,7 +404,8 @@ internal sealed class AppSettingsService
     /// What <see cref="Save"/> writes: <paramref name="onDisk"/> with this process's changes on
     /// it, or the whole of <paramref name="current"/> when there is nothing on disk to keep.
     /// </summary>
-    private static string ContentToWrite(JsonObject? onDisk, string current, RecentPlanChanges recent)
+    private static string ContentToWrite(
+        JsonObject? onDisk, string current, string? baseline, RecentPlanChanges recent)
     {
         var mine = JsonNode.Parse(current)!.AsObject();
 
@@ -393,7 +422,7 @@ internal sealed class AppSettingsService
 
         MoveLegacyOpenTabs(onDisk);
 
-        var before = _baseline == null ? new JsonObject() : JsonNode.Parse(_baseline)!.AsObject();
+        var before = baseline == null ? new JsonObject() : JsonNode.Parse(baseline)!.AsObject();
         foreach (var name in mine.Select(p => p.Key).Union(before.Select(p => p.Key)).ToList())
         {
             if (name is not ("open_tabs" or "open_tab_names" or "recent_plans")
@@ -518,6 +547,8 @@ internal sealed class AppSettingsService
                 var legacy = JsonSerializer.Deserialize<SqlFormatSettings>(json, JsonOptions);
                 if (legacy != null)
                 {
+                    // Before the save, so that a later clamp is not taken for the user's change.
+                    legacy.ClampNumbers();
                     settings.FormatOptions = legacy;
                     Save(settings);
                 }

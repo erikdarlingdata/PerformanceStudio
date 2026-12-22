@@ -9,7 +9,7 @@ namespace PlanViewer.Core.Tests;
 
 /// <summary>
 /// Two instances share appsettings.json. A save writes this one's own changes to Recent Plans
-/// onto the list on disk, saves take turns, and the list is read again when the menu opens.
+/// onto the list on disk, and the list is read again when the menu opens.
 ///
 /// <para>The other instance is played by writing the settings file directly, which is all another
 /// process can do to this one.</para>
@@ -183,26 +183,6 @@ public class RecentPlansTwoInstancesTests
             Assert.Equal(Plans("b", "x", "a"), OnDisk());
             var written = JsonNode.Parse(File.ReadAllText(AppSettingsService.SettingsFilePath))!;
             Assert.Equal(50, (int)written["query_store_top_limit"]!);
-        });
-    }
-
-    /// <summary>A save waits while another holds the lock, and reads the file after it (#963).</summary>
-    [Fact]
-    public void ASaveTakesItsTurnAfterTheOtherInstances()
-    {
-        WithRecentPlans([Plan("a")], mine =>
-        {
-            System.Threading.Tasks.Task save;
-            using (new FileStream(AppSettingsService.SettingsFilePath + ".lock",
-                FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
-            {
-                save = System.Threading.Tasks.Task.Run(() => Open(mine, "b"), TestContext.Current.CancellationToken);
-                Assert.False(save.Wait(200, TestContext.Current.CancellationToken), "the save did not wait");
-                OtherOpens("x");
-            }
-
-            Assert.True(save.Wait(5000, TestContext.Current.CancellationToken));
-            Assert.Equal(Plans("b", "x", "a"), OnDisk());
         });
     }
 

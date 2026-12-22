@@ -129,7 +129,7 @@ public partial class MainWindow : Window
     /// "…", and as many of the last folders as fit. Entries that would then read the same also
     /// show the folder where they differ.
     /// </summary>
-    private static List<string> RecentPlanTexts(IReadOnlyList<string> paths, Func<string, bool> fits)
+    internal static List<string> RecentPlanTexts(IReadOnlyList<string> paths, Func<string, bool> fits)
     {
         var entries = paths.Select(path => new RecentPlanEntry(path)).ToList();
         var texts = entries.Select(entry => entry.Text(fits)).ToList();
@@ -140,6 +140,13 @@ public partial class MainWindow : Window
             {
                 foreach (var j in same)
                     entries[i].ShowWhereItDiffers(entries[j]);
+            }
+
+            // When every pair is marked, so that all of the group cut a name at the same places.
+            foreach (var i in same)
+            {
+                foreach (var j in same)
+                    entries[i].CutWhere(entries[j]);
             }
 
             foreach (var i in same)
@@ -163,10 +170,11 @@ public partial class MainWindow : Window
         private readonly string[] _folders;
 
         /// <summary>
-        /// The folders that must show to tell this entry from another, by index, each with the
-        /// place in its name where the difference is.
+        /// The names that tell this entry from others, each with the places in the name where
+        /// the differences are. The key counts from the file, which is 0: 1 is the folder that
+        /// holds it, and so on up. Those folders must show.
         /// </summary>
-        private readonly Dictionary<int, int> _differing = new();
+        private readonly Dictionary<int, SortedSet<int>> _differing = new();
 
         public RecentPlanEntry(string path)
         {
@@ -178,18 +186,43 @@ public partial class MainWindow : Window
                 StringSplitOptions.RemoveEmptyEntries);
         }
 
-        /// <summary>Marks the last folder, counting from the file, that is not the other's.</summary>
+        /// <summary>
+        /// Marks where the file name is not the other's, and the last folder, counting from the
+        /// file, that is not the other's.
+        /// </summary>
         public void ShowWhereItDiffers(RecentPlanEntry other)
         {
+            Mark(0, _fileName, other._fileName);
+
             for (var back = 1; back <= _folders.Length; back++)
             {
-                var mine = _folders[^back];
-                var theirs = back <= other._folders.Length ? other._folders[^back] : "";
-                if (mine == theirs)
-                    continue;
+                if (Mark(back, _folders[^back], back <= other._folders.Length ? other._folders[^back] : ""))
+                    return;
+            }
+        }
 
-                _differing[_folders.Length - back] = mine.Zip(theirs).TakeWhile(pair => pair.First == pair.Second).Count();
-                return;
+        private bool Mark(int back, string mine, string theirs)
+        {
+            if (mine == theirs)
+                return false;
+
+            if (!_differing.TryGetValue(back, out var places))
+                _differing[back] = places = new SortedSet<int>();
+
+            places.Add(mine.Zip(theirs).TakeWhile(pair => pair.First == pair.Second).Count());
+            return true;
+        }
+
+        /// <summary>
+        /// Takes the other's places for the names both have marked. With three or more entries
+        /// one name can differ at several places, and each entry has to show all of them.
+        /// </summary>
+        public void CutWhere(RecentPlanEntry other)
+        {
+            foreach (var (back, places) in _differing)
+            {
+                if (other._differing.TryGetValue(back, out var theirs))
+                    places.UnionWith(theirs);
             }
         }
 
@@ -199,9 +232,11 @@ public partial class MainWindow : Window
             if (fits(whole) || _folders.Length == 0)
                 return whole;
 
-            var shown = new SortedSet<int>(_differing.Keys) { _folders.Length - 1 };
+            var shown = new SortedSet<int>(_differing.Keys.Where(back => back > 0).Select(back => _folders.Length - back))
+            {
+                _folders.Length - 1
+            };
             var names = (string[])_folders.Clone();
-            var fileName = _fileName;
 
             // More of the last folders, for as long as they fit.
             for (var i = _folders.Length - 2; i >= 0; i--)
@@ -209,37 +244,59 @@ public partial class MainWindow : Window
                 if (!shown.Add(i))
                     continue;
 
-                if (!fits(Join(fileName, names, shown)))
+                if (!fits(Join(_fileName, names, shown)))
                 {
                     shown.Remove(i);
                     break;
                 }
             }
 
-            /* Folder names too long for the menu on their own are shortened in their middle, the
-               longest first, and after them the file name. */
-            var kept = shown.ToDictionary(i => i, i => _folders[i].Length);
-            var keptOfFileName = _fileName.Length;
-            while (!fits(Join(fileName, names, shown)))
+            if (fits(Join(_fileName, names, shown)))
+                return Join(_fileName, names, shown);
+
+            /* Folder names too long for the menu on their own are shortened in their middle, all
+               to the longest length that fits, and after them the file name. */
+            string[] Shortened(int keep)
             {
-                var longest = kept.Where(k => k.Value > FewestKept).OrderByDescending(k => k.Value).ToList();
-                if (longest.Count > 0)
-                {
-                    var i = longest[0].Key;
-                    kept[i] = longest[0].Value - 1;
-                    names[i] = ShortenName(_folders[i], kept[i], _differing.GetValueOrDefault(i, -1));
-                }
-                else if (keptOfFileName > FewestKept)
-                {
-                    fileName = ShortenName(_fileName, --keptOfFileName, -1);
-                }
-                else
-                {
-                    break;
-                }
+                var cut = (string[])_folders.Clone();
+                foreach (var i in shown)
+                    cut[i] = ShortenName(_folders[i], keep, _differing.GetValueOrDefault(_folders.Length - i));
+                return cut;
             }
 
-            return Join(fileName, names, shown);
+            var cap = LongestThatFits(
+                shown.Max(i => _folders[i].Length), keep => fits(Join(_fileName, Shortened(keep), shown)));
+            names = Shortened(cap);
+            if (fits(Join(_fileName, names, shown)))
+                return Join(_fileName, names, shown);
+
+            string ShortFileName(int keep) => ShortenName(_fileName, keep, _differing.GetValueOrDefault(0));
+
+            var keptOfFileName = LongestThatFits(
+                _fileName.Length, keep => fits(Join(ShortFileName(keep), names, shown)));
+            return Join(ShortFileName(keptOfFileName), names, shown);
+        }
+
+        /// <summary>
+        /// The most characters, from <see cref="FewestKept"/> to <paramref name="most"/>, that
+        /// <paramref name="fitsWith"/> takes, or <see cref="FewestKept"/> when it takes none.
+        /// Halves the range each time: every try measures a text, and the menu is rebuilt on
+        /// every plan open.
+        /// </summary>
+        private static int LongestThatFits(int most, Func<int, bool> fitsWith)
+        {
+            var low = FewestKept;
+            var high = Math.Max(most, FewestKept);
+            while (low < high)
+            {
+                var middle = (low + high + 1) / 2;
+                if (fitsWith(middle))
+                    low = middle;
+                else
+                    high = middle - 1;
+            }
+
+            return low;
         }
 
         private string Join(string fileName, string[] names, SortedSet<int> shown)
@@ -259,17 +316,37 @@ public partial class MainWindow : Window
 
         /// <summary>
         /// <paramref name="name"/> with all but <paramref name="keep"/> of its characters taken
-        /// out of the middle. A difference at <paramref name="differsAt"/> stays in view.
+        /// out of the middle. The differences at <paramref name="differsAt"/> stay in view, each
+        /// with at least one character, so many of them can take more than
+        /// <paramref name="keep"/>.
         /// </summary>
-        private static string ShortenName(string name, int keep, int differsAt)
+        private static string ShortenName(string name, int keep, SortedSet<int>? differsAt)
         {
+            if (keep >= name.Length)
+                return name;
+
             var head = (keep + 1) / 2;
             var tail = keep - head;
-            if (differsAt < head || differsAt >= name.Length - tail)
+            var places = differsAt?.Where(at => at >= head && at < name.Length).ToList() ?? new List<int>();
+            if (places.All(at => at >= name.Length - tail))
                 return name[..head] + Gap + name[^tail..];
 
-            var from = Math.Min(differsAt, name.Length - tail);
-            return name[..head] + Gap + name.Substring(from, tail) + Gap;
+            var each = Math.Max(1, tail / places.Count);
+            var text = new System.Text.StringBuilder(name[..head]);
+            var end = head;
+            for (var i = 0; i < places.Count; i++)
+            {
+                var next = i + 1 < places.Count ? places[i + 1] : name.Length;
+                var length = Math.Min(each, next - places[i]);
+                if (places[i] > end)
+                    text.Append(Gap);
+                text.Append(name, places[i], length);
+                end = places[i] + length;
+            }
+
+            if (end < name.Length)
+                text.Append(Gap);
+            return text.ToString();
         }
     }
 
