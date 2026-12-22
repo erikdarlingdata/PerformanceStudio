@@ -248,6 +248,7 @@ public class QueryStoreGridDatabaseSwitchTests
                 var checks = HoldChecks(grid);
                 var capture = new TaskCompletionSource<bool>();
                 grid.WaitCaptureCheck = (_, _) => capture.Task;
+                var before = grid.FindControl<TextBlock>("StatusText")!.Text;
 
                 Box(grid).SelectedItem = "B";
                 Answer(checks[0], enabled: true);
@@ -256,7 +257,7 @@ public class QueryStoreGridDatabaseSwitchTests
                 Pump();
 
                 Assert.Equal("A", grid.Database);
-                Assert.Equal("", grid.FindControl<TextBlock>("StatusText")!.Text);
+                Assert.Equal(before, grid.FindControl<TextBlock>("StatusText")!.Text);
                 AssertWaitStats(grid, shown: true);
             }
             finally
