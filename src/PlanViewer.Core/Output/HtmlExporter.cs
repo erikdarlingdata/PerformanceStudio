@@ -60,10 +60,10 @@ public static class HtmlExporter
     --bg-surface: #f5f5f5;
     --text: #333333;
     --text-secondary: #666666;
-    --text-muted: #999999;
+    --text-muted: #6b6b6b;
     --border: #e0e0e0;
     --critical: #c62828;
-    --orange: #e67e22;
+    --orange: #a85300;
     --warning-color: #8a5a00;
     --info: #0b6a99;
     --missing: #8e44ad;
@@ -203,7 +203,7 @@ details summary {
     cursor: pointer; font-size: 0.85rem; font-weight: 500;
     color: var(--text-secondary); padding: 0.3rem 0;
 }
-details summary:hover { color: var(--accent); }
+details summary:hover { color: var(--info); }
 pre.query-text, pre.text-output {
     font-family: 'Cascadia Code', Consolas, monospace; font-size: 0.8rem;
     background: var(--bg-surface); padding: 0.75rem; border-radius: 4px;
@@ -223,7 +223,7 @@ pre.query-text, pre.text-output {
 .op-name { font-weight: 500; }
 .op-cost { color: var(--text-muted); font-size: 0.75rem; }
 .op-rows { color: var(--text-secondary); font-size: 0.75rem; }
-.op-object { color: var(--accent); font-size: 0.75rem; }
+.op-object { color: var(--info); font-size: 0.75rem; }
 .op-time { font-size: 0.75rem; }
 .op-warn-icon { color: var(--warning-color); }
 .op-children { margin-left: 1.25rem; }
@@ -234,7 +234,7 @@ pre.query-text, pre.text-output {
     border-top: 1px solid var(--border); margin-top: 2rem;
     font-size: 0.85rem; color: var(--text-muted);
 }
-.export-footer a { color: var(--accent); text-decoration: none; }
+.export-footer a { color: var(--info); text-decoration: none; }
 
 @media print {
     /* The severity grounds and badges are backgrounds, which a browser leaves off paper unless told. */
@@ -522,7 +522,7 @@ pre.query-text, pre.text-output {
                 sb.AppendLine($"<span class=\"warn-op\">{Encode(w.Operator)}</span>");
             sb.AppendLine($"<span class=\"warn-type\">{Encode(w.Type)}</span>");
             if (w.IsLegacy)
-                sb.AppendLine("<span class=\"warn-legacy\" title=\"Legacy rule: predates the benefit-scoring framework\">legacy</span>");
+                sb.AppendLine("<span class=\"warn-legacy\" title=\"Legacy rule: predates the benefit-scoring framework\">Legacy</span>");
             if (w.IsSuppressed)
                 sb.AppendLine($"<span class=\"warn-suppressed\" title=\"Suppressed in .planview.json\">suppressed{(string.IsNullOrWhiteSpace(w.SuppressionReason) ? "" : ": " + Encode(w.SuppressionReason))}</span>");
             if (MetricFormatter.ShowsBenefit(w.MaxBenefitPercent))
