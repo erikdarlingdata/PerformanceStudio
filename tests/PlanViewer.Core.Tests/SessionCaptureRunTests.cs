@@ -296,6 +296,50 @@ public partial class SessionPlanOriginTests
     }
 
     [Fact]
+    public void TheRunReproQuestionNamesItsActionOnItsTitleAndButton()
+    {
+        WithSession(session =>
+        {
+            Connect(session, ServerA, "loginA");
+            var grid = session.NewQueryStoreGrid("Sales", ["master", "Sales"], supportsWaitStats: false);
+            session.OnQueryStorePlansSelected(grid, [SamplePlan()]);
+            var owner = (Window)TopLevel.GetTopLevel(session)!;
+
+            Click(session, "GetActualPlanButton");
+            Dispatcher.UIThread.RunJobs();
+
+            var dialog = owner.OwnedWindows.Single();
+            try
+            {
+                Assert.Equal("Run Repro", dialog.Title);
+                Assert.Equal(["Run Query", "Cancel"], dialog.GetVisualDescendants().OfType<Button>()
+                    .Select(button => button.Content as string));
+                Assert.DoesNotContain(dialog.GetVisualDescendants().OfType<TextBlock>(),
+                    text => text.Text?.Contains("Continue?") == true);
+            }
+            finally
+            {
+                dialog.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void AQueryStoreTabNamesItsDatabaseWithoutASeparator()
+    {
+        WithSession(session =>
+        {
+            Connect(session, ServerA, "loginA");
+            session.AddQueryStoreDocument(
+                session.NewQueryStoreGrid("Sales", ["master", "Sales"], supportsWaitStats: false), "Sales");
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Contains(session.GetVisualDescendants().OfType<TextBlock>(),
+                text => text.Text == "Query Store for Sales");
+        });
+    }
+
+    [Fact]
     public void TheConfirmationForAChangeSaysItStays()
     {
         WithSession(session =>
@@ -327,7 +371,7 @@ public partial class SessionPlanOriginTests
             var owner = (Window)TopLevel.GetTopLevel(session)!;
             var target = PlanViewer.App.MainWindow.GetActualPlanTarget(
                 "a-rather-long-server-name.example.internal", "TheDatabaseYouPicked", "TheDatabaseOfThePlan");
-            _ = ConfirmationDialog.ShowAsync(owner, "Get Actual Plan",
+            _ = ConfirmationDialog.ShowAsync(owner, "Run Repro",
                 PlanViewer.App.MainWindow.GetActualPlanConfirmation(target, "delete dbo.t;"));
             Dispatcher.UIThread.RunJobs();
             var dialog = owner.OwnedWindows.Single();

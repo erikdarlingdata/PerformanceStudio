@@ -41,7 +41,7 @@ public class ScreenReaderTests
         {
             var owner = new Window();
             owner.Show();
-            AdviceWindowHelper.Show(owner, "Advice for Humans", "text");
+            AdviceWindowHelper.Show(owner, "Human Advice", "text");
             Dispatcher.UIThread.RunJobs();
             var advice = owner.OwnedWindows.Single();
             var copy = advice.GetLogicalDescendants().OfType<Button>()

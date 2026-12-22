@@ -226,12 +226,12 @@ public partial class QuerySessionControl : UserControl
     {
         grid.PlansSelected += OnQueryStorePlansSelected;
 
-        var tab = CreateSubTab($"Query Store — {database}", grid);
+        var tab = CreateSubTab($"Query Store for {database}", grid);
         // Update tab header when database is changed via the grid's picker
         grid.DatabaseChanged += (_, db) =>
         {
             if (GetSubTabHeaderText(tab) is TextBlock tb)
-                tb.Text = $"Query Store — {db}";
+                tb.Text = $"Query Store for {db}";
         };
 
         AddDocument(tab);

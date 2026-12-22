@@ -1280,7 +1280,7 @@ public partial class MainWindow : Window
                     {
                         await Dispatcher.UIThread.InvokeAsync(() =>
                         {
-                            Title = $"Performance Studio — Update v{update.TargetFullRelease.Version} available (Help > About)";
+                            Title = $"Performance Studio, update v{update.TargetFullRelease.Version} available (Help > About)";
                         });
                         return;
                     }
@@ -1298,7 +1298,7 @@ public partial class MainWindow : Window
             {
                 await Dispatcher.UIThread.InvokeAsync(() =>
                 {
-                    Title = $"Performance Studio — Update {result.LatestVersion} available (Help > About)";
+                    Title = $"Performance Studio, update {result.LatestVersion} available (Help > About)";
                 });
             }
         }

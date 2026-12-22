@@ -206,8 +206,8 @@ public class PlanObjectNameTests
         var headers = MenuHeaders("Table Scan", "dbo", "all_types");
 
         // A header takes one underscore as an access key and shows two as one
-        Assert.Contains("Show Indexes — dbo.all__types", headers);
-        Assert.Contains("Show Table Definition — dbo.all__types", headers);
+        Assert.Contains("Show Indexes for dbo.all__types", headers);
+        Assert.Contains("Show Table Definition for dbo.all__types", headers);
     }
 
     // ---------------------------------------------------------------
@@ -383,8 +383,8 @@ public class PlanObjectNameTests
             var headers = session.QueryEditor.TextArea.ContextMenu!.Items.OfType<MenuItem>()
                 .Select(item => item.Header as string)
                 .ToArray();
-            Assert.Contains("Show Indexes — [dbo].[all__types]", headers);
-            Assert.Contains("Show Table Definition — [dbo].[all__types]", headers);
+            Assert.Contains("Show Indexes for [dbo].[all__types]", headers);
+            Assert.Contains("Show Table Definition for [dbo].[all__types]", headers);
         });
     }
 

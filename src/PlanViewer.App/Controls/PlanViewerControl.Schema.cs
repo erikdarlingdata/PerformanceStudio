@@ -71,31 +71,34 @@ public partial class PlanViewerControl : UserControl
         // A header takes an underscore as an access key, so each one is doubled
         var headerName = objectName.Replace("_", "__");
 
-        var showIndexes = new MenuItem { Header = $"Show Indexes — {headerName}" };
+        var showIndexes = new MenuItem { Header = $"Show Indexes for {headerName}" };
         showIndexes.Click += async (_, _) => await FetchAndShowSchemaAsync("Indexes", objectName,
             cs => SchemaQueryService.FetchIndexScriptAsync(cs, scriptName, lookupName, lookupDatabase));
         menu.Items.Add(showIndexes);
 
-        var showTableDef = new MenuItem { Header = $"Show Table Definition — {headerName}" };
+        var showTableDef = new MenuItem { Header = $"Show Table Definition for {headerName}" };
         showTableDef.Click += async (_, _) => await FetchAndShowSchemaAsync("Table", objectName,
             cs => SchemaQueryService.FetchDefinitionScriptAsync(cs, scriptName, lookupName, lookupDatabase));
         menu.Items.Add(showTableDef);
 
         /* Disable the schema items when there is no connection, and when the object is on a linked
            server: the lookups run on the connected server, where a database of the same name is a
-           different database or none. They stay in the menu so the reason shows in the tooltip. */
+           different database or none. They stay in the menu so the reason shows in the tooltip,
+           which a disabled item shows only with ShowOnDisabled. */
         var onLinkedServer = SchemaQueryService.IsLinkedServerObject(node.ServerName);
-        if (onLinkedServer)
-        {
-            ToolTip.SetTip(showIndexes, SchemaQueryService.LinkedServerLookupMessage);
-            ToolTip.SetTip(showTableDef, SchemaQueryService.LinkedServerLookupMessage);
-        }
+        ToolTip.SetShowOnDisabled(showIndexes, true);
+        ToolTip.SetShowOnDisabled(showTableDef, true);
 
         menu.Opening += (_, _) =>
         {
-            var enabled = ConnectionString != null && !onLinkedServer;
-            showIndexes.IsEnabled = enabled;
-            showTableDef.IsEnabled = enabled;
+            var tip = onLinkedServer ? SchemaQueryService.LinkedServerLookupMessage
+                : ConnectionString == null ? "Connect to a server first"
+                : null;
+            foreach (var item in new[] { showIndexes, showTableDef })
+            {
+                item.IsEnabled = tip == null;
+                ToolTip.SetTip(item, tip);
+            }
         };
     }
 
@@ -107,11 +110,11 @@ public partial class PlanViewerControl : UserControl
         try
         {
             var content = await fetch(ConnectionString);
-            ShowSchemaResult($"{kind} — {objectName}", content);
+            ShowSchemaResult(kind == "Indexes" ? $"Indexes for {objectName}" : $"{kind} {objectName}", content);
         }
         catch (Exception ex)
         {
-            ShowSchemaResult($"Error — {objectName}", $"-- Error: {ex.Message}");
+            ShowSchemaResult($"Error for {objectName}", $"-- Error: {ex.Message}");
         }
     }
 
@@ -175,7 +178,7 @@ public partial class PlanViewerControl : UserControl
         // Show in a popup window
         var window = new Window
         {
-            Title = $"Performance Studio — {title}",
+            Title = title,
             Width = 700,
             Height = 500,
             MinWidth = 400,

@@ -81,7 +81,7 @@ public partial class MainWindow : Window
         {
             if (viewer.CurrentPlan == null) return;
             var analysis = ResultMapper.Map(viewer.CurrentPlan, "file", viewer.Metadata, viewer.QueryText);
-            ShowAdviceWindow("Advice for Humans", TextFormatter.Format(analysis, System.Globalization.CultureInfo.CurrentCulture), analysis, viewer);
+            ShowAdviceWindow("Human Advice", TextFormatter.Format(analysis, System.Globalization.CultureInfo.CurrentCulture), analysis, viewer);
         };
 
         Action showRobotAdvice = () =>
@@ -104,7 +104,7 @@ public partial class MainWindow : Window
                 return;
             }
 
-            ShowAdviceWindow("Advice for Robots", json);
+            ShowAdviceWindow("Robot Advice", json);
         };
 
         humanBtn.Click += (_, _) => showHumanAdvice();
@@ -517,7 +517,7 @@ public partial class MainWindow : Window
     internal static string GetActualPlanConfirmation(string target, string queryText) =>
         $"This will execute the query stored in this plan file against:\n\n{target}\n\n" +
         "The query text comes from the plan file, not from you. Review it first if the file did not originate on this machine.\n\n" +
-        $"It runs with SET STATISTICS XML ON. {RunWarning.For(queryText)}\n\nContinue?";
+        $"It runs with SET STATISTICS XML ON. {RunWarning.For(queryText)}";
 
     /// <summary>
     /// Prompts for a connection, then executes the query from the plan to get an actual plan.
@@ -553,8 +553,9 @@ public partial class MainWindow : Window
 
         var confirmed = await Dialogs.ConfirmationDialog.ShowAsync(
             this,
-            "Get Actual Plan",
-            GetActualPlanConfirmation(target, queryText));
+            Dialogs.ConfirmationDialog.RunReproTitle,
+            GetActualPlanConfirmation(target, queryText),
+            Dialogs.ConfirmationDialog.RunReproButton);
 
         if (!confirmed) return;
 

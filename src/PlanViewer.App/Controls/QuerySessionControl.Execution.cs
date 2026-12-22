@@ -273,9 +273,10 @@ public partial class QuerySessionControl : UserControl
         }
 
         /* Show confirmation dialog */
-        var confirmed = await (ConfirmRun ?? ((title, message) => ShowConfirmationDialog(title, message)))(
-            "Get Actual Plan",
-            $"The query will execute in [{database}] on {origin.Connection.ServerName} with SET STATISTICS XML ON to capture the actual plan.\n\n{RunWarning.For(queryText)}\n\nContinue?");
+        var confirmed = await (ConfirmRun ?? ((title, message) =>
+            ShowConfirmationDialog(title, message, Dialogs.ConfirmationDialog.RunReproButton)))(
+            Dialogs.ConfirmationDialog.RunReproTitle,
+            $"The query will execute in [{database}] on {origin.Connection.ServerName} with SET STATISTICS XML ON to capture the actual plan.\n\n{RunWarning.For(queryText)}");
 
         if (!confirmed) return;
 
@@ -443,7 +444,7 @@ public partial class QuerySessionControl : UserControl
     }
 
     /// <summary>
-    /// Stands in for the Get Actual Plan confirmation, so a test can read what it says. Null in
+    /// Stands in for the Run Repro confirmation, so a test can read what it says. Null in
     /// the app.
     /// </summary>
     internal Func<string, string, Task<bool>>? ConfirmRun { get; set; }

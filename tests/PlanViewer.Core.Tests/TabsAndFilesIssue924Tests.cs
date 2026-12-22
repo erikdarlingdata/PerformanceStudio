@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
@@ -39,6 +40,9 @@ public class TabsAndFilesIssue924Tests
 
     private const string ModifiedGlyph = "\u25CF";
     private const string Separator = "  \u2014  ";
+
+    /// <summary>An entry's two texts in one string, to count and compare them.</summary>
+    private static string Whole(MainWindow.RecentPlanText text) => text.Name + Separator + text.Folder;
 
     // ── 1. Renamed tabs ───────────────────────────────────────────────────
 
@@ -430,29 +434,35 @@ public class TabsAndFilesIssue924Tests
                     var path = (string)item.Tag!;
                     Assert.Equal(path, ToolTip.GetTip(item));
 
-                    var text = item.GetVisualDescendants().OfType<TextBlock>()
-                        .Single(t => t.Text?.Contains(Separator) == true);
-                    // An access-key text block would eat the first underscore.
-                    Assert.IsNotType<AccessText>(text);
+                    // The name and the folder are two texts, with no character joining them.
+                    var texts = item.GetVisualDescendants().OfType<TextBlock>().Where(t => !string.IsNullOrEmpty(t.Text)).ToList();
+                    Assert.Equal(2, texts.Count);
+                    Assert.Equal("q.xml", texts[0].Text);
+                    foreach (var text in texts)
+                    {
+                        // An access-key text block would eat the first underscore.
+                        Assert.IsNotType<AccessText>(text);
 
-                    var whole = new TextBlock { Text = text.Text, FontSize = text.FontSize, FontFamily = text.FontFamily };
-                    whole.Measure(Size.Infinity);
-                    Assert.True(whole.DesiredSize.Width <= text.Bounds.Width + 0.5,
-                        $"'{text.Text}' needs {whole.DesiredSize.Width} and got {text.Bounds.Width} (item {item.Bounds.Width})");
-                    shown[path] = text.Text!;
+                        var whole = new TextBlock { Text = text.Text, FontSize = text.FontSize, FontFamily = text.FontFamily };
+                        whole.Measure(Size.Infinity);
+                        Assert.True(whole.DesiredSize.Width <= text.Bounds.Width + 0.5,
+                            $"'{text.Text}' needs {whole.DesiredSize.Width} and got {text.Bounds.Width} (item {item.Bounds.Width})");
+                    }
+
+                    Assert.Equal($"q.xml in {Path.GetDirectoryName(path)}", AutomationProperties.GetName(item));
+                    shown[path] = texts[0].Text + Separator + texts[1].Text;
                 }
 
                 /* The room the shortening counts on: FlyoutThemeMaxWidth less 48 for the item's own
                    padding and columns. A header far too long gets all the room there is. */
-                var longest = items[0].GetVisualDescendants().OfType<TextBlock>()
-                    .Single(t => t.Text?.Contains(Separator) == true);
-                var was = longest.Text;
-                longest.Text = was + new string('x', 300);
+                var header = (StackPanel)items[0].Header!;
+                var longest = header.Children.OfType<TextBlock>().Last();
+                longest.Text += new string('x', 300);
                 window.UpdateLayout();
                 Dispatcher.UIThread.RunJobs();
                 Assert.True(window.TryFindResource("FlyoutThemeMaxWidth", out var max));
-                Assert.True(longest.Bounds.Width >= (double)max! - 48,
-                    $"a header gets {longest.Bounds.Width} of {max}");
+                Assert.True(header.Bounds.Width >= (double)max! - 48,
+                    $"a header gets {header.Bounds.Width} of {max}");
 
                 var sep = Path.DirectorySeparatorChar;
                 Assert.StartsWith("q.xml" + Separator + root.TrimEnd(sep), shown[clientA]);
@@ -484,7 +494,8 @@ public class TabsAndFilesIssue924Tests
             Path.GetPathRoot(Path.GetTempPath())!, "Users", filler + first + filler + second + filler, "q.xml");
         var paths = new[] { Recent('1', '1'), Recent('2', '1'), Recent('1', '2') };
 
-        var texts = MainWindow.RecentPlanTexts(paths, text => text.Length <= 60);
+        var texts = MainWindow.RecentPlanTexts(paths, text => Whole(text).Length <= 60)
+            .Select(Whole).ToList();
 
         Assert.Equal(3, texts.Distinct().Count());
         Assert.All(texts, text => Assert.True(text.Length <= 60, text));
@@ -511,7 +522,8 @@ public class TabsAndFilesIssue924Tests
         {
             for (var room = 30; room <= 70; room++)
             {
-                var texts = MainWindow.RecentPlanTexts(paths, text => text.Length <= room);
+                var texts = MainWindow.RecentPlanTexts(paths, text => Whole(text).Length <= room)
+                    .Select(Whole).ToList();
 
                 // A lone half of a pair enumerates as U+FFFD.
                 Assert.All(texts, text => Assert.DoesNotContain(System.Text.Rune.ReplacementChar, text.EnumerateRunes()));
@@ -527,11 +539,11 @@ public class TabsAndFilesIssue924Tests
         var path = Path.Combine(root, new string('n', 5000), "q.xml");
         var measures = 0;
 
-        var text = Assert.Single(MainWindow.RecentPlanTexts([path], candidate =>
+        var text = Whole(Assert.Single(MainWindow.RecentPlanTexts([path], candidate =>
         {
             measures++;
-            return candidate.Length <= 60;
-        }));
+            return Whole(candidate).Length <= 60;
+        })));
 
         // As long as fits, and found by halving rather than a character at a time.
         Assert.Equal(60, text.Length);

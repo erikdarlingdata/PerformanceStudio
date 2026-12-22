@@ -55,19 +55,19 @@ public partial class QuerySessionControl : UserControl
                 case SchemaInfoKind.Indexes:
                     content = await SchemaQueryService.FetchIndexScriptAsync(
                         _connectionString, _contextMenuObject.ScriptName, lookupName, database);
-                    tabLabel = $"Indexes — {objectName}";
+                    tabLabel = $"Indexes for {objectName}";
                     break;
 
                 case SchemaInfoKind.TableDefinition:
                     content = await SchemaQueryService.FetchDefinitionScriptAsync(
                         _connectionString, _contextMenuObject.ScriptName, lookupName, database);
-                    tabLabel = $"Table — {objectName}";
+                    tabLabel = $"Table {objectName}";
                     break;
 
                 case SchemaInfoKind.ObjectDefinition:
                     content = await SchemaQueryService.FetchDefinitionScriptAsync(
                         _connectionString, _contextMenuObject.ScriptName, lookupName, database);
-                    tabLabel = $"Definition — {objectName}";
+                    tabLabel = $"Definition of {objectName}";
                     break;
 
                 default:

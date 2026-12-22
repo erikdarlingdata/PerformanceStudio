@@ -35,7 +35,6 @@ namespace PlanViewer.Core.Tests;
 public class AdviceWindowIssue932Tests
 {
     private const string ClosedNote = "The plan for this advice is closed.";
-    private const string Separator = "  \u2014  ";
     private const string WidePlan = "serially-parallel.sqlplan";
     private const string OtherPlan = "key_lookup_plan.sqlplan";
 
@@ -498,8 +497,8 @@ public class AdviceWindowIssue932Tests
             {
                 from.Show();
                 to.Show();
-                AdviceWindowHelper.Show(from, "Advice for Humans", "text");
-                AdviceWindowHelper.Show(from, "Advice for Robots", "text");
+                AdviceWindowHelper.Show(from, "Human Advice", "text");
+                AdviceWindowHelper.Show(from, "Robot Advice", "text");
                 var advice = from.OwnedWindows.ToList();
                 Assert.Equal(2, advice.Count);
                 var closed = false;
@@ -701,24 +700,28 @@ public class AdviceWindowIssue932Tests
                 Dispatcher.UIThread.RunJobs();
                 window.UpdateLayout();
 
-                var text = recent.Items.OfType<MenuItem>().Single(i => i.Tag is string)
-                    .GetVisualDescendants().OfType<TextBlock>()
-                    .Single(t => t.Text?.Contains(Separator) == true);
-                Assert.True(FontManager.Current.TryGetGlyphTypeface(new Typeface(text.FontFamily), out var face));
-                Assert.Equal("Inter", face.FamilyName);
+                var header = (StackPanel)recent.Items.OfType<MenuItem>().Single(i => i.Tag is string).Header!;
+                var texts = header.Children.OfType<TextBlock>().ToList();
+                Assert.Equal(2, texts.Count);
+                foreach (var text in texts)
+                {
+                    Assert.True(FontManager.Current.TryGetGlyphTypeface(new Typeface(text.FontFamily), out var face));
+                    Assert.Equal("Inter", face.FamilyName);
 
-                var whole = new TextBlock { Text = text.Text, FontSize = text.FontSize, FontFamily = text.FontFamily };
-                whole.Measure(Size.Infinity);
-                var wanted = whole.DesiredSize.Width;
+                    var whole = new TextBlock { Text = text.Text, FontSize = text.FontSize, FontFamily = text.FontFamily };
+                    whole.Measure(Size.Infinity);
+                    Assert.True(whole.DesiredSize.Width <= text.Bounds.Width + 0.5,
+                        $"'{text.Text}' needs {whole.DesiredSize.Width} and got {text.Bounds.Width}");
+                }
 
-                Assert.True(wanted <= text.Bounds.Width + 0.5,
-                    $"'{text.Text}' needs {wanted} and got {text.Bounds.Width}");
+                var wanted = header.Bounds.Width;
+                var shown = string.Join(" | ", texts.Select(t => t.Text));
 
                 /* The entry is far longer than the menu, so it is cut down to the room there is.
                    One measured in another font stops well short of it, or runs past it. */
                 Assert.True(window.TryFindResource("FlyoutThemeMaxWidth", out var max));
                 Assert.True(wanted > (double)max! - 48 - 30,
-                    $"'{text.Text}' needs only {wanted} of the {(double)max! - 48} there is");
+                    $"'{shown}' needs only {wanted} of the {(double)max! - 48} there is");
             }
             finally
             {
@@ -802,7 +805,7 @@ public class AdviceWindowIssue932Tests
         var viewer = new PlanViewerControl();
         Assert.True(viewer.LoadPlan(File.ReadAllText(PlanPath(WidePlan)), "plan", "SELECT 1"), viewer.LastLoadError);
         var analysis = ResultMapper.Map(viewer.CurrentPlan!, "file");
-        AdviceWindowHelper.Show(window, "Advice for Humans", "text", analysis, viewer);
+        AdviceWindowHelper.Show(window, "Human Advice", "text", analysis, viewer);
         Dispatcher.UIThread.RunJobs();
         return (viewer, Assert.Single(window.OwnedWindows));
     }
@@ -836,7 +839,7 @@ public class AdviceWindowIssue932Tests
     private static WeakReference ShowAdviceForAViewerNothingElseHolds(MainWindow window, AnalysisResult analysis)
     {
         var viewer = new PlanViewerControl();
-        AdviceWindowHelper.Show(window, "Advice for Humans", "text", analysis, viewer);
+        AdviceWindowHelper.Show(window, "Human Advice", "text", analysis, viewer);
         return new WeakReference(viewer);
     }
 
