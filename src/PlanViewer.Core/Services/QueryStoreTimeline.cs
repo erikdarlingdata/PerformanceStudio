@@ -17,17 +17,55 @@ public static class QueryStoreTimeline
     private static readonly TimeSpan OneDay = TimeSpan.FromDays(1);
 
     /// <summary>
-    /// How far apart the buckets of a chart are, from the Query Store interval lengths the buckets
-    /// carry: one hour when any is 60 minutes or less, else one day. 1440 is the only longer
-    /// interval, so a length in between is a daily one that was cut short. With no length at all
-    /// the step is guessed from the bucket starts.
+    /// How far apart the buckets of a chart are at each time, from the Query Store interval lengths
+    /// that each database's buckets carry: one hour for a length of 60 minutes or less, else one
+    /// day. 1440 is the only longer interval, so a length in between is a daily one that was cut
+    /// short. A database whose interval changed keeps the old step until its first bucket with the
+    /// new one (#920). Where databases differ, the shortest step wins. With no length at all the
+    /// step is guessed from the bucket starts.
     /// </summary>
-    public static TimeSpan BucketStep(IEnumerable<int?> intervalMinutes, IEnumerable<DateTime> bucketStarts)
+    public static Func<DateTime, TimeSpan> StepAt(
+        IEnumerable<IEnumerable<(DateTime Start, int? IntervalMinutes)>> databases)
     {
-        var shortest = intervalMinutes.Min(); // nulls are passed over
-        if (shortest == null)
-            return BucketStep(bucketStarts);
-        return shortest <= OneHour.TotalMinutes ? OneHour : OneDay;
+        var all = databases.Select(d => d.ToList()).ToList();
+        var histories = all.Select(StepChanges).Where(changes => changes.Count > 0).ToList();
+
+        if (histories.Count == 0)
+        {
+            var guess = BucketStep(all.SelectMany(d => d).Select(b => b.Start));
+            return _ => guess;
+        }
+
+        /* A database's step at a time is that of its last change by then, or of its first one. */
+        return time => histories.Min(changes =>
+            changes[Math.Max(0, changes.FindLastIndex(c => c.Start <= time))].Step);
+    }
+
+    /// <summary>One database's first step, and each bucket where the step is another one, in time order.</summary>
+    private static List<(DateTime Start, TimeSpan Step)> StepChanges(
+        List<(DateTime Start, int? IntervalMinutes)> buckets)
+    {
+        var changes = new List<(DateTime Start, TimeSpan Step)>();
+        foreach (var (start, minutes) in buckets.OrderBy(b => b.Start))
+        {
+            if (minutes == null)
+                continue;
+
+            var step = minutes <= OneHour.TotalMinutes ? OneHour : OneDay;
+            if (changes.Count == 0 || changes[^1].Step != step)
+                changes.Add((start, step));
+        }
+        return changes;
+    }
+
+    /// <summary>
+    /// The time one bucket on the axis stands for: the step there, or less where the next bucket
+    /// starts sooner, as it does after an interval that a change of length cut short.
+    /// </summary>
+    public static TimeSpan BucketLength(DateTime start, DateTime? next, Func<DateTime, TimeSpan> stepAt)
+    {
+        var step = stepAt(start);
+        return next - start is { } distance && distance < step ? distance : step;
     }
 
     /// <summary>
@@ -52,16 +90,32 @@ public static class QueryStoreTimeline
     /// none. Nothing is added before the first or after the last.
     /// </summary>
     public static List<T> FillGaps<T>(
-        IEnumerable<T> buckets, Func<T, DateTime> startOf, Func<DateTime, T> empty, TimeSpan step)
+        IEnumerable<T> buckets, Func<T, DateTime> startOf, Func<DateTime, T> empty, TimeSpan step) =>
+        FillGaps(buckets, startOf, empty, _ => step);
+
+    /// <summary>
+    /// The same where the step differs along the axis. A gap is filled at the step it starts with,
+    /// and what that leaves before the next bucket at the step of that bucket.
+    /// </summary>
+    public static List<T> FillGaps<T>(
+        IEnumerable<T> buckets, Func<T, DateTime> startOf, Func<DateTime, T> empty,
+        Func<DateTime, TimeSpan> stepAt)
     {
         var filled = new List<T>();
         foreach (var bucket in buckets.OrderBy(startOf))
         {
             if (filled.Count > 0)
             {
+                var previous = startOf(filled[^1]);
                 var next = startOf(bucket);
-                for (var t = startOf(filled[^1]) + step; t + step <= next; t += step)
+                for (var t = previous + stepAt(previous); ;)
+                {
+                    var step = t + stepAt(t) <= next ? stepAt(t) : stepAt(next);
+                    if (t + step > next)
+                        break;
                     filled.Add(empty(t));
+                    t += step;
+                }
             }
             filled.Add(bucket);
         }

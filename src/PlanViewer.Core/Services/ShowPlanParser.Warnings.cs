@@ -48,7 +48,7 @@ public static partial class ShowPlanParser
                 if (keyCols.Count > 0)
                 {
                     var quotedKeyCols = keyCols.Select(BracketName);
-                    var indexName = $"{mi.Table}_{string.Join("_", keyCols.Take(3))}";
+                    var indexName = FitIdentifier($"{mi.Table}_{string.Join("_", keyCols.Take(3))}");
                     var create = $"CREATE NONCLUSTERED INDEX {BracketName(indexName)}\nON {BracketName(mi.Schema)}.{BracketName(mi.Table)} ({string.Join(", ", quotedKeyCols)})";
                     if (mi.IncludeColumns.Count > 0)
                     {

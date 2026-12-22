@@ -23,16 +23,16 @@ public partial class TimeRangeSlicerControl : UserControl
     /// <summary>The buckets read alone, for the question whether a range has any data.</summary>
     private List<QueryStoreTimeSlice> _read = new();
 
-    /// <summary>How far apart the buckets on the axis are. Set when the buckets arrive.</summary>
-    private TimeSpan _step;
+    /// <summary>How far apart the buckets on the axis are at each time. Set when the buckets arrive.</summary>
+    private Func<DateTime, TimeSpan> _stepAt = _ => TimeSpan.FromHours(1);
 
-    /// <summary>The step of the axis, or null with no buckets. The Overview's wait chart uses the same.</summary>
-    internal TimeSpan? Step => _read.Count > 0 ? _step : null;
+    /// <summary>The steps of the axis, or null with no buckets. The Overview's wait chart uses the same.</summary>
+    internal Func<DateTime, TimeSpan>? StepAt => _read.Count > 0 ? _stepAt : null;
 
     /// <summary>The starts of the buckets on the axis that the range overlaps, the empty ones included.</summary>
     internal IEnumerable<DateTime> BucketStartsIn(DateTime startUtc, DateTime endUtc) => _data
         .Select(b => b.IntervalStartUtc)
-        .Where(t => t < endUtc && t + _step > startUtc);
+        .Where(t => t < endUtc && t + _stepAt(t) > startUtc);
 
     private string _metric = "cpu";
 
@@ -127,14 +127,17 @@ public partial class TimeRangeSlicerControl : UserControl
         HighlightActiveFilter();
     }
 
+    /// <param name="stepAt">The steps of the axis, for buckets that are a sum over several databases.
+    /// Without it they are taken from the buckets, as those of one database.</param>
     public void LoadData(List<QueryStoreTimeSlice> data, string metric,
-        DateTime? selectionStart = null, DateTime? selectionEnd = null)
+        DateTime? selectionStart = null, DateTime? selectionEnd = null,
+        Func<DateTime, TimeSpan>? stepAt = null)
     {
         _read = data;
-        _step = QueryStoreTimeline.BucketStep(
-            data.Select(d => d.IntervalMinutes), data.Select(d => d.IntervalStartUtc));
+        _stepAt = stepAt ?? QueryStoreTimeline.StepAt(
+            [data.Select(d => (d.IntervalStartUtc, d.IntervalMinutes))]);
         _data = QueryStoreTimeline.FillGaps(data, d => d.IntervalStartUtc,
-            start => new QueryStoreTimeSlice { IntervalStartUtc = start }, _step);
+            start => new QueryStoreTimeSlice { IntervalStartUtc = start }, _stepAt);
         _metric = metric;
 
         /* A selection that came from a preset (24h, 7d, ...) is not a range to keep: it is a window
@@ -866,7 +869,8 @@ public partial class TimeRangeSlicerControl : UserControl
 
             var tipContent = new TextBlock
             {
-                Text = $"{metricLabel}: {valText}\n{BucketRangeText(_data[i].IntervalStartUtc, _step, ServerOffset)}",
+                Text = $"{metricLabel}: {valText}\n{BucketRangeText(_data[i].IntervalStartUtc, QueryStoreTimeline.BucketLength(
+                    _data[i].IntervalStartUtc, i + 1 < _data.Count ? _data[i + 1].IntervalStartUtc : null, _stepAt), ServerOffset)}",
                 FontSize   = 12,
                 FontFamily = TooltipFont,
                 Padding    = new Thickness(6, 4),

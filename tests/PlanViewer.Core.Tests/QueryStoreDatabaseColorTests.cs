@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using Avalonia;
 using Avalonia.Media;
 using PlanViewer.App.Services;
 
@@ -33,11 +34,52 @@ public class QueryStoreDatabaseColorTests
         for (var i = 0; i < colours.Count; i++)
         {
             for (var j = i + 1; j < colours.Count; j++)
-                Assert.True(Distance(colours[i], colours[j]) > 30, $"#{i + 1} and #{j + 1} look alike");
+            {
+                // The first eight are kept as they are. A pair with one of the other twelve differs more.
+                var floor = j < 8 ? 35 : 45;
+                Assert.True(Distance(colours[i], colours[j]) > floor, $"#{i + 1} and #{j + 1} look alike");
+            }
 
             Assert.True(Distance(colours[i], Color.Parse("#555555")) > 80, $"#{i + 1} is near the grey of Others");
             Assert.True(Contrast(colours[i], Color.Parse("#22252D")) >= 3, $"#{i + 1} is faint on the card");
         }
+    }
+
+    /// <summary>The Overview draws database colours beside wait colours, and the one added for #920 reads as neither.</summary>
+    [Fact]
+    public void TheNineteenthColourIsClearOfTheWaitColours()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var nineteenth = Color.Parse(AppSettingsService.DefaultTopDbColors[18]);
+            string[] waits =
+            [
+                "Unknown", "CPU", "Worker Thread", "Lock", "Latch", "Buffer Latch", "Buffer IO", "Compilation",
+                "SQL CLR", "Mirroring", "Transaction", "Preemptive", "Service Broker", "Tran Log IO",
+                "Network IO", "Parallelism", "Memory", "Tracing", "Full Text Search", "Other Disk IO",
+                "Replication", "Log Rate Governor", "Others",
+            ];
+
+            foreach (var wait in waits)
+            {
+                Assert.True(Application.Current!.TryGetResource($"WaitCategory.{wait}", null, out var brush), wait);
+                Assert.True(Distance(nineteenth, ((ISolidColorBrush)brush!).Color) > 80, $"near {wait}");
+            }
+        });
+    }
+
+    [Fact]
+    public void ASavedListWithTheRetiredNineteenthColourGetsTheNewOne()
+    {
+        var defaults = AppSettingsService.DefaultTopDbColors;
+        var saved = defaults.ToList();
+        saved[18] = "#fcae9c";
+        Assert.Equal(defaults, LoadSavedColours(saved));
+
+        // In another slot it was the user's choice.
+        saved = defaults.ToList();
+        saved[9] = "#FCAE9C";
+        Assert.Equal(saved, LoadSavedColours(saved));
     }
 
     [Fact]

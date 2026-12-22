@@ -77,7 +77,9 @@ public static class SqlObjectResolver
             || !ScriptDomStack.Fits(sqlText))
             return null;
 
-        return ScriptDomStack.Run(sqlText, () => ResolveParsed(sqlText, offset));
+        /* The thread does not start when its stack cannot be reserved */
+        try { return ScriptDomStack.Run(sqlText, () => ResolveParsed(sqlText, offset)); }
+        catch (OutOfMemoryException) { return null; }
     }
 
     private static ResolvedSqlObject? ResolveParsed(string sqlText, int offset)
@@ -104,7 +106,8 @@ public static class SqlObjectResolver
         if (string.IsNullOrWhiteSpace(sqlText) || !ScriptDomStack.Fits(sqlText))
             return Array.Empty<ResolvedSqlObject>();
 
-        return ScriptDomStack.Run(sqlText, () => ResolveAllParsed(sqlText));
+        try { return ScriptDomStack.Run(sqlText, () => ResolveAllParsed(sqlText)); }
+        catch (OutOfMemoryException) { return Array.Empty<ResolvedSqlObject>(); }
     }
 
     private static IReadOnlyList<ResolvedSqlObject> ResolveAllParsed(string sqlText)

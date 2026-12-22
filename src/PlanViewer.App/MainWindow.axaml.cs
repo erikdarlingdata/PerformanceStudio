@@ -96,6 +96,8 @@ public partial class MainWindow : Window
 
         FocusReturn.Attach(this, () => (MainTabControl.SelectedItem as TabItem)?.Content as Control, MainMenu);
 
+        KeepFocusInTheFrontTab();
+
         // Track tab changes to update empty overlay
         MainTabControl.SelectionChanged += (_, _) =>
         {
@@ -192,6 +194,11 @@ public partial class MainWindow : Window
         // Accept command-line argument or restore previously open plans
         OpenFromStartupArgs(SingleInstance.StartupArguments ?? []);
 
+        /* What Program said on stderr about the pipe is said here too (#881). Once the window
+           shows, so that the message is in front of it. */
+        if (SingleInstance.PipeNotice is { } notice)
+            Opened += (_, _) => ShowError(notice);
+
         // Start MCP server if enabled in settings.
         // Not in the test host (#451): this reads the user's real ~/.planview settings and,
         // when enabled there, binds a real TCP port from inside the test runner. The menu
@@ -241,7 +248,8 @@ public partial class MainWindow : Window
 
         if (SingleInstance.IsSecondaryInstance)
         {
-            /* A secondary instance (--new-instance beside a running one) does not restore.
+            /* A secondary instance does not restore: one started with --new-instance beside a
+               running one, or one that could not hand its work over, see Program.HandOverOrClaim.
                The saved list belongs to the instance that owns the slot, which rewrites it on
                every tab change: restoring it here would open a copy of every one of its tabs
                and share its scratch buffer ids. RestoreOpenPlans is skipped whole, not called
@@ -261,49 +269,74 @@ public partial class MainWindow : Window
             OpenFileByExtension(file);
     }
 
-    private void StartPipeServer()
+    /// <summary>
+    /// Starts the listener. The arguments are the tests' own pipe and pace; the app takes the defaults.
+    /// The task ends after <see cref="StopPipeServer"/>.
+    /// </summary>
+    internal Task StartPipeServer(
+        string pipeName = SingleInstance.PipeName, string? folder = null, TimeSpan? socketCheck = null)
     {
         PipeServerStarted = true;
 
         var token = _pipeCts.Token;
-        Task.Run(() => SingleInstance.ListenAsync(
-            () => SingleInstance.CreatePipeServer(),
+        return Task.Run(() => SingleInstance.ListenAsync(
+            () => SingleInstance.CreatePipeServer(pipeName, folder),
             ReceivePipeLine,
             SingleInstance.PipeReadLimit,
             token,
             // Off Windows the pipe is a socket file, which can be removed under a running window.
-            socketFile: () => SingleInstance.PipeAddress(SingleInstance.PipeName)), token);
+            socketFile: () => SingleInstance.PipeAddress(pipeName, folder),
+            socketCheck: socketCheck), token);
     }
 
+    internal void StopPipeServer() => _pipeCts.Cancel();
+
+    /// <summary>What a pipe line means, <see cref="SingleInstance.Classify"/> unless a test makes it slow.</summary>
+    internal Func<string?, SingleInstance.PipeMessage> ClassifyPipeLine { get; set; } = SingleInstance.Classify;
+
     /// <summary>
-    /// Takes one line from the pipe, on the listener's task. It queues the work for the UI
-    /// thread and does not wait for it, so the next sender is taken while a plan loads or the
-    /// window is still starting. The queue keeps the order of arrival, and a line that comes
-    /// while the constructor restores the session is acted on after it.
+    /// Ends when the last line taken is queued for the UI thread, or is dropped. Only the listener
+    /// takes lines, one at a time.
+    /// </summary>
+    internal Task PipeLinesQueued { get; private set; } = Task.CompletedTask;
+
+    /// <summary>How long a line waits for the file check of the one before it, to keep their order.</summary>
+    private static readonly TimeSpan PipeOrderWait = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Takes one line from the pipe, on the listener's task, and returns at once. The file check
+    /// runs elsewhere: on a share that does not answer it can take many seconds, and the listener
+    /// takes no other launch while it is here (#930). The work then goes to the UI thread, so the
+    /// next sender is also taken while a plan loads or the window is still starting. Lines are acted
+    /// on in the order of arrival, unless one is held up past <see cref="PipeOrderWait"/>, and a
+    /// line that comes while the constructor restores the session is acted on after it.
     /// </summary>
     internal Task ReceivePipeLine(string? line)
     {
-        /* Classified out here rather than inside the UI dispatch on purpose:
-           Classify calls File.Exists, and a dead UNC path can block for
-           seconds — that wait belongs on this pipe task, not the dispatcher. */
-        var kind = SingleInstance.Classify(line);
-        if (kind != SingleInstance.PipeMessage.Ignore)
-        {
-            Dispatcher.UIThread.Post(() =>
-            {
-                // Nothing awaits this, so an exception here would end the app.
-                try
-                {
-                    DispatchPipeMessage(kind, line!);
-                }
-                catch (Exception ex)
-                {
-                    CrashLogger.Write("MainWindow.ReceivePipeLine", ex);
-                }
-            });
-        }
-
+        var classify = ClassifyPipeLine;
+        PipeLinesQueued = QueuePipeLineAsync(PipeLinesQueued, Task.Run(() => classify(line)), line);
         return Task.CompletedTask;
+    }
+
+    private async Task QueuePipeLineAsync(Task before, Task<SingleInstance.PipeMessage> check, string? line)
+    {
+        await Task.WhenAny(before, Task.Delay(PipeOrderWait)).ConfigureAwait(false);
+        var kind = await check.ConfigureAwait(false);
+        if (kind == SingleInstance.PipeMessage.Ignore)
+            return;
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            // Nothing awaits this, so an exception here would end the app.
+            try
+            {
+                DispatchPipeMessage(kind, line!);
+            }
+            catch (Exception ex)
+            {
+                CrashLogger.Write("MainWindow.ReceivePipeLine", ex);
+            }
+        });
     }
 
     /// <summary>
@@ -466,7 +499,7 @@ public partial class MainWindow : Window
             // Save the list of currently open tabs (paths and scratch entries) for session restore
             SaveOpenPlans();
 
-            _pipeCts.Cancel();
+            StopPipeServer();
 
             if (_mcpHost != null && _mcpCts != null)
             {

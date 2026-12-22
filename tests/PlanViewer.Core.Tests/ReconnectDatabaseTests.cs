@@ -180,10 +180,19 @@ public class ReconnectDatabaseTests
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
-    private static void Wait(Task task)
+    private static void Wait(Task task) => HeadlessUi.WaitFor(task);
+
+    [Fact]
+    public void AWaitForATaskThatNeverEndsFailsAndSaysSo()
     {
-        while (!task.IsCompleted)
-            Dispatcher.UIThread.RunJobs();
-        task.GetAwaiter().GetResult();
+        HeadlessUi.Run(() =>
+        {
+            var never = new TaskCompletionSource();
+
+            var failure = Assert.ThrowsAny<Exception>(
+                () => HeadlessUi.WaitFor(never.Task, TimeSpan.FromMilliseconds(50)));
+
+            Assert.Contains("did not finish", failure.Message);
+        });
     }
 }

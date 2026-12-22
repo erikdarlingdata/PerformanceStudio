@@ -114,8 +114,8 @@ public sealed class ToolbarOverflow
         _candidates = items.Select(i => new Candidate(i) { OwnerVisible = i.Button.IsVisible }).ToList();
     }
 
-    /// <summary>The menu the chevron opens. Its entries are, in order, the buttons that have left
-    /// the row.</summary>
+    /// <summary>The menu the chevron opens. Its entries are the buttons that have left the row, in
+    /// the order the row had them.</summary>
     public MenuFlyout Menu { get; }
 
     /// <summary>
@@ -391,8 +391,10 @@ public sealed class ToolbarOverflow
     /// </summary>
     private void SyncMenu()
     {
+        // Candidates are listed from the end of the row backwards; the menu reads like the row.
         var wanted = _candidates
             .Where(c => c.Collapsed && c.OwnerVisible)
+            .Reverse()
             .Select(ProxyFor)
             .ToList();
 

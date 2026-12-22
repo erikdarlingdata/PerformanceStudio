@@ -188,6 +188,38 @@ public partial class MainWindow : Window
         return tab;
     }
 
+    /// <summary>
+    /// A switch of the window's tabs ends with the focus in the tab's content, not on its header
+    /// and not nowhere (#954). Arrow keys along the headers keep it on the headers.
+    /// </summary>
+    private void KeepFocusInTheFrontTab()
+    {
+        // The click that selects a tab, or clicks the one in front, leaves the focus on its header.
+        MainTabControl.AddHandler(PointerReleasedEvent, (_, e) =>
+        {
+            if (e.InitialPressMouseButton == MouseButton.Left)
+                Dispatcher.UIThread.Post(() => FocusFrontTab(clicked: true), DispatcherPriority.Loaded);
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+
+        // Ctrl+Tab, and a closed tab: what had the focus has left the screen.
+        MainTabControl.SelectionChanged += (_, e) =>
+        {
+            if (ReferenceEquals(e.Source, MainTabControl))
+                Dispatcher.UIThread.Post(() => FocusFrontTab(clicked: false), DispatcherPriority.Loaded);
+        };
+    }
+
+    private void FocusFrontTab(bool clicked)
+    {
+        if (!IsActive || MainTabControl.SelectedItem is not TabItem { Content: Control content })
+            return;
+
+        // A click inside the content lands on something else, and is left there.
+        var onHeader = FocusManager?.GetFocusedElement() is TabItem tab && MainTabControl.Items.Contains(tab);
+        if (onHeader ? clicked || !FocusReturn.OnWalkedTab(this) : FocusReturn.IsNowhere(this))
+            FocusReturn.FocusContent(content);
+    }
+
     private void CloseTab_Click(object? sender, RoutedEventArgs e)
     {
         if (sender is Button btn && btn.Tag is TabItem tab)
@@ -276,7 +308,7 @@ public partial class MainWindow : Window
             // that carries the advice toolbar.
             case DockPanel dock:
                 foreach (var viewer in dock.Children.OfType<PlanViewerControl>())
-                    viewer.Clear();
+                    viewer.ReleaseOnClose();
                 break;
         }
     }
@@ -570,7 +602,9 @@ public partial class MainWindow : Window
                 if (c is QueryStoreHistoryControl hc)
                     hc.CancelFetch();
             },
-            closeGuard: DetachedQueryCloseGuard);
+            closeGuard: DetachedQueryCloseGuard,
+            // Advice asked for in a detached session is owned by that window, and would close with it.
+            onRedocking: window => Services.AdviceWindowHelper.MoveAdviceWindows(window, this));
 
         RememberDetachedTabContent(detachedWindow, content);
 

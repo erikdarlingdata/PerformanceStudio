@@ -132,7 +132,7 @@ public partial class QuerySessionControl : UserControl
             if (string.IsNullOrEmpty(planXml))
             {
                 EndInPanel(progress, () => progress.ShowOutcome($"No plan returned ({sw.Elapsed.TotalSeconds:F1}s)."
-                    + (_rolledBackRuns.Contains(ct) ? " " + ActualPlanExecutor.OpenTransactionRolledBack : "")));
+                    + (_rolledBackRuns.Remove(ct) ? " " + ActualPlanExecutor.OpenTransactionRolledBack : "")));
                 return;
             }
 
@@ -306,7 +306,7 @@ public partial class QuerySessionControl : UserControl
             if (string.IsNullOrEmpty(actualPlanXml))
             {
                 EndInPanel(progress, () => progress.ShowOutcome($"No actual plan returned ({sw.Elapsed.TotalSeconds:F1}s)."
-                    + (_rolledBackRuns.Contains(ct) ? " " + ActualPlanExecutor.OpenTransactionRolledBack : "")));
+                    + (_rolledBackRuns.Remove(ct) ? " " + ActualPlanExecutor.OpenTransactionRolledBack : "")));
                 return;
             }
 
@@ -347,13 +347,18 @@ public partial class QuerySessionControl : UserControl
 
     private async Task<string?> CaptureFromServerAsync(string connectionString, string database,
         string queryText, string? planXml, bool estimated, bool isAzureSqlDb, CancellationToken cancellationToken)
-        => estimated
-            ? await EstimatedPlanExecutor.GetEstimatedPlanAsync(
-                connectionString, database, queryText, timeoutSeconds: 0, cancellationToken)
-            : await ActualPlanExecutor.ExecuteForActualPlanAsync(
-                connectionString, database, queryText, planXml, isolationLevel: null,
-                isAzureSqlDb: isAzureSqlDb, timeoutSeconds: 0, cancellationToken,
-                transactionRolledBack: () => NoteRolledBack(cancellationToken));
+    {
+        if (estimated)
+            return await EstimatedPlanExecutor.GetEstimatedPlanAsync(
+                connectionString, database, queryText, timeoutSeconds: 0, cancellationToken);
+
+        _connectingRuns.Add(cancellationToken);
+        return await ActualPlanExecutor.ExecuteForActualPlanAsync(
+            connectionString, database, queryText, planXml, isolationLevel: null,
+            isAzureSqlDb: isAzureSqlDb, timeoutSeconds: 0, cancellationToken,
+            transactionRolledBack: () => NoteRolledBack(cancellationToken),
+            connected: () => _connectingRuns.Remove(cancellationToken));
+    }
 
     /* A run that failed after plans came back still shows them, with the failure over them. One
        with no plan to show throws on, to the loading tab. */
@@ -376,12 +381,20 @@ public partial class QuerySessionControl : UserControl
        reports it, and a run that ends late does not take the note from a newer one. */
     private readonly HashSet<CancellationToken> _rolledBackRuns = new();
 
+    /* The actual plan runs that have no connection yet. Such a run has changed nothing, so its
+       cancel has nothing to say. */
+    private readonly HashSet<CancellationToken> _connectingRuns = new();
+
     internal void NoteRolledBack(CancellationToken run) => _rolledBackRuns.Add(run);
 
     /* A run that a newer one replaced can end after the newer one has reported. What the strip
        says by then stays. */
     private void ReportCancelled(CancellationTokenSource run)
     {
+        _rolledBackRuns.Remove(run.Token);
+        if (_connectingRuns.Remove(run.Token))
+            return;
+
         if (!ReferenceEquals(_executionCts, run) && !string.IsNullOrEmpty(StatusText.Text))
             return;
 
@@ -400,7 +413,7 @@ public partial class QuerySessionControl : UserControl
         }
 
         SetStatus($"{planType} plan captured ({elapsed.TotalSeconds:F1}s)");
-        if (_rolledBackRuns.Contains(run))
+        if (_rolledBackRuns.Remove(run))
             shown.ShowRunMessage(ActualPlanExecutor.OpenTransactionRolledBack, isError: false);
     }
 

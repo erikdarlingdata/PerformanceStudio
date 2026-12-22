@@ -411,6 +411,10 @@ Features:
 - **MCP Server** — built-in Model Context Protocol server for AI-assisted plan analysis (opt-in)
 - Dark theme
 
+Starting Performance Studio again hands its files to the window that is already open. With `--new-instance` it opens another window instead, which does not restore or save the open tabs while the first one is running.
+
+**Going back to an older release on Linux or macOS:** close Performance Studio before you start v1.34.0 or older. An older release cannot hand its files to a newer one that is running, and opens a second copy that restores the same tabs.
+
 ```bash
 dotnet run --project src/PlanViewer.App
 ```

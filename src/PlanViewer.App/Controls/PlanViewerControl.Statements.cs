@@ -243,7 +243,13 @@ public partial class PlanViewerControl : UserControl
 
         // Say so on the label rather than substituting silently: the text the plan records and the
         // text that will run are different things, and which one you just copied matters.
-        var difference = hasValues ? " (with values)" : hintRemoved ? " (without PLAN PER VALUE)" : "";
+        var difference = (hasValues, hintRemoved) switch
+        {
+            (true, true) => " (with values, without PLAN PER VALUE)",
+            (true, false) => " (with values)",
+            (false, true) => " (without PLAN PER VALUE)",
+            _ => "",
+        };
         CopyStatementTextItem.Header = "Copy Query Text" + difference;
         OpenStatementInEditorItem.Header = "Open in Query Editor" + difference;
 

@@ -52,7 +52,10 @@ public static partial class DdlScripter
             if (ix.HasExtendedProperties)
                 sb.AppendLine($"-- Not scripted: extended properties of {CommentText(ix.IndexName)}");
 
+            var start = sb.Length;
             var created = AppendIndex(sb, ix, tableName);
+            if (created && CompressionNotRead(ix) is { } notRead)
+                sb.Insert(start, notRead + Environment.NewLine);
 
             /* A disabled clustered index stops every later statement on the table, and a disabled
                primary XML index its secondary ones, so those two are disabled at the end. */
@@ -76,6 +79,23 @@ public static partial class DdlScripter
 
         // Every index ends with a blank line to set it apart from the next; the last one has no next.
         return sb.ToString().TrimEnd();
+    }
+
+    /// <summary>
+    /// A comment for an index whose compression is not known, so that a statement without it is not
+    /// taken to mean there is none. The catalog keeps no partition row for a disabled nonclustered
+    /// or secondary XML index. An XML or spatial index gets its rows from an internal table, and has
+    /// none when that read found nothing. Null when the compression was read.
+    /// </summary>
+    private static string? CompressionNotRead(IndexInfo ix)
+    {
+        var special = ix.IndexType.Equals("XML", StringComparison.OrdinalIgnoreCase)
+            || ix.IndexType.Equals("SPATIAL", StringComparison.OrdinalIgnoreCase);
+        if (ix.Partitions.Count > 0 || ix.MemoryOptimizedDurability != null || !(special || ix.IsDisabled))
+            return null;
+
+        var why = ix.IsDisabled ? "the catalog keeps none for this disabled index" : "it could not be read";
+        return $"-- Not scripted: the compression of {CommentText(ix.IndexName)}, because {why}";
     }
 
     /// <summary>One index's statement, or a comment that says why it has none.</summary>
@@ -303,7 +323,9 @@ public static partial class DdlScripter
     private static string NotScripted(IndexInfo ix)
     {
         var kind = ix.XmlIndexType >= 2 ? "selective XML" : ix.IndexType;
-        return $"-- {CommentText(ix.IndexName)} is a {CommentText(kind)} index. This script does not create it.";
+        // "an XML": the name is said by its letters.
+        var article = kind == "XML" ? "an" : "a";
+        return $"-- {CommentText(ix.IndexName)} is {article} {CommentText(kind)} index. This script does not create it.";
     }
 
     private static IEnumerable<string> BuildSpatialOptions(IndexInfo ix)

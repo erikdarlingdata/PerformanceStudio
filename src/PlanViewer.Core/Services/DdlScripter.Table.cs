@@ -76,6 +76,10 @@ public static partial class DdlScripter
         private readonly List<string> _after = new();
         /// <summary>The last statements: a disabled clustered index stops every ALTER TABLE ADD after it.</summary>
         private readonly List<string> _disables = new();
+        /// <summary>What the script uses and does not create.</summary>
+        private readonly List<string> _needs = new();
+        /// <summary>The columns that are not written, each with the comment line that names it.</summary>
+        private readonly Dictionary<string, LeftOut> _leftOut = new(StringComparer.Ordinal);
 
         private bool IsMemoryOptimized => definition.MemoryOptimizedDurability != null;
 
@@ -88,6 +92,11 @@ public static partial class DdlScripter
                 _notes.Add("This login does not have VIEW DEFINITION on the table: some of it may be missing");
             if (definition.HistoryOf != null)
                 _notes.Add($"This table is the history table of {DisplayName(definition.HistoryOf)}");
+
+            if (!string.IsNullOrEmpty(table.Schema))
+                NeedSchema(table.Schema);
+            if (IsMemoryOptimized)
+                Need("a filegroup for memory-optimized data");
 
             AddColumns();
             if (definition.Period is { } period)
@@ -108,11 +117,21 @@ public static partial class DdlScripter
             if (definition.LockEscalation != "TABLE")
                 _after.Add($"ALTER TABLE {_tableName} SET (LOCK_ESCALATION = {definition.LockEscalation});");
 
+            // Written before the comments, which name what it leaves out and what it needs.
+            var storageClauses = new StringBuilder();
+            AppendStorage(storageClauses, inlineColumnstore);
+
+            _notScripted.InsertRange(0, _leftOut.Values.Distinct().Select(l => l.Line()));
+
             var sb = new StringBuilder();
             foreach (var item in _notScripted)
                 sb.AppendLine($"-- Not scripted: {CommentText(item)}");
+            foreach (var item in definition.NotChecked)
+                sb.AppendLine($"-- Not checked: {CommentText(item)}");
             foreach (var note in _notes)
                 sb.AppendLine($"-- {CommentText(note)}");
+            foreach (var need in _needs)
+                sb.AppendLine($"-- Needs: {CommentText(need)}");
 
             sb.Append($"CREATE TABLE {_tableName}");
             if (_elements.Count > 0)
@@ -129,7 +148,7 @@ public static partial class DdlScripter
                 sb.Append(definition.IsNode ? "AS NODE" : "AS EDGE");
             }
 
-            AppendStorage(sb, inlineColumnstore);
+            sb.Append(storageClauses);
             sb.AppendLine(";");
 
             foreach (var statement in _after.Concat(_disables))
@@ -148,13 +167,20 @@ public static partial class DdlScripter
             if (storage?.DataSpaceType == "PS"
                 && storage.Columns.FirstOrDefault(c => c.PartitionOrdinal == 1) is { } partitioning)
             {
-                sb.AppendLine();
-                sb.Append($"ON {BracketName(storage.DataSpace!)}({BracketName(partitioning.Name)})");
+                if (_leftOut.TryGetValue(partitioning.Name, out var leftOut))
+                    leftOut.With.Add($"the partitioning of the table on {storage.DataSpace}");
+                else
+                {
+                    sb.AppendLine();
+                    sb.Append($"ON {BracketName(storage.DataSpace!)}({BracketName(partitioning.Name)})");
+                    NeedDataSpace(storage);
+                }
             }
             else if (storage is { DataSpaceType: "FG", IsDefaultDataSpace: false })
             {
                 sb.AppendLine();
                 sb.Append($"ON {BracketName(storage.DataSpace!)}");
+                NeedDataSpace(storage);
             }
 
             // A partitioned table cannot name a filegroup for its large values.
@@ -162,6 +188,7 @@ public static partial class DdlScripter
             {
                 sb.AppendLine();
                 sb.Append($"TEXTIMAGE_ON {BracketName(definition.LobFileGroup)}");
+                NeedFileGroup(definition.LobFileGroup);
             }
 
             var options = new List<string>();
@@ -177,6 +204,9 @@ public static partial class DdlScripter
                         $", HISTORY_RETENTION_PERIOD = {definition.RetentionPeriod} {definition.RetentionUnit}{(definition.RetentionPeriod == 1 ? "" : "S")}")
                     : "";
                 options.Add($"SYSTEM_VERSIONING = ON (HISTORY_TABLE = {QuoteTableName(history)}{retention})");
+                NeedSchema(history.Schema);
+                Need($"the history table name {DisplayName(history)}: versioning makes that table, " +
+                    "and fails when it is already the history of another table");
             }
 
             if (options.Count > 0)
@@ -188,27 +218,116 @@ public static partial class DdlScripter
 
         private void AddColumns()
         {
+            LeaveOutColumns();
+
             foreach (var column in definition.Columns)
             {
                 // A graph table makes these itself, from AS NODE or AS EDGE.
-                if (column.GraphType != null)
+                if (column.GraphType != null || _leftOut.ContainsKey(column.Name))
                     continue;
-
-                if (column.GeneratedAlwaysType >= 5)
-                {
-                    _notScripted.Add($"ledger column {column.Name}");
-                    continue;
-                }
-
-                // A CLR type has no base type to write in its place.
-                if (column.IsTypeHidden && column.TypeName.Length == 0)
-                {
-                    _notScripted.Add($"column {column.Name}, whose type could not be read by this login");
-                    continue;
-                }
 
                 _elements.Add(Column(column));
             }
+        }
+
+        /// <summary>The columns the script cannot write, and the computed columns that are made from them.</summary>
+        private void LeaveOutColumns()
+        {
+            foreach (var column in definition.Columns)
+            {
+                if (column.IsDroppedLedgerColumn)
+                    _leftOut[column.Name] = new LeftOut($"dropped ledger column {column.Name}");
+                else if (column.GeneratedAlwaysType >= 5)
+                    _leftOut[column.Name] = new LeftOut($"ledger column {column.Name}");
+                // A CLR type has no base type to write in its place.
+                else if (column.IsTypeHidden && column.TypeName.Length == 0)
+                    _leftOut[column.Name] = new LeftOut($"column {column.Name}, whose type could not be read by this login");
+            }
+
+            // A computed column can be made from another one that was just left out.
+            for (var found = _leftOut.Count > 0; found;)
+            {
+                found = false;
+                foreach (var column in definition.Columns)
+                {
+                    if (column.ComputedDefinition != null && !_leftOut.ContainsKey(column.Name)
+                        && LeftOutIn(column.ComputedDefinition) is { } leftOut)
+                    {
+                        leftOut.With.Add($"computed column {column.Name}");
+                        _leftOut[column.Name] = leftOut;
+                        found = true;
+                    }
+                }
+            }
+        }
+
+        /// <summary>The first of these columns that is not written, or null when all of them are.</summary>
+        private LeftOut? LeftOutAmong(IEnumerable<string> columns) =>
+            columns.Select(c => _leftOut.GetValueOrDefault(c)).FirstOrDefault(l => l != null);
+
+        /// <summary>As <see cref="LeftOutAmong"/>, for the columns an expression names.</summary>
+        private LeftOut? LeftOutIn(string expression)
+        {
+            var tokens = ExpressionTokens(expression);
+            return LeftOutAmong(tokens
+                // A name after a dot is a property, a method or the second part of a function's name.
+                .Where((t, i) => t.IsName && (i == 0 || tokens[i - 1].Text != "."))
+                .Select(t => ColumnNamed(t.Text)?.Name ?? t.Text));
+        }
+
+        private TableColumn? ColumnNamed(string name) =>
+            definition.Columns.FirstOrDefault(c => c.Name.Equals(name, StringComparison.Ordinal))
+            ?? definition.Columns.FirstOrDefault(c => c.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>Adds the functions and sequences a written expression uses to what the script needs.</summary>
+        private void NeedObjectsOf(string expression)
+        {
+            var t = ExpressionTokens(expression);
+
+            for (var i = 0; i < t.Count; i++)
+            {
+                if (i + 3 < t.Count && t[i].IsName && t[i + 1].Text == "." && t[i + 2].IsName && t[i + 3].Text == "("
+                    && (i == 0 || t[i - 1].Text != ".") && ColumnNamed(t[i].Text) == null)
+                {
+                    Need($"function {t[i].Text}.{t[i + 2].Text}");
+                }
+                else if (i + 3 < t.Count && !t[i].IsName && t[i].Text.Equals("NEXT", StringComparison.OrdinalIgnoreCase)
+                    && t[i + 1].Text.Equals("VALUE", StringComparison.OrdinalIgnoreCase)
+                    && t[i + 2].Text.Equals("FOR", StringComparison.OrdinalIgnoreCase) && t[i + 3].IsName)
+                {
+                    Need(i + 5 < t.Count && t[i + 4].Text == "." && t[i + 5].IsName
+                        ? $"sequence {t[i + 3].Text}.{t[i + 5].Text}"
+                        : $"sequence {t[i + 3].Text}");
+                }
+            }
+        }
+
+        private void Need(string what)
+        {
+            if (!_needs.Contains(what))
+                _needs.Add(what);
+        }
+
+        private void NeedSchema(string? schema)
+        {
+            if (!string.IsNullOrEmpty(schema) && !schema.Equals("dbo", StringComparison.OrdinalIgnoreCase))
+                Need($"schema {schema}");
+        }
+
+        private void NeedFileGroup(string fileGroup)
+        {
+            // Every database has this one.
+            if (!fileGroup.Equals("PRIMARY", StringComparison.OrdinalIgnoreCase))
+                Need($"filegroup {fileGroup}");
+        }
+
+        private void NeedDataSpace(TableIndex index)
+        {
+            if (index.DataSpaceType != "PS")
+                NeedFileGroup(index.DataSpace!);
+            else
+                Need($"partition scheme {index.DataSpace}" +
+                    (index.PartitionFunction == null ? "" : $" and its partition function {index.PartitionFunction}"));
         }
 
         private string Column(TableColumn column)
@@ -219,6 +338,8 @@ public static partial class DdlScripter
             if (column.IsComputed && column.ComputedDefinition != null)
             {
                 line.Append($" AS {column.ComputedDefinition}");
+
+                NeedObjectsOf(column.ComputedDefinition);
 
                 // NOT NULL is only allowed on a computed column that is stored.
                 if (column.IsPersisted)
@@ -231,6 +352,11 @@ public static partial class DdlScripter
                 _notes.Add($"Could not read the expression of computed column {name}, which is written as a plain column: VIEW DEFINITION may be missing");
 
             line.Append(' ').Append(DataType(column));
+
+            if (column.IsUserType)
+                Need($"type {column.TypeSchema ?? "dbo"}.{column.TypeName}");
+            else if (column.TypeName == "xml" && column.XmlCollectionName != null)
+                Need($"XML schema collection {column.XmlCollectionSchema ?? "dbo"}.{column.XmlCollectionName}");
 
             if (column.IsTypeHidden)
                 _notScripted.Add($"the type of column {name}, which is written as {DataType(column)}: it could not be read by this login");
@@ -253,7 +379,9 @@ public static partial class DdlScripter
             if (column.IsSparse)
                 line.Append(" SPARSE");
 
-            // The catalog keeps the quotes of the function doubled, as the literal wrote them.
+            /* The catalog keeps the quotes of the function doubled, as the literal wrote them: a quote
+               inside the function reads back as two, and a run of two as four. Seen on SQL Server 2022
+               (16.0.4255). No other version was checked. */
             if (column.MaskingFunction != null)
                 line.Append($" MASKED WITH (FUNCTION = N'{column.MaskingFunction.Replace("''", "'").Replace("'", "''")}')");
 
@@ -285,6 +413,7 @@ public static partial class DdlScripter
                 if (column.DefaultName != null && !column.DefaultIsSystemNamed)
                     line.Append($" CONSTRAINT {BracketName(column.DefaultName)}");
                 line.Append($" DEFAULT {column.DefaultDefinition}");
+                NeedObjectsOf(column.DefaultDefinition);
             }
             else if (column.HasDefault)
                 _notes.Add($"Could not read the default of column {name}: VIEW DEFINITION may be missing");
@@ -354,7 +483,17 @@ public static partial class DdlScripter
             {
                 var name = index.Name ?? "";
 
-                if (index.IsPrimaryKey || index.IsUniqueConstraint)
+                // A key or index on a column that is not written goes with it.
+                if (LeftOutAmong(index.Columns
+                        .Where(c => c.KeyOrdinal > 0 || c.PartitionOrdinal > 0)
+                        .Select(c => c.Name)) is { } leftOut
+                    && (index.IsPrimaryKey || index.IsUniqueConstraint
+                        || (IsMemoryOptimized && !hasPrimaryKey && index.Type != 5)))
+                {
+                    leftOut.With.Add((index.IsPrimaryKey ? "primary key "
+                        : index.IsUniqueConstraint ? "unique constraint " : "index ") + name);
+                }
+                else if (index.IsPrimaryKey || index.IsUniqueConstraint)
                 {
                     AddKeyConstraint(index);
                 }
@@ -435,13 +574,19 @@ public static partial class DdlScripter
 
             // A clustered constraint is where the table is, which the table's own ON says.
             if (index.Type != 1 && OnClause(index) is { } on && on != OnClause(Storage))
+            {
                 sb.AppendLine().Append($"        {on}");
+                NeedDataSpace(index);
+            }
 
             _elements.Add(sb.ToString());
 
             if (index.IsDisabled)
             {
                 _notes.Add($"{(index.IsPrimaryKey ? "Primary key" : "Unique constraint")} {name} is disabled");
+                // The catalog keeps no partition row for a disabled nonclustered index.
+                if (index.Partitions.Count == 0)
+                    _notScripted.Add($"the compression of {name}, because the catalog keeps none for a disabled index");
                 _disables.Add($"ALTER INDEX {BracketName(name)} ON {_tableName} DISABLE;");
             }
         }
@@ -499,7 +644,14 @@ public static partial class DdlScripter
                     continue;
                 }
 
+                if (LeftOutIn(check.Definition) is { } leftOut)
+                {
+                    leftOut.With.Add($"check constraint {check.Name}");
+                    continue;
+                }
+
                 AddState("Check constraint", check.Name, check.IsDisabled, check.IsNotTrusted);
+                NeedObjectsOf(check.Definition);
 
                 var body = $"CHECK {(check.IsNotForReplication ? "NOT FOR REPLICATION " : "")}{check.Definition}";
                 // NOT FOR REPLICATION is not trusted by itself. Any other untrusted one is added unchecked.
@@ -525,6 +677,24 @@ public static partial class DdlScripter
                     _notScripted.Add($"foreign key {key.Name}, which references a disabled index of {DisplayName(referenced)}");
                     continue;
                 }
+
+                // A key to the table itself names its own columns on both sides.
+                var names = key.IsSelfReference ? key.Columns.Concat(key.ReferencedColumns) : key.Columns;
+                if (LeftOutAmong(names) is { } leftOut)
+                {
+                    leftOut.With.Add($"foreign key {key.Name}");
+                    continue;
+                }
+
+                // Only the key constraints are in this script, so nothing would be there to reference.
+                if (key.IsSelfReference && key.ReferencesAnIndex)
+                {
+                    _notScripted.Add($"foreign key {key.Name}, which references a unique index that is not scripted: see Show Indexes");
+                    continue;
+                }
+
+                if (!key.IsSelfReference)
+                    Need($"table {DisplayName(referenced)}");
 
                 AddState("Foreign key", key.Name, key.IsDisabled, key.IsNotTrusted);
 
@@ -561,6 +731,14 @@ public static partial class DdlScripter
 
                 AddState("Edge constraint", edge.Name, edge.IsDisabled, edge.IsNotTrusted);
 
+                /* A clause that names a table the login cannot see is not listed, and nothing
+                   says how many there are. */
+                if (!definition.SeesAllDefinitions)
+                    _notes.Add($"Edge constraint {edge.Name} may connect more tables than are written: this login does not have VIEW DEFINITION on the database, so it may not see every clause");
+
+                foreach (var connected in edge.Connections.SelectMany(c => new[] { c.From, c.To }))
+                    Need($"table {DisplayName(connected)}");
+
                 var connections = string.Join(", ",
                     edge.Connections.Select(c => $"{QuoteTableName(c.From)} TO {QuoteTableName(c.To)}"));
                 var head = edge.IsSystemNamed ? "" : $"CONSTRAINT {BracketName(edge.Name)} ";
@@ -583,6 +761,58 @@ public static partial class DdlScripter
             if (disabled)
                 _after.Add($"ALTER TABLE {_tableName} NOCHECK CONSTRAINT {BracketName(name)};");
         }
+    }
+
+    /// <summary>One comment line for a column that is not written, and what goes with it.</summary>
+    private sealed class LeftOut(string what)
+    {
+        public List<string> With { get; } = new();
+
+        public string Line() => With.Count == 0 ? what : $"{what}, and with it {string.Join(", ", With)}";
+    }
+
+    /// <summary>
+    /// An expression as the catalog stores it, cut into names in brackets, words and single
+    /// characters. A string literal is one token, so nothing inside it reads as a name.
+    /// </summary>
+    private static List<(bool IsName, string Text)> ExpressionTokens(string expression)
+    {
+        var tokens = new List<(bool IsName, string Text)>();
+
+        for (var i = 0; i < expression.Length; i++)
+        {
+            var c = expression[i];
+            if (char.IsWhiteSpace(c))
+                continue;
+
+            if (c is '[' or '\'')
+            {
+                // A doubled closing character is one of them, inside the name or the literal.
+                var close = c == '[' ? ']' : '\'';
+                var text = new StringBuilder();
+                for (i++; i < expression.Length; i++)
+                {
+                    if (expression[i] == close && (++i >= expression.Length || expression[i] != close))
+                    {
+                        i--;
+                        break;
+                    }
+                    text.Append(expression[i]);
+                }
+                tokens.Add(c == '[' ? (true, text.ToString()) : (false, "'"));
+            }
+            else if (char.IsLetterOrDigit(c) || c is '_' or '@' or '#')
+            {
+                var start = i;
+                while (i + 1 < expression.Length && (char.IsLetterOrDigit(expression[i + 1]) || expression[i + 1] == '_'))
+                    i++;
+                tokens.Add((false, expression[start..(i + 1)]));
+            }
+            else
+                tokens.Add((false, c.ToString()));
+        }
+
+        return tokens;
     }
 
     internal static string TempTableMessage(TableName name) =>
@@ -614,7 +844,7 @@ public static partial class DdlScripter
     /// </summary>
     internal static string FormatModule(
         TableName name, string schema, string objectName, string objectType,
-        string? definition, bool isEncrypted, IReadOnlyList<string> notScripted)
+        string? definition, bool isEncrypted, IReadOnlyList<string> notScripted, IReadOnlyList<string> notChecked)
     {
         var display = CommentText(DisplayName(name));
 
@@ -630,6 +860,8 @@ public static partial class DdlScripter
         var sb = new StringBuilder();
         foreach (var item in notScripted)
             sb.AppendLine($"-- Not scripted: {CommentText(item)}");
+        foreach (var item in notChecked)
+            sb.AppendLine($"-- Not checked: {CommentText(item)}");
 
         /* A rename leaves the text as it was, so running it makes the old name (#936). */
         if (ModuleName.Read(definition) is { } written

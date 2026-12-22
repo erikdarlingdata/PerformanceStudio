@@ -134,6 +134,29 @@ public class QueryStoreOverviewIssue911Tests
         });
     }
 
+    /// <summary>A database that went from an hourly interval to a daily one: a bucket a day from the change on (#920).</summary>
+    [Fact]
+    public void AChangedIntervalDrawsEachStretchWithItsOwnStep()
+    {
+        List<DatabaseTimeSlice> slices =
+        [
+            new() { DatabaseName = "alpha", IntervalStartUtc = Epoch.AddHours(22), IntervalMinutes = 60, TotalCpu = 100 },
+            new() { DatabaseName = "alpha", IntervalStartUtc = Epoch.AddHours(23), IntervalMinutes = 60, TotalCpu = 100 },
+            .. Daily("alpha", 24, 48, 72),
+        ];
+
+        WithOverview(slices, [Wait("alpha", 23), Wait("alpha", 48)], overview =>
+        {
+            var tips = Tips(overview.FindControl<TimeRangeSlicerControl>("OverviewTimeSlicer")!);
+            Assert.Equal(5, tips.Count);
+            Assert.EndsWith("\n2026-01-02 00:00 \u2013 2026-01-03 00:00 (UTC)", tips[2]);
+
+            // The wait chart has 23:00 of the first day, then one column a day.
+            var canvas = overview.FindControl<Canvas>("WaitStatsCanvas")!;
+            Assert.Equal(canvas.Bounds.Width * 2 / 4, Canvas.GetLeft(Bars(overview)[1]), 3);
+        });
+    }
+
     /// <summary>The wait chart shows the quiet hours at both edges of the selection, and none outside it.</summary>
     [Fact]
     public void TheWaitChartCoversTheSelectedHoursOfTheBar()

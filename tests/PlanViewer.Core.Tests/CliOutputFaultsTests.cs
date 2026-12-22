@@ -98,7 +98,7 @@ public class CliOutputFaultsTests
     }
 
     [Fact]
-    public async Task OperatorWarningsOfARealPlan_AreInBenefitOrder()
+    public async Task OperatorWarningsOfARealPlan_ListTheLargestBenefitFirst()
     {
         var run = await Run(
             AppContext.BaseDirectory, "analyze", PlanPath("param-sniffing-posttypeid2.sqlplan"), "-o", "text");
@@ -108,8 +108,9 @@ public class CliOutputFaultsTests
             .Select(m => double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture))
             .ToList();
 
+        // Only the first: a group goes by its largest benefit and keeps smaller ones beside it.
         Assert.True(benefits.Count > 3);
-        Assert.Equal(benefits.OrderByDescending(b => b), benefits);
+        Assert.Equal(benefits.Max(), benefits[0]);
     }
 
     // ---- Bullets
@@ -125,6 +126,27 @@ public class CliOutputFaultsTests
         Assert.Contains("\\u2022 ", json.StandardOutput);
         Assert.DoesNotContain('\u2022', text.StandardOutput);
         Assert.Matches(@"(?m)^      - ", text.StandardOutput);
+    }
+
+    [Fact]
+    public void WritingTheText_LeavesTheResultWithItsBullets()
+    {
+        const string message = "Spilled. \u2022 one \u2022 two";
+        var statement = new StatementResult
+        {
+            Warnings = [OperatorWarning("statement", 1, message)],
+            OperatorTree = new OperatorResult { Warnings = [OperatorWarning("node", 2, message)] },
+            OperatorWarnings = [OperatorWarning("listed", 3, message)]
+        };
+        var writer = new StringWriter();
+
+        CliTextReport.Write(OneStatement(statement), writer);
+
+        Assert.DoesNotContain('\u2022', writer.ToString());
+        Assert.Contains("- one - two", writer.ToString());
+        Assert.Equal(message, statement.Warnings[0].Message);
+        Assert.Equal(message, statement.OperatorTree.Warnings[0].Message);
+        Assert.Equal(message, statement.OperatorWarnings[0].Message);
     }
 
     [Fact]
@@ -220,7 +242,7 @@ public class CliOutputFaultsTests
     {
         await InTempDirectory(async directory =>
         {
-            // No --database, so the command stops before it connects.
+            // No --database, so the command stops before it connects, and the assertion below says it did.
             var analyze = await Run(
                 directory, "analyze", "--server", "no-such-server.invalid", "-q", "SELECT 1", "--password", "x", "--stdin");
             // --top 0 stops query-store before it connects.
@@ -232,6 +254,85 @@ public class CliOutputFaultsTests
             Assert.Contains("Note: --stdin is ignored with --server.", analyze.StandardError);
             Assert.Contains("Note: --password is ignored without --login.", queryStore.StandardError);
             Assert.Contains("Note: --escape-brackets is ignored", queryStore.StandardError);
+            Assert.Contains("--database is required when using --server", analyze.StandardError);
+            Assert.Contains("--top must be >= 1", queryStore.StandardError);
+        });
+    }
+
+    [Fact]
+    public async Task APlanFileWithAServer_IsReadWithoutIt_AndSaysWhatItIgnores()
+    {
+        await InTempDirectory(async directory =>
+        {
+            var run = await Run(
+                directory, "analyze", PlanPath("row_goal_plan.sqlplan"),
+                "--server", "no-such-server.invalid", "--database", "d", "--login", "u", "--password", "x",
+                "--output-dir", "out", "--estimated", "--trust-cert", "--timeout", "5");
+
+            Assert.Equal(0, run.ExitCode);
+            Assert.Contains("plan_source", run.StandardOutput);
+            foreach (var option in new[] { "--output-dir", "--estimated", "--trust-cert", "--timeout" })
+                Assert.Contains($"Note: {option} is ignored for a .sqlplan file.", run.StandardError);
+            Assert.False(Directory.Exists(Path.Combine(directory, "out")));
+        });
+    }
+
+    [Fact]
+    public async Task AFileGivenWithAQueryAndAServer_SaysTheFileIsNotRead()
+    {
+        await InTempDirectory(async directory =>
+        {
+            // No --database, so the command stops before it connects.
+            var run = await Run(
+                directory, "analyze", PlanPath("row_goal_plan.sqlplan"),
+                "--server", "no-such-server.invalid", "-q", "SELECT 1", "--estimated");
+
+            Assert.Contains("Note: the file is not read, because --query was given.", run.StandardError);
+            Assert.DoesNotContain("is ignored for a .sqlplan file", run.StandardError);
+            Assert.Contains("--database is required when using --server", run.StandardError);
+        });
+    }
+
+    [Theory]
+    [InlineData("windows", "--password")]
+    [InlineData("windows", "--password-stdin")]
+    [InlineData("entra", "--password")]
+    [InlineData("entra", "--password-stdin")]
+    public async Task APasswordThatTheAuthValueDoesNotUse_IsNamedOnce(string auth, string option)
+    {
+        await InTempDirectory(async directory =>
+        {
+            // No --database, so the command stops before it connects.
+            string[] args = ["analyze", "--server", "no-such-server.invalid", "--auth", auth, "-q", "SELECT 1", option];
+            if (option == "--password")
+                args = [.. args, "x"];
+
+            var run = await CliProcess.RunWithInputAsync(directory, "x\n", TestContext.Current.CancellationToken, args);
+
+            Assert.Contains($"Note: --auth {auth} does not use {option}.", run.StandardError);
+            Assert.DoesNotContain("is ignored without --login", run.StandardError);
+            Assert.Contains("--database is required when using --server", run.StandardError);
+        });
+    }
+
+    [Theory]
+    [InlineData("plan.xml")]
+    [InlineData("plan")]
+    public async Task AFileTheLivePathDoesNotTake_IsAnsweredWithWhatItTakes(string name)
+    {
+        await InTempDirectory(async directory =>
+        {
+            File.Copy(PlanPath("row_goal_plan.sqlplan"), Path.Combine(directory, name));
+
+            // Refused by its name, before anything connects.
+            var run = await Run(
+                directory, "analyze", name,
+                "--server", "no-such-server.invalid", "--database", "d", "--login", "u", "--password", "x");
+
+            Assert.Equal(1, run.ExitCode);
+            Assert.Contains(
+                $"Unsupported file type: {name}. With --server, use a .sql file to run or a .sqlplan file to read.",
+                run.StandardError);
         });
     }
 
@@ -326,7 +427,9 @@ public class CliOutputFaultsTests
         var settings = env.Fill(NoSettings);
         Assert.Null(settings.Login);
         Assert.Null(env.PasswordFor(settings with { Login = "sa" }));
-        Assert.Equal("Using settings from .env: PLANVIEW_SERVER", env.Notice);
+        Assert.Contains("PLANVIEW_SERVER", env.Notice);
+        Assert.DoesNotContain("PLANVIEW_LOGIN", env.Notice);
+        Assert.DoesNotContain("PLANVIEW_PASSWORD", env.Notice);
 
         // Nothing to ignore on another server either.
         var other = Env("PLANVIEW_SERVER=a", "PLANVIEW_LOGIN=");

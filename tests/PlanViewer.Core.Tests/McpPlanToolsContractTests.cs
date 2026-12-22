@@ -168,6 +168,24 @@ public sealed class McpPlanToolsContractTests
         Assert.Equal(JsonValueKind.Null, item.GetProperty("actual_elapsed_ms").ValueKind);
     }
 
+    [Fact]
+    public void GetExpensiveOperators_EstimatedPlan_SaysItRankedByEstimatedCost()
+    {
+        var manager = new PlanSessionManager();
+        var session = CreateEstimatedSession();
+        manager.Register(session);
+
+        var json = McpPlanTools.GetExpensiveOperators(manager, new PlanOperations(manager), session.SessionId, 10);
+
+        using var document = JsonDocument.Parse(json);
+        Assert.Equal("estimated_cost", document.RootElement.GetProperty("ranked_by").GetString());
+        var operators = document.RootElement.GetProperty("operators").EnumerateArray().ToList();
+        Assert.NotEmpty(operators);
+        Assert.All(operators, item =>
+            Assert.Equal(JsonValueKind.Number, item.GetProperty("estimated_cost").ValueKind));
+        Assert.True(operators[0].GetProperty("estimated_cost").GetDouble() > 0);
+    }
+
     /// <summary>
     /// #689: estimated_rows is the optimizer's estimate for one execution and actual_rows is the total
     /// across every execution, so on the inner side of a Nested Loops join the pair alone reads an exact

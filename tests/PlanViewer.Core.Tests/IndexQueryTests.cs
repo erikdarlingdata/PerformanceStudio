@@ -40,14 +40,25 @@ public class IndexQueryTests
         Assert.Equal(withUsage, query.Contains("sys.dm_db_index_usage_stats"));
     }
 
-    /// <summary>The graph columns are there from SQL Server 2017.</summary>
-    [Fact]
-    public void TheGraphFormOfTheQueryParsesOnSqlServer2017()
+    /// <summary>Every column a newer version added. The graph columns are there from SQL Server 2017.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void BothFormsOfTheQueryParseWithEveryFeature(bool withUsage)
     {
-        var query = SchemaQueryService.IndexBatch(true, true, true, true, true, true);
+        var query = SchemaQueryService.IndexBatch(withUsage, true, true, true, true, true);
 
         using var reader = new StringReader(query);
         new TSql140Parser(initialQuotedIdentifiers: true).Parse(reader, out var errors);
+
+        Assert.Empty(errors.Select(e => $"{e.Line}:{e.Column} {e.Message}"));
+    }
+
+    [Fact]
+    public void TheFeatureQueryParsesOnSqlServer2016()
+    {
+        using var reader = new StringReader(SchemaQueryService.IndexFeatureQuery);
+        new TSql130Parser(initialQuotedIdentifiers: true).Parse(reader, out var errors);
 
         Assert.Empty(errors.Select(e => $"{e.Line}:{e.Column} {e.Message}"));
     }
