@@ -22,8 +22,9 @@ internal static class RunWarning
 
     /* ScriptDom calls itself for each level of a long expression (a + a + ..., or nested
        parentheses). On the UI thread's stack a few thousand levels end the app, so the parse has
-       a thread with room for every level that fits in MaxParsedLength. */
-    private const int ParserStackBytes = 32 * 1024 * 1024;
+       a thread with room for every level that fits in MaxParsedLength: up to 2.4 KB a level before
+       the code is optimized. The room is reserved, and only what is used is committed. */
+    private const int ParserStackBytes = 128 * 1024 * 1024;
 
     public static string For(string queryText) =>
         queryText.Length <= MaxParsedLength && IsPlainSelect(queryText)
