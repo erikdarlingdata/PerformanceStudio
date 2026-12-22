@@ -128,6 +128,7 @@ public class PlanAnalysisIssue917Tests
 
     // 4. Warnings and info findings in the Advice header
 
+    /// <summary>With one statement the counts are in its own header, not in the strip.</summary>
     [Fact]
     public void TheHeaderCountsInfoFindingsApartFromWarnings()
     {
@@ -136,12 +137,11 @@ public class PlanAnalysisIssue917Tests
         HeadlessUi.Run(() =>
         {
             var panel = Show(AdviceContentBuilder.Build("", result));
-            var header = Texts((Control)panel.Children[0]);
             var card = Texts((Control)panel.Children[1]);
-            var warnings = Assert.Single(card, t => Regex.IsMatch(t, "^\\d+ warnings?$"));
 
-            Assert.Contains(warnings, header);
-            Assert.Contains(header, t => Regex.IsMatch(t, "^\\d+ info$"));
+            Assert.Single(card, t => Regex.IsMatch(t, "^\\d+ warnings?$"));
+            Assert.Single(card, t => Regex.IsMatch(t, "^\\d+ info$"));
+            Assert.DoesNotContain(Texts((Control)panel.Children[0]), t => Regex.IsMatch(t, "^\\d+ (warnings?|info)$"));
         });
     }
 

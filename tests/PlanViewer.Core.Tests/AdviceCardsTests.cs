@@ -133,32 +133,31 @@ public class AdviceCardsTests
     }
 
     /// <summary>
-    /// The 3px edge is the card's verdict, and it has to be readable from the scrollbar: red when
-    /// anything critical is inside, amber when only warnings are, and the neutral border colour
-    /// when the statement is clean. A card that shouts when it has nothing to say is the failure
-    /// mode the plan-insights strip was already fixed for.
+    /// The chips and the coloured finding titles say how bad it is. Neither the statement card nor
+    /// a finding row draws an edge down its left side to say it again.
     /// </summary>
     [Fact]
-    public void AStatementCardsEdgeCarriesItsWorstFinding()
+    public void AStatementCardAndItsFindingsHaveNoColouredEdge()
     {
         HeadlessUi.Run(() =>
         {
-            Assert.Equal(Token("ErrorBrush"), EdgeColour(Warned("Critical", "Warning")));
-            Assert.Equal(Token("WarningBrush"), EdgeColour(Warned("Warning", "Info")));
-            Assert.Equal(Token("BorderBrush"), EdgeColour(Warned()));
+            var borders = Warned("Critical", "Warning").GetLogicalDescendants().OfType<Border>().ToList();
+
+            Assert.NotEmpty(borders);
+            Assert.DoesNotContain(borders, b => b.Width == 3);
+            Assert.DoesNotContain(borders, b => b.BorderThickness.Left > 0 && b.BorderThickness.Right == 0);
         });
     }
 
     /// <summary>
-    /// A warning hanging off an operator counts towards the edge exactly as a statement warning
-    /// does. The report keeps them in two sections, which is why the first cut of the edge only
-    /// looked at one of them and left a plan whose only critical finding was on a Key Lookup —
-    /// this fixture — reading as clean. The analyzer now grades this fixture's lookup Info (#678),
-    /// so the test raises that one operator warning to Critical on the model: the statement's
-    /// own warning list stays empty, and the edge can only turn red by walking the operator tree.
+    /// A warning hanging off an operator counts towards the header's chips exactly as a statement
+    /// warning does. The report keeps them in two sections. The analyzer grades this fixture's
+    /// lookup Info (#678), so the test raises that one operator warning to Critical on the model:
+    /// the statement's own warning list stays empty, and the chip can only appear by walking the
+    /// operator tree.
     /// </summary>
     [Fact]
-    public void AnOperatorsCriticalFindingReachesTheCardEdge()
+    public void AnOperatorsCriticalFindingReachesTheCardHeader()
     {
         var result = Analyze(GoldenPlan);
         Assert.Empty(result.Statements[0].Warnings);
@@ -168,7 +167,7 @@ public class AdviceCardsTests
         {
             var panel = Show(AdviceContentBuilder.Build("", result));
 
-            Assert.Equal(Token("ErrorBrush"), EdgeColour(panel));
+            Assert.Contains("1 critical", HeaderTexts(panel));
             Assert.Contains("Key Lookup", AllText(panel));
         });
     }
@@ -188,11 +187,10 @@ public class AdviceCardsTests
     }
 
     /// <summary>
-    /// #651: a count excludes suppressed warnings, so the statement's "N critical" chip must not
-    /// count them, and a suppressed finding must not paint the card's edge. The warnings
-    /// themselves still appear as cards. The fixture's one live finding is an Info-grade Key
-    /// Lookup (#678), so with two suppressed Critical warnings added the only way "2 critical" or a
-    /// red edge can appear is by counting the suppressed ones.
+    /// #651: a count excludes suppressed warnings, so the statement's chips must not count them.
+    /// The warnings themselves still appear as findings. The fixture's one live finding is an
+    /// Info-grade Key Lookup (#678), so with two suppressed Critical warnings added the only way a
+    /// critical chip can appear is by counting the suppressed ones.
     /// </summary>
     [Fact]
     public void TheStatementChipsDoNotCountSuppressedWarnings()
@@ -213,37 +211,221 @@ public class AdviceCardsTests
         HeadlessUi.Run(() =>
         {
             var panel = Show(AdviceContentBuilder.Build("", result));
-            var text = AllText(panel);
+            var header = HeaderTexts(panel);
 
-            Assert.DoesNotContain("2 critical", text);
-            Assert.Equal(Token("BorderBrush"), EdgeColour(panel));
-            Assert.Contains("Suppressed Alpha", text);
+            Assert.DoesNotContain(header, t => t.EndsWith(" critical"));
+            Assert.Contains("1 info", header);
+            Assert.Contains("Suppressed Alpha", AllText(panel));
+            Assert.Contains("suppressed: accepted", AllText(panel));
+        });
+    }
+
+    /// <summary>A statement whose only finding is suppressed counts as clean, and still shows it.</summary>
+    [Fact]
+    public void AStatementWithOnlySuppressedFindingsSaysNothingIsFlagged()
+    {
+        var stmt = new StatementResult { StatementText = "SELECT 1;" };
+        stmt.Warnings.Add(new WarningResult
+        {
+            Severity = "Critical",
+            Type = "Accepted finding",
+            Message = "something",
+            IsSuppressed = true
+        });
+
+        HeadlessUi.Run(() =>
+        {
+            var panel = Show(Of(stmt));
+            var texts = Texts(panel);
+
+            Assert.Single(texts, t => t == "nothing flagged");
+            Assert.Contains("nothing flagged", HeaderTexts(panel));
+            Assert.DoesNotContain(texts, t => t.EndsWith(" critical"));
+            Assert.Contains("Accepted finding", texts);
+            Assert.Contains("suppressed", texts);
         });
     }
 
     /// <summary>
-    /// The summary counts, as chips. Checked through the pane's text rather than by counting
-    /// Borders: what matters is that a reader sees "1 critical", not how many containers it took.
+    /// With one statement the strip's counts would be that statement's counts, so the card says
+    /// them and the strip does not. The strip also drops the list of finding types: the finding
+    /// titles below it say the same.
     /// </summary>
     [Fact]
-    public void TheHeaderStripCarriesTheSummaryAsChips()
+    public void TheHeaderStripLeavesOneStatementsCountsToItsCard()
     {
         var result = Analyze(GoldenPlan);
+        result.Summary.WarningTypes = new List<string> { "A listed type" };
 
         HeadlessUi.Run(() =>
         {
-            var text = AllText(Show(AdviceContentBuilder.Build("", result)));
+            var panel = Show(AdviceContentBuilder.Build("", result));
+            var strip = StripTexts(panel);
 
-            Assert.Contains("SQL Server 16.0.4222.2", text);
-            Assert.Contains("1 statement", text);
-            // The fixture's one finding is an Info-grade Key Lookup (#678), so the strip counts it
-            // as info and shows no warning or critical chip at all (#917).
-            Assert.Contains("1 info", text);
-            Assert.DoesNotContain("1 warning", text);
-            Assert.DoesNotContain("critical", text);
-            Assert.Contains("actual stats", text);
-            // The warning-type taxonomy, now a tag rather than a list to work through.
-            Assert.Contains("Key Lookup", text);
+            Assert.Contains("SQL Server 16.0.4222.2", strip);
+            Assert.Contains("actual stats", strip);
+            Assert.DoesNotContain("1 statement", strip);
+            Assert.DoesNotContain("1 info", strip);
+            Assert.DoesNotContain("A listed type", strip);
+            // The fixture's one finding is an Info-grade Key Lookup (#678).
+            Assert.Single(Texts(panel), t => t == "1 info");
+            Assert.Contains("1 info", HeaderTexts(panel));
+        });
+    }
+
+    [Fact]
+    public void OneStatementWithNothingFlaggedSaysSoOnceInItsHeader()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var panel = Show(Of(new StatementResult { StatementText = "SELECT 1;" }));
+
+            Assert.Single(Texts(panel), t => t == "nothing flagged");
+            Assert.Contains("nothing flagged", HeaderTexts(panel));
+        });
+    }
+
+    [Fact]
+    public void OneStatementWithOnlyInfoFindingsCountsThemOnceInItsHeader()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var panel = Warned("Info", "Info");
+
+            Assert.Single(Texts(panel), t => t == "2 info");
+            Assert.Contains("2 info", HeaderTexts(panel));
+            Assert.DoesNotContain("nothing flagged", Texts(panel));
+        });
+    }
+
+    /// <summary>With several statements the strip carries the totals, and the cards add no info or
+    /// "nothing flagged" chip of their own.</summary>
+    [Fact]
+    public void SeveralStatementsKeepTheirTotalsInTheStrip()
+    {
+        var first = new StatementResult { StatementText = "SELECT 1;" };
+        first.Warnings.Add(new WarningResult { Severity = "Critical", Type = "A", Message = "something" });
+        first.Warnings.Add(new WarningResult { Severity = "Info", Type = "B", Message = "something" });
+        var second = new StatementResult { StatementText = "SELECT 2;" };
+        second.Warnings.Add(new WarningResult { Severity = "Warning", Type = "C", Message = "something" });
+
+        HeadlessUi.Run(() =>
+        {
+            var panel = Show(Of(first, second));
+            var strip = StripTexts(panel);
+
+            Assert.Contains("2 statements", strip);
+            Assert.Contains("1 critical", strip);
+            Assert.Contains("1 warning", strip);
+            Assert.Contains("1 info", strip);
+            Assert.Single(Texts(panel), t => t == "1 info");
+
+            var clean = Show(Of(
+                new StatementResult { StatementText = "SELECT 1;" },
+                new StatementResult { StatementText = "SELECT 2;" }));
+
+            Assert.Single(Texts(clean), t => t == "nothing flagged");
+            Assert.Contains("nothing flagged", StripTexts(clean));
+        });
+    }
+
+    /// <summary>
+    /// A closed card shows the statement's first line, so it can be told apart from the others. An
+    /// open card shows the whole statement under the header, so the line is hidden.
+    /// </summary>
+    [Fact]
+    public void TheQueryPreviewShowsOnlyWhileTheCardIsClosed()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var expander = Expanders(WithStatements(1)).Single();
+            var preview = ((Control)expander.Header!).GetLogicalDescendants().OfType<SelectableTextBlock>()
+                .Single(b => b.Text == "SELECT 0;");
+
+            Assert.True(expander.IsExpanded);
+            Assert.False(preview.IsVisible);
+
+            expander.IsExpanded = false;
+            Assert.True(preview.IsVisible);
+
+            expander.IsExpanded = true;
+            Assert.False(preview.IsVisible);
+
+            // Past the ceiling the cards start closed, and so with the line showing.
+            var closed = Expanders(WithStatements(4)).First();
+            Assert.True(((Control)closed.Header!).GetLogicalDescendants().OfType<SelectableTextBlock>()
+                .Single(b => b.Text == "SELECT 0;").IsVisible);
+        });
+    }
+
+    /// <summary>
+    /// The facts about a finding are separate texts with space between them, not one string with
+    /// separator characters, and the operator's "Node N" is still a link in its own text.
+    /// </summary>
+    [Fact]
+    public void TheFindingTagsAreSeparateTextsAndTheNodeStaysALink()
+    {
+        var stmt = new StatementResult { StatementText = "SELECT 1;" };
+        stmt.Warnings.Add(new WarningResult
+        {
+            Severity = "Warning",
+            Type = "Some finding",
+            Message = "something",
+            Operator = "Hash Match",
+            NodeId = 7,
+            Source = "SqlServer",
+            IsLegacy = true,
+            MaxBenefitPercent = 50
+        });
+
+        HeadlessUi.Run(() =>
+        {
+            var clicked = new List<int>();
+            var panel = Show(AdviceContentBuilder.Build("", Result(stmt), link => clicked.Add(link.NodeId)));
+            var texts = Texts(panel);
+
+            Assert.Contains("Hash Match (Node 7)", texts);
+            Assert.Contains("SQL Server", texts);
+            Assert.Contains("legacy", texts);
+            Assert.Contains("up to 50.0% benefit", texts);
+            Assert.DoesNotContain(texts, t => t.Contains('·'));
+
+            var tag = panel.GetLogicalDescendants().OfType<SelectableTextBlock>()
+                .Single(b => b.Inlines?.Text == "Hash Match (Node 7)");
+            Assert.True(AdviceContentBuilder.TryActivateNodeLink(tag, "Hash Match (".Length));
+            Assert.Equal(new[] { 7 }, clicked);
+        });
+    }
+
+    /// <summary>
+    /// The block under the statement says what the header's chips and the findings do not. With
+    /// only counts to give, there is no block.
+    /// </summary>
+    [Fact]
+    public void TheTriageBlockDoesNotRepeatTheCounts()
+    {
+        var stmt = new StatementResult { StatementText = "SELECT 1;" };
+        stmt.Warnings.Add(new WarningResult { Severity = "Critical", Type = "Sort Spill", Message = "spilled" });
+        stmt.MissingIndexes.Add(new MissingIndexResult { Table = "dbo.t", CreateStatement = "CREATE INDEX i ON dbo.t (c);" });
+
+        HeadlessUi.Run(() =>
+        {
+            var panel = Show(Of(stmt));
+            var texts = Texts(panel);
+
+            Assert.Single(texts, t => t == "1 critical");
+            Assert.Single(texts, t => t == "1 missing index");
+            Assert.DoesNotContain(texts, t => t.Contains("spill warning") || t.Contains("missing index suggestion"));
+            // The statement's SQL ground and the findings are all that sit between header and body.
+            Assert.Empty(TriageLines(panel));
+        });
+
+        stmt.WaitStats.Add(new WaitStatResult { WaitType = "PAGEIOLATCH_SH", WaitTimeMs = 500 });
+
+        HeadlessUi.Run(() =>
+        {
+            var line = Assert.Single(TriageLines(Show(Of(stmt))));
+            Assert.StartsWith("I/O bound", line);
         });
     }
 
@@ -484,10 +666,18 @@ public class AdviceCardsTests
                 Message = "something"
             });
 
-        var result = new AnalysisResult { Summary = new AnalysisSummary { TotalStatements = 1 } };
-        result.Statements.Add(stmt);
-        return Show(AdviceContentBuilder.Build("", result));
+        return Show(Of(stmt));
     }
+
+    private static AnalysisResult Result(params StatementResult[] statements)
+    {
+        var result = new AnalysisResult { Summary = new AnalysisSummary { TotalStatements = statements.Length } };
+        result.Statements.AddRange(statements);
+        return result;
+    }
+
+    private static StackPanel Of(params StatementResult[] statements) =>
+        AdviceContentBuilder.Build("", Result(statements));
 
     private static StackPanel WithStatements(int count)
     {
@@ -497,25 +687,30 @@ public class AdviceCardsTests
         return Show(AdviceContentBuilder.Build("", result));
     }
 
-    /// <summary>The 3px accent edge is the only fixed-width Border the card view builds.</summary>
-    private static Color EdgeColour(StackPanel panel)
-    {
-        var edge = panel.GetLogicalDescendants().OfType<Border>().First(b => b.Width == 3);
-        return Assert.IsAssignableFrom<ISolidColorBrush>(edge.Background).Color;
-    }
+    private static List<string> Texts(Control root) =>
+        root.GetLogicalDescendants().OfType<SelectableTextBlock>()
+            .Select(b => b.Inlines?.Text ?? b.Text ?? "")
+            .ToList();
+
+    /// <summary>The header strip is the pane's first child; the statement cards follow it.</summary>
+    private static List<string> StripTexts(StackPanel panel) => Texts((Control)panel.Children[0]);
+
+    /// <summary>The texts in the statement cards' own headers.</summary>
+    private static List<string> HeaderTexts(StackPanel panel) =>
+        Expanders(panel).SelectMany(e => Texts((Control)e.Header!)).ToList();
+
+    /// <summary>The lines of the triage block, told apart by its corner and its own ground.</summary>
+    private static List<string> TriageLines(StackPanel panel) =>
+        panel.GetLogicalDescendants().OfType<Border>()
+            .Where(b => b.CornerRadius == new CornerRadius(6)
+                && b.Background is ISolidColorBrush ground && ground.Color == Color.Parse("#1A2233"))
+            .SelectMany(Texts)
+            .ToList();
 
     private static List<Expander> Expanders(StackPanel panel) =>
         panel.GetLogicalDescendants().OfType<Expander>().ToList();
 
-    private static Color Token(string key)
-    {
-        Assert.True(Application.Current!.TryGetResource(key, null, out var value), $"no token {key}");
-        return Assert.IsAssignableFrom<ISolidColorBrush>(value).Color;
-    }
-
-    private static string AllText(StackPanel panel) =>
-        string.Join("\n", panel.GetLogicalDescendants().OfType<SelectableTextBlock>()
-            .Select(b => b.Inlines?.Text ?? b.Text ?? ""));
+    private static string AllText(StackPanel panel) => string.Join("\n", Texts(panel));
 
     /// <summary>Selection and layout need a laid-out control attached to a TopLevel.</summary>
     private static StackPanel Show(StackPanel panel)

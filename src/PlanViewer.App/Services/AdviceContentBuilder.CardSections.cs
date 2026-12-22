@@ -79,7 +79,7 @@ internal static partial class AdviceContentBuilder
         if (!string.IsNullOrWhiteSpace(stmt.StatementText))
             body.Children.Add(SqlBlock(stmt.StatementText));
 
-        var triage = CreateTriageSummaryCard(stmt, includeMemoryGrant: false);
+        var triage = CreateTriageSummaryCard(stmt, inCard: true);
         if (triage != null)
             body.Children.Add(triage);
 
@@ -130,8 +130,7 @@ internal static partial class AdviceContentBuilder
     }
 
     /// <summary>
-    /// The two facts with nowhere better to live: why the statement went serial, and the grant
-    /// when the triage band did not already take it.
+    /// The two facts with nowhere better to live: why the statement went serial, and the grant.
     /// </summary>
     private static void AddDetailLines(StackPanel body, StatementResult stmt, AnalysisResult analysis)
     {
@@ -146,8 +145,8 @@ internal static partial class AdviceContentBuilder
                     grant.GrantedKB, server.MaxServerMemoryMB ?? 0, server.PhysicalMemoryMB, server.IsAzure)
                 : null;
             var context = share == null ? "" : $", {share}";
-            /* The grant in full, coloured by the same utilisation verdict the triage band gives
-               it — which is why the band is told to leave it alone: one grant, said once. */
+            /* The grant in full, coloured by its utilisation. The triage band is told to leave it
+               alone: one grant, said once. */
             body.Children.Add(DetailLine(
                 "Memory grant: ",
                 $"{TextFormatter.FormatMemoryGrantKB(grant.GrantedKB)} granted, "
@@ -189,7 +188,7 @@ internal static partial class AdviceContentBuilder
     /// No icons — the chip already carries the severity in colour and in a word, and a glyph in
     /// front of it would be a third encoding of the same fact.
     /// </summary>
-    private static Border FindingRow(Finding finding)
+    private static StackPanel FindingRow(Finding finding)
     {
         var w = finding.Warning;
         var brush = SeverityBrush(w.Severity);
@@ -221,19 +220,20 @@ internal static partial class AdviceContentBuilder
                 : $"suppressed: {w.SuppressionReason}");
         if (MetricFormatter.ShowsBenefit(w.MaxBenefitPercent))
             tags.Add($"up to {FormatBenefit(w.MaxBenefitPercent!.Value)}% benefit");
-        if (tags.Count > 0)
+        foreach (var tag in tags)
         {
             head.Children.Add(new SelectableTextBlock
             {
-                Text = string.Join("  ·  ", tags),
+                Text = tag,
                 FontSize = 11,
                 Foreground = QuietTextBrush,
                 TextWrapping = TextWrapping.Wrap,
-                Margin = new Avalonia.Thickness(0, 0, 0, 4)
+                Margin = new Avalonia.Thickness(0, 0, 12, 4)
             });
         }
 
-        var panel = new StackPanel();
+        /* The space above is what keeps one finding apart from the next. */
+        var panel = new StackPanel { Margin = new Avalonia.Thickness(0, 12, 0, 0) };
         panel.Children.Add(head);
 
         if (!string.IsNullOrWhiteSpace(w.Message))
@@ -253,14 +253,7 @@ internal static partial class AdviceContentBuilder
             panel.Children.Add(fix);
         }
 
-        return new Border
-        {
-            BorderBrush = brush,
-            BorderThickness = new Avalonia.Thickness(2, 0, 0, 0),
-            Padding = new Avalonia.Thickness(8, 2, 0, 2),
-            Margin = new Avalonia.Thickness(0, 6, 0, 0),
-            Child = panel
-        };
+        return panel;
     }
 
     /// <summary>
