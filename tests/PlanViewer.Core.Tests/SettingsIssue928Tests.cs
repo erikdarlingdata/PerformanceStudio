@@ -1,0 +1,437 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json.Nodes;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
+using Avalonia.Threading; // Dispatcher.UIThread.RunJobs, see HeadlessUi's class doc for why
+using Avalonia.VisualTree;
+using PlanViewer.App;
+using PlanViewer.App.Dialogs;
+using PlanViewer.App.Services;
+using PlanViewer.Core.Services;
+
+namespace PlanViewer.Core.Tests;
+
+/// <summary>
+/// #928: five faults in settings. A second instance put old values back, Indentation Size took
+/// any value, a bad database colour stopped Save without a word, an emptied number box saved the
+/// built-in default, and the MCP description sat out of line.
+///
+/// <para>The other instance is played by writing the settings file directly, which is all another
+/// process can do to this one.</para>
+/// </summary>
+[Collection("SettingsFileStore serial")]
+public class SettingsIssue928Tests
+{
+    // ── two instances ─────────────────────────────────────────────────────
+
+    [Fact]
+    public void ASecondarysSaveKeepsWhatTheOwnerChanged()
+    {
+        WithSettingsFile("""{"query_store_top_limit":25,"query_store_slicer_days":30}""", () =>
+        {
+            SingleInstance.IsSecondaryInstance = true;
+            var mine = AppSettingsService.Load();
+
+            OtherInstanceSets("query_store_top_limit", 40);
+            var first = TempPlanPath("first");
+            AppSettingsService.AddRecentPlan(mine, first);
+            AppSettingsService.Save(mine);
+
+            Assert.Equal(40, (int)OnDisk()["query_store_top_limit"]!);
+            Assert.Equal([first], Strings("recent_plans"));
+
+            /* Again: what the save wrote must not become what this process counts as its own,
+               or the next save puts its stale 25 back. */
+            OtherInstanceSets("query_store_slicer_days", 7);
+            var second = TempPlanPath("second");
+            AppSettingsService.AddRecentPlan(mine, second);
+            AppSettingsService.Save(mine);
+
+            Assert.Equal(40, (int)OnDisk()["query_store_top_limit"]!);
+            Assert.Equal(7, (int)OnDisk()["query_store_slicer_days"]!);
+            Assert.Equal([second, first], Strings("recent_plans"));
+        });
+    }
+
+    [Fact]
+    public void AnOwnersTabSaveKeepsWhatTheSecondaryChanged()
+    {
+        WithSettingsFile("""{"query_store_top_limit":25,"query_store_slicer_days":30}""", () =>
+        {
+            var mine = AppSettingsService.Load();
+
+            OtherInstanceSets("query_store_top_limit", 40);
+            mine.OpenTabs = ["C:\\one.sql"];
+            AppSettingsService.Save(mine);
+
+            Assert.Equal(40, (int)OnDisk()["query_store_top_limit"]!);
+            Assert.Equal(["C:\\one.sql"], Strings("open_tabs"));
+
+            OtherInstanceSets("query_store_slicer_days", 7);
+            mine.OpenTabs.Add("C:\\two.sql");
+            AppSettingsService.Save(mine);
+
+            Assert.Equal(40, (int)OnDisk()["query_store_top_limit"]!);
+            Assert.Equal(7, (int)OnDisk()["query_store_slicer_days"]!);
+            Assert.Equal(["C:\\one.sql", "C:\\two.sql"], Strings("open_tabs"));
+        });
+    }
+
+    [Fact]
+    public void AValueThisProcessChangesAndChangesBackIsWrittenBothTimes()
+    {
+        WithSettingsFile("""{"query_store_top_limit":25}""", () =>
+        {
+            var mine = AppSettingsService.Load();
+
+            mine.QueryStoreTopLimit = 50;
+            AppSettingsService.Save(mine);
+            Assert.Equal(50, (int)OnDisk()["query_store_top_limit"]!);
+
+            mine.QueryStoreTopLimit = 25;
+            AppSettingsService.Save(mine);
+            Assert.Equal(25, (int)OnDisk()["query_store_top_limit"]!);
+        });
+    }
+
+    [Fact]
+    public void ASettingChangedToNullLeavesTheFile()
+    {
+        WithSettingsFile("""{"format_options":{"IndentationSize":2}}""", () =>
+        {
+            var mine = AppSettingsService.Load();
+            mine.FormatOptions = null;
+            AppSettingsService.Save(mine);
+
+            Assert.False(OnDisk().ContainsKey("format_options"));
+        });
+    }
+
+    [Fact]
+    public void APropertyThisBuildDoesNotKnowIsKept()
+    {
+        WithSettingsFile("""{"from_a_newer_version":{"a":[1,2]},"query_store_top_limit":25}""", () =>
+        {
+            var mine = AppSettingsService.Load();
+            mine.QueryStoreTopLimit = 50;
+            AppSettingsService.Save(mine);
+
+            Assert.Equal("""{"a":[1,2]}""", OnDisk()["from_a_newer_version"]?.ToJsonString());
+            Assert.Equal(50, (int)OnDisk()["query_store_top_limit"]!);
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheOldOpenPlansKeyLeavesTheFileAndItsListStays(bool secondary)
+    {
+        WithSettingsFile("""{"open_plans":["C:\\old.sqlplan"]}""", () =>
+        {
+            SingleInstance.IsSecondaryInstance = secondary;
+            AppSettingsService.Save(AppSettingsService.Load());
+
+            Assert.False(OnDisk().ContainsKey("open_plans"));
+            Assert.Equal(["C:\\old.sqlplan"], Strings("open_tabs"));
+        });
+    }
+
+    [Fact]
+    public void AValueLoadBroughtIntoRangeIsWrittenByTheNextSave()
+    {
+        WithSettingsFile("""{"query_store_top_limit":9999}""", () =>
+        {
+            AppSettingsService.Save(AppSettingsService.Load());
+
+            Assert.Equal(200, (int)OnDisk()["query_store_top_limit"]!);
+        });
+    }
+
+    // ── format options ────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("IndentationSize", 2000000000, 16)]
+    [InlineData("IndentationSize", -3, 0)]
+    [InlineData("SqlVersion", 9999, 170)]
+    [InlineData("SqlVersion", 1, 80)]
+    public void AStoredFormatNumberOutsideItsLimitsIsBroughtInside(string name, int stored, int expected)
+    {
+        WithSettingsFile("{\"format_options\":{\"" + name + "\":" + stored + "}}", () =>
+        {
+            var options = AppSettingsService.Load().FormatOptions!;
+
+            Assert.Equal(expected, name == "IndentationSize" ? options.IndentationSize : options.SqlVersion);
+        });
+    }
+
+    [Fact]
+    public void IndentationSizeIsABoundedNumberBox()
+    {
+        WithSettingsFile("{}", () => HeadlessUi.Run(() =>
+        {
+            var window = OpenSettings(2);
+            var box = IndentationBox(window);
+
+            Assert.Equal(0m, box.Minimum);
+            Assert.Equal(16m, box.Maximum);
+            Assert.Equal(4m, box.Value);
+
+            box.Value = 8;
+            Dispatcher.UIThread.RunJobs();
+
+            Press(window, "SaveButton");
+            Assert.Equal(8, (int)OnDisk()["format_options"]!["IndentationSize"]!);
+        }));
+    }
+
+    [Fact]
+    public void TheIndentationBoxFollowsRevertAndKeepsItsValueWhenEmptied()
+    {
+        WithSettingsFile("""{"format_options":{"IndentationSize":7}}""", () => HeadlessUi.Run(() =>
+        {
+            var window = OpenSettings(2);
+            var box = IndentationBox(window);
+            Assert.Equal(7m, box.Value);
+
+            var revert = Detail(window).GetLogicalDescendants().OfType<Button>()
+                .Single(b => b.Content as string == "Revert Format to Defaults");
+            revert.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(4m, box.Value);
+
+            Empty(box);
+            LeaveFor(window, "CancelButton");
+            Assert.Equal(4m, box.Value);
+
+            Press(window, "SaveButton");
+            Assert.Equal(4, (int)OnDisk()["format_options"]!["IndentationSize"]!);
+        }));
+    }
+
+    // ── a bad colour ──────────────────────────────────────────────────────
+
+    [Fact]
+    public void ABadColourIsNamedBesideSaveAndItsBoxIsScrolledTo()
+    {
+        var colors = AppSettingsService.DefaultTopDbColors.ToList();
+        colors[17] = "zzz";
+        var json = new JsonObject
+        {
+            ["multi_qs_top_db_count"] = 20,
+            ["multi_qs_top_db_colors"] = new JsonArray(colors.Select(c => (JsonNode?)c).ToArray()),
+        }.ToJsonString();
+
+        WithSettingsFile(json, () => HeadlessUi.Run(() =>
+        {
+            var window = OpenSettings(1); // Save from another section
+            try
+            {
+                Press(window, "SaveButton");
+                window.UpdateLayout();
+
+                Assert.True(window.IsVisible);
+                var error = window.FindControl<TextBlock>("SaveErrorText")!;
+                Assert.True(error.IsVisible, "the refusal must be said");
+                Assert.Contains("#18", error.Text);
+                Assert.Contains("zzz", error.Text);
+                Assert.Contains("#4E79A7", error.Text);
+
+                var box = Detail(window).GetLogicalDescendants().OfType<TextBox>().Single(t => t.Text == "zzz");
+                var scroller = box.FindAncestorOfType<ScrollViewer>()!;
+                var top = box.TranslatePoint(new Point(0, 0), scroller)!.Value.Y;
+                Assert.InRange(top, 0, scroller.Bounds.Height - box.Bounds.Height);
+            }
+            finally
+            {
+                CloseWithoutPrompting(window);
+            }
+        }));
+    }
+
+    // ── an emptied number box ─────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("Default history length (days)", 0, "query_store_slicer_days", 40, "4")]
+    [InlineData("Top elements limit", 0, "query_store_top_limit", 40, "4")]
+    [InlineData("Number of top databases", 0, "multi_qs_top_db_count", 12, "1")]
+    [InlineData("Max plans shown in colour (the rest are grey)", 1, "query_history_max_plans", 5, null)]
+    public void AnEmptiedNumberBoxKeepsItsValue(
+        string label, int section, string property, int stored, string? halfDeleted)
+    {
+        WithSettingsFile($$"""{"{{property}}":{{stored}}}""", () => HeadlessUi.Run(() =>
+        {
+            var window = OpenSettings(section);
+            var box = NumberBox(window, label);
+
+            // Backspaced digit by digit, so a shorter number is there for a moment.
+            Empty(box, halfDeleted);
+            LeaveFor(window, "CancelButton");
+            Assert.Equal(stored, box.Value);
+
+            // And emptied with Enter pressed straight away, so the box never loses the focus.
+            Empty(box);
+            Press(window, "SaveButton");
+
+            Assert.Equal(stored, (int)OnDisk()[property]!);
+        }));
+    }
+
+    [Fact]
+    public void AnEmptiedPortBoxKeepsItsValue()
+    {
+        var path = SettingsFile.Path;
+        var before = File.Exists(path) ? File.ReadAllText(path) : null;
+        try
+        {
+            File.WriteAllText(path, """{"mcp_enabled":false,"mcp_port":5200}""");
+            WithSettingsFile("{}", () => HeadlessUi.Run(() =>
+            {
+                var window = OpenSettings(3);
+                var box = NumberBox(window, "Port");
+
+                Empty(box, "520");
+                LeaveFor(window, "CancelButton");
+                Assert.Equal(5200m, box.Value);
+
+                Empty(box);
+                Press(window, "SaveButton");
+
+                Assert.Equal(5200, (int)SettingsFile.Read()["mcp_port"]!);
+            }));
+        }
+        finally
+        {
+            if (before == null)
+                File.Delete(path);
+            else
+                File.WriteAllText(path, before);
+        }
+    }
+
+    // ── the MCP description ───────────────────────────────────────────────
+
+    [Fact]
+    public void TheMcpDescriptionStartsAtTheLeftLikeTheRest()
+    {
+        WithSettingsFile("{}", () => HeadlessUi.Run(() =>
+        {
+            var window = OpenSettings(3);
+            try
+            {
+                var description = Detail(window).GetLogicalDescendants().OfType<TextBlock>()
+                    .Single(t => t.Text?.StartsWith("Lets an AI assistant", StringComparison.Ordinal) == true);
+
+                Assert.Equal(0, description.Bounds.X);
+            }
+            finally
+            {
+                CloseWithoutPrompting(window);
+            }
+        }));
+    }
+
+    // ── plumbing ──────────────────────────────────────────────────────────
+
+    private static void WithSettingsFile(string json, Action body)
+    {
+        var path = AppSettingsService.SettingsFilePath;
+        try
+        {
+            AppSettingsService.Invalidate();
+            File.WriteAllText(path, json);
+            body();
+        }
+        finally
+        {
+            SingleInstance.IsSecondaryInstance = false;
+            File.Delete(path);
+            AppSettingsService.Invalidate();
+        }
+    }
+
+    private static JsonObject OnDisk() =>
+        JsonNode.Parse(File.ReadAllText(AppSettingsService.SettingsFilePath))!.AsObject();
+
+    private static List<string> Strings(string property) =>
+        OnDisk()[property]!.AsArray().Select(n => (string)n!).ToList();
+
+    private static void OtherInstanceSets(string property, JsonNode value)
+    {
+        var onDisk = OnDisk();
+        onDisk[property] = value;
+        File.WriteAllText(AppSettingsService.SettingsFilePath, onDisk.ToJsonString());
+    }
+
+    private static string TempPlanPath(string name) =>
+        Path.GetFullPath(Path.Combine(Path.GetTempPath(), $"issue928-{name}.sqlplan"));
+
+    private static SettingsWindow OpenSettings(int section)
+    {
+        var window = new SettingsWindow(AppSettingsService.Load());
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        window.FindControl<ListBox>("SectionList")!.SelectedIndex = section;
+        Dispatcher.UIThread.RunJobs();
+        window.UpdateLayout();
+        Dispatcher.UIThread.RunJobs();
+        return window;
+    }
+
+    private static Control Detail(SettingsWindow window) =>
+        (Control)window.FindControl<ContentControl>("DetailPanel")!.Content!;
+
+    private static NumericUpDown NumberBox(SettingsWindow window, string label) =>
+        Detail(window).GetLogicalDescendants().OfType<TextBlock>()
+            .Single(t => t.Text == label)
+            .GetLogicalParent()!.GetLogicalChildren().OfType<NumericUpDown>().Single();
+
+    private static NumericUpDown IndentationBox(SettingsWindow window)
+    {
+        var boxes = window.GetVisualDescendants().OfType<NumericUpDown>().ToList();
+        Assert.True(boxes.Count == 1, $"Indentation Size should be the one number box, found {boxes.Count}");
+        return boxes[0];
+    }
+
+    /// <summary>Focuses the box and deletes its text, by way of <paramref name="halfDeleted"/> if given.</summary>
+    private static void Empty(NumericUpDown box, string? halfDeleted = null)
+    {
+        var text = box.GetVisualDescendants().OfType<TextBox>().Single();
+        Assert.True(text.Focus(), "the box takes the focus");
+        Dispatcher.UIThread.RunJobs();
+
+        if (halfDeleted != null)
+        {
+            text.Text = halfDeleted;
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        text.Text = "";
+        Dispatcher.UIThread.RunJobs();
+        Assert.Null(box.Value);
+    }
+
+    private static void LeaveFor(SettingsWindow window, string button)
+    {
+        Assert.True(window.FindControl<Button>(button)!.Focus());
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static void Press(SettingsWindow window, string button)
+    {
+        window.FindControl<Button>(button)!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static void CloseWithoutPrompting(SettingsWindow window)
+    {
+        typeof(SettingsWindow)
+            .GetField("_isDirty", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .SetValue(window, false);
+        window.Close();
+    }
+}
