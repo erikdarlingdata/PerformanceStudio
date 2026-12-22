@@ -63,12 +63,17 @@ public partial class QueryStoreOverviewControl : UserControl
         if (dbHourData.Count == 0) return;
 
         /* The bar's buckets in the range the waits were read for, so the quiet hours at its edges
-           show as they do on the bar, and the step is the bar's (#911). The waits' own hours give
+           show as they do on the bar, and the steps are the bar's (#911). The waits' own hours give
            the step only when the bar has no buckets. */
         var waitHours = dbHourData.Select(x => x.Hour).Distinct().ToList();
-        var step = OverviewTimeSlicer.Step ?? QueryStoreTimeline.BucketStep(waitHours);
+        var stepAt = OverviewTimeSlicer.StepAt;
+        if (stepAt == null)
+        {
+            var guess = QueryStoreTimeline.BucketStep(waitHours);
+            stepAt = _ => guess;
+        }
         var axisHours = waitHours.Union(OverviewTimeSlicer.BucketStartsIn(_waitRange.Start, _waitRange.End));
-        var allHours = QueryStoreTimeline.FillGaps(axisHours, h => h, h => h, step);
+        var allHours = QueryStoreTimeline.FillGaps(axisHours, h => h, h => h, stepAt);
         var n = allHours.Count;
         if (n == 0) return;
 
@@ -114,7 +119,8 @@ public partial class QueryStoreOverviewControl : UserControl
                     othersTotal += item.Total;
             }
 
-            var hourText = TimeRangeSlicerControl.BucketRangeText(hour, step, _serverOffset);
+            var length = QueryStoreTimeline.BucketLength(hour, i + 1 < n ? allHours[i + 1] : null, stepAt);
+            var hourText = TimeRangeSlicerControl.BucketRangeText(hour, length, _serverOffset);
             double y = paddingTop + chartH; // bottom
             var x = i * stepX;
 

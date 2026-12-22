@@ -269,12 +269,18 @@ public partial class QueryStoreGridControl : UserControl
 
     /// <summary>
     /// A spreadsheet reads a pasted cell that starts with one of <c>= + - @</c> as a formula, and
-    /// looks past leading white space. Query text often starts with a comment, so such a cell gets
-    /// the apostrophe that marks text there. A number stays a number.
+    /// looks past leading white space, control characters and a byte order mark. Query text often
+    /// starts with a comment, so such a cell gets the apostrophe that marks text there. A number
+    /// stays a number.
     /// </summary>
     private static string KeepAsText(string value)
     {
-        var start = value.AsSpan().TrimStart();
+        var skipped = 0;
+        while (skipped < value.Length
+            && (char.IsWhiteSpace(value[skipped]) || char.IsControl(value[skipped]) || value[skipped] == '\uFEFF'))
+            skipped++;
+
+        var start = value.AsSpan(skipped);
         return start.Length > 0 && start[0] is '=' or '+' or '-' or '@'
             && !double.TryParse(start, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.CurrentCulture, out _)
                 ? "'" + value
