@@ -48,11 +48,18 @@ public class QueryStoreGroupedPlanRow
 }
 
 /// <summary>
-/// Complete result of a grouped fetch. Contains intermediate-level rows (per plan_hash)
-/// and leaf-level rows (per query_id/plan_id).
+/// Complete result of a grouped fetch. Contains group-level totals, intermediate-level rows
+/// (per plan_hash or query_hash) and leaf-level rows (per query_id/plan_id).
 /// </summary>
 public class QueryStoreGroupedResult
 {
+    /// <summary>
+    /// Group rows: one per query_hash or module, with the totals of every plan of the group that
+    /// passed the filters. <see cref="IntermediateRows"/> holds the top 5 children only, so a
+    /// group's totals cannot be summed from them.
+    /// </summary>
+    public List<QueryStoreGroupedPlanRow> GroupRows { get; set; } = new();
+
     /// <summary>
     /// Intermediate rows: one per (query_hash, plan_hash) or (module, query_hash).
     /// These carry the aggregated metrics for that group.

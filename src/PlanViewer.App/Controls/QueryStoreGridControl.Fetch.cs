@@ -337,6 +337,7 @@ public partial class QueryStoreGridControl : UserControl
 
             if (allPlanIds.Count == 0) return;
 
+            var planDurationsMs = new Dictionary<long, double>();
             var planWaits = await QueryStoreService.FetchPlanWaitStatsAsync(
                 _connectionString, startUtc, endUtc, allPlanIds, ct);
             if (ct.IsCancellationRequested) return;
@@ -358,7 +359,7 @@ public partial class QueryStoreGridControl : UserControl
 
             // 2. Consolidate upward through the hierarchy
             foreach (var root in _groupedRootRows)
-                ConsolidateWaitProfileUpward(root);
+                ConsolidateWaitProfileUpward(root, planDurationsMs);
 
             UpdateWaitBarMode();
         }
@@ -371,13 +372,14 @@ public partial class QueryStoreGridControl : UserControl
     /// For each parent: merges all children's RawWaitCategories by summing WaitRatio
     /// per category, then builds a new WaitProfile from the merged totals.
     /// </summary>
-    private static void ConsolidateWaitProfileUpward(QueryStoreRow parent)
+    private static void ConsolidateWaitProfileUpward(
+        QueryStoreRow parent, IReadOnlyDictionary<long, double> planDurationsMs)
     {
         if (parent.Children.Count == 0) return;
 
         // Recurse first so children are consolidated before we merge them
         foreach (var child in parent.Children)
-            ConsolidateWaitProfileUpward(child);
+            ConsolidateWaitProfileUpward(child, planDurationsMs);
 
         // Merge all children's raw wait categories by summing WaitRatio per category
         var merged = parent.Children
