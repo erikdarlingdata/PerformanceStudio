@@ -2,6 +2,7 @@ using System.Diagnostics;
 using PlanViewer.Cli.ReplSurface;
 using PlanViewer.Core.Interfaces;
 using PlanViewer.Core.Services;
+using Repl;
 using Repl.Mcp;
 
 namespace PlanViewer.Core.Tests;
@@ -44,6 +45,32 @@ public sealed class McpPlanPathPolicyTests
                 TimeSpan.FromMilliseconds(20)));
 
         Assert.Contains("timed out", exception.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // What the client is told, through the command: each failure has its own code, and neither says
+    // that the path was refused, because no path was looked at.
+    [Fact]
+    public async Task PlanOpen_WithRootsThatNeverAnswer_AnswersRootsTimeout()
+    {
+        var answer = await OpenThroughTheCommand(
+            new HangingClientRoots(),
+            rootsTimeout: TimeSpan.FromMilliseconds(20));
+
+        Assert.Equal("roots_timeout", answer.Code);
+        Assert.NotEqual(McpPlanPathPolicy.RefusedMessage, answer.Message);
+    }
+
+    [Fact]
+    public async Task PlanOpen_WithRootsThatCannotBeRead_AnswersRootsUnavailable()
+    {
+        var log = new StringWriter();
+
+        var answer = await OpenThroughTheCommand(new FailingClientRoots(), log);
+
+        Assert.Equal("roots_unavailable", answer.Code);
+        Assert.Equal("Could not read the MCP client's roots.", answer.Message);
+        // The client is not told why, so the log has to be.
+        Assert.Contains("The client answered with an error.", log.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -475,6 +502,43 @@ public sealed class McpPlanPathPolicyTests
 
             Directory.Delete(Root, recursive: true);
         }
+    }
+
+    // A plan that is there to open, so that only the roots can be the reason it is not.
+    private static async Task<IReplResult> OpenThroughTheCommand(
+        IMcpClientRoots roots,
+        TextWriter? errorLog = null,
+        TimeSpan? rootsTimeout = null)
+    {
+        var catalog = new InMemoryPlanCatalog();
+        var module = new PlanReplModule(catalog, new PlanOperations(catalog))
+        {
+            ErrorLog = errorLog ?? TextWriter.Null
+        };
+        var path = Path.Combine(AppContext.BaseDirectory, "Plans", "row_goal_plan.sqlplan");
+        Assert.True(File.Exists(path), $"Plan not found: {path}");
+
+        var answer = await module.OpenAsync(
+            path,
+            roots,
+            TestContext.Current.CancellationToken,
+            rootsTimeout);
+
+        Assert.Empty(catalog.GetAllSessions());
+        return Assert.IsAssignableFrom<IReplResult>(answer);
+    }
+
+    private sealed class FailingClientRoots : IMcpClientRoots
+    {
+        public bool IsSupported => true;
+        public bool HasSoftRoots => false;
+        public IReadOnlyList<McpClientRoot> Current => [];
+
+        public ValueTask<IReadOnlyList<McpClientRoot>> GetAsync(CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("The client answered with an error.");
+
+        public void SetSoftRoots(IEnumerable<McpClientRoot> roots) => throw new NotSupportedException();
+        public void ClearSoftRoots() => throw new NotSupportedException();
     }
 
     private sealed class HangingClientRoots : IMcpClientRoots

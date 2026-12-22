@@ -35,6 +35,7 @@
     <Compile Include="..\PlanViewer.Core\Services\PlanAnalyzer.Detection.cs" Link="Core\Services\PlanAnalyzer.Detection.cs" />
     <Compile Include="..\PlanViewer.Core\Services\PlanAnalyzer.Timing.cs" Link="Core\Services\PlanAnalyzer.Timing.cs" />
     <Compile Include="..\PlanViewer.Core\Services\PlanAnalyzer.Helpers.cs" Link="Core\Services\PlanAnalyzer.Helpers.cs" />
+    <Compile Include="..\PlanViewer.Core\Services\FiniteNumber.cs" Link="Core\Services\FiniteNumber.cs" />
     <Compile Include="..\PlanViewer.Core\Services\RowEstimateHelper.cs" Link="Core\Services\RowEstimateHelper.cs" />
     <Compile Include="..\PlanViewer.Core\Services\OperatorCostNote.cs" Link="Core\Services\OperatorCostNote.cs" />
     <Compile Include="..\PlanViewer.Core\Services\PlanRowAccuracy.cs" Link="Core\Services\PlanRowAccuracy.cs" />

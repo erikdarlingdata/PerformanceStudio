@@ -273,7 +273,7 @@ public static class BenefitScorer
             // subtree cost is the statement cost, not its own, so that figure is no benefit (#741).
             var childCost = node.Children.Sum(c => c.EstimatedTotalSubtreeCost);
             var benefit = childCost / stmt.StatementSubTreeCost * 100;
-            warning.MaxBenefitPercent = Math.Round(Math.Min(100, benefit), 1);
+            warning.MaxBenefitPercent = Math.Round(Math.Clamp(benefit, 0, 100), 1);
         }
     }
 
@@ -297,7 +297,7 @@ public static class BenefitScorer
             else if (!innerChild.HasActualStats && stmt.StatementSubTreeCost > 0 && !innerChild.CostCapped)
             {
                 var benefit = innerChild.EstimatedTotalSubtreeCost / stmt.StatementSubTreeCost * 100;
-                warning.MaxBenefitPercent = Math.Round(Math.Min(100, benefit), 1);
+                warning.MaxBenefitPercent = Math.Round(Math.Clamp(benefit, 0, 100), 1);
             }
         }
     }
