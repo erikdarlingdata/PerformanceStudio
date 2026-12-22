@@ -88,6 +88,11 @@ class Program
         BuildAvaloniaApp()
             .StartWithClassicDesktopLifetime(effectiveArgs);
 
+        /* The owner's socket folder under /tmp, where it had one, goes with it (#881). While the slot
+           is still held, so that no new owner is using it. */
+        if (_singleInstanceSlot != null)
+            SingleInstance.RemoveShortSocketFolder();
+
         // Reached only at app shutdown. Statics are GC roots, so the field alone keeps the
         // owner's mutex handle alive; this read exists to say out loud that the handle's
         // LIFETIME is the point (and to keep the field from reading as write-only).

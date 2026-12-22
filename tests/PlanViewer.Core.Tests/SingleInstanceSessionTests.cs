@@ -33,6 +33,7 @@ public class SingleInstanceSessionTests
     private const string SendRole = "send";
     private const string ServeRole = "serve";
     private const string ReleasedBuildRole = "released-build";
+    private const string ShareLockRole = "share-lock";
 
     [Fact]
     public void ASlotHeldInAnotherSessionIsSeenAndIsFreeAgainAfterACrash()
@@ -184,6 +185,29 @@ public class SingleInstanceSessionTests
         Assert.Equal($"received={SingleInstance.ActivateSentinel}", other.ReadReport(".line"));
     }
 
+    /// <summary>
+    /// The real lock call, against a lock that another process shares. Another process, because on
+    /// a network file system the locks of one process never conflict (#881).
+    /// </summary>
+    [Fact]
+    public void OffWindowsTheLockCallSaysWouldBlockWhileAnotherProcessHoldsTheFile()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no flock");
+        using var own = new OwnFolder();
+        var path = Path.Combine(own.Path, "lock");
+        using var other = SecondProcess.Start(ShareLockRole, path, own, newSession: false);
+        other.ReadReport();
+
+        // Opened shared, as the other process opened it: only an exclusive lock conflicts with that.
+        using var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+        Assert.Equal(OperatingSystem.IsLinux() ? 11 : 35, SingleInstance.TakeLock(file.SafeFileHandle));
+
+        // Alone on the file it gets the lock, and asking again for a lock it holds changes nothing.
+        other.Kill();
+        Assert.Equal(0, SingleInstance.TakeLock(file.SafeFileHandle));
+        Assert.Equal(0, SingleInstance.TakeLock(file.SafeFileHandle));
+    }
+
     /* ---- Where a part cannot be used ------------------------------------------------ */
 
     [Theory]
@@ -319,6 +343,17 @@ public class SingleInstanceSessionTests
 
         var name = Environment.GetEnvironmentVariable(NameVariable)!;
         var reportPath = Environment.GetEnvironmentVariable(ReportVariable)!;
+
+        if (role == ShareLockRole)
+        {
+            // The name is the file's path here.
+            using var shared = new FileStream(name, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
+            Report(reportPath, "holding");
+
+            // Holds its lock until the test kills this process.
+            Thread.Sleep(TimeSpan.FromSeconds(60));
+            return;
+        }
 
         // The harness gave this process a settings folder of its own. These roles need the app's
         // default one instead, which the parent moved by XDG_DATA_HOME.

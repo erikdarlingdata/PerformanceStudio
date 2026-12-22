@@ -428,6 +428,34 @@ internal static class SingleInstance
         return $"/tmp/SQLPerformanceStudio-{GetEffectiveUserId()}/{Convert.ToHexString(hash, 0, 8)}";
     }
 
+    /// <summary>
+    /// Off Windows, for the owner of the slot as it exits: removes its socket and the folder under
+    /// /tmp that a long settings path gave it (see <see cref="PipeAddress"/>), unless something else
+    /// is in that folder. The per-user folder above it stays. Nothing happens where the socket is
+    /// beside the lock file, or where the folder cannot be used. A full instance that runs without
+    /// the slot and serves the same socket makes it again, see <see cref="ListenAsync"/>.
+    /// </summary>
+    internal static void RemoveShortSocketFolder(string? folder = null)
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        try
+        {
+            folder ??= UserFolder();
+            var address = PipeAddress(PipeName, folder);
+            if (address == Path.Combine(folder, SocketFileName))
+                return;
+
+            File.Delete(address);
+            Directory.Delete(Path.GetDirectoryName(address)!);
+        }
+        catch (Exception)
+        {
+            // The app is closing. An empty folder left under /tmp costs nothing.
+        }
+    }
+
     [DllImport("libc", EntryPoint = "geteuid")]
     private static extern uint GetEffectiveUserId();
 
