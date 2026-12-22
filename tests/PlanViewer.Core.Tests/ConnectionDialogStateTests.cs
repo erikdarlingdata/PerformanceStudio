@@ -458,22 +458,140 @@ public class ConnectionDialogStateTests
         });
     }
 
-    [Fact]
-    public void APickedNameLandsInTheBoxAndIsTheDatabaseReturned()
+    [Theory]
+    [InlineData("", "master")]
+    [InlineData("jitdb", "jitdb")]
+    public void APickIsWhatConnectOpensAndNeverWhatItConnectsThroughOrSaves(string typed, string through)
     {
         WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
         {
             var opened = Record(dialog);
+            if (typed.Length > 0)
+                Box(dialog, "DatabaseInputBox").Text = typed;
             Press(dialog, "TestButton");
 
             PickDatabase(dialog, "Sales");
             Assert.Equal("Sales", Box(dialog, "DatabaseInputBox").Text);
             Press(dialog, "ConnectButton");
 
-            Assert.Equal(["master", "Sales"], opened);
+            Assert.Equal([through, through], opened);
             Assert.Equal("Sales", dialog.ResultDatabase);
-            Assert.Equal("Sales", dialog.ResultConnection!.DatabaseName);
+            Assert.Equal(typed.Length > 0 ? typed : null, dialog.ResultConnection!.DatabaseName);
+            Assert.Equal(typed.Length > 0 ? [typed, "master", "Other", "Sales"] : ["master", "Other", "Sales"],
+                dialog.ResultDatabases);
         });
+    }
+
+    [Fact]
+    public void AfterABadNameTheListStillOpensAndAPickConnectsThroughTheListedName()
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
+        {
+            var opened = new List<string>();
+            dialog.ListDatabasesAsync = text =>
+            {
+                opened.Add(new SqlConnectionStringBuilder(text).InitialCatalog);
+                return opened[^1] == "bad"
+                    ? Task.FromException<List<string>>(new InvalidOperationException("no"))
+                    : Task.FromResult(new List<string> { "master", "Other", "Sales" });
+            };
+            Press(dialog, "TestButton");
+            Box(dialog, "DatabaseInputBox").Text = "bad";
+            Press(dialog, "ConnectButton");
+            Assert.True(dialog.IsVisible);
+            Assert.True(dialog.FindControl<Button>("DatabaseDropdownButton")!.IsEnabled);
+
+            PickDatabase(dialog, "Sales");
+            Press(dialog, "ConnectButton");
+
+            Assert.Equal(["master", "bad", "master"], opened);
+            Assert.Equal("Sales", dialog.ResultDatabase);
+            Assert.Null(dialog.ResultConnection!.DatabaseName);
+        });
+    }
+
+    [Theory]
+    [InlineData("TestButton")]
+    [InlineData("ConnectButton")]
+    public void AShownDatabaseTheServerDoesNotHaveIsSaidBeforeConnectCloses(string button)
+    {
+        var credentials = new InMemoryCredentialService();
+
+        WithDialog(credentials, [], dialog =>
+        {
+            Box(dialog, "ServerNameBox").Text = "srv";
+            dialog.FindControl<ComboBox>("AuthTypeBox")!.SelectedIndex = 1;
+            Box(dialog, "LoginBox").Text = "sa";
+            Box(dialog, "PasswordBox").Text = "password";
+            Assert.Equal("Gone", Box(dialog, "DatabaseInputBox").Text);
+
+            Press(dialog, button);
+
+            Assert.True(dialog.IsVisible);
+            Assert.Null(dialog.ResultConnection);
+            Assert.Equal("Gone was not found on this server. Connect will open master.",
+                dialog.FindControl<TextBlock>("StatusText")!.Text);
+            Assert.Equal("", Box(dialog, "DatabaseInputBox").Text);
+            Assert.Empty(new ConnectionStore().Load());
+            Assert.Null(credentials.GetCredential("srv"));
+
+            Press(dialog, "ConnectButton");
+
+            Assert.False(dialog.IsVisible);
+            Assert.Equal("master", dialog.ResultDatabase);
+            Assert.Single(new ConnectionStore().Load());
+        }, currentDatabase: "Gone", currentServer: "srv");
+    }
+
+    [Fact]
+    public void ABoxEmptiedBeforeConnectStillOpensMasterWhenTypedInWhileItConnects()
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
+        {
+            var answer = new TaskCompletionSource<List<string>>();
+            dialog.ListDatabasesAsync = _ => answer.Task;
+            Box(dialog, "DatabaseInputBox").Text = "";
+            Press(dialog, "ConnectButton");
+
+            Box(dialog, "DatabaseInputBox").Text = "Mine";
+            answer.SetResult(["master", "Other"]);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal("master", dialog.ResultDatabase);
+        }, currentDatabase: "Other", currentServer: "srv");
+    }
+
+    [Theory]
+    [InlineData("Sa", "Sales")]
+    [InlineData("oth", "Other")]
+    [InlineData("zzz", "master")]
+    public void TheListOpensOnTheFirstNameThatStartsWithTheText(string typed, string expected)
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
+        {
+            Press(dialog, "TestButton");
+            Box(dialog, "DatabaseInputBox").Text = typed;
+
+            Press(dialog, "DatabaseDropdownButton");
+
+            Assert.Equal(expected, Databases(dialog).SelectedItem);
+            Assert.Equal(typed, Box(dialog, "DatabaseInputBox").Text);
+        });
+    }
+
+    [Theory]
+    [InlineData(4060, false, true)]
+    [InlineData(916, false, true)]
+    [InlineData(4060, true, false)]
+    [InlineData(18456, false, false)]
+    [InlineData(null, false, false)]
+    public void ARefusedMasterSaysToTypeTheDatabaseName(int? sqlError, bool nameEntered, bool hinted)
+    {
+        var message = ConnectionDialog.OpenFailureMessage("Refused.", sqlError, nameEntered);
+
+        Assert.Equal(
+            hinted ? "Refused. If this login cannot open master, type the database name." : "Refused.",
+            message);
     }
 
     [Fact]
@@ -546,6 +664,11 @@ public class ConnectionDialogStateTests
             Assert.Null(ToolTip.GetTip(button));
 
             dialog.ListDatabasesAsync = _ => Task.FromException<List<string>>(new InvalidOperationException("no"));
+            Press(dialog, "TestButton");
+            Assert.True(button.IsEnabled);
+
+            Box(dialog, "ServerNameBox").Text = "elsewhere";
+            Assert.False(button.IsEnabled);
             Press(dialog, "TestButton");
             Assert.False(button.IsEnabled);
         });

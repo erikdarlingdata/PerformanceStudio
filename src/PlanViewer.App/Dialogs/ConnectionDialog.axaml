@@ -45,7 +45,7 @@
                         BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="4">
                     <ListBox AutomationProperties.Name="Saved servers" x:Name="ServerList"
                              SelectionChanged="ServerList_SelectionChanged"
-                             FontSize="13"/>
+                             IsTextSearchEnabled="True" FontSize="13"/>
                 </Border>
             </Popup>
         </Grid>
@@ -126,7 +126,7 @@
                         <Border Background="{DynamicResource BackgroundBrush}"
                                 BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="4">
                             <ListBox AutomationProperties.Name="Databases" x:Name="DatabaseList"
-                                     FontSize="13"/>
+                                     IsTextSearchEnabled="True" FontSize="13"/>
                         </Border>
                     </Popup>
                 </Grid>
