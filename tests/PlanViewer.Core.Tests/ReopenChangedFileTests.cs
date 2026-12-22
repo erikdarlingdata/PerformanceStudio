@@ -125,7 +125,9 @@ public class ReopenChangedFileTests
     {
         WithQuery("SELECT 1;", (window, tab, session, path) =>
         {
-            session.SourceFileEncoding = System.Text.Encoding.Latin1;
+            // A code page that refuses what it cannot hold, as one opened from a file does.
+            session.SourceFileEncoding = System.Text.Encoding.GetEncoding(
+                28591, System.Text.EncoderFallback.ExceptionFallback, System.Text.DecoderFallback.ExceptionFallback);
             session.QueryEditor.Text = "SELECT N'\u6F22';";
             Assert.True(Result(window.SaveQueryAskingAsync(tab, session, path)));
             Assert.Equal(new byte[] { 0xEF, 0xBB, 0xBF }, File.ReadAllBytes(path)[..3]);
