@@ -259,6 +259,54 @@ public class PlanViewerIssue918Tests
         });
     }
 
+    [Fact]
+    public void ATimeTooLongForItsColumn_EndsInAnEllipsisAndItsTooltipHasAllOfIt()
+    {
+        HeadlessUi.Run(() =>
+        {
+            const long longTime = 1119 * 60_000 + 59_000;
+            var whole = MetricFormatter.FormatDuration(longTime);
+            var timed = Statement(Node("SELECT", 1, 1));
+            timed.QueryTimeStats = new QueryTimeInfo { CpuTimeMs = longTime, ElapsedTimeMs = longTime };
+            timed.QueryUdfElapsedTimeMs = longTime;
+
+            var (viewer, window) = Load("key_lookup_plan.sqlplan");
+            try
+            {
+                window.FontFamily = new FontFamily("avares://Avalonia.Fonts.Inter/Assets#Inter");
+                Invoke(viewer, "PopulateStatementsGrid", new List<StatementWithContainer>
+                {
+                    new(timed, null), new(Statement(Node("SELECT", 1, 1)), null)
+                });
+                Invoke(viewer, "ShowStatementsPanel");
+                for (var i = 0; i < 3; i++)
+                {
+                    window.UpdateLayout();
+                    Dispatcher.UIThread.RunJobs();
+                }
+
+                var rows = StatementRows(viewer);
+                var columns = Named<DataGrid>(viewer, "StatementsGrid").Columns
+                    .Where(c => c.Header is TextBlock { Text: "CPU" or "Elapsed" or "UDF" }).ToList();
+                Assert.Equal(3, columns.Count);
+                foreach (var column in columns)
+                {
+                    var cell = (TextBlock)column.GetCellContent(rows[0])!;
+                    Assert.Equal(whole, cell.Text);
+                    Assert.True(cell.TextLayout.TextLines[0].HasCollapsed, "the time is cut without an ellipsis");
+                    Assert.Equal(whole, ToolTip.GetTip(cell));
+
+                    // A statement with no times has no empty tooltip.
+                    Assert.Null(ToolTip.GetTip((TextBlock)column.GetCellContent(rows[1])!));
+                }
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
     /// <summary>Measured in the app's own font, not in headless one-em text.</summary>
     [Fact]
     public void TheTimeColumns_HoldAValueSuchAs59m59s_WithNoSidewaysScroll()

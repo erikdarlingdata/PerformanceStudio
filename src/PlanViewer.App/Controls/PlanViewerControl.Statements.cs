@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Data.Converters;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -77,7 +78,7 @@ public partial class PlanViewerControl : UserControl
 
         if (hasActualTimes)
         {
-            StatementsGrid.Columns.Add(new DataGridTextColumn
+            StatementsGrid.Columns.Add(new TimeColumn
             {
                 Header = GridHeader("CPU", "CPU time (ms)"),
                 Binding = new Avalonia.Data.Binding("CpuDisplay"),
@@ -87,7 +88,7 @@ public partial class PlanViewerControl : UserControl
                 // A statement with no times has an empty cell, which sorts below 0ms.
                 CustomSortComparer = new LongComparer(r => r.HasTimes ? r.CpuMs : -1)
             });
-            StatementsGrid.Columns.Add(new DataGridTextColumn
+            StatementsGrid.Columns.Add(new TimeColumn
             {
                 Header = GridHeader("Elapsed", "Elapsed time (ms)"),
                 Binding = new Avalonia.Data.Binding("ElapsedDisplay"),
@@ -100,7 +101,7 @@ public partial class PlanViewerControl : UserControl
 
         if (hasUdf)
         {
-            StatementsGrid.Columns.Add(new DataGridTextColumn
+            StatementsGrid.Columns.Add(new TimeColumn
             {
                 Header = GridHeader("UDF", "Scalar UDF elapsed time (ms)"),
                 Binding = new Avalonia.Data.Binding("UdfDisplay"),
@@ -316,6 +317,31 @@ public partial class PlanViewerControl : UserControl
     private void CloseStatements_Click(object? sender, RoutedEventArgs e)
     {
         CloseStatementsPanel();
+    }
+
+    /// <summary>
+    /// A time cell. A value too long for the column, such as 119m 59s, ends in an ellipsis, and the
+    /// tooltip has all of it. An empty cell has no tooltip.
+    /// </summary>
+    private sealed class TimeColumn : DataGridTextColumn
+    {
+        private static readonly FuncValueConverter<string?, string?> NullWhenEmpty =
+            new(text => string.IsNullOrEmpty(text) ? null : text);
+
+        protected override Control GenerateElement(DataGridCell cell, object dataItem)
+        {
+            var element = base.GenerateElement(cell, dataItem);
+            if (element is TextBlock text)
+            {
+                text.TextTrimming = TextTrimming.CharacterEllipsis;
+                text.Bind(ToolTip.TipProperty, new Avalonia.Data.Binding(nameof(TextBlock.Text))
+                {
+                    RelativeSource = new Avalonia.Data.RelativeSource(Avalonia.Data.RelativeSourceMode.Self),
+                    Converter = NullWhenEmpty
+                });
+            }
+            return element;
+        }
     }
 
     private void ShowStatementsPanel()

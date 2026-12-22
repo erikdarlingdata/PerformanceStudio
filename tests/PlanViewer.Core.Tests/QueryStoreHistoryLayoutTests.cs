@@ -107,9 +107,7 @@ public class QueryStoreHistoryLayoutTests
         window.Show();
         try
         {
-            window.UpdateLayout();
-            Dispatcher.UIThread.RunJobs();
-            window.UpdateLayout();
+            Settle(window);
 
             var box = history.FindControl<TextBox>("QueryTextBox")!;
             var scroller = box.FindAncestorOfType<ScrollViewer>()!;
