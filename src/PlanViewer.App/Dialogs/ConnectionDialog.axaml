@@ -3,12 +3,19 @@
         xmlns:controls="using:PlanViewer.App.Controls"
         x:Class="PlanViewer.App.Dialogs.ConnectionDialog"
         Title="Connect to Server"
-        Width="480" Height="630"
-        MinWidth="400" MinHeight="590"
+        Width="480" Height="566"
+        MinWidth="400" MinHeight="526"
         WindowStartupLocation="CenterOwner"
         CanResize="False"
         Icon="avares://PlanViewer.App/EDD.ico"
         Background="{DynamicResource BackgroundBrush}">
+
+    <Window.Styles>
+        <!-- The button has its own colours, so a disabled one is dimmed here. -->
+        <Style Selector="Button#DatabaseDropdownButton:disabled">
+            <Setter Property="Opacity" Value="0.4"/>
+        </Style>
+    </Window.Styles>
 
     <Grid Margin="20" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,*,Auto">
         <!-- Server Name -->
@@ -35,7 +42,7 @@
                    IsLightDismissEnabled="True"
                    MaxHeight="200">
                 <Border Background="{DynamicResource BackgroundBrush}"
-                        BorderBrush="#555" BorderThickness="1" CornerRadius="4">
+                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="4">
                     <ListBox AutomationProperties.Name="Saved servers" x:Name="ServerList"
                              SelectionChanged="ServerList_SelectionChanged"
                              FontSize="13"/>
@@ -90,23 +97,46 @@
                       ToolTip.Tip="Sets ApplicationIntent=ReadOnly. Required when connecting via an AG listener or Azure failover group endpoint to route to a readable secondary (including Query Store on secondary replicas)."
                       FontSize="12"/>
 
-            <!-- Optional initial database (required for Azure SQL DB / JIT access where master isn't reachable) -->
+            <!-- One box for the database: typed at any time (Azure SQL DB and JIT access may not
+                 reach master), or picked from the list once a connection has read it. -->
             <StackPanel Spacing="4">
-                <TextBlock Text="Initial database (optional)"
+                <TextBlock Text="Database (optional)"
                            Foreground="{DynamicResource ForegroundBrush}" FontSize="12"/>
-                <TextBox AutomationProperties.Name="Initial database (optional)" x:Name="DatabaseInputBox" FontSize="13" Height="32"
-                         PlaceholderText="Leave empty to connect to master"
-                         ToolTip.Tip="Connects directly to this database instead of master. Useful for Azure SQL Database or Just-In-Time access where the login can't open master. It is pre-selected below once the database list loads."/>
+                <Grid x:Name="DatabaseGrid" ColumnDefinitions="*,Auto" ColumnSpacing="0">
+                    <TextBox AutomationProperties.Name="Database (optional)" x:Name="DatabaseInputBox" FontSize="13" Height="32"
+                             PlaceholderText="Leave empty to connect to master"
+                             ToolTip.Tip="Connects directly to this database instead of master. Useful for Azure SQL Database or Just-In-Time access where the login can't open master."/>
+                    <Button AutomationProperties.Name="Databases" x:Name="DatabaseDropdownButton" Grid.Column="1"
+                            Click="DatabaseDropdownButton_Click" IsEnabled="False"
+                            ToolTip.Tip="Test the connection to list its databases" ToolTip.ShowOnDisabled="True"
+                            Height="32" Width="32" Padding="0"
+                            Background="Black" CornerRadius="0,4,4,0"
+                            BorderBrush="White" BorderThickness="1">
+                        <Path Data="M 0,0 L 4,4 L 8,0"
+                              Stroke="{DynamicResource ForegroundBrush}"
+                              StrokeThickness="1.5"
+                              VerticalAlignment="Center"
+                              HorizontalAlignment="Center"/>
+                    </Button>
+                    <Popup x:Name="DatabaseDropdown"
+                           PlacementTarget="{Binding #DatabaseGrid}"
+                           Placement="BottomEdgeAlignedLeft"
+                           IsLightDismissEnabled="True"
+                           MaxHeight="200">
+                        <Border Background="{DynamicResource BackgroundBrush}"
+                                BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="4">
+                            <ListBox AutomationProperties.Name="Databases" x:Name="DatabaseList"
+                                     FontSize="13"/>
+                        </Border>
+                    </Popup>
+                </Grid>
             </StackPanel>
         </StackPanel>
 
-        <!-- Test Connection, status and Database take the room above the buttons. The grid is as
-             high as its content, so Database follows the status, and a long status gets all the
-             room Database leaves and scrolls past it. Tab follows the order of the elements here,
-             so the status row comes first. -->
-        <Grid Grid.Row="7" VerticalAlignment="Top" RowDefinitions="*,Auto">
-        <!-- Test Connection + Status. The status sits beside the button, and shows whole lines. -->
-        <Grid Margin="0,0,0,12" ColumnDefinitions="Auto,*" ColumnSpacing="10">
+        <!-- Test Connection + Status. The status sits beside the button, and shows whole lines.
+             The grid is as high as its content, so a long status gets all the room above the
+             buttons and scrolls past it. -->
+        <Grid Grid.Row="7" VerticalAlignment="Top" Margin="0,0,0,12" ColumnDefinitions="Auto,*" ColumnSpacing="10">
             <Button x:Name="TestButton" Content="Test Connection" Click="TestConnection_Click"
                     Height="32" Padding="12,0" FontSize="12" VerticalAlignment="Top"
                     Theme="{StaticResource AppButton}"/>
@@ -120,14 +150,6 @@
                                      Foreground="{DynamicResource ForegroundBrush}"/>
             </ScrollViewer>
             </controls:WholeLines>
-        </Grid>
-        <StackPanel Grid.Row="1">
-            <TextBlock Text="Database" Foreground="{DynamicResource ForegroundBrush}"
-                       FontSize="12" Margin="0,0,0,4"/>
-            <ComboBox AutomationProperties.Name="Database" x:Name="DatabaseBox" Height="32" FontSize="13"
-                      HorizontalAlignment="Stretch" Margin="0,0,0,12"
-                      IsEnabled="False" PlaceholderText="Optional - Test Connection to browse databases"/>
-        </StackPanel>
         </Grid>
 
         <!-- Buttons -->
