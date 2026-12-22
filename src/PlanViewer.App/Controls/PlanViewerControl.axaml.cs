@@ -351,12 +351,8 @@ public partial class PlanViewerControl : UserControl
         Helpers.DataGridBehaviors.Attach(StatementsGrid);
         // Same text the Copy Query Text menu entry produces (#467) — Ctrl+C is that entry's
         // unlabelled twin, and handing the two of them different statements is its own bug report.
-        // Ctrl+C on rows also lands in spreadsheets, so it takes the Query Store grid's guard (#959):
-        // a statement that starts like a formula, a comment's "--" included, gets an apostrophe.
         Helpers.DataGridBehaviors.AttachCopyGuard(StatementsGrid,
-            item => item is StatementRow row
-                ? QueryStoreGridControl.KeepAsText(RunnableStatement(row.Statement).Text)
-                : null);
+            item => item is StatementRow row ? RunnableStatement(row.Statement).Text : null);
 
         /* Wire minimap resize grip (defined in AXAML, not in canvas).
 

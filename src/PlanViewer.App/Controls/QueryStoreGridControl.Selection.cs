@@ -271,9 +271,9 @@ public partial class QueryStoreGridControl : UserControl
     /// A spreadsheet reads a pasted cell that starts with one of <c>= + - @</c> as a formula, and
     /// looks past leading white space, control characters and a byte order mark. Query text often
     /// starts with a comment, so such a cell gets the apostrophe that marks text there. A number
-    /// stays a number. The plan viewer's statements grid copies with it too.
+    /// stays a number.
     /// </summary>
-    internal static string KeepAsText(string value)
+    private static string KeepAsText(string value)
     {
         var skipped = 0;
         while (skipped < value.Length
