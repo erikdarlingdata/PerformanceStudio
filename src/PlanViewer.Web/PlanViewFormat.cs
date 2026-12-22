@@ -108,6 +108,22 @@ public static class PlanViewFormat
     public static string SharedText(string? stored, AnalysisResult result) =>
         stored ?? TextFormatter.Format(result, CultureInfo.CurrentCulture);
 
+    /// <summary>
+    /// Every operator of the tree under <paramref name="root"/>, each parent before its children
+    /// and the children in plan order, without recursion.
+    /// </summary>
+    public static IEnumerable<PlanNode> OperatorsInTreeOrder(PlanNode root)
+    {
+        var pending = new Stack<PlanNode>();
+        pending.Push(root);
+        while (pending.TryPop(out var node))
+        {
+            yield return node;
+            for (var i = node.Children.Count - 1; i >= 0; i--)
+                pending.Push(node.Children[i]);
+        }
+    }
+
     /// <summary>False for the statement box (SELECT, INSERT and so on), which is not an operator and has no node id.</summary>
     public static bool HasPlanNodeId(PlanNode node) => node.NodeId >= 0;
 

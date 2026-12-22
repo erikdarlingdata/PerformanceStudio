@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Xml.Linq;
 using PlanViewer.Core.Models;
 
@@ -19,6 +20,26 @@ public static partial class ShowPlanParser
             throw new InvalidOperationException("Plan operator nesting exceeds the supported depth limit.");
         CountOperator();
 
+        var node = ParseRelOpWithoutChildren(relOpEl);
+
+        // Recurse into child RelOps
+        foreach (var childRelOp in FindChildRelOps(relOpEl))
+        {
+            var childNode = ParseRelOp(childRelOp, depth + 1, cancellationToken);
+            childNode.Parent = node;
+            node.Children.Add(childNode);
+        }
+
+        return node;
+    }
+
+    /* One operator, all but its children. Apart from ParseRelOp, and never inlined into it, so that
+       the method that calls itself keeps a small stack frame. In Blazor WebAssembly the interpreter's
+       stack is 1 MB whatever the build asks for, and with these locals in the recursion the web
+       viewer's page died at about 290 nested operators. */
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static PlanNode ParseRelOpWithoutChildren(XElement relOpEl)
+    {
         var node = new PlanNode
         {
             NodeId = (int)ParseDouble(relOpEl.Attribute("NodeId")?.Value),
@@ -129,14 +150,6 @@ public static partial class ShowPlanParser
         // with Storage="ColumnStore") and Parallelism subtypes (which depend on
         // LogicalOp) can be routed to their specific icons.
         node.IconName = PlanIconMapper.GetIconName(node.PhysicalOp, node.StorageType, node.LogicalOp);
-
-        // Recurse into child RelOps
-        foreach (var childRelOp in FindChildRelOps(relOpEl))
-        {
-            var childNode = ParseRelOp(childRelOp, depth + 1, cancellationToken);
-            childNode.Parent = node;
-            node.Children.Add(childNode);
-        }
 
         return node;
     }
