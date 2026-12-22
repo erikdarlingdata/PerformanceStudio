@@ -34,7 +34,13 @@ internal static class RunWarning
     private static bool IsPlainSelect(string queryText)
     {
         var plain = false;
-        var parse = new Thread(() => plain = TextOnlyReads(queryText), ParserStackBytes);
+        var parse = new Thread(() =>
+        {
+            /* An exception that leaves this thread ends the app. A text that the parser fails on
+               gets the cautious wording. */
+            try { plain = TextOnlyReads(queryText); }
+            catch (Exception) { plain = false; }
+        }, ParserStackBytes) { IsBackground = true };
         parse.Start();
         parse.Join();
         return plain;
