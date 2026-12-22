@@ -79,15 +79,12 @@ public class ComparisonModelTests
     // --- Direction is per metric, never inferred from the sign ---------------------------------
 
     [Fact]
-    public void TwoIdenticalPlansAreNeutral_EvenThoughTheReportSaysCostlier()
+    public void TwoIdenticalPlansAreNeutralAndSayNoChange()
     {
-        /* The frozen text reads "(0.0% costlier)" because equality falls through to the worse
-           branch of a two-way choice. That wording is a contract and stays; painting it red is not,
-           and this is the assertion that stops the window inheriting the bug. */
         var statement = Compare(Plan(Statement(cost: 12.5, elapsedMs: 80)), Plan(Statement(cost: 12.5, elapsedMs: 80)))
             .Statements.Single();
 
-        Assert.Equal("0.0% costlier", statement.Metrics.Single(m => m.Label == "Estimated cost").DeltaLabel);
+        Assert.Equal("no change", statement.Metrics.Single(m => m.Label == "Estimated cost").DeltaLabel);
         Assert.All(statement.Metrics, metric =>
             Assert.Equal(ComparisonDirection.Neutral, metric.Direction));
         Assert.Equal(ComparisonDirection.Neutral, statement.NetDirection);
@@ -149,6 +146,20 @@ public class ComparisonModelTests
         var same = Metric(Compare(Plan(Statement(warnings: 2)), Plan(Statement(warnings: 2))), "Warnings");
         Assert.Equal("no change", same.DeltaLabel);
         Assert.Equal(ComparisonDirection.Neutral, same.Direction);
+    }
+
+    /// <summary>A count is exact: the threshold for a measured change does not reach it.</summary>
+    [Theory]
+    [InlineData(5000, 5001, "1 new", ComparisonDirection.Worse)]
+    [InlineData(5001, 5000, "1 resolved", ComparisonDirection.Better)]
+    public void ACountOneApartIsAChangeHoweverLargeItIs(
+        int countA, int countB, string label, ComparisonDirection direction)
+    {
+        var metric = Metric(
+            Compare(Plan(Statement(warnings: countA)), Plan(Statement(warnings: countB))), "Warnings");
+
+        Assert.Equal(label, metric.DeltaLabel);
+        Assert.Equal(direction, metric.Direction);
     }
 
     [Fact]
