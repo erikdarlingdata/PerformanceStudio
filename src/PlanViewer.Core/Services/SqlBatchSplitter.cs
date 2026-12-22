@@ -70,7 +70,19 @@ public static class SqlBatchSplitter
     /// </summary>
     internal static IReadOnlyList<SqlBatch> SplitWithSkipped(string? script) => Split(script, keepSkipped: true);
 
-    private static IReadOnlyList<SqlBatch> Split(string? script, bool keepSkipped)
+    /// <summary>
+    /// The GO lines that <see cref="Split(string?)"/> cuts at, in order: where each starts, where
+    /// its text ends (before the line break) and the count on it.
+    /// </summary>
+    internal static IReadOnlyList<(int Start, int End, int Repeat)> GoLines(string? script)
+    {
+        var goLines = new List<(int Start, int End, int Repeat)>();
+        Split(script, keepSkipped: false, goLines);
+        return goLines;
+    }
+
+    private static IReadOnlyList<SqlBatch> Split(string? script, bool keepSkipped,
+        List<(int Start, int End, int Repeat)>? goLines = null)
     {
         var batches = new List<SqlBatch>();
         if (string.IsNullOrEmpty(script)) return batches;
@@ -91,6 +103,7 @@ public static class SqlBatchSplitter
                 if (TryParseGo(script.AsSpan(i, lineEnd - i), out var repeat))
                 {
                     var next = SkipLineBreak(script, lineEnd);
+                    goLines?.Add((i, lineEnd, repeat));
                     Add(batches, script, batchStart, i, next, repeat, batchStartLine, keepSkipped);
                     if (next > lineEnd) line++;
                     batchStart = next;

@@ -13,8 +13,10 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
+using Avalonia.Threading;
 using AvaloniaEdit;
 using AvaloniaEdit.CodeCompletion;
+using AvaloniaEdit.Document;
 using AvaloniaEdit.TextMate;
 using Microsoft.Data.SqlClient;
 using PlanViewer.App.Dialogs;
@@ -59,6 +61,40 @@ public partial class QuerySessionControl : UserControl
 
         _textMateInstallation.Dispose();
         SetupSyntaxHighlighting();
+    }
+
+    private bool _recolourPosted;
+
+    /// <summary>
+    /// The highlighter redraws only inside the lines that were visible at the last finished layout,
+    /// so it drops colours that are ready while the layout is still building the lines of a paste.
+    /// After an edit that brings in several lines, this tokenizes the visible ones once more, after
+    /// the layout, which redraws them.
+    /// </summary>
+    private void OnEditorDocumentChanged(object? sender, DocumentChangeEventArgs e)
+    {
+        if (_recolourPosted || !BringsInLines(e.InsertedText.Text)) return;
+
+        _recolourPosted = true;
+        // Background runs after the layout pass, so the visible lines are the new ones by then.
+        Dispatcher.UIThread.Post(() =>
+        {
+            _recolourPosted = false;
+            _textMateInstallation?.EditorModel.InvalidateViewPortLines();
+        }, DispatcherPriority.Background);
+    }
+
+    /// <summary>
+    /// Whether the inserted text holds two line breaks, or one with text around it. A lone carriage
+    /// return is a line break too. Enter, with whatever indentation comes with it, does not count.
+    /// </summary>
+    private static bool BringsInLines(string inserted)
+    {
+        var text = inserted.ReplaceLineEndings("\n");
+        var first = text.IndexOf('\n');
+        if (first < 0) return false;
+
+        return text.IndexOf('\n', first + 1) >= 0 || !string.IsNullOrWhiteSpace(text);
     }
 
     private void SetupEditorContextMenu()
@@ -291,10 +327,8 @@ public partial class QuerySessionControl : UserControl
            session, and cancelling the current run for all of them meant a keystroke on a finished
            plan, a Query Store grid or the Overview reached past its own tab and stopped a capture
            running somewhere else. */
-        else if (e.Key == Key.Escape && EscapeBelongsToCurrentRun()
-                 && _executionCts is { IsCancellationRequested: false } run)
+        else if (e.Key == Key.Escape && EscapeBelongsToCurrentRun() && CancelRunningRun())
         {
-            run.Cancel();
             e.Handled = true;
         }
         /* Ctrl+F4 → close the document being looked at.

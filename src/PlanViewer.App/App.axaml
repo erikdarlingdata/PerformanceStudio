@@ -1,5 +1,6 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ae="using:AvaloniaEdit.Editing"
              x:Class="PlanViewer.App.App"
              Name="Performance Studio"
              RequestedThemeVariant="Dark">
@@ -14,6 +15,14 @@
         <FluentTheme />
         <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
         <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml"/>
+
+        <!-- Every SQL editor. Selected text keeps its syntax colours, so the fill is dark enough
+             to read them on, and the accent border marks the selection's edge. -->
+        <Style Selector="ae|TextArea">
+            <Setter Property="SelectionBrush" Value="{DynamicResource EditorSelectionBrush}"/>
+            <Setter Property="SelectionBorder" Value="{DynamicResource EditorSelectionPen}"/>
+            <Setter Property="SelectionForeground" Value="{x:Null}"/>
+        </Style>
 
         <!-- Scrollbars are slim overlay rails that expand on hover. This half turns the
              overlay on; the geometry that makes it grabbable is in Application.Resources
