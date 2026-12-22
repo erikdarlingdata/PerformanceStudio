@@ -225,7 +225,7 @@ public class QueryStoreGridWholeNumberTests
     }
 
     [Fact]
-    public void ADatabaseSwitchTakesTheEmptyMessageDown()
+    public void ADatabaseSwitchReplacesTheEmptyMessage()
     {
         HeadlessUi.Run(() =>
         {
@@ -236,7 +236,11 @@ public class QueryStoreGridWholeNumberTests
 
             Invoke(grid, "SwitchToDatabase", "other", "this is not a connection string", false);
 
-            Assert.False(empty.IsVisible);
+            // The old database's "nothing found" goes. What stands there now asks for a fetch (#900).
+            var text = grid.FindControl<TextBlock>("GridEmptyMessageText")!.Text;
+            Assert.True(empty.IsVisible);
+            Assert.DoesNotContain("No Query Store data found", text, StringComparison.Ordinal);
+            Assert.Contains("Press Fetch", text, StringComparison.Ordinal);
         });
     }
 
