@@ -1079,6 +1079,7 @@ internal partial class SettingsWindow : Window
 		var live = AppSettingsService.Load();
 		_settings.RecentPlans = [.. live.RecentPlans];
 		_settings.OpenTabs = [.. live.OpenTabs];
+		_settings.OpenTabNames = new(live.OpenTabNames);
 
 		AppSettingsService.Save(_settings);
 
@@ -1157,6 +1158,7 @@ internal partial class SettingsWindow : Window
 		{
 			RecentPlans = _settings.RecentPlans,
 			OpenTabs = _settings.OpenTabs,
+			OpenTabNames = _settings.OpenTabNames,
 			AccuracyRatioDivergenceLimit = _settings.AccuracyRatioDivergenceLimit
 		};
 		_settings = fresh;

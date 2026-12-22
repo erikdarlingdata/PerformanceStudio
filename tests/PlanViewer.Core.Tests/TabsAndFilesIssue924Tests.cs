@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Threading;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -309,7 +310,7 @@ public class TabsAndFilesIssue924Tests
                     var text = item.GetVisualDescendants().OfType<TextBlock>()
                         .Single(t => t.Text?.Contains(Separator) == true);
                     // An access-key text block would eat the first underscore.
-                    Assert.IsNotType<Avalonia.Controls.Primitives.AccessText>(text);
+                    Assert.IsNotType<AccessText>(text);
 
                     var whole = new TextBlock { Text = text.Text, FontSize = text.FontSize, FontFamily = text.FontFamily };
                     whole.Measure(Size.Infinity);
@@ -531,8 +532,9 @@ public class TabsAndFilesIssue924Tests
 
                 var strip = window.GetVisualDescendants().OfType<ScrollViewer>().First(s => s.Name == "TabStripScroll");
                 var tabs = window.FindControl<TabControl>("MainTabControl")!;
-                var few = tabs.Items.OfType<TabItem>().First();
-                Assert.Equal(few.Bounds.Height, strip.Bounds.Height);
+                // Few tabs: no more height than the headers take.
+                var headers = strip.GetVisualDescendants().OfType<ItemsPresenter>().First();
+                Assert.Equal(headers.DesiredSize.Height, strip.Bounds.Height);
 
                 while (tabs.Items.Count < 16)
                     window.NewQuery_Click(window, new RoutedEventArgs());

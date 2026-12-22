@@ -228,7 +228,7 @@ internal sealed class AppSettingsService
     /// through <see cref="SaveBlocked"/>.
     ///
     /// <para>In a secondary instance (<see cref="SingleInstance.IsSecondaryInstance"/>) the
-    /// saved open-tab list is kept as the disk has it. The whole file is written, so the
+    /// saved open-tab list, and the tab names with it, are kept as the disk has them. The whole file is written, so the
     /// settings object's list goes with it — and a secondary's copy is the one it read at its
     /// own startup, long out of date next to the list the owner rewrites on every tab change.
     /// Recent plans, the Settings dialog and the server-filter toggle all save through here.
@@ -283,6 +283,7 @@ internal sealed class AppSettingsService
         // Missing, or unparseable and just moved aside: there is no list on disk to keep, and
         // an empty one is a truer thing to write than a stale one.
         settings.OpenTabs = onDisk?.OpenTabs ?? new List<string>();
+        settings.OpenTabNames = onDisk?.OpenTabNames ?? new Dictionary<string, string>();
         return true;
     }
 
@@ -433,6 +434,19 @@ internal sealed class AppSettings
     /// </summary>
     [JsonPropertyName("open_tabs")]
     public List<string> OpenTabs { get; set; } = new();
+
+    /// <summary>
+    /// The names the user gave tabs, keyed by their <see cref="OpenTabs"/> entry. A field of its
+    /// own so that the list stays a list of strings, which an older version reads (#924).
+    /// </summary>
+    [JsonPropertyName("open_tab_names")]
+    public Dictionary<string, string> OpenTabNames
+    {
+        get => _openTabNames;
+        set => _openTabNames = value ?? new();
+    }
+
+    private Dictionary<string, string> _openTabNames = new();
 
     /// <summary>
     /// What <see cref="OpenTabs"/> was called before it held queries too. Read on load so an

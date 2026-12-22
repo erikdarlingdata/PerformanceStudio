@@ -94,29 +94,27 @@ public partial class QuerySessionControl : UserControl
                     WindowStartupLocation = WindowStartupLocation.CenterOwner,
                     Icon = GetParentWindow().Icon,
                     Background = (IBrush)this.FindResource("BackgroundBrush")!,
-                    Foreground = (IBrush)this.FindResource("ForegroundBrush")!,
-                    Content = new StackPanel
+                    Foreground = (IBrush)this.FindResource("ForegroundBrush")!
+                };
+                Helpers.DialogKeys.SetMessage(dialog, this, new StackPanel
+                {
+                    Children =
                     {
-                        Margin = new Avalonia.Thickness(20),
-                        Children =
+                        new TextBlock
                         {
-                            new TextBlock
-                            {
-                                Text = $"Could not format: {errors.Count} parse {(errors.Count == 1 ? "error" : "errors")}",
-                                FontWeight = Avalonia.Media.FontWeight.Bold,
-                                FontSize = 14,
-                                Margin = new Avalonia.Thickness(0, 0, 0, 10)
-                            },
-                            new TextBlock
-                            {
-                                Text = errorMessages,
-                                TextWrapping = TextWrapping.Wrap,
-                                FontSize = 12
-                            }
+                            Text = $"Could not format: {errors.Count} parse {(errors.Count == 1 ? "error" : "errors")}",
+                            FontWeight = Avalonia.Media.FontWeight.Bold,
+                            FontSize = 14,
+                            Margin = new Avalonia.Thickness(0, 0, 0, 10)
+                        },
+                        new TextBlock
+                        {
+                            Text = errorMessages,
+                            TextWrapping = TextWrapping.Wrap,
+                            FontSize = 12
                         }
                     }
-                };
-                Helpers.DialogKeys.CloseOnEnterOrEscape(dialog);
+                });
                 await dialog.ShowDialog(GetParentWindow());
                 SetErrorStatus($"Format failed: {errors.Count} {(errors.Count == 1 ? "error" : "errors")}");
                 return;
