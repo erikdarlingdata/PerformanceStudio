@@ -1,0 +1,325 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using PlanViewer.App.Controls;
+using PlanViewer.App.Dialogs;
+using PlanViewer.App.Services;
+using PlanViewer.Core.Interfaces;
+using PlanViewer.Core.Models;
+using PlanViewer.Core.Services;
+
+namespace PlanViewer.Core.Tests;
+
+/// <summary>
+/// The connection dialog's database choice and stored logins follow the server in the box, and
+/// the connect handlers report a login that cannot be read. The dialog's connection and database
+/// list are replaced, so no server is needed. Serial with the other tests that write the
+/// redirected connections.json.
+/// </summary>
+[Collection("SettingsFileStore serial")]
+public class ConnectionDialogStateTests
+{
+    [Fact]
+    public void ADatabaseTypedAfterATestIsTheOneConnectedTo()
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
+        {
+            Press(dialog, "TestButton");
+            Assert.Equal("Other", Databases(dialog).SelectedItem);
+
+            Box(dialog, "DatabaseInputBox").Text = "Sales";
+            Assert.Null(Databases(dialog).SelectedItem);
+
+            Press(dialog, "ConnectButton");
+            Assert.Equal("Sales", dialog.ResultDatabase);
+        }, currentDatabase: "Other", currentServer: "srv");
+    }
+
+    [Fact]
+    public void APickedSavedServersDatabaseOutranksTheDialogsOwnChoice()
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("first"), Windows("srv", "Sales")], dialog =>
+        {
+            Press(dialog, "TestButton");
+
+            Pick(dialog, "srv");
+            Press(dialog, "ConnectButton");
+
+            Assert.Equal("Sales", dialog.ResultDatabase);
+        }, currentDatabase: "Other", currentServer: "srv");
+    }
+
+    [Fact]
+    public void AUsersPickSurvivesTestingAgain()
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
+        {
+            Press(dialog, "TestButton");
+            Databases(dialog).SelectedItem = "Other";
+            Press(dialog, "TestButton");
+            Press(dialog, "ConnectButton");
+
+            Assert.Equal("Other", dialog.ResultDatabase);
+        });
+    }
+
+    [Fact]
+    public void AUsersPickDoesNotFollowToAnotherServer()
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
+        {
+            Press(dialog, "TestButton");
+            Databases(dialog).SelectedItem = "Other";
+
+            Box(dialog, "ServerNameBox").Text = "srv2";
+            Assert.Null(Databases(dialog).SelectedItem);
+
+            Press(dialog, "ConnectButton");
+            Assert.Equal("master", dialog.ResultDatabase);
+        });
+    }
+
+    [Theory]
+    [InlineData("srv", "Other")]
+    [InlineData("elsewhere", "Sales")]
+    public void TheSessionsDatabaseAppliesToItsOwnServerOnly(string sessionServer, string expected)
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv", "Sales")], dialog =>
+        {
+            Press(dialog, "ConnectButton");
+
+            Assert.Equal(expected, dialog.ResultDatabase);
+        }, currentDatabase: "Other", currentServer: sessionServer);
+    }
+
+    [Fact]
+    public void PickingASavedServerShowsItsOwnLoginOnly()
+    {
+        var credentials = new InMemoryCredentialService();
+        credentials.SaveCredential("alpha", "sa", "alpha-password");
+        var alpha = Sql("alpha");
+        alpha.TrustServerCertificate = true;
+
+        WithDialog(credentials, [alpha, Sql("beta")], dialog =>
+        {
+            Assert.Equal("sa", Box(dialog, "LoginBox").Text);
+
+            Pick(dialog, "beta");
+
+            Assert.Equal("", Box(dialog, "LoginBox").Text);
+            Assert.Equal("", Box(dialog, "PasswordBox").Text);
+            Assert.False(dialog.FindControl<CheckBox>("TrustCertBox")!.IsChecked);
+        });
+    }
+
+    [Fact]
+    public void TypingAnotherServerNameBringsThatServersSettings()
+    {
+        var credentials = new InMemoryCredentialService();
+        credentials.SaveCredential("alpha", "sa", "alpha-password");
+        credentials.SaveCredential("beta", "reader", "beta-password");
+        var alpha = Sql("alpha", "Sales");
+        alpha.TrustServerCertificate = true;
+        alpha.ApplicationIntentReadOnly = true;
+        alpha.EncryptMode = "Optional";
+
+        WithDialog(credentials, [alpha, Sql("beta")], dialog =>
+        {
+            var server = Box(dialog, "ServerNameBox");
+
+            server.Text = "beta";
+            Assert.Equal("reader", Box(dialog, "LoginBox").Text);
+            Assert.Equal("beta-password", Box(dialog, "PasswordBox").Text);
+            AssertDefaultOptions(dialog);
+
+            server.Text = "alpha";
+            server.Text = "unknown";
+            Assert.Equal("", Box(dialog, "LoginBox").Text);
+            Assert.Equal("", Box(dialog, "PasswordBox").Text);
+            AssertDefaultOptions(dialog);
+        });
+    }
+
+    [Fact]
+    public void WhatTheUserTypedStaysWhenTheServerNameChanges()
+    {
+        var credentials = new InMemoryCredentialService();
+        credentials.SaveCredential("alpha", "sa", "alpha-password");
+        credentials.SaveCredential("beta", "reader", "beta-password");
+
+        WithDialog(credentials, [Sql("alpha"), Sql("beta")], dialog =>
+        {
+            Box(dialog, "LoginBox").Text = "me";
+            Box(dialog, "DatabaseInputBox").Text = "Mine";
+
+            Box(dialog, "ServerNameBox").Text = "beta";
+
+            Assert.Equal("me", Box(dialog, "LoginBox").Text);
+            Assert.Equal("", Box(dialog, "PasswordBox").Text);
+            Assert.Equal("Mine", Box(dialog, "DatabaseInputBox").Text);
+        });
+    }
+
+    [Fact]
+    public void ASavedServerNameInAnotherCaseKeepsItsId()
+    {
+        var credentials = new InMemoryCredentialService();
+        credentials.SaveCredential("Alpha", "sa", "old-password");
+
+        WithDialog(credentials, [Sql("Alpha")], dialog =>
+        {
+            Box(dialog, "ServerNameBox").Text = "alpha";
+            Box(dialog, "PasswordBox").Text = "new-password";
+            Press(dialog, "ConnectButton");
+
+            Assert.Equal("Alpha", dialog.ResultConnection!.Id);
+            Assert.Equal(("sa", "new-password"), credentials.GetCredential("Alpha"));
+        });
+    }
+
+    [Fact]
+    public void ARefusedLoginSaveKeepsTheDialogOpen()
+    {
+        WithDialog(new RefusingCredentialService(), [], dialog =>
+        {
+            Box(dialog, "ServerNameBox").Text = "srv";
+            dialog.FindControl<ComboBox>("AuthTypeBox")!.SelectedIndex = 1;
+            Box(dialog, "LoginBox").Text = "sa";
+            Box(dialog, "PasswordBox").Text = "password";
+
+            Press(dialog, "ConnectButton");
+
+            Assert.True(dialog.IsVisible);
+            Assert.Null(dialog.ResultConnection);
+            Assert.Contains("could not be stored", dialog.FindControl<TextBlock>("StatusText")!.Text);
+        });
+    }
+
+    [Fact]
+    public void APlanTabReportsALoginItCannotRead()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var viewer = new PlanViewerControl();
+            viewer.SetConnectionServices(new InMemoryCredentialService(), new ConnectionStore());
+
+            viewer.AdoptConnection(Sql("srv"), "master", ["master"]);
+
+            Assert.Null(viewer.ConnectionString);
+            Assert.Contains("credentials are missing", viewer.FindControl<TextBlock>("PlanServerLabel")!.Text);
+        });
+    }
+
+    [Fact]
+    public void ASessionReportsALoginItCannotRead()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var (window, session) = SessionHarness.NewSession();
+
+            var connected = session.UseConnectionAsync(Sql("no-stored-login"), "master", ["master"])
+                .GetAwaiter().GetResult();
+
+            Assert.False(connected);
+            Assert.Contains("credentials are missing", session.FindControl<TextBlock>("StatusText")!.Text);
+            window.Close();
+        });
+    }
+
+    [Fact]
+    public void AQueryStoreDatabasePickReportsALoginItCannotRead()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var credentials = new InMemoryCredentialService();
+            credentials.SaveCredential("tcp:127.0.0.1,1", "sa", "password");
+            var grid = new QueryStoreGridControl(Sql("tcp:127.0.0.1,1"), credentials, new ServerUtcOffset(),
+                "master", ["master", "Other"]);
+            credentials.DeleteCredential("tcp:127.0.0.1,1");
+            var picker = grid.FindControl<ComboBox>("QsDatabaseBox")!;
+
+            picker.SelectedItem = "Other";
+
+            Assert.Contains("credentials are missing", grid.FindControl<TextBlock>("StatusText")!.Text);
+            Assert.Equal("master", picker.SelectedItem);
+        });
+    }
+
+    private static ServerConnection Windows(string name, string? database = null) => new()
+    {
+        Id = name,
+        ServerName = name,
+        DisplayName = name,
+        DatabaseName = database,
+    };
+
+    private static ServerConnection Sql(string name, string? database = null)
+    {
+        var connection = Windows(name, database);
+        connection.AuthenticationType = AuthenticationTypes.SqlServer;
+        return connection;
+    }
+
+    /// <summary>Shows a dialog over exactly these saved servers, the first the most recent.</summary>
+    private static void WithDialog(ICredentialService credentials, ServerConnection[] saved,
+        Action<ConnectionDialog> body, string? currentDatabase = null, string? currentServer = null)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var store = new ConnectionStore();
+            for (var i = 0; i < saved.Length; i++)
+                saved[i].LastConnected = DateTime.Now.AddMinutes(-i);
+            store.Save(saved.ToList());
+
+            try
+            {
+                var dialog = new ConnectionDialog(credentials, store, currentDatabase, currentServer)
+                {
+                    ListDatabasesAsync = _ => Task.FromResult(new List<string> { "master", "Other", "Sales" }),
+                };
+                dialog.Show();
+                Dispatcher.UIThread.RunJobs();
+                body(dialog);
+                dialog.Close();
+            }
+            finally
+            {
+                store.Save([]);
+            }
+        });
+    }
+
+    private static TextBox Box(ConnectionDialog dialog, string name) => dialog.FindControl<TextBox>(name)!;
+
+    private static ComboBox Databases(ConnectionDialog dialog) => dialog.FindControl<ComboBox>("DatabaseBox")!;
+
+    private static void Pick(ConnectionDialog dialog, string server) =>
+        dialog.FindControl<ListBox>("ServerList")!.SelectedItem = server;
+
+    private static void Press(ConnectionDialog dialog, string button)
+    {
+        dialog.FindControl<Button>(button)!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static void AssertDefaultOptions(ConnectionDialog dialog)
+    {
+        Assert.False(dialog.FindControl<CheckBox>("TrustCertBox")!.IsChecked);
+        Assert.False(dialog.FindControl<CheckBox>("ReadOnlyIntentCheckBox")!.IsChecked);
+        Assert.Equal(0, dialog.FindControl<ComboBox>("EncryptBox")!.SelectedIndex);
+        Assert.Equal("", Box(dialog, "DatabaseInputBox").Text);
+    }
+
+    private sealed class RefusingCredentialService : ICredentialService
+    {
+        public bool SaveCredential(string serverId, string username, string password) => false;
+        public (string Username, string Password)? GetCredential(string serverId) => null;
+        public bool DeleteCredential(string serverId) => false;
+        public bool CredentialExists(string serverId) => false;
+        public bool UpdateCredential(string serverId, string username, string password) => false;
+    }
+}

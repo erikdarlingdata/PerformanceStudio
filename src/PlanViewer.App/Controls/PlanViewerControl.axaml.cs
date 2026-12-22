@@ -884,19 +884,20 @@ public partial class PlanViewerControl : UserControl
         if (_planCredentialService == null || _planConnectionStore == null) return;
 
         // Pass the current database so a reconnect comes back to it rather than master.
-        var dialog = new ConnectionDialog(_planCredentialService, _planConnectionStore, _planSelectedDatabase);
+        var dialog = new ConnectionDialog(_planCredentialService, _planConnectionStore, _planSelectedDatabase,
+            _planConnection?.ServerName);
         var topLevel = TopLevel.GetTopLevel(this);
         if (topLevel is not Window parentWindow) return;
 
         var result = await dialog.ShowDialog<bool?>(parentWindow);
         if (result != true || dialog.ResultConnection == null) return;
 
+        var connectionString = TryBuildPlanConnectionString(dialog.ResultConnection, dialog.ResultDatabase);
+        if (connectionString == null) return;
+
         _planConnection = dialog.ResultConnection;
         _planSelectedDatabase = dialog.ResultDatabase;
-        ConnectionString = _planConnection.GetConnectionString(_planCredentialService, _planSelectedDatabase);
-
-        PlanServerLabel.Text = _planConnection.ServerName;
-        PlanServerLabel.Foreground = FindBrushResource("SuccessBrush");
+        ConnectionString = connectionString;
         PlanConnectButton.Content = AppIcons.MakeContent(AppIcons.Connect, "Reconnect");
 
         /* The dialog only closes with true after it opened this connection and enumerated
@@ -908,6 +909,30 @@ public partial class PlanViewerControl : UserControl
         PlanDatabaseBox.ItemsSource = dialog.ResultDatabases;
         PlanDatabaseBox.IsEnabled = true;
         SelectPlanDatabase();
+    }
+
+    /// <summary>
+    /// The connection string for <paramref name="database"/>, with the toolbar's label showing
+    /// the server, or null with the label showing why the stored login cannot be read. The
+    /// callers are event handlers, where an exception that escapes ends the app.
+    /// </summary>
+    private string? TryBuildPlanConnectionString(ServerConnection connection, string? database)
+    {
+        try
+        {
+            var connectionString = connection.GetConnectionString(_planCredentialService!, database);
+            PlanServerLabel.Text = connection.ServerName;
+            PlanServerLabel.Foreground = FindBrushResource("SuccessBrush");
+            ToolTip.SetTip(PlanServerLabel, null);
+            return connectionString;
+        }
+        catch (Exception ex)
+        {
+            PlanServerLabel.Text = ex.Message;
+            PlanServerLabel.Foreground = FindBrushResource("ErrorBrush");
+            ToolTip.SetTip(PlanServerLabel, ex.Message);
+            return null;
+        }
     }
 
     /// <summary>
@@ -934,7 +959,7 @@ public partial class PlanViewerControl : UserControl
         if (_planConnection == null || _planCredentialService == null || PlanDatabaseBox.SelectedItem == null) return;
 
         _planSelectedDatabase = PlanDatabaseBox.SelectedItem.ToString();
-        ConnectionString = _planConnection.GetConnectionString(_planCredentialService, _planSelectedDatabase);
+        ConnectionString = TryBuildPlanConnectionString(_planConnection, _planSelectedDatabase);
     }
 
     #endregion

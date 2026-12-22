@@ -17,6 +17,7 @@ public partial class ConnectionDialog : Window
     private readonly ICredentialService _credentialService;
     private readonly ConnectionStore _connectionStore;
     private readonly string? _currentDatabase;
+    private readonly string? _currentServer;
     private List<ServerConnection> _savedConnections = new();
     private bool _connecting;
     private bool _closed;
@@ -32,22 +33,85 @@ public partial class ConnectionDialog : Window
     /// </summary>
     public IReadOnlyList<string> ResultDatabases { get; private set; } = Array.Empty<string>();
 
-    private string? _autoSelected;
+    /* What the dialog last wrote into the fields, and the saved server it came from. A field
+       still holding what the dialog wrote follows the server box; one the user changed stays. */
+    private ServerFields _filled = ServerFields.Defaults;
+    private ServerConnection? _filledFrom;
+    private bool _writingFields;
+
+    /* The database choice. A pick in the dropdown belongs to the server whose list it was made
+       in. The initial database box counts as the user's once they type in it or pick a saved
+       server, and then outranks what the dialog chose by itself. */
+    private bool _databaseEntered;
+    private string? _listedServer;
+    private string? _pickedDatabase;
+    private string? _pickedServer;
+    private bool _writingDatabaseList;
+
+    private sealed record ServerFields(
+        int Auth, int Encrypt, bool TrustCert, bool ReadOnly, string Database, string Login, string Password)
+    {
+        public static readonly ServerFields Defaults = new(0, 0, false, false, "", "", "");
+    }
+
+    /// <summary>
+    /// Opens a connection and returns the databases its login can see. A test replaces it, so the
+    /// Test Connection and Connect buttons can be driven without a server.
+    /// </summary>
+    internal Func<string, Task<List<string>>> ListDatabasesAsync { get; set; } = QueryDatabasesAsync;
+
+    private static async Task<List<string>> QueryDatabasesAsync(string connectionString)
+    {
+        await using var conn = new SqlConnection(connectionString);
+        await conn.OpenAsync();
+
+        // Fetch databases the login can see. On Azure SQL DB connected to a single user
+        // database this returns master + that database, which is expected. Read
+        // uncommitted so the catalog scan cannot sit blocked behind an in-flight
+        // CREATE or RESTORE — carried over from the plan toolbar's enumeration, which
+        // this one replaced.
+        var databases = new List<string>();
+        using var cmd = new SqlCommand(
+            "SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED; SELECT name FROM sys.databases WHERE state_desc = 'ONLINE' ORDER BY name", conn);
+        using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+            databases.Add(reader.GetString(0));
+
+        return databases;
+    }
 
     /// <param name="currentDatabase">
-    /// The database the calling session is already on, when the dialog is opened to reconnect.
-    /// It is pre-selected once the database list loads; it never connects on its own.
+    /// The database to pre-select once the database list loads: the one a reconnecting session
+    /// is on, or the one a plan came from. It never connects on its own.
+    /// </param>
+    /// <param name="currentServer">
+    /// The server <paramref name="currentDatabase"/> belongs to, so that it applies to that
+    /// server only. Null when it applies to whichever server is chosen, as a plan's does.
     /// </param>
     public ConnectionDialog(ICredentialService credentialService, ConnectionStore connectionStore,
-        string? currentDatabase = null)
+        string? currentDatabase = null, string? currentServer = null)
     {
         _credentialService = credentialService;
         _connectionStore = connectionStore;
         _currentDatabase = string.IsNullOrWhiteSpace(currentDatabase) ? null : currentDatabase.Trim();
+        _currentServer = string.IsNullOrWhiteSpace(currentServer) ? null : currentServer.Trim();
         InitializeComponent();
 
         AuthTypeBox.SelectedIndex = 0;
         EncryptBox.SelectedIndex = 0;
+
+        // PropertyChanged, not TextChanged: it is raised as the text changes, so the dialog's
+        // own writes can be told apart from the user's.
+        ServerNameBox.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == TextBox.TextProperty) ServerNameChanged();
+        };
+        DatabaseInputBox.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == TextBox.TextProperty) DatabaseNameChanged();
+        };
+        DatabaseBox.SelectionChanged += DatabaseBox_SelectionChanged;
+
         PopulateSavedServers();
         UpdateConnectEnabled();
     }
@@ -75,49 +139,180 @@ public partial class ConnectionDialog : Window
             .FirstOrDefault();
 
         if (mostRecent != null)
-        {
-            ServerNameBox.Text = mostRecent.ServerName;
             ApplySavedConnection(mostRecent);
-        }
     }
 
+    private static bool SameName(string? left, string? right) =>
+        string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+
+    private ServerConnection? FindSaved(string serverName) =>
+        _savedConnections
+            .OrderByDescending(s => s.LastConnected)
+            .FirstOrDefault(s => SameName(s.ServerName, serverName));
+
+    /// <summary>Puts a saved server in the box, with all of its settings and its own login.</summary>
     private void ApplySavedConnection(ServerConnection saved)
     {
-        // Auth type
-        for (int i = 0; i < AuthTypeBox.Items.Count; i++)
+        _writingFields = true;
+        ServerNameBox.Text = saved.ServerName;
+        _writingFields = false;
+
+        _filledFrom = saved;
+        WriteFields(FieldsFor(saved));
+    }
+
+    private ServerFields FieldsFor(ServerConnection saved)
+    {
+        (string Username, string Password)? credential = null;
+        try
         {
-            if (AuthTypeBox.Items[i] is ComboBoxItem item &&
-                item.Tag?.ToString() == saved.AuthenticationType)
-            {
-                AuthTypeBox.SelectedIndex = i;
-                break;
-            }
+            credential = _credentialService.GetCredential(saved.Id);
+        }
+        catch (Exception ex)
+        {
+            ShowError($"The stored login could not be read: {ex.Message}");
         }
 
-        // Encrypt mode
-        for (int i = 0; i < EncryptBox.Items.Count; i++)
+        return new ServerFields(
+            IndexOfTag(AuthTypeBox, saved.AuthenticationType),
+            IndexOfTag(EncryptBox, saved.EncryptMode),
+            saved.TrustServerCertificate,
+            saved.ApplicationIntentReadOnly,
+            saved.DatabaseName ?? "",
+            credential?.Username ?? "",
+            credential?.Password ?? "");
+    }
+
+    private static int IndexOfTag(ComboBox box, string tag)
+    {
+        for (int i = 0; i < box.Items.Count; i++)
         {
-            if (EncryptBox.Items[i] is ComboBoxItem item &&
-                item.Tag?.ToString() == saved.EncryptMode)
-            {
-                EncryptBox.SelectedIndex = i;
-                break;
-            }
+            if (box.Items[i] is ComboBoxItem item && item.Tag?.ToString() == tag)
+                return i;
         }
 
-        TrustCertBox.IsChecked = saved.TrustServerCertificate;
-        ReadOnlyIntentCheckBox.IsChecked = saved.ApplicationIntentReadOnly;
-        DatabaseInputBox.Text = saved.DatabaseName ?? "";
+        return 0;
+    }
 
-        // Load stored credentials
-        var cred = _credentialService.GetCredential(saved.Id);
-        if (cred != null)
-        {
-            LoginBox.Text = cred.Value.Username;
-            PasswordBox.Text = cred.Value.Password;
-        }
+    private ServerFields ReadFields() => new(
+        AuthTypeBox.SelectedIndex,
+        EncryptBox.SelectedIndex,
+        TrustCertBox.IsChecked == true,
+        ReadOnlyIntentCheckBox.IsChecked == true,
+        DatabaseInputBox.Text ?? "",
+        LoginBox.Text ?? "",
+        PasswordBox.Text ?? "");
 
+    private void WriteFields(ServerFields fields)
+    {
+        _writingFields = true;
+        AuthTypeBox.SelectedIndex = fields.Auth;
+        EncryptBox.SelectedIndex = fields.Encrypt;
+        TrustCertBox.IsChecked = fields.TrustCert;
+        ReadOnlyIntentCheckBox.IsChecked = fields.ReadOnly;
+        DatabaseInputBox.Text = fields.Database;
+        LoginBox.Text = fields.Login;
+        PasswordBox.Text = fields.Password;
+        _writingFields = false;
+
+        _filled = fields;
         UpdateConnectEnabled();
+    }
+
+    /// <summary>
+    /// Moves the fields to the server now named in the box: a saved server's settings and login
+    /// when the name is one, otherwise the defaults. A field the user changed stays as it is.
+    /// The authentication type also stays for a name that is not saved.
+    /// </summary>
+    private void FollowTypedServer()
+    {
+        var saved = FindSaved(ServerNameBox.Text?.Trim() ?? "");
+        if (ReferenceEquals(saved, _filledFrom)) return;
+        _filledFrom = saved;
+
+        var now = ReadFields();
+        var was = _filled;
+        var next = saved != null ? FieldsFor(saved) : ServerFields.Defaults with { Auth = now.Auth };
+
+        // A login and password are a pair: if the user typed either, the other is not filled
+        // from the store beside it.
+        var typedLogin = now.Login != was.Login || now.Password != was.Password;
+        if (typedLogin)
+            next = next with { Login = "", Password = "" };
+
+        static T Follow<T>(T now, T was, T next) => Equals(now, was) ? next : now;
+
+        WriteFields(new ServerFields(
+            Follow(now.Auth, was.Auth, next.Auth),
+            Follow(now.Encrypt, was.Encrypt, next.Encrypt),
+            Follow(now.TrustCert, was.TrustCert, next.TrustCert),
+            Follow(now.ReadOnly, was.ReadOnly, next.ReadOnly),
+            Follow(now.Database, was.Database, next.Database),
+            Follow(now.Login, was.Login, next.Login),
+            Follow(now.Password, was.Password, next.Password)));
+
+        // What the user changed stays theirs at the next server too.
+        static T Remember<T>(T now, T was, T written) => Equals(now, was) ? written : was;
+
+        _filled = new ServerFields(
+            Remember(now.Auth, was.Auth, _filled.Auth),
+            Remember(now.Encrypt, was.Encrypt, _filled.Encrypt),
+            Remember(now.TrustCert, was.TrustCert, _filled.TrustCert),
+            Remember(now.ReadOnly, was.ReadOnly, _filled.ReadOnly),
+            Remember(now.Database, was.Database, _filled.Database),
+            Remember(now.Login, was.Login, _filled.Login),
+            Remember(now.Password, was.Password, _filled.Password));
+
+        if (now.Database == was.Database)
+            _databaseEntered = false;
+    }
+
+    private void ServerNameChanged()
+    {
+        if (_listedServer != null && !SameName(ServerNameBox.Text?.Trim(), _listedServer))
+            ClearDatabaseList();
+
+        if (!_writingFields)
+            FollowTypedServer();
+    }
+
+    /// <summary>Drops a database list that came from another server.</summary>
+    private void ClearDatabaseList()
+    {
+        _listedServer = null;
+        _writingDatabaseList = true;
+        DatabaseBox.ItemsSource = null;
+        _writingDatabaseList = false;
+        DatabaseBox.IsEnabled = false;
+        StatusText.Text = "";
+    }
+
+    private void DatabaseNameChanged()
+    {
+        if (_writingFields) return;
+
+        _databaseEntered = true;
+        DropAutomaticDatabase();
+    }
+
+    /// <summary>Clears the dropdown's selection unless the user made it.</summary>
+    private void DropAutomaticDatabase()
+    {
+        if (SameName(_pickedServer, _listedServer) &&
+            DatabaseBox.SelectedItem?.ToString() == _pickedDatabase)
+            return;
+
+        _writingDatabaseList = true;
+        DatabaseBox.SelectedIndex = -1;
+        _writingDatabaseList = false;
+    }
+
+    private void DatabaseBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_writingDatabaseList || DatabaseBox.SelectedItem?.ToString() is not { } database) return;
+
+        _pickedDatabase = database;
+        _pickedServer = _listedServer;
     }
 
     private void ServerList_SelectionChanged(object? sender, SelectionChangedEventArgs e)
@@ -125,14 +320,14 @@ public partial class ConnectionDialog : Window
         var serverName = ServerList.SelectedItem?.ToString();
         if (string.IsNullOrEmpty(serverName)) return;
 
-        ServerNameBox.Text = serverName;
         ServerDropdown.IsOpen = false;
 
-        var saved = _savedConnections.FirstOrDefault(s =>
-            s.ServerName.Equals(serverName, StringComparison.OrdinalIgnoreCase));
+        var saved = FindSaved(serverName);
+        if (saved == null) return;
 
-        if (saved != null)
-            ApplySavedConnection(saved);
+        ApplySavedConnection(saved);
+        _databaseEntered = true;
+        DropAutomaticDatabase();
     }
 
     private void AuthType_SelectionChanged(object? sender, SelectionChangedEventArgs e)
@@ -187,22 +382,22 @@ public partial class ConnectionDialog : Window
     /// <summary>
     /// Opens a connection with the current settings and fills the Database dropdown with the
     /// databases the login can see. Shared by Test Connection and Connect so both take the same
-    /// path. Reports progress and failures in StatusText; returns the databases when the
-    /// connection opened, null when it did not.
+    /// path. Reports progress and failures in StatusText; returns the databases and the one
+    /// selected when the connection opened, null when it did not.
     /// </summary>
-    private async Task<List<string>?> ConnectAndLoadDatabasesAsync()
+    private async Task<(List<string> Databases, string? Selected)?> ConnectAndLoadDatabasesAsync()
     {
         var serverName = ServerNameBox.Text?.Trim();
         if (string.IsNullOrEmpty(serverName))
         {
-            StatusText.Text = "Enter a server name";
-            StatusText.Foreground = StatusBrush("ErrorBrush", Avalonia.Media.Brushes.OrangeRed);
+            ShowError("Enter a server name");
             return null;
         }
 
         // For Azure SQL DB / JIT access the login often can't open master, so connect
         // through the database the user named (if any) instead of the hardcoded master.
         var typedDatabase = DatabaseInputBox.Text?.Trim();
+        var databaseEntered = _databaseEntered;
         var connectDatabase = string.IsNullOrEmpty(typedDatabase) ? "master" : typedDatabase;
 
         StatusText.Text = "Connecting...";
@@ -219,20 +414,7 @@ public partial class ConnectionDialog : Window
                 PasswordBox.Text,
                 connectDatabase);
 
-            await using var conn = new SqlConnection(connectionString);
-            await conn.OpenAsync();
-
-            // Fetch databases the login can see. On Azure SQL DB connected to a single user
-            // database this returns master + that database, which is expected. Read
-            // uncommitted so the catalog scan cannot sit blocked behind an in-flight
-            // CREATE or RESTORE — carried over from the plan toolbar's enumeration, which
-            // this one replaced.
-            var databases = new List<string>();
-            using var cmd = new SqlCommand(
-                "SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED; SELECT name FROM sys.databases WHERE state_desc = 'ONLINE' ORDER BY name", conn);
-            using var reader = await cmd.ExecuteReaderAsync();
-            while (await reader.ReadAsync())
-                databases.Add(reader.GetString(0));
+            var databases = await ListDatabasesAsync(connectionString);
 
             // The named database is reachable (OpenAsync succeeded), so make sure it's
             // selectable even if enumeration didn't surface it (restricted JIT permissions).
@@ -240,21 +422,15 @@ public partial class ConnectionDialog : Window
                 !databases.Contains(typedDatabase, StringComparer.OrdinalIgnoreCase))
                 databases.Insert(0, typedDatabase);
 
-            // Re-loading the list drops the selection, so remember what was showing first.
-            var previouslySelected = DatabaseBox.SelectedItem?.ToString();
-
-            DatabaseBox.ItemsSource = databases;
-            DatabaseBox.IsEnabled = true;
-            SelectPreferredDatabase(databases, previouslySelected, typedDatabase);
+            var selected = SelectPreferredDatabase(databases, serverName, typedDatabase, databaseEntered);
 
             StatusText.Text = $"Connected ({databases.Count} databases)";
             StatusText.Foreground = StatusBrush("SuccessBrush", Avalonia.Media.Brushes.LimeGreen);
-            return databases;
+            return (databases, selected);
         }
         catch (Exception ex)
         {
-            StatusText.Text = ex.Message;
-            StatusText.Foreground = StatusBrush("ErrorBrush", Avalonia.Media.Brushes.OrangeRed);
+            ShowError(ex.Message);
             DatabaseBox.IsEnabled = false;
             return null;
         }
@@ -267,29 +443,42 @@ public partial class ConnectionDialog : Window
     }
 
     /// <summary>
-    /// Picks the database to show in the dropdown, in order: whatever was already selected (a
-    /// pick the user made before re-testing), the database a reconnecting session is already on,
-    /// the named initial database, then master. The initial database box is a reachability hint
-    /// for logins that can't open master, so it does not outrank the session's own database.
+    /// Fills the dropdown and picks the database to show, in order: the user's own pick for this
+    /// server, the initial database when the user typed it or picked a saved server, the
+    /// database a reconnecting session is on (or a plan came from), the initial database, then
+    /// master. The initial database box is a reachability hint for logins that can't open
+    /// master, so a pre-filled one does not outrank the session's own database.
     /// </summary>
-    internal void SelectPreferredDatabase(List<string> databases, string? previouslySelected, string? typedDatabase)
+    internal string? SelectPreferredDatabase(
+        List<string> databases, string server, string? typedDatabase, bool databaseEntered)
     {
-        /* What this method chose itself last time is not a pick: master chosen on a first
-           server must not outrank the plan's database on the next (#810). */
-        if (previouslySelected == _autoSelected) previouslySelected = null;
+        var candidates = new[]
+        {
+            SameName(server, _pickedServer) ? _pickedDatabase : null,
+            databaseEntered ? typedDatabase : null,
+            _currentServer == null || SameName(server, _currentServer) ? _currentDatabase : null,
+            typedDatabase,
+            "master",
+        };
 
-        foreach (var candidate in new[] { previouslySelected, _currentDatabase, typedDatabase, "master" })
+        var index = databases.Count > 0 ? 0 : -1;
+        foreach (var candidate in candidates)
         {
             if (string.IsNullOrEmpty(candidate)) continue;
-            var idx = databases.FindIndex(d => d.Equals(candidate, StringComparison.OrdinalIgnoreCase));
-            if (idx < 0) continue;
-            DatabaseBox.SelectedIndex = idx;
-            _autoSelected = databases[idx];
-            return;
+            var found = databases.FindIndex(d => SameName(d, candidate));
+            if (found < 0) continue;
+            index = found;
+            break;
         }
 
-        DatabaseBox.SelectedIndex = databases.Count > 0 ? 0 : -1;
-        _autoSelected = databases.Count > 0 ? databases[0] : null;
+        _writingDatabaseList = true;
+        DatabaseBox.ItemsSource = databases;
+        DatabaseBox.IsEnabled = true;
+        DatabaseBox.SelectedIndex = index;
+        _writingDatabaseList = false;
+        _listedServer = server;
+
+        return index < 0 ? null : databases[index];
     }
 
     private async void Connect_Click(object? sender, RoutedEventArgs e)
@@ -306,23 +495,25 @@ public partial class ConnectionDialog : Window
 
         // Single step: connect and enumerate databases here, so Test Connection is never a
         // prerequisite. On failure the message stays in StatusText and the dialog stays open.
-        var databases = await ConnectAndLoadDatabasesAsync();
-        if (databases == null)
+        var opened = await ConnectAndLoadDatabasesAsync();
+        if (opened is not { } result)
             return;
 
         // Cancel stays live while the connection opens, so the dialog may already be gone.
         if (_closed)
             return;
 
-        // Save credentials
+        // Save credentials. The callers read the login back from the store, so a refused save
+        // ends here rather than in a session that has no login, or an older one.
         if (connection.AuthenticationType == AuthenticationTypes.SqlServer)
         {
-            _credentialService.SaveCredential(connection.Id, login, password);
+            if (!TryStoreLogin(connection.Id, login, password))
+                return;
         }
         else if (connection.AuthenticationType == AuthenticationTypes.EntraMFA)
         {
-            if (!string.IsNullOrEmpty(login))
-                _credentialService.SaveCredential(connection.Id, login, "");
+            if (!string.IsNullOrEmpty(login) && !TryStoreLogin(connection.Id, login, ""))
+                return;
         }
 
         // Save connection to store
@@ -330,8 +521,8 @@ public partial class ConnectionDialog : Window
             return;
 
         ResultConnection = connection;
-        ResultDatabase = ResolveResultDatabase(typedDatabase);
-        ResultDatabases = databases;
+        ResultDatabase = result.Selected ?? (string.IsNullOrEmpty(typedDatabase) ? "master" : typedDatabase);
+        ResultDatabases = result.Databases;
         Close(true);
     }
 
@@ -351,23 +542,33 @@ public partial class ConnectionDialog : Window
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            StatusText.Text = ex.Message;
-            StatusText.Foreground = StatusBrush("ErrorBrush", Avalonia.Media.Brushes.OrangeRed);
+            ShowError(ex.Message);
             return false;
         }
     }
 
-    /// <summary>
-    /// The database the session should open: the Database dropdown when it has a selection,
-    /// otherwise the named initial database that was validated, otherwise master.
-    /// </summary>
-    private string ResolveResultDatabase(string? typedDatabase)
+    private bool TryStoreLogin(string serverId, string login, string password)
     {
-        var selected = DatabaseBox.SelectedItem?.ToString();
-        if (!string.IsNullOrEmpty(selected))
-            return selected;
+        var reason = "";
+        try
+        {
+            if (_credentialService.SaveCredential(serverId, login, password))
+                return true;
+        }
+        catch (Exception ex)
+        {
+            reason = " " + ex.Message;
+        }
 
-        return string.IsNullOrEmpty(typedDatabase) ? "master" : typedDatabase;
+        ShowError("The login could not be stored, so the session cannot continue with it. " +
+            "Check that the system credential store is unlocked and allows saving." + reason);
+        return false;
+    }
+
+    private void ShowError(string message)
+    {
+        StatusText.Text = message;
+        StatusText.Foreground = StatusBrush("ErrorBrush", Avalonia.Media.Brushes.OrangeRed);
     }
 
     private void DropdownButton_Click(object? sender, RoutedEventArgs e)
@@ -393,7 +594,8 @@ public partial class ConnectionDialog : Window
         var databaseName = DatabaseInputBox.Text?.Trim();
         return new ServerConnection
         {
-            Id = serverName,
+            // A saved server keeps its id, which is the key its login is stored under.
+            Id = FindSaved(serverName)?.Id ?? serverName,
             ServerName = serverName,
             DisplayName = serverName,
             DatabaseName = string.IsNullOrEmpty(databaseName) ? null : databaseName,

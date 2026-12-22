@@ -49,7 +49,7 @@ public partial class QuerySessionControl : UserControl
     {
         viewer.SourceDatabase = sourceDatabase;
         viewer.ConnectionString = sourceDatabase != null && _serverConnection != null
-            ? _serverConnection.GetConnectionString(_credentialService, sourceDatabase)
+            ? TryBuildConnectionString(_serverConnection, sourceDatabase)
             : _connectionString;
         viewer.SetConnectionServices(_credentialService, _connectionStore);
         if (_serverConnection != null)

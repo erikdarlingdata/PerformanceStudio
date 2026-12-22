@@ -102,12 +102,8 @@ public class ReproScriptDatabaseTests
             Show(new List<string> { "master", "Sales" });
             Assert.Equal("Sales", box.SelectedItem);
 
-            void Show(List<string> databases)
-            {
-                var previous = box.SelectedItem?.ToString();
-                box.ItemsSource = databases;
-                dialog.SelectPreferredDatabase(databases, previous, typedDatabase: null);
-            }
+            void Show(List<string> databases) =>
+                dialog.SelectPreferredDatabase(databases, "srv", typedDatabase: null, databaseEntered: false);
         });
     }
 

@@ -1,0 +1,130 @@
+using System.CommandLine;
+using System.Text;
+using System.Text.RegularExpressions;
+using PlanViewer.Cli;
+using PlanViewer.Core.Interfaces;
+using PlanViewer.Core.Services;
+
+namespace PlanViewer.Core.Tests;
+
+/// <summary>
+/// One login per server in the macOS keychain (run here against a stand-in for
+/// <c>security</c>, so every platform runs it), one in-memory store per process where there is no
+/// system store, and a remove command that says when it could not remove.
+/// </summary>
+public sealed class CredentialStoreTests
+{
+    [Fact]
+    public void ASaveLeavesOneKeychainItemForTheServer()
+    {
+        var keychain = new FakeKeychain(("sa", "one"), ("reader", "two"));
+        var service = new KeychainCredentialService(keychain.Run);
+
+        Assert.True(service.SaveCredential("srv", "app", "three"));
+
+        Assert.Equal([("app", "three")], keychain.Items);
+        Assert.Equal(("app", "three"), service.GetCredential("srv"));
+    }
+
+    [Fact]
+    public void ADeleteRemovesEveryKeychainItemForTheServer()
+    {
+        var keychain = new FakeKeychain(("sa", "one"), ("reader", "two"));
+
+        Assert.True(new KeychainCredentialService(keychain.Run).DeleteCredential("srv"));
+
+        Assert.Empty(keychain.Items);
+    }
+
+    [Fact]
+    public void AKeychainItemThatStaysFailsTheDeleteAndTheSave()
+    {
+        var keychain = new FakeKeychain(("sa", "one")) { RefuseDelete = true };
+        var service = new KeychainCredentialService(keychain.Run);
+
+        Assert.False(service.DeleteCredential("srv"));
+        Assert.False(service.SaveCredential("srv", "app", "two"));
+        Assert.Equal([("sa", "one")], keychain.Items);
+    }
+
+    [Fact]
+    public void TheInMemoryStoreIsOneForTheProcess()
+    {
+        CredentialServiceFactory.ForgetProcessStore();
+        CredentialServiceFactory.CreateForPlatform(isWindows: false, isMacOS: false)
+            .SaveCredential("srv", "user", "password");
+
+        Assert.Equal(("user", "password"),
+            CredentialServiceFactory.CreateForPlatform(isWindows: false, isMacOS: false).GetCredential("srv"));
+
+        CredentialServiceFactory.ForgetProcessStore();
+        Assert.Null(CredentialServiceFactory.CreateForPlatform(isWindows: false, isMacOS: false).GetCredential("srv"));
+    }
+
+    [Fact]
+    public async Task RemoveSaysWhenTheCredentialStayed()
+    {
+        var realError = Console.Error;
+        var realExitCode = Environment.ExitCode;
+        var captured = new StringWriter();
+        Console.SetError(captured);
+        try
+        {
+            await CliRoot.Create(new KeepingCredentialService()).Parse(["credential", "remove", "srv"])
+                .InvokeAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.Equal(1, Environment.ExitCode);
+            Assert.Contains("Failed to remove credential for srv", captured.ToString());
+        }
+        finally
+        {
+            Console.SetError(realError);
+            Environment.ExitCode = realExitCode;
+        }
+    }
+
+    private sealed class KeepingCredentialService : ICredentialService
+    {
+        public bool SaveCredential(string serverId, string username, string password) => true;
+        public (string Username, string Password)? GetCredential(string serverId) => ("sa", "password");
+        public bool DeleteCredential(string serverId) => false;
+        public bool CredentialExists(string serverId) => true;
+        public bool UpdateCredential(string serverId, string username, string password) => true;
+    }
+
+    /// <summary>
+    /// The three <c>security</c> commands the service runs, for one server: find and delete act on
+    /// the first item of the service, and add updates only an item with the same account.
+    /// </summary>
+    private sealed class FakeKeychain(params (string Account, string Password)[] items)
+    {
+        public List<(string Account, string Password)> Items { get; } = [.. items];
+
+        public bool RefuseDelete { get; init; }
+
+        public (int ExitCode, string StdOut, string StdErr) Run(string[] args, string? stdin)
+        {
+            if (stdin != null)
+                args = Regex.Matches(stdin, "\"([^\"]*)\"").Select(m => m.Groups[1].Value).ToArray();
+
+            string Option(string name) => args[Array.IndexOf(args, name) + 1];
+
+            switch (args[0])
+            {
+                case "find-generic-password" when Items.Count > 0:
+                    return (0, $"    \"acct\"<blob>=\"{Items[0].Account}\"\n", $"password: \"{Items[0].Password}\"\n");
+                case "delete-generic-password" when Items.Count > 0 && !RefuseDelete:
+                    Items.RemoveAt(0);
+                    return (0, "", "");
+                case "add-generic-password":
+                    var item = (Option("-a"), Encoding.UTF8.GetString(Convert.FromHexString(Option("-X"))));
+                    var same = Items.FindIndex(i => i.Account == item.Item1);
+                    if (same < 0) Items.Add(item);
+                    else Items[same] = item;
+                    return (0, "", "");
+                default:
+                    return (44, "", "");
+            }
+        }
+    }
+}

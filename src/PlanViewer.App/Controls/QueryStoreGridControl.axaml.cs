@@ -203,7 +203,18 @@ public partial class QueryStoreGridControl : UserControl
         _databaseCheckCts = cts;
 
         // Check if Query Store is enabled on the new database
-        var newConnStr = _serverConnection.GetConnectionString(_credentialService, db);
+        string newConnStr;
+        try
+        {
+            newConnStr = _serverConnection.GetConnectionString(_credentialService, db);
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = ex.Message;
+            QsDatabaseBox.SelectedItem = _database; // revert
+            return;
+        }
+
         StatusText.Text = "Checking Query Store...";
 
         try

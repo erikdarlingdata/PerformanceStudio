@@ -25,10 +25,19 @@ public class KeychainCredentialService : ICredentialService
     // separate command. 4094 bytes plus the newline is the longest line it reads whole.
     private const int MaxInteractiveLineBytes = 4094;
 
+    // More than the number of logins one server is likely to have collected.
+    private const int MaxItemsPerService = 20;
+
     private readonly string? _keychainPath;
     private readonly string _securityPath = DefaultSecurityPath;
 
-    public KeychainCredentialService() { }
+    private readonly Func<string[], string?, (int ExitCode, string StdOut, string StdErr)> _run;
+
+    public KeychainCredentialService() => _run = RunProcess;
+
+    /// <summary>For tests on any platform: <paramref name="run"/> answers in place of <c>security</c>.</summary>
+    internal KeychainCredentialService(Func<string[], string?, (int ExitCode, string StdOut, string StdErr)> run) =>
+        _run = run;
 
     /// <summary>
     /// For tests: works in one keychain file instead of the user's default keychain, and runs
@@ -38,6 +47,7 @@ public class KeychainCredentialService : ICredentialService
     {
         _keychainPath = keychainPath;
         _securityPath = securityPath;
+        _run = RunProcess;
     }
 
     private static string ServiceName(string serverId) => $"{ServicePrefix}:{serverId}";
@@ -52,6 +62,11 @@ public class KeychainCredentialService : ICredentialService
             "-X", Convert.ToHexStringLower(Encoding.UTF8.GetBytes(password)),
             "-U"));
         if (line == null) return false;
+
+        /* An item is identified by service and account together, and reads search by service
+           alone, so an item for an earlier account has to go before this one is added. */
+        RemoveItems(serverId);
+        if (CredentialExists(serverId)) return false;
 
         var (exitCode, _, _) = RunSecurity(["-i"], stdin: line);
         return exitCode == 0;
@@ -75,10 +90,24 @@ public class KeychainCredentialService : ICredentialService
         return (username, password);
     }
 
-    public bool DeleteCredential(string serverId)
+    /// <summary>Removes every item for the server. True when there was one and none is left.</summary>
+    public bool DeleteCredential(string serverId) =>
+        RemoveItems(serverId) > 0 && !CredentialExists(serverId);
+
+    /// <summary>
+    /// Deletes the server's items one at a time, as <c>security</c> does, until there is no
+    /// more to delete. Returns how many were deleted.
+    /// </summary>
+    private int RemoveItems(string serverId)
     {
-        var (exitCode, _, _) = RunSecurity(Command("delete-generic-password", "-s", ServiceName(serverId)));
-        return exitCode == 0;
+        var removed = 0;
+        while (removed < MaxItemsPerService &&
+            RunSecurity(Command("delete-generic-password", "-s", ServiceName(serverId))).ExitCode == 0)
+        {
+            removed++;
+        }
+
+        return removed;
     }
 
     public bool CredentialExists(string serverId)
@@ -170,7 +199,10 @@ public class KeychainCredentialService : ICredentialService
         return null;
     }
 
-    private (int ExitCode, string StdOut, string StdErr) RunSecurity(string[] args, string? stdin = null)
+    private (int ExitCode, string StdOut, string StdErr) RunSecurity(string[] args, string? stdin = null) =>
+        _run(args, stdin);
+
+    private (int ExitCode, string StdOut, string StdErr) RunProcess(string[] args, string? stdin)
     {
         var psi = new ProcessStartInfo
         {

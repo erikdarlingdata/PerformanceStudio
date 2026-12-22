@@ -44,85 +44,115 @@ public partial class QuerySessionControl : UserControl
     private async Task<bool> ShowConnectionDialogAsync()
     {
         // Pass the session's current database so a reconnect comes back to it rather than master.
-        var dialog = new ConnectionDialog(_credentialService, _connectionStore, _selectedDatabase);
+        var dialog = new ConnectionDialog(_credentialService, _connectionStore, _selectedDatabase,
+            _serverConnection?.ServerName);
         var result = await dialog.ShowDialog<bool?>(GetParentWindow());
 
         if (result == true && dialog.ResultConnection != null)
-        {
-            _serverConnection = dialog.ResultConnection;
-            _selectedDatabase = dialog.ResultDatabase;
-            _connectionString = _serverConnection.GetConnectionString(_credentialService, _selectedDatabase);
-
-            /* A new holder for a new connection, made here rather than at the fetch below so a
-               document opened while the fetch is still in flight already has the right one to
-               read, and handed to the fetch as a parameter so an offset that lands after ANOTHER
-               reconnect fills this connection's holder and not the newer one's (E5). The
-               connection string is captured for the same reason. */
-            var serverOffset = BeginServerConnection();
-            var offsetConnectionString = _connectionString;
-
-            /* A database metadata fetch still running from before this reconnect was built from
-               the previous server's connection string. Left alone it can land after
-               FetchServerMetadataAsync below has replaced _serverMetadata, and write the old
-               server's database rows into the new server's metadata (E7). The fetch this block
-               makes itself is the newest pick and owns the result. */
-            _databaseMetadataCts?.Cancel();
-
-            ServerLabel.Text = _serverConnection.ApplicationIntentReadOnly
-                ? $"{_serverConnection.ServerName} (Read-only)"
-                : _serverConnection.ServerName;
-            /* The label sits in a width-pinned slot so connecting cannot shove the rest of the
-               toolbar sideways, which means a long server name ellipsizes — the hover is where
-               the rest of it has to live. */
-            ToolTip.SetTip(ServerLabel, ServerLabel.Text);
-            ServerLabel.Foreground = Token("SuccessBrush", Brushes.LimeGreen);
-            ConnectButton.Content = Helpers.AppIcons.MakeContent(Helpers.AppIcons.Connect, "Reconnect");
-
-            /* Connecting is the one way a fresh session stops being empty without a keystroke
-               or a document, so neither of the overlay's other triggers will fire — without
-               this, the "Get started" panel keeps covering the editor and offering "Connect to
-               a server" on a session that just did (#540). Before the awaits below, so the
-               editor appears the moment the dialog closes rather than after three round trips
-               to the server. */
-            RefreshEmptyState();
-
-            /* The dialog only closes with true after it opened this connection and enumerated
-               these databases — through the database the user named, which is the one some
-               logins (Azure SQL DB, JIT access) can open when master is off limits. Asking
-               again here through a second, hardcoded-master connection was a wasted round trip
-               whose swallowed failure left a green toolbar over a dead database picker. */
-            DatabaseBox.ItemsSource = dialog.ResultDatabases;
-            DatabaseBox.IsEnabled = true;
-
-            await FetchServerMetadataAsync();
-            await FetchServerUtcOffset(offsetConnectionString, serverOffset);
-
-            if (_selectedDatabase != null)
-            {
-                for (int i = 0; i < DatabaseBox.Items.Count; i++)
-                {
-                    if (DatabaseBox.Items[i]?.ToString() == _selectedDatabase)
-                    {
-                        DatabaseBox.SelectedIndex = i;
-                        break;
-                    }
-                }
-            }
-
-            await FetchDatabaseMetadataAsync();
-
-            ExecuteButton.IsEnabled = true;
-            ExecuteEstButton.IsEnabled = true;
-
-            /* Here, at the end, rather than beside the connection string at the top of this block:
-               _serverMetadata is not the new server's until FetchServerMetadataAsync above has
-               returned, and an Overview rebuilt inside that window would ask the OLD server what it
-               supports and hold that answer for the rest of the session. */
-            InvalidateOverviewView();
-            return true;
-        }
+            return await UseConnectionAsync(dialog.ResultConnection, dialog.ResultDatabase, dialog.ResultDatabases);
 
         return false;
+    }
+
+    /// <summary>
+    /// Moves the session to a connection the dialog has just opened. Returns false, with the
+    /// reason on the status line and the session unchanged, when its login cannot be read.
+    /// </summary>
+    internal async Task<bool> UseConnectionAsync(ServerConnection connection, string? database,
+        IReadOnlyList<string> databases)
+    {
+        var connectionString = TryBuildConnectionString(connection, database);
+        if (connectionString == null) return false;
+
+        _serverConnection = connection;
+        _selectedDatabase = database;
+        _connectionString = connectionString;
+
+        /* A new holder for a new connection, made here rather than at the fetch below so a
+           document opened while the fetch is still in flight already has the right one to
+           read, and handed to the fetch as a parameter so an offset that lands after ANOTHER
+           reconnect fills this connection's holder and not the newer one's (E5). The
+           connection string is captured for the same reason. */
+        var serverOffset = BeginServerConnection();
+        var offsetConnectionString = _connectionString;
+
+        /* A database metadata fetch still running from before this reconnect was built from
+           the previous server's connection string. Left alone it can land after
+           FetchServerMetadataAsync below has replaced _serverMetadata, and write the old
+           server's database rows into the new server's metadata (E7). The fetch this block
+           makes itself is the newest pick and owns the result. */
+        _databaseMetadataCts?.Cancel();
+
+        ServerLabel.Text = _serverConnection.ApplicationIntentReadOnly
+            ? $"{_serverConnection.ServerName} (Read-only)"
+            : _serverConnection.ServerName;
+        /* The label sits in a width-pinned slot so connecting cannot shove the rest of the
+           toolbar sideways, which means a long server name ellipsizes — the hover is where
+           the rest of it has to live. */
+        ToolTip.SetTip(ServerLabel, ServerLabel.Text);
+        ServerLabel.Foreground = Token("SuccessBrush", Brushes.LimeGreen);
+        ConnectButton.Content = Helpers.AppIcons.MakeContent(Helpers.AppIcons.Connect, "Reconnect");
+
+        /* Connecting is the one way a fresh session stops being empty without a keystroke
+           or a document, so neither of the overlay's other triggers will fire — without
+           this, the "Get started" panel keeps covering the editor and offering "Connect to
+           a server" on a session that just did (#540). Before the awaits below, so the
+           editor appears the moment the dialog closes rather than after three round trips
+           to the server. */
+        RefreshEmptyState();
+
+        /* The dialog only closes with true after it opened this connection and enumerated
+           these databases — through the database the user named, which is the one some
+           logins (Azure SQL DB, JIT access) can open when master is off limits. Asking
+           again here through a second, hardcoded-master connection was a wasted round trip
+           whose swallowed failure left a green toolbar over a dead database picker. */
+        DatabaseBox.ItemsSource = databases;
+        DatabaseBox.IsEnabled = true;
+
+        await FetchServerMetadataAsync();
+        await FetchServerUtcOffset(offsetConnectionString, serverOffset);
+
+        if (_selectedDatabase != null)
+        {
+            for (int i = 0; i < DatabaseBox.Items.Count; i++)
+            {
+                if (DatabaseBox.Items[i]?.ToString() == _selectedDatabase)
+                {
+                    DatabaseBox.SelectedIndex = i;
+                    break;
+                }
+            }
+        }
+
+        await FetchDatabaseMetadataAsync();
+
+        ExecuteButton.IsEnabled = true;
+        ExecuteEstButton.IsEnabled = true;
+
+        /* Here, at the end, rather than beside the connection string at the top of this block:
+           _serverMetadata is not the new server's until FetchServerMetadataAsync above has
+           returned, and an Overview rebuilt inside that window would ask the OLD server what it
+           supports and hold that answer for the rest of the session. */
+        InvalidateOverviewView();
+        return true;
+    }
+
+    /// <summary>
+    /// The connection string for <paramref name="database"/>, or null with the reason on the
+    /// status line when the stored login cannot be read. The callers are event handlers, where
+    /// an exception that escapes ends the app.
+    /// </summary>
+    private string? TryBuildConnectionString(ServerConnection connection, string? database)
+    {
+        try
+        {
+            return connection.GetConnectionString(_credentialService, database);
+        }
+        catch (Exception ex)
+        {
+            SetStatusFromException(ex);
+            return null;
+        }
     }
 
     private async void Database_SelectionChanged(object? sender, SelectionChangedEventArgs e)
@@ -130,7 +160,9 @@ public partial class QuerySessionControl : UserControl
         if (_serverConnection == null || DatabaseBox.SelectedItem == null) return;
 
         _selectedDatabase = DatabaseBox.SelectedItem.ToString();
-        _connectionString = _serverConnection.GetConnectionString(_credentialService, _selectedDatabase);
+        // Null when the login cannot be read: the session then asks to connect again, rather
+        // than running against the database the picker no longer shows.
+        _connectionString = TryBuildConnectionString(_serverConnection, _selectedDatabase);
 
         // Refresh database metadata for the new context
         await FetchDatabaseMetadataAsync();

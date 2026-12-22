@@ -451,7 +451,18 @@ public partial class MainWindow : Window
 
         if (!confirmed) return;
 
-        var connectionString = dialog.ResultConnection.GetConnectionString(_credentialService, database);
+        string connectionString;
+        try
+        {
+            connectionString = dialog.ResultConnection.GetConnectionString(_credentialService, database);
+        }
+        catch (Exception ex)
+        {
+            // The login cannot be read. This runs in an event handler, so nothing above catches.
+            ShowError(ex.Message);
+            return;
+        }
+
         var isAzure = dialog.ResultConnection.ServerName.Contains(".database.windows.net",
                           StringComparison.OrdinalIgnoreCase) ||
                       dialog.ResultConnection.ServerName.Contains(".database.azure.com",

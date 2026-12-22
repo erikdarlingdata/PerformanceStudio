@@ -76,7 +76,9 @@ public partial class QuerySessionControl : UserControl
 
         // Always rebuild connection string from current database selection
         // to guarantee the picker state is reflected at execution time
-        _connectionString = _serverConnection.GetConnectionString(_credentialService, _selectedDatabase);
+        var connectionString = TryBuildConnectionString(_serverConnection, _selectedDatabase);
+        if (connectionString == null) return;
+        _connectionString = connectionString;
 
         var queryText = queryTextOverride?.Trim()
                         ?? GetSelectedTextOrNull()?.Trim()
@@ -250,7 +252,17 @@ public partial class QuerySessionControl : UserControl
             return;
         }
 
-        var (database, connectionString) = ResolveExecutionTarget(viewer);
+        string? database, connectionString;
+        try
+        {
+            (database, connectionString) = ResolveExecutionTarget(viewer);
+        }
+        catch (Exception ex)
+        {
+            SetStatusFromException(ex);
+            return;
+        }
+
         if (connectionString == null)
         {
             SetErrorStatus("Connect to a server first");

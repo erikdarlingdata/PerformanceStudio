@@ -110,7 +110,8 @@ public partial class QuerySessionControl : UserControl
 
     private async Task OpenQueryStoreForDatabaseAsync(string database, DateTime? initialStartUtc = null, DateTime? initialEndUtc = null)
     {
-        var connStr = _serverConnection!.GetConnectionString(_credentialService, database);
+        var connStr = TryBuildConnectionString(_serverConnection!, database);
+        if (connStr == null) return;
 
         // Check if Query Store is enabled
         SetStatus($"Checking Query Store on {database}...");
@@ -240,6 +241,9 @@ public partial class QuerySessionControl : UserControl
                 supportsWaitStats = false;
             }
         }
+
+        // The grid reads the login as it is built.
+        if (TryBuildConnectionString(_serverConnection!, _selectedDatabase) == null) return;
 
         // Build database list from the current DatabaseBox
         var databases = DatabaseBox.Items.OfType<string>().ToList();
