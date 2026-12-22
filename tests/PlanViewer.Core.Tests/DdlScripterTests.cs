@@ -424,6 +424,21 @@ public class DdlScripterTests
     }
 
     [Theory]
+    [InlineData(true, "[A] int NOT NULL )")]
+    [InlineData(false, "[A] int NOT NULL, INDEX [ix] NONCLUSTERED ([A]) )")]
+    public void FormatColumns_HashIndexWithNoBucketCount_IsNamedAndNotCreated(bool isPrimaryKey, string expected)
+    {
+        var sql = DdlScripter.FormatColumns(T, new[] { Column("A", "int") }, new[]
+        {
+            Special("hx", "NONCLUSTERED HASH", "[A]", primaryKey: isPrimaryKey, unique: isPrimaryKey, durability: "SCHEMA_ONLY"),
+            Special("ix", "NONCLUSTERED", "[A]", durability: "SCHEMA_ONLY")
+        });
+
+        Assert.Contains("-- hx is a NONCLUSTERED HASH index. This script does not create it.", sql);
+        Assert.Equal($"CREATE TABLE [dbo].[T] ( {expected} WITH (MEMORY_OPTIMIZED = ON, DURABILITY = SCHEMA_ONLY);", Statements(sql));
+    }
+
+    [Theory]
     [InlineData("XML", 2, "-- ix is a selective XML index. This script does not create it.")]
     [InlineData("VECTOR", null, "-- ix is a VECTOR index. This script does not create it.")]
     // Details not read: a secondary XML index with no primary name or type, a spatial and a hash index.
