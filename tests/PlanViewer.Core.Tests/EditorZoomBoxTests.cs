@@ -26,6 +26,8 @@ public class EditorZoomBoxTests
             {
                 var editor = session.FindControl<TextEditor>("QueryEditor")!;
                 var box = session.FindControl<ComboBox>("ZoomBox")!;
+                // An empty editor has the start panel over it, which takes the wheel.
+                editor.Text = "select 1;";
 
                 box.SelectedIndex = 5; // 200%
                 Settle(window);
