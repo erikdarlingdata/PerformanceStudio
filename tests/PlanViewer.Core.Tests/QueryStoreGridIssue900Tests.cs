@@ -257,11 +257,12 @@ public class QueryStoreGridIssue900Tests
             grid.TimeSliceFetcher = (_, _) => Task.FromResult(new List<QueryStoreTimeSlice>());
             Invoke(grid, "Fetch_Click", null, new RoutedEventArgs());
             Pump();
-            Assert.False(EmptyMessage(grid).IsVisible);
+            Assert.True(EmptyMessage(grid).IsVisible);
+            Assert.Equal("No time-slicer data available.", EmptyText(grid));
         });
     }
 
-    /// <summary>A metric change fetches too, and says in the strip when there is nothing to show.</summary>
+    /// <summary>A metric change fetches too, and says when there is nothing to show.</summary>
     [Fact]
     public void AMetricChangeTakesThePressFetchLineAway()
     {
@@ -275,7 +276,8 @@ public class QueryStoreGridIssue900Tests
             Pump();
 
             Assert.Equal("No time-slicer data available.", grid.FindControl<TextBlock>("StatusText")!.Text);
-            Assert.False(EmptyMessage(grid).IsVisible);
+            Assert.True(EmptyMessage(grid).IsVisible);
+            Assert.Equal("No time-slicer data available.", EmptyText(grid));
         });
     }
 
