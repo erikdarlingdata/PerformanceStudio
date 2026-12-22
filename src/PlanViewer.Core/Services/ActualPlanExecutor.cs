@@ -371,6 +371,13 @@ public static class ActualPlanExecutor
             or "timestamp" or "tinyint" or "udt" or "uniqueidentifier" or "varbinary" or "vector");
 
     /// <summary>
+    /// The name the server gives the column of a plan result set, with SET STATISTICS XML as with
+    /// SET SHOWPLAN_XML. A query can return showplan XML of its own, such as one that reads
+    /// sys.dm_exec_query_plan, so the text alone does not say that a result is a plan of this run.
+    /// </summary>
+    internal const string PlanColumnName = "Microsoft SQL Server 2005 XML Showplan";
+
+    /// <summary>
     /// Reads every result set of a batch, keeping the plan XML ones and discarding the data.
     /// </summary>
     internal static async Task ReadResultSetsAsync(
@@ -383,7 +390,8 @@ public static class ActualPlanExecutor
         {
             /* Only a text column can hold plan XML. Reading any other value converts it,
                and a CLR type or a decimal beyond .NET's range throws (#829). */
-            if (reader.FieldCount == 1 && CanHoldPlanXml(reader.GetDataTypeName(0))
+            if (reader.FieldCount == 1 && reader.GetName(0) == PlanColumnName
+                && CanHoldPlanXml(reader.GetDataTypeName(0))
                 && await reader.ReadAsync(cancellationToken))
             {
                 var value = reader.GetValue(0)?.ToString();

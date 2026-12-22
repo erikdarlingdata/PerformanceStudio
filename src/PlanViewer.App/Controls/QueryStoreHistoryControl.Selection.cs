@@ -241,7 +241,7 @@ public partial class QueryStoreHistoryControl : UserControl
 				var metric = MetricSelector.SelectedItem as ComboBoxItem;
 				var metricLabel = metric?.Content?.ToString() ?? "";
 				var metricValue = QueryStoreMetricFormat.Format(metric?.Tag?.ToString() ?? "", bestPoint.Y);
-				_tooltipText.Text = $"{bestLabel}\n{metricLabel}: {metricValue}\n{time:MM/dd HH:mm}{TimeDisplayHelper.Suffix}";
+				_tooltipText.Text = $"{bestLabel}\n{metricLabel}: {metricValue}\n{time.ToString("MM/dd HH:mm", TimeDisplayHelper.Culture)}{TimeDisplayHelper.Suffix}";
 				_tooltip.IsOpen = true;
 			}
 			else

@@ -153,6 +153,13 @@ public partial class QuerySessionControl : UserControl
         string? sourceDatabase, PlanOrigin? origin, out string? failure)
     {
         failure = null;
+        /* A Query Store plan can have no XML stored. Its numbers are in the grid. */
+        if (string.IsNullOrWhiteSpace(planXml))
+        {
+            failure = $"No plan stored in Query Store for {labelOverride ?? "this query"}.";
+            SetErrorStatus(failure);
+            return false;
+        }
         _planCounter++;
         var label = labelOverride ?? (estimated ? $"Est Plan {_planCounter}" : $"Plan {_planCounter}");
 

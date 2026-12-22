@@ -47,6 +47,11 @@ internal sealed class FakeSqlServer(string version) : DbConnection
     public bool DeniesServerState { get; init; }
     public bool RefusesScopedConfigs { get; init; }
 
+    /// <summary>DB_ID() is not the database's sys.databases.database_id, as on Azure SQL Database.</summary>
+    public bool DatabaseIdsDiffer { get; init; }
+
+    public bool DatabaseRowMissing { get; init; }
+
     /// <summary>The error a query that reads the index usage numbers fails with, if any.</summary>
     public int? UsageError { get; init; }
 
@@ -123,7 +128,12 @@ internal sealed class FakeSqlServer(string version) : DbConnection
                 ["cost threshold for parallelism", 50L],
                 ["max server memory (MB)", 4096L]));
         if (query.Contains("sys.databases"))
-            results.Add(Table(["db", (byte)130, "Latin1_General_CI_AS", (byte)0, true, true, true, false, false]));
+        {
+            var row = Table(["db", (byte)130, "Latin1_General_CI_AS", (byte)0, true, true, true, false, false]);
+            if (DatabaseRowMissing || (DatabaseIdsDiffer && query.Contains("DB_ID()")))
+                row.Rows.Clear();
+            results.Add(row);
+        }
         if (query.Contains("database_scoped_configurations"))
             results.Add(Table(
                 [typeof(string), typeof(string), typeof(string)],

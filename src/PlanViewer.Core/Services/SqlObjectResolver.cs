@@ -95,7 +95,7 @@ public static class SqlObjectResolver
         if (fragment == null)
             return null;
 
-        var visitor = new ObjectAtOffsetVisitor(offset);
+        var visitor = new ObjectAtOffsetVisitor(offset, TableNames.In(fragment));
         fragment.Accept(visitor);
 
         return visitor.Result;
@@ -123,7 +123,7 @@ public static class SqlObjectResolver
         if (fragment == null)
             return Array.Empty<ResolvedSqlObject>();
 
-        var visitor = new AllObjectsVisitor();
+        var visitor = new AllObjectsVisitor(TableNames.In(fragment));
         fragment.Accept(visitor);
 
         return visitor.Results;
@@ -135,16 +135,17 @@ public static class SqlObjectResolver
     private sealed class ObjectAtOffsetVisitor : TSqlFragmentVisitor
     {
         private readonly int _offset;
+        private readonly TableNames _names;
 
         public ResolvedSqlObject? Result { get; private set; }
 
-        public ObjectAtOffsetVisitor(int offset) => _offset = offset;
+        public ObjectAtOffsetVisitor(int offset, TableNames names) => (_offset, _names) = (offset, names);
 
         public override void Visit(NamedTableReference node)
         {
             if (Covers(node.SchemaObject, _offset))
             {
-                Result = FromSchemaObjectName(node.SchemaObject, SqlObjectKind.Table);
+                Result = _names.ObjectFor(node);
             }
         }
 
@@ -198,11 +199,16 @@ public static class SqlObjectResolver
         private readonly HashSet<string> _seen = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<ResolvedSqlObject> _results = new();
 
+        private readonly TableNames _names;
+
+        public AllObjectsVisitor(TableNames names) => _names = names;
+
         public IReadOnlyList<ResolvedSqlObject> Results => _results;
 
         public override void Visit(NamedTableReference node)
         {
-            Add(FromSchemaObjectName(node.SchemaObject, SqlObjectKind.Table));
+            if (_names.ObjectFor(node) is { } found)
+                Add(found);
         }
 
         public override void Visit(SchemaObjectFunctionTableReference node)
@@ -224,6 +230,135 @@ public static class SqlObjectResolver
         {
             if (_seen.Add(obj.FullName))
                 _results.Add(obj);
+        }
+    }
+
+    /// <summary>
+    /// The table names that are not a table of their own: an alias that UPDATE or DELETE targets,
+    /// and a CTE name, inside the statement that declares it.
+    /// </summary>
+    private sealed class TableNames : TSqlFragmentVisitor
+    {
+        private readonly Dictionary<NamedTableReference, TableReference> _aliasTargets = new();
+        private readonly HashSet<NamedTableReference> _cteReferences = new();
+
+        public static TableNames In(TSqlFragment fragment)
+        {
+            var names = new TableNames();
+            fragment.Accept(names);
+            return names;
+        }
+
+        /// <summary>The object a table name stands for, or null when it stands for none.</summary>
+        public ResolvedSqlObject? ObjectFor(NamedTableReference node)
+        {
+            var table = _aliasTargets.GetValueOrDefault(node) ?? node;
+            return table switch
+            {
+                NamedTableReference named when !_cteReferences.Contains(named) =>
+                    FromSchemaObjectName(named.SchemaObject, SqlObjectKind.Table),
+                SchemaObjectFunctionTableReference function =>
+                    FromSchemaObjectName(function.SchemaObject, SqlObjectKind.Function),
+                /* A CTE, a derived table, a table variable and the like. */
+                _ => null
+            };
+        }
+
+        public override void Visit(UpdateSpecification node) => FindAlias(node.Target, node.FromClause);
+
+        public override void Visit(DeleteSpecification node) => FindAlias(node.Target, node.FromClause);
+
+        /* SELECT, INSERT, UPDATE, DELETE and MERGE: every statement that can start with WITH. */
+        public override void Visit(StatementWithCtesAndXmlNamespaces node)
+        {
+            var ctes = node.WithCtesAndXmlNamespaces?.CommonTableExpressions;
+            if (ctes == null || ctes.Count == 0)
+                return;
+
+            /* A CTE sees itself and the ones before it. The same name before that is a table. */
+            var visible = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var inCtes = new HashSet<NamedTableReference>();
+            foreach (var cte in ctes)
+            {
+                visible.Add(cte.ExpressionName.Value);
+                foreach (var reference in TableReferencesIn(cte))
+                {
+                    inCtes.Add(reference);
+                    if (IsOneOf(reference, visible))
+                        _cteReferences.Add(reference);
+                }
+            }
+
+            /* The rest of the statement sees all of them. */
+            foreach (var reference in TableReferencesIn(node))
+            {
+                if (!inCtes.Contains(reference) && IsOneOf(reference, visible))
+                    _cteReferences.Add(reference);
+            }
+        }
+
+        /* A target of one part is first looked for among the names FROM exposes. */
+        private void FindAlias(TableReference target, FromClause? from)
+        {
+            if (from == null || target is not NamedTableReference named || !IsOnePart(named.SchemaObject))
+                return;
+
+            var name = named.SchemaObject.BaseIdentifier.Value;
+            var sources = new List<TableReference>();
+            foreach (var reference in from.TableReferences)
+                AddSources(reference, sources);
+
+            var match = sources.Find(s => Same(AliasOf(s), name))
+                ?? sources.Find(s => s is NamedTableReference { Alias: null } table
+                    && Same(table.SchemaObject.BaseIdentifier.Value, name));
+            if (match != null)
+                _aliasTargets[named] = match;
+        }
+
+        /* The tables FROM joins, not those inside its derived tables. */
+        private static void AddSources(TableReference reference, List<TableReference> sources)
+        {
+            switch (reference)
+            {
+                case JoinTableReference join:
+                    AddSources(join.FirstTableReference, sources);
+                    AddSources(join.SecondTableReference, sources);
+                    break;
+                case JoinParenthesisTableReference parenthesis:
+                    AddSources(parenthesis.Join, sources);
+                    break;
+                default:
+                    sources.Add(reference);
+                    break;
+            }
+        }
+
+        private static string? AliasOf(TableReference reference) => reference switch
+        {
+            TableReferenceWithAlias withAlias => withAlias.Alias?.Value,
+            _ => null
+        };
+
+        private static bool Same(string? left, string right) =>
+            string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+
+        private static bool IsOnePart(SchemaObjectName name) => name.Identifiers.Count == 1;
+
+        private static bool IsOneOf(NamedTableReference reference, HashSet<string> names) =>
+            IsOnePart(reference.SchemaObject) && names.Contains(reference.SchemaObject.BaseIdentifier.Value);
+
+        private static List<NamedTableReference> TableReferencesIn(TSqlFragment fragment)
+        {
+            var collector = new Collector();
+            fragment.Accept(collector);
+            return collector.Found;
+        }
+
+        private sealed class Collector : TSqlFragmentVisitor
+        {
+            public List<NamedTableReference> Found { get; } = new();
+
+            public override void Visit(NamedTableReference node) => Found.Add(node);
         }
     }
 

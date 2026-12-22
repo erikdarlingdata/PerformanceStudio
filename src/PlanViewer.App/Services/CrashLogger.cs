@@ -37,7 +37,7 @@ internal static class CrashLogger
 
                 File.AppendAllText(
                     LogPath,
-                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {source}{Environment.NewLine}{exception}{Environment.NewLine}{Environment.NewLine}");
+                    string.Create(System.Globalization.CultureInfo.InvariantCulture, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {source}{Environment.NewLine}{exception}{Environment.NewLine}{Environment.NewLine}"));
             }
         }
         catch

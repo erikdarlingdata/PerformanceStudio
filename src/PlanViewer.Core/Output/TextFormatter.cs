@@ -292,6 +292,8 @@ public static class TextFormatter
         writer.WriteLine(string.Create(provider, $"  MAXDOP: {ctx.MaxDop}  |  Cost threshold: {ctx.CostThresholdForParallelism}  |  Max memory: {ctx.MaxServerMemoryMB:N0} MB"));
 
         // Database
+        if (ctx.DatabaseNote != null)
+            writer.WriteLine($"  Database: {ctx.DatabaseNote}");
         if (ctx.Database != null)
         {
             var db = ctx.Database;

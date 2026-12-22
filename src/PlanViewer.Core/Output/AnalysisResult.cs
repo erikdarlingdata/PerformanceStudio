@@ -667,6 +667,11 @@ public class ServerContextResult
 
     [JsonPropertyName("database")]
     public DatabaseContextResult? Database { get; set; }
+
+    /// <summary>Why there is no <see cref="Database"/>, when the facts were asked for.</summary>
+    [JsonPropertyName("database_note")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DatabaseNote { get; set; }
 }
 
 public class DatabaseContextResult

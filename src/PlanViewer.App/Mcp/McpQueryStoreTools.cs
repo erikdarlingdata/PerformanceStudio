@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -248,6 +249,11 @@ public sealed class McpQueryStoreTools
                 var sessionId = Guid.NewGuid().ToString();
                 var label = $"QS:{database} Q{qsPlan.QueryId} P{qsPlan.PlanId}";
 
+                if (string.IsNullOrEmpty(qsPlan.PlanXml))
+                    return PlanRow(
+                        qsPlan, "", label, warningCount: 0, missingIndexCount: 0,
+                        loadError: NoStoredPlan);
+
                 try
                 {
                     var xml = qsPlan.PlanXml
@@ -327,6 +333,8 @@ public sealed class McpQueryStoreTools
         }
     }
 
+    internal const string NoStoredPlan = "No plan stored: Query Store has no plan XML for this plan.";
+
     /// <summary>
     /// One plan of the answer, opened (<paramref name="loadError"/> null) or not. It carries the total
     /// and the average behind every order_by value. Memory is the memory used, which Query Store keeps
@@ -363,7 +371,7 @@ public sealed class McpQueryStoreTools
         avg_memory_mb = qsPlan.AvgMemoryGrantPages * 8.0 / 1024.0,
         warning_count = warningCount,
         missing_index_count = missingIndexCount,
-        last_executed_utc = qsPlan.LastExecutedUtc.ToString("yyyy-MM-dd HH:mm:ss"),
+        last_executed_utc = qsPlan.LastExecutedUtc.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
         loaded = loadError is null,
         load_error = loadError
     };

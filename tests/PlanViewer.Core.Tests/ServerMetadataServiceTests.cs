@@ -113,6 +113,35 @@ public class ServerMetadataServiceTests
     }
 
     [Fact]
+    public async Task TheDatabaseIsFoundWhenItsIdsDiffer()
+    {
+        var db = await ReadDatabase(new FakeSqlServer("12.00.2000") { DatabaseIdsDiffer = true });
+
+        Assert.Equal("db", db.Name);
+        AssertDatabaseSettings(db);
+    }
+
+    [Fact]
+    public async Task ADatabaseWithNoRowReadsAsNotAvailable()
+    {
+        var metadata = Server("16.00.4000");
+        metadata.Database = await ReadDatabase(new FakeSqlServer("16.00.4000") { DatabaseRowMissing = true });
+
+        var result = Analyze(metadata);
+
+        var text = TextFormatter.Format(result, CultureInfo.InvariantCulture);
+        Assert.Contains("  Database: not available", text);
+        Assert.DoesNotContain("compat 0", text);
+        Assert.DoesNotContain("Auto create stats", text);
+        Assert.Equal("not available", Json(result).GetProperty("database_note").GetString());
+        HeadlessUi.Run(() =>
+        {
+            var lines = AdviceLines(result);
+            Assert.Equal("not available", lines[lines.IndexOf("Database") + 1]);
+        });
+    }
+
+    [Fact]
     public async Task AFailedScopedReadKeepsTheDatabaseSettings()
     {
         var server = new FakeSqlServer("16.00.4000") { RefusesScopedConfigs = true };

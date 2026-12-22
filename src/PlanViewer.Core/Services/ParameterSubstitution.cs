@@ -778,11 +778,29 @@ public static class ParameterSubstitution
 
             /* First name wins. Duplicates in a ParameterList are not expected, but silently taking
                the last one would make the result depend on document order for no reason. */
-            values.TryAdd(param.Name, value);
+            values.TryAdd(param.Name, KeepBackslashBreaks(value));
         }
 
         return values;
     }
+
+    /* A backslash right before a line break. */
+    private static readonly Regex BackslashBreak = new(@"\\(\r\n|\n|\r)", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// What to write inside a '...' literal so that its backslashes and line breaks arrive as they
+    /// are. To the server a backslash right before a line break continues the string: it removes a
+    /// backslash before CRLF or LF together with the break, and one before a lone CR on its own.
+    /// So such a backslash is written twice, followed by a break for the second one to take.
+    /// Takes a literal's contents or a whole literal; the quotes are the caller's to double.
+    /// </summary>
+    internal static string KeepBackslashBreaks(string literal) =>
+        BackslashBreak.Replace(literal, match => match.Groups[1].Value switch
+        {
+            /* A lone CR survives a continuation, so the second backslash takes a CRLF before it. */
+            "\r" => "\\\\\r\n\r",
+            var newline => "\\\\" + newline + newline,
+        });
 
     /// <summary>
     /// Copies a delimited region — string literal, quoted identifier, or bracketed identifier —

@@ -140,7 +140,7 @@ public partial class QueryStoreHistoryControl : UserControl
 
 			if (plan == null || string.IsNullOrEmpty(plan.PlanXml))
 			{
-				StatusText.Text = "Plan not found";
+				StatusText.Text = plan == null ? "Plan not found" : "No plan stored in Query Store";
 				return;
 			}
 

@@ -196,6 +196,9 @@ internal static partial class AdviceContentBuilder
             $"MAXDOP {ctx.MaxDop}, cost threshold {ctx.CostThresholdForParallelism}, " +
             $"max memory {ctx.MaxServerMemoryMB:N0} MB"));
 
+        if (ctx.DatabaseNote != null)
+            rows.Add(("Database", ctx.DatabaseNote));
+
         if (ctx.Database is { } db)
         {
             var collation = string.IsNullOrWhiteSpace(db.CollationName) ? "" : $", {db.CollationName}";

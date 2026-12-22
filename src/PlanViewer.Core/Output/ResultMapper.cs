@@ -83,7 +83,11 @@ public static class ResultMapper
                 MaxServerMemoryMB = metadata.MaxServerMemoryMB
             };
 
-            if (metadata.Database != null)
+            if (metadata.Database is { Unavailable: true })
+            {
+                result.ServerContext.DatabaseNote = ServerMetadata.NotAvailableNote;
+            }
+            else if (metadata.Database != null)
             {
                 var dbm = metadata.Database;
                 result.ServerContext.Database = new DatabaseContextResult

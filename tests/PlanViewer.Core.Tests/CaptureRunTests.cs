@@ -368,7 +368,7 @@ public class CaptureRunTests
             {
                 server.Send(CommandText);
                 var plans = new DataTable();
-                plans.Columns.Add("plan", typeof(string));
+                plans.Columns.Add(ActualPlanExecutor.PlanColumnName, typeof(string));
                 plans.Rows.Add(Plan);
                 return plans.CreateDataReader();
             }

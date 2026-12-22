@@ -379,7 +379,7 @@ public partial class PlanViewerControl : UserControl
         {
             Title = "Save Plan",
             DefaultExtension = "sqlplan",
-            SuggestedFileName = $"plan_{DateTime.Now:yyyyMMdd_HHmmss}.sqlplan",
+            SuggestedFileName = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"plan_{DateTime.Now:yyyyMMdd_HHmmss}.sqlplan"),
             FileTypeChoices = new[]
             {
                 new FilePickerFileType("SQL Plan Files") { Patterns = new[] { "*.sqlplan" } },
