@@ -132,7 +132,8 @@ public partial class MainWindow : Window
                     entries[i].ShowWhereItDiffers(entries[j]);
             }
 
-            // When every pair is marked, so that all of the group cut a name at the same places.
+            // After every pair is marked, each takes the others' places: all of the group cut a
+            // name at the same places.
             foreach (var i in same)
             {
                 foreach (var j in same)
@@ -315,23 +316,33 @@ public partial class MainWindow : Window
             if (keep >= name.Length)
                 return name;
 
-            var head = (keep + 1) / 2;
-            var tail = keep - head;
+            /* The cuts count UTF-16 units, so each one moves off the middle of a two-unit
+               character. */
+            bool Splits(int at) => at > 0 && at < name.Length
+                && char.IsHighSurrogate(name[at - 1]) && char.IsLowSurrogate(name[at]);
+            int Before(int at) => Splits(at) ? at - 1 : at;
+            int After(int at) => Splits(at) ? at + 1 : at;
+
+            var head = Before((keep + 1) / 2);
+            var tail = name.Length - Before(name.Length - (keep - (keep + 1) / 2));
             var places = differsAt?.Where(at => at >= head && at < name.Length).ToList() ?? new List<int>();
             if (places.All(at => at >= name.Length - tail))
                 return name[..head] + Gap + name[^tail..];
 
-            var each = Math.Max(1, tail / places.Count);
+            var each = Math.Max(1, (keep - (keep + 1) / 2) / places.Count);
             var text = new System.Text.StringBuilder(name[..head]);
             var end = head;
             for (var i = 0; i < places.Count; i++)
             {
                 var next = i + 1 < places.Count ? places[i + 1] : name.Length;
-                var length = Math.Min(each, next - places[i]);
-                if (places[i] > end)
+                var start = Math.Max(end, Before(places[i]));
+                var stop = After(places[i] + Math.Min(each, next - places[i]));
+                if (start >= stop)
+                    continue;
+                if (start > end)
                     text.Append(Gap);
-                text.Append(name, places[i], length);
-                end = places[i] + length;
+                text.Append(name, start, stop - start);
+                end = stop;
             }
 
             if (end < name.Length)

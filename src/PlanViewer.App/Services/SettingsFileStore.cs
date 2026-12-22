@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Threading;
 
 namespace PlanViewer.App.Services;
 
@@ -128,6 +129,38 @@ internal static class SettingsFileStore
         {
             Debug.WriteLine($"{logSource}: could not quarantine {path}: {ex.Message}");
             return false;
+        }
+    }
+
+    /// <summary>How long a save waits for another copy's save to finish. Only tests set it.</summary>
+    internal static TimeSpan LockWait { get; set; } = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>
+    /// Takes a store's save lock: <paramref name="lockPath"/> open with no sharing, which is an
+    /// flock off Windows. The system closes the handle of a process that dies, so a crash does
+    /// not keep the lock. Null when it cannot be had; the save then goes ahead without it. Only a
+    /// plain IOException, which is what a held file gives, is tried again for up to
+    /// <see cref="LockWait"/>. A missing folder or drive, or a path too long, is one of its
+    /// subclasses and stays as it is however long the wait.
+    /// </summary>
+    internal static FileStream? TryLockForSave(string lockPath, string logSource)
+    {
+        var waited = Stopwatch.StartNew();
+        while (true)
+        {
+            try
+            {
+                return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException ex) when (ex.GetType() == typeof(IOException) && waited.Elapsed < LockWait)
+            {
+                Thread.Sleep(10);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Debug.WriteLine($"{logSource}: saving without the save lock: {ex.Message}");
+                return null;
+            }
         }
     }
 

@@ -127,7 +127,7 @@ internal static class PlanXml
             throw TooLarge();
         using var file = File.OpenRead(path);
         using var reader = PlanReader(file);
-        return ReadLimited(reader);
+        return WithoutDanglingByte(ReadLimited(reader), reader, file.Length);
     }
 
     /// <summary>The async form of <see cref="ReadFile"/>.</summary>
@@ -137,7 +137,8 @@ internal static class PlanXml
             throw TooLarge();
         using var file = File.OpenRead(path);
         using var reader = PlanReader(file);
-        return await ReadLimitedAsync(reader, cancellationToken).ConfigureAwait(false);
+        var text = await ReadLimitedAsync(reader, cancellationToken).ConfigureAwait(false);
+        return WithoutDanglingByte(text, reader, file.Length);
     }
 
     /// <summary>
@@ -157,9 +158,21 @@ internal static class PlanXml
         }
 
         bytes.Position = 0;
+        var length = bytes.Length;
         using var reader = PlanReader(bytes);
-        return await ReadLimitedAsync(reader, cancellationToken).ConfigureAwait(false);
+        var text = await ReadLimitedAsync(reader, cancellationToken).ConfigureAwait(false);
+        return WithoutDanglingByte(text, reader, length);
     }
+
+    /// <summary>
+    /// <paramref name="text"/> without the U+FFFD that the odd last byte of a UTF-16 file reads
+    /// as, so a plan cut off there still parses and reads the same as a query does
+    /// (SqlFileText does the same for a .sql file).
+    /// </summary>
+    private static string WithoutDanglingByte(string text, StreamReader reader, long length) =>
+        length % 2 == 1 && reader.CurrentEncoding is System.Text.UnicodeEncoding && text.EndsWith('\uFFFD')
+            ? text[..^1]
+            : text;
 
     /// <summary>
     /// Reads <paramref name="reader"/> to its end, and throws the "too large" <see cref="XmlException"/>

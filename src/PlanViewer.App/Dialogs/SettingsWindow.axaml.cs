@@ -606,10 +606,13 @@ internal partial class SettingsWindow : Window
 
 		if (mcpChanged)
 		{
+			// Only what changed here, so the other one keeps what another copy saved since.
 			SettingsFile.Update(o =>
 			{
-				o["mcp_enabled"] = _mcpEnabled;
-				o["mcp_port"] = _mcpPort;
+				if (_mcpEnabled != _integrationsOriginal.Enabled)
+					o["mcp_enabled"] = _mcpEnabled;
+				if (_mcpPort != _integrationsOriginal.Port)
+					o["mcp_port"] = _mcpPort;
 			});
 		}
 
@@ -1085,7 +1088,11 @@ internal partial class SettingsWindow : Window
 		const int shownLength = 20;
 		var first = colors[bad[0]];
 		if (first.Length > shownLength)
-			first = first[..shownLength] + "…";
+		{
+			// Not between the two halves of one character.
+			var cut = char.IsHighSurrogate(first[shownLength - 1]) ? shownLength - 1 : shownLength;
+			first = first[..cut] + "…";
+		}
 
 		SaveErrorText.Text = (bad.Count == 1
 				? $"Top database color {numbers} is not a color: \"{first}\"."

@@ -28,6 +28,10 @@ internal static class SettingsFile
         Path = System.IO.Path.Combine(directory, "settings.json");
     }
 
+    /// <summary>The file whose open handle is the save lock. It holds nothing and stays.</summary>
+    internal static string SaveLockPath =>
+        System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Path)!, "settings.lock");
+
     public static JsonObject Read() => Read(out _);
 
     /// <param name="unreadable">True when <see cref="Path"/> exists but could not even be read
@@ -53,16 +57,18 @@ internal static class SettingsFile
     /// overwriting the file, if the read here finds <see cref="Path"/> unreadable — callers
     /// (Settings &gt; Integrations) must catch it and tell the user, not let it crash the app.
     /// Only this call's own read decides, so a read elsewhere can't let it write over the file,
-    /// and every Update is itself a retry.
+    /// and every Update is itself a retry. The read and the write are done under the save lock,
+    /// so another copy's save cannot land between them and be lost.
     /// </summary>
     public static void Update(Action<JsonObject> mutate)
     {
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
+        using var held = SettingsFileStore.TryLockForSave(SaveLockPath, nameof(SettingsFile));
         var obj = Read(out var unreadable);
         if (unreadable)
             throw SettingsFileStore.UnreadableSaveRefused(Path);
 
         mutate(obj);
-        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
         var json = obj.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
         AtomicFile.WriteAllText(Path, json);
     }

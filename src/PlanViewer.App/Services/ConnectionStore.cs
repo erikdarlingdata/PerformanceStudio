@@ -16,6 +16,9 @@ public class ConnectionStore
 
     private static string ConfigFile = Path.Combine(ConfigDir, "connections.json");
 
+    /// <summary>The file whose open handle is the save lock. It holds nothing and stays.</summary>
+    internal static string SaveLockPath => Path.Combine(ConfigDir, "connections.lock");
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true
@@ -79,8 +82,15 @@ public class ConnectionStore
         AtomicFile.WriteAllText(ConfigFile, json);
     }
 
+    /// <summary>
+    /// Adds or updates one connection in the list on disk. The read and the write are done under
+    /// the save lock, so another copy's save cannot land between them and be lost.
+    /// </summary>
     public void AddOrUpdate(ServerConnection connection)
     {
+        Directory.CreateDirectory(ConfigDir);
+        using var held = SettingsFileStore.TryLockForSave(SaveLockPath, nameof(ConnectionStore));
+
         // This call's own read decides, not _saveBlocked alone: a Load on another thread (the
         // MCP server's) can clear that flag between this read and the Save below.
         var connections = Load(out var unreadable);

@@ -474,6 +474,39 @@ public class SettingsIntegrationsTests
     }
 
     [Fact]
+    public void SavingOneMcpSettingKeepsTheOtherThatAnotherCopySaved()
+    {
+        SettingsFile.Update(o =>
+        {
+            o["mcp_enabled"] = false;
+            o["mcp_port"] = 5200;
+        });
+
+        HeadlessUi.Run(() =>
+        {
+            var window = new SettingsWindow(new AppSettings());
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            window.FindControl<ListBox>("SectionList")!.SelectedIndex = 3;
+            Dispatcher.UIThread.RunJobs();
+
+            // The other copy moves the port while this window is open.
+            SettingsFile.Update(o => o["mcp_port"] = 5300);
+
+            var detail = (Control)window.FindControl<ContentControl>("DetailPanel")!.Content!;
+            detail.GetLogicalDescendants().OfType<CheckBox>().First().IsChecked = true;
+            Dispatcher.UIThread.RunJobs();
+            window.FindControl<Button>("SaveButton")!
+                  .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+        });
+
+        var saved = SettingsFile.Read();
+        Assert.True((bool)saved["mcp_enabled"]!);
+        Assert.Equal(5300, (int)saved["mcp_port"]!);
+    }
+
+    [Fact]
     public void ResetAllLeavesTheSavedProxyPasswordAlone()
     {
         /* Reset All is one unconfirmed button reachable from every section, and deleting an OS
