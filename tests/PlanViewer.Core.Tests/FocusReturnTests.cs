@@ -563,6 +563,70 @@ public class FocusReturnTests
         });
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheMenuBarIsNotLeftHighlightedOnceTheFocusHasGoneFromIt(bool byClick)
+    {
+        WithSession((window, _) =>
+        {
+            var viewer = OpenPlanTab(window);
+            var menu = MainMenu(window);
+            var file = MenuBarItem(window, "_File");
+            ((TabItem)window.FindControl<TabControl>("MainTabControl")!.SelectedItem!)
+                .Focus(NavigationMethod.Tab);
+            Dispatcher.UIThread.RunJobs();
+
+            for (var i = 0; i < 300 && !ReferenceEquals(Focused(window), file); i++)
+                Press(window, PhysicalKey.Tab);
+            Assert.Same(file, Focused(window));
+            Assert.True(file.IsSelected);
+
+            if (byClick)
+            {
+                window.CaptureRenderedFrame();
+                ClickAt(window, viewer, new Point(viewer.Bounds.Width / 2, viewer.Bounds.Height / 2));
+            }
+            else
+            {
+                for (var i = 0; i < 20 && Focused(window) is MenuItem; i++)
+                    Press(window, PhysicalKey.Tab);
+            }
+
+            Assert.False(Focused(window) is MenuItem, "the focus never left the bar");
+            Assert.False(file.IsSelected, "File is still highlighted");
+            Assert.Equal(-1, menu.SelectedIndex);
+        });
+    }
+
+    [Fact]
+    public void TheArrowKeysStillWalkABarThatTabReached()
+    {
+        WithSession((window, _) =>
+        {
+            var file = MenuBarItem(window, "_File");
+            file.Focus(NavigationMethod.Tab);
+            Dispatcher.UIThread.RunJobs();
+
+            Press(window, PhysicalKey.ArrowRight);
+
+            var next = Assert.IsType<MenuItem>(Focused(window));
+            Assert.Same(MenuBarItem(window, "_Settings"), next);
+            Assert.True(next.IsSelected, "the header the arrow reached is not selected");
+            Assert.False(file.IsSelected);
+
+            Press(window, PhysicalKey.ArrowRight);
+            var help = MenuBarItem(window, "_Help");
+            Assert.Same(help, Focused(window));
+            Press(window, PhysicalKey.Enter);
+            Press(window, PhysicalKey.ArrowDown);
+
+            var item = Assert.IsType<MenuItem>(Focused(window));
+            Assert.Same(help, item.Parent);
+            Assert.True(help.IsSelected, "the open header is not selected");
+        });
+    }
+
     /// <summary>A screen reader that walks the tree meets these before anything has focused
     /// them.</summary>
     [Fact]
