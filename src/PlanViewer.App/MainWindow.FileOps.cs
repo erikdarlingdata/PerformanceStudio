@@ -430,11 +430,24 @@ public partial class MainWindow : Window
     /// Brings an already open query up to what is on disk now, on a second open of its file
     /// (#813). With no unsaved edits the text is reloaded. With unsaved edits the text stays and
     /// the session says the file changed; the session's hash is left as it was, so the next save
-    /// asks before overwriting.
+    /// asks before overwriting. A file that is gone or cannot be read leaves the tab as it is, and
+    /// the session says so.
     /// </summary>
-    private void RefreshFromDisk(QuerySessionControl session)
+    private static void RefreshFromDisk(QuerySessionControl session)
     {
-        var bytes = File.ReadAllBytes(session.SourceFilePath!);
+        byte[] bytes;
+        try
+        {
+            bytes = File.ReadAllBytes(session.SourceFilePath!);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            session.ShowSaveNotice(File.Exists(session.SourceFilePath)
+                ? "This file could not be read again. The text in this tab was kept."
+                : "This file is no longer on disk. The text in this tab was kept.");
+            return;
+        }
+
         var hash = SHA256.HashData(bytes);
         if (session.SourceFileHash is { } known && hash.AsSpan().SequenceEqual(known))
             return;
@@ -750,10 +763,14 @@ public partial class MainWindow : Window
     /// <summary>
     /// Loads an open plan tab's file again when it no longer holds what the tab loaded. The same
     /// viewer is kept, with its connection and its place in the tab. A file that is no longer a
-    /// plan says so and the loaded plan stays.
+    /// plan says so and the loaded plan stays. A file that was deleted has nothing newer to show,
+    /// so its open tab is all there is.
     /// </summary>
     private void ReloadPlanIfChanged(PlanViewerControl viewer, string filePath)
     {
+        if (!File.Exists(filePath))
+            return;
+
         var xml = ReadPlanFile(filePath);
         var fileName = Path.GetFileName(filePath);
         if (string.Equals(xml, viewer.RawXml, StringComparison.Ordinal) || !ValidatePlanXml(xml, fileName))

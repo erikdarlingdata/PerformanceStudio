@@ -61,6 +61,25 @@ public class ReopenChangedFileTests
     }
 
     [Fact]
+    public void AQueryWhoseFileWasDeletedIsSelectedWithItsTextKept()
+    {
+        WithQuery("SELECT 1;", (window, tab, session, path) =>
+        {
+            session.QueryEditor.Text = "SELECT 2 AS mine;";
+            File.Delete(path);
+
+            window.LoadSqlFile(path);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Same(tab, window.MainTabControl.SelectedItem);
+            Assert.Equal("SELECT 2 AS mine;", session.QueryEditor.Text);
+            Assert.True(session.IsDirty);
+            Assert.Contains("no longer on disk", session.FindControl<TextBlock>("StatusText")!.Text);
+            Assert.Empty(window.OwnedWindows); // no error dialog
+        });
+    }
+
+    [Fact]
     public void ATouchedOrDeletedFileAndAnotherPathAreSavedWithoutAQuestion()
     {
         WithQuery("SELECT 1;", (window, tab, session, path) =>
