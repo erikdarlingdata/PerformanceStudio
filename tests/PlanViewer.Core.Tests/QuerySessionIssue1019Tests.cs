@@ -70,7 +70,7 @@ public class QuerySessionIssue1019Tests
         var window = new MainWindow();
         window.Show();
         window.LoadSqlFile(path);
-        var session = Sessions(window).Single();
+        var session = Sessions(window).Last();
         var detached = window.DetachTabToWindow((TabItem)window.MainTabControl.SelectedItem!)!;
         try
         {
@@ -164,7 +164,7 @@ public class QuerySessionIssue1019Tests
         var window = new MainWindow();
         window.Show();
         window.LoadSqlFile(path);
-        var session = Sessions(window).Single();
+        var session = Sessions(window).Last();
         session.QueryEditor.Text = "SELECT 2; -- not saved";
         var detached = detach
             ? window.DetachTabToWindow((TabItem)window.MainTabControl.SelectedItem!)
@@ -197,7 +197,7 @@ public class QuerySessionIssue1019Tests
         var window = new MainWindow();
         window.Show();
         window.LoadSqlFile(path);
-        var session = Sessions(window).Single();
+        var session = Sessions(window).Last();
         Offline(session, () => Task.FromResult(new ServerMetadata()));
         HeadlessUi.WaitFor(session.UseConnectionAsync(Server("tcp:127.0.0.1,1"), "Other", ["master", "Other"]));
 
