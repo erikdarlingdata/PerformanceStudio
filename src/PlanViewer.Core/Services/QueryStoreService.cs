@@ -219,6 +219,7 @@ FROM sys.database_query_store_options;";
         var filterClauses = new List<string>();
         var parameters = new List<SqlParameter>();
         var needsQueryJoin = false;
+        var needsVariantModuleJoin = false;
 
         if (filter?.QueryId != null)
         {
@@ -247,14 +248,15 @@ FROM sys.database_query_store_options;";
             var moduleVal = filter.ModuleName.Trim();
             if (moduleVal.Contains('%'))
             {
-                filterClauses.Add("AND OBJECT_SCHEMA_NAME(q.object_id) + N'.' + OBJECT_NAME(q.object_id) LIKE @filterModule");
+                filterClauses.Add($"AND OBJECT_SCHEMA_NAME({QueryObjectIdSql}) + N'.' + OBJECT_NAME({QueryObjectIdSql}) LIKE @filterModule");
             }
             else
             {
-                filterClauses.Add("AND OBJECT_SCHEMA_NAME(q.object_id) + N'.' + OBJECT_NAME(q.object_id) = @filterModule");
+                filterClauses.Add($"AND OBJECT_SCHEMA_NAME({QueryObjectIdSql}) + N'.' + OBJECT_NAME({QueryObjectIdSql}) = @filterModule");
             }
             parameters.Add(new SqlParameter("@filterModule", moduleVal));
             needsQueryJoin = true;
+            needsVariantModuleJoin = true;
         }
 
         var escapeBrackets = filter?.EscapeBrackets ?? false;
@@ -342,6 +344,8 @@ FROM sys.database_query_store_options;";
         var phase3QueryJoin = needsQueryJoin
             ? "    JOIN sys.query_store_query AS q ON p.query_id = q.query_id\n"
             : "";
+        if (needsVariantModuleJoin)
+            phase3QueryJoin += $"    {VariantModuleJoinSql}\n";
         var phase2ExecutionTypeClause = "";
         if (filter?.ExecutionTypeDescs?.Length > 0)
         {
@@ -393,6 +397,8 @@ FROM sys.database_query_store_options;";
         // date range parameters producing bad plans for different time windows.
         var sql = $@"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
+
+{VariantModulesSql}
 
 /* Phase 1: Pre-filter matching interval IDs */
 DROP TABLE IF EXISTS #intervals;
@@ -524,14 +530,15 @@ SELECT
     CONVERT(varchar(18), q.query_hash, 1),
     CONVERT(varchar(18), p.query_plan_hash, 1),
     CASE
-        WHEN q.object_id <> 0
-        THEN OBJECT_SCHEMA_NAME(q.object_id) + N'.' + OBJECT_NAME(q.object_id)
+        WHEN {QueryObjectIdSql} <> 0
+        THEN OBJECT_SCHEMA_NAME({QueryObjectIdSql}) + N'.' + OBJECT_NAME({QueryObjectIdSql})
         ELSE N''
     END,
     tp.execution_type_desc
 FROM #top_plans AS tp
 JOIN sys.query_store_plan AS p ON tp.plan_id = p.plan_id
 JOIN sys.query_store_query AS q ON p.query_id = q.query_id
+{VariantModuleJoinSql}
 JOIN sys.query_store_query_text AS qt ON q.query_text_id = qt.query_text_id
 ORDER BY tp.{outerOrder} DESC, tp.plan_id;";
 

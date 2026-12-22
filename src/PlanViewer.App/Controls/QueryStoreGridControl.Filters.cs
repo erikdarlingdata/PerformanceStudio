@@ -45,7 +45,7 @@ public partial class QueryStoreGridControl : UserControl
             _ => "",
         };
         ToolTip.SetTip(SearchValueBox, tag == "query-text"
-            ? "%, _ and [ ] are LIKE wildcards. To search for [ ] and _ as text, tick \"Treat [ ] __ as literals\" in Server Filters."
+            ? "%, _ and [ ] are LIKE wildcards. To search for [ ] and _ as text, tick \"Treat [ ] _ as literals\" in Server Filters."
             : null);
     }
 
