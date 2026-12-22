@@ -120,9 +120,8 @@ public partial class QuerySessionControl : UserControl
             var (enabled, state, readOnlyReplica) = await QueryStoreService.CheckEnabledAsync(connStr);
             if (!enabled)
             {
-                SetErrorStatus(readOnlyReplica
-                    ? $"{database} is a read-only replica with no Query Store data ({state ?? "unknown"}); enable it on the primary"
-                    : $"Query Store not enabled on {database} ({state ?? "unknown"})");
+                SetErrorStatus(Helpers.QueryStoreRefusalText.For(database, state, readOnlyReplica)
+                    + (readOnlyReplica ? "; enable it on the primary" : ""));
                 return;
             }
         }
@@ -211,9 +210,8 @@ public partial class QuerySessionControl : UserControl
             var (enabled, state, readOnlyReplica) = await QueryStoreService.CheckEnabledAsync(_connectionString);
             if (!enabled)
             {
-                SetErrorStatus(readOnlyReplica
-                    ? $"Read-only replica with no Query Store data ({state ?? "unknown"}); enable it on the primary"
-                    : $"Query Store not enabled ({state ?? "unknown"})");
+                SetErrorStatus(Helpers.QueryStoreRefusalText.For(null, state, readOnlyReplica)
+                    + (readOnlyReplica ? "; enable it on the primary" : ""));
                 return;
             }
         }

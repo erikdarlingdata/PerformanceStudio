@@ -259,9 +259,7 @@ public partial class QueryStoreGridControl : UserControl
 
             if (!enabled)
             {
-                KeepShownDatabase(readOnlyReplica
-                    ? $"{db} is a read-only replica with no Query Store data ({state ?? "unknown"})"
-                    : $"Query Store not enabled on {db} ({state ?? "unknown"})");
+                KeepShownDatabase(Helpers.QueryStoreRefusalText.For(db, state, readOnlyReplica));
                 return;
             }
 

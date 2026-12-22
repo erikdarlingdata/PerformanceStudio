@@ -186,9 +186,7 @@ public sealed class McpQueryStoreTools
                 .CheckEnabledAsync(connectionString, cancellationToken)
                 .ConfigureAwait(false);
             if (!enabled)
-                return readOnlyReplica
-                    ? $"[{database}] is a read-only replica with no Query Store data to read (state: {state ?? "unknown"}). Enable Query Store on the primary replica."
-                    : $"Query Store is not enabled on [{database}]. State: {state ?? "unknown"}.";
+                return NotEnabledMessage(database, state, readOnlyReplica);
 
             // Fetch plans using the app's built-in query
             var plans = await QueryStoreService.FetchTopPlansAsync(
@@ -386,6 +384,12 @@ public sealed class McpQueryStoreTools
         if (filter.IgnorePlanIds is { Length: > 0 }) names.Add("ignore_plan_ids");
         return names;
     }
+
+    /// <summary>The answer for a database whose Query Store cannot be read.</summary>
+    internal static string NotEnabledMessage(string database, string? state, bool readOnlyReplica) =>
+        readOnlyReplica
+            ? $"[{database}] is a read-only replica with no Query Store data to read (state: {state ?? "unknown"}). Enable Query Store on the primary replica."
+            : $"Query Store is not enabled on [{database}]. State: {state ?? "unknown"}.";
 
     /// <summary>
     /// The answer for a fetch that returned no plans. With a filter in play the window may well hold
