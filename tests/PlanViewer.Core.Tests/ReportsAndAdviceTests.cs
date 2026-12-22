@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
@@ -110,6 +111,33 @@ public class ReportsAndAdviceTests
         });
     }
 
+    [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public void TextReport_UsesTheWritersOwnLineBreakInsideAFinding(string newLine)
+    {
+        var stmt = new PlanStatement { StatementText = "SELECT 1;" };
+        stmt.PlanWarnings.Add(new PlanWarning
+        {
+            WarningType = "Some Finding",
+            Severity = PlanWarningSeverity.Warning,
+            Message = "First line.\r\nSecond line.\nThird line.",
+            ActionableFix = "Do this.\nThen that."
+        });
+        var result = ResultMapper.Map(PlanOf(stmt), "x");
+        var warning = Assert.Single(result.Statements[0].Warnings);
+        warning.IsSuppressed = true;
+        warning.SuppressionReason = "Known.\r\nAccepted.";
+        using var writer = new StringWriter { NewLine = newLine };
+
+        TextFormatter.WriteText(result, writer);
+
+        var text = writer.ToString();
+        Assert.Equal(text, text.Replace("\r\n", "\n").Replace("\n", newLine));
+        Assert.Contains("[suppressed: Known. Accepted.]", text);
+        Assert.Contains("Second line." + newLine + TextFormatter.ContinuationIndent + "Third line.", text);
+    }
+
     private static string InlineText(SelectableTextBlock block) =>
         string.Concat(block.Inlines?.OfType<Run>().Select(r => r.Text) ?? []);
 
@@ -143,6 +171,24 @@ public class ReportsAndAdviceTests
             ResultMapper.Map(plan, "x", capturedQueryText: captured).Statements);
 
         Assert.Equal(captured, statement.StatementText);
+    }
+
+    /// <summary>
+    /// A plan as SQL Server 2022 returned it, with the batch that ran. The server cut the statement
+    /// at 3,999 characters, in the middle of a comment, and changed nothing else in it. The batch has
+    /// quotes, markup characters, accents, tabs and trailing spaces.
+    /// </summary>
+    [Fact]
+    public void ARealTruncatedPlan_IsRecoveredFromTheBatchThatRan()
+    {
+        var batch = File.ReadAllText(Path.Combine("Plans", "Truncated", "long_statement.sql"));
+        var plan = PlanTestHelper.LoadAndAnalyze(Path.Combine("Truncated", "long_statement.sqlplan"));
+        Assert.Equal(3999, PlanTestHelper.FirstStatement(plan).StatementText.Length);
+
+        var statement = Assert.Single(
+            ResultMapper.Map(plan, "x", capturedQueryText: batch).Statements);
+
+        Assert.Equal(batch, statement.StatementText);
     }
 
     [Theory]

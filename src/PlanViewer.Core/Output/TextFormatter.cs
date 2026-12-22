@@ -203,9 +203,9 @@ public static class TextFormatter
                         ? $" (up to {(w.MaxBenefitPercent.Value >= 100 ? w.MaxBenefitPercent.Value.ToString("N0", provider) : w.MaxBenefitPercent.Value.ToString("N1", provider))}% benefit)"
                         : "";
                     var legacyTag = w.IsLegacy ? " [legacy]" : "";
-                    writer.WriteLine($"  [{w.Severity}] {w.Type}{SourceTag(w.Source)}{legacyTag}{SuppressedTag(w)}{benefitTag}: {IndentContinuationLines(w.Message)}");
+                    writer.WriteLine($"  [{w.Severity}] {w.Type}{SourceTag(w.Source)}{legacyTag}{SuppressedTag(w)}{benefitTag}: {IndentContinuationLines(w.Message, writer.NewLine)}");
                     if (!string.IsNullOrEmpty(w.ActionableFix))
-                        writer.WriteLine($"    Fix: {IndentContinuationLines(w.ActionableFix)}");
+                        writer.WriteLine($"    Fix: {IndentContinuationLines(w.ActionableFix, writer.NewLine)}");
                 }
             }
 
@@ -392,7 +392,7 @@ public static class TextFormatter
                     var benefitTag = item.Benefit.HasValue
                         ? $" (up to {(item.Benefit.Value >= 100 ? item.Benefit.Value.ToString("N0", provider) : item.Benefit.Value.ToString("N1", provider))}% benefit)"
                         : "";
-                    writer.WriteLine($"  [{item.Severity}] {item.Operator}{SourceTag(item.Source)}{legacyTag}{item.SuppressedTag}{benefitTag}: {IndentContinuationLines(item.Data)}");
+                    writer.WriteLine($"  [{item.Severity}] {item.Operator}{SourceTag(item.Source)}{legacyTag}{item.SuppressedTag}{benefitTag}: {IndentContinuationLines(item.Data, writer.NewLine)}");
                 }
                 writer.WriteLine($"  -> {group.Key.Item2}");
             }
@@ -406,7 +406,7 @@ public static class TextFormatter
                     var benefitTag = item.Benefit.HasValue
                         ? $" (up to {(item.Benefit.Value >= 100 ? item.Benefit.Value.ToString("N0", provider) : item.Benefit.Value.ToString("N1", provider))}% benefit)"
                         : "";
-                    writer.WriteLine($"  [{item.Severity}] {item.Operator}{SourceTag(item.Source)}{legacyTag}{item.SuppressedTag}{benefitTag}: {IndentContinuationLines(full)}");
+                    writer.WriteLine($"  [{item.Severity}] {item.Operator}{SourceTag(item.Source)}{legacyTag}{item.SuppressedTag}{benefitTag}: {IndentContinuationLines(full, writer.NewLine)}");
                 }
             }
         }
@@ -445,7 +445,7 @@ public static class TextFormatter
         w.IsSuppressed
             ? string.IsNullOrWhiteSpace(w.SuppressionReason)
                 ? " [suppressed]"
-                : $" [suppressed: {IndentContinuationLines(w.SuppressionReason)}]"
+                : $" [suppressed: {OneLine(w.SuppressionReason)}]"
             : "";
 
     /// <summary>
@@ -458,8 +458,12 @@ public static class TextFormatter
     /// Gives a multi-line message real line breaks, with its later lines indented under the finding.
     /// Every reader of this report (terminal, saved file, MCP, HTML export) shows the text as is.
     /// </summary>
-    private static string IndentContinuationLines(string text) =>
-        text.Replace("\r\n", "\n").Replace("\n", Environment.NewLine + ContinuationIndent);
+    private static string IndentContinuationLines(string text, string newLine) =>
+        text.Replace("\r\n", "\n").Replace("\n", newLine + ContinuationIndent);
+
+    /// <summary>A suppression reason sits inside a finding's first line, so it stays on it.</summary>
+    private static string OneLine(string text) =>
+        string.Join(' ', text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
 
     private static void CollectNodeTimings(
         OperatorResult node,
