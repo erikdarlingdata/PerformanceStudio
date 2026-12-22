@@ -28,6 +28,8 @@ public class SingleInstanceElevatedTests
         var name = UniqueName(SingleInstance.MutexName);
         using var elevated = SomeoneElsesMutex(name);
         using var own = new OwnFolder();
+        // The stand-in does what the elevated copy's mutex does to this launch.
+        Assert.Throws<UnauthorizedAccessException>(() => new Mutex(initiallyOwned: true, name, out _));
 
         Assert.Null(SingleInstance.TryClaimSlot(name, own.Path));
 

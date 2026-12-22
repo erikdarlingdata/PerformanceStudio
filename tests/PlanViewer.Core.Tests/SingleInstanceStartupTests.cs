@@ -91,7 +91,7 @@ public class SingleInstanceStartupTests
 
             Assert.True(run);
             Assert.False(SingleInstance.IsSecondaryInstance);
-            Assert.Equal([Program, second], SingleInstance.StartupArguments);
+            Assert.Equal([Program, second], SingleInstance.StartupArguments!);
 
             var opened = new MainWindow().MainTabControl.Items.OfType<TabItem>()
                 .Select(t => t.Content).OfType<QuerySessionControl>()
