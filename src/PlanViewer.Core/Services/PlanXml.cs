@@ -76,17 +76,20 @@ internal static class PlanXml
     /// U+00FF (ASCII and accented Latin letters) as UTF-16 writes them: every second byte is
     /// zero and the others are not, in either byte order. The encoding writes no byte order
     /// mark, so a file saved with it stays as it came.
-    /// The .sql readers and the plan readers all ask here.
+    /// The .sql readers and the plan readers all ask here, and only those first bytes count, so
+    /// the same file gets the same answer from both: a copy cut off after an odd byte is
+    /// still UTF-16 (#933).
     /// </summary>
     /// <param name="bytes">The whole file, or at least its first 256 bytes.</param>
     internal static System.Text.UnicodeEncoding? UnmarkedUtf16(ReadOnlySpan<byte> bytes)
     {
-        if (bytes.Length < 2 || bytes.Length % 2 != 0)
+        var start = bytes[..(Math.Min(bytes.Length, Utf16SniffBytes) & ~1)];
+        if (start.Length < 2)
             return null;
 
         var littleEndian = true;
         var bigEndian = true;
-        for (var i = 0; i < Math.Min(bytes.Length, Utf16SniffBytes); i += 2)
+        for (var i = 0; i < start.Length; i += 2)
         {
             littleEndian &= bytes[i] != 0 && bytes[i + 1] == 0;
             bigEndian &= bytes[i] == 0 && bytes[i + 1] != 0;
