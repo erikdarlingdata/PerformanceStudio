@@ -1253,7 +1253,8 @@ internal partial class SettingsWindow : Window
 		};
 		var cancelBtn = new Button
 		{
-			// Escape is Cancel. Enter must not discard, so there is no default button.
+			// Escape is Cancel. Enter must not discard, so there is no default button and Cancel
+			// has the first focus.
 			Content = "Cancel", IsCancel = true, Height = 32, Width = 90,
 			Padding = new Thickness(16, 0), FontSize = 12,
 			Margin = new Thickness(8, 0, 0, 0),
@@ -1272,6 +1273,7 @@ internal partial class SettingsWindow : Window
 		// Closed, not Closing: an owner-driven teardown closes the window without ever raising
 		// Closing, which would leave the await below waiting forever.
 		dialog.Closed += (_, _) => tcs.TrySetResult(false);
+		dialog.Opened += (_, _) => cancelBtn.Focus();
 
 		await dialog.ShowDialog(this);
 		return await tcs.Task;

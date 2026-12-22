@@ -242,6 +242,12 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
+    /// Sees the query tab Query Store makes for a plan before it connects. A test uses it to
+    /// replace the tab's fetchers, so that no server is needed.
+    /// </summary>
+    internal Action<QuerySessionControl>? PlanQueryStoreSessionCreated { get; set; }
+
+    /// <summary>
     /// Opens Query Store from a plan tab: asks for the connection first, and adds the query tab
     /// that holds it only when there is one, so that Cancel leaves nothing behind.
     /// </summary>
@@ -249,7 +255,8 @@ public partial class MainWindow : Window
     {
         // The plan's own database is the default, as it is for Get Actual Plan.
         var planDatabase = viewer.SourceDatabase ?? PlanDatabase.Find(viewer.RawXml).Name;
-        var dialog = new Dialogs.ConnectionDialog(_credentialService, _connectionStore, planDatabase,
+        var dialog = new Dialogs.ConnectionDialog(
+            viewer.PlanCredentials ?? _credentialService, _connectionStore, planDatabase,
             currentConnection: viewer.PlanConnection);
         var result = await dialog.ShowDialog<bool?>(this);
         if (result != true || dialog.ResultConnection == null)
@@ -257,6 +264,7 @@ public partial class MainWindow : Window
 
         _queryCounter++;
         var session = new QuerySessionControl(_credentialService, _connectionStore);
+        PlanQueryStoreSessionCreated?.Invoke(session);
         var tab = CreateTab($"Query {_queryCounter}", session);
         MainTabControl.Items.Add(tab);
         MainTabControl.SelectedItem = tab;
@@ -448,7 +456,8 @@ public partial class MainWindow : Window
         /* The plan's own database is the dialog's default (#810). The dialog always returns a
            database, so a fallback after it closed never applied and the query ran in master. */
         var planDatabase = viewer.SourceDatabase ?? PlanDatabase.Find(viewer.RawXml).Name;
-        var dialog = new Dialogs.ConnectionDialog(_credentialService, _connectionStore, planDatabase,
+        var dialog = new Dialogs.ConnectionDialog(
+            viewer.PlanCredentials ?? _credentialService, _connectionStore, planDatabase,
             currentConnection: viewer.PlanConnection);
         var result = await dialog.ShowDialog<bool?>(this);
         if (result != true || dialog.ResultConnection == null)

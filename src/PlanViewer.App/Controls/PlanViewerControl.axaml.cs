@@ -579,6 +579,9 @@ public partial class PlanViewerControl : UserControl
     /// <summary>The connection the toolbar is on, or null when the tab has none.</summary>
     internal ServerConnection? PlanConnection => _planConnection;
 
+    /// <summary>The login service that goes with <see cref="PlanConnection"/>.</summary>
+    internal ICredentialService? PlanCredentials => _planCredentialService;
+
     /// <summary>
     /// Takes over a connection the ConnectionDialog just validated, for a standalone tab whose
     /// toolbar is visible: paints the status AND fills, enables and pre-selects the database
@@ -607,10 +610,16 @@ public partial class PlanViewerControl : UserControl
     private void ShowPlanDatabases(IReadOnlyList<string> databases)
     {
         _writingDatabaseList = true;
-        PlanDatabaseBox.ItemsSource = databases;
-        PlanDatabaseBox.IsEnabled = true;
-        PlanDatabaseBox.SelectedIndex = -1;
-        _writingDatabaseList = false;
+        try
+        {
+            PlanDatabaseBox.ItemsSource = databases;
+            PlanDatabaseBox.IsEnabled = true;
+            PlanDatabaseBox.SelectedIndex = -1;
+        }
+        finally
+        {
+            _writingDatabaseList = false;
+        }
         SelectPlanDatabase();
     }
 

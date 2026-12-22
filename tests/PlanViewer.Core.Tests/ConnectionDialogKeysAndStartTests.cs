@@ -134,12 +134,11 @@ public class ConnectionDialogKeysAndStartTests
         {
             var (window, viewer) = PlanTab();
             viewer.SourceDatabase = "Sales";
+            var checks = 0;
+            window.PlanQueryStoreSessionCreated = session => Offline(session, () => checks++);
             var tabs = window.FindControl<TabControl>("MainTabControl")!;
             var before = tabs.Items.Count;
-            var button = window.GetLogicalDescendants().OfType<Button>()
-                .First(b => ToolTip.GetTip(b) as string == "Open a Query Store session");
-
-            Press(button);
+            Press(QueryStoreButton(window));
 
             var dialog = Assert.Single(window.OwnedWindows.OfType<ConnectionDialog>());
             Assert.Equal(before, tabs.Items.Count);
@@ -154,6 +153,7 @@ public class ConnectionDialogKeysAndStartTests
                 var session = (QuerySessionControl)((TabItem)tabs.SelectedItem!).Content!;
                 Assert.Equal("tcp:127.0.0.1,1", session.FindControl<TextBlock>("ServerLabel")!.Text);
                 Assert.Equal("Sales", session.FindControl<ComboBox>("DatabaseBox")!.SelectedItem);
+                Assert.Equal(1, checks);
             }
             else
             {
@@ -162,6 +162,170 @@ public class ConnectionDialogKeysAndStartTests
             }
 
             window.Close();
+        });
+    }
+
+    [Fact]
+    public void QueryStoreOnAPlanTabStopsAtALoginItCannotRead()
+    {
+        WithStore([], () =>
+        {
+            var (window, _) = PlanTab();
+            var checks = 0;
+            window.PlanQueryStoreSessionCreated = session => Offline(session, () => checks++);
+            Press(QueryStoreButton(window));
+            var dialog = Assert.Single(window.OwnedWindows.OfType<ConnectionDialog>());
+            dialog.ListDatabasesAsync = _ => Task.FromResult(new List<string> { "master" });
+            Box(dialog, "ServerNameBox").Text = "tcp:127.0.0.1,1";
+            // A connection that wants a login the dialog stored none for.
+            dialog.Closing += (_, _) =>
+                dialog.ResultConnection!.AuthenticationType = AuthenticationTypes.SqlServer;
+
+            Press(dialog.FindControl<Button>("ConnectButton")!);
+
+            var tabs = window.FindControl<TabControl>("MainTabControl")!;
+            var session = (QuerySessionControl)((TabItem)tabs.SelectedItem!).Content!;
+            Assert.Contains("credentials are missing", session.FindControl<TextBlock>("StatusText")!.Text);
+            Assert.Equal(0, checks);
+            Assert.DoesNotContain(window.OwnedWindows.OfType<ConnectionDialog>(), d => d.IsVisible);
+            window.Close();
+        });
+    }
+
+    [Theory]
+    [InlineData("query")]
+    [InlineData("plan")]
+    [InlineData("planQueryStore")]
+    public void ReconnectShowsTheLoginTheTabOpenedWith(string from)
+    {
+        var beta = Sql("beta");
+        WithStore([beta], () =>
+        {
+            var credentials = new InMemoryCredentialService();
+            // Another tab has saved a later login for this server.
+            credentials.SaveCredential("beta", "two", "p2");
+            var opened = new SessionCredentialService(credentials, "beta", ("one", "p1"));
+            Window window;
+
+            if (from == "query")
+            {
+                var (sessionWindow, session) = SessionHarness.NewSession();
+                Offline(session, () => { });
+                Assert.True(session.UseConnectionAsync(beta, "master", ["master"], opened)
+                    .GetAwaiter().GetResult());
+                window = sessionWindow;
+                Press(session.FindControl<Button>("ConnectButton")!);
+            }
+            else
+            {
+                var (mainWindow, viewer) = PlanTab();
+                viewer.UsePlanConnection(beta, "master", ["master"], opened);
+                window = mainWindow;
+                Press(from == "plan"
+                    ? viewer.FindControl<Button>("PlanConnectButton")!
+                    : QueryStoreButton(mainWindow));
+            }
+
+            var dialog = Assert.Single(window.OwnedWindows.OfType<ConnectionDialog>());
+            Assert.Equal("one", Box(dialog, "LoginBox").Text);
+            Assert.Equal("p1", Box(dialog, "PasswordBox").Text);
+            dialog.Close();
+            window.Close();
+        });
+    }
+
+    [Fact]
+    public void TheTabsLoginDoesNotFollowToAnotherServer()
+    {
+        var credentials = new InMemoryCredentialService();
+        credentials.SaveCredential("alpha", "two", "p2");
+        credentials.SaveCredential("beta", "reader", "beta-password");
+        var alpha = Sql("alpha");
+
+        WithStore([alpha, Sql("beta"), Sql("gamma")], () =>
+        {
+            var dialog = new ConnectionDialog(
+                new SessionCredentialService(credentials, "alpha", ("one", "p1")), new ConnectionStore(),
+                currentConnection: alpha);
+            dialog.Show();
+            Dispatcher.UIThread.RunJobs();
+            var server = Box(dialog, "ServerNameBox");
+            Assert.Equal("one", Box(dialog, "LoginBox").Text);
+
+            server.Text = "beta";
+            Assert.Equal("reader", Box(dialog, "LoginBox").Text);
+            Assert.Equal("beta-password", Box(dialog, "PasswordBox").Text);
+
+            server.Text = "gamma";
+            Assert.Equal("", Box(dialog, "LoginBox").Text);
+            Assert.Equal("", Box(dialog, "PasswordBox").Text);
+
+            server.Text = "alpha";
+            Assert.Equal("one", Box(dialog, "LoginBox").Text);
+            Assert.Equal("p1", Box(dialog, "PasswordBox").Text);
+            dialog.Close();
+        });
+    }
+
+    [Fact]
+    public void EnterInTheListOpenedFromItsButtonKeepsWhatWasTyped()
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("alpha"), Windows("beta")], dialog =>
+        {
+            var popup = dialog.FindControl<Popup>("ServerDropdown")!;
+            dialog.FindControl<ListBox>("ServerList")!.SelectedItem = "beta";
+            Box(dialog, "ServerNameBox").Text = "typed";
+            var button = dialog.FindControl<Grid>("ServerNameGrid")!.Children.OfType<Button>().Single();
+            button.Focus();
+            Press(button);
+            Assert.True(popup.IsOpen);
+            Assert.Same(button, dialog.FocusManager!.GetFocusedElement());
+
+            Key(dialog, PhysicalKey.Enter);
+
+            Assert.False(popup.IsOpen);
+            Assert.Equal("typed", Box(dialog, "ServerNameBox").Text);
+            Assert.True(dialog.IsVisible);
+            Assert.Null(dialog.ResultConnection);
+        });
+    }
+
+    [Fact]
+    public void EnterOnAFocusedCancelCancels()
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
+        {
+            dialog.FindControl<Button>("CancelButton")!.Focus();
+
+            Key(dialog, PhysicalKey.Enter);
+
+            Assert.False(dialog.IsVisible);
+            Assert.Null(dialog.ResultConnection);
+        });
+    }
+
+    [Fact]
+    public void EnterInTheSettingsDiscardPromptKeepsTheEdits()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var window = new SettingsWindow(new AppSettings());
+            window.Show();
+            Press(window.FindControl<Button>("ResetAllButton")!);
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            var prompt = Assert.Single(window.OwnedWindows);
+            Assert.Equal("Cancel", (prompt.FocusManager!.GetFocusedElement() as Button)?.Content);
+
+            Key(prompt, PhysicalKey.Enter);
+
+            Assert.False(prompt.IsVisible);
+            Assert.True(window.IsVisible);
+
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            Press(Assert.Single(window.OwnedWindows).GetLogicalDescendants().OfType<Button>()
+                .Single(b => b.Content as string == "Discard"));
         });
     }
 
@@ -394,7 +558,7 @@ public class ConnectionDialogKeysAndStartTests
     [Theory]
     [InlineData(PhysicalKey.Enter)]
     [InlineData(PhysicalKey.Escape)]
-    public void AConfirmationIsNeverAnsweredYesByAKey(PhysicalKey key)
+    public void AConfirmationStartsOnCancelAndIsNeverAnsweredYesByAKey(PhysicalKey key)
     {
         HeadlessUi.Run(() =>
         {
@@ -403,16 +567,11 @@ public class ConnectionDialogKeysAndStartTests
             var answer = ConfirmationDialog.ShowAsync(owner, "Get Actual Plan", "Run it?");
             Dispatcher.UIThread.RunJobs();
             var dialog = Assert.Single(owner.OwnedWindows);
-            Assert.NotEqual("OK", (dialog.FocusManager!.GetFocusedElement() as Button)?.Content);
+            Assert.Equal("Cancel", (dialog.FocusManager!.GetFocusedElement() as Button)?.Content);
 
             Key(dialog, key);
 
-            if (key == PhysicalKey.Escape)
-                Assert.True(answer.IsCompleted);
-            else
-                Assert.False(answer.IsCompleted);
-            dialog.Close();
-            Dispatcher.UIThread.RunJobs();
+            Assert.True(answer.IsCompleted);
             Assert.False(answer.GetAwaiter().GetResult());
             owner.Close();
         });
@@ -451,6 +610,23 @@ public class ConnectionDialogKeysAndStartTests
 
             Assert.False(window.IsVisible);
         });
+    }
+
+    private static Button QueryStoreButton(MainWindow window) =>
+        window.GetLogicalDescendants().OfType<Button>()
+            .First(b => ToolTip.GetTip(b) as string == "Open a Query Store session");
+
+    /// <summary>Replaces everything a connect asks a server, so nothing opens a connection.</summary>
+    private static void Offline(QuerySessionControl session, Action queryStoreChecked)
+    {
+        session.ServerMetadataFetcher = (_, _) => Task.FromResult(new ServerMetadata());
+        session.DatabaseMetadataFetcher = (_, _, _) => Task.FromResult(new DatabaseMetadata());
+        session.ServerUtcOffsetFetcher = (_, _) => Task.CompletedTask;
+        session.QueryStoreEnabledFetcher = _ =>
+        {
+            queryStoreChecked();
+            return Task.FromResult<(bool, string?, bool)>((false, "OFF", false));
+        };
     }
 
     private static (MainWindow Window, PlanViewerControl Viewer) PlanTab()
