@@ -39,9 +39,8 @@ public partial class QueryStoreGridControl : UserControl
     /// </summary>
     private CancellationTokenSource _fetchCts = new();
     /// <summary>
-    /// Guards the picker's own CheckEnabledAsync race: two selections before the first check
-    /// lands used to let whichever finished last win, even for a database the user had already
-    /// clicked past. See <see cref="QsDatabase_SelectionChanged"/> (E6).
+    /// The check of the newest database pick. A newer pick cancels it, so only the newest pick can
+    /// switch the grid, whichever check finishes first. See <see cref="QsDatabase_SelectionChanged"/> (E6).
     /// </summary>
     private CancellationTokenSource? _databaseCheckCts;
     /// <summary>What the status strip said when a database check began, for a pick that is called off.</summary>
@@ -94,7 +93,8 @@ public partial class QueryStoreGridControl : UserControl
     internal Func<string, CancellationToken, System.Threading.Tasks.Task<bool>> WaitCaptureCheck { get; set; }
         = QueryStoreService.IsWaitStatsCaptureEnabledAsync;
     internal Func<string, CancellationToken, System.Threading.Tasks.Task<List<QueryStorePlan>>>? TopPlansFetcher { get; set; }
-    internal Func<string, CancellationToken, System.Threading.Tasks.Task<QueryStoreGroupedResult>>? GroupedFetcher { get; set; }
+    /// <summary>The flag says whether the plans behind the groups are asked for.</summary>
+    internal Func<string, bool, CancellationToken, System.Threading.Tasks.Task<QueryStoreGroupedResult>>? GroupedFetcher { get; set; }
     internal Func<string, CancellationToken, System.Threading.Tasks.Task<List<QueryStoreTimeSlice>>>? TimeSliceFetcher { get; set; }
     internal Func<string, CancellationToken, System.Threading.Tasks.Task<List<WaitCategoryTotal>>>? GlobalWaitsFetcher { get; set; }
     internal Func<IReadOnlyList<long>, IDictionary<long, double>?, CancellationToken,
@@ -308,8 +308,7 @@ public partial class QueryStoreGridControl : UserControl
     /// <summary>
     /// Points the grid at another database and drops everything it showed or was fetching for the
     /// old one. The grouped root rows are the source a sort or filter rebuilds the visible list
-    /// from, so they go too: left behind, a header click brought the old database's groups back
-    /// under the new one.
+    /// from, so they go too, or a header click would show the old database's groups under the new one.
     /// </summary>
     private void SwitchToDatabase(string db, string newConnStr, bool supportsWaitStats)
     {

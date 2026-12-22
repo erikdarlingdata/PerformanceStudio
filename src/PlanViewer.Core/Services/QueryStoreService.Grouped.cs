@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -35,12 +36,15 @@ public static partial class QueryStoreService
         ), 28, 60) AS nvarchar(60)))";
 
     // What a grouped fetch ranks on, for a group (over its #plan_stats rows) and for one plan. An
-    // avg- metric is the total divided by the executions, as the flat view ranks it.
+    // avg- metric is the total divided by the executions, as the flat view ranks it. A group's average
+    // is rounded: it comes from float sums, whose last bit depends on the order the engine adds in, and
+    // two equal averages must stay equal for the key after them to settle the order. Four decimals of a
+    // microsecond, a read or a page are far below what the grid shows.
     private static (string Group, string Plan) GroupRankSql(string orderBy)
     {
         var (col, perExecution) = ResolveGroupMetric(orderBy);
         return perExecution
-            ? ($"SUM(ps.{col}) / NULLIF(SUM(ps.total_executions), 0)", $"ps.{col} / NULLIF(ps.total_executions, 0)")
+            ? ($"ROUND(SUM(ps.{col}) / NULLIF(SUM(ps.total_executions), 0), 4)", $"ps.{col} / NULLIF(ps.total_executions, 0)")
             : ($"SUM(ps.{col})", $"ps.{col}");
     }
 
@@ -66,9 +70,12 @@ public static partial class QueryStoreService
     g.last_execution_time,
     g.execution_type_desc";
 
-    /// <summary>Reads the last result set of a grouped batch: the plans behind the shown groups.</summary>
-    private static async Task ReadPlanKeysAsync(
-        SqlDataReader reader, QueryStoreGroupedResult result, CancellationToken ct)
+    /// <summary>
+    /// Reads the fourth result set of a grouped batch: the plans behind the shown groups. A batch that
+    /// did not ask for them has no such set, and the list stays empty.
+    /// </summary>
+    internal static async Task ReadPlanKeysAsync(
+        DbDataReader reader, QueryStoreGroupedResult result, CancellationToken ct)
     {
         if (!await reader.NextResultAsync(ct))
             return;
@@ -121,9 +128,10 @@ public static partial class QueryStoreService
     public static async Task<QueryStoreGroupedResult> FetchGroupedByQueryHashAsync(
         string connectionString, int topN = 25, string orderBy = "cpu",
         QueryStoreFilter? filter = null, CancellationToken ct = default,
-        DateTime? startUtc = null, DateTime? endUtc = null)
+        DateTime? startUtc = null, DateTime? endUtc = null, bool includePlanKeys = true)
     {
-        var (sql, parameters) = BuildGroupedByQueryHashSql(topN, orderBy, filter, startUtc, endUtc);
+        var (sql, parameters) = BuildGroupedByQueryHashSql(
+            topN, orderBy, filter, startUtc, endUtc, includePlanKeys);
 
         var result = new QueryStoreGroupedResult();
         await using var conn = new SqlConnection(connectionString);
@@ -327,7 +335,8 @@ public static partial class QueryStoreService
     /// Split out of the fetch so tests can assert on the generated text.
     /// </summary>
     internal static (string Sql, List<SqlParameter> Parameters) BuildGroupedByQueryHashSql(
-        int topN, string orderBy, QueryStoreFilter? filter, DateTime? startUtc, DateTime? endUtc)
+        int topN, string orderBy, QueryStoreFilter? filter, DateTime? startUtc, DateTime? endUtc,
+        bool includePlanKeys = true)
     {
         var (groupRank, planRank) = GroupRankSql(orderBy);
         var parameters = new List<SqlParameter>();
@@ -516,7 +525,11 @@ SELECT
     {GroupRowColumnsSql}
 FROM #top_hashes AS g
 ORDER BY g.query_hash;
+";
 
+        if (includePlanKeys)
+        {
+            sql += $@"
 /* Return every plan behind the totals of the shown groups (result set 4), for their wait profiles */
 SELECT
     module_name = {ModuleLabelSql},
@@ -528,6 +541,7 @@ JOIN sys.query_store_plan AS p ON ps.plan_id = p.plan_id
 JOIN sys.query_store_query AS q ON p.query_id = q.query_id
 WHERE EXISTS (SELECT 1 FROM #top_hashes AS th WHERE th.query_hash = q.query_hash){filterSql};
 ";
+        }
 
         return (sql, parameters);
     }
@@ -543,9 +557,10 @@ WHERE EXISTS (SELECT 1 FROM #top_hashes AS th WHERE th.query_hash = q.query_hash
     public static async Task<QueryStoreGroupedResult> FetchGroupedByModuleAsync(
         string connectionString, int topN = 25, string orderBy = "cpu",
         QueryStoreFilter? filter = null, CancellationToken ct = default,
-        DateTime? startUtc = null, DateTime? endUtc = null)
+        DateTime? startUtc = null, DateTime? endUtc = null, bool includePlanKeys = true)
     {
-        var (sql, parameters) = BuildGroupedByModuleSql(topN, orderBy, filter, startUtc, endUtc);
+        var (sql, parameters) = BuildGroupedByModuleSql(
+            topN, orderBy, filter, startUtc, endUtc, includePlanKeys);
 
         var result = new QueryStoreGroupedResult();
         await using var conn = new SqlConnection(connectionString);
@@ -615,7 +630,8 @@ WHERE EXISTS (SELECT 1 FROM #top_hashes AS th WHERE th.query_hash = q.query_hash
     /// Split out of the fetch so tests can assert on the generated text.
     /// </summary>
     internal static (string Sql, List<SqlParameter> Parameters) BuildGroupedByModuleSql(
-        int topN, string orderBy, QueryStoreFilter? filter, DateTime? startUtc, DateTime? endUtc)
+        int topN, string orderBy, QueryStoreFilter? filter, DateTime? startUtc, DateTime? endUtc,
+        bool includePlanKeys = true)
     {
         var (groupRank, planRank) = GroupRankSql(orderBy);
         var parameters = new List<SqlParameter>();
@@ -810,7 +826,11 @@ SELECT
     {GroupRowColumnsSql}
 FROM #top_modules AS g
 ORDER BY g.module_name;
+";
 
+        if (includePlanKeys)
+        {
+            sql += $@"
 /* Return every plan behind the totals of the shown groups (result set 4), for their wait profiles */
 SELECT
     module_name = {ModuleNameSql},
@@ -822,6 +842,7 @@ JOIN sys.query_store_plan AS p ON ps.plan_id = p.plan_id
 JOIN sys.query_store_query AS q ON p.query_id = q.query_id
 WHERE EXISTS (SELECT 1 FROM #top_modules AS tm WHERE tm.module_name = {ModuleNameSql}){filterSql};
 ";
+        }
 
         return (sql, parameters);
     }

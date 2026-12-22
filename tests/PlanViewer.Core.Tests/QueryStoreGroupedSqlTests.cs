@@ -1,6 +1,8 @@
 using System;
+using System.Data;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using PlanViewer.Core.Models;
 using PlanViewer.Core.Services;
@@ -162,7 +164,7 @@ public class QueryStoreGroupedSqlTests
     public void QueryHashMode_KeepsItsModuleNameOutput()
     {
         // The placeholder is for module grouping, where the name is the group key. Query-hash mode shows
-        // the module only as a label, and a blank is what it showed before.
+        // the module only as a label, so a name that cannot be read is blank there.
         Assert.DoesNotContain("(object_id ", HashSql(null));
     }
 
@@ -190,7 +192,8 @@ public class QueryStoreGroupedSqlTests
     public void AvgMetric_RanksGroupsChildrenAndLeavesPerExecution(string mode, string orderBy, string column)
     {
         var steps = Steps(SqlForMetric(mode, orderBy));
-        var perGroup = $"SUM(ps.{column}) / NULLIF(SUM(ps.total_executions), 0)";
+        // A group's average is rounded, so two equal ones stay equal and the key after them settles it.
+        var perGroup = $"ROUND(SUM(ps.{column}) / NULLIF(SUM(ps.total_executions), 0), 4)";
         var perPlan = $"ps.{column} / NULLIF(ps.total_executions, 0)";
 
         // Step 1 picks the top groups, step 2 their top 5 children, step 3 the leaf plans.
@@ -208,6 +211,9 @@ public class QueryStoreGroupedSqlTests
 
         foreach (var step in steps)
             Assert.DoesNotContain("NULLIF", step);
+        // A total is ranked as it is: only an average is rounded.
+        foreach (var step in steps)
+            Assert.DoesNotContain("ROUND(", step);
         Assert.Contains("ORDER BY SUM(ps.total_cpu_us) DESC", steps[1]);
     }
 
@@ -263,6 +269,36 @@ public class QueryStoreGroupedSqlTests
         // Every plan of the group: not the top 5 children, nor the top and bottom leaf.
         Assert.DoesNotContain("TOP (", last);
         Assert.DoesNotContain("rnum", last);
+    }
+
+    [Theory]
+    [MemberData(nameof(Modes))]
+    public void TheBatchLeavesThePlanListOutWhenItIsNotAskedFor(string mode)
+    {
+        var with = SqlFor(mode, null);
+        var without = mode == "hash"
+            ? QueryStoreService.BuildGroupedByQueryHashSql(25, "cpu", null, Start, End, includePlanKeys: false).Sql
+            : QueryStoreService.BuildGroupedByModuleSql(25, "cpu", null, Start, End, includePlanKeys: false).Sql;
+
+        Assert.StartsWith(without, with, StringComparison.Ordinal);
+        Assert.Contains("(result set 4)", with[without.Length..]);
+        var all = Collect<SelectStatement>(QueryStoreTimeWindowTests.Parse(with));
+        var rest = Collect<SelectStatement>(QueryStoreTimeWindowTests.Parse(without));
+        Assert.Equal(all.Count - 1, rest.Count);
+    }
+
+    /// <summary>The batch without the list has no fourth result set, and the reader is content.</summary>
+    [Fact]
+    public async Task ABatchWithNoPlanListReadsAsAnEmptyOne()
+    {
+        using var third = new DataTable();
+        third.Columns.Add("module_name", typeof(string));
+        await using var reader = third.CreateDataReader();
+        var result = new QueryStoreGroupedResult();
+
+        await QueryStoreService.ReadPlanKeysAsync(reader, result, TestContext.Current.CancellationToken);
+
+        Assert.Empty(result.PlanKeys);
     }
 
     private sealed class Collector<T> : TSqlFragmentVisitor where T : TSqlFragment

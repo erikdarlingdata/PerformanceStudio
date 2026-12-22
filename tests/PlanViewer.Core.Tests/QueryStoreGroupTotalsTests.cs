@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
+using Avalonia.Controls;
+using Avalonia.Threading;
 using PlanViewer.App.Controls;
 using PlanViewer.Core.Interfaces;
 using PlanViewer.Core.Models;
@@ -112,61 +114,163 @@ public class QueryStoreGroupTotalsTests
     {
         HeadlessUi.Run(() =>
         {
-            var grouped = new QueryStoreGroupedResult();
-            grouped.IntermediateRows.Add(Child(mode, 1));
-            grouped.GroupRows.Add(Total(mode));
-            // The top and the bottom plan of the one child shown.
-            grouped.LeafRows.Add(Leaf(mode, planId: 1));
-            grouped.LeafRows.Add(Leaf(mode, planId: 2));
-            if (planKeysSent)
-            {
-                // Plan 3 is another plan of that child, plan 4 belongs to a child that was cut off.
-                foreach (var (child, planId) in new[] { (1, 1L), (1, 2L), (1, 3L), (2, 4L) })
-                {
-                    var row = Child(mode, child);
-                    grouped.PlanKeys.Add(new QueryStoreGroupedPlanKey(
-                        row.ModuleName, row.QueryHash, row.QueryPlanHash, planId));
-                }
-            }
-
-            // Plan id, its duration in ms, and its ratio of waiting (plan 2 never waited).
-            var durations = new Dictionary<long, double> { [1] = 100, [2] = 100, [3] = 800, [4] = 1000 };
-            var ratios = new Dictionary<long, double> { [1] = 0.5, [3] = 0.75, [4] = 0.1 };
-
-            var grid = NewGrid(mode, supportsWaitStats: true);
+            var grid = WaitGrid(mode, planKeysSent, (ids, durations) => Task.FromResult(Waits(ids, durations)));
             try
             {
-                Set(grid, "_slicerStartUtc", Earlier);
-                Set(grid, "_slicerEndUtc", Latest);
-                grid.GroupedFetcher = (_, _) => Task.FromResult(grouped);
-                grid.GlobalWaitsFetcher = (_, _) => new TaskCompletionSource<List<WaitCategoryTotal>>().Task;
-                grid.PlanWaitsFetcher = (ids, planDurations, _) =>
-                {
-                    foreach (var id in ids)
-                        planDurations![id] = durations[id];
-                    return Task.FromResult(ids.Where(ratios.ContainsKey)
-                        .Select(id => (id, new WaitCategoryTotal
-                        {
-                            WaitCategory = 3, WaitCategoryDesc = "Lock", WaitRatio = ratios[id],
-                        }))
-                        .ToList());
-                };
-
-                _ = (Task)typeof(QueryStoreGridControl)
-                    .GetMethod("FetchPlansForRangeAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(grid, null)!;
-
-                var root = Assert.Single((List<QueryStoreRow>)typeof(QueryStoreGridControl)
-                    .GetField("_groupedRootRows", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(grid)!);
-                var mid = Assert.Single(root.Children);
+                var (root, mid) = FetchGroups(grid);
 
                 // With no plan list from the server, the leaves under a row stand for it.
                 Assert.Equal(planKeysSent ? 650.0 / 1000 : 50.0 / 200, mid.WaitProfile!.GrandTotalRatio, 9);
                 Assert.Equal(planKeysSent ? 750.0 / 2000 : 50.0 / 200, root.WaitProfile!.GrandTotalRatio, 9);
                 // A leaf keeps its own plan's waits.
-                Assert.Equal(0.5, mid.Children.Single(l => l.PlanId == 1).WaitProfile!.GrandTotalRatio, 9);
-                Assert.Null(mid.Children.Single(l => l.PlanId == 2).WaitProfile);
+                Assert.Equal(0.5, Leaf(mid, 1).WaitProfile!.GrandTotalRatio, 9);
+                Assert.Null(Leaf(mid, 2).WaitProfile);
+            }
+            finally
+            {
+                grid.CancelFetch();
+            }
+        });
+    }
+
+    /// <summary>
+    /// The leaves' waits come in a call of their own, so they are on screen while the other plans behind
+    /// the groups are still being read, and a failure of that read leaves them there. No group profile
+    /// is made from the leaves alone: it would describe other plans than the totals.
+    /// </summary>
+    [Theory]
+    [InlineData(QueryStoreGroupBy.QueryHash)]
+    [InlineData(QueryStoreGroupBy.Module)]
+    public void AFailedReadOfTheGroupWaitsKeepsTheLeafWaitsAndSaysSo(QueryStoreGroupBy mode)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var calls = new List<long[]>();
+            var others = new TaskCompletionSource<List<(long PlanId, WaitCategoryTotal Wait)>>();
+            var grid = WaitGrid(mode, planKeysSent: true, (ids, durations) =>
+            {
+                calls.Add(ids.ToArray());
+                return calls.Count == 1 ? Task.FromResult(Waits(ids, durations)) : others.Task;
+            });
+            try
+            {
+                var (root, mid) = FetchGroups(grid);
+
+                Assert.Equal(2, calls.Count);
+                Assert.Equal(new long[] { 1, 2 }, calls[0]);
+                Assert.Equal(new long[] { 3, 4 }, calls[1]);
+                Assert.Equal(0.5, Leaf(mid, 1).WaitProfile!.GrandTotalRatio, 9);
+                Assert.Null(mid.WaitProfile);
+                var count = Status(grid);
+                Assert.StartsWith("1 group", count);
+
+                others.SetException(new InvalidOperationException("Timeout expired."));
+                Pump();
+
+                Assert.Equal($"{count} | The waits of the groups could not be read: Timeout expired.", Status(grid));
+                Assert.Equal(0.5, Leaf(mid, 1).WaitProfile!.GrandTotalRatio, 9);
+                Assert.Null(mid.WaitProfile);
+                Assert.Null(root.WaitProfile);
+            }
+            finally
+            {
+                grid.CancelFetch();
+            }
+        });
+    }
+
+    [Fact]
+    public void AFailedReadOfTheLeafWaitsSaysSoAndAsksForNothingMore()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var calls = 0;
+            var leaves = new TaskCompletionSource<List<(long PlanId, WaitCategoryTotal Wait)>>();
+            var grid = WaitGrid(QueryStoreGroupBy.QueryHash, planKeysSent: true, (_, _) =>
+            {
+                calls++;
+                return leaves.Task;
+            });
+            try
+            {
+                var (root, mid) = FetchGroups(grid);
+                var count = Status(grid);
+
+                leaves.SetException(new InvalidOperationException("Timeout expired."));
+                Pump();
+
+                Assert.Equal($"{count} | Wait stats could not be read: Timeout expired.", Status(grid));
+                Assert.Equal(1, calls);
+                Assert.Null(Leaf(mid, 1).WaitProfile);
+                Assert.Null(mid.WaitProfile);
+                Assert.Null(root.WaitProfile);
+            }
+            finally
+            {
+                grid.CancelFetch();
+            }
+        });
+    }
+
+    /// <summary>A wait read the grid called off says nothing, however it ends, and nothing follows it.</summary>
+    [Theory]
+    [InlineData(1, "answers")]
+    [InlineData(1, "fails")]
+    [InlineData(2, "answers")]
+    [InlineData(2, "fails")]
+    public void ACalledOffWaitReadSaysNothing(int heldCall, string ending)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var calls = 0;
+            var held = new TaskCompletionSource<List<(long PlanId, WaitCategoryTotal Wait)>>();
+            var grid = WaitGrid(QueryStoreGroupBy.QueryHash, planKeysSent: true,
+                (ids, durations) => ++calls == heldCall ? held.Task : Task.FromResult(Waits(ids, durations)));
+            try
+            {
+                var (root, mid) = FetchGroups(grid);
+                var count = Status(grid);
+
+                grid.CancelFetch();
+                if (ending == "fails")
+                    held.SetException(new InvalidOperationException("A severe error occurred."));
+                else
+                    held.SetResult([]);
+                Pump();
+
+                Assert.Equal(count, Status(grid));
+                Assert.Equal(heldCall, calls);
+                Assert.Null(mid.WaitProfile);
+                Assert.Null(root.WaitProfile);
+            }
+            finally
+            {
+                grid.CancelFetch();
+            }
+        });
+    }
+
+    /// <summary>The plans behind the groups are only read for their waits.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheGroupedFetchAsksForThePlansBehindTheGroupsOnlyWithWaitStats(bool supportsWaitStats)
+    {
+        HeadlessUi.Run(() =>
+        {
+            bool? asked = null;
+            var grid = NewGrid(QueryStoreGroupBy.QueryHash, supportsWaitStats);
+            try
+            {
+                grid.GroupedFetcher = (_, planKeys, _) =>
+                {
+                    asked = planKeys;
+                    return Task.FromResult(new QueryStoreGroupedResult());
+                };
+
+                StartFetch(grid);
+
+                Assert.Equal(supportsWaitStats, asked);
             }
             finally
             {
@@ -225,6 +329,82 @@ public class QueryStoreGroupTotalsTests
             Assert.Equal(7, roots.Single(r => r.GroupLabel == "dbo.busy").ExecsSort);
             Assert.Equal(9, roots.Single(r => r.GroupLabel == "dbo.Busy").ExecsSort);
         });
+    }
+
+    /// <summary>
+    /// A grid over one group with one child row shown: plans 1 and 2 are its leaves, plan 3 is another
+    /// plan of that child, and plan 4 belongs to a child that was cut off.
+    /// </summary>
+    private static QueryStoreGridControl WaitGrid(
+        QueryStoreGroupBy mode, bool planKeysSent,
+        Func<IReadOnlyList<long>, IDictionary<long, double>, Task<List<(long PlanId, WaitCategoryTotal Wait)>>> planWaits)
+    {
+        var grouped = new QueryStoreGroupedResult();
+        grouped.IntermediateRows.Add(Child(mode, 1));
+        grouped.GroupRows.Add(Total(mode));
+        // The top and the bottom plan of the one child shown.
+        grouped.LeafRows.Add(Leaf(mode, planId: 1));
+        grouped.LeafRows.Add(Leaf(mode, planId: 2));
+        if (planKeysSent)
+        {
+            foreach (var (child, planId) in new[] { (1, 1L), (1, 2L), (1, 3L), (2, 4L) })
+            {
+                var row = Child(mode, child);
+                grouped.PlanKeys.Add(new QueryStoreGroupedPlanKey(
+                    row.ModuleName, row.QueryHash, row.QueryPlanHash, planId));
+            }
+        }
+
+        var grid = NewGrid(mode, supportsWaitStats: true);
+        Set(grid, "_slicerStartUtc", Earlier);
+        Set(grid, "_slicerEndUtc", Latest);
+        grid.GroupedFetcher = (_, _, _) => Task.FromResult(grouped);
+        grid.GlobalWaitsFetcher = (_, _) => new TaskCompletionSource<List<WaitCategoryTotal>>().Task;
+        grid.PlanWaitsFetcher = (ids, durations, _) => planWaits(ids, durations!);
+        return grid;
+    }
+
+    /// <summary>Plan id, its duration in ms, and its ratio of waiting (plan 2 never waited).</summary>
+    private static List<(long PlanId, WaitCategoryTotal Wait)> Waits(
+        IReadOnlyList<long> ids, IDictionary<long, double> planDurationsMs)
+    {
+        var durations = new Dictionary<long, double> { [1] = 100, [2] = 100, [3] = 800, [4] = 1000 };
+        var ratios = new Dictionary<long, double> { [1] = 0.5, [3] = 0.75, [4] = 0.1 };
+        foreach (var id in ids)
+            planDurationsMs[id] = durations[id];
+        return ids.Where(ratios.ContainsKey)
+            .Select(id => (id, new WaitCategoryTotal
+            {
+                WaitCategory = 3, WaitCategoryDesc = "Lock", WaitRatio = ratios[id],
+            }))
+            .ToList();
+    }
+
+    private static void StartFetch(QueryStoreGridControl grid) =>
+        _ = (Task)typeof(QueryStoreGridControl)
+            .GetMethod("FetchPlansForRangeAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(grid, null)!;
+
+    /// <summary>Fetches and hands back the one group row and its one child row.</summary>
+    private static (QueryStoreRow Root, QueryStoreRow Mid) FetchGroups(QueryStoreGridControl grid)
+    {
+        StartFetch(grid);
+        var root = Assert.Single((List<QueryStoreRow>)typeof(QueryStoreGridControl)
+            .GetField("_groupedRootRows", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(grid)!);
+        return (root, Assert.Single(root.Children));
+    }
+
+    private static QueryStoreRow Leaf(QueryStoreRow mid, long planId) =>
+        mid.Children.Single(l => l.PlanId == planId);
+
+    private static string Status(QueryStoreGridControl grid) =>
+        grid.FindControl<TextBlock>("StatusText")!.Text ?? "";
+
+    private static void Pump()
+    {
+        for (var i = 0; i < 20; i++)
+            Dispatcher.UIThread.RunJobs();
     }
 
     private static QueryStoreGroupedPlanRow Total(QueryStoreGroupBy mode) => new()
@@ -287,10 +467,17 @@ public class QueryStoreGroupTotalsTests
     private static List<QueryStoreRow> Build(QueryStoreGroupBy mode, QueryStoreGroupedResult grouped)
     {
         var grid = NewGrid(mode);
-
-        return (List<QueryStoreRow>)typeof(QueryStoreGridControl)
-            .GetMethod("BuildGroupedRows", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(grid, [grouped])!;
+        try
+        {
+            return (List<QueryStoreRow>)typeof(QueryStoreGridControl)
+                .GetMethod("BuildGroupedRows", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(grid, [grouped])!;
+        }
+        finally
+        {
+            // Its posted first fetch would otherwise run during a later test.
+            grid.CancelFetch();
+        }
     }
 
     private static QueryStoreRow WaitLeaf(

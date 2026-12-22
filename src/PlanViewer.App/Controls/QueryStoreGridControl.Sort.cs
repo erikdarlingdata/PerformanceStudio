@@ -120,7 +120,7 @@ public partial class QueryStoreGridControl : UserControl
             ApplySortAndFilters();
         // Refresh slicer labels
         TimeRangeSlicer.Redraw();
-        // Refresh the wait ribbon's labels and tips, which kept the old mode until a resize
+        // The wait ribbon's labels and tips name times too, and on its own it redraws them only on a resize
         WaitStatsProfile.RedrawRibbon();
     }
 

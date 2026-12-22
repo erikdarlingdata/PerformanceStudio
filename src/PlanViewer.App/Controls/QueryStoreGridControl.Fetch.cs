@@ -33,9 +33,8 @@ public partial class QueryStoreGridControl : UserControl
 
     /// <summary>
     /// Stops everything this grid has running against the server, and keeps it from starting more.
-    /// Called when its tab closes: without it the fetch kept running on the server, for a grid
-    /// nobody could see, until it finished by itself. The History document does the same when it
-    /// closes.
+    /// Called when its tab closes. Without the cancel a fetch would run on the server to its end,
+    /// for a grid nobody can see. The History document does the same when it closes.
     /// </summary>
     /// <remarks>
     /// Cancelled, never disposed — the opposite of History's, on purpose. Every fetch here reads
@@ -91,8 +90,8 @@ public partial class QueryStoreGridControl : UserControl
         catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct))
         {
             /* The token decides, not the exception type: SqlClient reports a cancel that lands while
-               the server is still running the query as a SqlException, which used to show below as
-               an error (#628).
+               the server is still running the query as a SqlException, which the handler below would
+               show as an error (#628).
 
                A fetch that a newer one replaced says nothing. The newer fetch has already written
                its own status, and "Cancelled." would cover it while that fetch is still running. */
@@ -275,12 +274,15 @@ public partial class QueryStoreGridControl : UserControl
     private async System.Threading.Tasks.Task FetchGroupedPlansAsync(
         int topN, string orderBy, QueryStoreFilter? filter, CancellationToken ct)
     {
-        var grouped = await (GroupedFetcher?.Invoke(_connectionString, ct)
+        /* The plans behind the groups are only read for their waits, so a database without wait stats
+           is not asked for them. A collapsed wait panel is: opening it asks for their waits. */
+        var planKeys = _waitStatsSupported;
+        var grouped = await (GroupedFetcher?.Invoke(_connectionString, planKeys, ct)
             ?? (_groupByMode == QueryStoreGroupBy.QueryHash
                 ? QueryStoreService.FetchGroupedByQueryHashAsync(
-                    _connectionString, topN, orderBy, filter, ct, _slicerStartUtc, _slicerEndUtc)
+                    _connectionString, topN, orderBy, filter, ct, _slicerStartUtc, _slicerEndUtc, planKeys)
                 : QueryStoreService.FetchGroupedByModuleAsync(
-                    _connectionString, topN, orderBy, filter, ct, _slicerStartUtc, _slicerEndUtc)));
+                    _connectionString, topN, orderBy, filter, ct, _slicerStartUtc, _slicerEndUtc, planKeys)));
         // Same late-cancel stop as FetchFlatPlansAsync.
         if (ct.IsCancellationRequested) return;
 
@@ -332,30 +334,33 @@ public partial class QueryStoreGridControl : UserControl
     }
 
     /// <summary>
-    /// Fetches per-plan wait stats for the leaf rows and for every plan behind the group rows' totals,
-    /// gives each leaf its own plan's waits, then gives intermediate and root rows theirs.
+    /// Fetches the wait stats of a grouped view in two calls. The leaf rows' plans come first, and each
+    /// leaf shows its own plan's waits. The other plans behind the group rows' totals come second, since
+    /// there can be very many of them, and then intermediate and root rows get theirs. When a call fails
+    /// the strip says what could not be read, and no group profile is built from a part of its plans.
     /// </summary>
     private async System.Threading.Tasks.Task FetchGroupedWaitStatsAsync(
         DateTime startUtc, DateTime endUtc, CancellationToken ct)
     {
+        var reading = "Wait stats";
         try
         {
-            // The leaves' own plans, and the plans behind the totals of the rows above them
-            var allPlanIds = _rows
-                .SelectMany(r => r.PlanId > 0 ? r.PlanIdsBehindTotals.Append(r.PlanId) : r.PlanIdsBehindTotals)
-                .Distinct()
-                .ToList();
-
-            if (allPlanIds.Count == 0) return;
+            var leafPlanIds = _rows.Where(r => r.PlanId > 0).Select(r => r.PlanId).Distinct().ToList();
+            var otherPlanIds = _rows.SelectMany(r => r.PlanIdsBehindTotals).Except(leafPlanIds).ToList();
 
             var planDurationsMs = new Dictionary<long, double>();
-            var planWaits = await FetchPlanWaitsAsync(startUtc, endUtc, allPlanIds, planDurationsMs, ct);
-            if (ct.IsCancellationRequested) return;
+            var byPlan = new Dictionary<long, List<WaitCategoryTotal>>();
 
-            // Build lookup: plan_id → list of WaitCategoryTotal
-            var byPlan = planWaits
-                .GroupBy(x => x.PlanId)
-                .ToDictionary(g => g.Key, g => g.Select(x => x.Wait).ToList());
+            async System.Threading.Tasks.Task ReadWaitsOfAsync(List<long> planIds)
+            {
+                if (planIds.Count == 0) return;
+                var planWaits = await FetchPlanWaitsAsync(startUtc, endUtc, planIds, planDurationsMs, ct);
+                foreach (var plan in planWaits.GroupBy(x => x.PlanId))
+                    byPlan[plan.Key] = plan.Select(x => x.Wait).ToList();
+            }
+
+            await ReadWaitsOfAsync(leafPlanIds);
+            if (ct.IsCancellationRequested) return;
 
             // 1. Profiles of the rows with a real PlanId
             foreach (var row in _rows)
@@ -363,15 +368,39 @@ public partial class QueryStoreGridControl : UserControl
                 if (row.PlanId > 0 && byPlan.TryGetValue(row.PlanId, out var waits))
                     row.WaitProfile = QueryStoreService.BuildWaitProfile(waits);
             }
+            UpdateWaitBarMode();
+
+            reading = "The waits of the groups";
+            await ReadWaitsOfAsync(otherPlanIds);
+            if (ct.IsCancellationRequested) return;
 
             // 2. Profiles of the rows above them
             foreach (var root in _groupedRootRows)
                 ConsolidateWaitProfileUpward(root, planDurationsMs, byPlan);
-
             UpdateWaitBarMode();
         }
-        catch (OperationCanceledException) { }
-        catch (Exception) { }
+        catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct)) { }
+        catch (Exception ex)
+        {
+            AddToStatus($"{reading} could not be read: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Puts a note after what the status strip says. A database check in progress owns the strip, so the
+    /// note then goes to the text a called-off pick puts back.
+    /// </summary>
+    private void AddToStatus(string note)
+    {
+        var checking = StatusText.Text == CheckingStatus;
+        var said = (checking ? _statusBeforeCheck : StatusText.Text) ?? "";
+        if (said.Contains(note, StringComparison.Ordinal))
+            return;
+        said = said.Length == 0 ? note : $"{said} | {note}";
+        if (checking)
+            _statusBeforeCheck = said;
+        else
+            StatusText.Text = said;
     }
 
     /// <summary>

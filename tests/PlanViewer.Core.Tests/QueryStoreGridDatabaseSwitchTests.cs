@@ -66,7 +66,7 @@ public class QueryStoreGridDatabaseSwitchTests
                 var plans = new TaskCompletionSource<List<QueryStorePlan>>();
                 grid.TopPlansFetcher = (_, _) => plans.Task;
                 var groups = new TaskCompletionSource<QueryStoreGroupedResult>();
-                grid.GroupedFetcher = (_, _) => groups.Task;
+                grid.GroupedFetcher = (_, _, _) => groups.Task;
                 SetField(grid, "_groupByMode", grouping);
 
                 Box(grid).SelectedItem = "B";
@@ -587,7 +587,52 @@ public class QueryStoreGridDatabaseSwitchTests
                 Assert.Equal("A", grid.Database);
                 Assert.Equal(5, ServerFilters(grid).BuildFilter()?.QueryId);
                 var filters = (Dictionary<string, ColumnFilterState>)GetField(grid, "_activeFilters")!;
-                Assert.Equal(new[] { "PlanId", "QueryId", "QueryText" }, filters.Keys.Order().ToArray());
+                Assert.Equal(new[] { "PlanId", "QueryId", "QueryText" }, filters.Keys.Order(StringComparer.Ordinal).ToArray());
+            }
+            finally
+            {
+                grid.CancelFetch();
+            }
+        });
+    }
+
+    /// <summary>A database check owns the strip while it is out. A wait read that fails then says so in
+    /// the text a called-off pick puts back, and the check's own message stays as it is.</summary>
+    [Fact]
+    public void AWaitReadThatFailsDuringACheckIsSaidWhenThePickIsTakenBack()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = NewGrid(supportsWaitStats: true);
+            try
+            {
+                var checks = HoldChecks(grid);
+                var waits = new TaskCompletionSource<List<(long PlanId, WaitCategoryTotal Wait)>>();
+                var grouped = new QueryStoreGroupedResult();
+                grouped.IntermediateRows.Add(new QueryStoreGroupedPlanRow { QueryHash = "0xAA", QueryPlanHash = "0x01" });
+                grouped.LeafRows.Add(new QueryStoreGroupedPlanRow
+                {
+                    QueryHash = "0xAA", QueryPlanHash = "0x01", QueryId = 1, PlanId = 1, IsTopRepresentative = true,
+                });
+                grid.GroupedFetcher = (_, _, _) => Task.FromResult(grouped);
+                grid.GlobalWaitsFetcher = (_, _) => new TaskCompletionSource<List<WaitCategoryTotal>>().Task;
+                grid.PlanWaitsFetcher = (_, _, _) => waits.Task;
+                SetField(grid, "_groupByMode", QueryStoreGroupBy.QueryHash);
+                SetField(grid, "_slicerStartUtc", new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc));
+                SetField(grid, "_slicerEndUtc", new DateTime(2026, 12, 2, 0, 0, 0, DateTimeKind.Utc));
+                _ = (Task)Invoke(grid, "FetchPlansForRangeAsync")!;
+                var status = grid.FindControl<TextBlock>("StatusText")!;
+                var count = status.Text;
+
+                Box(grid).SelectedItem = "B";
+                var checking = status.Text;
+                waits.SetException(new InvalidOperationException("Timeout expired."));
+                Pump();
+                Assert.Equal(checking, status.Text);
+
+                Box(grid).SelectedItem = "A";
+                Pump();
+                Assert.Equal($"{count} | Wait stats could not be read: Timeout expired.", status.Text);
             }
             finally
             {
