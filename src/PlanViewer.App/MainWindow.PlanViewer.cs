@@ -483,7 +483,7 @@ public partial class MainWindow : Window
                 metadata = await ServerMetadataService.FetchServerMetadataAsync(
                     connectionString, isAzure);
                 metadata.Database = await ServerMetadataService.FetchDatabaseMetadataAsync(
-                    connectionString, metadata.SupportsScopedConfigs);
+                    connectionString, metadata);
             }
             catch { /* Non-fatal — advice will just lack server context */ }
 

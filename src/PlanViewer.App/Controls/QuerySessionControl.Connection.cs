@@ -330,7 +330,7 @@ SELECT
         try
         {
             var database = await DatabaseMetadataFetcher(
-                _connectionString, facts.SupportsScopedConfigs, cts.Token);
+                _connectionString, facts, cts.Token);
             if (cts.Token.IsCancellationRequested) return; // superseded — the newer pick owns this
 
             facts.Database = database;
