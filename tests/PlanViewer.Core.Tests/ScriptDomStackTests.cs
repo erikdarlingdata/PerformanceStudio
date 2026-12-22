@@ -210,11 +210,13 @@ public class ScriptDomStackTests
     {
         var caller = Environment.CurrentManagedThreadId;
 
-        Assert.True(ScriptDomStack.TryRun("select 1", () => Thread.CurrentThread, out var thread));
+        Assert.True(ScriptDomStack.TryRun("select 1",
+            () => (Environment.CurrentManagedThreadId, Thread.CurrentThread.IsBackground, Thread.CurrentThread.Name),
+            out var work));
 
-        Assert.NotEqual(caller, thread!.ManagedThreadId);
-        Assert.True(thread.IsBackground);
-        Assert.Equal("ScriptDom", thread.Name);
+        Assert.NotEqual(caller, work.CurrentManagedThreadId);
+        Assert.True(work.IsBackground);
+        Assert.Equal("ScriptDom", work.Name);
     }
 
     [Fact]
