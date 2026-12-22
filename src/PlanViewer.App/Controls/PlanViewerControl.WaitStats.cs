@@ -31,13 +31,8 @@ public partial class PlanViewerControl : UserControl
         var benefits = statement.WaitBenefits;
         WaitStatsContent.Children.Clear();
         SetWaitStatsCardWidth(0);
-        /* In an actual plan, a statement that has operators and no runtime figures did not run. One
-           with no query plan (DECLARE, SET) has only the root that stands for it. */
-        var ran = PlanStatements.HasActualStats(statement);
-        var didNotRun = !ran && statement.RootNode?.Children.Count > 0 && _currentPlan != null
-            && PlanStatements.HasActualStats(PlanStatements.EnumerateAll(_currentPlan));
         // An estimated plan cannot have waits, so its card is hidden. An actual plan with none says why.
-        WaitStatsCard.IsVisible = waits.Count > 0 || ran || didNotRun;
+        WaitStatsCard.IsVisible = waits.Count > 0 || PlanStatements.HasActualStats(statement);
 
         if (waits.Count == 0)
         {
@@ -47,9 +42,7 @@ public partial class PlanViewerControl : UserControl
             ToolTip.SetTip(WaitStatsHeader, null);
             /* An actual plan with no QueryTimeStats may come from a server that records no waits,
                so it does not say that none were recorded. */
-            WaitStatsEmpty.Text = didNotRun ? "This statement did not run"
-                : statement.QueryTimeStats != null ? "No waits recorded"
-                : "No wait stats in this plan";
+            WaitStatsEmpty.Text = statement.QueryTimeStats != null ? "No waits recorded" : "No wait stats in this plan";
             WaitStatsEmpty.IsVisible = true;
             SetInsightQuiet(WaitStatsHeader, true);
             return;

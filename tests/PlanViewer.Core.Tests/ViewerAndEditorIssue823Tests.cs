@@ -131,31 +131,6 @@ public class ViewerAndEditorIssue823Tests
         Assert.DoesNotContain("Estimated plan: no wait stats", html);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void TheViewerSaysWhenAStatementInAnActualPlanDidNotRun(bool noQueryPlan)
-    {
-        var added = noQueryPlan
-            ? Assign
-            : XDocument.Parse(Xml("rid_lookup_plan.sqlplan")).Descendants()
-                .First(e => e.Name.LocalName == "StmtSimple");
-
-        HeadlessUi.Run(() =>
-        {
-            var viewer = Show(Load(ActualPlanWith(added)), 1400);
-            var statement = PlanStatements.EnumerateAll(viewer.CurrentPlan!).Last();
-            Assert.False(PlanStatements.HasActualStats(statement));
-
-            Select(viewer, statement);
-
-            // One with no query plan may well have run, so its card is hidden and says nothing.
-            Assert.Equal(!noQueryPlan, Named<Border>(viewer, "WaitStatsCard").IsVisible);
-            if (!noQueryPlan)
-                Assert.Equal("This statement did not run", Named<TextBlock>(viewer, "WaitStatsEmpty").Text);
-        });
-    }
-
     private static XElement Assign => new(
         XName.Get("StmtSimple", "http://schemas.microsoft.com/sqlserver/2004/07/showplan"),
         new XAttribute("StatementText", "SET @x = 1"),
