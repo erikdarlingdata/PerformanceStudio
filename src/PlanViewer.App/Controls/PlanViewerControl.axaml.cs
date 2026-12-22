@@ -542,11 +542,14 @@ public partial class PlanViewerControl : UserControl
     private string? CurrentPickerLabel()
     {
         if (Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
-            return MainWindow.PickerLabelFor(this);
+            return PickerLabelReader(this);
 
-        var read = Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => MainWindow.PickerLabelFor(this));
-        return read.GetTask().Wait(TimeSpan.FromSeconds(2)) ? read.Result : null;
+        var read = Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => PickerLabelReader(this));
+        return read.GetTask().Wait(UiThreadRead.Wait) ? read.Result : null;
     }
+
+    /// <summary>Reads this viewer's Compare Plans name. A test can set it to fail or to watch the reads.</summary>
+    internal Func<PlanViewerControl, string?> PickerLabelReader { get; set; } = MainWindow.PickerLabelFor;
 
     /// <summary>
     /// Whether this viewer is living as a sub-tab inside a query session, rather than as a

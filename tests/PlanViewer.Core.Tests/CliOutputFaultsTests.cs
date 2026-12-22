@@ -256,7 +256,8 @@ public class CliOutputFaultsTests
             if (accepted)
                 Assert.Empty(parsed.Errors);
             else
-                Assert.Contains(parsed.Errors, e => e.Message.Contains($"not recognized for {option}."));
+                Assert.Contains(parsed.Errors, e => e.Message.Contains($"not recognized for {option}.")
+                    && e.Message.Contains("16 hex digits, with or without 0x"));
         }
     }
 

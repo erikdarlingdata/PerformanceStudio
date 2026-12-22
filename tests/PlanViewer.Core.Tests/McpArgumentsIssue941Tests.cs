@@ -78,11 +78,11 @@ public class McpArgumentsIssue941Tests
     }
 
     /// <summary>
-    /// Arguments the server took before: an extra one is ignored, a number may come as a string, and a
-    /// null stands for "not given" where the argument can be null.
+    /// An extra argument is ignored, a number may come as a string, and a null stands for "not given"
+    /// where the argument can be null.
     /// </summary>
     [Fact]
-    public async Task ArgumentsThatWorkedBefore_AnswerAsBefore()
+    public async Task AnExtraArgument_ANumberAsAString_AndANull_AreAccepted()
     {
         var results = await CallAsync(
             ("get_expensive_operators", """{"session_id":"a"}"""),
@@ -93,9 +93,20 @@ public class McpArgumentsIssue941Tests
 
         foreach (var result in results)
             Assert.NotEqual(true, result.IsError);
-        Assert.Equal(TextOf(results[0]), TextOf(results[1]));
-        Assert.Contains("a", TextOf(results[2]), StringComparison.Ordinal);
-        Assert.Contains("connection", TextOf(results[3]), StringComparison.OrdinalIgnoreCase);
+        const string nothingLoaded = "No plans are currently loaded in the application.";
+        Assert.Equal(nothingLoaded, TextOf(results[0]));
+        Assert.Equal(nothingLoaded, TextOf(results[1]));
+        Assert.Equal(nothingLoaded, TextOf(results[2]));
+        AssertNoSuchConnection("no-such", TextOf(results[3]));
+    }
+
+    /* Which of the two answers comes back depends on whether the machine has saved connections. */
+    private static void AssertNoSuchConnection(string name, string answer)
+    {
+        if (new ConnectionStore().Load().Count == 0)
+            Assert.Equal("No saved connections. Add a connection in the application via the query editor toolbar.", answer);
+        else
+            Assert.StartsWith($"Connection '{name}' not found. Available: ", answer, StringComparison.Ordinal);
     }
 
     private static Task<string> TopByQueryHashAsync(string hash) =>
@@ -129,7 +140,7 @@ public class McpArgumentsIssue941Tests
     {
         var answer = await TopByQueryHashAsync(hash);
 
-        Assert.DoesNotContain("query_hash", answer, StringComparison.Ordinal);
+        AssertNoSuchConnection("no-such-connection", answer);
     }
 
     private static CorePlanSession Detached(string sessionId) => new()
@@ -208,6 +219,21 @@ public class McpArgumentsIssue941Tests
 
         Assert.DoesNotContain("DROP", script, StringComparison.Ordinal);
         Assert.DoesNotContain("@n = ?", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ANameInThePlansParameterListIsNotDeclaredAgainFromTheStatementsList()
+    {
+        var planXml = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Plans", "key_lookup_plan.sqlplan"));
+
+        var script = ReproScriptBuilder.BuildReproScript(
+            "(@n bigint,@1 smallint,@2 nvarchar(4000))SELECT @n = COUNT_BIG(*) FROM dbo.Users AS u " +
+            "WHERE u.Reputation = @1 AND u.DisplayName = @2;",
+            "db", planXml, isolationLevel: null);
+
+        Assert.Contains("N'@2 nvarchar(4000), @1 smallint, @n bigint',", script, StringComparison.Ordinal);
+        Assert.Contains("@1 = 942", script, StringComparison.Ordinal);
+        Assert.Contains("@n = ?", script, StringComparison.Ordinal);
     }
 
     [Fact]
