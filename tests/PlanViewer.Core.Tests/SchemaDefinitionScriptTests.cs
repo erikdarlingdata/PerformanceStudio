@@ -309,7 +309,9 @@ public class SchemaDefinitionScriptTests
             ["synonym_base"] = "[dbo].[other]",
             ["definition"] = definition,
             ["is_encrypted"] = encrypted,
-            ["can_view_definition"] = canView
+            ["can_view_definition"] = canView,
+            // SQL Server 2016, which even the older of the two servers here is.
+            ["has_temporal"] = 1
         };
         foreach (var feature in new[] { "graph", "retention", "ledger", "vector", "vector_base", "edge_constraints", "xml_compression", "sequential_key", "store_order" })
             row["has_" + feature] = newer ? 1 : null;

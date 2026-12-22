@@ -31,6 +31,8 @@ public static partial class SchemaQueryService
             definition = OBJECT_DEFINITION(o.object_id),
             is_encrypted = OBJECTPROPERTY(o.object_id, N'IsEncrypted'),
             can_view_definition = HAS_PERMS_BY_NAME(QUOTENAME(SCHEMA_NAME(o.schema_id)) + N'.' + QUOTENAME(o.name), N'OBJECT', N'VIEW DEFINITION'),
+            /* SQL Server 2016, the oldest the table queries and the security policies run on. */
+            has_temporal = COL_LENGTH(N'sys.tables', N'temporal_type'),
             has_graph = COL_LENGTH(N'sys.tables', N'is_node'),
             has_retention = COL_LENGTH(N'sys.tables', N'history_retention_period'),
             has_ledger = COL_LENGTH(N'sys.tables', N'ledger_type'),
@@ -102,6 +104,7 @@ public static partial class SchemaQueryService
             type_name = ISNULL(tp.name, TYPE_NAME(c.system_type_id)),
             type_schema = SCHEMA_NAME(tp.schema_id),
             is_user_type = tp.is_user_defined,
+            type_is_hidden = CASE WHEN tp.user_type_id IS NULL THEN 1 ELSE 0 END,
             max_length = CONVERT(integer, c.max_length),
             type_precision = CONVERT(integer, c.precision),
             type_scale = CONVERT(integer, c.scale),
@@ -130,6 +133,7 @@ public static partial class SchemaQueryService
             masking_function = mc.masking_function,
             xml_schema = SCHEMA_NAME(x.schema_id),
             xml_collection = x.name,
+            xml_collection_id = c.xml_collection_id,
             is_xml_document = c.is_xml_document,
             generated_always_type = CONVERT(integer, c.generated_always_type),
             is_hidden = c.is_hidden,
@@ -273,9 +277,10 @@ public static partial class SchemaQueryService
         JOIN sys.columns AS pc
           ON  pc.object_id = fkc.parent_object_id
           AND pc.column_id = fkc.parent_column_id
-        JOIN sys.objects AS r
+        /* LEFT: a login that cannot see the referenced table still has to hear of the key. */
+        LEFT JOIN sys.objects AS r
           ON r.object_id = fkc.referenced_object_id
-        JOIN sys.columns AS rc
+        LEFT JOIN sys.columns AS rc
           ON  rc.object_id = fkc.referenced_object_id
           AND rc.column_id = fkc.referenced_column_id
         LEFT JOIN sys.indexes AS ri
@@ -299,11 +304,12 @@ public static partial class SchemaQueryService
             is_disabled = ec.is_disabled,
             is_not_trusted = ec.is_not_trusted
         FROM sys.edge_constraints AS ec
-        JOIN sys.edge_constraint_clauses AS cl
+        /* A login that cannot see a connected table gets no clause row for it at all. */
+        LEFT JOIN sys.edge_constraint_clauses AS cl
           ON cl.object_id = ec.object_id
-        JOIN sys.objects AS f
+        LEFT JOIN sys.objects AS f
           ON f.object_id = cl.from_object_id
-        JOIN sys.objects AS t
+        LEFT JOIN sys.objects AS t
           ON t.object_id = cl.to_object_id
         WHERE ec.parent_object_id = OBJECT_ID(@objectName)
         ORDER BY
@@ -366,7 +372,11 @@ public static partial class SchemaQueryService
             kind = N'change tracking',
             item = N''
         FROM sys.change_tracking_tables AS ct
-        WHERE ct.object_id = OBJECT_ID(@objectName)
+        WHERE ct.object_id = OBJECT_ID(@objectName){security_policies};
+        """;
+
+    private const string SecurityPolicyQuery = """
+
 
         UNION ALL
 
@@ -376,7 +386,7 @@ public static partial class SchemaQueryService
         FROM sys.security_predicates AS sp
         JOIN sys.security_policies AS po
           ON po.object_id = sp.object_id
-        WHERE sp.target_object_id = OBJECT_ID(@objectName);
+        WHERE sp.target_object_id = OBJECT_ID(@objectName)
         """;
 
     private const string ViewIndexQuery = """
@@ -406,7 +416,9 @@ public static partial class SchemaQueryService
             ["{graph_type}"] = Column("has_graph", "c.graph_type", "NULL"),
             ["{sequential_key}"] = Column("has_sequential_key", "i.optimize_for_sequential_key", "0"),
             ["{store_order}"] = Column("has_store_order", "CONVERT(integer, ic.column_store_order_ordinal)", "0"),
-            ["{xml_compression}"] = Column("has_xml_compression", "p.xml_compression", "0")
+            ["{xml_compression}"] = Column("has_xml_compression", "p.xml_compression", "0"),
+            // A table is only read from SQL Server 2016 on, which has them.
+            ["{security_policies}"] = SecurityPolicyQuery
         };
 
         return new[]
@@ -464,7 +476,7 @@ public static partial class SchemaQueryService
         if (type is "V" or "P" or "PC" or "RF" or "FN" or "IF" or "TF" or "FS" or "FT" or "AF" or "TR" or "TA" or "X")
         {
             var notScripted = type == "V"
-                ? await ReadViewExtrasAsync(createCommand, ct)
+                ? await ReadViewExtrasAsync(createCommand, found.Value("has_temporal") != null, ct)
                 : new List<string>();
 
             return DdlScripter.FormatModule(
@@ -474,10 +486,13 @@ public static partial class SchemaQueryService
 
         if (type != "U")
         {
-            var kind = (found.Text("type_desc") ?? type).Replace('_', ' ').ToLowerInvariant();
-            return $"-- {found.Text("schema_name")}.{found.Text("object_name")} is a {kind}. This script does not create it."
-                .ReplaceLineEndings(" ");
+            return DdlScripter.OtherObjectMessage(
+                found.Text("schema_name") ?? "", found.Text("object_name") ?? "", found.Text("type_desc") ?? type);
         }
+
+        // The table batch reads what SQL Server 2016 added, so an older server gets the reason instead.
+        if (found.Value("has_temporal") == null)
+            return DdlScripter.OldServerMessage(scriptName);
 
         var features = found.Names.Where(n => n.StartsWith("has_", StringComparison.Ordinal))
             .ToDictionary(n => n, n => found.Value(n) != null);
@@ -489,9 +504,10 @@ public static partial class SchemaQueryService
     }
 
     private static async Task<List<string>> ReadViewExtrasAsync(
-        Func<string, DbCommand> createCommand, CancellationToken ct)
+        Func<string, DbCommand> createCommand, bool hasSecurityPolicies, CancellationToken ct)
     {
-        var sets = await ReadSetsAsync(createCommand, ViewIndexQuery + Environment.NewLine + OtherQuery, ct);
+        var other = OtherQuery.Replace("{security_policies}", hasSecurityPolicies ? SecurityPolicyQuery : "");
+        var sets = await ReadSetsAsync(createCommand, ViewIndexQuery + Environment.NewLine + other, ct);
         var items = new List<string>();
 
         var indexes = sets[0].Count > 0 ? sets[0][0].Number("index_count") : 0;
@@ -588,6 +604,7 @@ public static partial class SchemaQueryService
                 TypeName = r.Name("type_name"),
                 TypeSchema = r.Text("type_schema"),
                 IsUserType = r.Flag("is_user_type"),
+                IsTypeHidden = r.Flag("type_is_hidden"),
                 MaxLength = r.Number("max_length"),
                 Precision = r.Number("type_precision"),
                 Scale = r.Number("type_scale"),
@@ -616,6 +633,7 @@ public static partial class SchemaQueryService
                 MaskingFunction = r.Text("masking_function"),
                 XmlCollectionSchema = r.Text("xml_schema"),
                 XmlCollectionName = r.Text("xml_collection"),
+                IsXmlCollectionHidden = r.Number("xml_collection_id") != 0 && r.Text("xml_collection") == null,
                 IsXmlDocument = r.Flag("is_xml_document"),
                 GeneratedAlwaysType = r.Number("generated_always_type"),
                 IsHidden = r.Flag("is_hidden"),
@@ -654,10 +672,12 @@ public static partial class SchemaQueryService
             ForeignKeys = sets[7].GroupBy(r => r.Name("constraint_name")).Select(g =>
             {
                 var first = g.First();
+                // What the login cannot see joins to no row, and a key with part of it would be wrong.
+                var readable = g.All(r => r.Text("referenced_table") != null && r.Text("referenced_column") != null);
                 return new ForeignKey(
                     g.Key, first.Flag("is_system_named"),
                     g.Select(r => r.Name("column_name")).ToList(),
-                    new TableName(null, first.Text("referenced_schema"), first.Name("referenced_table")),
+                    readable ? new TableName(null, first.Text("referenced_schema"), first.Name("referenced_table")) : null,
                     g.Select(r => r.Name("referenced_column")).ToList(),
                     first.Text("delete_action") ?? "NO_ACTION", first.Text("update_action") ?? "NO_ACTION",
                     first.Flag("is_disabled"), first.Flag("is_not_trusted"), first.Flag("is_not_for_replication"),
@@ -666,11 +686,14 @@ public static partial class SchemaQueryService
             EdgeConstraints = sets[8].GroupBy(r => r.Name("constraint_name")).Select(g =>
             {
                 var first = g.First();
+                var readable = g.All(r => r.Text("from_table") != null && r.Text("to_table") != null);
                 return new EdgeConstraint(
                     g.Key, first.Flag("is_system_named"),
-                    g.Select(r => (
-                        new TableName(null, r.Text("from_schema"), r.Name("from_table")),
-                        new TableName(null, r.Text("to_schema"), r.Name("to_table")))).ToList(),
+                    readable
+                        ? g.Select(r => (
+                            new TableName(null, r.Text("from_schema"), r.Name("from_table")),
+                            new TableName(null, r.Text("to_schema"), r.Name("to_table")))).ToList()
+                        : null,
                     first.Text("delete_action") ?? "NO_ACTION", first.Flag("is_disabled"), first.Flag("is_not_trusted"));
             }).ToList(),
             NotScripted = notScripted

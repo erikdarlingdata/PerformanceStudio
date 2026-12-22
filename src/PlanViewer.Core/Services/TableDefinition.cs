@@ -42,6 +42,8 @@ internal sealed class TableColumn
     public required string TypeName { get; init; }
     public string? TypeSchema { get; init; }
     public bool IsUserType { get; init; }
+    /// <summary>The login cannot see the column's own type, so the name is the base type's, or empty.</summary>
+    public bool IsTypeHidden { get; init; }
     public int MaxLength { get; init; }
     public int Precision { get; init; }
     public int Scale { get; init; }
@@ -72,6 +74,8 @@ internal sealed class TableColumn
     public string? XmlCollectionSchema { get; init; }
     public string? XmlCollectionName { get; init; }
     public bool IsXmlDocument { get; init; }
+    /// <summary>The column is typed XML, and the login cannot see the collection.</summary>
+    public bool IsXmlCollectionHidden { get; init; }
     /// <summary>1 and 2 are the period columns, 5 and up belong to a ledger table.</summary>
     public int GeneratedAlwaysType { get; init; }
     public bool IsHidden { get; init; }
@@ -119,11 +123,12 @@ internal sealed record CheckConstraint(
 
 internal sealed record ForeignKey(
     string Name, bool IsSystemNamed, IReadOnlyList<string> Columns,
-    TableName Referenced, IReadOnlyList<string> ReferencedColumns,
+    TableName? Referenced, IReadOnlyList<string> ReferencedColumns,
     string DeleteAction = "NO_ACTION", string UpdateAction = "NO_ACTION",
     bool IsDisabled = false, bool IsNotTrusted = false, bool IsNotForReplication = false,
     bool IsKeyDisabled = false);
 
+/// <summary><see cref="Connections"/> is null when the login cannot see a connected table.</summary>
 internal sealed record EdgeConstraint(
-    string Name, bool IsSystemNamed, IReadOnlyList<(TableName From, TableName To)> Connections,
+    string Name, bool IsSystemNamed, IReadOnlyList<(TableName From, TableName To)>? Connections,
     string DeleteAction = "NO_ACTION", bool IsDisabled = false, bool IsNotTrusted = false);
