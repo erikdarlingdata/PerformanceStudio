@@ -91,6 +91,7 @@ public class CaptureRunTests
             () => Run("SELECT 1", () => Task.FromResult<int?>(0), failOn: "SELECT 1"));
 
         Assert.Null(error.PlanXml);
+        Assert.Equal("the server said no.", error.Message);
     }
 
     [Fact]

@@ -159,7 +159,7 @@ public static class ActualPlanExecutor
             && !cancellationToken.IsCancellationRequested)
         {
             var leftOpen = await LeftATransactionOpenAsync();
-            throw new CaptureFailedException(FailureMessage(ex, batches, runs, leftOpen), Merged(), ex);
+            throw new CaptureFailedException(FailureMessage(ex, batches, runs, plans.Count > 0, leftOpen), Merged(), ex);
         }
 
         if (await LeftATransactionOpenAsync())
@@ -170,7 +170,7 @@ public static class ActualPlanExecutor
 
     /* The server's message, then what ran before the failure and what became of it. */
     private static string FailureMessage(
-        Exception error, IReadOnlyList<(SqlBatch Batch, string Script)> batches, int runs, bool leftOpen)
+        Exception error, IReadOnlyList<(SqlBatch Batch, string Script)> batches, int runs, bool hasPlans, bool leftOpen)
     {
         /* A script of one batch fails with the server's own exception. */
         var failed = error is BatchExecutionException batchError ? batchError.BatchNumber - 1 : 0;
@@ -187,10 +187,12 @@ public static class ActualPlanExecutor
         if (timesBefore > 0)
             message.Append($" This batch ran {timesBefore} {(timesBefore == 1 ? "time" : "times")} before it failed.");
 
-        /* "Committed": XACT_ABORT and a deadlock roll back by themselves. */
-        message.Append(leftOpen
-            ? $" {OpenTransactionRolledBack} Changes committed outside it stay."
-            : " Changes committed by statements that ran stay.");
+        /* "Committed": XACT_ABORT and a deadlock roll back by themselves. Nothing is said when no
+           statement is known to have run, as with a misspelled name in a one-statement script. */
+        if (leftOpen)
+            message.Append($" {OpenTransactionRolledBack} Changes committed outside it stay.");
+        else if (runs > 0 || hasPlans)
+            message.Append(" Changes committed by statements that ran stay.");
 
         return message.ToString();
     }
