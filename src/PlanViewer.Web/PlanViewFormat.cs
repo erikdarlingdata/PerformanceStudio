@@ -34,17 +34,6 @@ public static class PlanViewFormat
     public const string NotAPlanMessage = "This is not a SQL Server execution plan.";
     public const string CutOffPlanMessage = "The plan XML is cut off.";
     public const string UnreadablePlanMessage = "The plan XML could not be read.";
-    public const string TooDeepForViewerMessage =
-        "This plan's statements are nested too deeply for the web viewer. The desktop app can open plans nested up to 1,000 levels.";
-
-    /* How deep statements (IF blocks, procedure and function bodies) can nest here. Blazor
-       WebAssembly's interpreter has a 1 MB stack that no build setting raises, and running out of it
-       ends the page. Measured in Edge, the page died at 938 nested statements, and at 453 nested IF
-       blocks around 1,000 operators. SQL Server stops nesting procedures at 32. */
-    public const int MaxStatementNesting = 300;
-
-    /// <summary>Parses a plan for the page, refusing one too deeply nested for the browser.</summary>
-    public static ParsedPlan ParseForViewer(string xml) => ShowPlanParser.Parse(xml, MaxStatementNesting);
 
     private static readonly Regex ShowPlanStart = new(@"<(\w+:)?ShowPlanXML\b");
     private static readonly Regex ShowPlanEnd = new(@"</(\w+:)?ShowPlanXML\s*>");
@@ -52,9 +41,6 @@ public static class PlanViewFormat
     /// <summary>The message for text the parser refused: plain words first, then the parser's detail.</summary>
     public static string PlanParseErrorMessage(string xml, string detail)
     {
-        if (detail == ShowPlanParser.StatementNestingError)
-            return TooDeepForViewerMessage;
-
         var plain = !ShowPlanStart.IsMatch(xml) ? NotAPlanMessage
             : !ShowPlanEnd.IsMatch(xml) ? CutOffPlanMessage
             : UnreadablePlanMessage;
@@ -122,7 +108,6 @@ public static class PlanViewFormat
     public static string SharedText(string? stored, AnalysisResult result) =>
         stored ?? TextFormatter.Format(result, CultureInfo.CurrentCulture);
 
-    /// <summary>False for the statement box (SELECT, INSERT and so on), which is not an operator and has no node id.</summary>
     /// <summary>
     /// Every operator of the tree under <paramref name="root"/>, each parent before its children
     /// and the children in plan order, without recursion.
@@ -139,6 +124,7 @@ public static class PlanViewFormat
         }
     }
 
+    /// <summary>False for the statement box (SELECT, INSERT and so on), which is not an operator and has no node id.</summary>
     public static bool HasPlanNodeId(PlanNode node) => node.NodeId >= 0;
 
     /// <summary>The line under the operator name in the properties panel.</summary>

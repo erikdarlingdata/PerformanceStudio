@@ -18,7 +18,6 @@ public static partial class ShowPlanParser
     // StackOverflowException that takes the whole process down.
     // Internal so tests can pin behavior just past each limit without hardcoding the values.
     internal const int MaxParseDepth = 1000;
-    internal const string StatementNestingError = "Plan statement nesting exceeds the supported depth limit.";
     internal const int MaxParseCharacters = PlanXml.MaxCharacters;
 
     /* The XML limits bound the text, not the objects built from it: the same element can be read
@@ -43,7 +42,6 @@ public static partial class ShowPlanParser
     [ThreadStatic] private static int _statementsParsed;
     [ThreadStatic] private static int _operatorsParsed;
     [ThreadStatic] private static long _statementTextParsed;
-    [ThreadStatic] private static int _maxStatementDepth;
 
     private static void CountStatement()
     {
@@ -74,13 +72,7 @@ public static partial class ShowPlanParser
        times over, and the guard is what stops a deep plan. Same fix as PerformanceMonitor#4551. */
     private const int ParseThreadStackBytes = 32 * 1024 * 1024;
 
-    public static ParsedPlan Parse(string xml) => Parse(xml, MaxParseDepth);
-
-    /// <summary>
-    /// <see cref="Parse(string)"/> with its own limit on how deep statements can nest, for the web
-    /// viewer, whose stack holds fewer levels than <see cref="MaxParseDepth"/>.
-    /// </summary>
-    internal static ParsedPlan Parse(string xml, int maxStatementDepth)
+    public static ParsedPlan Parse(string xml)
     {
         var plan = new ParsedPlan { RawXml = xml };
         XDocument document;
@@ -99,12 +91,11 @@ public static partial class ShowPlanParser
         /* Blazor WebAssembly cannot start a thread, so the web viewer walks the tree on the
            calling thread, as before. */
         if (OperatingSystem.IsBrowser())
-            return ParseDocument(document, plan, CancellationToken.None, maxStatementDepth: maxStatementDepth);
+            return ParseDocument(document, plan, CancellationToken.None);
 
         try
         {
-            return RunOnParseThread(
-                () => ParseDocument(document, plan, CancellationToken.None, maxStatementDepth: maxStatementDepth));
+            return RunOnParseThread(() => ParseDocument(document, plan, CancellationToken.None));
         }
         catch (Exception exception)
         {
@@ -176,17 +167,15 @@ public static partial class ShowPlanParser
         return result!;
     }
 
-    private static ParsedPlan ParseDocument(
+    internal static ParsedPlan ParseDocument(
         XDocument document,
         ParsedPlan plan,
         CancellationToken cancellationToken,
-        Action? beforeCostComputation = null,
-        int maxStatementDepth = MaxParseDepth)
+        Action? beforeCostComputation = null)
     {
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
-            _maxStatementDepth = maxStatementDepth;
             _statementsParsed = 0;
             _operatorsParsed = 0;
             _statementTextParsed = 0;
@@ -228,9 +217,11 @@ public static partial class ShowPlanParser
                 foreach (var statementElement in OutermostStatements(root))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var statement = ParseStatement(statementElement, depth: 0, cancellationToken);
+                    var pending = new Stack<PendingStatement>();
+                    var statement = ParseStatement(statementElement, depth: 0, pending, cancellationToken);
                     if (statement is not null)
                         batch.Statements.Add(statement);
+                    ParsePending(pending, cancellationToken);
                 }
                 if (batch.Statements.Count > 0)
                     plan.Batches.Add(batch);
@@ -289,8 +280,11 @@ public static partial class ShowPlanParser
         }
     }
 
+    /* One statement still to read: its element, how deep it is, and the list it goes into. */
+    private readonly record struct PendingStatement(XElement Element, int Depth, List<PlanStatement> Into);
+
     /// <summary>
-    /// Handles StmtSimple, StmtCond (IF/ELSE), StmtCursor and StmtReceive recursively.
+    /// Handles StmtSimple, StmtCond (IF/ELSE), StmtCursor and StmtReceive, and every statement nested in them.
     /// Returns a flat list of all parseable statements found.
     /// </summary>
     private static List<PlanStatement> ParseStatementAndChildren(
@@ -298,14 +292,48 @@ public static partial class ShowPlanParser
         int depth = 0,
         CancellationToken cancellationToken = default)
     {
-        cancellationToken.ThrowIfCancellationRequested();
         var results = new List<PlanStatement>();
-        if (depth > _maxStatementDepth)
-            throw new InvalidOperationException(StatementNestingError);
+        var pending = new Stack<PendingStatement>();
+        pending.Push(new PendingStatement(stmtEl, depth, results));
+        ParsePending(pending, cancellationToken);
+        return results;
+    }
+
+    /* A loop with its own stack, not recursion. Blazor WebAssembly's interpreter has a 1 MB stack
+       that no build setting raises, and with each level of IF blocks or procedure bodies on it the
+       web viewer's page died at about 320 nested statements. Whatever is pushed last is read
+       first, so what one statement holds is pushed last statement first. */
+    private static void ParsePending(Stack<PendingStatement> pending, CancellationToken cancellationToken)
+    {
+        while (pending.TryPop(out var next))
+            ParseOneStatement(next, pending, cancellationToken);
+    }
+
+    private static void PushStatements(
+        Stack<PendingStatement> pending, XElement? statementsEl, int depth, List<PlanStatement> into)
+    {
+        if (statementsEl is null)
+            return;
+        foreach (var child in statementsEl.Elements().Reverse())
+            pending.Push(new PendingStatement(child, depth, into));
+    }
+
+    private static void ParseOneStatement(
+        PendingStatement next, Stack<PendingStatement> pending, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var (stmtEl, depth, results) = next;
+        if (depth > MaxParseDepth)
+            throw new InvalidOperationException("Plan statement nesting exceeds the supported depth limit.");
         var localName = stmtEl.Name.LocalName;
 
         if (localName == "StmtCond")
         {
+            /* Pushed ELSE first, THEN second and the condition's own sub-plans last (by
+               ParseStatement), so that they are read in the opposite order. */
+            PushStatements(pending, stmtEl.Element(Ns + "Else")?.Element(Ns + "Statements"), depth + 1, results);
+            PushStatements(pending, stmtEl.Element(Ns + "Then")?.Element(Ns + "Statements"), depth + 1, results);
+
             /* IF/ELSE blocks. #580: Condition never holds a Stmt* element. Per the XSD
                (StmtCondType/Condition) it holds the condition's OWN QueryPlan (0 or 1) plus optional
                UDF sub-plans, while that plan's statement-level facts (StatementType "COND WITH QUERY",
@@ -318,23 +346,9 @@ public static partial class ShowPlanParser
             if (condEl != null
                 && (condEl.Element(Ns + "QueryPlan") != null || condEl.Element(Ns + "UDF") != null))
             {
-                var condStmt = ParseStatement(stmtEl, depth, cancellationToken, planContainerEl: condEl);
+                var condStmt = ParseStatement(stmtEl, depth, pending, cancellationToken, planContainerEl: condEl);
                 if (condStmt != null)
                     results.Add(condStmt);
-            }
-
-            var thenStmts = stmtEl.Element(Ns + "Then")?.Element(Ns + "Statements");
-            if (thenStmts != null)
-            {
-                foreach (var child in thenStmts.Elements())
-                    results.AddRange(ParseStatementAndChildren(child, depth + 1, cancellationToken));
-            }
-
-            var elseStmts = stmtEl.Element(Ns + "Else")?.Element(Ns + "Statements");
-            if (elseStmts != null)
-            {
-                foreach (var child in elseStmts.Elements())
-                    results.AddRange(ParseStatementAndChildren(child, depth + 1, cancellationToken));
             }
         }
         else if (localName == "StmtCursor")
@@ -383,7 +397,7 @@ public static partial class ShowPlanParser
                            every consumer reads that traversal. Depth passes through unchanged
                            (#484) - resetting it at this boundary would reopen the MaxParseDepth
                            bypass across cursor/procedure nesting. */
-                        ParseSubPlans(stmt, opEl, depth, cancellationToken);
+                        ParseSubPlans(stmt, opEl, depth, pending);
                         results.Add(stmt);
                     }
                 }
@@ -394,6 +408,7 @@ public static partial class ShowPlanParser
             /* Service Broker RECEIVE in the schema's StmtReceive form: no QueryPlan of its own, one
                under each ReceivePlan/Operation. Each becomes a statement, as a cursor's operations do,
                with the sub-plans that sit next to its QueryPlan (#491). */
+            var any = false;
             foreach (var opEl in stmtEl.Elements(Ns + "ReceivePlan").Elements(Ns + "Operation"))
             {
                 var qpEl = opEl.Element(Ns + "QueryPlan");
@@ -405,14 +420,15 @@ public static partial class ShowPlanParser
 
                 if (string.IsNullOrEmpty(stmt.StatementText))
                     stmt.StatementText = $"Receive ({opEl.Attribute("OperationType")?.Value ?? "ReceivePlan"})";
-                ParseSubPlans(stmt, opEl, depth, cancellationToken);
+                ParseSubPlans(stmt, opEl, depth, pending);
                 results.Add(stmt);
+                any = true;
             }
 
             // With no operation to read, the statement itself still shows.
-            if (results.Count == 0)
+            if (!any)
             {
-                var stmt = ParseStatement(stmtEl, depth, cancellationToken);
+                var stmt = ParseStatement(stmtEl, depth, pending, cancellationToken);
                 if (stmt != null)
                     results.Add(stmt);
             }
@@ -420,12 +436,10 @@ public static partial class ShowPlanParser
         else
         {
             // StmtSimple or any other statement type
-            var stmt = ParseStatement(stmtEl, depth, cancellationToken);
+            var stmt = ParseStatement(stmtEl, depth, pending, cancellationToken);
             if (stmt != null)
                 results.Add(stmt);
         }
-
-        return results;
     }
 
     /* The depth parameter exists for the StoredProc/UDF descents below. #456 added those
@@ -439,8 +453,9 @@ public static partial class ShowPlanParser
        that is not the statement element itself: a StmtCond keeps them under Condition (#580). */
     private static PlanStatement? ParseStatement(
         XElement stmtEl,
-        int depth = 0,
-        CancellationToken cancellationToken = default,
+        int depth,
+        Stack<PendingStatement> pending,
+        CancellationToken cancellationToken,
         XElement? planContainerEl = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -505,7 +520,7 @@ public static partial class ShowPlanParser
            so it took that early return and never reached this code, seventy lines further down. The
            parser looked like it descended into procedures and in the one case that matters never
            did. The same was true of a UDF call whose statement carries no plan of its own. */
-        ParseSubPlans(stmt, containerEl, depth, cancellationToken);
+        ParseSubPlans(stmt, containerEl, depth, pending);
 
         if (queryPlanEl == null)
         {
@@ -586,7 +601,7 @@ public static partial class ShowPlanParser
         PlanStatement stmt,
         XElement containerEl,
         int depth,
-        CancellationToken cancellationToken)
+        Stack<PendingStatement> pending)
     {
         // XSD gap: UDF sub-plans
         foreach (var udfEl in containerEl.Elements(Ns + "UDF"))
@@ -596,15 +611,6 @@ public static partial class ShowPlanParser
                 ProcName = udfEl.Attribute("ProcName")?.Value ?? "",
                 IsNativelyCompiled = udfEl.Attribute("IsNativelyCompiled")?.Value is "true" or "1"
             };
-            var udfStmts = udfEl.Element(Ns + "Statements");
-            if (udfStmts != null)
-            {
-                foreach (var childStmt in udfStmts.Elements())
-                {
-                    var parsed = ParseStatementAndChildren(childStmt, depth + 1, cancellationToken);
-                    udfInfo.Statements.AddRange(parsed);
-                }
-            }
             stmt.UdfPlans.Add(udfInfo);
         }
 
@@ -617,17 +623,14 @@ public static partial class ShowPlanParser
                 ProcName = storedProcEl.Attribute("ProcName")?.Value ?? "",
                 IsNativelyCompiled = storedProcEl.Attribute("IsNativelyCompiled")?.Value is "true" or "1"
             };
-            var spStmts = storedProcEl.Element(Ns + "Statements");
-            if (spStmts != null)
-            {
-                foreach (var childStmt in spStmts.Elements())
-                {
-                    var parsed = ParseStatementAndChildren(childStmt, depth + 1, cancellationToken);
-                    spInfo.Statements.AddRange(parsed);
-                }
-            }
             stmt.StoredProcPlan = spInfo;
+            PushStatements(pending, storedProcEl.Element(Ns + "Statements"), depth + 1, spInfo.Statements);
         }
+
+        // Pushed after the procedure's body, so that the function bodies are read before it
+        var udfEls = containerEl.Elements(Ns + "UDF").ToList();
+        for (var i = udfEls.Count - 1; i >= 0; i--)
+            PushStatements(pending, udfEls[i].Element(Ns + "Statements"), depth + 1, stmt.UdfPlans[i].Statements);
     }
 
     /// <summary>

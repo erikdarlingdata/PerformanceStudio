@@ -303,7 +303,7 @@ else
         {
             xml = xml.Replace("encoding=\"utf-16\"", "encoding=\"utf-8\"");
 
-            parsedPlan = ParseForViewer(xml);
+            parsedPlan = ShowPlanParser.Parse(xml);
 
             if (parsedPlan.ParseError != null)
             {
