@@ -103,10 +103,20 @@ internal static class SqlFormattingService
 
     /* The parse and the generator both call themselves for each level of a long expression */
     private static (string formattedText, IList<ParseError>? errors, int commentCount) FormatBatch(
-        string sql, SqlFormatSettings settings) =>
-        ScriptDomStack.Fits(sql)
-            ? ScriptDomStack.Run(sql, () => FormatParsed(sql, settings))
-            : (sql, new List<ParseError> { new(0, 0, 1, 1, TooLongMessage) }, 0);
+        string sql, SqlFormatSettings settings)
+    {
+        /* The thread does not start when its stack cannot be reserved */
+        try
+        {
+            if (ScriptDomStack.Fits(sql))
+                return ScriptDomStack.Run(sql, () => FormatParsed(sql, settings));
+        }
+        catch (OutOfMemoryException)
+        {
+        }
+
+        return (sql, new List<ParseError> { new(0, 0, 1, 1, TooLongMessage) }, 0);
+    }
 
     private static (string formattedText, IList<ParseError>? errors, int commentCount) FormatParsed(
         string sql, SqlFormatSettings settings)
