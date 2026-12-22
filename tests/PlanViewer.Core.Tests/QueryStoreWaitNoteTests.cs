@@ -33,8 +33,8 @@ public class QueryStoreWaitNoteTests
     {
         grid.PlanWaitsFetcher = (_, _, _) => Failed<PlanWaitList>();
         Fetch(grid);
-        Assert.EndsWith($" | {PlanNote}", Status(grid));
-        var found = Status(grid)[..^(PlanNote.Length + 3)];
+        Assert.EndsWith($". {PlanNote}", Status(grid));
+        var found = Status(grid)[..^(PlanNote.Length + 2)];
 
         grid.PlanWaitsFetcher = (_, _, _) => Task.FromResult(new PlanWaitList());
         ReadWaitsAgain(grid);
@@ -51,7 +51,7 @@ public class QueryStoreWaitNoteTests
         grid.PlanWaitsFetcher = (_, _, _) =>
             ++calls == 2 ? Failed<PlanWaitList>() : Task.FromResult(new PlanWaitList());
         Fetch(grid);
-        const string note = " | The waits of the groups could not be read: Timeout expired.";
+        const string note = ". The waits of the groups could not be read: Timeout expired.";
         Assert.EndsWith(note, Status(grid));
         var found = Status(grid)[..^note.Length];
 
@@ -68,12 +68,12 @@ public class QueryStoreWaitNoteTests
     {
         grid.PlanWaitsFetcher = (_, _, _) => Failed<PlanWaitList>();
         Fetch(grid);
-        var found = Status(grid)[..^(PlanNote.Length + 3)];
+        var found = Status(grid)[..^(PlanNote.Length + 2)];
 
         grid.PlanWaitsFetcher = (_, _, _) => Failed<PlanWaitList>("Connection lost.");
         ReadWaitsAgain(grid);
 
-        Assert.Equal($"{found} | Wait stats could not be read: Connection lost.", Status(grid));
+        Assert.Equal($"{found}. Wait stats could not be read: Connection lost.", Status(grid));
     });
 
     /// <summary>The reason of a pick refused during the fetch stands in front, and stays there.</summary>
@@ -84,9 +84,9 @@ public class QueryStoreWaitNoteTests
         Set(grid, "_refusedPickReason", reason);
         grid.PlanWaitsFetcher = (_, _, _) => Failed<PlanWaitList>();
         Fetch(grid);
-        Assert.StartsWith($"{reason} | ", Status(grid));
-        Assert.EndsWith($" | {PlanNote}", Status(grid));
-        var kept = Status(grid)[..^(PlanNote.Length + 3)];
+        Assert.StartsWith($"{reason}. ", Status(grid));
+        Assert.EndsWith($". {PlanNote}", Status(grid));
+        var kept = Status(grid)[..^(PlanNote.Length + 1)];
 
         grid.PlanWaitsFetcher = (_, _, _) => Task.FromResult(new PlanWaitList());
         ReadWaitsAgain(grid);
@@ -102,7 +102,7 @@ public class QueryStoreWaitNoteTests
         grid.QueryStoreCheck = (_, _) => new TaskCompletionSource<(bool, string?, bool)>().Task;
         grid.PlanWaitsFetcher = (_, _, _) => Failed<PlanWaitList>();
         Fetch(grid);
-        var found = Status(grid)[..^(PlanNote.Length + 3)];
+        var found = Status(grid)[..^(PlanNote.Length + 2)];
 
         var box = grid.FindControl<ComboBox>("QsDatabaseBox")!;
         box.SelectedItem = "B";
@@ -135,7 +135,7 @@ public class QueryStoreWaitNoteTests
             earlierFails ? Task.FromResult(new PlanWaitList()) : Failed<PlanWaitList>();
         ReadWaitsAgain(grid);
         var said = Status(grid);
-        Assert.Equal(earlierFails ? found : $"{found} | {PlanNote}", said);
+        Assert.Equal(earlierFails ? found : $"{found}. {PlanNote}", said);
 
         if (earlierFails)
             held.SetException(new InvalidOperationException("Connection lost."));
@@ -180,9 +180,9 @@ public class QueryStoreWaitNoteTests
         grouped.SetResult(OneGroup());
         Pump();
 
-        Assert.EndsWith($" | {ChartNote}", Status(grid));
+        Assert.EndsWith($". {ChartNote}", Status(grid));
         Assert.DoesNotContain("Fetching", Status(grid));
-        var found = Status(grid)[..^(ChartNote.Length + 3)];
+        var found = Status(grid)[..^(ChartNote.Length + 2)];
 
         grid.GlobalWaitsFetcher = (_, _) => Task.FromResult(new List<WaitCategoryTotal>());
         ReadWaitsAgain(grid);
@@ -196,7 +196,7 @@ public class QueryStoreWaitNoteTests
         grid.RibbonFetcher = (_, _) => Failed<List<WaitCategoryTimeSlice>>();
         Fetch(grid);
 
-        Assert.EndsWith($" | {ChartNote}", Status(grid));
+        Assert.EndsWith($". {ChartNote}", Status(grid));
     });
 
     [Fact]
@@ -230,7 +230,7 @@ public class QueryStoreWaitNoteTests
             : Failed<List<WaitCategoryTotal>>();
         ReadWaitsAgain(grid);
         var said = Status(grid);
-        Assert.Equal(earlierFails ? found : $"{found} | {ChartNote}", said);
+        Assert.Equal(earlierFails ? found : $"{found}. {ChartNote}", said);
 
         if (earlierFails)
             held.SetException(new InvalidOperationException("Connection lost."));
@@ -251,7 +251,7 @@ public class QueryStoreWaitNoteTests
         grid.GlobalWaitsFetcher = (_, _) => Failed<List<WaitCategoryTotal>>();
         grid.PlanWaitsFetcher = (_, _, _) => Failed<PlanWaitList>();
         ReadWaitsAgain(grid);
-        Assert.Equal($"{ChartNote} | {PlanNote}", Status(grid));
+        Assert.Equal($"{ChartNote} {PlanNote}", Status(grid));
 
         grid.GlobalWaitsFetcher = (_, _) => Task.FromResult(new List<WaitCategoryTotal>());
         ReadWaitsAgain(grid);
@@ -283,8 +283,8 @@ public class QueryStoreWaitNoteTests
             return Task.FromResult(waits);
         };
         Fetch(grid);
-        Assert.Contains(" | The wait profiles could not be built: ", Status(grid));
-        var found = Status(grid)[..Status(grid).IndexOf(" | The wait profiles", StringComparison.Ordinal)];
+        Assert.Contains(". The wait profiles could not be built: ", Status(grid));
+        var found = Status(grid)[..Status(grid).IndexOf(". The wait profiles", StringComparison.Ordinal)];
 
         ReadWaitsAgain(grid);
 
