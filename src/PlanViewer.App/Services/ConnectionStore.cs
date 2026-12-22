@@ -68,11 +68,13 @@ public class ConnectionStore
     }
 
     /// <summary>
-    /// Saves the connection list. Throws <see cref="IOException"/>, rather than overwriting the
-    /// file, if the last <see cref="Load"/> found <see cref="ConfigFile"/> unreadable — callers
-    /// (ConnectionDialog) must catch it and tell the user, not let it crash the app.
+    /// Writes the list as given. Throws <see cref="IOException"/>, rather than overwriting the
+    /// file, if the last <see cref="Load"/> found <see cref="ConfigFile"/> unreadable.
+    ///
+    /// <para>It takes no save lock. The app saves through <see cref="AddOrUpdate"/>, which holds
+    /// the lock around its read and this write. Internal only so that tests can set up a list.</para>
     /// </summary>
-    public void Save(List<ServerConnection> connections)
+    internal void Save(List<ServerConnection> connections)
     {
         if (_saveBlocked)
             throw SettingsFileStore.UnreadableSaveRefused(ConfigFile);

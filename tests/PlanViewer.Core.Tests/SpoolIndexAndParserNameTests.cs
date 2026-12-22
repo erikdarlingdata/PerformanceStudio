@@ -155,7 +155,7 @@ public class SpoolIndexAndParserNameTests
     }
 
     [Fact]
-    public void ATableInASchemaWhoseNameStartsWithAtSign_IsSuggestedAnIndex()
+    public void ATableWhoseNameStartsWithAtSign_IsSuggestedAnIndex()
     {
         var spool = Spool(Seek("Prefix", Col("a", "@t")), "", Scan(2, "@t"));
 

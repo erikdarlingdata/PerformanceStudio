@@ -274,6 +274,27 @@ public class PlanObjectNameTests
     }
 
     /// <summary>
+    /// The report leaves out the table variable a plan reads. A schema named @s is not one, so a
+    /// local variable of that name is still reported.
+    /// </summary>
+    [Fact]
+    public void TheUnresolvedVariableReport_LeavesOutOnlyTheTableVariable()
+    {
+        var stmt = Parse("<RelOp NodeId=\"0\" PhysicalOp=\"Nested Loops\" LogicalOp=\"Inner Join\" EstimateRows=\"1\">" +
+            "<OutputList /><NestedLoops>" +
+            Scan("<Object Table=\"[@t]\" />") +
+            Scan("<Object Schema=\"[@s]\" Table=\"[t]\" />") +
+            "</NestedLoops></RelOp>");
+        stmt.StatementText = "SELECT x.a FROM @t AS x JOIN [@s].[t] AS y ON y.a = x.a WHERE y.a = @s";
+
+        var report = (List<string>)typeof(PlanViewerControl)
+            .GetMethod("UnresolvedVariables", BindingFlags.Static | BindingFlags.NonPublic)!
+            .Invoke(null, [stmt])!;
+
+        Assert.Equal(new[] { "@s" }, report);
+    }
+
+    /// <summary>
     /// The inner table variable's predicate wraps a column of the outer one, which the plan writes
     /// bare. It is not the inner one's own column, whether or not its name has a dot in it.
     /// </summary>
