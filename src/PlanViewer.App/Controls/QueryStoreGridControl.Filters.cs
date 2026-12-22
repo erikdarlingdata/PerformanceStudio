@@ -175,7 +175,12 @@ public partial class QueryStoreGridControl : UserControl
         _columnLabels["LastExecuted"] = label;
         if (ResultsGrid.Columns[LastExecutedColumnIndex].Header is StackPanel header
             && header.Children.OfType<TextBlock>().LastOrDefault() is { } text)
+        {
             text.Text = label;
+            // The new text has no arrow. It goes back in through the one method that writes it (#906).
+            UpdateSortIndicators(ResultsGrid.Columns.FirstOrDefault(c =>
+                _sortedColumnTag != null && (c.Tag as string ?? c.SortMemberPath) == _sortedColumnTag));
+        }
     }
 
     private void SetColumnFilterButton(DataGridColumn col, string columnId, string label)

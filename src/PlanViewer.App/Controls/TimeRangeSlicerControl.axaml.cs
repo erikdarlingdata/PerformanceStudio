@@ -28,6 +28,8 @@ public partial class TimeRangeSlicerControl : UserControl
     private const double ChartPaddingTop = 16;
     private const double ChartPaddingBottom = 20;
     private const double MoveBarHeight = 14; // height of the draggable move bar at the top of the selection
+    private const double AxisLabelInset = HandleWidthPx + 1; // keeps a label at an edge clear of the handle there
+    private const double AxisLabelGap = 4;
 
     // Cached brushes and objects to avoid allocations on every Redraw
     private static readonly SolidColorBrush FallbackChartFillBrush   = new(Color.Parse("#332EAEF1"));
@@ -529,6 +531,8 @@ public partial class TimeRangeSlicerControl : UserControl
            reaches this control. */
         UpdateRangeLabel();
         SlicerCanvas.Children.Clear();
+        // In the header, not the plot, where the selection covered it (#906).
+        MetricLabel.Text = _data.Count < 2 ? "" : GetMetricLabel();
         if (_data.Count < 2) return;
 
         // Use the parent Border bounds — Canvas has no intrinsic size
@@ -593,6 +597,7 @@ public partial class TimeRangeSlicerControl : UserControl
         // X-axis labels (show a few ticks)
         var labelBrush = TryFindBrush("SlicerLabelBrush", FallbackLabelBrush);
         int labelInterval = Math.Max(1, n / 8);
+        var timeLabelsEnd = double.NegativeInfinity;
         for (int i = 0; i < n; i += labelInterval)
         {
             var x = i * stepX + stepX / 2;
@@ -604,25 +609,14 @@ public partial class TimeRangeSlicerControl : UserControl
                 FontSize = 9,
                 Foreground = labelBrush,
             };
-            Canvas.SetLeft(tb, x - 25);
-            Canvas.SetTop(tb, chartBottom + 2);
-            SlicerCanvas.Children.Add(tb);
+            var labelWidth = MeasureInPlot(tb);
+            AddAxisLabel(tb, x - labelWidth / 2, chartBottom + 2, w, ref timeLabelsEnd);
         }
-
-        // Metric label top-right
-        var metricTb = new TextBlock
-        {
-            Text = GetMetricLabel(),
-            FontSize = 12,
-            Foreground = TryFindBrush("ForegroundBrush", FallbackForegroundBrush),
-        };
-        Canvas.SetRight(metricTb, 4);
-        Canvas.SetTop(metricTb, 2);
-        SlicerCanvas.Children.Add(metricTb);
 
         // ── Day-boundary vertical dashed lines ─────────────────────────────
         // Walk buckets and detect when the display-mode date changes.
         var dayLineBrush = TryFindBrush("SlicerLabelBrush", FallbackDayLineBrush);
+        var dayLabelsEnd = double.NegativeInfinity;
         for (int di = 1; di < n; di++)
         {
             var prevDisplay = TimeDisplayHelper.ConvertForDisplay(_data[di - 1].IntervalStartUtc, ServerOffset);
@@ -646,9 +640,8 @@ public partial class TimeRangeSlicerControl : UserControl
                     Foreground = dayLineBrush,
                     Opacity = 0.8,
                 };
-                Canvas.SetLeft(dayLabel, xDay + 2);
-                Canvas.SetTop(dayLabel, chartTop);
-                SlicerCanvas.Children.Add(dayLabel);
+                MeasureInPlot(dayLabel);
+                AddAxisLabel(dayLabel, xDay + 2, chartTop, w, ref dayLabelsEnd);
             }
         }
 
@@ -865,6 +858,37 @@ public partial class TimeRangeSlicerControl : UserControl
         Canvas.SetLeft(rightHitZone, selRight - HandleGripWidthPx);
         Canvas.SetTop(rightHitZone, 0);
         SlicerCanvas.Children.Add(rightHitZone);
+    }
+
+    /// <summary>
+    /// The width a label takes. It goes into the plot first, so that it measures in the font it will
+    /// be drawn in.
+    /// </summary>
+    private double MeasureInPlot(TextBlock label)
+    {
+        SlicerCanvas.Children.Add(label);
+        label.Measure(Size.Infinity);
+        return label.DesiredSize.Width;
+    }
+
+    /// <summary>
+    /// Places a measured label whole inside the plot, or takes it out again when it would touch the
+    /// one before it in its row (#906).
+    /// </summary>
+    private void AddAxisLabel(TextBlock label, double left, double top, double plotWidth, ref double rowEnd)
+    {
+        var width = label.DesiredSize.Width;
+        var last = plotWidth - AxisLabelInset - width;
+        left = Math.Max(AxisLabelInset, Math.Min(left, last));
+        if (last < AxisLabelInset || left < rowEnd + AxisLabelGap)
+        {
+            SlicerCanvas.Children.Remove(label);
+            return;
+        }
+
+        Canvas.SetLeft(label, left);
+        Canvas.SetTop(label, top);
+        rowEnd = left + width;
     }
 
     private void DrawHandle(double x, double canvasHeight, IBrush brush)
@@ -1201,6 +1225,7 @@ public partial class TimeRangeSlicerControl : UserControl
         if (_data.Count == 0)
         {
             RangeLabel.Text = "";
+            ToolTip.SetTip(RangeLabel, null);
             return;
         }
         var startUtc = GetDateTimeAtNorm(_rangeStart);
@@ -1212,7 +1237,9 @@ public partial class TimeRangeSlicerControl : UserControl
         var spanText = span.TotalHours >= 48
             ? $"{span.TotalDays:F1}d"
             : $"{span.TotalHours:F0}h";
-        RangeLabel.Text = $"{start:yyyy-MM-dd HH:mm} → {end:yyyy-MM-dd HH:mm}  ({spanText})";
+        RangeLabel.Text = $"{start:yyyy-MM-dd HH:mm} → {end:yyyy-MM-dd HH:mm}{TimeDisplayHelper.Suffix}  ({spanText})";
+        // For a bar too narrow to show all of it.
+        ToolTip.SetTip(RangeLabel, RangeLabel.Text);
     }
 
     private void FireRangeChanged()
