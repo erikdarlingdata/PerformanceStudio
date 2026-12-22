@@ -324,7 +324,7 @@
                                     Classes="insightAccent waits"/>
                             <!-- Horizontal scrolling off: the row grid below ellipsizes its flexible
                                  column instead, so a full wait list never grows a sideways scrollbar.
-                                 Auto-hide is off here, unlike the app's other scrollers: this card's
+                                 Auto-hide is off here: this card's
                                  right column ("up to N%") sits at the content's right edge, and an
                                  overlay bar drew over it. Without auto-hide the scroll viewer gives
                                  the bar its own column while it shows, so the content ends where the
