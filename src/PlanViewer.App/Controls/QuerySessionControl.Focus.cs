@@ -25,6 +25,7 @@ public partial class QuerySessionControl : UserControl
         // No top level means another tab of the window is in front.
         if (TopLevel.GetTopLevel(this) is not Window window
             || !(held || window.IsActive)
+            || FocusReturn.DialogUp(window)
             || !FocusReturn.IsNowhere(window))
             return;
 
@@ -34,11 +35,13 @@ public partial class QuerySessionControl : UserControl
     /// <summary>
     /// The focus a session takes when it arrives on screen. Not in a window that is not active,
     /// where it would take the keys from the one that is (a plan in its own window can open a
-    /// query tab here). Not from a user who is walking the window's tabs with the keys (#954).
+    /// query tab here). Not from a dialog. Not from a user who is walking the window's tabs with
+    /// the keys (#954).
     /// </summary>
     private void FocusAttached()
     {
-        if (TopLevel.GetTopLevel(this) is Window { IsActive: true } window && !FocusReturn.OnWalkedTab(window))
+        if (TopLevel.GetTopLevel(this) is Window { IsActive: true } window && !FocusReturn.DialogUp(window)
+            && !FocusReturn.OnWalkedTab(window))
             FocusShown();
     }
 

@@ -404,10 +404,13 @@ public class ComparisonIssue912Tests
                         captions.Add(e.NewValue);
                 };
 
+                var said = ScreenReaderTests.Heard(copy);
+
                 copy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Dispatcher.UIThread.RunJobs();
 
                 Assert.Contains("Copied!", captions);
+                Assert.Contains("Copied!", said);
                 Assert.Contains(
                     "Plan B is 50.0% slower overall",
                     Pump(ClipboardHelper.TryGetTextAsync(comparison)));

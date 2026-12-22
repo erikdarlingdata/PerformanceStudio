@@ -3,14 +3,18 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using Avalonia;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PlanViewer.App;
 using PlanViewer.App.Controls;
 using PlanViewer.App.Dialogs;
+using PlanViewer.App.Helpers;
+using PlanViewer.App.Services;
 
 namespace PlanViewer.Core.Tests;
 
@@ -277,11 +281,11 @@ public class FocusReturnTests
             Dispatcher.UIThread.RunJobs();
 
             // The press reached the branch that pans.
-            Assert.True(Panning(viewer));
+            Assert.True(viewer.IsPanning);
             window.MouseUp(at, MouseButton.Left);
             Dispatcher.UIThread.RunJobs();
 
-            Assert.False(Panning(viewer));
+            Assert.False(viewer.IsPanning);
             Assert.Same(viewer, Focused(window));
             Assert.DoesNotContain(":focus-visible", viewer.Classes);
         });
@@ -305,10 +309,7 @@ public class FocusReturnTests
                 Dispatcher.UIThread.RunJobs();
 
                 // What the statement list's "Open in Query Editor" raises.
-                var open = (EventHandler<string>)typeof(PlanViewerControl)
-                    .GetField("OpenInEditorRequested", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(viewer)!;
-                open(viewer, "select 1;");
+                viewer.RequestOpenInEditor("select 1;");
                 Dispatcher.UIThread.RunJobs();
 
                 var opened = SessionToolbarLayoutTests.Session(window);
@@ -392,6 +393,137 @@ public class FocusReturnTests
         });
     }
 
+    [Fact]
+    public void AClickOnTheStripOutsideEveryHeaderLeavesAWalkedHeaderTheFocus()
+    {
+        WithSession((window, _) =>
+        {
+            var tabs = window.FindControl<TabControl>("MainTabControl")!;
+            var query = (TabItem)tabs.SelectedItem!;
+            OpenPlanTab(window);
+            var plan = (TabItem)tabs.SelectedItem!;
+
+            plan.Focus(NavigationMethod.Tab);
+            Press(window, PhysicalKey.ArrowLeft);
+            Assert.Same(query, Focused(window));
+
+            window.CaptureRenderedFrame();
+            var at = plan.TranslatePoint(new Point(plan.Bounds.Width + 100, plan.Bounds.Height / 2), window)!.Value;
+            var under = ((Visual)window.InputHitTest(at)!).GetSelfAndVisualAncestors().ToList();
+            Assert.Contains(tabs, under);
+            Assert.Empty(under.OfType<TabItem>());
+
+            window.MouseDown(at, MouseButton.Left);
+            window.MouseUp(at, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Same(query, Focused(window));
+        });
+    }
+
+    /// <summary>
+    /// A plan sent to a running app opens in a new tab and activates the window, with a dialog up
+    /// or not. Headless keeps the first window active, so this is that case.
+    /// </summary>
+    [Theory]
+    [InlineData(".sqlplan")]
+    [InlineData(".sql")]
+    public void AFileSentWhileADialogIsUpLeavesTheKeyboardOnTheDialog(string kind)
+    {
+        WithSession((window, session) =>
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, "Plans", "row_goal_plan.sqlplan");
+            if (kind == ".sql")
+            {
+                path = Path.Combine(HeadlessUi.SettingsRedirectRoot, $"sent-{Guid.NewGuid():N}.sql");
+                File.WriteAllText(path, "select 1;");
+            }
+
+            var button = new Button();
+            var dialog = new Window { Content = button };
+            _ = dialog.ShowDialog(window);
+            Dispatcher.UIThread.RunJobs();
+            button.Focus();
+            Assert.Same(button, Focused(window));
+            var tabs = window.FindControl<TabControl>("MainTabControl")!;
+            var before = tabs.ItemCount;
+
+            window.DispatchPipeMessage(SingleInstance.PipeMessage.OpenFile, path);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(before + 1, tabs.ItemCount);
+            Assert.Same(button, Focused(window));
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CancelAfterTheCloseButtonLeavesTheKeyboardInTheTab(bool behindAnotherTab)
+    {
+        WithSession((window, session) =>
+        {
+            var tabs = window.FindControl<TabControl>("MainTabControl")!;
+            var query = (TabItem)tabs.SelectedItem!;
+            session.QueryEditor.TextArea.Focus();
+            window.KeyTextInput("x");
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(session.IsDirty);
+            if (behindAnotherTab)
+                OpenPlanTab(window);
+
+            Click(window, ((Panel)query.Header!).Children.OfType<Button>().Single());
+            var dialog = Assert.Single(window.OwnedWindows);
+
+            CloseAsWindowsDoes(window, dialog, () => Press(dialog, PhysicalKey.Escape));
+
+            Assert.Same(query, tabs.SelectedItem);
+            Assert.Same(session.QueryEditor.TextArea, Focused(window));
+        });
+    }
+
+    [Theory]
+    [InlineData(PhysicalKey.Enter, "renamed")]
+    [InlineData(PhysicalKey.Escape, null)]
+    public void ARenameTypedOrGivenUpLeavesTheKeyboardInTheTab(PhysicalKey key, string? expected)
+    {
+        WithSession((window, session) =>
+        {
+            var tabs = window.FindControl<TabControl>("MainTabControl")!;
+            var query = (TabItem)tabs.SelectedItem!;
+            session.QueryEditor.TextArea.Focus();
+            var header = (StackPanel)query.Header!;
+            var label = header.Children.OfType<TextBlock>().Single();
+            var was = label.Text;
+
+            header.ContextMenu!.Items.OfType<MenuItem>().Single(item => item.Header as string == "Rename Tab")
+                .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            Assert.IsType<TextBox>(Focused(window));
+            window.KeyTextInput("renamed");
+
+            Press(window, key);
+
+            Assert.Same(session.QueryEditor.TextArea, Focused(window));
+            Assert.Equal(expected ?? was, label.Text);
+        });
+    }
+
+    [Fact]
+    public void WhatTakesTheFocusAsAWholeHasAName()
+    {
+        WithSession((window, _) =>
+        {
+            var viewer = OpenPlanTab(window);
+            var other = new DockPanel();
+
+            FocusReturn.FocusWhole(other);
+
+            Assert.Equal("Query plan", ControlAutomationPeer.CreatePeerForElement(viewer).GetName());
+            Assert.Equal("Tab content", ControlAutomationPeer.CreatePeerForElement(other).GetName());
+        });
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -432,10 +564,6 @@ public class FocusReturnTests
             Assert.Same(before, Focused(window));
         });
     }
-
-    private static bool Panning(PlanViewerControl viewer) =>
-        (bool)typeof(PlanViewerControl)
-            .GetField("_isPanning", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(viewer)!;
 
     private static Control HeaderLabel(TabItem tab) => (Control)((Panel)tab.Header!).Children[0];
 

@@ -30,6 +30,13 @@ namespace PlanViewer.App;
 
 public partial class MainWindow : Window
 {
+    /// <summary>The name and the tooltip of the chevron on a plan file's toolbar.</summary>
+    private const string MoreCommands = "More commands";
+
+    /// <summary>How long "Copied!" stays on Copy Repro. A test holds it for as long as it
+    /// looks.</summary>
+    internal Func<Task> CopiedShown { get; set; } = () => Task.Delay(1500);
+
     /// <summary>The row of commands in a plan tab's content, inside the scroller its overflow
     /// needs.</summary>
     internal static StackPanel? PlanToolbarRow(DockPanel content) =>
@@ -198,12 +205,17 @@ public partial class MainWindow : Window
             var copy = ++copies;
             copyReproLabel.Text = copyReproNote.Text = said;
             copyReproPopup.IsOpen = !copyReproBtn.IsVisible;
-            await Task.Delay(1500);
+            // In the overflow menu the button cannot be heard, so the chevron says it.
+            var chevron = copyReproPopup.PlacementTarget!;
+            ScreenReader.Say(copyReproBtn.IsVisible ? copyReproBtn : chevron, said);
+            await CopiedShown();
             if (copy != copies)
                 return;
 
             copyReproLabel.Text = "Copy Repro";
             copyReproPopup.IsOpen = false;
+            ScreenReader.Restore(copyReproBtn);
+            AutomationProperties.SetName(chevron, MoreCommands);
         };
 
         copyReproBtn.Click += async (_, _) => await copyRepro();
@@ -280,8 +292,8 @@ public partial class MainWindow : Window
             Margin = new Avalonia.Thickness(4, 0, 0, 0),
             Theme = (Avalonia.Styling.ControlTheme)this.FindResource("AppButton")!
         };
-        AutomationProperties.SetName(chevron, "More commands");
-        ToolTip.SetTip(chevron, "More commands");
+        AutomationProperties.SetName(chevron, MoreCommands);
+        ToolTip.SetTip(chevron, MoreCommands);
         DockPanel.SetDock(chevron, Dock.Right);
 
         var scroll = new ScrollViewer

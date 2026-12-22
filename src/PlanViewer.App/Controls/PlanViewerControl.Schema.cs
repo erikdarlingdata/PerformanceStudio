@@ -114,7 +114,7 @@ public partial class PlanViewerControl : UserControl
         }
     }
 
-    private void ShowSchemaResult(string title, string content)
+    internal void ShowSchemaResult(string title, string content)
     {
         var editor = new AvaloniaEdit.TextEditor
         {

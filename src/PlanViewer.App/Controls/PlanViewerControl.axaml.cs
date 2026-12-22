@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Shapes;
 using Avalonia.Input;
@@ -155,6 +156,9 @@ public partial class PlanViewerControl : UserControl
 
     // Pan state
     private bool _isPanning;
+
+    /// <summary>Whether a press on the empty part of the plan is dragging it about.</summary>
+    internal bool IsPanning => _isPanning;
     private Point _panStart;
     private double _panStartOffsetX;
     private double _panStartOffsetY;
@@ -316,6 +320,7 @@ public partial class PlanViewerControl : UserControl
         /* A click anywhere on the plan leaves the focus in it, so the keys reach what holds it
            (#952). Tab does not stop on the plan itself. */
         Focusable = true;
+        AutomationProperties.SetName(this, "Query plan");
         KeyboardNavigation.SetIsTabStop(this, false);
 
         // Use Tunnel routing so Ctrl+wheel zoom fires before ScrollViewer consumes the event

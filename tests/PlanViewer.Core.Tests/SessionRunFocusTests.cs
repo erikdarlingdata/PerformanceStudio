@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -180,6 +181,33 @@ public partial class SessionPlanOriginTests
         });
     }
 
+    /// <summary>Headless keeps the first window active with a dialog up, as a file sent to a
+    /// running app can on a desktop.</summary>
+    [Fact]
+    public void AResultThatLandsBehindADialogLeavesTheKeyboardOnTheDialog()
+    {
+        WithSession(session =>
+        {
+            var answer = StartRunFromTheEditor(session);
+            var window = (Window)TopLevel.GetTopLevel(session)!;
+            var button = new Button();
+            var dialog = new Window { Content = button };
+            _ = dialog.ShowDialog(window);
+            Dispatcher.UIThread.RunJobs();
+            button.Focus();
+            try
+            {
+                Land(answer);
+
+                Assert.Same(button, window.FocusManager!.GetFocusedElement());
+            }
+            finally
+            {
+                dialog.Close();
+            }
+        });
+    }
+
     [Fact]
     public void AResultLeavesTheFocusOnAnotherTabOfTheWindow()
     {
@@ -281,6 +309,7 @@ public partial class SessionPlanOriginTests
             Dispatcher.UIThread.RunJobs();
 
             AssertFocusWithin(session, overview!);
+            Assert.Equal("Query Store overview", ControlAutomationPeer.CreatePeerForElement(overview!).GetName());
             Press(session, PhysicalKey.Digit1, RawInputModifiers.Control);
             AssertEditorFocused(session);
         });

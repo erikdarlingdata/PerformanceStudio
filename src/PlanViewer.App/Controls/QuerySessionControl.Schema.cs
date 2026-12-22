@@ -82,7 +82,7 @@ public partial class QuerySessionControl : UserControl
         }
     }
 
-    private void AddSchemaTab(string label, string content, bool isSql)
+    internal void AddSchemaTab(string label, string content, bool isSql)
     {
         var editor = new TextEditor
         {

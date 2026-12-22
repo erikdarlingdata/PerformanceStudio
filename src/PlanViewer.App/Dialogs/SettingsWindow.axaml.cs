@@ -17,6 +17,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using PlanViewer.App.Helpers;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Services;
 
@@ -552,6 +553,7 @@ internal partial class SettingsWindow : Window
 		_mcpCopyStatus.Text = portIsUnsaved
 			? $"Copied — save and restart for port {_mcpPort} to answer."
 			: "Copied to clipboard.";
+		ScreenReader.Say(_mcpCopyStatus, _mcpCopyStatus.Text);
 	}
 
 	/// <summary>

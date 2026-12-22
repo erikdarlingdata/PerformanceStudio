@@ -7,6 +7,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using PlanViewer.App.Helpers;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Output;
 
@@ -156,14 +157,19 @@ public static class ComparisonWindow
         {
             var generation = ++copyGeneration;
 
-            copyButton.Content = await ClipboardHelper.TrySetTextAsync(window, ComparisonFormatter.Compare(result))
+            var said = await ClipboardHelper.TrySetTextAsync(window, ComparisonFormatter.Compare(result))
                 ? "Copied!"
                 : "Clipboard busy - try again";
+            copyButton.Content = said;
+            ScreenReader.Say(copyButton, said);
 
             await Task.Delay(1500);
 
             if (generation == copyGeneration)
+            {
                 copyButton.Content = CopyCaption;
+                ScreenReader.Restore(copyButton);
+            }
         };
 
         closeButton.Click += (_, _) => window.Close();

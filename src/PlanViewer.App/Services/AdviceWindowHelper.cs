@@ -9,6 +9,7 @@ using Avalonia.Layout;
 using Avalonia.LogicalTree;
 using Avalonia.Media;
 using PlanViewer.App.Controls;
+using PlanViewer.App.Helpers;
 using PlanViewer.Core.Output;
 
 namespace PlanViewer.App.Services;
@@ -215,14 +216,19 @@ internal static class AdviceWindowHelper
         {
             var generation = ++copyGeneration;
 
-            copyBtn.Content = await ClipboardHelper.TrySetTextAsync(window, content)
+            var said = await ClipboardHelper.TrySetTextAsync(window, content)
                 ? "Copied!"
                 : "Clipboard busy - try again";
+            copyBtn.Content = said;
+            ScreenReader.Say(copyBtn, said);
 
             await Task.Delay(1500);
 
             if (generation == copyGeneration)
+            {
                 copyBtn.Content = "Copy to Clipboard";
+                ScreenReader.Restore(copyBtn);
+            }
         };
 
         closeBtn.Click += (_, _) => window.Close();

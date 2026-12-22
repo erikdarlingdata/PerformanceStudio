@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -49,9 +50,7 @@ internal static class FocusReturn
 
         void GiveBack()
         {
-            // A dialog that is still up has the keyboard, whatever it has focused. The advice,
-            // comparison and schema windows are owned as well, but stay open beside this one.
-            if (!window.IsActive || window.OwnedWindows.Any(owned => owned.IsDialog) || !Stranded())
+            if (!window.IsActive || DialogUp(window) || !Stranded())
                 return;
 
             if (last.TryGetTarget(out var had)
@@ -93,6 +92,14 @@ internal static class FocusReturn
         }, DispatcherPriority.Background);
     }
 
+    /// <summary>
+    /// Whether a dialog of the window's is up. It has the keyboard, whatever it has focused, even
+    /// when the window says it is active: a plan sent to a running app activates the window behind
+    /// its dialog. The advice, comparison and schema windows are owned as well, but stay open
+    /// beside it.
+    /// </summary>
+    internal static bool DialogUp(Window window) => window.OwnedWindows.Any(owned => owned.IsDialog);
+
     /// <summary>Whether no key press would reach anything in the window that has the focus.</summary>
     internal static bool IsNowhere(Window window)
     {
@@ -132,6 +139,18 @@ internal static class FocusReturn
         {
             shown.Focusable = true;
             KeyboardNavigation.SetIsTabStop(shown, false);
+        }
+
+        // A screen reader says the name of what takes the focus, and these have none of their own.
+        if (string.IsNullOrEmpty(AutomationProperties.GetName(shown)))
+        {
+            AutomationProperties.SetName(shown, shown switch
+            {
+                QueryStoreGridControl => "Query Store",
+                QueryStoreHistoryControl => "Query Store history",
+                QueryStoreOverviewControl => "Query Store overview",
+                _ => CaptureProgressPanel.From(shown) != null ? "Plan capture" : "Tab content",
+            });
         }
 
         shown.Focus();
