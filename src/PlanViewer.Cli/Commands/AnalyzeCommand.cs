@@ -594,7 +594,10 @@ public static class AnalyzeCommand
                 Console.Error.WriteLine($"OK ({sw.Elapsed.TotalSeconds:F1}s)");
                 if (rolledBack) Console.Error.WriteLine(ActualPlanExecutor.OpenTransactionRolledBack);
             }
-            catch (Exception ex) when (ex is SqlException or CaptureFailedException { InnerException: SqlException })
+            catch (Exception ex) when (ex is SqlException or CaptureFailedException
+                {
+                    InnerException: SqlException or BatchExecutionException { InnerException: SqlException }
+                })
             {
                 Console.Error.WriteLine($"SQL ERROR: {TerminalText.Safe(ex.Message)}");
                 errors++;

@@ -56,8 +56,8 @@ public class CaptureRunTests
     }
 
     [Theory]
-    [InlineData(0, "Changes committed by statements that ran stay.")]
-    [InlineData(null, "Changes committed by statements that ran stay.")]
+    [InlineData(0, "Only changes that were already committed stay.")]
+    [InlineData(null, "Only changes that were already committed stay.")]
     [InlineData(1, "The script left a transaction open. It was rolled back. Changes committed outside it stay.")]
     public async Task AFailedRunKeepsItsPlansAndSaysWhatRan(int? open, string ending)
     {
@@ -78,7 +78,7 @@ public class CaptureRunTests
             () => Run("SELECT 1\nGO 3", () => Task.FromResult<int?>(0), failOn: "SELECT 1", failAt: 3));
 
         Assert.Equal(
-            "the server said no. This batch ran 2 times before it failed. Changes committed by statements that ran stay.",
+            "the server said no. This batch ran 2 times before it failed. Only changes that were already committed stay.",
             error.Message);
         Assert.Equal(Plan, error.PlanXml);
         Assert.IsType<ServerError>(error.InnerException);

@@ -27,7 +27,7 @@ public partial class SessionPlanOriginTests
 
             Click(session, "ExecuteButton");
 
-            AssertShowsTheFailure(SelectedViewer(session));
+            AssertShowsTheFailure(session);
         });
     }
 
@@ -46,14 +46,14 @@ public partial class SessionPlanOriginTests
             Click(session, "GetActualPlanButton");
 
             Assert.NotSame(before, SelectedViewer(session));
-            AssertShowsTheFailure(SelectedViewer(session));
+            AssertShowsTheFailure(session);
         });
     }
 
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void ARolledBackTransactionIsSaidInFullOnTheStatusStrip(bool hasPlan)
+    public void ARolledBackTransactionIsSaidInTheTabOfTheRun(bool hasPlan)
     {
         WithSession(session =>
         {
@@ -66,13 +66,19 @@ public partial class SessionPlanOriginTests
             session.FindControl<TextEditor>("QueryEditor")!.Text = "begin tran;";
 
             Click(session, "ExecuteButton");
-            session.UpdateLayout();
 
-            var status = session.FindControl<TextBlock>("StatusText")!;
-            Assert.Equal(ActualPlanExecutor.OpenTransactionRolledBack, status.Text);
-            /* Wrapped, not cut off after the first line. Whether all of it fits the two lines
-               depends on the real font, which the headless platform does not have. */
-            Assert.Equal(2, status.TextLayout.TextLines.Count);
+            if (hasPlan)
+            {
+                var viewer = SelectedViewer(session);
+                Assert.True(viewer.FindControl<Border>("RunMessageBanner")!.IsVisible);
+                Assert.Equal(ActualPlanExecutor.OpenTransactionRolledBack,
+                    viewer.FindControl<SelectableTextBlock>("RunMessageText")!.Text);
+            }
+            else
+            {
+                Assert.Contains(session.GetVisualDescendants().OfType<TextBlock>(),
+                    t => t.Text?.EndsWith(ActualPlanExecutor.OpenTransactionRolledBack) == true);
+            }
         });
     }
 
@@ -112,14 +118,20 @@ public partial class SessionPlanOriginTests
                 PlanViewer.App.MainWindow.GetActualPlanConfirmation(target, "delete dbo.t;"));
             Dispatcher.UIThread.RunJobs();
             var dialog = owner.OwnedWindows.Single();
-            dialog.UpdateLayout();
+            try
+            {
+                dialog.UpdateLayout();
 
-            var cancel = dialog.GetVisualDescendants().OfType<Button>().Last();
-            var bottom = cancel.TranslatePoint(new Point(0, cancel.Bounds.Height), dialog)!.Value.Y;
+                var cancel = dialog.GetVisualDescendants().OfType<Button>().Last();
+                var bottom = cancel.TranslatePoint(new Point(0, cancel.Bounds.Height), dialog)!.Value.Y;
 
-            Assert.True(bottom <= dialog.ClientSize.Height,
-                $"the buttons end at {bottom} in a dialog {dialog.ClientSize.Height} high");
-            dialog.Close();
+                Assert.True(bottom <= dialog.ClientSize.Height,
+                    $"the buttons end at {bottom} in a dialog {dialog.ClientSize.Height} high");
+            }
+            finally
+            {
+                dialog.Close();
+            }
         });
     }
 
@@ -127,8 +139,10 @@ public partial class SessionPlanOriginTests
         session.CapturePlan = (_, _, _, _, _, _, _) => Task.FromException<string?>(new CaptureFailedException(
             Failure, SessionHarness.SamplePlanXml(), new System.InvalidOperationException()));
 
-    private static void AssertShowsTheFailure(PlanViewerControl viewer)
+    private static void AssertShowsTheFailure(QuerySessionControl session)
     {
+        Assert.Contains("run failed", session.FindControl<TextBlock>("StatusText")!.Text);
+        var viewer = SelectedViewer(session);
         Assert.True(viewer.FindControl<Border>("RunMessageBanner")!.IsVisible);
         Assert.Equal(Failure, viewer.FindControl<SelectableTextBlock>("RunMessageText")!.Text);
     }

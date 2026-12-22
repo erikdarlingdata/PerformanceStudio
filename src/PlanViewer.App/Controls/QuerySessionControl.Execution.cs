@@ -127,16 +127,14 @@ public partial class QuerySessionControl : UserControl
 
             if (string.IsNullOrEmpty(planXml))
             {
-                progress.ShowOutcome($"No plan returned ({sw.Elapsed.TotalSeconds:F1}s)");
-                ReportRollback(ct);
+                progress.ShowOutcome($"No plan returned ({sw.Elapsed.TotalSeconds:F1}s)."
+                    + (_rolledBackRun == ct ? " " + ActualPlanExecutor.OpenTransactionRolledBack : ""));
                 return;
             }
 
             // Replace loading content with the plan viewer
-            SetStatus($"{planType} plan captured ({sw.Elapsed.TotalSeconds:F1}s)");
             var shown = ShowCapturedPlan(loadingTab, planXml, tabLabel, queryText, origin: origin);
-            if (failure != null) shown.ShowRunMessage(failure, isError: true);
-            ReportRollback(ct);
+            ReportRun(shown, planType, sw.Elapsed, failure, ct);
         }
         catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct))
         {
@@ -298,18 +296,15 @@ public partial class QuerySessionControl : UserControl
 
             if (string.IsNullOrEmpty(actualPlanXml))
             {
-                progress.ShowOutcome($"No actual plan returned ({sw.Elapsed.TotalSeconds:F1}s)");
-                ReportRollback(ct);
+                progress.ShowOutcome($"No actual plan returned ({sw.Elapsed.TotalSeconds:F1}s)."
+                    + (_rolledBackRun == ct ? " " + ActualPlanExecutor.OpenTransactionRolledBack : ""));
                 return;
             }
-
-            SetStatus($"Actual plan captured ({sw.Elapsed.TotalSeconds:F1}s)");
 
             // Carry the origin forward, so a second Get Actual Plan on THIS tab (the one just
             // captured) still runs where the first one did (E1, #819).
             var shown = ShowCapturedPlan(loadingTab, actualPlanXml, tabLabel, queryText, viewer.SourceDatabase, origin);
-            if (failure != null) shown.ShowRunMessage(failure, isError: true);
-            ReportRollback(ct);
+            ReportRun(shown, "Actual", sw.Elapsed, failure, ct);
         }
         catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct))
         {
@@ -373,10 +368,20 @@ public partial class QuerySessionControl : UserControl
 
     internal void NoteRolledBack(CancellationToken run) => _rolledBackRun = run;
 
-    private void ReportRollback(CancellationToken run)
+    /* What became of the user's changes goes over the plan, where it stays. The strip clears. */
+    private void ReportRun(PlanViewerControl shown, string planType, TimeSpan elapsed, string? failure,
+        CancellationToken run)
     {
+        if (failure != null)
+        {
+            SetErrorStatus($"{planType} plan run failed ({elapsed.TotalSeconds:F1}s)");
+            shown.ShowRunMessage(failure, isError: true);
+            return;
+        }
+
+        SetStatus($"{planType} plan captured ({elapsed.TotalSeconds:F1}s)");
         if (_rolledBackRun == run)
-            ShowSaveNotice(ActualPlanExecutor.OpenTransactionRolledBack);
+            shown.ShowRunMessage(ActualPlanExecutor.OpenTransactionRolledBack, isError: false);
     }
 
     /// <summary>

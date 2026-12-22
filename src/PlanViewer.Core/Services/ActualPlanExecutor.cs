@@ -20,7 +20,9 @@ namespace PlanViewer.Core.Services;
 /// <summary>
 /// Executes a query against SQL Server with SET STATISTICS XML ON to capture
 /// the actual execution plan with runtime statistics. All data result sets
-/// are consumed and discarded — only the plan XML is returned.
+/// are consumed and discarded. It returns the plan XML, and says when the script left a
+/// transaction open. When a batch fails, the plans captured before it come with the
+/// <see cref="CaptureFailedException"/>.
 /// </summary>
 public static class ActualPlanExecutor
 {
@@ -128,7 +130,7 @@ public static class ActualPlanExecutor
         var plans = new List<string>();
         var runs = 0;
 
-        /* Null when the session cannot say: it is dead, or the run was cancelled. */
+        /* False when the session cannot say: it is dead, or the run was cancelled. */
         async Task<bool> LeftATransactionOpenAsync()
         {
             try { return await countOpenTransactions() > 0; }
@@ -192,7 +194,7 @@ public static class ActualPlanExecutor
         if (leftOpen)
             message.Append($" {OpenTransactionRolledBack} Changes committed outside it stay.");
         else if (runs > 0 || hasPlans)
-            message.Append(" Changes committed by statements that ran stay.");
+            message.Append(" Only changes that were already committed stay.");
 
         return message.ToString();
     }
