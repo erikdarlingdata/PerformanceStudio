@@ -59,6 +59,34 @@ public sealed class CredentialStoreTests
     }
 
     [Fact]
+    public void TheWindowsListLeavesOutTheProxyLogin()
+    {
+        // Only the list is faked, so this runs on every platform.
+#pragma warning disable CA1416
+        var service = new WindowsCredentialService(() =>
+        [
+            ("planview:srv", "sa"),
+            ("planview:__proxy__", "proxyuser"),
+            ("planview:__PROXY__", "proxyuser"),
+            ("another app", "someone"),
+        ]);
+
+        Assert.Equal([("srv", "sa")], service.ListAll());
+#pragma warning restore CA1416
+    }
+
+    [Fact]
+    public void TheKeychainListLeavesOutTheProxyLogin()
+    {
+        static string Item(string server, string account) =>
+            $"keychain: \"test\"\n    \"acct\"<blob>=\"{account}\"\n    \"svce\"<blob>=\"PlanViewer:{server}\"\n";
+        var service = new KeychainCredentialService(
+            (_, _) => (0, Item("srv", "sa") + Item("__proxy__", "proxyuser"), ""));
+
+        Assert.Equal([("srv", "sa")], service.ListAll());
+    }
+
+    [Fact]
     public void TheInMemoryStoreIsOneForTheProcess()
     {
         // Other tests can use the same store at the same time, so this one touches only its own key.
@@ -144,11 +172,45 @@ public sealed class CredentialRemoveTests
         }
     }
 
+    [Theory]
+    [InlineData("__proxy__")]
+    [InlineData("__PROXY__")]
+    public async Task RemoveLeavesTheProxyLogin(string name)
+    {
+        var realError = Console.Error;
+        var realExitCode = Environment.ExitCode;
+        var captured = new StringWriter();
+        var store = new KeepingCredentialService();
+        Console.SetError(captured);
+        try
+        {
+            await CliRoot.Create(store).Parse(["credential", "remove", name])
+                .InvokeAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.Equal(1, Environment.ExitCode);
+            Assert.Equal(0, store.Deletes);
+            Assert.Contains("is the proxy login of the Performance Studio app", captured.ToString());
+        }
+        finally
+        {
+            Console.SetError(realError);
+            Environment.ExitCode = realExitCode;
+        }
+    }
+
     private sealed class KeepingCredentialService : ICredentialService
     {
+        public int Deletes { get; private set; }
+
         public bool SaveCredential(string serverId, string username, string password) => true;
         public (string Username, string Password)? GetCredential(string serverId) => ("sa", "password");
-        public bool DeleteCredential(string serverId) => false;
+
+        public bool DeleteCredential(string serverId)
+        {
+            Deletes++;
+            return false;
+        }
+
         public bool CredentialExists(string serverId) => true;
         public bool UpdateCredential(string serverId, string username, string password) => true;
     }

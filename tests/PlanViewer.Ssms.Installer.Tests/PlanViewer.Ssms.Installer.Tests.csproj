@@ -10,6 +10,8 @@
     <OutputType>Exe</OutputType>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
+    <!-- AppLauncher.cs, compiled here from the extension, has no nullable annotations. -->
+    <NoWarn>$(NoWarn);CS8603</NoWarn>
 
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
