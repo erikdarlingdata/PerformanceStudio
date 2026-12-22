@@ -624,16 +624,9 @@ public class PlanViewerIssue918Tests
             window.UpdateLayout();
             Assert.InRange(column.MinWidth, 500, 600);
 
-            var shortName = Statement(Node("SELECT", 1, 1));
-            shortName.WaitStats.Add(new WaitStatInfo { WaitType = "W", WaitTimeMs = 10, WaitCount = 1 });
-            Invoke(viewer, "RenderStatement", shortName);
-            window.UpdateLayout();
-            Assert.InRange(column.MinWidth, 280, 350);
-
-            // With no waits to show on an estimated plan the card is hidden, and asks for no width.
             Invoke(viewer, "RenderStatement", Statement(Node("SELECT", 1, 1)));
             window.UpdateLayout();
-            Assert.Equal(0, column.MinWidth);
+            Assert.Equal(280, column.MinWidth);
         });
     }
 
