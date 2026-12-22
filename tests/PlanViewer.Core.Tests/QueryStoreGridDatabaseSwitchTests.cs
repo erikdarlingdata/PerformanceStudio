@@ -156,7 +156,7 @@ public class QueryStoreGridDatabaseSwitchTests
                 {
                     Assert.StartsWith("Query Store not enabled on B", status.Text);
                     if (!fetchLandsFirst)
-                        Assert.EndsWith("1 plan", status.Text);
+                        Assert.EndsWith(". 1 plan.", status.Text);
                 }
                 else
                 {
@@ -632,7 +632,7 @@ public class QueryStoreGridDatabaseSwitchTests
 
                 Box(grid).SelectedItem = "A";
                 Pump();
-                Assert.Equal($"{count} | Wait stats could not be read: Timeout expired.", status.Text);
+                Assert.Equal($"{count}. Wait stats could not be read: Timeout expired.", status.Text);
             }
             finally
             {

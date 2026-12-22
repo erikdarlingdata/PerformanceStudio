@@ -20,8 +20,8 @@ public partial class PlanViewerControl : UserControl
     private void ShowParameters(PlanStatement statement)
     {
         ParametersContent.Children.Clear();
-        ParametersEmpty.IsVisible = false;
         SetParametersCardWidth(0);
+        ParametersCard.IsVisible = true;
 
         var parameters = statement.Parameters;
 
@@ -35,9 +35,10 @@ public partial class PlanViewerControl : UserControl
         {
             ParametersHeader.Text = "Parameters";
             var localVars = UnresolvedVariables(statement);
+            // With no parameters, local variables are the only thing the card has to say.
+            ParametersCard.IsVisible = localVars.Count > 0;
             if (localVars.Count > 0)
             {
-                // Local variables are still something to say, so this card stays lit.
                 // A cached or an estimated plan writes no parameter list at all when every value is UNKNOWN.
                 AddOptimizeForUnknownNote(allUnknown, localVars.Where(GivenUnknown).ToList());
                 var unexplained = localVars.Where(n => !GivenUnknown(n)).ToList();
@@ -47,18 +48,11 @@ public partial class PlanViewerControl : UserControl
                         $"Local variables detected ({string.Join(", ", unexplained)}): values not captured in plan XML",
                         "WarningBrush");
                 }
-                SetInsightQuiet(ParametersHeader, ParametersAccent, false);
-            }
-            else
-            {
-                ParametersEmpty.IsVisible = true;
-                SetInsightQuiet(ParametersHeader, ParametersAccent, true);
             }
             return;
         }
 
         ParametersHeader.Text = $"Parameters ({parameters.Count})";
-        SetInsightQuiet(ParametersHeader, ParametersAccent, false);
 
         var allCompiledNull = parameters.All(p => p.CompiledValue == null);
         // The cell of a parameter the hint gives UNKNOWN says so, and keeps the Compiled column when no other has a value.
@@ -230,15 +224,15 @@ public partial class PlanViewerControl : UserControl
     /// ellipsis and carries its full text in a tooltip.</summary>
     private const int ParameterValueMinChars = 12;
 
-    /// <summary>The width the Parameters card needs besides its grid: the accent bar, the card's border, the margins, and
-    /// room for a vertical scroll bar.</summary>
-    private const double ParametersCardChrome = 40;
+    /// <summary>The width the Parameters card needs besides its grid: the card's border, the margins, and room for a
+    /// vertical scroll bar.</summary>
+    private const double ParametersCardChrome = 37;
 
-    /// <summary>The Parameters column of the insights strip, as the XAML sets it: its minimum and its cap.</summary>
+    /// <summary>The Parameters column of the insights strip: its minimum before its columns ask for more.</summary>
     private const double ParametersCardDefaultMinWidth = 200;
-    private const double ParametersCardDefaultMaxWidth = 360;
 
-    private const int ParametersCardColumn = 3;
+    /// <summary>What the Parameters grid on show needs of its card, in px; 0 when it needs no more than the usual card.</summary>
+    private double _parametersCardNeeded;
 
     /// <summary>
     /// Sizes the Parameters grid's value columns and the card around it. A value column keeps the width of its header word
@@ -293,16 +287,8 @@ public partial class PlanViewerControl : UserControl
     /// card needs no more than that (0 puts it back).</summary>
     private void SetParametersCardWidth(double needed)
     {
-        needed = Math.Ceiling(needed);
-        var minWidth = Math.Max(ParametersCardDefaultMinWidth, needed);
-        var maxWidth = Math.Max(ParametersCardDefaultMaxWidth, needed);
-        var column = InsightsGrid.ColumnDefinitions[ParametersCardColumn];
-        if (column.MinWidth != minWidth)
-            column.MinWidth = minWidth;
-        if (column.MaxWidth != maxWidth)
-            column.MaxWidth = maxWidth;
-        if (ParametersCard.MaxWidth != maxWidth)
-            ParametersCard.MaxWidth = maxWidth;
+        _parametersCardNeeded = Math.Ceiling(needed);
+        ArrangeInsightCards();
     }
 
     private static void AddParamCell(Grid grid, int row, int col, string text, IBrush brush,

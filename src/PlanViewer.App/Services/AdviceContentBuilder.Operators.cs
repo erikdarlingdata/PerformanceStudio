@@ -166,13 +166,13 @@ internal static partial class AdviceContentBuilder
 
     /// <summary>
     /// Groups an operator name with its timing line, CPU bar, and stats in a single
-    /// container with a purple left accent border for clear visual association.
+    /// container. The indent and the space above and below keep one operator apart from the next.
     /// </summary>
-    private static Border CreateOperatorGroup(string operatorLine, string? timingLine, string? statsLine)
+    private static StackPanel CreateOperatorGroup(string operatorLine, string? timingLine, string? statsLine)
     {
-        var groupPanel = new StackPanel();
+        var groupPanel = new StackPanel { Margin = new Avalonia.Thickness(12, 6, 0, 6) };
 
-        // Operator name (no extra margin — Border provides it)
+        // Operator name (no extra margin — the group provides it)
         var opTb = CreateOperatorLine(operatorLine);
         opTb.Margin = new Avalonia.Thickness(0);
         groupPanel.Children.Add(opTb);
@@ -199,14 +199,7 @@ internal static partial class AdviceContentBuilder
             });
         }
 
-        return new Border
-        {
-            BorderBrush = OperatorBrush,
-            BorderThickness = new Avalonia.Thickness(2, 0, 0, 0),
-            Padding = new Avalonia.Thickness(8, 2, 0, 2),
-            Margin = new Avalonia.Thickness(12, 2, 0, 4),
-            Child = groupPanel
-        };
+        return groupPanel;
     }
 
     /// <summary>

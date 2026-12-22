@@ -191,14 +191,10 @@ public class AnalysisTextPunctuationTests
     }
 
     [Fact]
-    public void RuntimeSummaryEmptyText_AndTheEmptyPlanError_ReadWithAColon()
+    public void TheEmptyPlanError_ReadsWithAColon()
     {
         HeadlessUi.Run(() =>
         {
-            var viewer = Show(Load(FixtureXml("key_lookup_plan.sqlplan")));
-            var empty = viewer.GetLogicalDescendants().OfType<TextBlock>().First(t => t.Name == "RuntimeSummaryEmpty");
-            Assert.Equal("Estimated plan: no runtime stats", empty.Text);
-
             var blank = new PlanViewerControl();
             Assert.False(blank.LoadPlan("   ", "empty.sqlplan"));
             Assert.Equal("The plan is empty: this source has no stored query plan XML.", blank.LastLoadError);

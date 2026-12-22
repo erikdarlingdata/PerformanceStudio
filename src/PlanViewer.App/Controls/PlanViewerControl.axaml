@@ -5,36 +5,18 @@
     <UserControl.Styles>
         <!-- Plan Insights cards: one visual system for all five panels.
 
-             Every card sits on the same neutral surface. Identity comes from a 3px accent edge
-             plus the header in that same accent, never from a full-bleed tint of the card — a tinted
-             slab shouts just as loudly when the panel has nothing to say ("No missing index
-             suggestions" on a full olive block). A card with nothing to report goes quiet instead:
-             muted header, dimmed edge. Runtime Summary keeps a blank edge, no accent — it is the
-             neutral centre, and the blank gutter keeps its text aligned with its neighbours. -->
+             Every card sits on the same neutral surface, and a thin divider separates it from the next.
+             Identity comes from the header in the card's colour, never from a tint or a coloured edge.
+             A card with nothing to say is hidden. One that stays to say why it is empty goes quiet:
+             a muted header. -->
         <Style Selector="Border.insightCard">
             <Setter Property="Background" Value="{DynamicResource BackgroundLightBrush}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
             <Setter Property="BorderThickness" Value="0,0,1,0"/>
         </Style>
-        <!-- Last card in the strip: nothing to separate it from. -->
+        <!-- Last visible card in the strip: nothing to separate it from. -->
         <Style Selector="Border.insightCard.trailing">
             <Setter Property="BorderThickness" Value="0"/>
-        </Style>
-
-        <Style Selector="Border.insightAccent">
-            <Setter Property="Width" Value="3"/>
-        </Style>
-        <Style Selector="Border.insightAccent.server">
-            <Setter Property="Background" Value="{DynamicResource InsightServerBrush}"/>
-        </Style>
-        <Style Selector="Border.insightAccent.indexes">
-            <Setter Property="Background" Value="{DynamicResource InsightIndexBrush}"/>
-        </Style>
-        <Style Selector="Border.insightAccent.parameters">
-            <Setter Property="Background" Value="{DynamicResource InsightParamsBrush}"/>
-        </Style>
-        <Style Selector="Border.insightAccent.waits">
-            <Setter Property="Background" Value="{DynamicResource InsightWaitsBrush}"/>
         </Style>
 
         <!-- Header type is shared; the colour rules below are deliberately mutually exclusive, so
@@ -54,10 +36,10 @@
         <Style Selector="TextBlock.insightHeader.server:not(.empty)">
             <Setter Property="Foreground" Value="{DynamicResource InsightServerBrush}"/>
         </Style>
-        <Style Selector="TextBlock.insightHeader.indexes:not(.empty)">
+        <Style Selector="TextBlock.insightHeader.indexes">
             <Setter Property="Foreground" Value="{DynamicResource InsightIndexBrush}"/>
         </Style>
-        <Style Selector="TextBlock.insightHeader.parameters:not(.empty)">
+        <Style Selector="TextBlock.insightHeader.parameters">
             <Setter Property="Foreground" Value="{DynamicResource InsightParamsBrush}"/>
         </Style>
         <Style Selector="TextBlock.insightHeader.waits:not(.empty)">
@@ -67,16 +49,11 @@
             <Setter Property="Foreground" Value="{DynamicResource ForegroundMutedBrush}"/>
         </Style>
 
-        <!-- The "nothing to report" body line each card falls back to. -->
+        <!-- The body line of a card that is shown with nothing to report: it says what to do, or why. -->
         <Style Selector="TextBlock.insightEmpty">
             <Setter Property="FontSize" Value="12"/>
             <Setter Property="Foreground" Value="{DynamicResource ForegroundMutedBrush}"/>
             <Setter Property="TextWrapping" Value="Wrap"/>
-        </Style>
-
-        <!-- Quiet accent edge. Nothing else sets Opacity on these, so there is no contest. -->
-        <Style Selector="Border.insightAccent.empty">
-            <Setter Property="Opacity" Value="0.35"/>
         </Style>
     </UserControl.Styles>
     <Grid>
@@ -117,15 +94,6 @@
                               HorizontalScrollBarVisibility="Hidden"
                               VerticalScrollBarVisibility="Disabled">
                 <StackPanel Orientation="Horizontal" Spacing="4">
-                    <StackPanel.Styles>
-                        <!-- Hairline group divider, replacing the old "|" glyphs. Same 3/6 gutters
-                             as the session toolbar's dividers, for the same reason. -->
-                        <Style Selector="Border.separator">
-                            <Setter Property="Width" Value="1"/>
-                            <Setter Property="Margin" Value="3,3,6,3"/>
-                            <Setter Property="Background" Value="{DynamicResource BorderBrush}"/>
-                        </Style>
-                    </StackPanel.Styles>
                     <!-- Connection controls, collapsed by HostedInSession. A plan opened as a
                          sub-tab of a query session sits directly under that session's toolbar,
                          which already carries a live Connect button, server label and database
@@ -208,15 +176,14 @@
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource ForegroundBrush}"/>
                 </Expander.Header>
-                <!-- The cards' minimum widths sum to 860 px and the Server Context card sizes to its
-                     text, so a narrow window cannot hold the strip: it scrolls sideways to the rest,
-                     and each of the first four cards stops growing at 360 px, or for Parameters at what
-                     its columns need when that is more (the cap sits on the card
-                     itself, which is what makes its text wrap inside it). The code-behind bounds the grid
-                     to the strip's width, or to the two content-sized columns plus the other columns'
-                     minimums when the strip is narrower than that, so in a wide window the Wait Stats
-                     column fills the remaining width and its rows ellipsize, and in a narrow one the
-                     grid keeps its minimums and scrolls.
+                <!-- Only the cards with something to say are shown, and a hidden card's column takes no width
+                     (ArrangeInsightCards). The shown cards' minimum widths can still be more than a narrow
+                     window holds: the strip then scrolls sideways to the rest. Each of the first four cards
+                     stops growing at 360 px, or for Parameters at what its columns need when that is more
+                     (the cap sits on the card itself, which is what makes its text wrap inside it), except
+                     the one that takes the width the others leave. The code-behind bounds the grid to the
+                     strip's width, or to the two content-sized columns plus the other columns' minimums when
+                     the strip is narrower than that.
 
                      Auto-hide is off here, as on the Wait Stats card below: an overlay bar lay on the
                      cards' last line of text. Without auto-hide the bar gets its own row under the
@@ -237,113 +204,87 @@
                     <!-- Server Context (first, placeholder when no metadata) -->
                     <Border x:Name="ServerContextBorder" Grid.Column="0" Classes="insightCard"
                             MaxWidth="360" IsVisible="False">
-                        <DockPanel>
-                            <Border x:Name="ServerContextAccent" DockPanel.Dock="Left"
-                                    Classes="insightAccent server"/>
-                            <ScrollViewer Margin="10,4,10,8"
-                                          VerticalScrollBarVisibility="Auto"
-                                          HorizontalScrollBarVisibility="Disabled">
-                                <StackPanel>
-                                    <TextBlock x:Name="ServerContextHeader"
-                                               Text="Server Context"
-                                               Classes="insightHeader server"/>
-                                    <StackPanel x:Name="ServerContextContent"/>
-                                    <TextBlock x:Name="ServerContextEmpty"
-                                               Text="Run Repro Script to capture server context"
-                                               Classes="insightEmpty" IsVisible="False"/>
-                                </StackPanel>
-                            </ScrollViewer>
-                        </DockPanel>
-                    </Border>
-
-                    <!-- Runtime Summary (neutral centre: no accent, just the alignment gutter) -->
-                    <Border Grid.Column="1" Classes="insightCard" MaxWidth="360">
-                        <DockPanel>
-                            <Border x:Name="RuntimeSummaryAccent" DockPanel.Dock="Left"
-                                    Classes="insightAccent"/>
-                            <StackPanel Margin="10,4,10,8">
-                                <TextBlock x:Name="RuntimeSummaryTitle"
-                                           Text="Runtime Summary"
-                                           Classes="insightHeader neutral"/>
-                                <StackPanel x:Name="RuntimeSummaryContent"/>
-                                <TextBlock x:Name="RuntimeSummaryEmpty"
-                                           Text="Estimated plan: no runtime stats"
+                        <ScrollViewer Margin="10,4,10,8"
+                                      VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel>
+                                <TextBlock x:Name="ServerContextHeader"
+                                           Text="Server Context"
+                                           Classes="insightHeader server"/>
+                                <StackPanel x:Name="ServerContextContent"/>
+                                <TextBlock x:Name="ServerContextEmpty"
+                                           Text="Run Repro Script to capture server context"
                                            Classes="insightEmpty" IsVisible="False"/>
                             </StackPanel>
-                        </DockPanel>
+                        </ScrollViewer>
+                    </Border>
+
+                    <!-- Runtime Summary (neutral centre: its header has no colour of its own) -->
+                    <Border x:Name="RuntimeSummaryCard" Grid.Column="1" Classes="insightCard" MaxWidth="360">
+                        <StackPanel Margin="10,4,10,8">
+                            <TextBlock x:Name="RuntimeSummaryTitle"
+                                       Text="Runtime Summary"
+                                       Classes="insightHeader neutral"/>
+                            <StackPanel x:Name="RuntimeSummaryContent"/>
+                            <TextBlock x:Name="RuntimeSummaryEmpty"
+                                       Text="No runtime stats in this plan"
+                                       Classes="insightEmpty" IsVisible="False"/>
+                        </StackPanel>
                     </Border>
 
                     <!-- Missing Indexes (center) -->
-                    <Border Grid.Column="2" Classes="insightCard" MaxWidth="360">
-                        <DockPanel>
-                            <Border x:Name="MissingIndexAccent" DockPanel.Dock="Left"
-                                    Classes="insightAccent indexes"/>
-                            <ScrollViewer Margin="10,4,10,8"
-                                          VerticalScrollBarVisibility="Auto"
-                                          HorizontalScrollBarVisibility="Disabled">
-                                <StackPanel>
-                                    <TextBlock x:Name="MissingIndexHeader"
-                                               Text="Missing Index Suggestions"
-                                               Classes="insightHeader indexes"/>
-                                    <StackPanel x:Name="MissingIndexContent"/>
-                                    <TextBlock x:Name="MissingIndexEmpty"
-                                               Text="No missing index suggestions"
-                                               Classes="insightEmpty" IsVisible="False"/>
-                                </StackPanel>
-                            </ScrollViewer>
-                        </DockPanel>
+                    <Border x:Name="MissingIndexCard" Grid.Column="2" Classes="insightCard" MaxWidth="360">
+                        <ScrollViewer Margin="10,4,10,8"
+                                      VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel>
+                                <TextBlock x:Name="MissingIndexHeader"
+                                           Text="Missing Index Suggestions"
+                                           Classes="insightHeader indexes"/>
+                                <StackPanel x:Name="MissingIndexContent"/>
+                            </StackPanel>
+                        </ScrollViewer>
                     </Border>
 
                     <!-- Parameters -->
                     <!-- The code-behind raises this card's cap, and its column's minimum and cap, to what the
                          parameters on show need (SizeParametersCard), so its columns keep their words. -->
                     <Border x:Name="ParametersCard" Grid.Column="3" Classes="insightCard" MaxWidth="360">
-                        <DockPanel>
-                            <Border x:Name="ParametersAccent" DockPanel.Dock="Left"
-                                    Classes="insightAccent parameters"/>
-                            <ScrollViewer Margin="10,4,10,8"
-                                          VerticalScrollBarVisibility="Auto"
-                                          HorizontalScrollBarVisibility="Disabled">
-                                <StackPanel>
-                                    <TextBlock x:Name="ParametersHeader"
-                                               Text="Parameters"
-                                               Classes="insightHeader parameters"/>
-                                    <StackPanel x:Name="ParametersContent"/>
-                                    <TextBlock x:Name="ParametersEmpty"
-                                               Text="No parameters"
-                                               Classes="insightEmpty" IsVisible="False"/>
-                                </StackPanel>
-                            </ScrollViewer>
-                        </DockPanel>
+                        <ScrollViewer Margin="10,4,10,8"
+                                      VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel>
+                                <TextBlock x:Name="ParametersHeader"
+                                           Text="Parameters"
+                                           Classes="insightHeader parameters"/>
+                                <StackPanel x:Name="ParametersContent"/>
+                            </StackPanel>
+                        </ScrollViewer>
                     </Border>
 
                     <!-- Wait Stats (right, fills remaining space) -->
-                    <Border Grid.Column="4" Classes="insightCard trailing">
-                        <DockPanel>
-                            <Border x:Name="WaitStatsAccent" DockPanel.Dock="Left"
-                                    Classes="insightAccent waits"/>
-                            <!-- Horizontal scrolling off: the row grid below ellipsizes its flexible
-                                 column instead, so a full wait list never grows a sideways scrollbar.
-                                 Auto-hide is off here: this card's
-                                 right column ("up to N%") sits at the content's right edge, and an
-                                 overlay bar drew over it. Without auto-hide the scroll viewer gives
-                                 the bar its own column while it shows, so the content ends where the
-                                 bar begins. -->
-                            <ScrollViewer Margin="10,4,10,8"
-                                          AllowAutoHide="False"
-                                          VerticalScrollBarVisibility="Auto"
-                                          HorizontalScrollBarVisibility="Disabled">
-                                <StackPanel>
-                                    <TextBlock x:Name="WaitStatsHeader"
-                                               Text="Wait Stats"
-                                               Classes="insightHeader waits"/>
-                                    <StackPanel x:Name="WaitStatsContent"/>
-                                    <TextBlock x:Name="WaitStatsEmpty"
-                                               Text="Estimated plan: no wait stats"
-                                               Classes="insightEmpty" IsVisible="False"/>
-                                </StackPanel>
-                            </ScrollViewer>
-                        </DockPanel>
+                    <Border x:Name="WaitStatsCard" Grid.Column="4" Classes="insightCard trailing">
+                        <!-- Horizontal scrolling off: the row grid below ellipsizes its flexible
+                             column instead, so a full wait list never grows a sideways scrollbar.
+                             Auto-hide is off here: this card's
+                             right column ("up to N%") sits at the content's right edge, and an
+                             overlay bar drew over it. Without auto-hide the scroll viewer gives
+                             the bar its own column while it shows, so the content ends where the
+                             bar begins. -->
+                        <ScrollViewer Margin="10,4,10,8"
+                                      AllowAutoHide="False"
+                                      VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled">
+                            <StackPanel>
+                                <TextBlock x:Name="WaitStatsHeader"
+                                           Text="Wait Stats"
+                                           Classes="insightHeader waits"/>
+                                <StackPanel x:Name="WaitStatsContent"/>
+                                <TextBlock x:Name="WaitStatsEmpty"
+                                           Text="No wait stats in this plan"
+                                           Classes="insightEmpty" IsVisible="False"/>
+                            </StackPanel>
+                        </ScrollViewer>
                     </Border>
                 </Grid>
                 </ScrollViewer>

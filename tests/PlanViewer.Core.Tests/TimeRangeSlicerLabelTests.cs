@@ -312,7 +312,7 @@ public class TimeRangeSlicerLabelTests
             {
                 Settle(window);
                 var buttons = content.GetVisualDescendants().OfType<Button>()
-                    .Where(b => b.Content is "Cancel" or "Apply").ToList();
+                    .Where(b => b.Content is "Cancel" or "Set Time Range").ToList();
                 Assert.Equal(2, buttons.Count);
 
                 foreach (var button in buttons)

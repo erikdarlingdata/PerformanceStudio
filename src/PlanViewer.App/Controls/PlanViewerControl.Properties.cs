@@ -1699,11 +1699,4 @@ public partial class PlanViewerControl : UserControl
         FitSidePanels();
     }
 
-    private void UpdateInsightsHeader()
-    {
-        InsightsPanel.IsVisible = true;
-        InsightsHeader.Text = "  Plan Insights";
-        FitInsightsToHeight();
-    }
-
 }

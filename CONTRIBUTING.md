@@ -62,6 +62,21 @@ PerformanceStudio/
 - No unnecessary abstractions — keep it simple and direct
 - Tests use real `.sqlplan` XML fixtures, not mocks
 
+## UI rules
+
+- Show each fact once per screen.
+- Keep text short and literal. Put details in tooltips.
+- A button names the action it does.
+- Do not use all caps.
+- Do not put separator characters between facts. Use separate elements with space between them, a comma or a sentence.
+- Do not draw a coloured edge as decoration.
+- Use colour only when it means something, and take it from a token in `Themes/DarkTheme.axaml`.
+- Selecting something must not change its font weight.
+- Hide an empty section, unless its text helps the user.
+- Use one term for one thing.
+- Reuse the shared button themes (`AppButton`, `SegmentedButton`).
+- Keep the numbers a DBA needs.
+
 ## Calling native code
 
 **Never call a variadic C function through a plain `DllImport`.** `fcntl`, `open`, `ioctl` and the
