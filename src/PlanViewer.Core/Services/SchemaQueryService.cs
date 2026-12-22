@@ -88,14 +88,15 @@ public static partial class SchemaQueryService
 SELECT
     has_sequential_key = COL_LENGTH(N'sys.indexes', N'optimize_for_sequential_key'),
     has_store_order = COL_LENGTH(N'sys.index_columns', N'column_store_order_ordinal'),
-    has_xml_compression = COL_LENGTH(N'sys.partitions', N'xml_compression');";
+    has_xml_compression = COL_LENGTH(N'sys.partitions', N'xml_compression'),
+    has_graph = COL_LENGTH(N'sys.columns', N'graph_type');";
 
     /// <summary>
     /// The indexes of an object, then the compression of each partition of each, then that of the
     /// internal tables which hold an XML or spatial index.
     /// </summary>
     internal static string IndexBatch(
-        bool withUsage, bool hasSequentialKey, bool hasStoreOrder, bool hasXmlCompression)
+        bool withUsage, bool hasSequentialKey, bool hasStoreOrder, bool hasXmlCompression, bool hasGraph)
     {
         var query = IndexQueryStart
             + (withUsage ? UsageColumns : NoUsageColumns)
@@ -106,8 +107,19 @@ SELECT
         return string.Join(Environment.NewLine, query, PartitionQuery, InternalPartitionQuery)
             .Replace("{sequential_key}", hasSequentialKey ? "i.optimize_for_sequential_key" : "CAST(0 AS bit)")
             .Replace("{order_columns}", hasStoreOrder ? OrderColumnList : "CAST(NULL AS nvarchar(max))")
-            .Replace("{xml_compression}", hasXmlCompression ? "p.xml_compression" : "0");
+            .Replace("{xml_compression}", hasXmlCompression ? "p.xml_compression" : "0")
+            .Replace("{column_name}", hasGraph ? GraphColumnName : "QUOTENAME(c.name)");
     }
+
+    /* A statement cannot name a graph table's internal columns: they go by their pseudo-column
+       names, as in the table script. ORDER of a columnstore index takes no pseudo-column, and
+       no filtered index can use one, so only the key and include lists need this. */
+    private const string GraphColumnName = @"CASE
+                    WHEN c.graph_type IS NULL THEN QUOTENAME(c.name)
+                    WHEN c.graph_type IN (1, 2) THEN CASE WHEN tb.is_edge = 1 THEN N'$edge_id' ELSE N'$node_id' END
+                    WHEN c.graph_type IN (3, 4, 5) THEN N'$from_id'
+                    ELSE N'$to_id'
+                END";
 
     private const string OrderColumnList = @"STUFF((
         SELECT ', ' + QUOTENAME(c.name)
@@ -158,22 +170,35 @@ SELECT
     i.is_unique,
     i.is_primary_key,
     STUFF((
-        SELECT ', ' + QUOTENAME(c.name) + CASE WHEN ic2.is_descending_key = 1 THEN ' DESC' ELSE '' END
-        FROM sys.index_columns AS ic2
-        JOIN sys.columns AS c ON c.object_id = ic2.object_id AND c.column_id = ic2.column_id
-        WHERE ic2.object_id = i.object_id AND ic2.index_id = i.index_id AND ic2.is_included_column = 0
-        /* A partitioning column that SQL Server added to the index has key_ordinal 0 and is not
-           a key. XML and spatial index columns have key_ordinal 0 too, and stay. */
-        AND (ic2.key_ordinal > 0 OR ic2.partition_ordinal = 0)
-        ORDER BY ic2.key_ordinal
+        SELECT ', ' + k.column_name
+        FROM
+        (
+            SELECT
+                column_name = {column_name} + CASE WHEN ic2.is_descending_key = 1 THEN ' DESC' ELSE '' END,
+                ic2.key_ordinal
+            FROM sys.index_columns AS ic2
+            JOIN sys.columns AS c ON c.object_id = ic2.object_id AND c.column_id = ic2.column_id
+            WHERE ic2.object_id = i.object_id AND ic2.index_id = i.index_id AND ic2.is_included_column = 0
+            /* A partitioning column that SQL Server added to the index has key_ordinal 0 and is not
+               a key. XML and spatial index columns have key_ordinal 0 too, and stay. */
+            AND (ic2.key_ordinal > 0 OR ic2.partition_ordinal = 0)
+        ) AS k
+        /* The two internal columns of one graph pseudo-column are written once. */
+        GROUP BY k.column_name
+        ORDER BY MIN(k.key_ordinal)
         FOR XML PATH(''), TYPE
     ).value('.', 'nvarchar(max)'), 1, 2, '') AS key_columns,
     ISNULL(STUFF((
-        SELECT ', ' + QUOTENAME(c.name)
-        FROM sys.index_columns AS ic2
-        JOIN sys.columns AS c ON c.object_id = ic2.object_id AND c.column_id = ic2.column_id
-        WHERE ic2.object_id = i.object_id AND ic2.index_id = i.index_id AND ic2.is_included_column = 1
-        ORDER BY c.name
+        SELECT ', ' + k.column_name
+        FROM
+        (
+            SELECT column_name = {column_name}, sort_name = c.name
+            FROM sys.index_columns AS ic2
+            JOIN sys.columns AS c ON c.object_id = ic2.object_id AND c.column_id = ic2.column_id
+            WHERE ic2.object_id = i.object_id AND ic2.index_id = i.index_id AND ic2.is_included_column = 1
+        ) AS k
+        GROUP BY k.column_name
+        ORDER BY MIN(k.sort_name)
         FOR XML PATH(''), TYPE
     ).value('.', 'nvarchar(max)'), 1, 2, ''), '') AS include_columns,
     i.filter_definition,
@@ -291,7 +316,8 @@ ORDER BY i.index_id;";
             withUsage,
             features.Value("has_sequential_key") != null,
             features.Value("has_store_order") != null,
-            features.Value("has_xml_compression") != null);
+            features.Value("has_xml_compression") != null,
+            features.Value("has_graph") != null);
 
         try
         {

@@ -16,7 +16,7 @@ public class IndexQueryTests
     [Fact]
     public void TheKeyListLeavesOutAnAddedPartitioningColumnAndNothingElse()
     {
-        var query = SchemaQueryService.IndexBatch(true, true, true, true);
+        var query = SchemaQueryService.IndexBatch(true, true, true, true, true);
         var start = query.IndexOf("STUFF((", StringComparison.Ordinal);
         var end = query.IndexOf("AS key_columns", StringComparison.Ordinal);
         var keyList = query.Substring(start, end - start);
@@ -31,13 +31,25 @@ public class IndexQueryTests
     [InlineData(false)]
     public void BothFormsOfTheQueryParseOnSqlServer2016(bool withUsage)
     {
-        var query = SchemaQueryService.IndexBatch(withUsage, false, false, false);
+        var query = SchemaQueryService.IndexBatch(withUsage, false, false, false, false);
 
         using var reader = new StringReader(query);
         new TSql130Parser(initialQuotedIdentifiers: true).Parse(reader, out var errors);
 
         Assert.Empty(errors.Select(e => $"{e.Line}:{e.Column} {e.Message}"));
         Assert.Equal(withUsage, query.Contains("sys.dm_db_index_usage_stats"));
+    }
+
+    /// <summary>The graph columns are there from SQL Server 2017.</summary>
+    [Fact]
+    public void TheGraphFormOfTheQueryParsesOnSqlServer2017()
+    {
+        var query = SchemaQueryService.IndexBatch(true, true, true, true, true);
+
+        using var reader = new StringReader(query);
+        new TSql140Parser(initialQuotedIdentifiers: true).Parse(reader, out var errors);
+
+        Assert.Empty(errors.Select(e => $"{e.Line}:{e.Column} {e.Message}"));
     }
 
     /// <summary>A column that a newer version added fails the whole batch on an older one.</summary>
@@ -50,9 +62,31 @@ public class IndexQueryTests
 
         await Read(server);
 
-        foreach (var column in new[] { "i.optimize_for_sequential_key", "p.xml_compression", "ic2.column_store_order_ordinal" })
+        foreach (var column in new[]
+        {
+            "i.optimize_for_sequential_key", "p.xml_compression", "ic2.column_store_order_ordinal",
+            "c.graph_type", "tb.is_edge"
+        })
             Assert.Equal(newer, server.LastQuery.Contains(column));
         Assert.DoesNotContain("{", server.LastQuery);
+    }
+
+    /// <summary>
+    /// A statement cannot name a graph table's internal columns. The key list and the include list
+    /// both take the pseudo-column names, and write the two columns of one of them once.
+    /// </summary>
+    [Fact]
+    public async Task AGraphTablesInternalColumnsGoByTheirPseudoColumnNames()
+    {
+        var server = new FakeSqlServer("16.00.4000");
+
+        await Read(server);
+
+        var query = server.LastQuery;
+        var lists = query.Substring(0, query.IndexOf("AS include_columns", StringComparison.Ordinal));
+        foreach (var name in new[] { "$node_id", "$edge_id", "$from_id", "$to_id" })
+            Assert.Equal(2, lists.Split("N'" + name + "'").Length - 1);
+        Assert.Equal(2, lists.Split("GROUP BY k.column_name").Length - 1);
     }
 
     [Fact]

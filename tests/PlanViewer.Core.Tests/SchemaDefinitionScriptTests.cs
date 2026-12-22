@@ -421,6 +421,30 @@ public class SchemaDefinitionScriptTests
         Assert.Contains("-- Could not read the expression of computed column c", script);
     }
 
+    [Fact]
+    public async Task AnIncrementalKeyConstraintKeepsItsStatisticsOption()
+    {
+        var sets = TableSets(CatalogColumn("id"));
+        sets[3] = Rows(new Dictionary<string, object?>
+        {
+            ["index_id"] = 1,
+            ["index_name"] = "pk_t",
+            ["index_type"] = 1,
+            ["is_unique"] = true,
+            ["is_primary_key"] = true,
+            ["allow_row_locks"] = true,
+            ["allow_page_locks"] = true,
+            ["is_incremental"] = true
+        });
+        sets[4] = Rows(new Dictionary<string, object?> { ["index_id"] = 1, ["column_name"] = "id", ["key_ordinal"] = 1 });
+        var catalog = new FakeCatalog(Found("U"), sets);
+
+        var script = await catalog.ScriptAsync(T);
+
+        Assert.Contains("WITH (STATISTICS_INCREMENTAL = ON)", script);
+        Assert.Contains("is_incremental = st.is_incremental", catalog.Batches[1]);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

@@ -101,7 +101,8 @@ internal sealed class FakeSqlServer(string version) : DbConnection
         if (query.Contains("has_sequential_key = COL_LENGTH"))
         {
             object? has = NewerIndexColumns ? 1 : null;
-            results.Add(Named(("has_sequential_key", has), ("has_store_order", has), ("has_xml_compression", has)));
+            results.Add(Named(("has_sequential_key", has), ("has_store_order", has), ("has_xml_compression", has),
+                ("has_graph", has)));
         }
         if (query.Contains("FROM sys.indexes AS i"))
         {

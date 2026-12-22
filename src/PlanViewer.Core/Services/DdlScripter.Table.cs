@@ -414,7 +414,7 @@ public static partial class DdlScripter
             sb.Append($"{kind} {(index.Type == 1 ? "CLUSTERED" : "NONCLUSTERED")} ({KeyList(index)})");
 
             var options = RowstoreOptions(
-                index.FillFactor, index.IsPadded, index.IgnoreDupKey, index.NoRecompute, isIncremental: false,
+                index.FillFactor, index.IsPadded, index.IgnoreDupKey, index.NoRecompute, index.IsIncremental,
                 index.AllowRowLocks, index.AllowPageLocks, index.OptimizeForSequentialKey, index.Partitions);
             if (options.Count > 0)
                 sb.AppendLine().Append($"        WITH ({string.Join(", ", options)})");
