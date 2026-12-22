@@ -319,6 +319,18 @@ public class TabsAndFilesIssue924Tests
                     shown[path] = text.Text!;
                 }
 
+                /* The room the shortening counts on: FlyoutThemeMaxWidth less 48 for the item's own
+                   padding and columns. A header far too long gets all the room there is. */
+                var longest = items[0].GetVisualDescendants().OfType<TextBlock>()
+                    .Single(t => t.Text?.Contains(Separator) == true);
+                var was = longest.Text;
+                longest.Text = was + new string('x', 300);
+                window.UpdateLayout();
+                Dispatcher.UIThread.RunJobs();
+                Assert.True(window.TryFindResource("FlyoutThemeMaxWidth", out var max));
+                Assert.True(longest.Bounds.Width >= (double)max! - 48,
+                    $"a header gets {longest.Bounds.Width} of {max}");
+
                 var sep = Path.DirectorySeparatorChar;
                 Assert.StartsWith("q.xml" + Separator + root.TrimEnd(sep), shown[clientA]);
                 Assert.Contains("\u2026", shown[clientA]);
