@@ -79,5 +79,10 @@ public class EditorZoomBoxTests
         box.GetVisualDescendants().OfType<TextBlock>()
             .Single(t => t.IsEffectivelyVisible && !string.IsNullOrEmpty(t.Text));
 
-    private static Color Colour(TextBlock text) => ((ISolidColorBrush)text.Foreground!).Color;
+    /// <summary>The colour as drawn: a brush, a text or anything around it can be see-through.</summary>
+    private static (Color Color, double Opacity) Colour(TextBlock text)
+    {
+        var brush = (ISolidColorBrush)text.Foreground!;
+        return (brush.Color, text.GetSelfAndVisualAncestors().Aggregate(brush.Opacity, (o, v) => o * v.Opacity));
+    }
 }
