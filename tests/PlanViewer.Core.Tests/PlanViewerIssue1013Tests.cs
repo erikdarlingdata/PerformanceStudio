@@ -289,8 +289,8 @@ public class PlanViewerIssue1013Tests
 
             var canvas = viewer.FindControl<Canvas>("MinimapCanvas")!;
             var areas = canvas.Children.OfType<Rectangle>().ToList();
-            // A node's box has a corner radius of 1; the box that shows the view has not.
-            var nodes = canvas.Children.OfType<Border>().Where(b => b.CornerRadius == new CornerRadius(1)).ToList();
+            // A node's box has a half pixel border, which tells it from the box that shows the view.
+            var nodes = canvas.Children.OfType<Border>().Where(b => b.BorderThickness == new Thickness(0.5)).ToList();
             Assert.NotEmpty(areas);
             Assert.NotEmpty(nodes);
 

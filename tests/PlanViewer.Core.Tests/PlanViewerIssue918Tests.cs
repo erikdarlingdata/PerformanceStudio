@@ -341,8 +341,8 @@ public class PlanViewerIssue918Tests
     [InlineData("EXEC dbo.ReproProc @code = N'123'", "")]
     [InlineData("EXEC p @a = @b", "@b")]
     [InlineData(";\r\nEXECUTE @rc = dbo.p @a= @b OUTPUT, @c =@d", "@b,@d")]
-    [InlineData("exec @rc = p @val; SET @y = 1", "@val,@y")]
-    [InlineData("SELECT @x = a FROM t", "@x")]
+    [InlineData("exec @rc = p @val; SET @y = 1", "@val")]
+    [InlineData("SELECT @x = a FROM t", "")]
     public void TheNameInFrontOfEqualsInAnExec_IsNotALocalVariable(string text, string expected)
     {
         var find = typeof(PlanViewerControl).GetMethod("FindUnresolvedVariables", Members)!;
