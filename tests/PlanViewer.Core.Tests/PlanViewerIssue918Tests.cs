@@ -8,11 +8,13 @@ using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
 using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PlanViewer.App.Controls;
+using PlanViewer.App.Services;
 using PlanViewer.Core.Models;
 using PlanViewer.Core.Output;
 using PlanViewer.Core.Services;
@@ -359,6 +361,45 @@ public class PlanViewerIssue918Tests
                 Assert.True(bars.Single(b => b.Name == "PART_VerticalScrollbar").IsVisible);
                 Assert.False(bars.Single(b => b.Name == "PART_HorizontalScrollbar").IsVisible,
                     "the widest set of columns has to fit the width the panel opens at");
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData("=1+1", "'=1+1")]
+    [InlineData("-- a comment\nSELECT 1", "'-- a comment\nSELECT 1")]
+    [InlineData("\uFEFF@a = 1", "'\uFEFF@a = 1")]
+    [InlineData("SELECT 1", "SELECT 1")]
+    public void CtrlCOnAStatementKeepsItAsTextInASpreadsheet(string text, string copied)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var (viewer, window) = Load("key_lookup_plan.sqlplan");
+            try
+            {
+                var statement = Statement(Node("SELECT", 1, 1));
+                statement.StatementText = text;
+                Invoke(viewer, "PopulateStatementsGrid", new List<StatementWithContainer> { new(statement, null) });
+                var grid = Named<DataGrid>(viewer, "StatementsGrid");
+                grid.SelectedIndex = 0;
+
+                grid.RaiseEvent(new KeyEventArgs
+                {
+                    RoutedEvent = InputElement.KeyDownEvent,
+                    Key = Key.C,
+                    KeyModifiers = grid.GetPlatformSettings()!.HotkeyConfiguration.CommandModifiers,
+                });
+                Dispatcher.UIThread.RunJobs();
+
+                var read = ClipboardHelper.TryGetTextAsync(window);
+                for (var i = 0; i < 100 && !read.IsCompleted; i++)
+                    Dispatcher.UIThread.RunJobs();
+                Assert.True(read.IsCompleted, "the clipboard call never completed");
+                Assert.Equal(copied, read.GetAwaiter().GetResult());
             }
             finally
             {
