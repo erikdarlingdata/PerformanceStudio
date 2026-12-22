@@ -195,6 +195,36 @@ public partial class SessionPlanOriginTests
         });
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheKeysWorkOnAPlanAfterAVisitToAnotherTabOfTheWindow(bool landsWhileAway)
+    {
+        WithSession(session =>
+        {
+            var answer = StartRunFromTheEditor(session);
+            var window = (PlanViewer.App.MainWindow)TopLevel.GetTopLevel(session)!;
+            var tabs = window.FindControl<TabControl>("MainTabControl")!;
+            var home = tabs.SelectedItem;
+            if (!landsWhileAway)
+                Land(answer);
+
+            window.NewQuery_Click(window, new RoutedEventArgs());
+            Dispatcher.UIThread.RunJobs();
+            Assert.NotSame(home, tabs.SelectedItem);
+            if (landsWhileAway)
+                Land(answer);
+
+            tabs.SelectedItem = home;
+            Dispatcher.UIThread.RunJobs();
+
+            AssertFocusWithin(session, SelectedViewer(session));
+            Press(session, PhysicalKey.F4, RawInputModifiers.Control);
+            Assert.Empty(SessionHarness.Documents(session));
+            AssertEditorFocused(session);
+        });
+    }
+
     /// <summary>Connects, puts the caret in the editor and presses Ctrl+L with the answer held.</summary>
     private static TaskCompletionSource<string?> StartRunFromTheEditor(QuerySessionControl session)
     {
