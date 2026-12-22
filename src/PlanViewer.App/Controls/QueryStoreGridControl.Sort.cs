@@ -302,6 +302,7 @@ public partial class QueryStoreGridControl : UserControl
         var selected = ResultsGrid.SelectedItem;
         var focused = ResultsGrid.IsKeyboardFocusWithin;
         var top = FirstRowInView();
+        var across = FirstColumnInView();
 
         ShowRows(rows);
         ResultsGrid.SelectedItem = selected;
@@ -311,9 +312,9 @@ public partial class QueryStoreGridControl : UserControl
             /* The grid starts again at the top. Going to the last row first means the row that was
                first comes back into view at the top edge, not at the bottom one. */
             ResultsGrid.UpdateLayout();
-            ResultsGrid.ScrollIntoView(_filteredRows[^1], null);
+            ResultsGrid.ScrollIntoView(_filteredRows[^1], across);
             ResultsGrid.UpdateLayout();
-            ResultsGrid.ScrollIntoView(_filteredRows[top], null);
+            ResultsGrid.ScrollIntoView(_filteredRows[top], across);
         }
 
         if (focused)
@@ -329,6 +330,20 @@ public partial class QueryStoreGridControl : UserControl
             .MinBy(r => r.Bounds.Y);
         return first?.DataContext is QueryStoreRow row ? _filteredRows.IndexOf(row) : -1;
     }
+
+    /// <summary>
+    /// The leftmost column that is on screen from its left edge. Scrolling a row into view names a
+    /// column too, and naming one already in view leaves the grid where it is across.
+    /// </summary>
+    private DataGridColumn? FirstColumnInView() =>
+        ResultsGrid.GetVisualDescendants()
+            .OfType<DataGridColumnHeader>()
+            .Where(h => h.IsVisible && h.Content is Control)
+            .Select(h => (h.Content, Left: h.TranslatePoint(default, ResultsGrid)?.X ?? -1))
+            .Where(h => h.Left >= 0)
+            .OrderBy(h => h.Left)
+            .Select(h => ResultsGrid.Columns.FirstOrDefault(c => ReferenceEquals(c.Header, h.Content)))
+            .FirstOrDefault(c => c != null);
 
     private void UpdateBarRatios()
     {
