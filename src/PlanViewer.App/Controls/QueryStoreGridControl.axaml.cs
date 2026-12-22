@@ -160,6 +160,7 @@ public partial class QueryStoreGridControl : UserControl
 
         // A message too wide for the toolbar goes whole to the line at the bottom.
         LongStatus.Follow(StatusText, ToolbarWrap, () => Helpers.FocusReturn.FocusWhole(this));
+        KeepResultsHeightUnderLongStatus();
 
         ResultsGrid.ItemsSource = _filteredRows;
         WatchSelection();

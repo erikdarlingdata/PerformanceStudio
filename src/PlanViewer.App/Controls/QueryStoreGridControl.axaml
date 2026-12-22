@@ -137,9 +137,15 @@
                                     Height="28" Padding="10,0" FontSize="12"
                                     Theme="{StaticResource AppButton}"/>
                         </StackPanel>
-                        <TextBlock x:Name="StatusText" VerticalAlignment="Center" MinWidth="140"
-                                   TextTrimming="CharacterEllipsis"
-                                   FontSize="12" Foreground="{DynamicResource ForegroundBrush}"/>
+                        <!-- The empty text keeps the status' place when a long message has hidden the
+                             status: without it the wrap row it had to itself goes, and the filters
+                             and the results jump. -->
+                        <Panel VerticalAlignment="Center">
+                            <TextBlock MinWidth="140" FontSize="12"/>
+                            <TextBlock x:Name="StatusText" MinWidth="140"
+                                       TextTrimming="CharacterEllipsis"
+                                       FontSize="12" Foreground="{DynamicResource ForegroundBrush}"/>
+                        </Panel>
                     </WrapPanel>
                 </Border>
 
