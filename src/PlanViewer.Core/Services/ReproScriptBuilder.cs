@@ -67,8 +67,8 @@ public static class ReproScriptBuilder
             warnings.Add("Plan XML not available: parameters could not be extracted");
         }
 
-        var selection = SelectParameters(queryText, parameters);
-        var (cleanedQuery, externalNames, validParameters, safeParameters, conflictingNames, differingValueNames) = selection;
+        var (cleanedQuery, externalNames, validParameters, safeParameters, conflictingNames, differingValueNames) =
+            SelectParameters(queryText, parameters);
 
         /* Check for temp tables and table variables in query text */
         var tempTableWarnings = DetectTempTablesAndTableVariables(queryText);
