@@ -602,6 +602,47 @@ public class TabsAndFilesIssue924Tests
         });
     }
 
+    /* The status line counts what the box counts: a refusal for size is not an error */
+    [Theory]
+    [InlineData("", "Format failed")]
+    [InlineData("select from\nGO\n", "Format failed: 1 error")]
+    public void TheStatusAfterAFormatRefusalCountsOnlyParseErrors(string batchBefore, string expected)
+    {
+        var tooLong = "select *\n" + string.Concat(Enumerable.Repeat(new string(' ', 99) + "\n", 10_000)) + "from dbo.t";
+        HeadlessUi.Run(() =>
+        {
+            var window = new MainWindow();
+            QuerySessionControl? session = null;
+            try
+            {
+                Forget();
+                window.Show();
+                session = NewQuery(window, batchBefore + tooLong);
+                Dispatcher.UIThread.RunJobs();
+
+                session.FindControl<Button>("FormatButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var waited = System.Diagnostics.Stopwatch.StartNew();
+                while (window.OwnedWindows.Count == 0)
+                {
+                    Assert.True(waited.Elapsed < TimeSpan.FromSeconds(30), "no format error box opened");
+                    Dispatcher.UIThread.RunJobs();
+                    System.Threading.Thread.Yield();
+                }
+
+                Assert.Single(window.OwnedWindows).Close();
+                Dispatcher.UIThread.RunJobs();
+
+                Assert.Equal(expected, session.FindControl<TextBlock>("StatusText")!.Text);
+            }
+            finally
+            {
+                if (session != null)
+                    session.QueryEditor.Text = "";
+                ChromeTestCleanup.PutAway(window);
+            }
+        });
+    }
+
     private static void AssertOkBoxClosesOn(Window box, string title, PhysicalKey key)
     {
         Assert.Equal(title, box.Title);

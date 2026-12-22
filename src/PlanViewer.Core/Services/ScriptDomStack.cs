@@ -103,6 +103,8 @@ internal static class ScriptDomStack
     /// </summary>
     internal static (int Deepest, long Nesting) Nesting(string sql)
     {
+        /* One version's tokens serve every caller, whatever version parses the text after: they all
+           read parentheses, strings, comments and quoted names the same way. */
         var tokens = new TSql170Parser(initialQuotedIdentifiers: true).GetTokenStream(new StringReader(sql), out _);
         var open = new Stack<bool>(); // for each open parenthesis, whether tables can be in it
         var deepest = 0;

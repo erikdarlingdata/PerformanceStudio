@@ -87,7 +87,10 @@ public partial class QuerySessionControl : UserControl
             if (errors != null && errors.Count > 0)
             {
                 await FormatErrorBox(errors).ShowDialog(GetParentWindow());
-                SetErrorStatus($"Format failed: {errors.Count} {(errors.Count == 1 ? "error" : "errors")}");
+                var failed = ParseErrorCount(errors);
+                SetErrorStatus(failed == 0
+                    ? "Format failed"
+                    : $"Format failed: {failed} {(failed == 1 ? "error" : "errors")}");
                 return;
             }
 
@@ -104,6 +107,11 @@ public partial class QuerySessionControl : UserControl
         }
     }
 
+    /* A text that was refused for its size has no error in it, so it is not counted as one */
+    private static bool Refused(ParseError error) => error.Message == SqlFormattingService.TooLongMessage;
+
+    private static int ParseErrorCount(IList<ParseError> errors) => errors.Count(error => !Refused(error));
+
     /// <summary>The message box that lists why a script could not be formatted.</summary>
     internal Window FormatErrorBox(IList<ParseError> errors)
     {
@@ -117,14 +125,12 @@ public partial class QuerySessionControl : UserControl
             Background = (IBrush)this.FindResource("BackgroundBrush")!,
             Foreground = (IBrush)this.FindResource("ForegroundBrush")!
         };
-        /* A text that was refused for its size has no error to count, and no line to look at unless
-           it is one of several batches. */
-        static bool Refused(ParseError error) => error.Message == SqlFormattingService.TooLongMessage;
+        /* A refusal has no line to look at unless it is one of several batches */
         static string Line(ParseError error) =>
             !Refused(error) ? $"Line {error.Line}: {error.Message}"
             : error.Line > 1 ? $"From line {error.Line}: {error.Message}"
             : error.Message;
-        var parseErrors = errors.Count(error => !Refused(error));
+        var parseErrors = ParseErrorCount(errors);
 
         Helpers.DialogKeys.SetMessage(dialog, this, new StackPanel
         {

@@ -17,7 +17,7 @@ internal static class RunWarning
        about 0.1 seconds for this many characters of ordinary SQL, and about 4 seconds for the
        most nesting that is read. A longer or deeper text gets the cautious wording. */
     internal const int MaxParsedLength = 50_000;
-    private const long MaxNesting = 500_000_000;
+    internal const long MaxNesting = 500_000_000;
 
     public static string For(string queryText) =>
         queryText.Length <= MaxParsedLength && IsPlainSelect(queryText)

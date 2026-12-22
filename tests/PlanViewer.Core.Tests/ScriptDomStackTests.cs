@@ -25,7 +25,7 @@ public class ScriptDomStackTests
 
     /* The stack that the UI thread and the pool threads have on Windows. A test thread has 8 MB on
        Linux, where some of these texts would pass without the fix. */
-    private static void OnAnAppThreadsStack(Action test)
+    internal static void OnAnAppThreadsStack(Action test)
     {
         ExceptionDispatchInfo? failure = null;
         var thread = new Thread(() =>
@@ -164,13 +164,15 @@ public class ScriptDomStackTests
         {
             var session = new QuerySessionControl(new InMemoryCredentialService(), new ConnectionStore());
             const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
-            typeof(QuerySessionControl).GetField("_connectionString", hidden)!
-                .SetValue(session, "Server=tcp:127.0.0.1,1;Integrated Security=True");
+            var connection = typeof(QuerySessionControl).GetField("_connectionString", hidden);
+            Assert.True(connection != null, "QuerySessionControl has no _connectionString field to set");
+            var opening = typeof(QuerySessionControl).GetMethod("OnContextMenuOpening", hidden);
+            Assert.True(opening != null, "QuerySessionControl has no OnContextMenuOpening method to call");
+            connection.SetValue(session, "Server=tcp:127.0.0.1,1;Integrated Security=True");
             session.QueryEditor.Text = start + (refused ? Repeat("(", 20_000) : "");
             session.QueryEditor.CaretOffset = TableAt(start);
 
-            typeof(QuerySessionControl).GetMethod("OnContextMenuOpening", hidden)!
-                .Invoke(session, [null, new CancelEventArgs()]);
+            opening.Invoke(session, [null, new CancelEventArgs()]);
 
             var item = session.QueryEditor.TextArea.ContextMenu!.Items.OfType<MenuItem>()
                 .Single(i => i.Header as string == QuerySessionControl.LookupRefusedText);
