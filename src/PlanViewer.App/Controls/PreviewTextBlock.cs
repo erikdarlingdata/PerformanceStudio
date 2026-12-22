@@ -61,5 +61,7 @@ internal sealed class PreviewTextBlock : TextBlock
     private TextLayout Layout(string text, double width) =>
         new(text, new Avalonia.Media.Typeface(FontFamily, FontStyle, FontWeight, FontStretch), FontSize, Foreground,
             textWrapping: Avalonia.Media.TextWrapping.Wrap, flowDirection: FlowDirection,
-            maxWidth: Math.Max(0, width), lineHeight: LineHeight, letterSpacing: LetterSpacing);
+            maxWidth: Math.Max(0, width), lineHeight: LineHeight, letterSpacing: LetterSpacing,
+            // One more than fits says that it was cut. A generated statement can have thousands.
+            maxLines: _lines + 1);
 }
