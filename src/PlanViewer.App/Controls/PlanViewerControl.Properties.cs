@@ -563,23 +563,7 @@ public partial class PlanViewerControl : UserControl
 
             // === Statement Memory Grant ===
             if (s.MemoryGrant != null)
-            {
-                var mg = s.MemoryGrant;
-                AddPropertySection("Memory Grant Info");
-                AddPropertyRow("Granted", $"{mg.GrantedMemoryKB:N0} KB");
-                AddPropertyRow("Max Used", $"{mg.MaxUsedMemoryKB:N0} KB");
-                AddPropertyRow("Requested", $"{mg.RequestedMemoryKB:N0} KB");
-                AddPropertyRow("Desired", $"{mg.DesiredMemoryKB:N0} KB");
-                AddPropertyRow("Required", $"{mg.RequiredMemoryKB:N0} KB");
-                AddPropertyRow("Serial Required", $"{mg.SerialRequiredMemoryKB:N0} KB");
-                AddPropertyRow("Serial Desired", $"{mg.SerialDesiredMemoryKB:N0} KB");
-                if (mg.GrantWaitTimeMs > 0)
-                    AddPropertyRow("Grant Wait Time", $"{mg.GrantWaitTimeMs:N0} ms");
-                if (mg.LastRequestedMemoryKB > 0)
-                    AddPropertyRow("Last Requested", $"{mg.LastRequestedMemoryKB:N0} KB");
-                if (!string.IsNullOrEmpty(mg.IsMemoryGrantFeedbackAdjusted))
-                    AddPropertyRow("Feedback Adjusted", mg.IsMemoryGrantFeedbackAdjusted);
-            }
+                AddMemoryGrantSection(s.MemoryGrant);
 
             // === Statement Info ===
             AddPropertySection("Statement Info");
@@ -1309,9 +1293,11 @@ public partial class PlanViewerControl : UserControl
     /// </summary>
     private static (bool IsSkewed, long MaxRows, long MinRows) ThreadRowSkew(PlanNode node)
     {
+        // A serial operator in a parallel plan records threads too, and has no split to be uneven (#917, as rule 8).
+        if (!node.Parallel) return (false, 0, 0);
+
         // Thread 0 is the coordinator and normally moves no rows in a parallel operator.
         var workers = node.PerThreadStats.Where(t => t.ThreadId > 0).ToList();
-        if (workers.Count < 2) workers = node.PerThreadStats;
         if (workers.Count < 2) return (false, 0, 0);
 
         var maxRows = workers.Max(t => t.ActualRows);
@@ -1630,6 +1616,41 @@ public partial class PlanViewerControl : UserControl
         ClosePropertiesPanel();
     }
 
+    /// <summary>
+    /// The statement's memory grant, without the values the plan does not have: a zero row is left out, and the section
+    /// with it when every row is. "Max Used" stays at zero when memory was granted and the plan reports what was used, since
+    /// none of a real grant being used is worth knowing.
+    /// </summary>
+    private void AddMemoryGrantSection(MemoryGrantInfo grant)
+    {
+        var rows = new List<(string Label, string Value)>();
+        void AddKB(string label, long kb, bool evenWhenZero = false)
+        {
+            if (kb > 0 || evenWhenZero)
+                rows.Add((label, $"{kb:N0} KB"));
+        }
+
+        AddKB("Granted", grant.GrantedMemoryKB);
+        AddKB("Max Used", grant.MaxUsedMemoryKB, evenWhenZero: grant.HasMaxUsedMemory && grant.GrantedMemoryKB > 0);
+        AddKB("Requested", grant.RequestedMemoryKB);
+        AddKB("Desired", grant.DesiredMemoryKB);
+        AddKB("Required", grant.RequiredMemoryKB);
+        AddKB("Serial Required", grant.SerialRequiredMemoryKB);
+        AddKB("Serial Desired", grant.SerialDesiredMemoryKB);
+        if (grant.GrantWaitTimeMs > 0)
+            rows.Add(("Grant Wait Time", $"{grant.GrantWaitTimeMs:N0} ms"));
+        AddKB("Last Requested", grant.LastRequestedMemoryKB);
+        if (!string.IsNullOrEmpty(grant.IsMemoryGrantFeedbackAdjusted))
+            rows.Add(("Feedback Adjusted", grant.IsMemoryGrantFeedbackAdjusted));
+
+        if (rows.Count == 0)
+            return;
+
+        AddPropertySection("Memory Grant Info");
+        foreach (var (label, value) in rows)
+            AddPropertyRow(label, value);
+    }
+
     /// <summary>Hides the Properties panel and keeps the operator selected, so the panel can come back showing it.</summary>
     private void HidePropertiesPanel()
     {
@@ -1657,6 +1678,9 @@ public partial class PlanViewerControl : UserControl
             _selectedNodeBorder.BorderThickness = _selectedNodeOriginalThickness;
             _selectedNodeBorder = null;
         }
+        // The minimap marks the same operator, and would mark it again the next time it is drawn.
+        _selectedNode = null;
+        ClearMinimapSelection();
         FitSidePanels();
     }
 

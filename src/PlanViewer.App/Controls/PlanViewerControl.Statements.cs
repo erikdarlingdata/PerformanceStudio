@@ -84,7 +84,8 @@ public partial class PlanViewerControl : UserControl
                 Width = new DataGridLength(76),
                 MinWidth = 76,
                 IsReadOnly = true,
-                CustomSortComparer = new LongComparer(r => r.CpuMs)
+                // A statement with no times has an empty cell, which sorts below 0ms.
+                CustomSortComparer = new LongComparer(r => r.HasTimes ? r.CpuMs : -1)
             });
             StatementsGrid.Columns.Add(new DataGridTextColumn
             {
@@ -93,7 +94,7 @@ public partial class PlanViewerControl : UserControl
                 Width = new DataGridLength(92),
                 MinWidth = 92,
                 IsReadOnly = true,
-                CustomSortComparer = new LongComparer(r => r.ElapsedMs)
+                CustomSortComparer = new LongComparer(r => r.HasTimes ? r.ElapsedMs : -1)
             });
         }
 
@@ -154,20 +155,28 @@ public partial class PlanViewerControl : UserControl
             if (string.IsNullOrWhiteSpace(fullText))
                 fullText = $"Statement {i + 1}";
 
+            /* The cell starts at the first text: a statement the plan records with the previous one's ";" and the blank
+               lines after it would otherwise show nothing of itself. */
+            var previewText = FromFirstText(fullText);
+
             /* A body statement gets its module name in front ("dbo.Proc > SELECT ...") in both
                the cell and its tooltip — display only. Copy/open-in-editor read
                row.Statement.StatementText and hand out the statement exactly as the plan
                recorded it, prefix-free. */
             if (!string.IsNullOrEmpty(statements[i].ContainerPath))
+            {
                 fullText = $"{statements[i].ContainerPath} > {fullText}";
+                previewText = $"{statements[i].ContainerPath} > {previewText}";
+            }
 
-            var displayText = fullText.Length > 120 ? fullText[..120] + "..." : fullText;
+            var displayText = previewText.Length > 120 ? previewText[..120] + "..." : previewText;
 
             rows.Add(new StatementRow
             {
                 Index = i + 1,
                 QueryText = displayText,
                 FullQueryText = fullText,
+                HasTimes = stmt.QueryTimeStats != null,
                 CpuMs = stmt.QueryTimeStats?.CpuTimeMs ?? 0,
                 ElapsedMs = stmt.QueryTimeStats?.ElapsedTimeMs ?? 0,
                 UdfMs = stmt.QueryUdfElapsedTimeMs,
@@ -179,6 +188,15 @@ public partial class PlanViewerControl : UserControl
         }
 
         StatementsGrid.ItemsSource = rows;
+    }
+
+    /// <summary>The text from its first character that is not white space or ";". Comments are text.</summary>
+    private static string FromFirstText(string text)
+    {
+        var start = 0;
+        while (start < text.Length && (char.IsWhiteSpace(text[start]) || text[start] == ';'))
+            start++;
+        return start < text.Length ? text[start..] : text;
     }
 
     /// <summary>

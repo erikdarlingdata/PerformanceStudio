@@ -50,7 +50,7 @@ public class PlanRowAccuracyTests
     [InlineData(3.0, 0.4, "3 of 0.4 (750%)")]
     [InlineData(0.1, 0.3, "0.1 of 0.3 (33%)")]
     [InlineData(2.5, 2.0, "2.5 of 2 (125%)")]
-    [InlineData(100000.0, 12.5, "100,000 of 12.5 (800000%)")]
+    [InlineData(100000.0, 12.5, "100,000 of 12.5 (800,000%)")]
     [InlineData(0.6, 0.75, "0.60 of 0.75 (80%)")]
     [InlineData(0.25, 0.3, "0.25 of 0.30 (83%)")]
     [InlineData(0.99, 1.01, "0.99 of 1.01 (98%)")]
@@ -67,9 +67,9 @@ public class PlanRowAccuracyTests
     /// percentage there. It still never prints a non-zero value as 0: 0.00001234 needs five decimals to show a digit, and
     /// the cap does not apply to that.</summary>
     [Theory]
-    [InlineData(1.0, 0.00012345, "1 of 0.0001 (810045%)")]
+    [InlineData(1.0, 0.00012345, "1 of 0.0001 (810,045%)")]
     [InlineData(0.000123, 0.000456, "0.0001 of 0.0005 (27%)")]
-    [InlineData(1.0, 0.00001234, "1 of 0.00001 (8103728%)")]
+    [InlineData(1.0, 0.00001234, "1 of 0.00001 (8,103,728%)")]
     [InlineData(0.0000004, 1.0, "0.0000004 of 1 (0%)")]
     [InlineData(0.00001, 0.0, "0.00001 of 0")]
     [InlineData(0.0, 0.000005, "0 of 0.000005 (0%)")]
@@ -96,7 +96,7 @@ public class PlanRowAccuracyTests
     {
         var label = PlanRowAccuracy.FormatActualOfExpected(actual, expected, Invariant);
         Assert.DoesNotContain("E", label, StringComparison.OrdinalIgnoreCase);
-        Assert.Matches(new Regex(@"^[\d,.]+ of [\d,.]+ \(\d+%\)$", RegexOptions.CultureInvariant), label);
+        Assert.Matches(new Regex(@"^[\d,.]+ of [\d,.]+ \([\d,]+%\)$", RegexOptions.CultureInvariant), label);
     }
 
     /// <summary>The HTML export words the line its own way, so it takes the pieces: the same two numbers, and no
@@ -145,7 +145,7 @@ public class PlanRowAccuracyTests
     public void Sweep_EveryLabelAgreesOrHitTheCap_HasNoExponent_AndNeverPrintsANonZeroValueAsZero()
     {
         var random = new Random(4684);
-        var shape = new Regex(@"^(?<a>\S+) of (?<e>\S+) \((?<p>\d+)%\)$", RegexOptions.CultureInvariant);
+        var shape = new Regex(@"^(?<a>\S+) of (?<e>\S+) \((?<p>[\d,]+)%\)$", RegexOptions.CultureInvariant);
         int pairs = 0, withDecimals = 0, atTheCap = 0, pastTheCap = 0;
 
         for (var i = 0; i < 2000; i++)
@@ -179,7 +179,7 @@ public class PlanRowAccuracyTests
 
             // (1) the printed numbers give the printed percentage, unless the search ran out at four decimals
             var decimals = Math.Max(DecimalPlaces(actualText), DecimalPlaces(expectedText));
-            var agrees = (printedActual / printedExpected * 100).ToString("F0", Invariant) == match.Groups["p"].Value;
+            var agrees = (printedActual / printedExpected * 100).ToString("N0", Invariant) == match.Groups["p"].Value;
             Assert.True(agrees || decimals >= 4, $"the label contradicts its percentage before the cap: {context}");
 
             if (decimals > 0)
