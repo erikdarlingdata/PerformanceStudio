@@ -138,7 +138,8 @@ public sealed class ComparisonStatement
     /// <summary>1-based, exactly as the report numbers it.</summary>
     public required int Index { get; init; }
 
-    /// <summary>Flattened to one line and truncated, as printed. Plan A's text for a pair.</summary>
+    /// <summary>Flattened to one line and truncated, as printed. Plan A's text for a pair. Where a
+    /// pair's texts part after the cut, both are shown from just before that place instead.</summary>
     public required string StatementText { get; init; }
 
     /// <summary>Plan B's text, only when the pair's two texts differ. Null otherwise, and for a

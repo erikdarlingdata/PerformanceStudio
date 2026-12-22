@@ -335,8 +335,7 @@ public static class ComparisonWindow
                 ("Metric", ComparisonOrdering.WorstFirst(statement.Metrics)
                     .Select(metric => new DiffRow(
                         metric.Label, metric.DisplayA, metric.DisplayB,
-                        DeltaChipText(metric.DeltaLabel, metric.Direction, metric.DeltaPercent),
-                        metric.Direction))
+                        metric.DeltaLabel, metric.Direction))
                     .ToList())
             };
 
@@ -345,8 +344,7 @@ public static class ComparisonWindow
                 sections.Add(("Wait type", statement.Waits
                     .Select(wait => new DiffRow(
                         wait.WaitType, wait.DisplayA, wait.DisplayB,
-                        DeltaChipText(wait.DeltaLabel, wait.Direction, wait.DeltaPercent),
-                        wait.Direction))
+                        wait.DeltaLabel, wait.Direction))
                     .ToList()));
             }
 
@@ -574,23 +572,6 @@ public static class ComparisonWindow
             }
         };
     }
-
-    /// <summary>
-    /// What the chip says. Normally the report's own wording, so the window and the copied text
-    /// cannot disagree — with one exception.
-    ///
-    /// <para>A metric that did not move at all reads "0.0% costlier" in the report, because
-    /// equality falls through to the worse branch of a two-way choice, and so does a change under
-    /// <see cref="ComparisonFormatter.UnchangedBelowPercent"/>. Those bytes are frozen and
-    /// stay frozen. Reprinting the word on a chip would be repeating a mistake the model has
-    /// already contradicted — the direction here is Neutral — so an unchanged metric says what the
-    /// report's own count rows say about an unchanged count: no change.</para>
-    /// </summary>
-    private static string? DeltaChipText(string? deltaLabel, ComparisonDirection direction, double? deltaPercent) =>
-        deltaLabel != null && direction == ComparisonDirection.Neutral
-        && deltaPercent < ComparisonFormatter.UnchangedBelowPercent
-            ? "no change"
-            : deltaLabel;
 
     private static readonly FontFamily MonoFont = new("Consolas, Menlo, monospace");
 
