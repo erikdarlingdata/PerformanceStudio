@@ -168,9 +168,7 @@ public class AccessibleNamesTests
                 Settle(window);
                 Invoke(viewer, "ToggleStatements_Click", null, new RoutedEventArgs());
                 Invoke(viewer, "OpenMinimapPanel");
-                var nodes = (Dictionary<Border, PlanNode>)viewer.GetType()
-                    .GetField("_nodeBorderMap", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(viewer)!;
-                var node = nodes.First();
+                var node = viewer.NodeBorders.First();
                 Invoke(viewer, "SelectNode", node.Key, node.Value);
                 Settle(window);
 
@@ -421,7 +419,8 @@ public class AccessibleNamesTests
                 foreach (var child in visual.GetVisualChildren())
                     queue.Enqueue(child);
 
-            if (node is not Control control || !IsFieldOrButton(control) || !control.Focusable)
+            // A list takes the focus in its items, and is announced with them.
+            if (node is not Control control || !IsFieldOrButton(control) || (!control.Focusable && control is not ListBox))
                 continue;
             // A template part that is not shown is not one the user reaches.
             if (control.TemplatedParent != null && !control.IsEffectivelyVisible)

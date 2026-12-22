@@ -482,6 +482,19 @@ public class SchemaDefinitionScriptTests
             Assert.Null(synonym.Opened);
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task ASynonymWhoseBaseFailsToReadKeepsItsLine(int failingBatch)
+    {
+        var baseObject = new FakeCatalog(FoundBase("U"), TableSets(CatalogColumn("id"))) { FailingBatch = failingBatch };
+        var synonym = new FakeCatalog(Found("SN"), BaseName("other")) { Base = baseObject };
+
+        var script = (await synonym.ScriptAsync(T)).ReplaceLineEndings("\n");
+
+        Assert.Equal(SynonymLine + "\n-- Its definition is not shown, because the read failed: The server refused the query.", script);
+    }
+
     [Fact]
     public async Task AnEncryptedModuleSaysSo()
     {

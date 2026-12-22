@@ -634,7 +634,16 @@ public static partial class SchemaQueryService
                     + ex.Message.ReplaceLineEndings(" ");
             }
 
-            script = await readBase(baseCommands, baseName);
+            try
+            {
+                script = await readBase(baseCommands, baseName);
+            }
+            catch (DbException ex) when (!ct.IsCancellationRequested)
+            {
+                // Such as a timeout behind a schema lock. What the synonym stands for is known.
+                return header + Environment.NewLine + $"-- {itsScript} not shown, because the read failed: "
+                    + ex.Message.ReplaceLineEndings(" ");
+            }
         }
 
         return header + Environment.NewLine + Environment.NewLine + script;

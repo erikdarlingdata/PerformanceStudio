@@ -17,7 +17,8 @@
         <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml"/>
 
         <!-- The parts of a number box, a date box and a spinner that take the focus get a name for a
-             screen reader: the text box that of the box around it. -->
+             screen reader: the text box that of the box around it. Only number boxes have a
+             spinner, so its buttons say what they do to a number. -->
         <Style Selector="NumericUpDown /template/ TextBox#PART_TextBox">
             <Setter Property="AutomationProperties.LabeledBy" Value="{Binding $parent[NumericUpDown]}"/>
         </Style>

@@ -62,7 +62,7 @@
 			<!-- Sidebar -->
 			<Border Grid.Column="0" Background="{DynamicResource BackgroundDarkBrush}"
 					Padding="0,8">
-				<ListBox x:Name="SectionList" SelectionChanged="SectionList_SelectionChanged"
+				<ListBox AutomationProperties.Name="Settings sections" x:Name="SectionList" SelectionChanged="SectionList_SelectionChanged"
 						 Background="Transparent"
 						 Foreground="{DynamicResource ForegroundBrush}">
 					<ListBoxItem Content="Query Store" IsSelected="True"/>
