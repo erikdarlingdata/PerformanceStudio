@@ -55,7 +55,8 @@ public class CliAnalyzeServerTests
             Assert.False(succeeded);
             foreach (var file in new[] { "q.sqlplan", "q.analysis.json", "q.analysis.txt" })
                 Assert.True(File.Exists(Path.Combine(directory, file)), file);
-            Assert.Contains("SQL ERROR: Divide by zero error encountered. 2 batches ran before it.", error.ToString());
+            Assert.Contains("SQL ERROR: Batch 3 of 4 failed (line 5: SELECT 1/0;)", error.ToString());
+            Assert.Contains("Divide by zero error encountered. 2 batches ran before it.", error.ToString());
             Assert.Contains($"Kept 2 plans from before the failure: {Path.Combine(directory, "q.sqlplan")}", error.ToString());
         });
     }
