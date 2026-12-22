@@ -77,10 +77,10 @@ public class QueryStoreGridIssue900Tests
             Filter(grid, "QueryId", FilterOperator.Equals, "2");
             Assert.Equal("Select None", ButtonText(grid));
 
-            // No rows in view: there is nothing to untick.
+            // No rows in view, and ticks behind the filter: Select None clears those too (#907).
             Filter(grid, "QueryId", FilterOperator.Equals, "99");
             Assert.Empty(Visible(grid));
-            Assert.Equal("Select All", ButtonText(grid));
+            Assert.Equal("Select None", ButtonText(grid));
         });
     }
 

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Reflection;
 using System.Threading;
+using System.Threading.Tasks;
 using Avalonia.Controls;
 using PlanViewer.App.Controls;
 using PlanViewer.Core.Interfaces;
@@ -33,6 +34,10 @@ public class QueryStoreDatabaseCheckRaceTests
                 new ServerUtcOffset(),
                 initialDatabase: "master",
                 databases: new List<string> { "master", "A", "B" });
+            // A check that stays out. A real one can fail before the pick returns: once another test
+            // was refused by this server, the connection pool refuses the next open at once.
+            grid.QueryStoreCheck = (_, _) =>
+                new TaskCompletionSource<(bool Enabled, string? State, bool ReadOnlyReplica)>().Task;
 
             var databaseBox = grid.FindControl<ComboBox>("QsDatabaseBox")!;
 

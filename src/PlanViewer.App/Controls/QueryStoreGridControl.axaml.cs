@@ -585,8 +585,25 @@ public class QueryStoreRow : INotifyPropertyChanged
     public bool IsExpanded
     {
         get => _isExpanded;
-        set { _isExpanded = value; OnPropertyChanged(); OnPropertyChanged(nameof(ExpandChevron)); }
+        set
+        {
+            _isExpanded = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(ExpandChevron));
+            OnPropertyChanged(nameof(ChildNote));
+            OnPropertyChanged(nameof(HasChildNote));
+        }
     }
+
+    /// <summary>How many children this group has on the server, those the fetch left out included.</summary>
+    public long ChildTotal { get; init; }
+
+    /// <summary>Says on an open group that it shows only some of its children, and of how many.</summary>
+    public string ChildNote => IsExpanded && ChildTotal > Children.Count
+        ? $"{Children.Count} of {ChildTotal:N0} shown"
+        : "";
+
+    public bool HasChildNote => ChildNote.Length > 0;
 
     public string ExpandChevron => HasChildren ? (IsExpanded ? "▾" : "▸") : "";
 

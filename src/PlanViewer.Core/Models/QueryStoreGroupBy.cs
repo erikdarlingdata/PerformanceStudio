@@ -45,6 +45,17 @@ public class QueryStoreGroupedPlanRow
     /// </summary>
     public bool IsTopRepresentative { get; set; }
     public string ExecutionTypeDesc { get; set; } = "";
+
+    /// <summary>
+    /// On an intermediate row, how many children its group has on the server. Only the top 5 are sent.
+    /// </summary>
+    public long GroupChildCount { get; set; }
+
+    /// <summary>
+    /// On an intermediate row, how many plans are behind it. Only the top and the bottom one are sent
+    /// as leaf rows.
+    /// </summary>
+    public long PlanCount { get; set; }
 }
 
 /// <summary>

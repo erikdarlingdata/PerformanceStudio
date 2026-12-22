@@ -168,6 +168,20 @@ public class QueryStoreGroupedSqlTests
         Assert.DoesNotContain("(object_id ", HashSql(null));
     }
 
+    /// <summary>
+    /// A child row of a query hash is a plan hash in one module, so its top and bottom plan are taken
+    /// within that module. The same statement in two procedures shares both hashes.
+    /// </summary>
+    [Fact]
+    public void QueryHashMode_TakesTheLeavesWithinTheModuleOfTheChildRow()
+    {
+        var leaves = Steps(HashSql(null))[2];
+
+        Assert.Equal(2, Regex.Matches(leaves,
+            @"PARTITION BY q\.query_hash, p\.query_plan_hash,\s+CASE WHEN q\.object_id <> 0").Count);
+        Assert.Contains("phr.module_name = CASE WHEN q.object_id <> 0", leaves);
+    }
+
     public static TheoryData<string, string, string> AvgMetrics()
     {
         var data = new TheoryData<string, string, string>();

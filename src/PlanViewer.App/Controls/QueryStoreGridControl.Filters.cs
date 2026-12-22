@@ -34,6 +34,19 @@ public partial class QueryStoreGridControl : UserControl
         var isExecutionType = tag == "execution-type";
         SearchValuePanel.IsVisible = !isExecutionType;
         ExecutionTypePanel.IsVisible = isExecutionType;
+
+        // An example of what the chosen type takes. Query Text takes anything, so it says what is special.
+        SearchValueBox.PlaceholderText = tag switch
+        {
+            "query-id" or "plan-id" => "12345",
+            "query-hash" or "plan-hash" => "0x1A2B3C4D5E6F7A8B",
+            "module" => "dbo.MyProc",
+            "query-text" => "% _ [ ] are wildcards",
+            _ => "",
+        };
+        ToolTip.SetTip(SearchValueBox, tag == "query-text"
+            ? "%, _ and [ ] are LIKE wildcards. To search for [ ] and _ as text, tick \"Treat [ ] __ as literals\" in Server Filters."
+            : null);
     }
 
     /// <summary>
