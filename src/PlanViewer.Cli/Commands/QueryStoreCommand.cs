@@ -1,6 +1,5 @@
 using System.CommandLine;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Microsoft.Data.SqlClient;
 using PlanViewer.Core.Output;
 using PlanViewer.Core.Interfaces;
@@ -392,20 +391,27 @@ public static class QueryStoreCommand
 
     private const string ExampleHash = "0x1AB2C3D4E5F60718";
 
-    /* The query converts the value to binary(8), and a Query Store hash is all 8 bytes, so only 0x and 16
-       hex digits are taken. Anything else is refused here, by option name, while the command line is
-       parsed. */
-    private static void RequireHash(Option<string?> option) =>
+    /* The query converts the value to binary(8), and a Query Store hash is all 8 bytes, so only 16 hex
+       digits are taken, with or without 0x, and are passed on with it. Anything else is refused here, by
+       option name, while the command line is parsed. */
+    private static void RequireHash(Option<string?> option)
+    {
+        option.CustomParser = result =>
+        {
+            var value = result.Tokens.Count > 0 ? result.Tokens[^1].Value : null;
+            return QueryStoreFilter.TryNormalizeHash(value, out var hash) ? hash : value;
+        };
         option.Validators.Add(result =>
         {
             var value = result.GetValueOrDefault<string?>();
-            if (value is not null && !Regex.IsMatch(value.Trim(), "^0[xX][0-9a-fA-F]{16}$"))
+            if (value is not null && !QueryStoreFilter.TryNormalizeHash(value, out _))
             {
                 result.AddError(
                     $"Argument '{TerminalText.Safe(value)}' not recognized for {option.Name}. " +
-                    $"Use 0x and 16 hex digits, such as {ExampleHash}.");
+                    $"Use 16 hex digits, with or without 0x, such as {ExampleHash}.");
             }
         });
+    }
 
     private static async Task RunAsync(
         string connectionString, string server, string database,

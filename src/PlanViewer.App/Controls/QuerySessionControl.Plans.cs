@@ -161,6 +161,8 @@ public partial class QuerySessionControl : UserControl
         viewer.HostedInSession = true;
         ConnectViewer(viewer, sourceDatabase, origin ?? CurrentOrigin(sourceDatabase ?? _selectedDatabase));
         AttachPlanMetadata(viewer);
+        // Only the Query Store grid and History add a tab this way.
+        viewer.PlanSource = "query-store";
         viewer.OpenInEditorRequested += OnOpenInEditorRequested;
 
         if (!viewer.LoadPlan(planXml, label, queryText))
@@ -487,7 +489,7 @@ public partial class QuerySessionControl : UserControl
 
     private static string GetTabLabel(TabItem tab)
     {
-        if (tab.Header is StackPanel sp && sp.Children.Count > 0 && sp.Children[0] is TextBlock tb)
+        if (tab.Header is StackPanel sp && sp.Children.OfType<TextBlock>().FirstOrDefault() is { } tb)
             return tb.Text ?? "Plan";
         if (tab.Header is string s)
             return s;

@@ -23,7 +23,11 @@ public sealed class McpPlanTools
 {
     [McpServerTool(Name = "list_plans")]
     [Description("Lists all execution plans currently loaded in the application. Returns session IDs, labels, " +
-        "statement counts, warning counts, and source type. Use this first to discover available plans.")]
+        "statement counts, warning counts, and source type (file, pasted, estimated, executed or query-store). " +
+        "Label is the name the app's Compare Plans picker shows. server is where the plan came from, null when unknown. " +
+        "database is the one get_repro_script puts in its USE statement: a Query Store plan's own, else the one the " +
+        "plan's object references name. When the plan names none it is the database the plan was run in. It is null " +
+        "when unknown, or when the plan names several. Use this first to discover available plans.")]
     public static string ListPlans(PlanSessionManager sessionManager)
     {
         var sessions = sessionManager.GetAllSessions();
@@ -251,7 +255,7 @@ public sealed class McpPlanTools
         "estimated_rows is the optimizer's estimate for one execution and actual_rows is the total across every " +
         "execution, so set actual_rows beside expected_rows, the estimate times actual_executions on the inner side " +
         "of a Nested Loops join and the estimate itself everywhere else; expected_rows and actual_executions are null " +
-        "without runtime statistics. On an estimated plan, an operator whose own cost cannot be told (its subtree cost is " +
+        "without runtime statistics, as is every actual and own number: null means the plan did not measure it. On an estimated plan, an operator whose own cost cannot be told (its subtree cost is " +
         "capped at the statement cost, or a child's is) is never ranked; not_ranked_cost_unknown lists it with the reason. " +
         "Useful for quickly finding bottleneck operators.")]
     public static string GetExpensiveOperators(
@@ -319,7 +323,8 @@ public sealed class McpPlanTools
         {
             var resultA = GetAnalysisSnapshot(sessionA);
             var resultB = GetAnalysisSnapshot(sessionB);
-            return ComparisonFormatter.Compare(resultA, resultB, sessionA.Label, sessionB.Label);
+            var labels = PlanSessionManager.ReadLabels([sessionA, sessionB]);
+            return ComparisonFormatter.Compare(resultA, resultB, labels[0], labels[1]);
         }
         catch (Exception ex)
         {
@@ -432,8 +437,7 @@ public sealed class McpPlanTools
             return $"Session '{sessionId}' was closed to make room for newer Query Store plans. " +
                 "Fetch the plan again with get_query_store_top, then use the new session_id.";
 
-        var available = sessionManager.GetAllSessions();
-        if (available.Count == 0)
+        if (sessionManager.SessionCount == 0)
             return "No plans are currently loaded in the application.";
         return $"Session '{sessionId}' not found. Use list_plans to see available sessions.";
     }

@@ -137,7 +137,7 @@ public partial class QuerySessionControl : UserControl
             }
 
             // Replace loading content with the plan viewer
-            var shown = ShowCapturedPlan(loadingTab, planXml, tabLabel, queryText, origin: origin);
+            var shown = ShowCapturedPlan(loadingTab, planXml, tabLabel, queryText, origin: origin, estimated: estimated);
             ReportRun(shown, planType, sw.Elapsed, failure, ct);
         }
         catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct))
@@ -176,7 +176,7 @@ public partial class QuerySessionControl : UserControl
     /// is above this; everything that decides what the user ends up looking at is here.</para>
     /// </summary>
     internal PlanViewerControl ShowCapturedPlan(TabItem planTab, string planXml, string tabLabel, string queryText,
-        string? sourceDatabase = null, PlanOrigin? origin = null)
+        string? sourceDatabase = null, PlanOrigin? origin = null, bool estimated = false)
     {
         var viewer = new PlanViewerControl();
         // Sub-tab of this session: the session's toolbar above it owns the connection (#U5).
@@ -184,6 +184,7 @@ public partial class QuerySessionControl : UserControl
         ConnectViewer(viewer, sourceDatabase, origin ?? CurrentOrigin(sourceDatabase ?? _selectedDatabase));
         AttachPlanMetadata(viewer);
         viewer.OpenInEditorRequested += OnOpenInEditorRequested;
+        viewer.PlanSource = estimated ? "estimated" : "executed";
         viewer.LoadPlan(planXml, tabLabel, queryText);
         var held = (planTab.Content as InputElement)?.IsKeyboardFocusWithin == true;
         planTab.Content = viewer;

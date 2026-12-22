@@ -27,7 +27,7 @@ public static class PlanDatabase
         };
     }
 
-    private static List<string> Names(string? planXml)
+    internal static List<string> Names(string? planXml)
     {
         if (string.IsNullOrEmpty(planXml)) return new List<string>();
 
