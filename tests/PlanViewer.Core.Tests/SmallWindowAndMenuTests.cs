@@ -35,6 +35,8 @@ public class SmallWindowAndMenuTests
                 var tabs = window.FindControl<TabControl>("MainTabControl")!;
                 var save = window.GetLogicalDescendants().OfType<MenuItem>()
                     .Single(item => item.Header as string == "_Save Query...");
+                // Start from no tab, whatever the window restored.
+                tabs.Items.Clear();
                 Assert.False(save.IsEnabled, "no tab is open");
 
                 window.NewQuery_Click(window, new RoutedEventArgs());
@@ -129,7 +131,7 @@ public class SmallWindowAndMenuTests
                 var compare = buttons[2];
                 Assert.False(compare.IsEnabled);
                 var first = ((TabItem)window.FindControl<TabControl>("MainTabControl")!.SelectedItem!);
-                window.LoadPlanFile(PlanPath());
+                window.LoadPlanFile(PlanPath("key_lookup_plan.sqlplan"));
                 window.FindControl<TabControl>("MainTabControl")!.SelectedItem = first;
                 Settle(window);
                 Assert.True(compare.IsEnabled);
@@ -151,7 +153,8 @@ public class SmallWindowAndMenuTests
     private static readonly string[] Commands =
         ["Human Advice", "Robot Advice", "Compare Plans", "Copy Repro", "Run Repro", "Query Store"];
 
-    private static string PlanPath() => Path.Combine(AppContext.BaseDirectory, "Plans", "row_goal_plan.sqlplan");
+    private static string PlanPath(string name = "row_goal_plan.sqlplan") =>
+        Path.Combine(AppContext.BaseDirectory, "Plans", name);
 
     private static void Settle(Window window)
     {

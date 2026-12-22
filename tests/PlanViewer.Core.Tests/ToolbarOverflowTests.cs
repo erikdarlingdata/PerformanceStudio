@@ -107,6 +107,9 @@ public class ToolbarOverflowTests
 
     private static string[] CollapseLabels => CollapseOrder.Select(c => c.Label).ToArray();
 
+    /// <summary>With the two plan verbs, which leave last and only when they do not fit.</summary>
+    private static string[] AllLabels => [.. CollapseLabels, "Est Plan", "Actual Plan"];
+
     /// <summary>
     /// The width Erik actually runs at. At a 1520px row the four trailing commands move into the
     /// menu, in the order they left it, and every button in front of them is exactly where it was
@@ -256,12 +259,14 @@ public class ToolbarOverflowTests
                 // All the way in: everything that may leave has left.
                 window.Width = 700;
                 Settle(window, session.Overflow);
-                Assert.Equal(CollapseLabels, MenuHeaders(session.Overflow));
+                var allIn = MenuHeaders(session.Overflow);
+                Assert.True(allIn.Count >= CollapseLabels.Length);
+                Assert.Equal(AllLabels.Take(allIn.Count), allIn);
 
                 /* Back out again. The menu must only ever shrink from its end, which is what says
                    the restore order is the reverse of the collapse order — walk the widths up and
                    the headers that remain are always a prefix of the order they went in. */
-                var seen = CollapseOrder.Length;
+                var seen = allIn.Count;
                 for (var width = 720.0; width <= 2200; width += 20)
                 {
                     window.Width = width;
@@ -269,7 +274,7 @@ public class ToolbarOverflowTests
 
                     var menu = MenuHeaders(session.Overflow);
                     Assert.True(menu.Count <= seen, $"widening to {width} put a command BACK in the menu");
-                    Assert.Equal(CollapseLabels.Take(menu.Count), menu);
+                    Assert.Equal(AllLabels.Take(menu.Count), menu);
                     Assert.Equal(menu.Count > 0, chevron.IsVisible);
                     seen = menu.Count;
                 }
@@ -546,12 +551,13 @@ public class ToolbarOverflowTests
                 var subTabs = session.FindControl<TabControl>("SubTabControl")!;
                 var subTabsY = subTabs.Bounds.Y;
 
-                /* Connect, the server label, the database picker and the two plan verbs want 746px
-                   between them and cannot be collapsed, so under that the row has to scroll. */
+                /* Connect, the server label and the database picker cannot be collapsed, and a long
+                   status message takes enough of a narrow window that they do not fit either. */
+                session.FindControl<TextBlock>("StatusText")!.Text = new string('x', 80);
                 window.Width = 640;
                 Settle(window, session.Overflow);
 
-                Assert.Equal(CollapseLabels, MenuHeaders(session.Overflow));
+                Assert.Equal(AllLabels, MenuHeaders(session.Overflow));
                 Assert.True(scroll.Extent.Width > scroll.Viewport.Width,
                     $"below the floor the row must still scroll: extent {scroll.Extent.Width} viewport {scroll.Viewport.Width}");
 
