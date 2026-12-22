@@ -34,7 +34,7 @@ public static class CliConnectionResolver
     }
 
     private static string UnknownAuthMessage(string auth) =>
-        $"Unknown auth type: {auth}. Use: {string.Join(", ", AuthTypes)}";
+        $"Unknown auth type: {TerminalText.Safe(auth)}. Use: {string.Join(", ", AuthTypes)}";
 
     /// <summary>Whether a sign-in chosen with --auth takes a login from --login or a .env file.</summary>
     public static bool UsesLogin(string? auth) =>

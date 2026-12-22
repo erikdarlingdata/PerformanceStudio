@@ -83,7 +83,7 @@ public static class PlanAnalysisRunner
             if (value is not null && !OutputFormats.Contains(value.ToLowerInvariant()))
             {
                 result.AddError(
-                    $"Argument '{value}' not recognized for --output. Must be one of: {string.Join(", ", OutputFormats)}");
+                    $"Argument '{TerminalText.Safe(value)}' not recognized for --output. Must be one of: {string.Join(", ", OutputFormats)}");
             }
         });
         return option;

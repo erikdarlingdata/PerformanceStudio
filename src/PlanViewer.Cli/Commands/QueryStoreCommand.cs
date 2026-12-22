@@ -56,7 +56,7 @@ public static class QueryStoreCommand
             if (value is not null && !OrderByValues.Contains(value.ToLowerInvariant()))
             {
                 result.AddError(
-                    $"Argument '{value}' not recognized for --order-by. Must be one of: {string.Join(", ", OrderByValues)}");
+                    $"Argument '{TerminalText.Safe(value)}' not recognized for --order-by. Must be one of: {string.Join(", ", OrderByValues)}");
             }
         });
 
