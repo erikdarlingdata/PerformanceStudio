@@ -360,7 +360,7 @@ public class QueryStoreIntervalIssue1012Tests
             };
             Assert.Equal((At(0), At(1)), history.HistoryRange());
 
-            history.FindControl<Button>("FullHistoryButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            history.FindControl<RadioButton>("FullHistoryButton")!.IsChecked = true;
             Dispatcher.UIThread.RunJobs();
 
             var (start, end) = asked[^1];

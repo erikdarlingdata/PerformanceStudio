@@ -79,14 +79,21 @@
 							<ComboBoxItem Content="Total Memory (MB)" Tag="TotalMemoryMb"/>
 							<ComboBoxItem Content="Executions" Tag="CountExecutions"/>
 						</ComboBox>
-						<StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-							<Button x:Name="RangePeriodButton" Content="Range Period" Click="RangePeriod_Click"
-									Height="28" Padding="16,0" FontSize="12"
-									Theme="{StaticResource AppButton}"/>
-							<Button x:Name="FullHistoryButton" Content="Full History" Click="FullHistory_Click"
-									Height="28" Padding="16,0" FontSize="12"
-									Theme="{StaticResource AppButton}"/>
-						</StackPanel>
+						<!-- No GroupName: an ungrouped pair is grouped by its parent, so two History
+							 views open at once do not clear each other's choice. -->
+						<Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+								CornerRadius="4" ClipToBounds="True" VerticalAlignment="Center">
+							<StackPanel Orientation="Horizontal">
+								<RadioButton x:Name="RangePeriodButton" Content="Range Period"
+											 IsCheckedChanged="Range_IsCheckedChanged"
+											 Height="26" Padding="12,0" FontSize="12"
+											 Theme="{StaticResource SegmentedButton}"/>
+								<RadioButton x:Name="FullHistoryButton" Content="Full History"
+											 IsCheckedChanged="Range_IsCheckedChanged"
+											 Height="26" Padding="12,0" FontSize="12"
+											 Theme="{StaticResource SegmentedButton}"/>
+							</StackPanel>
+						</Border>
 					</StackPanel>
 					<Panel Grid.Column="1" x:Name="StatusSlot">
 						<TextBlock x:Name="StatusText" VerticalAlignment="Center"

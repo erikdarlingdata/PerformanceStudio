@@ -554,7 +554,7 @@ public partial class QuerySessionControl : UserControl
 
         var compareBtn = new Button
         {
-            Content = "Compare",
+            Content = "Compare Plans",
             Height = 32,
             Padding = new Avalonia.Thickness(16, 0),
             FontSize = 12,

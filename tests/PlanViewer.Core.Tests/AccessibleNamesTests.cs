@@ -86,6 +86,7 @@ public class AccessibleNamesTests
                 {
                     Settle(picker);
                     AssertNamed(picker, "Compare Plans");
+                    Assert.Single(picker.GetVisualDescendants().OfType<Button>(), b => Equals(b.Content, "Compare Plans"));
                     picker.Close();
                 }
 

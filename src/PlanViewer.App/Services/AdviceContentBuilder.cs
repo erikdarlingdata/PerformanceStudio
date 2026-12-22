@@ -114,10 +114,10 @@ internal static partial class AdviceContentBuilder
     {
         return analysis != null
             ? BuildCards(analysis, onNodeClick)
-            : BuildFromText(content, analysis, onNodeClick);
+            : BuildFromText(content, onNodeClick);
     }
 
-    private static StackPanel BuildFromText(string content, AnalysisResult? analysis, Action<AdviceNodeLink>? onNodeClick)
+    private static StackPanel BuildFromText(string content, Action<AdviceNodeLink>? onNodeClick)
     {
         var panel = new StackPanel { Margin = new Avalonia.Thickness(4, 0) };
         var lines = content.Split('\n');
@@ -127,8 +127,6 @@ internal static partial class AdviceContentBuilder
         var codeBlockIndent = 0;
         var isStatementText = false;
         var inSubSection = false; // tracks sub-sections within a statement
-        var statementIndex = -1; // tracks which statement we're in (0-based)
-        var needsTriageCard = false; // inject card on next blank line after SQL text
 
         for (int i = 0; i < lines.Length; i++)
         {
@@ -137,19 +135,6 @@ internal static partial class AdviceContentBuilder
             // Empty lines — small spacer
             if (string.IsNullOrWhiteSpace(line))
             {
-                // Inject triage card on the blank line between SQL text and details
-                if (needsTriageCard && analysis != null && statementIndex >= 0
-                    && statementIndex < analysis.Statements.Count)
-                {
-                    var card = CreateTriageSummaryCard(analysis.Statements[statementIndex]);
-                    if (card != null)
-                    {
-                        body.Flush(panel);
-                        panel.Children.Add(card);
-                    }
-                    needsTriageCard = false;
-                }
-
                 // Kept inside the current block: a blank line between a section's lines belongs to
                 // that section, and breaking here would drop a selection boundary in the middle of
                 // what the user is dragging across.
@@ -198,8 +183,6 @@ internal static partial class AdviceContentBuilder
                 if (headerText.StartsWith("Statement"))
                 {
                     isStatementText = true;
-                    statementIndex++;
-                    needsTriageCard = true;
                 }
 
                 continue;
