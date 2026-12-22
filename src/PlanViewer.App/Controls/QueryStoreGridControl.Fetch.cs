@@ -80,6 +80,7 @@ public partial class QueryStoreGridControl : UserControl
         GridEmptyMessage.IsVisible = false;
         _rows.Clear();
         _filteredRows.Clear();
+        _groupedRootRows.Clear();
 
         try
         {

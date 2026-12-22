@@ -279,6 +279,28 @@ public class QueryStoreGridIssue900Tests
         });
     }
 
+    [Fact]
+    public void ASortWhileTheSlicerLoadsBringsNoEarlierGroupsBack()
+    {
+        WithGrid(grid =>
+        {
+            SetField(grid, "_groupByMode", QueryStoreGroupBy.QueryHash);
+            grid.GroupedFetcher = (_, _, _) => Task.FromResult(OneGroup());
+            _ = (Task)Invoke(grid, "FetchPlansForRangeAsync")!;
+            Pump();
+            Assert.Single(Visible(grid));
+
+            grid.TimeSliceFetcher = (_, _) => new TaskCompletionSource<List<QueryStoreTimeSlice>>().Task;
+            Invoke(grid, "Fetch_Click", null, new RoutedEventArgs());
+            Pump();
+            var executions = grid.FindControl<DataGrid>("ResultsGrid")!.Columns
+                .Single(c => c.SortMemberPath == "ExecsSort");
+            ClickHeader(grid, executions);
+
+            Assert.Empty(Visible(grid));
+        });
+    }
+
     // ── A database whose Query Store cannot be read ────────────────────────
 
     [Theory]
