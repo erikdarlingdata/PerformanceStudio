@@ -36,6 +36,21 @@ public class PlanAnalysisIssue917Tests
         Assert.DoesNotContain(top.Warnings, w => w.WarningType == "Parallel Skew");
     }
 
+    /// <summary>The Gather Streams under that Top is parallel, and puts all its rows out on one thread
+    /// as every gather does.</summary>
+    [Fact]
+    public void AGatherStreamsThatFeedsASerialZone_HasNoSkewWarning()
+    {
+        var plan = PlanTestHelper.LoadAndAnalyze("excellent-parallel-spill.sqlplan");
+        var gather = PlanTestHelper.FindNode(PlanTestHelper.FirstStatement(plan).RootNode!, 6)!;
+
+        Assert.True(gather.Parallel);
+        Assert.Single(gather.PerThreadStats, t => t.ThreadId > 0);
+        Assert.True(gather.PerThreadStats.Count > 1);
+
+        Assert.DoesNotContain(gather.Warnings, w => w.WarningType == "Parallel Skew");
+    }
+
     // 2. IO_COMPLETION from a spill
 
     /// <summary>The Sort at node 11 is the only operator that spills, and none read a page from disk.
@@ -67,6 +82,22 @@ public class PlanAnalysisIssue917Tests
     }
 
     // 3. One parallel efficiency
+
+    [Theory]
+    [InlineData(1000, 0, 1000, 1, null)]    // serial
+    [InlineData(1000, 0, 1000, 0, null)]    // no DOP
+    [InlineData(1000, 0, 0, 4, null)]       // no elapsed time
+    [InlineData(0, 0, 1000, 4, null)]       // no CPU time
+    [InlineData(2500, 0, 1000, 4, 50.0)]
+    [InlineData(3500, 1000, 1000, 4, 50.0)] // external waits are not work
+    [InlineData(500, 0, 1000, 4, 0.0)]      // less than one thread's work
+    [InlineData(500, 900, 1000, 4, 0.0)]    // external waits above the CPU time
+    [InlineData(9000, 0, 1000, 4, 100.0)]   // more than the DOP can do
+    public void ParallelEfficiencyIsTheSpeedupAboveOneThread(
+        long cpuMs, long externalWaitMs, long elapsedMs, int dop, double? expected)
+    {
+        Assert.Equal(expected, BenefitScorer.ParallelEfficiencyPercent(cpuMs, externalWaitMs, elapsedMs, dop));
+    }
 
     /// <summary>CPU 76,230 ms over 26,819 ms elapsed at DOP 8 is 26 percent with the memory
     /// allocation waits counted as work, and 23 percent with them taken out.</summary>

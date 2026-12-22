@@ -699,7 +699,7 @@ public static class BenefitScorer
         return category switch
         {
             "I/O" => profile.HasPhysicalReads
-                     || (profile.HasTempDbActivity
+                     || (profile.HasSpill
                          && waitType.Contains("IO_COMPLETION", StringComparison.OrdinalIgnoreCase)),
             "CPU" => profile.HasCpuWork,
             "Parallelism" => profile.IsExchange,
@@ -749,6 +749,7 @@ public static class BenefitScorer
                     IsExchange = node.PhysicalOp == "Parallelism",
                     IsHashOperator = node.PhysicalOp.StartsWith("Hash", StringComparison.OrdinalIgnoreCase),
                     IsSortOperator = node.PhysicalOp.StartsWith("Sort", StringComparison.OrdinalIgnoreCase),
+                    HasSpill = node.Warnings.Any(w => w.SpillDetails != null),
                     HasTempDbActivity = node.Warnings.Any(w => w.SpillDetails != null)
                                      || node.PhysicalOp.Contains("Spool", StringComparison.OrdinalIgnoreCase)
                 });
@@ -801,6 +802,8 @@ public static class BenefitScorer
         public bool IsExchange { get; init; }
         public bool IsHashOperator { get; init; }
         public bool IsSortOperator { get; init; }
+        public bool HasSpill { get; init; }
+        /// <summary>A spill, or a spool, which writes to tempdb without spilling.</summary>
         public bool HasTempDbActivity { get; init; }
     }
 }

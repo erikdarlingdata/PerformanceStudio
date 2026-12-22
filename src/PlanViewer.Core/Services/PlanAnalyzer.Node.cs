@@ -326,7 +326,8 @@ public static partial class PlanAnalyzer
         if (!cfg.IsRuleDisabled(8) && node.PerThreadStats.Count > 1)
         {
             var workerThreads = node.PerThreadStats.Where(t => t.ThreadId > 0).ToList();
-            if (workerThreads.Count < 2) workerThreads = node.PerThreadStats; // fallback
+            // One worker thread has nothing to be skewed against: a Gather Streams above it always puts out its rows on one.
+            if (workerThreads.Count < 2) return;
             var totalRows = workerThreads.Sum(t => t.ActualRows);
             var minRowsForSkew = workerThreads.Count * 1000;
             if (totalRows >= minRowsForSkew)
