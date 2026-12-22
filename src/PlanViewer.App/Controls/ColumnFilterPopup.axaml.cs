@@ -50,6 +50,9 @@ public partial class ColumnFilterPopup : UserControl
         foreach (var (display, _) in _offered)
             OperatorComboBox.Items.Add(display);
         OperatorComboBox.SelectedIndex = 0;
+        ToolTip.SetTip(ValueTextBox, kind == ColumnFilterKind.Number
+            ? "Equals and Not Equals compare the number as the cell shows it."
+            : null);
     }
 
     private FilterOperator SelectedOperator =>

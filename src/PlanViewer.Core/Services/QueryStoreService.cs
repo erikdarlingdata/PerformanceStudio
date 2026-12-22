@@ -262,7 +262,12 @@ FROM sys.database_query_store_options;";
 
         var escapeBrackets = filter?.EscapeBrackets ?? false;
         var escapeSuffix = escapeBrackets ? " ESCAPE '\\'" : "";
-        var queryTextPattern = QueryStoreFilter.BuildQueryTextSearchPattern(filter?.QueryTextSearch, escapeBrackets);
+        /* A plain search has every wildcard escaped, whatever the literal mode says. */
+        var isPlainText = filter?.QueryTextSearchIsPlain ?? false;
+        var queryTextPattern = isPlainText
+            ? QueryStoreFilter.BuildPlainTextSearchPattern(filter?.QueryTextSearch)
+            : QueryStoreFilter.BuildQueryTextSearchPattern(filter?.QueryTextSearch, escapeBrackets);
+        var queryTextEscape = isPlainText ? " ESCAPE '\\'" : escapeSuffix;
         if (queryTextPattern != null)
         {
             filterClauses.Add($@"AND EXISTS (
@@ -271,7 +276,7 @@ FROM sys.database_query_store_options;";
             JOIN sys.query_store_query_text AS qsqt
                 ON qsqt.query_text_id = qsq.query_text_id
             WHERE qsq.query_id = p.query_id
-            AND qsqt.query_sql_text LIKE @filterQueryText{escapeSuffix})");
+            AND qsqt.query_sql_text LIKE @filterQueryText{queryTextEscape})");
             parameters.Add(new SqlParameter("@filterQueryText", queryTextPattern));
         }
         var queryTextNotPattern = QueryStoreFilter.BuildQueryTextSearchPattern(filter?.QueryTextSearchNot, escapeBrackets);

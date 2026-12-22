@@ -99,6 +99,25 @@ public class QueryStoreGroupedSqlTests
         }
     }
 
+    /// <summary>A plain search escapes its own wildcards in every step, and the excluded text stays a
+    /// pattern (#1018).</summary>
+    [Theory]
+    [MemberData(nameof(Modes))]
+    public void PlainTextSearch_IsEscapedInEveryStepAndTheExcludeIsNot(string mode)
+    {
+        var filter = new QueryStoreFilter
+        {
+            QueryTextSearch = "50%_off",
+            QueryTextSearchIsPlain = true,
+            QueryTextSearchNot = "temp[0-9]",
+        };
+        foreach (var step in Steps(SqlFor(mode, filter)))
+        {
+            Assert.Contains(@"LIKE @filterQueryText ESCAPE '\')", step);
+            Assert.Contains("LIKE @filterQueryTextNot)", step);
+        }
+    }
+
     /// <summary>
     /// A threshold is about the group row (#1018): 50 plans of 100 executions are a group of 5,000.
     /// It is a HAVING on the ranking step, and the steps after it keep every plan of a group that passed.

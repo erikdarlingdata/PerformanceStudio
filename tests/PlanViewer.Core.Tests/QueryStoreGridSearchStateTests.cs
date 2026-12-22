@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using Avalonia.Controls;
@@ -113,43 +114,89 @@ public class QueryStoreGridSearchStateTests
 
     // ---- "Search server" on Query Text ----------------------------------------------------------
 
+    /// <summary>
+    /// The column filter matched the grid as plain text, so the server search has no wildcards. The
+    /// box and the state keep the value as typed, and the chip says how it is searched.
+    /// </summary>
     [Theory]
-    [InlineData(FilterOperator.Contains)]
-    [InlineData(FilterOperator.Equals)]
-    public void SearchServerOnQueryTextSendsBracketsAsText(FilterOperator op)
+    [InlineData(FilterOperator.Contains, "[dbo].[Users]", @"%\[dbo\].\[Users\]%")]
+    [InlineData(FilterOperator.Equals, "[dbo].[Users]", @"%\[dbo\].\[Users\]%")]
+    [InlineData(FilterOperator.Contains, "50%", @"%50\%%")]
+    [InlineData(FilterOperator.Contains, @"C:\temp\my_file", @"%C:\\temp\\my\_file%")]
+    public void SearchServerOnQueryTextSearchesTheValueAsWritten(FilterOperator op, string value, string pattern)
     {
         WithGrid(grid =>
         {
-            Promote(grid, "QueryText", op, "[dbo].[Users]");
+            Promote(grid, "QueryText", op, value);
 
-            var filter = ServerFilterOf(grid)!;
-            Assert.Equal("[dbo].[Users]", filter.QueryTextSearch);
-            Assert.True(filter.EscapeBrackets);
-            Assert.True(Literal(grid).IsChecked);
-            Assert.Equal("[dbo].[Users]", Box(grid, "TextSearchBox").Text);
+            Assert.Equal(value, Box(grid, "TextSearchBox").Text);
+            Assert.False(Literal(grid).IsChecked);
             // The chip says it is a contains search, which an "Equals" filter turns into.
-            Assert.Equal("text contains: [dbo].[Users] (literal [ ] _)", TextChip(grid));
+            Assert.Equal($"text contains: {value} (no wildcards)", TextChip(grid));
+            AssertSends(ServerFilterOf(grid)!, pattern);
 
-            // The box, the tick and the chip agree, so Apply sends the same search again.
+            // The box is unchanged, so Apply sends the same search again.
             Apply(grid);
-            Assert.Equal("[dbo].[Users]", ServerFilterOf(grid)!.QueryTextSearch);
-            Assert.True(ServerFilterOf(grid)!.EscapeBrackets);
+            AssertSends(ServerFilterOf(grid)!, pattern);
         });
     }
 
     [Fact]
-    public void SearchServerOnPlainQueryTextLeavesTheTickAlone()
+    public void TickingTheBoxAfterSearchServerDoesNotEscapeTheValueAgain()
     {
         WithGrid(grid =>
         {
-            Promote(grid, "QueryText", FilterOperator.Contains, "Votes");
+            Promote(grid, "QueryText", FilterOperator.Contains, "[dbo].[my_table]");
 
-            Assert.False(Literal(grid).IsChecked);
-            Assert.False(ServerFilterOf(grid)!.EscapeBrackets);
+            Literal(grid).IsChecked = true;
+            Fetch(grid);
+            Apply(grid);
+
+            AssertSends(ServerFilterOf(grid)!, @"%\[dbo\].\[my\_table\]%");
+            Assert.Equal("text contains: [dbo].[my_table] (no wildcards)", TextChip(grid));
         });
     }
 
-    /// <summary>The literal mode covers the excluded text too, so a wildcard there keeps it off.</summary>
+    [Fact]
+    public void ANewValueInTheTextBoxIsAPatternAgain()
+    {
+        WithGrid(grid =>
+        {
+            Promote(grid, "QueryText", FilterOperator.Contains, "[dbo].[Users]");
+
+            Box(grid, "TextSearchBox").Text = "Id[0-9]";
+            Apply(grid);
+
+            Assert.False(ServerFilterOf(grid)!.QueryTextSearchIsPlain);
+            Assert.Equal("text contains: Id[0-9]", TextChip(grid));
+        });
+    }
+
+    /// <summary>A plain search turns no literal mode on, so none is left behind when its chip closes.
+    /// A tick the user made by hand stays.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ClosingASearchServerChipLeavesTheTickAsTheUserSetIt(bool tickedByHand)
+    {
+        WithGrid(grid =>
+        {
+            Literal(grid).IsChecked = tickedByHand;
+            Fetch(grid);
+            Promote(grid, "QueryText", FilterOperator.Contains, "[dbo].[Users]");
+
+            Invoke(grid, "ChipRemove_Click", new Button { Tag = ServerFilterKind.QueryTextSearch }, new RoutedEventArgs());
+            SearchBy(grid, "query-text", "Id[0-9]");
+
+            var filter = ServerFilterOf(grid)!;
+            Assert.Equal(tickedByHand, Literal(grid).IsChecked);
+            Assert.Equal(tickedByHand, filter.EscapeBrackets);
+            Assert.False(filter.QueryTextSearchIsPlain);
+            Assert.Equal(tickedByHand ? "text contains: Id[0-9] (literal [ ] _)" : "text contains: Id[0-9]", TextChip(grid));
+        });
+    }
+
+    /// <summary>A plain search says nothing about the excluded text, which may use wildcards.</summary>
     [Fact]
     public void APlainSearchDoesNotChangeWhatAWildcardExcludeMeans()
     {
@@ -160,7 +207,8 @@ public class QueryStoreGridSearchStateTests
 
         var filter = state.BuildFilter()!;
         Assert.False(filter.EscapeBrackets);
-        Assert.Equal("[[]dbo].[[]my[_]table]", filter.QueryTextSearch);
+        var parameters = QueryStoreService.BuildTopPlansSql(25, "cpu", 24, filter, null, null).Parameters;
+        Assert.Equal("%temp[0-9]%", parameters.Single(p => p.ParameterName == "@filterQueryTextNot").Value);
     }
 
     // ---- "Search server" and the column's older filter ------------------------------------------
@@ -176,10 +224,13 @@ public class QueryStoreGridSearchStateTests
     {
         WithGrid(grid =>
         {
+            // Grouped by query hash, as the grid starts, the id and hash buttons read "▽" whatever is filtered.
+            SetField(grid, "_groupByMode", QueryStoreGroupBy.None);
             Invoke(grid, "EnsureFilterPopup");
             Invoke(grid, "OnFilterApplied", null, new FilterAppliedEventArgs { FilterState = Typed(columnId, op, applied) });
             var active = (Dictionary<string, ColumnFilterState>)GetField(grid, "_activeFilters")!;
             Assert.True(active.ContainsKey(columnId));
+            Assert.NotEqual("▽", ((TextBlock)FilterButton(grid, columnId).Content!).Text);
 
             Promote(grid, columnId, op, searched);
 
@@ -207,20 +258,24 @@ public class QueryStoreGridSearchStateTests
 
     [Theory]
     // 12.3456 ms reads "12.3".
-    [InlineData("AvgCpu", "12.3")]
-    [InlineData("AvgDuration", "12.3")]
+    [InlineData("en-US", "AvgCpu", "12.3")]
+    [InlineData("en-US", "AvgDuration", "12.3")]
     // Totals in ms have no decimals: 1234.5678 ms reads "1,235".
-    [InlineData("TotalCpu", "1235")]
-    [InlineData("TotalDuration", "1,235")]
+    [InlineData("en-US", "TotalCpu", "1235")]
+    [InlineData("en-US", "TotalDuration", "1,235")]
     // 1,000 pages are 7.8125 MB and read "7.8".
-    [InlineData("TotalMemory", "7.8")]
-    [InlineData("AvgMemory", "7.8")]
+    [InlineData("en-US", "TotalMemory", "7.8")]
+    [InlineData("en-US", "AvgMemory", "7.8")]
     // Averages of counts have no decimals.
-    [InlineData("AvgReads", "46")]
-    [InlineData("Executions", "3")]
-    public void EqualsMatchesTheNumberTheCellShows(string columnId, string shown)
+    [InlineData("en-US", "AvgReads", "46")]
+    [InlineData("en-US", "Executions", "3")]
+    // A comma decimal: the cell reads "12,3" and "1.235", and so does what is typed.
+    [InlineData("de-DE", "AvgCpu", "12,3")]
+    [InlineData("de-DE", "TotalDuration", "1.235")]
+    [InlineData("de-DE", "AvgMemory", "7,8")]
+    public void EqualsMatchesTheNumberTheCellShows(string culture, string columnId, string shown)
     {
-        WithGrid(grid =>
+        WithGrid(grid => InCulture(culture, () =>
         {
             var row = new QueryStoreRow(new QueryStorePlan
             {
@@ -238,13 +293,13 @@ public class QueryStoreGridSearchStateTests
 
             Assert.True(Matches(grid, row, columnId, FilterOperator.Equals, shown), $"Equals {shown}");
             Assert.False(Matches(grid, row, columnId, FilterOperator.NotEquals, shown), $"Not Equals {shown}");
-        });
+        }));
     }
 
     [Fact]
     public void EqualsStillTellsNumbersApartAndARangeComparesTheValue()
     {
-        WithGrid(grid =>
+        WithGrid(grid => InCulture("en-US", () =>
         {
             var row = new QueryStoreRow(new QueryStorePlan { AvgCpuTimeUs = 12345.6 }, new ServerUtcOffset());
 
@@ -255,6 +310,24 @@ public class QueryStoreGridSearchStateTests
             var tiny = new QueryStoreRow(new QueryStorePlan { AvgCpuTimeUs = 3 }, new ServerUtcOffset());
             Assert.True(Matches(grid, tiny, "AvgCpu", FilterOperator.Equals, "0.003"));
             Assert.False(Matches(grid, tiny, "AvgCpu", FilterOperator.Equals, "0"));
+        }));
+    }
+
+    // ---- the filter popup -----------------------------------------------------------------------
+
+    [Fact]
+    public void ANumberColumnSaysWhatEqualsCompares()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var popup = new ColumnFilterPopup();
+            var value = popup.FindControl<TextBox>("ValueTextBox")!;
+
+            popup.Initialize("AvgCpu", "Avg CPU (ms)", null, canSearchServer: true);
+            Assert.Equal("Equals and Not Equals compare the number as the cell shows it.", ToolTip.GetTip(value));
+
+            popup.Initialize("QueryText", "Query Text", null, canSearchServer: true);
+            Assert.Null(ToolTip.GetTip(value));
         });
     }
 
@@ -272,6 +345,28 @@ public class QueryStoreGridSearchStateTests
         try { test(grid); }
         finally { grid.CancelFetch(); }
     });
+
+    /// <summary>What the flat fetch sends for the query-text search.</summary>
+    private static void AssertSends(QueryStoreFilter filter, string pattern)
+    {
+        var (sql, parameters) = QueryStoreService.BuildTopPlansSql(25, "cpu", 24, filter, null, null);
+        Assert.Contains(@"LIKE @filterQueryText ESCAPE '\'", sql);
+        Assert.Equal(pattern, parameters.Single(p => p.ParameterName == "@filterQueryText").Value);
+    }
+
+    private static void InCulture(string name, Action test)
+    {
+        var saved = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(name);
+        try
+        {
+            test();
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = saved;
+        }
+    }
 
     private static ColumnFilterState Typed(string columnId, FilterOperator op, string value) =>
         new() { ColumnName = columnId, Operator = op, Value = value };

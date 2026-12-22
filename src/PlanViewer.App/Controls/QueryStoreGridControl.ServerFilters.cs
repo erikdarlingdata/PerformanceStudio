@@ -55,7 +55,10 @@ public partial class QueryStoreGridControl : UserControl
         _serverFilterState.SetMinExecutions(minExecutions);
         _serverFilterState.SetMinCpuMs(minCpuMs);
         _serverFilterState.SetMinDurationMs(minDurationMs);
-        _serverFilterState.SetQueryTextSearch(TextSearchBox.Text);
+        /* The box shows a "Search server" value as it was typed. Left unchanged, it is still that
+           search, with no wildcards in it. Anything else in the box is read as a pattern. */
+        if (TextSearchBox.Text?.Trim() != _serverFilterState.QueryTextSearch)
+            _serverFilterState.SetQueryTextSearch(TextSearchBox.Text);
         _serverFilterState.SetQueryTextSearchNot(TextExcludeBox.Text);
         _serverFilterState.SetEscapeBrackets(EscapeBracketsBox.IsChecked == true);
         _serverFilterState.SetIncludeQueryIds(includeQueryIds);
@@ -327,22 +330,16 @@ public partial class QueryStoreGridControl : UserControl
 
     /// <summary>
     /// Commits a query text search from "Search by" or "Search server". The search lives in
-    /// <see cref="_serverFilterState"/>, and the panel's box and tick box show it, so a later
-    /// "Apply &amp; Fetch" sends it again. "Search by" text is a LIKE pattern. A column filter's value
-    /// matched the grid as plain text, and <paramref name="plainText"/> searches for it that way.
+    /// <see cref="_serverFilterState"/> and the panel's box shows it, so a later "Apply &amp; Fetch"
+    /// sends it again. "Search by" text is a LIKE pattern. A column filter's value matched the grid
+    /// as plain text, and <paramref name="plainText"/> searches for it that way.
     /// </summary>
     private void SetTextSearch(string text, bool plainText = false)
     {
         if (plainText)
-        {
-            _serverFilterState.SetEscapeBrackets(EscapeBracketsBox.IsChecked == true);
             _serverFilterState.SetPlainQueryTextSearch(text);
-            EscapeBracketsBox.IsChecked = _serverFilterState.EscapeBrackets;
-        }
         else
-        {
             _serverFilterState.SetQueryTextSearch(text);
-        }
         TextSearchBox.Text = _serverFilterState.QueryTextSearch ?? "";
     }
 
