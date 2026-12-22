@@ -91,6 +91,7 @@ public class QueryStoreIntervalIssue1012Tests
     [InlineData(48.5, "QF_48", 0)]
     [InlineData(71.5, "QF_24", 48)]
     [InlineData(5000, "QF_24", 48)] // old data: counted back from its end
+    [InlineData(-100, "QF_24", 48)] // a clock before the last bucket is not used
     public void AQuickRangeCountsBackFromTheCurrentHourNotFromTheOpenDaysEnd(double now, string button, int from) =>
         WithSlicer([Bucket(0, 1440), Bucket(24, 1440), Bucket(48, 1440)], slicer =>
         {

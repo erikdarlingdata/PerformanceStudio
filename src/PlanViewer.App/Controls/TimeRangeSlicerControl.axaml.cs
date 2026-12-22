@@ -464,7 +464,9 @@ public partial class TimeRangeSlicerControl : UserControl
     {
         var end = EndOf(_data.Count - 1);
         var hourEnd = CurrentHourEnd();
-        if (hourEnd < end)
+        /* Only a last bucket that is still open ends after now. A clock that reads earlier than its
+           start says nothing about it. */
+        if (hourEnd < end && hourEnd > _data[^1].IntervalStartUtc)
             end = hourEnd;
         return SnapToBuckets(GetNormFromDateTime(end.AddHours(-hours)), 1.0, _data.Count).Start;
     }
