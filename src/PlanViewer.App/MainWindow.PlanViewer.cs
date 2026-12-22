@@ -545,6 +545,8 @@ public partial class MainWindow : Window
                database picker disabled and empty under a green server label. The dialog already
                enumerated the databases this login can see. */
             actualViewer.AdoptConnection(dialog.ResultConnection, database, dialog.ResultDatabases);
+            actualViewer.PlanSource = "executed";
+            actualViewer.RunDatabase = database;
             actualViewer.LoadPlan(actualPlanXml, "Actual Plan", queryText);
             if (failure != null)
                 actualViewer.ShowRunMessage(failure, isError: true);

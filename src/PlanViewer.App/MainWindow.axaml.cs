@@ -1059,6 +1059,37 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>The Compare Plans picker's name for a plan in a query tab.</summary>
+    private static string SessionPlanLabel(string sessionLabel, string planLabel) => $"{sessionLabel} > {planLabel}";
+
+    /// <summary>
+    /// The picker's name for <paramref name="viewer"/>'s plan, also for one in a detached window,
+    /// which the picker does not list and whose window title stands for the tab. Null while the
+    /// viewer is in no tab and no window.
+    /// </summary>
+    internal static string? PickerLabelFor(PlanViewerControl viewer)
+    {
+        if (viewer.FindLogicalAncestorOfType<QuerySessionControl>() is { } session)
+        {
+            var planLabel = HomeLabel(viewer);
+            var sessionLabel = HomeLabel(session);
+            return planLabel == null || sessionLabel == null ? null : SessionPlanLabel(sessionLabel, planLabel);
+        }
+
+        return HomeLabel(viewer);
+    }
+
+    /// <summary>The header of the nearest tab around <paramref name="content"/>, or its window's title.</summary>
+    private static string? HomeLabel(Control content)
+    {
+        for (var parent = content.GetLogicalParent(); parent != null; parent = parent.GetLogicalParent())
+        {
+            if (parent is TabItem tab) return GetTabLabel(tab);
+            if (parent is Window window) return window is MainWindow ? null : window.Title;
+        }
+        return null;
+    }
+
     internal List<(string label, PlanViewerControl viewer)> CollectAllPlanTabs()
     {
         var entries = new List<(string label, PlanViewerControl viewer)>();
@@ -1084,7 +1115,7 @@ public partial class MainWindow : Window
                 var sessionLabel = GetTabLabel(tab);
                 foreach (var (planLabel, viewer) in session.GetPlanTabs())
                 {
-                    entries.Add(($"{sessionLabel} > {planLabel}", viewer));
+                    entries.Add((SessionPlanLabel(sessionLabel, planLabel), viewer));
                 }
             }
         }

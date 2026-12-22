@@ -498,6 +498,9 @@ public sealed class PlanOperations
             var statementText = Truncate(statement.StatementText, 100);
             VisitOperators(statement.OperatorTree, cancellationToken, node =>
             {
+                // The statement at the top of the tree (node_id -1) is not an operator (#941).
+                if (node.NodeId < 0)
+                    return;
                 var candidate = new RankedOperator(node, statementText);
                 hasActuals |= node.ActualElapsedMs > 0;
                 if (IsEligibleForOwnTimeRanking(node))
@@ -525,14 +528,14 @@ public sealed class PlanOperations
                 EstimatedCost = item.Node.EstimatedCost,
                 EstimatedRows = item.Node.EstimatedRows,
                 ExpectedRows = item.Node.ExpectedRows,
-                ActualRows = item.Node.ActualRows ?? 0,
+                ActualRows = item.Node.ActualRows,
                 ActualExecutions = item.Node.ActualExecutions,
-                ActualElapsedMs = item.Node.ActualElapsedMs ?? 0,
-                ActualCpuMs = item.Node.ActualCpuMs ?? 0,
-                OwnElapsedMs = item.Node.OwnElapsedMs ?? 0,
-                OwnCpuMs = item.Node.OwnCpuMs ?? 0,
-                LogicalReads = item.Node.ActualLogicalReads ?? 0,
-                PhysicalReads = item.Node.ActualPhysicalReads ?? 0,
+                ActualElapsedMs = item.Node.ActualElapsedMs,
+                ActualCpuMs = item.Node.ActualCpuMs,
+                OwnElapsedMs = item.Node.OwnElapsedMs,
+                OwnCpuMs = item.Node.OwnCpuMs,
+                LogicalReads = item.Node.ActualLogicalReads,
+                PhysicalReads = item.Node.ActualPhysicalReads,
                 ObjectName = useBareObjectNames ? item.Node.BareObjectName : item.Node.ObjectName,
                 Statement = item.Statement
             }).ToList(),
@@ -853,6 +856,8 @@ public sealed class PlanOperations
         SessionId = session.SessionId,
         Label = session.Label,
         Source = session.Source,
+        Server = session.ConnectionInfo,
+        Database = session.OriginDatabase ?? session.DatabaseName,
         StatementCount = session.StatementCount,
         WarningCount = session.WarningCount,
         CriticalWarningCount = session.CriticalWarningCount,

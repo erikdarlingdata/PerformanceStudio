@@ -524,6 +524,31 @@ public partial class PlanViewerControl : UserControl
     public string? SourceDatabase { get; set; }
 
     /// <summary>
+    /// Where this tab's plan came from, as list_plans says it: file, pasted, estimated, executed
+    /// or query-store (#941). Set before <see cref="LoadPlan"/>.
+    /// </summary>
+    internal string PlanSource { get; set; } = "file";
+
+    /// <summary>
+    /// The database a run from a plan tab of its own ran in. Such a tab has no <see cref="Origin"/>.
+    /// </summary>
+    internal string? RunDatabase { get; set; }
+
+    /// <summary>
+    /// The name the Compare Plans picker shows for this tab, or null while it is in no tab. The
+    /// tabs belong to the UI thread and MCP calls arrive on others, so the read is made there.
+    /// A UI thread that does not answer gives null, and the name set at load stands.
+    /// </summary>
+    private string? CurrentPickerLabel()
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+            return MainWindow.PickerLabelFor(this);
+
+        var read = Dispatcher.UIThread.InvokeAsync(() => MainWindow.PickerLabelFor(this));
+        return read.GetTask().Wait(TimeSpan.FromSeconds(2)) ? read.Result : null;
+    }
+
+    /// <summary>
     /// Whether this viewer is living as a sub-tab inside a query session, rather than as a
     /// top-level tab of its own.
     ///
@@ -848,12 +873,17 @@ public partial class PlanViewerControl : UserControl
                 CountNodeWarnings(s.RootNode, ref warningCount, ref criticalCount);
         }
 
-        const string sessionSource = "file";
+        /* #941: a plan from a file or a paste came from no server this app knows of, whatever
+           the toolbar is later connected to, so only the other sources name one. */
+        var fromServer = PlanSource is not ("file" or "pasted");
         PlanSessionManager.Instance.Register(new PlanViewer.Core.Models.PlanSession
         {
             SessionId = _mcpSessionId,
             Label = label,
-            Source = sessionSource,
+            LabelSource = CurrentPickerLabel,
+            Source = PlanSource,
+            ConnectionInfo = fromServer ? Origin?.Connection.ServerName ?? PlanConnection?.ServerName : null,
+            OriginDatabase = fromServer ? Origin?.Database ?? RunDatabase : null,
             Plan = _currentPlan,
             QueryText = queryText,
             DatabaseName = SourceDatabase,

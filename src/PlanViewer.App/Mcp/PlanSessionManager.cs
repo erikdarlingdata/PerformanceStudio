@@ -147,6 +147,8 @@ public sealed class PlanSessionManager : IPlanCatalog
             SessionId = session.SessionId,
             Label = session.Label,
             Source = session.Source,
+            Server = session.ConnectionInfo,
+            Database = session.OriginDatabase ?? session.DatabaseName,
             StatementCount = session.StatementCount,
             WarningCount = session.WarningCount,
             CriticalWarningCount = session.CriticalWarningCount,
