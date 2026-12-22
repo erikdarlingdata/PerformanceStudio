@@ -72,6 +72,12 @@ internal sealed class FakeSqlServer(string version) : DbConnection
     public (string Text, CancellationTokenSource Source, int Number)? CancelOn { get; init; }
 
     public List<(string Name, string Value, string? Secondary)> ScopedRows { get; } = new();
+    /// <summary>The parts of the object's base name, when it is a synonym.</summary>
+    public (string? Database, string? Schema, string? Name) SynonymBase { get; init; }
+
+    /// <summary>The synonym is gone by the time its base name is read.</summary>
+    public bool SynonymDropped { get; init; }
+
     public List<string> Queries { get; } = new();
     public string LastQuery => Queries.Count > 0 ? Queries[^1] : "";
 
@@ -97,7 +103,15 @@ internal sealed class FakeSqlServer(string version) : DbConnection
 
         /* The object's own row, which names the columns the feature query names too. */
         if (query.Contains("object_type = RTRIM(o.type)"))
-            return new DataTableReader(Named(("database_name", "db"), ("object_type", ObjectType)));
+            return new DataTableReader(Named(("database_name", "db"), ("object_type", ObjectType),
+                ("synonym_base", ObjectType == "SN" ? "[base]" : null)));
+
+        if (query.Contains("PARSENAME(sn.base_object_name") && SynonymDropped)
+            return new DataTableReader(new DataTable());
+
+        if (query.Contains("PARSENAME(sn.base_object_name"))
+            return new DataTableReader(Named(("server_name", null), ("database_name", SynonymBase.Database),
+                ("schema_name", SynonymBase.Schema), ("object_name", SynonymBase.Name)));
 
         if (query.Contains("@@SERVERNAME"))
             results.Add(Table(["TESTSERVER", "16.0.4000.1", "RTM", "Developer Edition (64-bit)"]));

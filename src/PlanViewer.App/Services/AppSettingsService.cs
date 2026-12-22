@@ -27,6 +27,12 @@ internal sealed class AppSettingsService
     private static AppSettings? _cached;
 
     /// <summary>
+    /// The settings file's last write time and length when this process last had its recent plans:
+    /// at a load, at a reload, and after a save that found no other write. Null when unknown.
+    /// </summary>
+    private static (DateTime Written, long Length)? _seen;
+
+    /// <summary>
     /// Set by <see cref="Load"/> when <see cref="SettingsPath"/> exists but could not even be
     /// read (locked, permissions) — as opposed to missing, or present but unparseable, both of
     /// which are fine to overwrite. <see cref="Save"/> consults this so a transient read failure
@@ -110,6 +116,7 @@ internal sealed class AppSettingsService
         // new one hasn't been read yet, let alone failed to read.
         _cached = null;
         _baseline = null;
+        _seen = null;
         _saveBlocked = false;
         _savedTabsUnknown = false;
     }
@@ -119,6 +126,10 @@ internal sealed class AppSettingsService
     /// <see cref="Save"/>, as JSON. Save writes only what differs from it.
     /// </summary>
     private static string? _baseline;
+
+    /// <summary>The recent plans of <see cref="_baseline"/>, kept so that
+    /// <see cref="ReloadRecentPlans"/> does not parse it to compare them.</summary>
+    private static List<string> _baselinePlans = new();
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -156,6 +167,8 @@ internal sealed class AppSettingsService
 
         try
         {
+            // Before the read, so that a write during it is read again.
+            var stamp = FileStamp();
             var outcome = SettingsFileStore.Read<AppSettings>(
                 SettingsPath,
                 nameof(AppSettingsService),
@@ -197,6 +210,9 @@ internal sealed class AppSettingsService
                over in memory at each start until a palette edit writes it. Before the
                migrations, which move data to new places and have to be written. */
             _baseline = JsonSerializer.Serialize(settings, JsonOptions);
+            // A file with "recent_plans": null leaves no list to copy.
+            _baselinePlans = [.. settings.RecentPlans ?? []];
+            _seen = stamp;
 
             // Settings written before the open-tab list held queries use the old key.
             // Ahead of MigrateFormatSettings, which can Save mid-load and would otherwise
@@ -252,7 +268,8 @@ internal sealed class AppSettingsService
     /// does not know about, a newer version's settings, stays too. A list, such as the colours,
     /// and a nested object, such as format_options, each count as one setting: when both
     /// instances edit one, the last writer's stays, also when they edited different format
-    /// options. A running instance does not reload what the other one saved.</para>
+    /// options. Of what the other one saved, a running instance reads only the recent plans again
+    /// (<see cref="ReloadRecentPlans"/>).</para>
     ///
     /// <para>The recent plans are merged entry by entry: see <see cref="MergeRecentPlans"/>.</para>
     ///
@@ -273,12 +290,14 @@ internal sealed class AppSettingsService
 
         try
         {
-            if (WriteChanges(settings, _baseline) is { } written)
+            if (WriteChanges(settings, _baseline, out var seen) is { } written)
             {
+                _seen = seen;
                 // This process's own values, not the merged file: a value the other instance
                 // changed would otherwise look like a change of this one at the next save, and
                 // be put back.
                 _baseline = written;
+                _baselinePlans = [.. settings.RecentPlans ?? []];
                 _cached = settings;
             }
         }
@@ -294,19 +313,103 @@ internal sealed class AppSettingsService
     /// or null when nothing was written. The baseline is a parameter so that a test can be two
     /// copies of the app at once.
     /// </summary>
-    internal static string? WriteChanges(AppSettings settings, string? baseline)
+    internal static string? WriteChanges(AppSettings settings, string? baseline) =>
+        WriteChanges(settings, baseline, out _);
+
+    /// <summary>
+    /// <paramref name="seen"/> is what <see cref="_seen"/> becomes when the writer is this process:
+    /// the written file's stamp, or null when another copy had written since, because what it wrote
+    /// is now in the file and not in <paramref name="settings"/>. Null too without the settings
+    /// lock, where another copy can write between the stamp and the read.
+    /// </summary>
+    private static string? WriteChanges(AppSettings settings, string? baseline, out (DateTime, long)? seen)
     {
+        seen = null;
         var current = JsonSerializer.Serialize(settings, JsonOptions);
         Directory.CreateDirectory(SettingsDir);
 
         using var held = TryLockForSave();
+        var untouched = FileStamp() == _seen;
         if (!TryReadForSave(out var onDisk))
             return null;
 
         AtomicFile.WriteAllText(
             SettingsPath, ContentToWrite(onDisk, current, baseline, settings.RecentPlanChanges));
         settings.RecentPlanChanges.Clear();
+        if (untouched && held != null)
+            seen = FileStamp();
         return current;
+    }
+
+    /// <summary>
+    /// Replaces the recent plans with the list on disk, which another instance may have changed.
+    /// A change of this process that no save has written yet is saved first; while it cannot be,
+    /// the list stays as it is. So does a list that cannot be read. A file with the last write time
+    /// and length it had when this process last had its list is not read: this runs on each
+    /// opening of the File menu and each filling of a query tab's empty state. True when the list
+    /// changed.
+    /// </summary>
+    public static bool ReloadRecentPlans(AppSettings settings)
+    {
+        if (_baseline == null)
+            return false;
+
+        bool Pending() => settings.RecentPlanChanges.Opened.Count > 0
+            || !settings.RecentPlans.SequenceEqual(_baselinePlans);
+
+        if (Pending())
+        {
+            Save(settings);
+            if (Pending())
+                return false;
+        }
+
+        var stamp = FileStamp();
+        if (stamp != null && stamp == _seen)
+            return false;
+
+        try
+        {
+            if (ParseSettingsObject(File.ReadAllText(SettingsPath))?["recent_plans"] is not JsonArray onDisk)
+                return false;
+
+            var read = onDisk.Select(n => (string?)n).OfType<string>().ToList();
+            _seen = stamp;
+            if (read.SequenceEqual(settings.RecentPlans))
+                return false;
+
+            settings.RecentPlans.Clear();
+            settings.RecentPlans.AddRange(read);
+
+            // Seen now, so the next save does not take these for changes of its own.
+            var baseline = JsonNode.Parse(_baseline)!.AsObject();
+            baseline["recent_plans"] = JsonSerializer.SerializeToNode(read);
+            _baseline = baseline.ToJsonString(JsonOptions);
+            _baselinePlans = read;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Debug.WriteLine($"AppSettings: failed to read the recent plans again: {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>The settings file's last write time and length, a link's from its target. Null
+    /// when there is no file to ask.</summary>
+    private static (DateTime, long)? FileStamp()
+    {
+        try
+        {
+            var file = new FileInfo(SettingsPath);
+            if (file.LinkTarget != null)
+                file = file.ResolveLinkTarget(returnFinalTarget: true) as FileInfo ?? file;
+            return file.Exists ? (file.LastWriteTimeUtc, file.Length) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     /// <summary>The file whose open handle is the settings lock. It holds nothing and stays.</summary>
@@ -602,7 +705,8 @@ internal sealed class AppSettingsService
 
 /// <summary>
 /// What adding recent plans did that the list itself does not show, kept for the next save's
-/// merge: see <see cref="AppSettingsService.Save"/>.
+/// merge: see <see cref="AppSettingsService.Save"/>. Two plain sets with no lock: the app uses
+/// them from the UI thread only.
 /// </summary>
 internal sealed class RecentPlanChanges
 {

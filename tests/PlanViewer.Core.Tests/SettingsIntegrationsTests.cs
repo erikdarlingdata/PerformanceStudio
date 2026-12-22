@@ -712,7 +712,8 @@ public class SettingsIntegrationsTests
             .Where(row => row.Children.Count >= 2
                        && row.Children[0] is TextBlock caption
                        && caption.Text == label)
-            .Select(row => row.Children[1])
+            // A number box sits in a panel with its limit note.
+            .Select(row => row.Children[1] is StackPanel beside && beside.Children[0] is NumericUpDown box ? box : row.Children[1])
             .OfType<T>()
             .First();
 

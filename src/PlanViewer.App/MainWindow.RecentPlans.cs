@@ -34,6 +34,16 @@ public partial class MainWindow : Window
     internal IReadOnlyList<string> RecentPlans => _appSettings.RecentPlans;
 
     /// <summary>
+    /// Takes what another running copy has added, removed or cleared since, and rebuilds the
+    /// menu when that changed the list (#970).
+    /// </summary>
+    internal void ReadRecentPlansAgain()
+    {
+        if (AppSettingsService.ReloadRecentPlans(_appSettings))
+            RebuildRecentPlansMenu();
+    }
+
+    /// <summary>
     /// Adds a file path to the recent plans list, saves settings, and rebuilds the menu.
     /// </summary>
     private void TrackRecentPlan(string filePath)

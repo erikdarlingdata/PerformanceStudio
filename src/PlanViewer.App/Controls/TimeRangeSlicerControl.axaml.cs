@@ -151,6 +151,9 @@ public partial class TimeRangeSlicerControl : UserControl
         _data = QueryStoreTimeline.FillGaps(data, d => d.IntervalStartUtc,
             start => new QueryStoreTimeSlice { IntervalStartUtc = start }, _stepAt);
         _metric = metric;
+        /* With one bucket no other range can be picked. A button that lit anyway changed what the
+           next load selected (#970). */
+        QuickFilterPanel.IsEnabled = _data.Count != 1;
 
         /* A selection that came from a preset (24h, 7d, ...) is not a range to keep: it is a window
            that ends "now", and a refresh that maps the old instants into the new buckets leaves its
