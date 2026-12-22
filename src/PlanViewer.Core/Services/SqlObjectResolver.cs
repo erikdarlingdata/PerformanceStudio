@@ -130,6 +130,14 @@ public static class SqlObjectResolver
     }
 
     /// <summary>
+    /// A method of the xml type on a column (<c>t.x.value(...)</c>) parses as a function in a schema
+    /// named after the column. SQL Server takes the method names in lower case only. A user's own
+    /// function with exactly one of these names is taken for the method.
+    /// </summary>
+    private static bool IsXmlMethod(Identifier? name) =>
+        name?.Value is "value" or "query" or "exist" or "modify" or "nodes";
+
+    /// <summary>
     /// Walks the AST to find the object reference whose token span covers the given offset.
     /// </summary>
     private sealed class ObjectAtOffsetVisitor : TSqlFragmentVisitor
@@ -153,7 +161,7 @@ public static class SqlObjectResolver
            one, so a bare name is a built-in and has no definition to show. */
         public override void Visit(FunctionCall node)
         {
-            if (node.CallTarget is MultiPartIdentifierCallTarget target)
+            if (node.CallTarget is MultiPartIdentifierCallTarget target && !IsXmlMethod(node.FunctionName))
             {
                 if (CoversIdentifier(target.MultiPartIdentifier, _offset) ||
                     CoversToken(node.FunctionName, _offset))
@@ -165,7 +173,7 @@ public static class SqlObjectResolver
 
         public override void Visit(SchemaObjectFunctionTableReference node)
         {
-            if (Covers(node.SchemaObject, _offset))
+            if (Covers(node.SchemaObject, _offset) && !IsXmlMethod(node.SchemaObject.BaseIdentifier))
             {
                 Result = FromSchemaObjectName(node.SchemaObject, SqlObjectKind.Function);
             }
@@ -205,7 +213,8 @@ public static class SqlObjectResolver
 
         public override void Visit(SchemaObjectFunctionTableReference node)
         {
-            Add(FromSchemaObjectName(node.SchemaObject, SqlObjectKind.Function));
+            if (!IsXmlMethod(node.SchemaObject.BaseIdentifier))
+                Add(FromSchemaObjectName(node.SchemaObject, SqlObjectKind.Function));
         }
 
         public override void Visit(ExecutableProcedureReference node)
