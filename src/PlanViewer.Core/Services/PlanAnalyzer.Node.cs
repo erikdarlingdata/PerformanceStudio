@@ -73,8 +73,9 @@ public static partial class PlanAnalyzer
         // Rule 1: Filter operators — rows survived the tree just to be discarded
         // Quantify the impact by summing child subtree cost (reads, CPU, time).
         // Suppress when the filter's child subtree is trivial (low I/O, fast, cheap).
+        // #811: a startup-expression Filter tests no rows. It decides once whether the branch below runs.
         if (!cfg.IsRuleDisabled(1) && node.PhysicalOp == "Filter" && !string.IsNullOrEmpty(node.Predicate)
-            && node.Children.Count > 0)
+            && node.Children.Count > 0 && !node.StartupExpression)
         {
             // Gate: skip trivial filters based on actual stats or estimated cost
             bool isTrivial;
@@ -486,8 +487,10 @@ public static partial class PlanAnalyzer
             {
                 "Implicit conversion (CONVERT_IMPLICIT)" =>
                     "Implicit conversion (CONVERT_IMPLICIT) prevents an index seek. Match the parameter or variable data type to the column data type.",
+                /* #811: "OR col IS NULL" returns every NULL row, so it matches the ISNULL predicate only
+                   when the compared value is the replacement value. */
                 "ISNULL/COALESCE wrapping column" =>
-                    "ISNULL/COALESCE wrapping a column prevents an index seek. Rewrite the predicate to avoid wrapping the column, e.g. use \"WHERE col = @val OR col IS NULL\" instead of \"WHERE ISNULL(col, '') = @val\".",
+                    "ISNULL/COALESCE wrapping a column prevents an index seek. Rewrite the predicate so the column stands alone. For \"WHERE ISNULL(col, '') = @val\", \"WHERE col = @val\" returns the same rows for any @val other than '', the replacement value. \"OR col IS NULL\" is needed only when @val equals the replacement: \"WHERE col = @val OR (col IS NULL AND @val = '')\" is right for every value.",
                 "Leading wildcard LIKE pattern" =>
                     "Leading wildcard LIKE prevents an index seek: SQL Server must scan every row. If substring search performance is critical, consider a full-text index or a trigram-based approach.",
                 "CASE expression in predicate" =>
@@ -647,6 +650,7 @@ public static partial class PlanAnalyzer
         // be a better fit.
         var isBareScanCandidate = (node.PhysicalOp == "Clustered Index Scan" || node.PhysicalOp == "Table Scan")
             && !node.Lookup
+            && IsRowstoreScan(node) // #811: a columnstore scan carries the same operator name
             && string.IsNullOrEmpty(node.Predicate)
             && !string.IsNullOrEmpty(node.OutputColumns);
         if (!cfg.IsRuleDisabled(34) && isBareScanCandidate)
@@ -801,7 +805,7 @@ public static partial class PlanAnalyzer
                 {
                     RuleNumber = 15,
                     WarningType = "Join OR Clause",
-                    Message = $"OR in a join predicate. SQL Server rewrote the OR as {constantScanBranches.Count} separate lookups, each evaluated independently: this multiplies the work on the inner side. Rewrite as separate queries joined with UNION ALL. For example, change \"FROM a JOIN b ON a.x = b.x OR a.y = b.y\" to \"FROM a JOIN b ON a.x = b.x UNION ALL FROM a JOIN b ON a.y = b.y\".",
+                    Message = $"OR in a join predicate. SQL Server rewrote the OR as {constantScanBranches.Count} separate lookups, each evaluated independently: this multiplies the work on the inner side. Rewrite as separate queries joined with UNION ALL, where each later query leaves out the rows that an earlier one returned, or a row pair that matches both conditions comes back twice. For an inner join, change \"FROM a JOIN b ON a.x = b.x OR a.y = b.y\" to \"FROM a JOIN b ON a.x = b.x UNION ALL FROM a JOIN b ON a.y = b.y AND (a.x <> b.x OR a.x IS NULL OR b.x IS NULL)\".",
                     Severity = PlanWarningSeverity.Warning
                 });
             }
@@ -966,7 +970,12 @@ public static partial class PlanAnalyzer
                    guarantee, so both keep the finding. */
                 var topStopsScanEarly = isTop && scanCandidate.Ordered;
 
-                if (IsScanOperator(scanCandidate) && !topStopsScanEarly)
+                /* #811: a plain Top over an unordered scan has no ORDER BY to satisfy. It stops the scan
+                   as soon as it has its rows, so an index helps only when the scan tests a predicate row
+                   by row until then. */
+                var hasPredicate = !string.IsNullOrEmpty(scanCandidate.Predicate) && !IsProbeOnly(scanCandidate.Predicate);
+
+                if (IsScanOperator(scanCandidate) && !topStopsScanEarly && (isTopNSort || hasPredicate))
                 {
                     var topLabel = isTopNSort ? "Top N Sort" : "Top";
                     var onInner = node.Parent?.PhysicalOp == "Nested Loops" && node.Parent.Children.Count >= 2
@@ -974,14 +983,17 @@ public static partial class PlanAnalyzer
                     var innerNote = onInner
                         ? $" This is on the inner side of Nested Loops (Node {node.Parent!.NodeId}), so the scan repeats for every outer row."
                         : "";
-                    var predInfo = !string.IsNullOrEmpty(scanCandidate.Predicate)
+                    var predInfo = hasPredicate
                         ? " The scan has a residual predicate, so it may read many rows before the Top is satisfied."
                         : "";
+                    var advice = isTopNSort
+                        ? "An index on the ORDER BY columns could eliminate the scan and sort entirely."
+                        : "An index on the columns in that predicate could let SQL Server seek to the matching rows.";
                     node.Warnings.Add(new PlanWarning
                     {
                         RuleNumber = 24,
                         WarningType = "Top Above Scan",
-                        Message = $"{topLabel} reads from {FormatNodeRef(scanCandidate)}.{innerNote}{predInfo} An index on the ORDER BY columns could eliminate the scan and sort entirely.",
+                        Message = $"{topLabel} reads from {FormatNodeRef(scanCandidate)}.{innerNote}{predInfo} {advice}",
                         Severity = onInner ? PlanWarningSeverity.Critical : PlanWarningSeverity.Warning
                     });
                 }
