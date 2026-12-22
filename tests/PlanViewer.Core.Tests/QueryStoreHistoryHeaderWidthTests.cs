@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Shapes;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -36,6 +37,14 @@ public class QueryStoreHistoryHeaderWidthTests
                     .Where(h => h.Content is string { Length: > 0 })
                     .ToList();
                 Assert.Equal(20, headers.Count);
+
+                // The arrow up on every header, as on a column the user has sorted by.
+                foreach (var header in headers)
+                    ((IPseudoClasses)header.Classes).Set(":sortdescending", true);
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                Assert.All(headers, h => Assert.True(
+                    h.GetVisualDescendants().OfType<Path>().Single(p => p.Name == "SortIcon").IsVisible));
 
                 var inter = new FontFamily("avares://Avalonia.Fonts.Inter/Assets#Inter");
                 var cut = new List<string>();
