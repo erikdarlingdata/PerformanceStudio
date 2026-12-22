@@ -835,10 +835,11 @@ public static class ParameterSubstitution
         return i;
     }
 
+    /// <summary>Copies a <c>--</c> comment up to its line break. To SQL Server a lone CR is one too.</summary>
     private static int CopyLineComment(string text, int start, StringBuilder sb)
     {
         var i = start;
-        while (i < text.Length && text[i] != '\n')
+        while (i < text.Length && text[i] != '\n' && text[i] != '\r')
         {
             sb.Append(text[i]);
             i++;
