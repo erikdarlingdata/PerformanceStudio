@@ -142,17 +142,17 @@
                                    VerticalAlignment="Center" FontSize="12"
                                    Foreground="{DynamicResource ForegroundBrush}" Margin="2,0,0,0"/>
                         <Border Classes="separator"/>
-                        <ComboBox x:Name="PlanDatabaseBox" Width="180" Height="28" FontSize="12"
+                        <ComboBox AutomationProperties.Name="Database" x:Name="PlanDatabaseBox" Width="180" Height="28" FontSize="12"
                                   IsEnabled="False" PlaceholderText="Database"
                                   SelectionChanged="PlanDatabase_SelectionChanged"/>
                         <Border Classes="separator"/>
                     </StackPanel>
                     <!-- The zoom, Fit, Save and minimap buttons act on a drawn plan: the code-behind enables them
                          while one is drawn (UpdatePlanButtons). -->
-                    <Button x:Name="ZoomInButton" Content="+" Click="ZoomIn_Click" Width="28" Height="28" Padding="0" FontSize="16"
+                    <Button AutomationProperties.Name="Zoom in" x:Name="ZoomInButton" Content="+" Click="ZoomIn_Click" Width="28" Height="28" Padding="0" FontSize="16"
                             FontWeight="Bold" ToolTip.Tip="Zoom In"
                             Theme="{StaticResource AppButton}"/>
-                    <Button x:Name="ZoomOutButton" Content="&#x2212;" Click="ZoomOut_Click" Width="28" Height="28" Padding="0" FontSize="16"
+                    <Button AutomationProperties.Name="Zoom out" x:Name="ZoomOutButton" Content="&#x2212;" Click="ZoomOut_Click" Width="28" Height="28" Padding="0" FontSize="16"
                             FontWeight="Bold" ToolTip.Tip="Zoom Out"
                             Theme="{StaticResource AppButton}"/>
                     <Button x:Name="ZoomFitButton" Content="Fit" Click="ZoomFit_Click" Height="28" Padding="7,0"
@@ -374,7 +374,7 @@
                             Background="{DynamicResource BackgroundBrush}"
                             BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
                         <DockPanel>
-                            <Button DockPanel.Dock="Right" Content="&#x2715;" Click="CloseStatements_Click"
+                            <Button AutomationProperties.Name="Close statements" DockPanel.Dock="Right" Content="&#x2715;" Click="CloseStatements_Click"
                                     Width="24" Height="24" Padding="0" FontSize="12"
                                     VerticalAlignment="Center" ToolTip.Tip="Close Statements"
                                     Theme="{StaticResource AppButton}"/>
@@ -446,7 +446,7 @@
                      The icon is set in code-behind rather than here — see the toolbar buttons for
                      why PathIcon needs AppIcons' corrected theme to inherit the button's
                      foreground. -->
-                <Button x:Name="MinimapToggleButton"
+                <Button AutomationProperties.Name="Minimap" x:Name="MinimapToggleButton"
                         Click="MinimapToggle_Click"
                         HorizontalAlignment="Right" VerticalAlignment="Bottom"
                         Margin="0,0,18,18" Padding="0"
@@ -494,7 +494,7 @@
                                           Stroke="{DynamicResource ForegroundBrush}" StrokeThickness="1" Opacity="0.5"/>
                                 </Canvas>
                             </Border>
-                            <Button DockPanel.Dock="Right" Content="&#x2715;" Click="MinimapClose_Click"
+                            <Button AutomationProperties.Name="Close minimap" DockPanel.Dock="Right" Content="&#x2715;" Click="MinimapClose_Click"
                                     Width="18" Height="18" Padding="0" FontSize="10"
                                     VerticalAlignment="Center" Margin="0,0,2,0"
                                     Theme="{StaticResource AppButton}" ToolTip.Tip="Close minimap"/>
@@ -548,7 +548,7 @@
                             Background="{DynamicResource BackgroundBrush}"
                             BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
                         <DockPanel>
-                            <Button DockPanel.Dock="Right" Content="&#x2715;" Click="CloseProperties_Click"
+                            <Button AutomationProperties.Name="Close properties" DockPanel.Dock="Right" Content="&#x2715;" Click="CloseProperties_Click"
                                     Width="24" Height="24" Padding="0" FontSize="12"
                                     VerticalAlignment="Center" ToolTip.Tip="Close Properties"
                                     Theme="{StaticResource AppButton}"/>
@@ -567,7 +567,7 @@
                     <Border DockPanel.Dock="Top" Padding="8,5"
                             Background="{DynamicResource BackgroundBrush}"
                             BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
-                        <TextBox x:Name="PropertiesFilterBox"
+                        <TextBox AutomationProperties.Name="Filter properties" x:Name="PropertiesFilterBox"
                                  PlaceholderText="Filter properties..."
                                  FontSize="11" Height="24" MinHeight="0" Padding="6,1"
                                  VerticalContentAlignment="Center"

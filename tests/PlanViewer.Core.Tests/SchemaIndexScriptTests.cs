@@ -110,6 +110,24 @@ public class SchemaIndexScriptTests
         Assert.Contains("could not be opened: Cannot open database. Login failed.", script);
     }
 
+    [Fact]
+    public async Task ABaseWhoseIndexesFailToReadKeepsTheSynonymLine()
+    {
+        var synonym = new FakeSqlServer("16.00.4000")
+        {
+            NoIndexes = true,
+            ObjectType = "SN",
+            SynonymBase = ("other", "dbo", "u"),
+        };
+
+        var script = await SchemaQueryService.ReadIndexScriptAsync(
+            Commands(synonym), Table, TestContext.Current.CancellationToken,
+            (_, _) => Task.FromResult<Func<string, DbCommand>>(_ => throw new Refused("Timeout expired.")));
+
+        Assert.StartsWith("-- dbo.t is a synonym for [base].", script);
+        Assert.EndsWith("-- Its indexes are not shown, because the read failed: Timeout expired.", script);
+    }
+
     private sealed class Refused(string message) : DbException(message);
 
     /// <summary>PARSENAME gives NULL for a name it cannot split, which names no server.</summary>
