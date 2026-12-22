@@ -21,7 +21,7 @@ public class BackslashLiteralTests
     public void TheWrappedQueryArrivesAsItWasWritten(string nl)
     {
         var query = string.Join(nl,
-            "DELETE dbo.t", "-- load from \\\\share\\in\\", "WHERE a = @p", "AND b = 'x\\", "y' -- two\\\\", "", "-- end C:\\");
+            "DELETE dbo.t", "WHERE a = @p", "-- load from \\\\share\\in\\", "AND b = 'x\\", "y' -- two\\\\", "", "-- end C:\\");
 
         var script = ReproScriptBuilder.BuildReproScript(query, "db", Plan, null);
         var (_, sent) = ReproScriptBuilder.BuildExecutionScripts(query, "db", Plan, null, false);
