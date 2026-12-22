@@ -573,6 +573,12 @@ public class ParameterSubstitutionTests
     [InlineData(
         "SELECT c FROM t WHERE a = @p option (optimize /* x */ for (@q UNKNOWN, @p = N'*/'));",
         "SELECT c FROM t WHERE a = 5 /* option (optimize / * x * / for (@q UNKNOWN, @p = N'* /')) */;")]
+    [InlineData(
+        "SELECT c FROM t WHERE a = @p OPTION (OPTIMIZE FOR (@p = 10), OPTIMIZE FOR (@q UNKNOWN, @p = 1))",
+        "SELECT c FROM t WHERE a = 5 /* OPTION (OPTIMIZE FOR (@p = 10)/ * , OPTIMIZE FOR (@q UNKNOWN, @p = 1) * /) */")]
+    [InlineData(
+        "SELECT c FROM t WHERE a = @p OPTION (OPTIMIZE FOR (@p = 10), OPTIMIZE FOR (@p = 1), RECOMPILE)",
+        "SELECT c FROM t WHERE a = 5 OPTION (/* OPTIMIZE FOR (@p = 10), */ /* OPTIMIZE FOR (@p = 1), */ RECOMPILE)")]
     public void OptimizeForNamingAReplacedVariable_IsCommentedOut(string text, string expected)
     {
         var result = ParameterSubstitution.Apply(

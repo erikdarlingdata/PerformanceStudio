@@ -260,7 +260,7 @@ public static class ParameterSubstitution
         var tokens = Tokenize(text);
         var hints = FindOptimizeForHints(text, tokens);
 
-        // Last first, so the positions of the earlier hints still hold.
+        // Last first, and the text is read again after each one: two hints side by side share a comma.
         for (var h = hints.Count - 1; h >= 0; h--)
         {
             var (first, close, _, _) = hints[h];
@@ -297,6 +297,9 @@ public static class ParameterSubstitution
                comment early or open one that never ends. */
             var hint = text[start..end].Replace("*/", "* /").Replace("/*", "/ *");
             text = text[..start] + "/* " + hint + " */" + text[end..];
+            tokens = Tokenize(text);
+            hints = FindOptimizeForHints(text, tokens);
+            h = hints.Count;
         }
 
         return text;
