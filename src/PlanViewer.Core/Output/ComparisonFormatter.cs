@@ -900,7 +900,7 @@ public static class ComparisonFormatter
     private static int CountFindings(StatementResult statement, bool info) =>
         statement.Warnings
             .Concat(Operators(statement.OperatorTree).SelectMany(node => node.Warnings))
-            .Count(w => !w.IsSuppressed && w.Severity == "Info" == info
+            .Count(w => !w.IsSuppressed && (w.Severity == "Info") == info
                 && !w.Type.StartsWith("Wait: ", StringComparison.Ordinal));
 
     /// <summary>

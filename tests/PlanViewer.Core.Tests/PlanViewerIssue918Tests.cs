@@ -305,6 +305,23 @@ public class PlanViewerIssue918Tests
         });
     }
 
+    /// <summary>Each way the line can be written, with set widths: the ones above are the headless font's (#929).</summary>
+    [Theory]
+    [InlineData(134, 90, "full", 10)]
+    [InlineData(135, 134, "compact", 10)]
+    [InlineData(250, 191, "compact", 7)]
+    [InlineData(190, 192, "full", 7)]
+    [InlineData(192, 192, "counts", 10)]
+    [InlineData(191, null, "full", 7)]
+    [InlineData(192, null, "counts", 10)]
+    public void NodeRowLine_TakesTheFirstTextThatFits(int full, int? compact, string text, double size)
+    {
+        var line = PlanViewerControl.FitNodeRowLine("full", compact == null ? null : "compact", "counts",
+            t => t == "full" ? full : t == "compact" ? compact!.Value : 60);
+
+        Assert.Equal((text, size), line);
+    }
+
     [Fact]
     public void AStatementsVariables_AreReadOnce()
     {

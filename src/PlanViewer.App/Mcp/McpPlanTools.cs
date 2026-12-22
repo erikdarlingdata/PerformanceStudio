@@ -163,7 +163,7 @@ public sealed class McpPlanTools
                 severity,
                 includeOperatorWarnings: true,
                 validateSeverity: false);
-            if (result.WarningCount + result.InfoCount == 0)
+            if (result.Warnings.Count == 0)
             {
                 return severity != null
                     ? $"No {severity} warnings found in this plan."
@@ -177,6 +177,7 @@ public sealed class McpPlanTools
                     returned_warning_count = result.ReturnedWarningCount,
                     info_count = result.InfoCount,
                     returned_info_count = result.ReturnedInfoCount,
+                    suppressed_count = result.SuppressedCount,
                     truncated = result.Truncated,
                     warnings = result.Warnings
                 },

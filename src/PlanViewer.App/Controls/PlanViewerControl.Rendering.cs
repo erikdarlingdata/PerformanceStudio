@@ -411,8 +411,15 @@ public partial class PlanViewerControl : UserControl
 
         /* A plan can load before the viewer is in a window, and the text takes the window's font when it is, so the line
            is fitted now and again when it is attached. */
-        FitNodeRowLine(line, full, compact, counts);
-        line.AttachedToVisualTree += (_, _) => FitNodeRowLine(line, full, compact, counts);
+        void Fit() => (line.Text, line.FontSize) = FitNodeRowLine(full, compact, counts, text =>
+        {
+            line.FontSize = NodeRowLineFontSize;
+            line.Text = text;
+            line.Measure(Size.Infinity);
+            return line.DesiredSize.Width;
+        });
+        Fit();
+        line.AttachedToVisualTree += (_, _) => Fit();
         return line;
     }
 
@@ -427,15 +434,17 @@ public partial class PlanViewerControl : UserControl
             || (exactPercent >= 1000 && Math.Abs(shown - exactPercent) <= exactPercent / 100);
     }
 
-    private static void FitNodeRowLine(TextBlock line, string full, string? compact, string counts)
+    /// <summary>
+    /// The text of the row line and its size. <paramref name="widthOf"/> gives the width of a text at
+    /// <see cref="NodeRowLineFontSize"/>.
+    /// </summary>
+    internal static (string Text, double FontSize) FitNodeRowLine(
+        string full, string? compact, string counts, Func<string, double> widthOf)
     {
-        /* Sets the text at the usual size, then returns the size at which it fits the box. */
+        /* The size at which a text fits the box. */
         double SizeFor(string text)
         {
-            line.FontSize = NodeRowLineFontSize;
-            line.Text = text;
-            line.Measure(Size.Infinity);
-            var width = line.DesiredSize.Width;
+            var width = widthOf(text);
             return width <= NodeTextRoom
                 ? NodeRowLineFontSize
                 : Math.Floor(NodeRowLineFontSize * NodeTextRoom / width * 10) / 10;
@@ -443,26 +452,12 @@ public partial class PlanViewerControl : UserControl
 
         var size = SizeFor(full);
         if (size >= NodeRowLineFontSize)
-            return;
+            return (full, size);
 
-        if (compact != null)
-        {
-            var compactSize = SizeFor(compact);
-            if (compactSize >= NodeRowLineMinFontSize)
-            {
-                line.FontSize = compactSize;
-                return;
-            }
-        }
+        if (compact != null && SizeFor(compact) is var compactSize && compactSize >= NodeRowLineMinFontSize)
+            return (compact, compactSize);
 
-        if (size >= NodeRowLineMinFontSize)
-        {
-            line.Text = full;
-            line.FontSize = size;
-            return;
-        }
-
-        line.FontSize = SizeFor(counts);
+        return size >= NodeRowLineMinFontSize ? (full, size) : (counts, SizeFor(counts));
     }
 
     /// <summary>

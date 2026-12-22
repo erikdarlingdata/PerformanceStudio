@@ -601,6 +601,8 @@ public sealed class PlanOperations
         var returnedWarnings = new List<PlanWarningItem>(DefaultMaxWarningResults);
         var totalWarningCount = 0;
         var totalInfoCount = 0;
+        var totalSuppressedCount = 0;
+        var returnedWarningCount = 0;
         var returnedInfoCount = 0;
         foreach (var statement in analysis.Statements)
         {
@@ -628,10 +630,11 @@ public sealed class PlanOperations
         {
             SessionId = session.SessionId,
             WarningCount = totalWarningCount,
-            ReturnedWarningCount = returnedWarnings.Count - returnedInfoCount,
+            ReturnedWarningCount = returnedWarningCount,
             InfoCount = totalInfoCount,
             ReturnedInfoCount = returnedInfoCount,
-            Truncated = returnedWarnings.Count < totalWarningCount + totalInfoCount,
+            SuppressedCount = totalSuppressedCount,
+            Truncated = returnedWarnings.Count < totalWarningCount + totalInfoCount + totalSuppressedCount,
             Warnings = returnedWarnings
         };
 
@@ -643,17 +646,24 @@ public sealed class PlanOperations
                 return;
             }
 
-            var isInfo = warning.Severity == "Info";
-            if (isInfo)
-                totalInfoCount++;
-            else
-                totalWarningCount++;
-
-            if (returnedWarnings.Count < DefaultMaxWarningResults)
-            {
+            var returned = returnedWarnings.Count < DefaultMaxWarningResults;
+            if (returned)
                 returnedWarnings.Add(ToWarningItem(warning, statementText));
-                if (isInfo)
-                    returnedInfoCount++;
+
+            // Counted as the summary counts them: a suppressed finding is listed, and is neither a warning nor info.
+            if (warning.IsSuppressed)
+            {
+                totalSuppressedCount++;
+            }
+            else if (warning.Severity == "Info")
+            {
+                totalInfoCount++;
+                if (returned) returnedInfoCount++;
+            }
+            else
+            {
+                totalWarningCount++;
+                if (returned) returnedWarningCount++;
             }
         }
     }

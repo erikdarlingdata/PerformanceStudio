@@ -57,7 +57,8 @@ public sealed class PlanWarningsResult
     [JsonPropertyName("session_id")]
     public string SessionId { get; init; } = "";
 
-    /// <summary>Critical and warning findings that match the request. Info findings are in info_count.</summary>
+    /// <summary>Critical and warning findings that match the request. Info findings are in info_count, and suppressed
+    /// ones in suppressed_count.</summary>
     [JsonPropertyName("warning_count")]
     public int WarningCount { get; init; }
 
@@ -71,6 +72,10 @@ public sealed class PlanWarningsResult
     /// <summary>The info findings in <see cref="Warnings"/>.</summary>
     [JsonPropertyName("returned_info_count")]
     public int ReturnedInfoCount { get; init; }
+
+    /// <summary>The findings marked as accepted. <see cref="Warnings"/> lists them too, and no other count has them.</summary>
+    [JsonPropertyName("suppressed_count")]
+    public int SuppressedCount { get; init; }
 
     [JsonPropertyName("truncated")]
     public bool Truncated { get; init; }
