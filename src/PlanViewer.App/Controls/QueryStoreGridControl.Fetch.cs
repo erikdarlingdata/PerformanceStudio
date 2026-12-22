@@ -54,6 +54,13 @@ public partial class QueryStoreGridControl : UserControl
         _databaseCheckCts?.Cancel();
     }
 
+    /// <summary>F5: what pressing Fetch does, and nothing while that button is disabled.</summary>
+    internal void Refresh()
+    {
+        if (FetchButton.IsEnabled)
+            Fetch_Click(null, new RoutedEventArgs());
+    }
+
     private async void Fetch_Click(object? sender, RoutedEventArgs e)
     {
         if (_abandoned)

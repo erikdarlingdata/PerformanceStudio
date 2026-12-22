@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -754,7 +755,7 @@ public partial class PlanViewerControl : UserControl
                         : stat.StatisticsName;
                     var statDetail = $"Modified: {stat.ModificationCount:N0}, Sampled: {stat.SamplingPercent:F1}%";
                     if (!string.IsNullOrEmpty(stat.LastUpdate))
-                        statDetail += $", Updated: {stat.LastUpdate}";
+                        statDetail += $", Updated: {FormatStatisticsUpdate(stat.LastUpdate)}";
                     AddPropertyRow(statLabel, statDetail);
                 }
             }
@@ -944,6 +945,7 @@ public partial class PlanViewerControl : UserControl
                         Text = OperatorOriginLabel(originNode),
                         FontSize = 11,
                         Foreground = SectionHeaderBrush,
+                        TextWrapping = TextWrapping.Wrap,
                         Margin = new Thickness(16, 0, 0, 0)
                     });
                     operatorWarningsPanel.Children.Add(opWarnPanel);
@@ -1080,6 +1082,15 @@ public partial class PlanViewerControl : UserControl
         PropertiesPanel.IsVisible = true;
     }
 
+    /// <summary>
+    /// A statistics update time as the Query Store grid writes times. The plan gives the server's
+    /// local time with no zone, so nothing is converted. Text that is no date stays as it is.
+    /// </summary>
+    private static string FormatStatisticsUpdate(string value) =>
+        DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var updated)
+            ? updated.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
+            : value;
+
     private void PropertiesFilter_TextChanged(object? sender, TextChangedEventArgs e)
         => ApplyPropertiesFilter();
 
@@ -1106,6 +1117,7 @@ public partial class PlanViewerControl : UserControl
     {
         var filter = PropertiesFilterBox.Text?.Trim() ?? "";
 
+        var anySection = false;
         foreach (var section in _propertySections)
         {
             var sectionMatches = filter.Length == 0
@@ -1122,7 +1134,10 @@ public partial class PlanViewerControl : UserControl
             }
 
             section.Expander.IsVisible = anyVisible;
+            anySection |= anyVisible;
         }
+
+        PropertiesNoMatchText.IsVisible = filter.Length > 0 && !anySection;
     }
 
     /// <summary>
