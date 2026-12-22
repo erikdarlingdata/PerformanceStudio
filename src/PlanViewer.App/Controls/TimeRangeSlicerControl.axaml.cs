@@ -457,6 +457,9 @@ public partial class TimeRangeSlicerControl : UserControl
 
     public void Redraw()
     {
+        /* The label above the chart is in the display mode too, and a redraw is how a mode change
+           reaches this control. */
+        UpdateRangeLabel();
         SlicerCanvas.Children.Clear();
         if (_data.Count < 2) return;
 

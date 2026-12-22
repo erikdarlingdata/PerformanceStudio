@@ -219,6 +219,16 @@ internal static partial class AdviceContentBuilder
         };
     }
 
+    /// <summary>Whether <paramref name="point"/>, in the block's coordinates, is on a wired "Node N" link.</summary>
+    private static bool IsOnNodeLink(SelectableTextBlock stb, Avalonia.Point point)
+    {
+        if (!NodeClickCallbacks.TryGetValue(stb, out _))
+            return false;
+
+        var hit = stb.TextLayout.HitTestPoint(point);
+        return hit.IsInside && NodeIdAtCharIndex(stb, hit.TextPosition) != null;
+    }
+
     /// <summary>The operator id of the "Node N" link at <paramref name="charIndex"/>, or null where there is none.</summary>
     private static int? NodeIdAtCharIndex(SelectableTextBlock stb, int charIndex)
     {

@@ -107,6 +107,7 @@ public partial class QueryStoreGridControl : UserControl
            effect. It used to open on Local whatever the setting or another grid had chosen, and
            could say Local beside times shown in Server mode. The tags are the mode names. */
         SelectComboByTag(TimeDisplayBox, TimeDisplayHelper.Current.ToString());
+        Helpers.TimeDisplayFollower.Follow(this, ShowTimeDisplayMode);
 
         // Restore the server-filter panel's expanded state, then subscribe — restoring first
         // means the restore itself never triggers a save.

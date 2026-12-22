@@ -1,10 +1,20 @@
 using System;
+using System.ComponentModel;
 using PlanViewer.Core.Services;
 
 namespace PlanViewer.Core.Models;
 
-public class QueryStoreHistoryRow
+public class QueryStoreHistoryRow : INotifyPropertyChanged
 {
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    /// <summary>Tells a bound cell to read the two time columns again, in the current display mode.</summary>
+    public void NotifyTimeDisplayChanged()
+    {
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IntervalStartLocal)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(LastExecutionLocal)));
+    }
+
     public long PlanId { get; set; }
     public string QueryPlanHash { get; set; } = "";
     public DateTime IntervalStartUtc { get; set; }

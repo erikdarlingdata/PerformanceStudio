@@ -82,6 +82,13 @@ internal partial class SettingsWindow : Window
 
 	internal event Action<AppSettings>? SettingsSaved;
 
+	/// <summary>
+	/// The time display default the window opened with, or last applied. Save changes the mode the
+	/// app is showing only when the default differs from this: a Query Store grid's Time Display
+	/// box can have moved the mode since, and saving an unrelated setting must not move it back.
+	/// </summary>
+	private string _appliedTimeDisplay;
+
 	/* Both constructors take a copy, and the copy is what makes Cancel mean anything.
 
 	   Every section writes its edits straight into _settings as they happen, so _settings is the
@@ -93,6 +100,7 @@ internal partial class SettingsWindow : Window
 	public SettingsWindow()
 	{
 		_settings = AppSettingsService.Load().Clone();
+		_appliedTimeDisplay = _settings.QueryStoreDefaultTimeDisplay;
 		InitializeComponent();
 		ShowSection(0);
 	}
@@ -100,6 +108,7 @@ internal partial class SettingsWindow : Window
 	internal SettingsWindow(AppSettings settings)
 	{
 		_settings = settings.Clone();
+		_appliedTimeDisplay = _settings.QueryStoreDefaultTimeDisplay;
 		InitializeComponent();
 		ShowSection(0);
 	}
@@ -1012,6 +1021,33 @@ internal partial class SettingsWindow : Window
 		return false;
 	}
 
+	/// <summary>
+	/// Refuses a manual proxy address that the update check could not use. Only when this save
+	/// would write the proxy: an address already stored and left alone does not block saving an
+	/// unrelated setting. A refusal brings the Integrations section forward and says why.
+	/// </summary>
+	private bool ProxyAddressIsValid()
+	{
+		if (!_integrationsLoaded || _proxyMode != ProxyMode.Manual || string.IsNullOrWhiteSpace(_proxyAddress))
+			return true;
+
+		var proxyWouldBeWritten = _proxyMode != _integrationsOriginal.Mode
+			|| _proxyAddress != _integrationsOriginal.Address
+			|| _proxyUsername != _integrationsOriginal.Username
+			|| _proxyTypedPassword.Length > 0
+			|| _clearStoredProxyPassword;
+
+		if (!proxyWouldBeWritten || ProxyHttpHandlerFactory.TryCreateManualProxy(_proxyAddress, out _))
+			return true;
+
+		if (SectionList.SelectedIndex != 3)
+			SectionList.SelectedIndex = 3;  // raises SelectionChanged, which rebuilds the section
+
+		SaveErrorText.Text = ProxyHttpHandlerFactory.BadAddressMessage(_proxyAddress);
+		SaveErrorText.IsVisible = true;
+		return false;
+	}
+
 	// ── Button handlers ──────────────────────────────────────────────
 
 	private void Save_Click(object? sender, RoutedEventArgs e)
@@ -1023,12 +1059,17 @@ internal partial class SettingsWindow : Window
 		   is already there. Reading at save time was the shape that produced three separate bugs:
 		   values from sections the user never opened, values from sections rebuilt since, and
 		   edits lost entirely by leaving a section and coming back. */
-		if (!ColorsAreValid())
+		if (!ColorsAreValid() || !ProxyAddressIsValid())
 			return;
 
 		// Apply live settings
-		if (Enum.TryParse<TimeDisplayMode>(_settings.QueryStoreDefaultTimeDisplay, true, out var tdm))
+		var timeDisplay = _settings.QueryStoreDefaultTimeDisplay;
+		if (!string.Equals(timeDisplay, _appliedTimeDisplay, StringComparison.OrdinalIgnoreCase)
+			&& Enum.TryParse<TimeDisplayMode>(timeDisplay, true, out var tdm))
+		{
 			TimeDisplayHelper.Current = tdm;
+			_appliedTimeDisplay = timeDisplay;
+		}
 
 		/* The recent plans and the open tabs are not edited here, but this window holds a copy
 		   from when it opened, and the app keeps changing them while the dialog is up (a plan

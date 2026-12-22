@@ -144,6 +144,13 @@ public partial class QueryStoreOverviewControl : UserControl
 
         OverviewTimeSlicer.RangeChanged += OnSlicerRangeChanged;
 
+        // The slicer's labels and the wait chart's day labels are in the display mode.
+        Helpers.TimeDisplayFollower.Follow(this, () =>
+        {
+            OverviewTimeSlicer.Redraw();
+            DrawWaitStatsChart();
+        });
+
         TotalModeToggle.IsCheckedChanged += OnMetricModeChanged;
         AvgModeToggle.IsCheckedChanged += OnMetricModeChanged;
 
