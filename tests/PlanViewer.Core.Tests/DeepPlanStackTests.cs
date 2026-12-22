@@ -10,6 +10,7 @@ using PlanViewer.Cli.Commands;
 using PlanViewer.Core.Models;
 using PlanViewer.Core.Output;
 using PlanViewer.Core.Services;
+using CorePlanSession = PlanViewer.Core.Models.PlanSession;
 
 namespace PlanViewer.Core.Tests;
 
@@ -149,6 +150,27 @@ public sealed class DeepPlanStackTests
         cancellation.Cancel();
         Assert.ThrowsAny<OperationCanceledException>(
             () => AnalysisJson.Serialize(deepest, AnalysisJson.Indented, cancellation.Token));
+    }
+
+    [Fact]
+    public void TheCliAndAnalyzePlanWriteTheirJsonOnThatStack()
+    {
+        /* Either one crashes this test if it goes back to calling the serializer itself. */
+        var plan = ShowPlanParser.Parse(NestedLoopsPlan(DeepestJsonLevels));
+        var result = ResultMapper.Map(plan, "deep.sqlplan");
+        var manager = new PlanSessionManager();
+        manager.Register(new CorePlanSession { SessionId = "deep", Label = "deep.sqlplan", Source = "file", Plan = plan });
+        var operations = new PlanOperations(manager);
+
+        var cli = OnThread(256 * 1024, () => PlanAnalysisRunner.SerializeResult(result, AnalysisJson.Indented));
+        var mcp = OnThread(256 * 1024, () => McpPlanTools
+            .AnalyzePlan(manager, operations, "deep", CancellationToken.None).GetAwaiter().GetResult());
+
+        foreach (var json in new[] { cli, mcp })
+        {
+            using var document = JsonDocument.Parse(json, AnalysisJson.Document);
+            Assert.Equal(1, document.RootElement.GetProperty("statements").GetArrayLength());
+        }
     }
 
     [Fact]

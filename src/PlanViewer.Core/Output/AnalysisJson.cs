@@ -9,9 +9,8 @@ namespace PlanViewer.Core.Output;
 /// Writes an <see cref="AnalysisResult"/> as JSON: call <see cref="Serialize{T}"/>, not
 /// JsonSerializer, so the writing gets a stack that holds it.
 ///
-/// <para>How deep a serializer must be willing to go to write an <see cref="AnalysisResult"/>, in ONE place
-/// because every writer of this object needs the same answer and none of them can tell when they got it
-/// wrong.</para>
+/// <para>It also holds how deep a serializer must be willing to go to write one. That is in ONE place
+/// because every writer needs the same answer and none of them can tell when they got it wrong.</para>
 ///
 /// <para><b>Why this exists (#430).</b> <see cref="System.Text.Json"/> defaults <c>MaxDepth</c> to 64 and
 /// throws when a graph exceeds it. <see cref="OperatorResult.Children"/> nests once per operator, and each
@@ -44,8 +43,8 @@ public static class AnalysisJson
        cannot be caught: it ends the process. Measured for a tree at MaxDepth on Windows x64, the
        writing takes 400 KB of stack with the serializer's precompiled code, 464 KB once the runtime
        has optimized it again, and up to 912 KB while it is compiled unoptimized. That is too close
-       to the 1 MB of the UI thread and the CLI's main thread, which also hold their own frames: a
-       test run died there. Only what is used of this is committed. */
+       to the 1 MB of the UI thread and the CLI's main thread, which also hold their own frames.
+       Only what is used of this is committed. */
     private const int StackBytes = 16 * 1024 * 1024;
 
     /// <summary>
