@@ -467,13 +467,18 @@ public static partial class PlanAnalyzer
             if (!hasMaxdop2Hint)
             {
                 var editionKnown = !string.IsNullOrEmpty(serverMetadata?.Edition);
-                if (editionKnown
-                    && serverMetadata!.Edition!.Contains("Standard", StringComparison.OrdinalIgnoreCase))
+                var isStandard = editionKnown
+                    && serverMetadata!.Edition!.Contains("Standard", StringComparison.OrdinalIgnoreCase);
+                // A MAXDOP of 0 leaves only the CPU count to say whether the cap bites.
+                var cpuCountMissing = isStandard
+                    && serverMetadata!.MaxDop == 0 && serverMetadata.CpuCount <= 0;
+
+                if (isStandard && !cpuCountMissing)
                 {
                     // Server context confirms Standard Edition — check MAXDOP. A MAXDOP of 0 means no
                     // limit, so it caps parallelism at the CPU count: the limitation bites when there
-                    // are more than 2 CPUs. An unknown CPU count (0) stays silent.
-                    var maxDopIsUnlimited = serverMetadata.MaxDop == 0;
+                    // are more than 2 CPUs.
+                    var maxDopIsUnlimited = serverMetadata!.MaxDop == 0;
                     var effectiveMaxDop = maxDopIsUnlimited ? serverMetadata.CpuCount : serverMetadata.MaxDop;
                     if (effectiveMaxDop > 2)
                     {
@@ -489,9 +494,10 @@ public static partial class PlanAnalyzer
                         });
                     }
                 }
-                else if (!editionKnown)
+                else if (!editionKnown || cpuCountMissing)
                 {
-                    // No server context, or edition unknown (e.g. collection failure) — suspect the limitation
+                    // No server context, edition unknown (e.g. collection failure), or a CPU count that
+                    // was needed and not read — suspect the limitation
                     stmt.PlanWarnings.Add(new PlanWarning
                     {
                         RuleNumber = 38,

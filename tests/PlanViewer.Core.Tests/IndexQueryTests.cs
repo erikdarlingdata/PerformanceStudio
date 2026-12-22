@@ -1,3 +1,5 @@
+using Microsoft.Data.SqlClient;
+using Microsoft.SqlServer.TransactSql.ScriptDom;
 using PlanViewer.Core.Services;
 
 namespace PlanViewer.Core.Tests;
@@ -6,7 +8,8 @@ namespace PlanViewer.Core.Tests;
 /// SQL Server adds the partitioning column to an aligned index that does not name it, with
 /// <c>key_ordinal</c> 0. It is not a key, and listed as one it sorts in front of the real keys
 /// (#834). XML and spatial index columns have <c>key_ordinal</c> 0 too and are still listed.
-/// Only the query text can be checked here, because what it returns needs a server.
+/// What the query returns needs a server, so its text is checked and parsed. The usage numbers
+/// need VIEW SERVER STATE, and a login without it still gets the indexes.
 /// </summary>
 public class IndexQueryTests
 {
@@ -22,4 +25,79 @@ public class IndexQueryTests
         // The include list keeps every column, and so does a columnstore index's list, which it is.
         Assert.DoesNotContain("key_ordinal", query.Substring(end));
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void BothFormsOfTheQueryParseOnSqlServer2016(bool withUsage)
+    {
+        var query = withUsage ? SchemaQueryService.IndexQuery : SchemaQueryService.IndexQueryWithoutUsage;
+
+        using var reader = new StringReader(query);
+        new TSql130Parser(initialQuotedIdentifiers: true).Parse(reader, out var errors);
+
+        Assert.Empty(errors.Select(e => $"{e.Line}:{e.Column} {e.Message}"));
+        Assert.Equal(withUsage, query.Contains("sys.dm_db_index_usage_stats"));
+    }
+
+    [Fact]
+    public async Task ALoginThatMayReadTheUsageNumbersGetsThem()
+    {
+        var index = Assert.Single(await Read(new FakeSqlServer("16.00.4000")));
+
+        Assert.False(index.UsageNotRead);
+        Assert.Contains("-- 1.5 MB | Seeks: 5 | Scans: 6 | Lookups: 7 | Updates: 8", Script(index));
+        Assert.DoesNotContain("could not be read", Script(index));
+    }
+
+    [Fact]
+    public async Task ALoginWithoutViewServerStateGetsTheIndexesAndNoUsageNumbers()
+    {
+        var index = Assert.Single(await Read(new FakeSqlServer("16.00.4000") { UsageError = 300 }));
+
+        Assert.Equal("IX_T_A", index.IndexName);
+        Assert.Equal(1000, index.RowCount);
+        Assert.True(index.UsageNotRead);
+        var script = Script(index);
+        Assert.Contains("-- Index usage could not be read: it needs VIEW SERVER STATE", script);
+        Assert.Contains("-- 1.5 MB" + Environment.NewLine, script);
+        Assert.DoesNotContain("Seeks", script);
+        Assert.Contains("CREATE NONCLUSTERED INDEX [IX_T_A]", script);
+    }
+
+    [Fact]
+    public async Task AnotherErrorIsNotAnsweredWithTheShorterQuery()
+    {
+        var server = new FakeSqlServer("16.00.4000") { UsageError = 262 };
+
+        var error = await Assert.ThrowsAsync<SqlException>(() => Read(server));
+
+        Assert.Equal(262, error.Number);
+        Assert.Single(server.Queries);
+    }
+
+    [Fact]
+    public async Task ACancelledIndexReadIsNotRunAgain()
+    {
+        using var cts = new CancellationTokenSource();
+        var server = new FakeSqlServer("16.00.4000") { CancelOn = ("sys.indexes", cts, 300) };
+
+        await Assert.ThrowsAsync<SqlException>(
+            () => SchemaQueryService.ReadIndexesAsync(Command(server), cts.Token));
+
+        Assert.Single(server.Queries);
+    }
+
+    private static Task<IReadOnlyList<IndexInfo>> Read(FakeSqlServer server) =>
+        SchemaQueryService.ReadIndexesAsync(Command(server), TestContext.Current.CancellationToken);
+
+    private static Func<string, System.Data.Common.DbCommand> Command(FakeSqlServer server) => query =>
+    {
+        var command = server.CreateCommand();
+        command.CommandText = query;
+        return command;
+    };
+
+    private static string Script(IndexInfo index) =>
+        DdlScripter.FormatIndexes(new TableName(null, "dbo", "T"), new[] { index });
 }

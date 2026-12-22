@@ -87,6 +87,7 @@ public static class ResultMapper
                 IsAzure = metadata.IsAzure,
                 CpuCount = metadata.CpuCount,
                 PhysicalMemoryMB = metadata.PhysicalMemoryMB,
+                HardwareNote = metadata.HardwareUnavailable ? ServerMetadata.NotReadNote : null,
                 MaxDop = metadata.MaxDop,
                 CostThresholdForParallelism = metadata.CostThresholdForParallelism,
                 MaxServerMemoryMB = metadata.MaxServerMemoryMB
@@ -105,7 +106,8 @@ public static class ResultMapper
                     AutoCreateStats = dbm.IsAutoCreateStatsOn,
                     AutoUpdateStats = dbm.IsAutoUpdateStatsOn,
                     AutoUpdateStatsAsync = dbm.IsAutoUpdateStatsAsyncOn,
-                    ParameterizationForced = dbm.IsParameterizationForced
+                    ParameterizationForced = dbm.IsParameterizationForced,
+                    ScopedConfigsNote = dbm.ScopedConfigsUnavailable ? ServerMetadata.NotReadNote : null
                 };
 
                 foreach (var sc in dbm.NonDefaultScopedConfigs)

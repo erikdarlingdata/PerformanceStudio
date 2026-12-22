@@ -263,7 +263,7 @@ public partial class QuerySessionControl : UserControl
         try
         {
             var database = await ServerMetadataService.FetchDatabaseMetadataAsync(
-                _connectionString, _serverMetadata.SupportsScopedConfigs, cts.Token);
+                _connectionString, _serverMetadata, cts.Token);
             if (cts.Token.IsCancellationRequested) return; // superseded — the newer pick owns this
 
             _serverMetadata.Database = database;

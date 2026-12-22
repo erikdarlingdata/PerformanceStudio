@@ -636,6 +636,11 @@ public class ServerContextResult
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public long PhysicalMemoryMB { get; set; }
 
+    /* Present only when the hardware read failed. */
+    [JsonPropertyName("hardware_note")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? HardwareNote { get; set; }
+
     [JsonPropertyName("max_dop")]
     public int MaxDop { get; set; }
 
@@ -683,6 +688,12 @@ public class DatabaseContextResult
 
     [JsonPropertyName("non_default_scoped_configs")]
     public List<ScopedConfigResult> NonDefaultScopedConfigs { get; set; } = new();
+
+    /* Present only when the scoped settings could not be read: the empty list above then
+       does not mean that all of them are at their defaults. */
+    [JsonPropertyName("non_default_scoped_configs_note")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ScopedConfigsNote { get; set; }
 }
 
 public class ScopedConfigResult
@@ -695,4 +706,13 @@ public class ScopedConfigResult
 
     [JsonPropertyName("value_for_secondary")]
     public string? ValueForSecondary { get; set; }
+
+    /// <summary>
+    /// The setting as a line of a report. A different value on the secondaries is labelled, so
+    /// that it cannot be read as the primary's.
+    /// </summary>
+    public string Describe() =>
+        ValueForSecondary == null || ValueForSecondary == Value
+            ? $"{Name} = {Value}"
+            : $"{Name} = {Value} (secondary: {ValueForSecondary})";
 }

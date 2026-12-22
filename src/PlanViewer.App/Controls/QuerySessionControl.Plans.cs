@@ -88,7 +88,7 @@ public partial class QuerySessionControl : UserControl
         try
         {
             snapshot.Database = await DatabaseMetadataFetcher(
-                connectionString, snapshot.SupportsScopedConfigs, CancellationToken.None);
+                connectionString, snapshot, CancellationToken.None);
             // Same object, set again: the setter redraws the Server Context card.
             viewer.Metadata = snapshot;
         }
@@ -102,7 +102,7 @@ public partial class QuerySessionControl : UserControl
     /// How a plan tab fetches the facts of its own database. A seam for tests, which have no
     /// server to ask.
     /// </summary>
-    internal Func<string, bool, CancellationToken, Task<DatabaseMetadata>> DatabaseMetadataFetcher { get; set; }
+    internal Func<string, ServerMetadata, CancellationToken, Task<DatabaseMetadata>> DatabaseMetadataFetcher { get; set; }
         = ServerMetadataService.FetchDatabaseMetadataAsync;
 
     /// <summary>

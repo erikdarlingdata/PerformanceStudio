@@ -2046,10 +2046,8 @@ public class PlanAnalyzerTests
         Assert.DoesNotContain("MAXDOP is set to 0", warnings[0].Message);
     }
 
-    [Theory]
-    [InlineData(2)]
-    [InlineData(0)]
-    public void Rule38_StandardEdition_Dop2_BatchMode_MaxDop0_TwoOrUnknownCpus_NoWarning(int cpuCount)
+    [Fact]
+    public void Rule38_StandardEdition_Dop2_BatchMode_MaxDop0_TwoCpus_NoWarning()
     {
         var stmt = BuildBatchModeDop2Statement();
         var plan = BuildSyntheticPlan(stmt);
@@ -2057,11 +2055,32 @@ public class PlanAnalyzerTests
         {
             Edition = "Standard Edition (64-bit)",
             MaxDop = 0,
-            CpuCount = cpuCount
+            CpuCount = 2
         };
         PlanAnalyzer.Analyze(plan, serverMetadata: metadata);
 
         Assert.DoesNotContain(stmt.PlanWarnings, w => w.WarningType == "Standard Edition DOP Limitation");
+    }
+
+    [Fact]
+    public void Rule38_StandardEdition_Dop2_BatchMode_MaxDop0_UnknownCpus_EmitsInfo()
+    {
+        // The hardware was not read, so nothing says whether the cap bites: the same message as
+        // with no server context.
+        var stmt = BuildBatchModeDop2Statement();
+        var plan = BuildSyntheticPlan(stmt);
+        var metadata = new ServerMetadata
+        {
+            Edition = "Standard Edition (64-bit)",
+            MaxDop = 0,
+            HardwareUnavailable = true
+        };
+        PlanAnalyzer.Analyze(plan, serverMetadata: metadata);
+
+        var warning = Assert.Single(
+            stmt.PlanWarnings, w => w.WarningType == "Standard Edition DOP Limitation");
+        Assert.Equal(PlanWarningSeverity.Info, warning.Severity);
+        Assert.Contains("If this server runs Standard Edition", warning.Message);
     }
 
     [Fact]

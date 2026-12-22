@@ -26,6 +26,8 @@ public static class DdlScripter
         var sb = new System.Text.StringBuilder();
         sb.AppendLine($"-- Indexes on {commentName}");
         sb.AppendLine($"-- {indexes.Count} {(indexes.Count == 1 ? "index" : "indexes")}, {indexes[0].RowCount:N0} {(indexes[0].RowCount == 1 ? "row" : "rows")}");
+        if (indexes.Any(ix => ix.UsageNotRead))
+            sb.AppendLine("-- Index usage could not be read: it needs VIEW SERVER STATE");
         sb.AppendLine();
 
         /* A secondary XML index names its primary one, and can have the lower index_id when it
@@ -38,7 +40,9 @@ public static class DdlScripter
                 sb.AppendLine("-- ** DISABLED **");
 
             // Usage stats as a comment
-            sb.AppendLine($"-- {ix.SizeMB:N1} MB | Seeks: {ix.UserSeeks:N0} | Scans: {ix.UserScans:N0} | Lookups: {ix.UserLookups:N0} | Updates: {ix.UserUpdates:N0}");
+            sb.AppendLine(ix.UsageNotRead
+                ? $"-- {ix.SizeMB:N1} MB"
+                : $"-- {ix.SizeMB:N1} MB | Seeks: {ix.UserSeeks:N0} | Scans: {ix.UserScans:N0} | Lookups: {ix.UserLookups:N0} | Updates: {ix.UserUpdates:N0}");
 
             var withOptions = BuildWithOptions(ix);
 

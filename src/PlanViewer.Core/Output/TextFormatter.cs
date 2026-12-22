@@ -270,6 +270,8 @@ public static class TextFormatter
         // Hardware
         if (ctx.CpuCount > 0)
             writer.WriteLine(string.Create(provider, $"  Hardware: {ctx.CpuCount} CPUs, {ctx.PhysicalMemoryMB:N0} MB RAM"));
+        else if (ctx.HardwareNote != null)
+            writer.WriteLine($"  Hardware: {ctx.HardwareNote}");
 
         // Instance settings
         writer.WriteLine(string.Create(provider, $"  MAXDOP: {ctx.MaxDop}  |  Cost threshold: {ctx.CostThresholdForParallelism}  |  Max memory: {ctx.MaxServerMemoryMB:N0} MB"));
@@ -316,8 +318,12 @@ public static class TextFormatter
                 foreach (var sc in db.NonDefaultScopedConfigs)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    writer.WriteLine($"    {sc.Name} = {sc.Value}");
+                    writer.WriteLine($"    {sc.Describe()}");
                 }
+            }
+            else if (db.ScopedConfigsNote != null)
+            {
+                writer.WriteLine($"  Database scoped configs: {db.ScopedConfigsNote}");
             }
         }
 

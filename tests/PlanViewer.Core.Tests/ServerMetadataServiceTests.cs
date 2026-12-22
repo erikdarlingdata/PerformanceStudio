@@ -1,8 +1,10 @@
-using System.Collections;
-using System.Data;
-using System.Data.Common;
-using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Text.Json;
+using Avalonia.Controls;
+using Avalonia.LogicalTree;
+using Microsoft.Data.SqlClient;
+using PlanViewer.App.Controls;
+using PlanViewer.App.Services;
 using PlanViewer.Core.Models;
 using PlanViewer.Core.Output;
 using PlanViewer.Core.Services;
@@ -21,7 +23,7 @@ public class ServerMetadataServiceTests
     [Fact]
     public async Task ALoginWithoutViewServerStateLosesOnlyTheHardware()
     {
-        var server = new FakeServer("16.00.4000") { DeniesServerState = true };
+        var server = new FakeSqlServer("16.00.4000") { DeniesServerState = true };
 
         var metadata = await ServerMetadataService.ReadServerMetadataAsync(
             server, isAzure: false, TestContext.Current.CancellationToken);
@@ -33,6 +35,7 @@ public class ServerMetadataServiceTests
         Assert.Equal(4096, metadata.MaxServerMemoryMB);
         Assert.Equal(0, metadata.CpuCount);
         Assert.Equal(0, metadata.PhysicalMemoryMB);
+        Assert.True(metadata.HardwareUnavailable);
         // What the Query Store screens ask before they show wait stats.
         Assert.True(metadata.SupportsQueryStoreWaitStats);
     }
@@ -41,17 +44,18 @@ public class ServerMetadataServiceTests
     public async Task TheHardwareIsReadWhenTheLoginMayReadIt()
     {
         var metadata = await ServerMetadataService.ReadServerMetadataAsync(
-            new FakeServer("16.00.4000"), isAzure: false, TestContext.Current.CancellationToken);
+            new FakeSqlServer("16.00.4000"), isAzure: false, TestContext.Current.CancellationToken);
 
         Assert.Equal(16, metadata.CpuCount);
         Assert.Equal(65536, metadata.PhysicalMemoryMB);
+        Assert.False(metadata.HardwareUnavailable);
         Assert.Equal(8, metadata.MaxDop);
     }
 
     [Fact]
     public async Task On2016OnlyTheSettingsThatDifferFromTheirDefaultsAreListed()
     {
-        var server = new FakeServer(Sql2016)
+        var server = new FakeSqlServer(Sql2016)
         {
             ScopedRows =
             {
@@ -76,7 +80,7 @@ public class ServerMetadataServiceTests
     [Fact]
     public async Task On2016ADatabaseLeftAtTheDefaultsListsNothing()
     {
-        var server = new FakeServer(Sql2016)
+        var server = new FakeSqlServer(Sql2016)
         {
             ScopedRows =
             {
@@ -100,7 +104,7 @@ public class ServerMetadataServiceTests
     public async Task LaterVersionsAndAzureListWhatTheServerMarksAsNotDefault(string version)
     {
         // The server filters on is_value_default, so every row it returns is listed as it is.
-        var server = new FakeServer(version) { ScopedRows = { ("IDENTITY_CACHE", "0", null) } };
+        var server = new FakeSqlServer(version) { ScopedRows = { ("IDENTITY_CACHE", "0", null) } };
 
         var db = await ReadDatabase(server);
 
@@ -111,12 +115,146 @@ public class ServerMetadataServiceTests
     [Fact]
     public async Task AFailedScopedReadKeepsTheDatabaseSettings()
     {
-        var server = new FakeServer("16.00.4000") { RefusesScopedConfigs = true };
+        var server = new FakeSqlServer("16.00.4000") { RefusesScopedConfigs = true };
 
         var db = await ReadDatabase(server);
 
         Assert.Empty(db.NonDefaultScopedConfigs);
+        Assert.True(db.ScopedConfigsUnavailable);
         AssertDatabaseSettings(db);
+    }
+
+    [Fact]
+    public async Task AServerBeforeScopedSettingsIsNotAskedForThemAndSaysNothing()
+    {
+        var server = new FakeSqlServer("12.00.6000");
+
+        var db = await ReadDatabase(server);
+
+        Assert.DoesNotContain(server.Queries, q => q.Contains("database_scoped_configurations"));
+        Assert.False(db.ScopedConfigsUnavailable);
+    }
+
+    [Theory]
+    [InlineData("dm_os_sys_info")]
+    [InlineData("database_scoped_configurations")]
+    public async Task ACancelledReadIsNotTakenForARefusedOne(string cancelled)
+    {
+        using var cts = new CancellationTokenSource();
+        var server = new FakeSqlServer("16.00.4000") { CancelOn = (cancelled, cts, 0) };
+
+        // SqlClient reports the cancel as a SqlException, the type the two reads catch.
+        await Assert.ThrowsAsync<SqlException>(async () =>
+        {
+            await ServerMetadataService.ReadServerMetadataAsync(server, isAzure: false, cts.Token);
+            await ServerMetadataService.ReadDatabaseMetadataAsync(server, Server("16.00.4000"), cts.Token);
+        });
+    }
+
+    [Fact]
+    public async Task TheReportsSayWhatCouldNotBeRead()
+    {
+        var result = Analyze(await ReadRefused());
+
+        var text = TextFormatter.Format(result, CultureInfo.InvariantCulture);
+        Assert.Contains("  Hardware: could not be read", text);
+        Assert.Contains("  Database scoped configs: could not be read", text);
+
+        var context = Json(result);
+        Assert.Equal("could not be read", context.GetProperty("hardware_note").GetString());
+        Assert.Equal(
+            "could not be read",
+            context.GetProperty("database").GetProperty("non_default_scoped_configs_note").GetString());
+    }
+
+    [Fact]
+    public async Task TheReportsSayNothingWhenEverythingWasReadAndNothingWasSet()
+    {
+        var server = new FakeSqlServer("16.00.4000");
+        var metadata = await ServerMetadataService.ReadServerMetadataAsync(
+            server, isAzure: false, TestContext.Current.CancellationToken);
+        metadata.Database = await ReadDatabase(server);
+
+        var result = Analyze(metadata);
+
+        var text = TextFormatter.Format(result, CultureInfo.InvariantCulture);
+        Assert.DoesNotContain("could not be read", text);
+        Assert.DoesNotContain("scoped configs", text);
+
+        var context = Json(result);
+        Assert.False(context.TryGetProperty("hardware_note", out _));
+        Assert.False(context.GetProperty("database").TryGetProperty("non_default_scoped_configs_note", out _));
+    }
+
+    [Fact]
+    public async Task TheAdviceCardsSayWhatCouldNotBeRead()
+    {
+        var result = Analyze(await ReadRefused());
+
+        HeadlessUi.Run(() =>
+        {
+            var lines = AdviceLines(result);
+
+            Assert.Equal("could not be read", lines[lines.IndexOf("Hardware") + 1]);
+            Assert.Equal("could not be read", lines[lines.IndexOf("Scoped configs") + 1]);
+        });
+    }
+
+    [Fact]
+    public async Task ThePlanViewersServerContextCardSaysWhatCouldNotBeRead()
+    {
+        var metadata = await ReadRefused();
+
+        HeadlessUi.Run(() =>
+        {
+            var viewer = new PlanViewerControl();
+            var xml = File.ReadAllText(Path.Combine("Plans", "row_goal_plan.sqlplan"))
+                .Replace("encoding=\"utf-16\"", "encoding=\"utf-8\"");
+            Assert.True(viewer.LoadPlan(xml, "row_goal_plan.sqlplan"), viewer.LastLoadError);
+            viewer.Metadata = metadata;
+
+            var lines = viewer.FindControl<StackPanel>("ServerContextContent")!
+                .GetLogicalDescendants().OfType<TextBlock>().Select(b => b.Text ?? "").ToList();
+
+            Assert.Equal("could not be read", lines[lines.IndexOf("Hardware") + 1]);
+            Assert.Equal("could not be read", lines[lines.IndexOf("Scoped configs") + 1]);
+        });
+    }
+
+    [Fact]
+    public void AValueThatDiffersOnTheSecondaryIsLabelledAsTheSecondarys()
+    {
+        var metadata = Server("16.00.4000");
+        metadata.Database = new DatabaseMetadata
+        {
+            Name = "db",
+            NonDefaultScopedConfigs =
+            {
+                new ScopedConfigItem { Name = "MAXDOP", Value = "0", ValueForSecondary = "4" },
+                new ScopedConfigItem { Name = "PARAMETER_SNIFFING", Value = "0", ValueForSecondary = "0" },
+                new ScopedConfigItem { Name = "QUERY_OPTIMIZER_HOTFIXES", Value = "1" }
+            }
+        };
+
+        var result = Analyze(metadata);
+        var expected = new[]
+        {
+            "MAXDOP = 0 (secondary: 4)",
+            "PARAMETER_SNIFFING = 0",
+            "QUERY_OPTIMIZER_HOTFIXES = 1"
+        };
+
+        var text = TextFormatter.Format(result, CultureInfo.InvariantCulture)
+            .ReplaceLineEndings("\n").Split('\n');
+        foreach (var line in expected)
+            Assert.Contains("    " + line, text);
+
+        HeadlessUi.Run(() =>
+        {
+            var lines = AdviceLines(result);
+            foreach (var line in expected)
+                Assert.Contains(line, lines);
+        });
     }
 
     [Fact]
@@ -134,19 +272,42 @@ public class ServerMetadataServiceTests
         Assert.Equal(65536, known.GetProperty("physical_memory_mb").GetInt64());
     }
 
-    private static JsonElement ServerContextJson(ServerMetadata metadata)
+    private static JsonElement ServerContextJson(ServerMetadata metadata) => Json(Analyze(metadata));
+
+    private static AnalysisResult Analyze(ServerMetadata metadata) =>
+        ResultMapper.Map(
+            PlanTestHelper.LoadAndAnalyze("row_goal_plan.sqlplan"), "row_goal_plan.sqlplan", metadata);
+
+    private static JsonElement Json(AnalysisResult result)
     {
-        var plan = PlanTestHelper.LoadAndAnalyze("row_goal_plan.sqlplan");
-        var json = JsonSerializer.Serialize(
-            ResultMapper.Map(plan, "row_goal_plan.sqlplan", metadata), AnalysisJson.Indented);
+        var json = JsonSerializer.Serialize(result, AnalysisJson.Indented);
 
         using var document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = AnalysisJson.MaxDepth });
         return document.RootElement.GetProperty("server_context").Clone();
     }
 
-    private static Task<DatabaseMetadata> ReadDatabase(FakeServer server) =>
+    private static List<string> AdviceLines(AnalysisResult result) =>
+        AdviceContentBuilder.Build("", result)
+            .GetLogicalDescendants().OfType<SelectableTextBlock>()
+            .Select(b => b.Inlines?.Text ?? b.Text ?? "")
+            .ToList();
+
+    /* What a login that may read neither the hardware nor the scoped settings gets. */
+    private static async Task<ServerMetadata> ReadRefused()
+    {
+        var server = new FakeSqlServer("16.00.4000") { DeniesServerState = true, RefusesScopedConfigs = true };
+        var metadata = await ServerMetadataService.ReadServerMetadataAsync(
+            server, isAzure: false, TestContext.Current.CancellationToken);
+        metadata.Database = await ReadDatabase(server);
+        return metadata;
+    }
+
+    private static ServerMetadata Server(string version) =>
+        new() { ProductVersion = version, IsAzure = version.StartsWith("12.00.2") };
+
+    private static Task<DatabaseMetadata> ReadDatabase(FakeSqlServer server) =>
         ServerMetadataService.ReadDatabaseMetadataAsync(
-            server, supportsScoped: true, TestContext.Current.CancellationToken);
+            server, Server(server.ServerVersion), TestContext.Current.CancellationToken);
 
     private static void AssertDatabaseSettings(DatabaseMetadata db)
     {
@@ -154,96 +315,5 @@ public class ServerMetadataServiceTests
         Assert.True(db.IsReadCommittedSnapshotOn);
         Assert.True(db.IsAutoCreateStatsOn);
         Assert.True(db.IsAutoUpdateStatsOn);
-    }
-
-    private sealed class FakeDbException(string message) : DbException(message);
-
-    /// <summary>
-    /// A connection that answers the metadata queries as a server does: a batch that names
-    /// something the server refuses fails as a whole, with all of its result sets.
-    /// </summary>
-    private sealed class FakeServer(string version) : DbConnection
-    {
-        public bool DeniesServerState { get; init; }
-        public bool RefusesScopedConfigs { get; init; }
-        public List<(string Name, string Value, string? Secondary)> ScopedRows { get; } = new();
-        public string LastQuery { get; private set; } = "";
-
-        public DbDataReader Run(string query)
-        {
-            LastQuery = query;
-            var results = new List<DataTable>();
-
-            if (query.Contains("dm_os_sys_info") && DeniesServerState)
-                throw new FakeDbException("VIEW SERVER STATE permission was denied.");
-            if (query.Contains("is_value_default") && version.StartsWith("13."))
-                throw new FakeDbException("Invalid column name 'is_value_default'.");
-            if (query.Contains("database_scoped_configurations") && RefusesScopedConfigs)
-                throw new FakeDbException("The SELECT permission was denied.");
-
-            if (query.Contains("@@SERVERNAME"))
-                results.Add(Table(["TESTSERVER", "16.0.4000.1", "RTM", "Developer Edition (64-bit)"]));
-            if (query.Contains("dm_os_sys_info"))
-                results.Add(Table([16, 65536L * 1024]));
-            if (query.Contains("sys.configurations"))
-                results.Add(Table(
-                    ["max degree of parallelism", 8L],
-                    ["cost threshold for parallelism", 50L],
-                    ["max server memory (MB)", 4096L]));
-            if (query.Contains("sys.databases"))
-                results.Add(Table(["db", (byte)130, "Latin1_General_CI_AS", (byte)0, true, true, true, false, false]));
-            if (query.Contains("database_scoped_configurations"))
-                results.Add(Table(
-                    [typeof(string), typeof(string), typeof(string)],
-                    ScopedRows.Select(r => new object?[] { r.Name, r.Value, r.Secondary }).ToArray()));
-
-            return new DataTableReader(results.ToArray());
-        }
-
-        private static DataTable Table(params object?[][] rows) =>
-            Table(rows[0].Select(v => v!.GetType()).ToArray(), rows);
-
-        private static DataTable Table(Type[] columns, object?[][] rows)
-        {
-            var table = new DataTable();
-            foreach (var type in columns)
-                table.Columns.Add($"c{table.Columns.Count}", type);
-            foreach (var row in rows)
-                table.Rows.Add(row);
-            return table;
-        }
-
-        public override string ServerVersion => version;
-
-        [AllowNull]
-        public override string ConnectionString { get; set; } = "";
-        public override string Database => "db";
-        public override string DataSource => "fake";
-        public override ConnectionState State => ConnectionState.Open;
-        public override void ChangeDatabase(string databaseName) => throw new NotSupportedException();
-        public override void Close() { }
-        public override void Open() { }
-        protected override DbTransaction BeginDbTransaction(IsolationLevel isolationLevel) =>
-            throw new NotSupportedException();
-        protected override DbCommand CreateDbCommand() => new FakeCommand(this);
-    }
-
-    private sealed class FakeCommand(FakeServer server) : DbCommand
-    {
-        [AllowNull]
-        public override string CommandText { get; set; } = "";
-        public override int CommandTimeout { get; set; }
-        public override CommandType CommandType { get; set; }
-        public override bool DesignTimeVisible { get; set; }
-        public override UpdateRowSource UpdatedRowSource { get; set; }
-        protected override DbConnection? DbConnection { get; set; } = server;
-        protected override DbParameterCollection DbParameterCollection => throw new NotSupportedException();
-        protected override DbTransaction? DbTransaction { get; set; }
-        public override void Cancel() { }
-        public override int ExecuteNonQuery() => throw new NotSupportedException();
-        public override object? ExecuteScalar() => throw new NotSupportedException();
-        public override void Prepare() { }
-        protected override DbParameter CreateDbParameter() => throw new NotSupportedException();
-        protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior) => server.Run(CommandText);
     }
 }

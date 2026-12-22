@@ -4,6 +4,9 @@ namespace PlanViewer.Core.Models;
 
 public class ServerMetadata
 {
+    /// <summary>What every screen and report prints for a value that was tried and not read.</summary>
+    public const string NotReadNote = "could not be read";
+
     // Instance
     public string? ServerName { get; set; }
     public string? ProductVersion { get; set; }
@@ -14,6 +17,8 @@ public class ServerMetadata
     // Hardware. 0 means unknown: reading it needs VIEW SERVER STATE.
     public int CpuCount { get; set; }
     public long PhysicalMemoryMB { get; set; }
+    /// <summary>The hardware read was tried and failed, so the two values above are not known.</summary>
+    public bool HardwareUnavailable { get; set; }
 
     // Instance settings
     public int MaxDop { get; set; }
@@ -32,17 +37,19 @@ public class ServerMetadata
     /// </summary>
     public ServerMetadata Clone() => (ServerMetadata)MemberwiseClone();
 
+    /// <summary>The first part of <see cref="ProductVersion"/>, or 0 when it is not known.</summary>
+    public int MajorVersion =>
+        int.TryParse(ProductVersion?.Split('.')[0], out var major) ? major : 0;
+
     /// <summary>
     /// Whether sys.database_scoped_configurations is available (SQL 2016+ or Azure).
     /// </summary>
-    public bool SupportsScopedConfigs =>
-        IsAzure || (int.TryParse(ProductVersion?.Split('.')[0], out var major) && major >= 13);
+    public bool SupportsScopedConfigs => IsAzure || MajorVersion >= 13;
 
     /// <summary>
     /// Whether sys.query_store_wait_stats is available (SQL 2017+ or Azure).
     /// </summary>
-    public bool SupportsQueryStoreWaitStats =>
-        IsAzure || (int.TryParse(ProductVersion?.Split('.')[0], out var major) && major >= 14);
+    public bool SupportsQueryStoreWaitStats => IsAzure || MajorVersion >= 14;
 }
 
 public class DatabaseMetadata
@@ -65,8 +72,9 @@ public class DatabaseMetadata
     // Parameterization — notable if on
     public bool IsParameterizationForced { get; set; }
 
-    // Database-scoped configs (2016+/Azure)
+    // Database-scoped configs (2016+/Azure). Empty means all defaults, unless the read failed.
     public List<ScopedConfigItem> NonDefaultScopedConfigs { get; set; } = new();
+    public bool ScopedConfigsUnavailable { get; set; }
 }
 
 public class ScopedConfigItem

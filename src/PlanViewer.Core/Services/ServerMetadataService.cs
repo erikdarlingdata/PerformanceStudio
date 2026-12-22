@@ -93,9 +93,10 @@ FROM sys.database_scoped_configurations;";
         {
             await ReadHardwareAsync(conn, metadata, cancellationToken);
         }
-        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        catch (SqlException ex) when (!CancellationHelper.IsCancellation(ex, cancellationToken))
         {
             // CpuCount and PhysicalMemoryMB stay 0, which means unknown
+            metadata.HardwareUnavailable = true;
         }
 
         return metadata;
@@ -157,37 +158,44 @@ FROM sys.database_scoped_configurations;";
         }
     }
 
+    /// <param name="server">
+    /// The facts <see cref="FetchServerMetadataAsync"/> read. Its product version alone says
+    /// whether there are scoped settings to read and which query reads them.
+    /// </param>
     public static async Task<DatabaseMetadata> FetchDatabaseMetadataAsync(
         string connectionString,
-        bool supportsScoped,
+        ServerMetadata server,
         CancellationToken cancellationToken = default)
     {
         await using var conn = new SqlConnection(connectionString);
         await conn.OpenAsync(cancellationToken);
 
-        return await ReadDatabaseMetadataAsync(conn, supportsScoped, cancellationToken);
+        return await ReadDatabaseMetadataAsync(conn, server, cancellationToken);
     }
 
     /// <summary>The reads of <see cref="FetchDatabaseMetadataAsync"/>, on an open connection.</summary>
     internal static async Task<DatabaseMetadata> ReadDatabaseMetadataAsync(
         DbConnection conn,
-        bool supportsScoped,
+        ServerMetadata server,
         CancellationToken cancellationToken)
     {
         var db = new DatabaseMetadata();
 
         await ReadDatabaseRowAsync(conn, db, cancellationToken);
 
-        if (supportsScoped)
+        if (server.SupportsScopedConfigs)
         {
             /* A command of its own, so that its failure costs only the scoped settings. */
             try
             {
-                db.NonDefaultScopedConfigs = await ReadScopedConfigsAsync(conn, cancellationToken);
+                /* Major version 13 is SQL Server 2016. Azure SQL Database and Managed Instance
+                   report 12 and have is_value_default. */
+                db.NonDefaultScopedConfigs = await ReadScopedConfigsAsync(
+                    conn, is2016: server.MajorVersion == 13, cancellationToken);
             }
-            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            catch (SqlException ex) when (!CancellationHelper.IsCancellation(ex, cancellationToken))
             {
-                // The list stays empty
+                db.ScopedConfigsUnavailable = true;
             }
         }
 
@@ -218,11 +226,9 @@ FROM sys.database_scoped_configurations;";
 
     private static async Task<List<ScopedConfigItem>> ReadScopedConfigsAsync(
         DbConnection conn,
+        bool is2016,
         CancellationToken cancellationToken)
     {
-        /* Major version 13 is SQL Server 2016. Azure SQL Database and Managed Instance report 12
-           and have is_value_default. */
-        var is2016 = conn.ServerVersion.StartsWith("13.", StringComparison.Ordinal);
         var configs = new List<ScopedConfigItem>();
 
         await using var cmd = CreateCommand(conn, is2016 ? ScopedConfigQuery2016 : ScopedConfigQuery);
