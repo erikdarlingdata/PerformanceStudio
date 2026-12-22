@@ -23,25 +23,40 @@ public class CliAnalyzeServerTests
     }
 
     [Fact]
-    public async Task ARunThatFailsKeepsThePlansItCaptured_AndStillFails()
+    public async Task AServerErrorInBatch3Of4_KeepsThePlansOfTheFirstTwo_AndStillFails()
     {
         await InTempDirectory(async directory =>
         {
             var planXml = (await File.ReadAllTextAsync(PlanPath("row_goal_plan.sqlplan"), TestContext.Current.CancellationToken))
                 .Replace("encoding=\"utf-16\"", "encoding=\"utf-8\"");
             var error = new StringWriter();
+            const string script = "SELECT 1;\nGO\nSELECT 2;\nGO\nSELECT 1/0;\nGO\nSELECT 4;";
+            var batches = ActualPlanExecutor.BuildBatchScripts(script, "db", null, null, false, out var settings);
+
+            // The executor's own run loop, with each batch answering one plan until the server refuses one.
+            Task<string?> Capture(Action leftOpen) => ActualPlanExecutor.CaptureAsync(
+                settings, batches,
+                _ => Task.CompletedTask,
+                (text, plans) =>
+                {
+                    if (text.Contains("1/0", StringComparison.Ordinal))
+                        throw SqlErrors.Create(8134, "Divide by zero error encountered.");
+                    plans?.Add(planXml);
+                    return Task.CompletedTask;
+                },
+                () => Task.FromResult<int?>(0),
+                leftOpen,
+                TestContext.Current.CancellationToken);
 
             var succeeded = await AnalyzeCommand.CaptureAndWriteAsync(
-                "q", "q", "SELECT 1;",
-                _ => throw new CaptureFailedException(
-                    "Batch 3 of 4 failed. 2 batches ran before it.", planXml, new InvalidOperationException("no")),
+                "q", "q", script, Capture,
                 directory, "both", compact: false, warningsOnly: false, AnalyzerConfig.Default, serverMetadata: null, error);
 
             Assert.False(succeeded);
             foreach (var file in new[] { "q.sqlplan", "q.analysis.json", "q.analysis.txt" })
                 Assert.True(File.Exists(Path.Combine(directory, file)), file);
-            Assert.Contains("ERROR: Batch 3 of 4 failed. 2 batches ran before it.", error.ToString());
-            Assert.Contains($"Kept 1 plan from before the failure: {Path.Combine(directory, "q.sqlplan")}", error.ToString());
+            Assert.Contains("SQL ERROR: Divide by zero error encountered. 2 batches ran before it.", error.ToString());
+            Assert.Contains($"Kept 2 plans from before the failure: {Path.Combine(directory, "q.sqlplan")}", error.ToString());
         });
     }
 

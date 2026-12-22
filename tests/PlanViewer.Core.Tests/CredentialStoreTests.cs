@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.ComponentModel;
 using System.Text;
 using System.Text.RegularExpressions;
 using PlanViewer.Cli;
@@ -164,6 +165,36 @@ public sealed class CredentialRemoveTests
 
             Assert.Equal(1, Environment.ExitCode);
             Assert.Contains("Failed to remove credential for srv", captured.ToString());
+        }
+        finally
+        {
+            Console.SetError(realError);
+            Environment.ExitCode = realExitCode;
+        }
+    }
+
+    [Fact]
+    public async Task ListSaysWhenTheSessionHasNoCredentialManager()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "only Windows lists the Credential Manager");
+
+        var realError = Console.Error;
+        var realExitCode = Environment.ExitCode;
+        var captured = new StringWriter();
+        Console.SetError(captured);
+        try
+        {
+#pragma warning disable CA1416
+            // What Windows answers in an SSH session: ERROR_NO_SUCH_LOGON_SESSION.
+            var store = new WindowsCredentialService(() => throw new Win32Exception(1312));
+#pragma warning restore CA1416
+
+            var code = await CliRoot.Create(store).Parse(["credential", "list"])
+                .InvokeAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.Equal(1, Environment.ExitCode);
+            Assert.Equal(0, code);
+            Assert.StartsWith("Could not read the Windows Credential Manager: ", captured.ToString());
         }
         finally
         {

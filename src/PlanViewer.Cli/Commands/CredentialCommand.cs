@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.ComponentModel;
 using System.Text;
 using PlanViewer.Core.Interfaces;
 using PlanViewer.Core.Services;
@@ -131,7 +132,19 @@ public static class CredentialCommand
             // .NET 10 won't run below Windows 10, so the underlying "windows5.1.2600" requirement is always met.
 #pragma warning disable CA1416
             if (OperatingSystem.IsWindows() && credentialService is WindowsCredentialService win)
-                creds = win.ListAll();
+            {
+                /* An SSH or other network logon has no Credential Manager: Windows refuses the listing. */
+                try
+                {
+                    creds = win.ListAll();
+                }
+                catch (Win32Exception ex)
+                {
+                    Console.Error.WriteLine(TerminalText.Safe($"Could not read the Windows Credential Manager: {ex.Message}"));
+                    Environment.ExitCode = 1;
+                    return;
+                }
+            }
 #pragma warning restore CA1416
             if (OperatingSystem.IsMacOS() && credentialService is KeychainCredentialService mac)
                 creds = mac.ListAll();
