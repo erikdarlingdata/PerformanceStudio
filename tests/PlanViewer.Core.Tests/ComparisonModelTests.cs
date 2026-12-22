@@ -526,11 +526,16 @@ public class ComparisonModelTests
     [InlineData("11.0.7001.0", false)] // 2012 SP4: query times, no waits
     [InlineData("12.0.6024.0", false)] // 2014 SP3: query times, no waits
     [InlineData("12.0.2000.8", true)]  // Azure SQL Database
+    [InlineData("13.0.1601.5", false)] // 2016 RTM
+    [InlineData("13.0.2218.0", false)] // 2016 RTM, last updates
     [InlineData("13.0.4001.0", true)]  // 2016 SP1
     [InlineData("16.0.4255.1", true)]
-    public void AnActualPlanWithNoWaitsMeasuredThemOnlyWhenItsServerRecordsThem(string build, bool records)
+    [InlineData(null, true)]
+    [InlineData("13.0", true)]
+    [InlineData("not a build", true)]
+    public void AnActualPlanWithNoWaitsMeasuredThemOnlyWhenItsServerRecordsThem(string? build, bool records)
     {
-        var newer = Plan(Statement(elapsedMs: 500, runtime: true, waits: [("CXPACKET", 400)]));
+        var newer = Plan(Statement(elapsedMs: 500, runtime: true, waits: [("SOS_SCHEDULER_YIELD", 400)]));
         newer.SqlServerBuild = "16.0.4255.1";
         var other = Plan(Statement(elapsedMs: 100, runtime: true));
         other.SqlServerBuild = build;
@@ -542,6 +547,36 @@ public class ComparisonModelTests
         var reversed = Assert.Single(Compare(other, newer).Statements.Single().Waits);
         Assert.Equal(records ? "new" : null, reversed.DeltaLabel);
         Assert.Equal(records, reversed.DisplayA != "not measured");
+    }
+
+    [Theory]
+    [InlineData("13.0.4001.0", false)] // 2016 SP1
+    [InlineData("13.0.5026.0", true)]  // 2016 SP2
+    [InlineData("14.0.1000.169", false)] // 2017 RTM
+    [InlineData("14.0.3008.27", false)]  // 2017 CU2
+    [InlineData("14.0.3015.40", true)]   // 2017 CU3
+    [InlineData("12.0.2000.8", true)]    // Azure SQL Database
+    [InlineData(null, true)]
+    public void ABuildThatLeavesParallelismWaitsOutDidNotMeasureThem(string? build, bool records)
+    {
+        var newer = Plan(Statement(elapsedMs: 500, runtime: true,
+            waits: [("CXPACKET", 400), ("PAGEIOLATCH_SH", 70)]));
+        newer.SqlServerBuild = "16.0.4255.1";
+        var other = Plan(Statement(elapsedMs: 100, runtime: true, waits: [("SOS_SCHEDULER_YIELD", 20)]));
+        other.SqlServerBuild = build;
+
+        var waits = Compare(newer, other).Statements.Single().Waits;
+        var parallelism = waits.Single(w => w.WaitType == "CXPACKET");
+        Assert.Equal(records ? "eliminated" : null, parallelism.DeltaLabel);
+        Assert.Equal(records, parallelism.DisplayB != "not measured");
+        Assert.Equal(records ? ComparisonDirection.Better : ComparisonDirection.Neutral, parallelism.Direction);
+
+        // Only the types the build leaves out are unknown: the others are still compared.
+        Assert.Equal("eliminated", waits.Single(w => w.WaitType == "PAGEIOLATCH_SH").DeltaLabel);
+        Assert.Equal("new", waits.Single(w => w.WaitType == "SOS_SCHEDULER_YIELD").DeltaLabel);
+
+        var reversed = Compare(other, newer).Statements.Single().Waits.Single(w => w.WaitType == "CXPACKET");
+        Assert.Equal(records ? "new" : null, reversed.DeltaLabel);
     }
 
     [Fact]

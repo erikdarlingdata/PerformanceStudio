@@ -144,8 +144,8 @@ public static class PlanStatements
     /// <summary>
     /// Whether <paramref name="statement"/> carries runtime figures: a QueryTimeStats element, or
     /// at least one operator with RunTimeInformation. The operator test is by presence, not by a
-    /// value above zero, because an actual plan from before SQL Server 2016, or a last-actual plan
-    /// from sys.dm_exec_query_plan_stats, has per-operator figures and no QueryTimeStats, and an
+    /// value above zero, because an actual plan from before SQL Server 2016 can have per-operator
+    /// figures and no QueryTimeStats, and an
     /// actual plan whose operators all read zero rows is still an actual plan.
     ///
     /// <para>This is the one definition of "actual plan": the analysis summary's flag and the
