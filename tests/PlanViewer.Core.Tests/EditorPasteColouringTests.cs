@@ -171,7 +171,7 @@ public class EditorPasteColouringTests
         {
             var (window, session) = SessionHarness.NewSession();
             var editor = session.QueryEditor;
-            var shownIn = window;
+            Window shownIn = window;
             if (kind == Editor.Query)
             {
                 editor.Document.Text = text;
