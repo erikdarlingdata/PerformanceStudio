@@ -109,7 +109,9 @@ public partial class ConnectionDialog : Window
     /// <param name="currentConnection">
     /// The connection of the tab that asks, which the fields start from: its server with that
     /// server's saved settings, or its own settings when the server is not saved. The login is the
-    /// one the tab opened with, or the stored one when the tab holds none.
+    /// one the tab opened with, or the stored one when the tab holds none. A Windows
+    /// authentication tab gets no login for its own server, unless that server is now saved with
+    /// another authentication type.
     /// Null for a tab that is not connected, which starts from the server used last.
     /// </param>
     public ConnectionDialog(ICredentialService credentialService, ConnectionStore connectionStore,
@@ -237,18 +239,29 @@ public partial class ConnectionDialog : Window
     private ServerFields FieldsFor(ServerConnection saved)
     {
         (string Username, string Password)? credential = null;
+
+        var tabsOwn = _currentConnection != null && saved.Id == _currentConnection.Id
+            && SameName(saved.ServerName, _currentConnection.ServerName);
+
+        /* A Windows authentication tab holds no login. An older one in the store would sit behind
+           the hidden fields and show on a switch to SQL Server authentication. */
+        var windowsTabsOwn = tabsOwn
+            && _currentConnection!.AuthenticationType == AuthenticationTypes.Windows
+            && saved.AuthenticationType == AuthenticationTypes.Windows;
+
         try
         {
-            credential = _credentialService.GetCredential(saved.Id);
-
-            /* The login the tab opened with, which another tab may since have replaced in the
-               store. When the store has that same login, its password is the newer one. */
-            if (_currentConnection != null && saved.Id == _currentConnection.Id
-                && SameName(saved.ServerName, _currentConnection.ServerName)
-                && _callerCredentials.GetCredential(saved.Id) is { } opened
-                && opened.Username != credential?.Username)
+            if (!windowsTabsOwn)
             {
-                credential = opened;
+                credential = _credentialService.GetCredential(saved.Id);
+
+                /* The login the tab opened with, which another tab may since have replaced in the
+                   store. When the store has that same login, its password is the newer one. */
+                if (tabsOwn && _callerCredentials.GetCredential(saved.Id) is { } opened
+                    && opened.Username != credential?.Username)
+                {
+                    credential = opened;
+                }
             }
         }
         catch (Exception ex)
@@ -383,9 +396,7 @@ public partial class ConnectionDialog : Window
     private void ClearDatabaseList()
     {
         _listedServer = null;
-        _writingDatabaseList = true;
-        DatabaseBox.ItemsSource = null;
-        _writingDatabaseList = false;
+        WriteDatabaseList(() => DatabaseBox.ItemsSource = null);
         DatabaseBox.IsEnabled = false;
         StatusText.Text = "";
     }
@@ -405,9 +416,21 @@ public partial class ConnectionDialog : Window
             DatabaseBox.SelectedItem?.ToString() == _pickedDatabase)
             return;
 
+        WriteDatabaseList(() => DatabaseBox.SelectedIndex = -1);
+    }
+
+    /// <summary>Changes the dropdown without the change counting as the user's pick.</summary>
+    private void WriteDatabaseList(Action write)
+    {
         _writingDatabaseList = true;
-        DatabaseBox.SelectedIndex = -1;
-        _writingDatabaseList = false;
+        try
+        {
+            write();
+        }
+        finally
+        {
+            _writingDatabaseList = false;
+        }
     }
 
     private void DatabaseBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
@@ -615,11 +638,12 @@ public partial class ConnectionDialog : Window
             break;
         }
 
-        _writingDatabaseList = true;
-        DatabaseBox.ItemsSource = databases;
-        DatabaseBox.IsEnabled = true;
-        DatabaseBox.SelectedIndex = index;
-        _writingDatabaseList = false;
+        WriteDatabaseList(() =>
+        {
+            DatabaseBox.ItemsSource = databases;
+            DatabaseBox.IsEnabled = true;
+            DatabaseBox.SelectedIndex = index;
+        });
         _listedServer = server;
 
         return index < 0 ? null : databases[index];
