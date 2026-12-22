@@ -1,5 +1,8 @@
+using System;
 using System.IO;
+using System.Runtime.Versioning;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace PlanViewer.App.Services;
 
@@ -25,6 +28,10 @@ internal static class AtomicFile
     /// <paramref name="path"/> keeps its previous contents and a stray
     /// <c>.tmp</c> sibling is left behind (cleaned up on the next call). A write or move
     /// that fails with an exception removes the <c>.tmp</c> it created before rethrowing.
+    ///
+    /// <para>When <paramref name="path"/> is a symbolic link, the write lands on the file the
+    /// link points at (see <see cref="FinalTarget"/>) and the link stays a link. On Unix the
+    /// file keeps its permission bits, and a file the user cannot write is refused.</para>
     /// </summary>
     /// <param name="encoding">
     /// Bytes to write the text as; null keeps File.WriteAllText's default, UTF-8
@@ -33,7 +40,8 @@ internal static class AtomicFile
     /// </param>
     public static void WriteAllText(string path, string contents, Encoding? encoding = null)
     {
-        var tmp = path + ".tmp";
+        var target = FinalTarget(path);
+        var tmp = target + ".tmp";
         var actualEncoding = encoding ?? DefaultEncoding;
 
         // Written by hand rather than through File.WriteAllText/StreamWriter so the flush
@@ -48,6 +56,16 @@ internal static class AtomicFile
         var preamble = actualEncoding.GetPreamble();
         var textBytes = actualEncoding.GetBytes(contents);
 
+        UnixFileMode? mode = null;
+        if (!OperatingSystem.IsWindows() && File.Exists(target))
+        {
+            /* rename(2) replaces a file whatever its permission bits say, so ask for write access
+               first: a file the user cannot write fails here, as it does on Windows. Opening it
+               changes nothing in it. */
+            using (new FileStream(target, FileMode.Open, FileAccess.Write, FileShare.ReadWrite)) { }
+            mode = File.GetUnixFileMode(target);
+        }
+
         // Set only once this call has the temp file open. A failure before that point (another
         // writer holds the .tmp, or something that is not a file sits at that path) means the
         // path is not ours, so the cleanup below must not touch it.
@@ -57,6 +75,10 @@ internal static class AtomicFile
             using (var stream = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
             {
                 createdTmp = true;
+
+                // Before the text goes in, so the copy is never readable by more people than the file is.
+                if (!OperatingSystem.IsWindows() && mode is { } bits)
+                    TrySetMode(stream.SafeFileHandle, bits);
 
                 if (preamble.Length > 0)
                     stream.Write(preamble, 0, preamble.Length);
@@ -73,7 +95,7 @@ internal static class AtomicFile
             // File.Move with overwrite:true maps to MoveFileEx(MOVEFILE_REPLACE_EXISTING)
             // on Windows and rename(2) on Unix — both atomic when source and destination
             // live on the same filesystem, which is always the case here.
-            File.Move(tmp, path, overwrite: true);
+            File.Move(tmp, target, overwrite: true);
         }
         catch
         {
@@ -87,6 +109,56 @@ internal static class AtomicFile
             }
 
             throw;
+        }
+    }
+
+    /// <summary>
+    /// The file a write to <paramref name="path"/> has to land on: the path itself, or where it
+    /// points when it is a symbolic link. Renaming over a link would replace the link and leave
+    /// the file behind it unchanged (#813). A link whose target is missing gives the target, so
+    /// the write creates it, or fails when its folder is missing. A link that loops throws.
+    /// </summary>
+    private static string FinalTarget(string path)
+    {
+        if (new FileInfo(path).LinkTarget == null)
+            return path;
+
+        if (!OperatingSystem.IsWindows())
+        {
+            var fullPath = Path.GetFullPath(path);
+            path = Path.Combine(RealDirectory(Path.GetDirectoryName(fullPath)!), Path.GetFileName(fullPath));
+        }
+
+        return File.ResolveLinkTarget(path, returnFinalTarget: true)?.FullName ?? path;
+    }
+
+    /// <summary>
+    /// <paramref name="directory"/> with every folder in it that is a link replaced by its target.
+    /// A relative link target such as <c>../file.sql</c> counts from the link's real folder, while
+    /// .NET works it out from the path as written, so a link inside a linked folder would
+    /// otherwise resolve to the wrong file.
+    /// </summary>
+    private static string RealDirectory(string directory)
+    {
+        var parent = Path.GetDirectoryName(directory);
+        if (parent == null)
+            return directory;
+
+        var here = Path.Combine(RealDirectory(parent), Path.GetFileName(directory));
+        var target = Directory.ResolveLinkTarget(here, returnFinalTarget: true);
+        return target == null ? here : RealDirectory(target.FullName);
+    }
+
+    [UnsupportedOSPlatform("windows")]
+    private static void TrySetMode(SafeFileHandle file, UnixFileMode mode)
+    {
+        try
+        {
+            File.SetUnixFileMode(file, mode);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Some mounted file systems refuse the change. The save matters more than the bits.
         }
     }
 }

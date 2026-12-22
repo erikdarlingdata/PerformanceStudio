@@ -662,7 +662,8 @@ public partial class MainWindow : Window
     /// from the same window for the same reason.
     /// </summary>
     /// <returns>Whether the close may proceed.</returns>
-    private async Task<bool> ConfirmDetachedCloseAsync(QuerySessionControl session, Window owner)
+    private async Task<bool> ConfirmDetachedCloseAsync(
+        QuerySessionControl session, Window owner, List<(QuerySessionControl Session, string Text)>? discards = null)
     {
         // The shutdown walk works from a snapshot, and a save taken during it settles more than
         // its own entry. Same early out ConfirmCloseAsync has, for the same reason.
@@ -673,7 +674,7 @@ public partial class MainWindow : Window
 
         var choice = await UnsavedChangesDialog.ShowAsync(owner, owner.Title ?? "this query");
 
-        return await ResolveCloseChoiceAsync(choice, tab: null, session, owner.StorageProvider);
+        return await ResolveCloseChoiceAsync(choice, tab: null, session, owner.StorageProvider, discards);
     }
 
     /// <summary>
@@ -743,7 +744,8 @@ public partial class MainWindow : Window
     /// Asks about a tab if it needs asking about. Returns whether the close may proceed —
     /// false means the user cancelled, or a save they asked for failed.
     /// </summary>
-    private async Task<bool> ConfirmCloseAsync(TabItem tab)
+    private async Task<bool> ConfirmCloseAsync(
+        TabItem tab, List<(QuerySessionControl Session, string Text)>? discards = null)
     {
         if (!HasUnsavedChanges(tab))
             return true;
@@ -753,7 +755,7 @@ public partial class MainWindow : Window
         MainTabControl.SelectedItem = tab; // show what is being asked about
         var choice = await UnsavedChangesDialog.ShowAsync(this, GetTabLabel(tab));
 
-        return await ResolveCloseChoiceAsync(choice, tab, session, storage: null);
+        return await ResolveCloseChoiceAsync(choice, tab, session, storage: null, discards);
     }
 
     /// <summary>
@@ -770,9 +772,15 @@ public partial class MainWindow : Window
     /// The picker a Save As should come off of — the detached window's own, so the dialog
     /// lands where the user is looking (#473). Null means this window's.
     /// </param>
+    /// <param name="discards">
+    /// Given by the close walk, which can still be cancelled after this answer: a Don't Save is
+    /// noted here, with the text it was about, and the walk drops the buffer once every answer
+    /// is in. Null drops at once, which is right for one tab or window closing on its own.
+    /// </param>
     /// <returns>Whether the close may proceed.</returns>
     internal async Task<bool> ResolveCloseChoiceAsync(
-        UnsavedChangesChoice choice, TabItem? tab, QuerySessionControl session, IStorageProvider? storage)
+        UnsavedChangesChoice choice, TabItem? tab, QuerySessionControl session, IStorageProvider? storage,
+        List<(QuerySessionControl Session, string Text)>? discards = null)
     {
         switch (DecideClose(choice, session.SourceFilePath != null))
         {
@@ -786,12 +794,16 @@ public partial class MainWindow : Window
                    at the next start and the prompt's answer would mean nothing. File-backed
                    sessions pass through untouched (no buffer to drop); their discarded
                    edits were never persisted anywhere — the scope fence. */
-                DropScratchBuffer(session);
+                if (discards == null)
+                    DropScratchBuffer(session);
+                else
+                    discards.Add((session, session.QueryEditor.Text));
                 return true;
 
             case CloseAction.SaveInPlace:
                 // SaveQueryToPath retires any scratch buffer itself — content saved is content chosen.
-                return SaveQueryToPath(tab, session, session.SourceFilePath!);
+                // Asks first if the file changed on disk; Cancel there is "not saved", and the close stops.
+                return await SaveQueryAskingAsync(tab, session, session.SourceFilePath!);
 
             default: // SaveAs — DecideClose sends a scratch session's Save here, since it has no path yet.
                 return await SaveQueryAsync(tab, session, storage);
@@ -927,14 +939,26 @@ public partial class MainWindow : Window
     /// <returns>False the moment anyone answers Cancel, or a save they asked for fails.</returns>
     internal async Task<bool> ConfirmAllUnsavedWorkAsync()
     {
+        /* A Don't Save answered early in the walk takes effect only when the whole walk has
+           succeeded (#813). Dropping the buffer at the answer left a tab that a later Cancel kept
+           open with no crash protection until its next edit. */
+        var discards = new List<(QuerySessionControl Session, string Text)>();
+
         foreach (var work in UnsavedWorkOnClose())
         {
             var mayClose = work.Tab != null
-                ? await ConfirmCloseAsync(work.Tab)
-                : await ConfirmDetachedCloseAsync(work.Session, work.Owner);
+                ? await ConfirmCloseAsync(work.Tab, discards)
+                : await ConfirmDetachedCloseAsync(work.Session, work.Owner, discards);
 
             if (!mayClose)
                 return false;
+        }
+
+        foreach (var (session, text) in discards)
+        {
+            // Text typed after the answer (another window's prompt does not block this one) was not part of it.
+            if (session.QueryEditor.Text == text)
+                DropScratchBuffer(session);
         }
 
         return true;

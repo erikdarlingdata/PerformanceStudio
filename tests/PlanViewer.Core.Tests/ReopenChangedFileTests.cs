@@ -1,0 +1,210 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using PlanViewer.App;
+using PlanViewer.App.Controls;
+
+namespace PlanViewer.Core.Tests;
+
+/// <summary>
+/// #813: opening a file that is already open showed the copy loaded earlier, and saving that copy
+/// wrote over a change made outside the app without a word. What the app shows and saves is now
+/// checked against the disk, by content.
+/// </summary>
+public class ReopenChangedFileTests
+{
+    [Fact]
+    public void AQueryReopenedAfterAnOutsideChangeShowsWhatIsOnDisk()
+    {
+        WithQuery("SELECT 1 AS loaded;", (window, tab, session, path) =>
+        {
+            File.WriteAllText(path, "SELECT 2 AS changed_outside;");
+
+            window.LoadSqlFile(path);
+
+            Assert.Single(QueryTabs(window), t => t == tab);
+            Assert.Same(tab, window.MainTabControl.SelectedItem);
+            Assert.Equal("SELECT 2 AS changed_outside;", session.QueryEditor.Text);
+            Assert.False(session.IsDirty);
+        });
+    }
+
+    [Fact]
+    public void AQueryWithUnsavedEditsKeepsThemAndAsksBeforeSavingOverTheChange()
+    {
+        WithQuery("SELECT 1;", (window, tab, session, path) =>
+        {
+            session.QueryEditor.Text = "SELECT 2 AS mine;";
+            File.WriteAllText(path, "SELECT 3 AS theirs;");
+
+            window.LoadSqlFile(path);
+
+            Assert.Equal("SELECT 2 AS mine;", session.QueryEditor.Text);
+            Assert.Contains("changed on disk", session.FindControl<TextBlock>("StatusText")!.Text);
+
+            var cancelled = window.SaveQueryAskingAsync(tab, session, path);
+            Answer(window, "Cancel");
+            Assert.False(Result(cancelled));
+            Assert.True(session.IsDirty);
+            Assert.Equal("SELECT 3 AS theirs;", File.ReadAllText(path));
+
+            var overwritten = window.SaveQueryAskingAsync(tab, session, path);
+            Answer(window, "Overwrite");
+            Assert.True(Result(overwritten));
+            Assert.False(session.IsDirty);
+            Assert.Equal("SELECT 2 AS mine;", File.ReadAllText(path));
+        });
+    }
+
+    [Fact]
+    public void ATouchedOrDeletedFileAndAnotherPathAreSavedWithoutAQuestion()
+    {
+        WithQuery("SELECT 1;", (window, tab, session, path) =>
+        {
+            var other = path + ".other.sql";
+            try
+            {
+                // The same bytes with a new time.
+                File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddHours(1));
+                session.QueryEditor.Text = "SELECT 2;";
+                Assert.True(Result(window.SaveQueryAskingAsync(tab, session, path)));
+
+                // What this session just wrote is what it knows, so a second save asks nothing.
+                session.QueryEditor.Text = "SELECT 3;";
+                Assert.True(Result(window.SaveQueryAskingAsync(tab, session, path)));
+
+                File.Delete(path);
+                Assert.True(Result(window.SaveQueryAskingAsync(tab, session, path)));
+                Assert.Equal("SELECT 3;", File.ReadAllText(path));
+
+                // Save As to another path: the file picker's own overwrite question is the only one.
+                File.WriteAllText(path, "SELECT 4 AS changed_outside;");
+                File.WriteAllText(other, "something else");
+                Assert.True(Result(window.SaveQueryAskingAsync(tab, session, other)));
+                Assert.Equal("SELECT 3;", File.ReadAllText(other));
+                Assert.Empty(window.OwnedWindows);
+            }
+            finally
+            {
+                File.Delete(other);
+            }
+        });
+    }
+
+    [Fact]
+    public void CancelAtTheOverwriteQuestionStopsTheCloseWalk()
+    {
+        WithQuery("SELECT 1;", (window, _, session, path) =>
+        {
+            session.QueryEditor.Text = "SELECT 2 AS mine;";
+            File.WriteAllText(path, "SELECT 3 AS theirs;");
+
+            var walk = window.ConfirmAllUnsavedWorkAsync();
+            Answer(window, "Save");
+            Answer(window, "Cancel");
+
+            Assert.False(Result(walk));
+            Assert.True(session.IsDirty);
+            Assert.Equal("SELECT 3 AS theirs;", File.ReadAllText(path));
+        });
+    }
+
+    [Fact]
+    public void APlanReopenedAfterItChangedIsReloadedInTheSameTab()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var path = Path.Combine(Path.GetTempPath(), $"{Path.GetRandomFileName()}.sqlplan");
+            try
+            {
+                File.Copy(Path.Combine("Plans", "convert_implicit_plan.sqlplan"), path);
+                var window = new MainWindow();
+                window.LoadPlanFile(path);
+                var tab = (TabItem)window.MainTabControl.SelectedItem!;
+                var viewer = ((DockPanel)tab.Content!).Children.OfType<PlanViewerControl>().Single();
+                var loaded = viewer.CurrentPlan;
+                var count = window.MainTabControl.Items.Count;
+
+                // Unchanged: the tab is selected and the plan is not read into the viewer again.
+                window.LoadPlanFile(path);
+                Assert.Same(loaded, viewer.CurrentPlan);
+
+                File.Copy(Path.Combine("Plans", "eager_table_spool_plan.sqlplan"), path, overwrite: true);
+                window.LoadPlanFile(path);
+
+                Assert.Equal(count, window.MainTabControl.Items.Count);
+                Assert.Same(tab, window.MainTabControl.SelectedItem);
+                Assert.Same(viewer, ((DockPanel)tab.Content!).Children.OfType<PlanViewerControl>().Single());
+                Assert.NotSame(loaded, viewer.CurrentPlan);
+                Assert.Equal(
+                    File.ReadAllText(path).Replace("encoding=\"utf-16\"", "encoding=\"utf-8\""),
+                    viewer.RawXml);
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        });
+    }
+
+    /// <summary>A shown window with one query file open, put away again however the test ends.</summary>
+    private static void WithQuery(string text, Action<MainWindow, TabItem, QuerySessionControl, string> body)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var path = Path.Combine(Path.GetTempPath(), $"{Path.GetRandomFileName()}.sql");
+            MainWindow? window = null;
+            QuerySessionControl? session = null;
+            try
+            {
+                File.WriteAllText(path, text);
+                window = new MainWindow();
+                window.Show(); // the question's ShowDialog needs a visible owner
+                window.LoadSqlFile(path);
+                var tab = QueryTabs(window).Last();
+                session = (QuerySessionControl)tab.Content!;
+
+                body(window, tab, session, path);
+            }
+            finally
+            {
+                if (window != null)
+                {
+                    foreach (var prompt in window.OwnedWindows.ToList())
+                        prompt.Close();
+                    session?.MarkClean();
+                    Dispatcher.UIThread.RunJobs();
+                    window.Close();
+                    Dispatcher.UIThread.RunJobs();
+                }
+
+                File.Delete(path);
+            }
+        });
+    }
+
+    private static System.Collections.Generic.IEnumerable<TabItem> QueryTabs(MainWindow window) =>
+        window.MainTabControl.Items.OfType<TabItem>().Where(t => t.Content is QuerySessionControl);
+
+    private static bool Result(Task<bool> task)
+    {
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(task.IsCompleted, "a question is still open");
+        return task.GetAwaiter().GetResult();
+    }
+
+    /// <summary>Clicks a button of the one open question: content panel, button row, caption.</summary>
+    private static void Answer(MainWindow window, string caption)
+    {
+        Dispatcher.UIThread.RunJobs();
+        var prompt = Assert.Single(window.OwnedWindows);
+        ((StackPanel)prompt.Content!).Children.OfType<StackPanel>().Single()
+            .Children.OfType<Button>().Single(b => (string?)b.Content == caption)
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+    }
+}

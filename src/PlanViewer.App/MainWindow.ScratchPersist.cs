@@ -295,7 +295,8 @@ public partial class MainWindow : Window
     /// sites, because WHICH moments may call this is the entire design of #496:
     /// <list type="bullet">
     /// <item>Don't Save answered at any #462/#469/#477 prompt — they chose
-    /// (<see cref="ResolveCloseChoiceAsync"/>).</item>
+    /// (<see cref="ResolveCloseChoiceAsync"/>; in the close walk, only once the whole walk has
+    /// succeeded, see <see cref="ConfirmAllUnsavedWorkAsync"/>).</item>
     /// <item>A save that succeeded — the content lives in a real file now
     /// (<see cref="SaveQueryToPath"/>).</item>
     /// <item>A scratch tab or window closed with nothing unsaved in it — nothing left to

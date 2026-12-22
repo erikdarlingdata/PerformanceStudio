@@ -40,6 +40,14 @@ internal sealed class AppSettingsService
     /// </summary>
     private static bool _saveBlocked;
 
+    /// <summary>
+    /// Set by <see cref="Load"/> when the settings file was there and could not be used: locked,
+    /// or not parseable and moved aside. The open-tab list of that start is then empty because it
+    /// is unknown, so nothing may be deleted for being absent from it (#813). It stays set for
+    /// the rest of the process, like <see cref="_saveBlocked"/>.
+    /// </summary>
+    private static bool _savedTabsUnknown;
+
     static AppSettingsService()
     {
         SettingsDir = Path.Combine(
@@ -89,6 +97,7 @@ internal sealed class AppSettingsService
         // new one hasn't been read yet, let alone failed to read.
         _cached = null;
         _saveBlocked = false;
+        _savedTabsUnknown = false;
     }
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -136,8 +145,12 @@ internal sealed class AppSettingsService
             if (outcome == SettingsFileStore.ReadOutcome.Unreadable)
             {
                 _saveBlocked = true;
+                _savedTabsUnknown = true;
                 return new AppSettings();
             }
+
+            if (outcome == SettingsFileStore.ReadOutcome.Malformed)
+                _savedTabsUnknown = true;
 
             var settings = parsed ?? new AppSettings();
 
@@ -167,6 +180,7 @@ internal sealed class AppSettingsService
         catch (Exception ex)
         {
             Debug.WriteLine($"AppSettings: failed to load settings: {ex.Message}");
+            _savedTabsUnknown = true;
             return new AppSettings();
         }
     }
@@ -183,6 +197,12 @@ internal sealed class AppSettingsService
     /// it had.
     /// </summary>
     internal static bool SaveBlocked => _saveBlocked;
+
+    /// <summary>
+    /// True once a <see cref="Load"/> could not use the settings file, so the saved open-tab list
+    /// is not known. The startup sweep of scratch buffers must not run then.
+    /// </summary>
+    internal static bool SavedTabsUnknown => _savedTabsUnknown;
 
     /// <summary>What the Settings window shows when <see cref="SaveBlocked"/> is set.</summary>
     internal static string SaveBlockedMessage =>

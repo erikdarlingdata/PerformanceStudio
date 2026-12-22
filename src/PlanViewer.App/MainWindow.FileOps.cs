@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -16,6 +17,7 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using PlanViewer.App.Controls;
+using PlanViewer.App.Dialogs;
 using PlanViewer.App.Mcp;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Interfaces;
@@ -163,8 +165,64 @@ public partial class MainWindow : Window
         var file = await picker.SaveFilePickerAsync(options);
 
         var path = file?.TryGetLocalPath();
-        return path != null && SaveQueryToPath(tab, session, path);
+        return path != null && await SaveQueryAskingAsync(tab, session, path);
     }
+
+    /// <summary>
+    /// <see cref="SaveQueryToPath"/>, asking first when <paramref name="path"/> is the session's
+    /// own file and something outside the app changed it since this session last read or wrote
+    /// it (#813). Both ways of saving come through here: the picker, and Save at a close prompt,
+    /// which writes without one. A different path needs no question of ours, because the picker
+    /// has already asked before overwriting.
+    /// </summary>
+    /// <returns>Whether the query reached disk. False also covers answering Cancel.</returns>
+    internal async Task<bool> SaveQueryAskingAsync(TabItem? tab, QuerySessionControl session, string path)
+    {
+        if (ChangedOnDisk(session, path))
+        {
+            // A detached session's own window, so the question is where the user is looking.
+            var owner = TopLevel.GetTopLevel(session) as Window ?? this;
+            var overwrite = await ConfirmationDialog.ShowAsync(
+                owner,
+                "File Changed on Disk",
+                $"{Path.GetFileName(path)} was changed outside Performance Studio after it was opened or last saved here.\n\nOverwrite it with the text in this tab? The changes made outside will be lost.",
+                confirmCaption: "Overwrite");
+
+            if (!overwrite)
+                return false;
+        }
+
+        return SaveQueryToPath(tab, session, path);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="path"/> is the session's file and no longer holds what the session
+    /// last read or wrote. A file that was deleted is not changed: it is written without a
+    /// question. One that cannot be read is left for the write itself to report.
+    /// </summary>
+    private static bool ChangedOnDisk(QuerySessionControl session, string path)
+    {
+        if (session.SourceFilePath is not { } own || session.SourceFileHash is not { } hash || !SamePath(own, path))
+            return false;
+
+        try
+        {
+            return !SHA256.HashData(File.ReadAllBytes(path)).AsSpan().SequenceEqual(hash);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Full paths, compared ignoring case where the file system does (Windows and macOS).</summary>
+    private static bool SamePath(string first, string second) =>
+        string.Equals(
+            Path.GetFullPath(first),
+            Path.GetFullPath(second),
+            OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal);
 
     /// <summary>
     /// The half of saving that does not need a human: write the text, remember where it went,
@@ -204,6 +262,9 @@ public partial class MainWindow : Window
             }
 
             AtomicFile.WriteAllText(path, text, encoding);
+            // What this session now knows the file holds. A null encoding writes UTF-8 without a mark.
+            var written = encoding ?? StrictUtf8;
+            session.SourceFileHash = SHA256.HashData([.. written.GetPreamble(), .. written.GetBytes(text)]);
             if (encodingNotice != null)
             {
                 // From here on the file is UTF-8 with a BOM, and later saves write it that way.
@@ -336,10 +397,12 @@ public partial class MainWindow : Window
                     MainTabControl.SelectedItem = open.Tab;
                 else
                     open.Window?.Activate();
+                RefreshFromDisk(open.Session);
                 return;
             }
 
-            var text = ReadSqlText(filePath, out var sourceEncoding);
+            var bytes = File.ReadAllBytes(filePath);
+            var text = DecodeSqlText(bytes, out var sourceEncoding);
             var fileName = Path.GetFileName(filePath);
 
             _queryCounter++;
@@ -348,6 +411,7 @@ public partial class MainWindow : Window
             session.SourceFilePath = FullSourcePath(filePath);
             // What the file declared is what a save must write back — see SourceFileEncoding.
             session.SourceFileEncoding = sourceEncoding;
+            session.SourceFileHash = SHA256.HashData(bytes);
             // What was just loaded is what is on disk — the baseline every later edit is measured against.
             session.MarkClean();
 
@@ -360,6 +424,35 @@ public partial class MainWindow : Window
         {
             ShowFileError("Error Opening File", $"Failed to open: {Path.GetFileName(filePath)}", ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Brings an already open query up to what is on disk now, on a second open of its file
+    /// (#813). With no unsaved edits the text is reloaded. With unsaved edits the text stays and
+    /// the session says the file changed; the session's hash is left as it was, so the next save
+    /// asks before overwriting.
+    /// </summary>
+    private void RefreshFromDisk(QuerySessionControl session)
+    {
+        var bytes = File.ReadAllBytes(session.SourceFilePath!);
+        var hash = SHA256.HashData(bytes);
+        if (session.SourceFileHash is { } known && hash.AsSpan().SequenceEqual(known))
+            return;
+
+        var text = DecodeSqlText(bytes, out var encoding);
+        var sameText = string.Equals(session.QueryEditor.Text, text, StringComparison.Ordinal);
+        if (session.IsDirty && !sameText)
+        {
+            session.ShowSaveNotice("This file changed on disk. Your unsaved text was kept.");
+            return;
+        }
+
+        // Assigning the text moves the caret and clears undo, so only when it differs.
+        if (!sameText)
+            session.QueryEditor.Text = text;
+        session.SourceFileEncoding = encoding;
+        session.SourceFileHash = hash;
+        session.MarkClean();
     }
 
     /// <summary>The UTF-8 reader that refuses bad bytes instead of turning them into U+FFFD.</summary>
@@ -376,10 +469,12 @@ public partial class MainWindow : Window
     /// back. Reading it as UTF-8 turned every accented letter and curly quote into U+FFFD, and
     /// the save then wrote the replacement characters over the user's only copy.</para>
     /// </summary>
-    internal static string ReadSqlText(string filePath, out Encoding? encoding)
-    {
-        var bytes = File.ReadAllBytes(filePath);
+    internal static string ReadSqlText(string filePath, out Encoding? encoding) =>
+        DecodeSqlText(File.ReadAllBytes(filePath), out encoding);
 
+    /// <summary><see cref="ReadSqlText"/> for bytes already read, so the caller can hash the same ones.</summary>
+    private static string DecodeSqlText(byte[] bytes, out Encoding? encoding)
+    {
         encoding = DetectBomEncoding(bytes);
         if (encoding != null)
         {
@@ -476,19 +571,12 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// The query session already open on <paramref name="filePath"/>, in a docked tab (Tab set)
-    /// or a detached window (Window set), or null. Full paths, compared ignoring case where the
-    /// file system does (Windows and macOS).
+    /// or a detached window (Window set), or null. Paths are compared by <see cref="SamePath"/>.
     /// </summary>
     internal (TabItem? Tab, Window? Window, QuerySessionControl Session)? FindOpenQuerySession(string filePath)
     {
-        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
-            ? StringComparison.OrdinalIgnoreCase
-            : StringComparison.Ordinal;
-        var fullPath = Path.GetFullPath(filePath);
-
         bool Same(QuerySessionControl session) =>
-            session.SourceFilePath is { } openPath
-            && string.Equals(Path.GetFullPath(openPath), fullPath, comparison);
+            session.SourceFilePath is { } openPath && SamePath(openPath, filePath);
 
         foreach (var item in MainTabControl.Items)
         {
@@ -584,7 +672,7 @@ public partial class MainWindow : Window
         try
         {
             /* Reopening a plan that is already open selects its tab instead of stacking a
-               duplicate: three tabs all named another-parallel-spill.sqlplan cannot be told
+               duplicate, and reloads it there when the file has changed (#813): three tabs all named another-parallel-spill.sqlplan cannot be told
                apart, and the strip starts wrapping rows for no new information. Session
                restore comes through here too, so a restore list that accumulated duplicates
                heals down to one tab per file. */
@@ -594,17 +682,16 @@ public partial class MainWindow : Window
                 if (item is TabItem existing && existing.Content is DockPanel dock
                     && dock.Children.OfType<PlanViewerControl>().FirstOrDefault() is { } open
                     && open.SourceFilePath is { } openPath
-                    && string.Equals(Path.GetFullPath(openPath), fullPath, StringComparison.OrdinalIgnoreCase))
+                    && SamePath(openPath, fullPath))
                 {
                     MainTabControl.SelectedItem = existing;
+                    ReloadPlanIfChanged(open, filePath);
                     TrackRecentPlan(filePath);
                     return;
                 }
             }
 
-            /* The length is checked before any of the file is read, and the read stops at the
-               plan size limit, so a huge file is refused with the size message and not read whole. */
-            var xml = PlanXml.ReadFile(filePath);
+            var xml = ReadPlanFile(filePath);
 
             /* A plan sent from SSMS arrives as a temp file that the extension wrote for this one
                handoff. It holds the query text and any parameter values, so once the plan has
@@ -613,11 +700,6 @@ public partial class MainWindow : Window
                next start. A file that fails to load, or to delete, is left for the extension's
                own sweep of files older than an hour. */
             var ssmsHandoff = IsSsmsHandoffFile(fullPath);
-
-            // SSMS saves plans as UTF-16 with encoding="utf-16" in the XML declaration.
-            // File.ReadAllText auto-detects the BOM, but the resulting C# string still
-            // contains encoding="utf-16" which causes XDocument.Parse to fail.
-            xml = xml.Replace("encoding=\"utf-16\"", "encoding=\"utf-8\"");
 
             var fileName = Path.GetFileName(filePath);
 
@@ -652,6 +734,33 @@ public partial class MainWindow : Window
         {
             ShowError($"Failed to open {Path.GetFileName(filePath)}:\n\n{ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// A plan file's text as the viewer loads it. The length is checked before any of the file is
+    /// read, and the read stops at the plan size limit, so a huge file is refused with the size
+    /// message and not read whole.
+    /// </summary>
+    private static string ReadPlanFile(string filePath) =>
+        // SSMS saves plans as UTF-16 with encoding="utf-16" in the XML declaration. The read
+        // honors the BOM, but the resulting C# string still says utf-16, which
+        // XDocument.Parse refuses.
+        PlanXml.ReadFile(filePath).Replace("encoding=\"utf-16\"", "encoding=\"utf-8\"");
+
+    /// <summary>
+    /// Loads an open plan tab's file again when it no longer holds what the tab loaded. The same
+    /// viewer is kept, with its connection and its place in the tab. A file that is no longer a
+    /// plan says so and the loaded plan stays.
+    /// </summary>
+    private void ReloadPlanIfChanged(PlanViewerControl viewer, string filePath)
+    {
+        var xml = ReadPlanFile(filePath);
+        var fileName = Path.GetFileName(filePath);
+        if (string.Equals(xml, viewer.RawXml, StringComparison.Ordinal) || !ValidatePlanXml(xml, fileName))
+            return;
+
+        viewer.Clear();
+        viewer.LoadPlan(xml, fileName);
     }
 
     /// <summary>
@@ -973,7 +1082,10 @@ public partial class MainWindow : Window
             if (ScratchBufferStore.TryParseEntry(entry, out var referencedId))
                 referencedScratch.Add(referencedId);
         }
-        ScratchBufferStore.SweepAllExcept(referencedScratch);
+        /* Not when the settings file could not be read (#813): the list is then empty because it
+           is unknown, and every buffer on disk would look unreferenced. */
+        if (!AppSettingsService.SavedTabsUnknown)
+            ScratchBufferStore.SweepAllExcept(referencedScratch);
 
         var restored = false;
         var restoredScratch = new HashSet<Guid>();
