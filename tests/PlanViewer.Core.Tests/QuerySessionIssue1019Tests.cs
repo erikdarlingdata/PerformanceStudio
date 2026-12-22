@@ -544,9 +544,9 @@ public class QuerySessionIssue1019Tests
         else
             session.TriggerQueryStore();
 
-        session.ServerMetadataFetcher = (_, _) => Task.FromResult(new ServerMetadata { MajorVersion = 13 });
+        session.ServerMetadataFetcher = (_, _) => Task.FromResult(new ServerMetadata { ProductVersion = "13.0" });
         HeadlessUi.WaitFor(session.UseConnectionAsync(Server("tcp:127.0.0.1,2"), "B", ["B"]));
-        facts.SetResult(new ServerMetadata { MajorVersion = 16 });
+        facts.SetResult(new ServerMetadata { ProductVersion = "16.0" });
         HeadlessUi.WaitFor(connect);
         HeadlessUi.WaitFor(opening);
         HeadlessUi.WaitUntil(() => SessionHarness.Documents(session).Count == 1, "no Query Store tab opened");
