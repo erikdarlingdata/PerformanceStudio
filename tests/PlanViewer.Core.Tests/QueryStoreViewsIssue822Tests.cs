@@ -610,10 +610,10 @@ public class QueryStoreViewsIssue822Tests
             PumpUntil(() => calls == 2);
             var token = overview.LoadToken;
 
-            AssertNear(Epoch.AddHours(48), slicer.SelectionEnd);
             Preset(overview, "QF_3");
             Pump();
             Assert.False(token.IsCancellationRequested, "the range change cancelled the newer load");
+            AssertNear(Epoch.AddHours(48), slicer.SelectionEnd); // 100 if the late slices were drawn
 
             newerSlices.SetResult((Slices(), NoErrors()));
             PumpUntil(() => newer!.IsCompleted && replaced.IsCompleted);
