@@ -69,7 +69,8 @@ public class AdviceWindowIssue932Tests
             var viewer = ViewerIn(planTab);
             window.LoadPlanFile(PlanPath(OtherPlan));
             Dispatcher.UIThread.RunJobs();
-            var far = AllNodes(viewer.CurrentPlan!.Batches[0].Statements[0].RootNode!).MaxBy(n => n.X)!;
+            var far = NodeBorders(viewer).Values.MaxBy(n => n.X)!;
+            Assert.True(far.X > 1280, $"the plan should be wider than the window, and reaches {far.X}");
 
             viewer.NavigateToNode(far.NodeId);
             Dispatcher.UIThread.RunJobs();
@@ -378,9 +379,7 @@ public class AdviceWindowIssue932Tests
         Assert.Equal($"Node ID: {nodeId}", viewer.GetLogicalDescendants().OfType<TextBlock>()
             .First(c => c.Name == "PropertiesSubHeader").Text);
 
-        var map = (Dictionary<Border, PlanNode>)typeof(PlanViewerControl)
-            .GetField("_nodeBorderMap", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(viewer)!;
-        var border = map.First(entry => entry.Value.NodeId == nodeId).Key;
+        var border = NodeBorders(viewer).First(entry => entry.Value.NodeId == nodeId).Key;
         var scroller = Scroller(viewer);
         var centre = border.TranslatePoint(new Point(border.Bounds.Width / 2, border.Bounds.Height / 2), scroller);
 
@@ -389,6 +388,7 @@ public class AdviceWindowIssue932Tests
             $"node {nodeId} is at {centre} in a view of {scroller.Viewport}");
     }
 
-    private static IEnumerable<PlanNode> AllNodes(PlanNode node) =>
-        new[] { node }.Concat(node.Children.SelectMany(AllNodes));
+    private static Dictionary<Border, PlanNode> NodeBorders(PlanViewerControl viewer) =>
+        (Dictionary<Border, PlanNode>)typeof(PlanViewerControl)
+            .GetField("_nodeBorderMap", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(viewer)!;
 }
