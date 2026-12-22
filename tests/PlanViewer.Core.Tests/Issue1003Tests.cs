@@ -109,6 +109,17 @@ public class Issue1003Tests
             Analyze(waitType, 3000, 4000, Gather(scan, 4000), dop: dop).WaitBenefits).MaxBenefitPercent);
     }
 
+    /// <summary>7,997 ms over 8 waits is 999.6 ms each, which rounds to a second, so it reads in seconds.</summary>
+    [Fact]
+    public void EffectiveLatency_TakesItsUnitFromTheRoundedValue()
+    {
+        var scan = Op(1, "Clustered Index Scan", Workers(1000, 1000, 1000, 1000));
+        var stmt = Analyze("PAGEIOLATCH_SH", 7997, 10_000, Gather(scan, 10_000), dop: 4);
+
+        var warning = Assert.Single(stmt.PlanWarnings, w => w.WarningType == "Wait: PAGEIOLATCH_SH");
+        Assert.Contains("Effective latency: 1.00 s per wait.", warning.Message);
+    }
+
     // ---------------------------------------------------------------
     //  Spills
     // ---------------------------------------------------------------

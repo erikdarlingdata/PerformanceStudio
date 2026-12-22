@@ -106,10 +106,15 @@ public static class BenefitScorer
 
     private static string FormatLatency(double ms)
     {
-        if (ms >= 1000) return string.Create(CultureInfo.InvariantCulture, $"{ms / 1000:N2} s");
-        if (ms >= 10) return string.Create(CultureInfo.InvariantCulture, $"{ms:N0} ms");
-        if (ms >= 1) return string.Create(CultureInfo.InvariantCulture, $"{ms:N1} ms");
-        return string.Create(CultureInfo.InvariantCulture, $"{ms * 1000:N0} µs");
+        // The unit comes from the value as it will print, so that 999.6 ms reads in seconds and not
+        // as "1,000 ms".
+        static double Shown(double value, int decimals) =>
+            Math.Round(value, decimals, MidpointRounding.AwayFromZero);
+
+        if (Shown(ms * 1000, 0) < 1000) return string.Create(CultureInfo.InvariantCulture, $"{ms * 1000:N0} µs");
+        if (Shown(ms, 1) < 10) return string.Create(CultureInfo.InvariantCulture, $"{ms:N1} ms");
+        if (Shown(ms, 0) < 1000) return string.Create(CultureInfo.InvariantCulture, $"{ms:N0} ms");
+        return string.Create(CultureInfo.InvariantCulture, $"{ms / 1000:N2} s");
     }
 
     private static void ScoreStatementWarnings(PlanStatement stmt)
