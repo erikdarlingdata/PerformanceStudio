@@ -182,6 +182,11 @@ public partial class MainWindow : Window
                         break;
                 }
             }
+            else if (e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) && e.Key == Key.S)
+            {
+                _ = SaveQueryAsAsync();
+                e.Handled = true;
+            }
             else if (e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) && e.Key == Key.O)
             {
                 OpenQuery_Click(this, new RoutedEventArgs());
@@ -503,7 +508,11 @@ public partial class MainWindow : Window
             _scratchPersistTimer?.Stop();
             FlushScratchBuffers();
 
-            // Save the list of currently open tabs (paths and scratch entries) for session restore
+            /* A plan pasted just before the close may still be on its way to disk (#925). The
+               wait is before the list, which names a plan only once its file is written. */
+            PastedPlanStore.Flush();
+
+            // Save the list of currently open tabs (paths, scratch and plan entries) for session restore
             SaveOpenPlans();
 
             StopPipeServer();
@@ -533,7 +542,8 @@ public partial class MainWindow : Window
 
     /* Only a query tab has text to save. Ctrl+S elsewhere finds none and does nothing. */
     private void UpdateSaveQueryState() =>
-        SaveQueryMenuItem.IsEnabled = MainTabControl.SelectedItem is TabItem { Content: QuerySessionControl };
+        SaveQueryMenuItem.IsEnabled = SaveQueryAsMenuItem.IsEnabled =
+            MainTabControl.SelectedItem is TabItem { Content: QuerySessionControl };
 
     private void UpdateEmptyOverlay()
     {
@@ -846,9 +856,8 @@ public partial class MainWindow : Window
                 /* #496, the chose half of chose-vs-never-got-to-choose: Don't Save is the
                    user explicitly answering "this content may die" — the one signal the
                    crash-protection buffer must obey, or a discarded query would resurrect
-                   at the next start and the prompt's answer would mean nothing. File-backed
-                   sessions pass through untouched (no buffer to drop); their discarded
-                   edits were never persisted anywhere — the scope fence. */
+                   at the next start and the prompt's answer would mean nothing. The same for
+                   discarded edits to a file (#925): the file then opens as it is on disk. */
                 if (discards == null)
                     DropScratchBuffer(session);
                 else
@@ -861,7 +870,7 @@ public partial class MainWindow : Window
                 return await SaveQueryAskingAsync(tab, session, session.SourceFilePath!);
 
             default: // SaveAs — DecideClose sends a scratch session's Save here, since it has no path yet.
-                return await SaveQueryAsync(tab, session, storage);
+                return await SaveQueryAsAsync(tab, session, storage);
         }
     }
 
@@ -881,14 +890,13 @@ public partial class MainWindow : Window
            to let go of what the tab's content was holding. */
         ReleaseTabContent(tab.Content as Control);
 
-        /* #496: a scratch tab that actually left the strip has had its fate decided —
-           answered at the prompt above (where Don't Save already dropped and a save made it
-           file-backed, so this is a no-op), or clean and therefore never asked. The clean
-           case is the one this line exists for: clean-for-scratch means empty, and an empty
-           tab closed inside the content debounce can still have a stale buffer on disk that
-           would otherwise sit there until the next startup sweep. */
-        if (tab.Content is QuerySessionControl { SourceFilePath: null } closedScratch)
-            DropScratchBuffer(closedScratch);
+        /* #496: a tab that actually left the strip has had its fate decided. For a query it was
+           answered at the prompt above (where Don't Save already dropped and a save dropped
+           too, so this is a no-op), or it was clean and therefore never asked: a tab closed
+           inside the content debounce can still have a stale buffer on disk that would
+           otherwise sit there until the next startup sweep. A pasted plan's kept copy goes
+           here too (#925): closing its tab is how the user ends it. */
+        DropKeptContent(tab.Content as Control);
 
         UpdateEmptyOverlay();
         return true;

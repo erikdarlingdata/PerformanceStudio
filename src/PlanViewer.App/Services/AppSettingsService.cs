@@ -23,6 +23,7 @@ internal sealed class AppSettingsService
     private static string SettingsPath;
     private static string OldFormatSettingsPath;
     private static string ScratchDir;
+    private static string PastedPlanDir;
 
     private static AppSettings? _cached;
 
@@ -75,6 +76,7 @@ internal sealed class AppSettingsService
         SettingsPath = Path.Combine(SettingsDir, "appsettings.json");
         OldFormatSettingsPath = Path.Combine(SettingsDir, "perfstudio_format_settings.json");
         ScratchDir = Path.Combine(SettingsDir, "scratch");
+        PastedPlanDir = Path.Combine(SettingsDir, "pasted");
     }
 
     /// <summary>
@@ -94,6 +96,9 @@ internal sealed class AppSettingsService
     /// </summary>
     internal static string ScratchDirectory => ScratchDir;
 
+    /// <summary>Where pasted plans are kept across a restart (#925), see <see cref="PastedPlanStore"/>.</summary>
+    internal static string PastedPlanDirectory => PastedPlanDir;
+
     /// <summary>
     /// Points every settings read and write at <paramref name="directory"/> instead of the
     /// real per-user profile. Exists for exactly one caller: the test harness (#451). Its
@@ -110,6 +115,7 @@ internal sealed class AppSettingsService
         SettingsPath = Path.Combine(directory, "appsettings.json");
         OldFormatSettingsPath = Path.Combine(directory, "perfstudio_format_settings.json");
         ScratchDir = Path.Combine(directory, "scratch");
+        PastedPlanDir = Path.Combine(directory, "pasted");
 
         // Anything cached was loaded from the old location; drop it so the first Load
         // after the redirect reads the new one. A block belongs to the old path too — the

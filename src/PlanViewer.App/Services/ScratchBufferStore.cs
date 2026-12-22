@@ -2,12 +2,25 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace PlanViewer.App.Services;
 
 /// <summary>
-/// The on-disk half of scratch buffer persistence (#496): one file per never-saved query tab
-/// under <see cref="AppSettingsService.ScratchDirectory"/>, named by the tab's stable buffer
+/// The file a buffer's edits were made to, and what that file was when the tab last loaded or
+/// saved it (#925). Kept in a second small file beside the buffer, so that the buffer itself
+/// holds the SQL and nothing else.
+/// </summary>
+internal sealed record FileOrigin(
+    [property: JsonPropertyName("path")] string Path,
+    [property: JsonPropertyName("last_write_utc")] DateTime LastWriteUtc,
+    [property: JsonPropertyName("length")] long Length,
+    [property: JsonPropertyName("sha256")] string? Sha256);
+
+/// <summary>
+/// The on-disk half of scratch buffer persistence (#496): one file per query tab with text that
+/// is in no file, under <see cref="AppSettingsService.ScratchDirectory"/>, named by the tab's stable buffer
 /// id, plus the <c>scratch:&lt;guid&gt;</c> entry format that puts those tabs on the same
 /// ordered <c>open_tabs</c> list the file-backed tabs use (#495).
 ///
@@ -22,6 +35,10 @@ namespace PlanViewer.App.Services;
 /// platform — so old builds skip these entries silently, exactly as they skip a file that
 /// was deleted. A new build reading an old list sees only plain paths and behaves exactly
 /// as before. No version field, no migration.</para>
+///
+/// <para><b>Unsaved edits to a file (#925)</b> use the same entry and the same buffer, plus
+/// <see cref="FileOrigin"/> in a file of its own. A release before #925 reads only the buffer,
+/// so it opens the edits as a never-saved tab and leaves the file alone.</para>
 ///
 /// <para><b>Privacy.</b> Scratch SQL can hold literals — names, ids, whatever the user was
 /// querying for. These buffers land in the user's local profile beside the settings file,
@@ -49,6 +66,9 @@ internal static class ScratchBufferStore
     /// first found the buffer unreferenced, which is where its grace period starts.
     /// </summary>
     private const string OrphanMarkerExtension = ".orphaned";
+
+    /// <summary>What the <see cref="FileOrigin"/> file of a buffer adds to the buffer's name.</summary>
+    private const string OriginExtension = ".origin";
 
     /// <summary>
     /// Present while a start is opening buffers that no list names (see
@@ -88,18 +108,24 @@ internal static class ScratchBufferStore
     /// <summary>Where the marker of an unreferenced buffer lives, beside the buffer.</summary>
     internal static string OrphanMarkerPathFor(Guid id) => BufferPathFor(id) + OrphanMarkerExtension;
 
+    /// <summary>Where the <see cref="FileOrigin"/> of a buffer of file edits lives.</summary>
+    internal static string OriginPathFor(Guid id) => BufferPathFor(id) + OriginExtension;
+
     /// <summary>
     /// Every buffer in the scratch directory, oldest write first. For a start that does not know
     /// the saved tab list and so opens them all (#813).
     /// </summary>
-    internal static List<Guid> ListBuffers()
+    internal static List<Guid> ListBuffers() => ListIds(AppSettingsService.ScratchDirectory, BufferExtension);
+
+    /// <summary>The ids of the <c>&lt;guid&gt;<paramref name="extension"/></c> files in a folder, oldest write first.</summary>
+    internal static List<Guid> ListIds(string directory, string extension)
     {
         var found = new List<(Guid Id, DateTime Written)>();
         try
         {
-            foreach (var file in new DirectoryInfo(AppSettingsService.ScratchDirectory).EnumerateFiles())
+            foreach (var file in new DirectoryInfo(directory).EnumerateFiles())
             {
-                if (file.Extension.Equals(BufferExtension, StringComparison.OrdinalIgnoreCase)
+                if (file.Extension.Equals(extension, StringComparison.OrdinalIgnoreCase)
                     && Guid.TryParseExact(Path.GetFileNameWithoutExtension(file.Name), "N", out var id))
                 {
                     found.Add((id, file.LastWriteTimeUtc));
@@ -128,8 +154,12 @@ internal static class ScratchBufferStore
             if (File.Exists(flag))
                 return false;
 
-            if (Directory.Exists(AppSettingsService.ScratchDirectory))
+            if (Directory.Exists(AppSettingsService.ScratchDirectory)
+                || Directory.Exists(AppSettingsService.PastedPlanDirectory))
+            {
+                EnsurePrivateDirectory(AppSettingsService.ScratchDirectory);
                 File.WriteAllBytes(flag, []);
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -159,8 +189,93 @@ internal static class ScratchBufferStore
     /// </summary>
     internal static void Write(Guid id, string text)
     {
-        Directory.CreateDirectory(AppSettingsService.ScratchDirectory);
-        AtomicFile.WriteAllText(BufferPathFor(id), text);
+        EnsurePrivateDirectory(AppSettingsService.ScratchDirectory);
+        AtomicFile.WriteAllText(BufferPathFor(id), text, ownerOnly: true);
+    }
+
+    /// <summary>Writes which file a buffer's edits belong to.</summary>
+    internal static void WriteOrigin(Guid id, FileOrigin origin)
+    {
+        EnsurePrivateDirectory(AppSettingsService.ScratchDirectory);
+        AtomicFile.WriteAllText(OriginPathFor(id), JsonSerializer.Serialize(origin), ownerOnly: true);
+    }
+
+    /// <summary>The file a buffer's edits belong to, or null for a never-saved tab's buffer.</summary>
+    internal static FileOrigin? ReadOrigin(Guid id) => ReadOrigin(id, out _);
+
+    /// <param name="unreadable">
+    /// True when the origin file is there and could not be read now. A damaged one is not: it
+    /// reads the same every time.
+    /// </param>
+    internal static FileOrigin? ReadOrigin(Guid id, out bool unreadable)
+    {
+        unreadable = false;
+        var path = OriginPathFor(id);
+        try
+        {
+            if (!File.Exists(path))
+                return null;
+
+            var origin = JsonSerializer.Deserialize<FileOrigin>(File.ReadAllText(path));
+            /* A relative path would open whatever the working directory holds under that name.
+               Any extension is allowed: Open Query and Save As both take all files. */
+            return origin?.Path is { } file && Path.IsPathFullyQualified(file) ? origin : null;
+        }
+        catch (JsonException)
+        {
+            // Without it the buffer opens as a never-saved tab, so the text is still there.
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            unreadable = File.Exists(path);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Cuts a buffer loose from its file, best-effort: from here it is a never-saved tab's.
+    /// False when the file may still be there, so that the next write of the buffer tries again.
+    /// </summary>
+    internal static bool TryDeleteOrigin(Guid id)
+    {
+        try
+        {
+            File.Delete(OriginPathFor(id));
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Creates a folder for the user's own text. On Windows it sits in the user's profile, which
+    /// only that user can read. Elsewhere the home folder can be open to other accounts, so the
+    /// folder is set to 0700.
+    /// </summary>
+    internal static void EnsurePrivateDirectory(string directory)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Directory.CreateDirectory(directory);
+            return;
+        }
+
+        const UnixFileMode ownerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+        Directory.CreateDirectory(directory, ownerOnly);
+
+        try
+        {
+            // A folder an earlier release made keeps its old mode until it is set here.
+            if (File.GetUnixFileMode(directory) != ownerOnly)
+                File.SetUnixFileMode(directory, ownerOnly);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Some mounted file systems refuse the change. Keeping the text matters more.
+        }
     }
 
     /// <summary>
@@ -173,6 +288,7 @@ internal static class ScratchBufferStore
         try
         {
             File.Delete(BufferPathFor(id));
+            File.Delete(OriginPathFor(id));
             File.Delete(OrphanMarkerPathFor(id));
         }
         catch
@@ -192,12 +308,22 @@ internal static class ScratchBufferStore
     /// expected file name (not the GUID stem) is what lets the sweep collect those
     /// <c>.tmp</c> siblings too.
     /// </summary>
-    internal static void SweepAllExcept(IReadOnlyCollection<Guid> referenced)
+    internal static void SweepAllExcept(IReadOnlyCollection<Guid> referenced) =>
+        Sweep(AppSettingsService.ScratchDirectory, BufferExtension, referenced);
+
+    /// <summary>
+    /// <see cref="SweepAllExcept"/> for any folder of <c>&lt;guid&gt;<paramref name="extension"/></c>
+    /// files. The kept pasted plans are swept by the same rules (#925).
+    /// </summary>
+    internal static void Sweep(string directory, string extension, IReadOnlyCollection<Guid> referenced)
     {
         string[] files;
         try
         {
-            files = Directory.GetFiles(AppSettingsService.ScratchDirectory);
+            files = Directory.GetFiles(directory);
+
+            // A folder an earlier release made keeps its old mode until it is set, so set it at each start.
+            EnsurePrivateDirectory(directory);
         }
         catch
         {
@@ -207,7 +333,7 @@ internal static class ScratchBufferStore
         }
 
         var keep = referenced
-            .Select(id => id.ToString("N") + BufferExtension)
+            .Select(id => id.ToString("N") + extension)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         /* Grace period (#496 review, #813): an unreferenced buffer is USUALLY debris, but two
@@ -239,7 +365,13 @@ internal static class ScratchBufferStore
                 {
                     continue;
                 }
-                else if (name.EndsWith(BufferExtension, StringComparison.OrdinalIgnoreCase))
+                else if (name.EndsWith(OriginExtension, StringComparison.OrdinalIgnoreCase))
+                {
+                    // It goes with its buffer. Alone, it is what a crash left before the buffer was written.
+                    if (!File.Exists(file[..^OriginExtension.Length]) && File.GetLastWriteTimeUtc(file) < cutoff)
+                        File.Delete(file);
+                }
+                else if (name.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
                 {
                     SweepOrphanBuffer(file, cutoff);
                 }
@@ -276,6 +408,7 @@ internal static class ScratchBufferStore
             return;
 
         File.Delete(buffer);
+        File.Delete(buffer + OriginExtension);
         File.Delete(marker);
     }
 }

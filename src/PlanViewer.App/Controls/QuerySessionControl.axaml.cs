@@ -46,7 +46,7 @@ public partial class QuerySessionControl : UserControl
 
     /// <summary>
     /// Identity of this session's persisted scratch buffer (#496), or null while it has
-    /// none. Assigned by MainWindow the first time a never-saved session's content is
+    /// none. Assigned by MainWindow the first time the session's unsaved content is
     /// actually written to the scratch store — not at construction, so an empty tab never
     /// mints a buffer — and carried back onto the restored session at the next start, which
     /// is what makes a restored scratch CONTINUE its buffer instead of forking a new one.
@@ -78,6 +78,22 @@ public partial class QuerySessionControl : UserControl
     /// the app: the bytes and not the time, so a file that was only touched does not count.
     /// </summary>
     internal byte[]? SourceFileHash { get; set; }
+
+    /// <summary>
+    /// The last-write time and length of <see cref="SourceFilePath"/> as this session last read or
+    /// wrote it, or null. Kept with a buffer of unsaved edits, to see at the next start whether the
+    /// file is still the one they were made to (#925).
+    /// </summary>
+    internal Services.FileStamp? SourceFileStamp { get; set; }
+
+    /// <summary>What the file beside this session's buffer says now, so it is only written when that changes.</summary>
+    internal Services.FileOrigin? PersistedOrigin { get; set; }
+
+    /// <summary>Set once a never-saved tab's buffer is known to have no origin file beside it.</summary>
+    internal bool OriginRemoved { get; set; }
+
+    /// <summary>Set once the tab has said that its file is too big to be kept.</summary>
+    internal bool SaidTooBigToKeep { get; set; }
 
     /// <summary>
     /// The editor text as of the last load or save. A new session starts empty, so a

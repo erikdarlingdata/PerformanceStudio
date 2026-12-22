@@ -39,8 +39,13 @@ internal static class AtomicFile
     /// without a BOM. Callers saving over a file the user opened pass the encoding
     /// that file arrived with, so a save-in-place is not also a silent transcode.
     /// </param>
+    /// <param name="ownerOnly">
+    /// For the stores of kept text (#925). Off Windows the temp file and so the file get user read
+    /// and write and nothing else, whatever mode a file already there has. On Windows the
+    /// profile's own permissions apply.
+    /// </param>
     /// <returns>The SHA-256 of the bytes written, byte order mark included.</returns>
-    public static byte[] WriteAllText(string path, string contents, Encoding? encoding = null)
+    public static byte[] WriteAllText(string path, string contents, Encoding? encoding = null, bool ownerOnly = false)
     {
         var target = FinalTarget(path);
         var tmp = target + ".tmp";
@@ -68,13 +73,20 @@ internal static class AtomicFile
             mode = File.GetUnixFileMode(target);
         }
 
+        var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write, Share = FileShare.None };
+        if (!OperatingSystem.IsWindows() && ownerOnly)
+        {
+            mode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            options.UnixCreateMode = mode;
+        }
+
         // Set only once this call has the temp file open. A failure before that point (another
         // writer holds the .tmp, or something that is not a file sits at that path) means the
         // path is not ours, so the cleanup below must not touch it.
         var createdTmp = false;
         try
         {
-            using (var stream = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (var stream = new FileStream(tmp, options))
             {
                 createdTmp = true;
 

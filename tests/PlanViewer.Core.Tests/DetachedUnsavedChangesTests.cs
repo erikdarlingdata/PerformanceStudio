@@ -244,18 +244,20 @@ public class DetachedUnsavedChangesTests
                 var tab = LastQueryTab(window);
                 session = (QuerySessionControl)tab.Content!;
 
-                Assert.Equal(1, DirtyStateSubscriberCount(session));
+                /* Two: the tab's glyph, and the window's content writer (#925), which stays for
+                   the life of the session so that a detached one keeps its unsaved edits safe. */
+                Assert.Equal(2, DirtyStateSubscriberCount(session));
 
                 detached = window.DetachTabToWindow(tab)!;
 
-                Assert.Equal(0, DirtyStateSubscriberCount(session));
+                Assert.Equal(1, DirtyStateSubscriberCount(session));
 
                 RedockButton(detached).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Dispatcher.UIThread.RunJobs();
                 detached = null; // re-dock closed it
 
-                /* One again — not two, which is what the cycle used to leave behind. */
-                Assert.Equal(1, DirtyStateSubscriberCount(session));
+                /* Two again — not three, which is what the cycle used to leave behind. */
+                Assert.Equal(2, DirtyStateSubscriberCount(session));
 
                 /* And the fresh subscription works: the redocked tab's close button still
                    turns into the modified dot when the session goes dirty, and back. */
@@ -279,7 +281,7 @@ public class DetachedUnsavedChangesTests
     }
 
     /// <summary>
-    /// The one subscription CreateTab makes on the session itself, counted off the compiler's
+    /// The subscriptions CreateTab makes on the session itself, counted off the compiler's
     /// backing delegate. Reflection is the honest tool here: the event is the leak's surface,
     /// and exposing a count on the product type just to avoid it would be API for a test.
     /// </summary>
