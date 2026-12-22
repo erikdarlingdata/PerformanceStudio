@@ -722,6 +722,10 @@ public class QueryStoreRow : INotifyPropertyChanged
     internal DateTime LastExecutedShown =>
         TimeDisplayHelper.ConvertForDisplay(Plan.LastExecutedUtc, _serverOffset);
 
+    /// <summary>The date and time <see cref="LastExecutedLocal"/> shows, in the current display mode.</summary>
+    internal DateTime LastExecutedShown =>
+        TimeDisplayHelper.ConvertForDisplay(Plan.LastExecutedUtc, _serverOffset.Minutes);
+
     public void NotifyTimeDisplayChanged() => OnPropertyChanged(nameof(LastExecutedLocal));
 
     public string QueryPreview => Plan.QueryText.Length > 80
