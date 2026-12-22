@@ -56,18 +56,21 @@ public partial class PlanViewerControl : UserControl
     private void SetInsightColumn(Border card, GridLength width, double minWidth, double maxWidth)
     {
         var column = InsightsGrid.ColumnDefinitions[Grid.GetColumn(card)];
+        var columnMaxWidth = maxWidth;
         if (!card.IsVisible)
         {
             width = new GridLength(0);
             minWidth = 0;
+            // The cap too: a grid with width to spare rounds a pixel of it into each column that may still grow.
+            columnMaxWidth = 0;
         }
 
         if (column.Width != width)
             column.Width = width;
         if (column.MinWidth != minWidth)
             column.MinWidth = minWidth;
-        if (column.MaxWidth != maxWidth)
-            column.MaxWidth = maxWidth;
+        if (column.MaxWidth != columnMaxWidth)
+            column.MaxWidth = columnMaxWidth;
         if (card.MaxWidth != maxWidth)
             card.MaxWidth = maxWidth;
     }
