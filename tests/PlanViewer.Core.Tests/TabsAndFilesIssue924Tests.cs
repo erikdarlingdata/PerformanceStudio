@@ -669,11 +669,13 @@ public class TabsAndFilesIssue924Tests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void ACutOffUtf16CopyReadsTheSameAsAQueryAndAsAPlan(bool bigEndian)
+    [InlineData(false, 200)]
+    [InlineData(true, 200)]
+    [InlineData(false, 0)]
+    [InlineData(true, 0)]
+    public void ACutOffUtf16CopyReadsTheSameAsAQueryAndAsAPlan(bool bigEndian, int more)
     {
-        var sql = "SELECT 1 AS cut_off; --" + new string('x', 200);
+        var sql = "SELECT 1 AS cut_off; --" + new string('x', more);
         byte[] bytes = [.. new UnicodeEncoding(bigEndian, byteOrderMark: false).GetBytes(sql), 0x41];
         var path = Path.Combine(Path.GetTempPath(), $"{Path.GetRandomFileName()}.sql");
         File.WriteAllBytes(path, bytes);

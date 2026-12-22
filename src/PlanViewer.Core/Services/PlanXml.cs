@@ -77,14 +77,14 @@ internal static class PlanXml
     /// zero and the others are not, in either byte order. The encoding writes no byte order
     /// mark, so a file saved with it stays as it came.
     /// The .sql readers and the plan readers all ask here, and only those first bytes count, so
-    /// the same file gets the same answer from both: a longer copy cut off after an odd byte is
+    /// the same file gets the same answer from both: a copy cut off after an odd byte is
     /// still UTF-16 (#933).
     /// </summary>
     /// <param name="bytes">The whole file, or at least its first 256 bytes.</param>
     internal static System.Text.UnicodeEncoding? UnmarkedUtf16(ReadOnlySpan<byte> bytes)
     {
-        var start = bytes[..Math.Min(bytes.Length, Utf16SniffBytes)];
-        if (start.Length < 2 || start.Length % 2 != 0)
+        var start = bytes[..(Math.Min(bytes.Length, Utf16SniffBytes) & ~1)];
+        if (start.Length < 2)
             return null;
 
         var littleEndian = true;
