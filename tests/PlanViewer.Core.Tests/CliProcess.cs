@@ -20,8 +20,13 @@ internal static class CliProcess
         RunWithInputAsync(workingDirectory, "", cancellationToken, args);
 
     /// <summary>Same as <see cref="RunAsync"/>, with text piped to the command's stdin.</summary>
-    public static async Task<Outcome> RunWithInputAsync(
-        string workingDirectory, string standardInput, CancellationToken cancellationToken, params string[] args)
+    public static Task<Outcome> RunWithInputAsync(
+        string workingDirectory, string standardInput, CancellationToken cancellationToken, params string[] args) =>
+        RunWithBytesAsync(workingDirectory, System.Text.Encoding.UTF8.GetBytes(standardInput), cancellationToken, args);
+
+    /// <summary>Same as <see cref="RunAsync"/>, with exactly these bytes piped to the command's stdin.</summary>
+    public static async Task<Outcome> RunWithBytesAsync(
+        string workingDirectory, byte[] standardInput, CancellationToken cancellationToken, params string[] args)
     {
         var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent?.Name ?? "Release";
         var cliAssembly = Path.Combine(
@@ -47,8 +52,8 @@ internal static class CliProcess
         try
         {
             // Write what the command should read, then close stdin so it cannot wait on a pipe it inherited.
-            await process.StandardInput.WriteAsync(standardInput);
-            process.StandardInput.Close();
+            await process.StandardInput.BaseStream.WriteAsync(standardInput, timeout.Token);
+            process.StandardInput.BaseStream.Close();
             var readOutput = process.StandardOutput.ReadToEndAsync(timeout.Token);
             var readError = process.StandardError.ReadToEndAsync(timeout.Token);
             await process.WaitForExitAsync(timeout.Token);

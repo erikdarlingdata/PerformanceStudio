@@ -724,7 +724,7 @@ public sealed class PlanOperationsTests
             xml.Append("</StmtUseDb></Statements></Batch></BatchSequence></ShowPlanXML>");
             await File.WriteAllTextAsync(path, xml.ToString(), TestContext.Current.CancellationToken);
 
-            var exception = await Assert.ThrowsAsync<InvalidOperationException>(
+            var exception = await Assert.ThrowsAsync<PlanTooLargeException>(
                 () => operations.OpenAsync(path, TestContext.Current.CancellationToken));
 
             Assert.Contains("retained-analysis", exception.Message, StringComparison.OrdinalIgnoreCase);

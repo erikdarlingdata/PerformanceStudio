@@ -14,6 +14,7 @@ public sealed class EnvFile
 {
     private readonly Dictionary<string, string> _values;
     private readonly List<string> _used = [];
+    private readonly List<string> _signInIgnored = [];
     private bool _trustCertIgnored;
 
     public EnvFile(string? filePath, Dictionary<string, string> values)
@@ -46,8 +47,10 @@ public sealed class EnvFile
     /// <summary>
     /// Fills the settings that the command line left out. With no server there is nothing to
     /// connect to, so the other settings would have no effect and the file is not asked for them.
+    /// When the chosen sign-in takes no login (<paramref name="useLogin"/> false), the result has
+    /// none, wherever one was given, and the file is not asked for it.
     /// </summary>
-    public ConnectionSettings Fill(ConnectionSettings commandLine)
+    public ConnectionSettings Fill(ConnectionSettings commandLine, bool useLogin = true)
     {
         var server = commandLine.Server ?? Use("PLANVIEW_SERVER");
         if (server is null)
@@ -56,7 +59,7 @@ public sealed class EnvFile
         return new ConnectionSettings(
             server,
             commandLine.Database ?? Use("PLANVIEW_DATABASE"),
-            commandLine.Login ?? Use("PLANVIEW_LOGIN"),
+            useLogin ? commandLine.Login ?? UseForServer("PLANVIEW_LOGIN", server) : null,
             commandLine.TrustCert || TrustCertFromFile(commandLine.Server is null));
     }
 
@@ -78,7 +81,22 @@ public sealed class EnvFile
     /// Windows authentication and ignore any password, so the file is not asked for one.
     /// </summary>
     public string? PasswordFor(ConnectionSettings settings) =>
-        settings.Server is not null && !string.IsNullOrEmpty(settings.Login) ? Use("PLANVIEW_PASSWORD") : null;
+        settings.Server is not null && !string.IsNullOrEmpty(settings.Login)
+            ? UseForServer("PLANVIEW_PASSWORD", settings.Server)
+            : null;
+
+    /* A login and password in a file that names a server belong to that server, so they are not sent
+       to another one from the command line. A file that names no server gives them to any. */
+    private string? UseForServer(string key, string server)
+    {
+        if (!_values.TryGetValue("PLANVIEW_SERVER", out var own) || own.Length == 0 ||
+            own.Equals(server, StringComparison.OrdinalIgnoreCase))
+            return Use(key);
+
+        if (_values.ContainsKey(key) && !_signInIgnored.Contains(key))
+            _signInIgnored.Add(key);
+        return null;
+    }
 
     /// <summary>
     /// One line for stderr that names the file and the keys it supplied, or null when it supplied
@@ -96,6 +114,9 @@ public sealed class EnvFile
         get
         {
             var warnings = new List<string>();
+            if (_signInIgnored.Count > 0)
+                warnings.Add($"Ignored {string.Join(" and ", _signInIgnored)} in {Printable(FilePath ?? ".env")}: the file names another server, and its login and password are used only for that one. Pass --login and --password-stdin to sign in to this server.");
+
             if (_trustCertIgnored)
                 warnings.Add($"Ignored PLANVIEW_TRUST_CERT in {Printable(FilePath ?? ".env")}: the file can turn off certificate validation only for a server that the file names. Pass --trust-cert to turn it off for this server.");
 

@@ -11,6 +11,24 @@ namespace PlanViewer.Cli;
 internal static class PasswordResolver
 {
     /// <summary>
+    /// Reads a piped password, one line, and keeps every character of it, because a space can be
+    /// part of a password. A space at the end gets a warning that does not show the password:
+    /// `echo password | planview` in cmd.exe adds one.
+    /// </summary>
+    internal static string ReadPiped(TextReader input, TextWriter error)
+    {
+        var password = input.ReadLine() ?? "";
+        if (password.EndsWith(' '))
+        {
+            error.WriteLine(
+                "Warning: the password from stdin ends with a space, and the space is kept as part of it. " +
+                "If you did not mean that, put no space before the pipe.");
+        }
+
+        return password;
+    }
+
+    /// <summary>
     /// Returns true with a resolved password (which may be null if no source provided
     /// one). Returns false on user error (mutual-exclusion violation or stdin not
     /// redirected when --password-stdin was requested). The caller is responsible
@@ -47,7 +65,7 @@ internal static class PasswordResolver
                 err.WriteLine("--password-stdin requires stdin to be redirected (pipe the password into the command).");
                 return false;
             }
-            password = Console.In.ReadLine()?.TrimEnd('\r', '\n') ?? "";
+            password = ReadPiped(Console.In, err);
             return true;
         }
 

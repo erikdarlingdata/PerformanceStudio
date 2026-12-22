@@ -130,6 +130,10 @@ public sealed class PlanReplModule(IPlanCatalog catalog, PlanOperations operatio
         {
             return Results.Error("invalid_plan", ex.Message);
         }
+        catch (PlanTooLargeException ex)
+        {
+            return Results.Error("plan_too_large", ex.Message);
+        }
         catch (InvalidOperationException ex)
         {
             return Results.Error("session_limit", ex.Message);
