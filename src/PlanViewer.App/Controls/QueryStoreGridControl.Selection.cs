@@ -24,12 +24,53 @@ namespace PlanViewer.App.Controls;
 
 public partial class QueryStoreGridControl : UserControl
 {
+    /* ── The Select All / Select None button ────────────────────────────────
+       The click unticks when every row in view is ticked and ticks them all otherwise, so the text
+       says the same thing from the same test. Ticks change by hand, by the click and by a fetch, and
+       the rows in view by a fetch, a filter, a sort, an expanded group and a database switch. Both
+       are watched here rather than named at each of those places. */
+
+    private bool _selectToggleTextQueued;
+
+    private bool AllRowsInViewSelected => _filteredRows.Count > 0 && _filteredRows.All(r => r.IsSelected);
+
+    private void WatchSelection()
+    {
+        _filteredRows.CollectionChanged += (_, _) => QueueSelectToggleText();
+        // Every row, in view or not, comes in through _rows.
+        _rows.CollectionChanged += (_, e) =>
+        {
+            if (e.NewItems is null) return;
+            foreach (QueryStoreRow row in e.NewItems)
+                row.PropertyChanged += OnRowPropertyChanged;
+        };
+    }
+
+    private void OnRowPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(QueryStoreRow.IsSelected))
+            QueueSelectToggleText();
+    }
+
+    /// <summary>Asks for one look at the rows, however many ticks or rows change before it runs.</summary>
+    private void QueueSelectToggleText()
+    {
+        if (_selectToggleTextQueued) return;
+        _selectToggleTextQueued = true;
+        Avalonia.Threading.Dispatcher.UIThread.Post(UpdateSelectToggleText);
+    }
+
+    private void UpdateSelectToggleText()
+    {
+        _selectToggleTextQueued = false;
+        SelectToggleButton.Content = AllRowsInViewSelected ? "Select None" : "Select All";
+    }
+
     private void SelectToggle_Click(object? sender, RoutedEventArgs e)
     {
-        var allSelected = _filteredRows.Count > 0 && _filteredRows.All(r => r.IsSelected);
+        var select = !AllRowsInViewSelected;
         foreach (var row in _filteredRows)
-            row.IsSelected = !allSelected;
-        SelectToggleButton.Content = allSelected ? "Select All" : "Select None";
+            row.IsSelected = select;
     }
 
     private void LoadSelected_Click(object? sender, RoutedEventArgs e)
