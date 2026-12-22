@@ -367,7 +367,7 @@ public class ViewerAndEditorIssue823Tests
     }
 
     [Fact]
-    public void TheIndexAndTableScriptsWriteTheirOwnMinusSign()
+    public void TheIndexScriptWritesItsOwnMinusSign()
     {
         /* A culture of its own, so the test needs no ICU data. The bucket count and cells per object are never
            negative on a server: a negative one is the only way to see which culture wrote the number. */
@@ -382,25 +382,11 @@ public class ViewerAndEditorIssue823Tests
             KeyColumns = "[a]",
             IncludeColumns = "",
             FilterDefinition = null,
-            DataCompression = "NONE",
             RowCount = 1,
             SizeMB = 1,
             BucketCount = -8,
             SpatialTessellation = "GEOGRAPHY_AUTO_GRID",
             CellsPerObject = -16
-        };
-        var column = new ColumnInfo
-        {
-            OrdinalPosition = 1,
-            ColumnName = "a",
-            DataType = "int",
-            IsNullable = false,
-            IsIdentity = true,
-            IsComputed = false,
-            DefaultValue = null,
-            ComputedDefinition = null,
-            IdentitySeed = 1,
-            IdentityIncrement = -1
         };
         var table = new TableName(null, "dbo", "T");
         var previous = CultureInfo.CurrentCulture;
@@ -409,11 +395,9 @@ public class ViewerAndEditorIssue823Tests
             CultureInfo.CurrentCulture = culture;
             var indexes = DdlScripter.FormatIndexes(
                 table, new[] { Index("IX_H", "NONCLUSTERED HASH"), Index("IX_S", "SPATIAL") });
-            var columns = DdlScripter.FormatColumns(table, new[] { column }, System.Array.Empty<IndexInfo>());
 
             Assert.Contains("BUCKET_COUNT = -8", indexes);
             Assert.Contains("CELLS_PER_OBJECT = -16", indexes);
-            Assert.Contains("IDENTITY(1, -1)", columns);
         }
         finally
         {
@@ -433,7 +417,6 @@ public class ViewerAndEditorIssue823Tests
             KeyColumns = "[a]",
             IncludeColumns = "",
             FilterDefinition = null,
-            DataCompression = "NONE",
             RowCount = 12345,
             SizeMB = 1.5,
             UserSeeks = 1000

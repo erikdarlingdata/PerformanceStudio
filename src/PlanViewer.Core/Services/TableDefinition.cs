@@ -105,6 +105,7 @@ internal sealed class TableIndex
     public bool AllowPageLocks { get; init; } = true;
     public bool IgnoreDupKey { get; init; }
     public bool NoRecompute { get; init; }
+    public bool IsIncremental { get; init; }
     public bool OptimizeForSequentialKey { get; init; }
     public int CompressionDelay { get; init; }
     public int? BucketCount { get; init; }

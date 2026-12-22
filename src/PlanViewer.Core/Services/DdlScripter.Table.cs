@@ -427,22 +427,9 @@ public static partial class DdlScripter
                 sb.AppendLine(head).Append("        ");
             sb.Append($"{kind} {(index.Type == 1 ? "CLUSTERED" : "NONCLUSTERED")} ({KeyList(index)})");
 
-            var options = new List<string>();
-            if (index.FillFactor > 0 && index.FillFactor != 100)
-                options.Add(string.Create(CultureInfo.InvariantCulture, $"FILLFACTOR = {index.FillFactor}"));
-            if (index.IsPadded)
-                options.Add("PAD_INDEX = ON");
-            if (index.IgnoreDupKey)
-                options.Add("IGNORE_DUP_KEY = ON");
-            if (index.NoRecompute)
-                options.Add("STATISTICS_NORECOMPUTE = ON");
-            if (!index.AllowRowLocks)
-                options.Add("ALLOW_ROW_LOCKS = OFF");
-            if (!index.AllowPageLocks)
-                options.Add("ALLOW_PAGE_LOCKS = OFF");
-            if (index.OptimizeForSequentialKey)
-                options.Add("OPTIMIZE_FOR_SEQUENTIAL_KEY = ON");
-            options.AddRange(CompressionOptions(index.Partitions));
+            var options = RowstoreOptions(
+                index.FillFactor, index.IsPadded, index.IgnoreDupKey, index.NoRecompute, index.IsIncremental,
+                index.AllowRowLocks, index.AllowPageLocks, index.OptimizeForSequentialKey, index.Partitions);
             if (options.Count > 0)
                 sb.AppendLine().Append($"        WITH ({string.Join(", ", options)})");
 

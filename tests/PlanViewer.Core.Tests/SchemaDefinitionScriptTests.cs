@@ -220,6 +220,82 @@ public class SchemaDefinitionScriptTests
         Assert.Contains("[a]]", script);
     }
 
+    [Theory]
+    [InlineData(false, false, "[c] AS ([a]+(1))")]
+    [InlineData(true, false, "[c] AS ([a]+(1)) PERSISTED NOT NULL")]
+    [InlineData(true, true, "[c] AS ([a]+(1)) PERSISTED")]
+    public void AComputedColumnIsWrittenAsItsExpression(bool persisted, bool nullable, string expected)
+    {
+        var script = Script(new TableDefinition
+        {
+            Columns = [new TableColumn { Name = "c", TypeName = "int", IsComputed = true, ComputedDefinition = "([a]+(1))", IsPersisted = persisted, IsNullable = nullable }]
+        });
+
+        Assert.Contains("    " + expected + "\n", script);
+    }
+
+    [Fact]
+    public void AClusteredPrimaryKeyFollowsTheColumns()
+    {
+        var script = Script(new TableDefinition { Columns = [Col("id")], Indexes = [Key("pk_t")] });
+
+        Assert.Contains("    [id] int NULL,\n    CONSTRAINT [pk_t]\n        PRIMARY KEY CLUSTERED ([id])\n);", script);
+    }
+
+    [Fact]
+    public void ATableNameCannotEndItsBrackets()
+    {
+        var script = DdlScripter.FormatTable(
+            new TableName(null, "dbo", "T]\r\nDROP TABLE x"), new TableDefinition { Columns = [Col("id")] });
+
+        Assert.StartsWith("CREATE TABLE [dbo].[T]]\r\nDROP TABLE x]", script);
+    }
+
+    private static TableIndex MemoryIndex(int id, string name, int type, int? buckets = null, bool primary = false) => new()
+    {
+        IndexId = id,
+        Name = name,
+        Type = type,
+        IsUnique = primary,
+        IsPrimaryKey = primary,
+        BucketCount = buckets,
+        Columns = [new IndexColumn("id", 1)]
+    };
+
+    [Theory]
+    [InlineData("SCHEMA_AND_DATA", true, "    CONSTRAINT [pk] PRIMARY KEY NONCLUSTERED HASH ([id]) WITH (BUCKET_COUNT = 1024)\n)")]
+    [InlineData("SCHEMA_ONLY", false, "    INDEX [hx] NONCLUSTERED HASH ([id]) WITH (BUCKET_COUNT = 64),\n    INDEX [ix] NONCLUSTERED ([id])\n)")]
+    public void AMemoryOptimizedTableDeclaresWhatItCannotBeMadeWithout(string durability, bool hasPrimaryKey, string expected)
+    {
+        var script = Script(new TableDefinition
+        {
+            MemoryOptimizedDurability = durability,
+            Columns = [Col("id")],
+            Indexes = hasPrimaryKey
+                ? [MemoryIndex(2, "pk", 7, 1024, primary: true)]
+                : [MemoryIndex(2, "hx", 7, 64), MemoryIndex(3, "ix", 2)]
+        });
+
+        Assert.Contains(expected, script);
+        Assert.Contains($"WITH (MEMORY_OPTIMIZED = ON, DURABILITY = {durability});", script);
+    }
+
+    [Theory]
+    [InlineData(true, "-- Not scripted: primary key hx, a hash index whose bucket count could not be read")]
+    [InlineData(false, "-- Not scripted: hash index hx, whose bucket count could not be read")]
+    public void AHashIndexWithNoBucketCountIsNamedAndNotCreated(bool primaryKey, string expected)
+    {
+        var script = Script(new TableDefinition
+        {
+            MemoryOptimizedDurability = "SCHEMA_ONLY",
+            Columns = [Col("id")],
+            Indexes = [MemoryIndex(2, "hx", 7, primary: primaryKey)]
+        });
+
+        Assert.Contains(expected, script);
+        Assert.DoesNotContain("BUCKET_COUNT", script);
+    }
+
     private static Dictionary<string, object?> Found(string? type, string? definition = null, bool encrypted = false,
         bool newer = true, bool canView = true)
     {
@@ -345,6 +421,30 @@ public class SchemaDefinitionScriptTests
         Assert.Contains("-- This login does not have VIEW DEFINITION on the table", script);
         Assert.Contains("-- Could not read the default of column d", script);
         Assert.Contains("-- Could not read the expression of computed column c", script);
+    }
+
+    [Fact]
+    public async Task AnIncrementalKeyConstraintKeepsItsStatisticsOption()
+    {
+        var sets = TableSets(CatalogColumn("id"));
+        sets[3] = Rows(new Dictionary<string, object?>
+        {
+            ["index_id"] = 1,
+            ["index_name"] = "pk_t",
+            ["index_type"] = 1,
+            ["is_unique"] = true,
+            ["is_primary_key"] = true,
+            ["allow_row_locks"] = true,
+            ["allow_page_locks"] = true,
+            ["is_incremental"] = true
+        });
+        sets[4] = Rows(new Dictionary<string, object?> { ["index_id"] = 1, ["column_name"] = "id", ["key_ordinal"] = 1 });
+        var catalog = new FakeCatalog(Found("U"), sets);
+
+        var script = await catalog.ScriptAsync(T);
+
+        Assert.Contains("WITH (STATISTICS_INCREMENTAL = ON)", script);
+        Assert.Contains("is_incremental = st.is_incremental", catalog.Batches[1]);
     }
 
     [Theory]

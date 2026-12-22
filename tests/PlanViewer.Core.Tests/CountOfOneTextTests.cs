@@ -134,8 +134,7 @@ public class CountOfOneTextTests
         IncludeColumns = "",
         FilterDefinition = null,
         RowCount = rowCount,
-        SizeMB = 1.5,
-        DataCompression = "NONE"
+        SizeMB = 1.5
     };
 
     // ---- The Key Lookup grade, the Lazy Spool message and the Wait Stats card ----------------

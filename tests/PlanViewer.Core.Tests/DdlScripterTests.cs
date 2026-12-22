@@ -30,32 +30,14 @@ public class DdlScripterTests
             FilterDefinition = filter,
             RowCount = 1000,
             SizeMB = 1.5,
-            DataCompression = compression,
+            Partitions = compression == "NONE" ? [] : [new PartitionCompression(1, compression)],
             FillFactor = fillFactor,
             PartitionScheme = partitionScheme,
             PartitionColumn = partitionColumn
         };
 
-    private static ColumnInfo Column(
-        string name,
-        string dataType,
-        bool nullable = false,
-        bool identity = false,
-        bool computed = false,
-        string? defaultValue = null,
-        string? computedDef = null) => new()
-        {
-            OrdinalPosition = 1,
-            ColumnName = name,
-            DataType = dataType,
-            IsNullable = nullable,
-            IsIdentity = identity,
-            IsComputed = computed,
-            DefaultValue = defaultValue,
-            ComputedDefinition = computedDef,
-            IdentitySeed = 1,
-            IdentityIncrement = 1
-        };
+    private static string Table(TableName name) => DdlScripter.FormatTable(
+        name, new TableDefinition { Columns = [new TableColumn { Name = "A", TypeName = "int" }] });
 
     [Fact]
     public void FormatIndexes_NoIndexes_ReturnsComment()
@@ -205,52 +187,6 @@ public class DdlScripterTests
     }
 
     [Fact]
-    public void FormatColumns_NoColumns_ReturnsComment()
-    {
-        var sql = DdlScripter.FormatColumns(T, new List<ColumnInfo>(), new List<IndexInfo>());
-        Assert.Equal("-- No columns found for dbo.T", sql);
-    }
-
-    [Fact]
-    public void FormatColumns_TableWithColumnsAndPrimaryKey()
-    {
-        var cols = new[]
-        {
-            Column("Id", "int", identity: true),
-            Column("Name", "nvarchar(50)", nullable: true)
-        };
-        var pk = Index("PK_T", "CLUSTERED", "Id", isPrimaryKey: true);
-
-        var sql = DdlScripter.FormatColumns(T, cols, new[] { pk });
-
-        Assert.Contains("CREATE TABLE [dbo].[T]", sql);
-        Assert.Contains("[Id] int IDENTITY(1, 1) NOT NULL", sql);
-        Assert.Contains("[Name] nvarchar(50) NULL", sql);
-        Assert.Contains("CONSTRAINT [PK_T]", sql);
-        Assert.Contains("PRIMARY KEY CLUSTERED (Id)", sql);
-    }
-
-    [Fact]
-    public void FormatColumns_ObjectNameAndNoColumnsComment_AreSafe()
-    {
-        var cols = new[] { Column("Id", "int") };
-        var sql = DdlScripter.FormatColumns(new TableName(null, "dbo", "T]\r\nDROP TABLE x"), cols, new List<IndexInfo>());
-        Assert.Contains("CREATE TABLE [dbo].[T]]\r\nDROP TABLE x]", sql);
-
-        var none = DdlScripter.FormatColumns(new TableName(null, "dbo", "T\r\nDROP TABLE x"), new List<ColumnInfo>(), new List<IndexInfo>());
-        Assert.Equal("-- No columns found for dbo.T  DROP TABLE x", none);
-    }
-
-    [Fact]
-    public void FormatColumns_ComputedColumn_EmitsAsExpression()
-    {
-        var cols = new[] { Column("Total", "int", computed: true, computedDef: "([A] + [B])") };
-        var sql = DdlScripter.FormatColumns(T, cols, new List<IndexInfo>());
-
-        Assert.Contains("[Total] AS ([A] + [B])", sql);
-    }
-
-    [Fact]
     public void QueryEditorName_IsBracketedOnce()
     {
         var sql = "SELECT * FROM [dbo].[Users];";
@@ -258,7 +194,7 @@ public class DdlScripterTests
         var ix = Index("IX_U", "NONCLUSTERED", "[A]");
 
         var indexes = DdlScripter.FormatIndexes(resolved.ScriptName, new[] { ix });
-        var table = DdlScripter.FormatColumns(resolved.ScriptName, new[] { Column("A", "int") }, new List<IndexInfo>());
+        var table = Table(resolved.ScriptName);
 
         Assert.Contains("-- Indexes on dbo.Users", indexes);
         Assert.Contains("ON [dbo].[Users]", indexes);
@@ -274,7 +210,7 @@ public class DdlScripterTests
     {
         var resolved = SqlObjectResolver.Resolve(sql, sql.Length - 3)!;
 
-        var script = DdlScripter.FormatColumns(resolved.ScriptName, new[] { Column("A", "int") }, new List<IndexInfo>());
+        var script = Table(resolved.ScriptName);
 
         Assert.StartsWith("CREATE TABLE " + expected + System.Environment.NewLine, script);
     }
@@ -289,23 +225,6 @@ public class DdlScripterTests
         Assert.Contains("ON [dbo].[a.b]]c]", sql);
     }
 
-    [Theory]
-    [InlineData(false, "AS ([a]+(1)) PERSISTED NOT NULL")]
-    [InlineData(true, "AS ([a]+(1)) PERSISTED")]
-    public void FormatColumns_PersistedComputedColumn(bool nullable, string expected)
-    {
-        var col = new ColumnInfo
-        {
-            OrdinalPosition = 1, ColumnName = "b", DataType = "int", IsNullable = nullable,
-            IsIdentity = false, IsComputed = true, IsPersisted = true, DefaultValue = null,
-            ComputedDefinition = "([a]+(1))", IdentitySeed = 0, IdentityIncrement = 0
-        };
-
-        var sql = DdlScripter.FormatColumns(T, new[] { col }, new List<IndexInfo>());
-
-        Assert.Contains("[b] " + expected + System.Environment.NewLine, sql);
-    }
-
     private static IndexInfo Special(
         string name, string type, string key, int? xmlType = null, string? xmlSecondary = null,
         string? xmlPrimary = null, string? tessellation = null, double[]? box = null,
@@ -314,7 +233,7 @@ public class DdlScripterTests
         {
             IndexName = name, IndexType = type, IsUnique = unique, IsPrimaryKey = primaryKey,
             KeyColumns = key, IncludeColumns = "", FilterDefinition = null, RowCount = 1, SizeMB = 0,
-            DataCompression = "NONE", XmlIndexType = xmlType, XmlSecondaryType = xmlSecondary,
+            XmlIndexType = xmlType, XmlSecondaryType = xmlSecondary,
             XmlPrimaryIndexName = xmlPrimary, SpatialTessellation = tessellation, BoundingBox = box,
             GridLevels = grids, CellsPerObject = cells, BucketCount = buckets,
             IsUniqueConstraint = constraint, MemoryOptimizedDurability = durability
@@ -395,47 +314,6 @@ public class DdlScripterTests
             "ALTER TABLE [dbo].[T] ADD CONSTRAINT [uq] UNIQUE NONCLUSTERED ([d]); " +
             "ALTER TABLE [dbo].[T] ADD INDEX [cc] CLUSTERED COLUMNSTORE;",
             Statements(sql));
-    }
-
-    [Theory]
-    [InlineData("SCHEMA_AND_DATA", true,
-        "CREATE TABLE [dbo].[T] ( [A] int NOT NULL, CONSTRAINT [pk] PRIMARY KEY NONCLUSTERED HASH ([A]) " +
-        "WITH (BUCKET_COUNT = 1024) ) WITH (MEMORY_OPTIMIZED = ON, DURABILITY = SCHEMA_AND_DATA);")]
-    [InlineData("SCHEMA_ONLY", false,
-        "CREATE TABLE [dbo].[T] ( [A] int NOT NULL, INDEX [hx] NONCLUSTERED HASH ([A]) WITH (BUCKET_COUNT = 64), " +
-        "INDEX [ix] NONCLUSTERED ([A]) ) WITH (MEMORY_OPTIMIZED = ON, DURABILITY = SCHEMA_ONLY);")]
-    public void FormatColumns_MemoryOptimizedTable(string durability, bool hasPrimaryKey, string expected)
-    {
-        var indexes = hasPrimaryKey
-            ? new[]
-            {
-                Special("pk", "NONCLUSTERED HASH", "[A]", buckets: 1024, primaryKey: true, unique: true, durability: durability),
-                Special("ix", "NONCLUSTERED", "[A]", durability: durability)
-            }
-            : new[]
-            {
-                Special("hx", "NONCLUSTERED HASH", "[A]", buckets: 64, durability: durability),
-                Special("ix", "NONCLUSTERED", "[A]", durability: durability)
-            };
-
-        var sql = DdlScripter.FormatColumns(T, new[] { Column("A", "int") }, indexes);
-
-        Assert.Equal(expected, Statements(sql));
-    }
-
-    [Theory]
-    [InlineData(true, "[A] int NOT NULL )")]
-    [InlineData(false, "[A] int NOT NULL, INDEX [ix] NONCLUSTERED ([A]) )")]
-    public void FormatColumns_HashIndexWithNoBucketCount_IsNamedAndNotCreated(bool isPrimaryKey, string expected)
-    {
-        var sql = DdlScripter.FormatColumns(T, new[] { Column("A", "int") }, new[]
-        {
-            Special("hx", "NONCLUSTERED HASH", "[A]", primaryKey: isPrimaryKey, unique: isPrimaryKey, durability: "SCHEMA_ONLY"),
-            Special("ix", "NONCLUSTERED", "[A]", durability: "SCHEMA_ONLY")
-        });
-
-        Assert.Contains("-- hx is a NONCLUSTERED HASH index. This script does not create it.", sql);
-        Assert.Equal($"CREATE TABLE [dbo].[T] ( {expected} WITH (MEMORY_OPTIMIZED = ON, DURABILITY = SCHEMA_ONLY);", Statements(sql));
     }
 
     [Theory]

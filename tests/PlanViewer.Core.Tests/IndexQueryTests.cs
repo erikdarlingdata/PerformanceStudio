@@ -16,7 +16,7 @@ public class IndexQueryTests
     [Fact]
     public void TheKeyListLeavesOutAnAddedPartitioningColumnAndNothingElse()
     {
-        var query = SchemaQueryService.IndexQuery;
+        var query = SchemaQueryService.IndexBatch(true, true, true, true, true, true);
         var start = query.IndexOf("STUFF((", StringComparison.Ordinal);
         var end = query.IndexOf("AS key_columns", StringComparison.Ordinal);
         var keyList = query.Substring(start, end - start);
@@ -31,13 +31,95 @@ public class IndexQueryTests
     [InlineData(false)]
     public void BothFormsOfTheQueryParseOnSqlServer2016(bool withUsage)
     {
-        var query = withUsage ? SchemaQueryService.IndexQuery : SchemaQueryService.IndexQueryWithoutUsage;
+        var query = SchemaQueryService.IndexBatch(withUsage, false, false, false, false, false);
 
         using var reader = new StringReader(query);
         new TSql130Parser(initialQuotedIdentifiers: true).Parse(reader, out var errors);
 
         Assert.Empty(errors.Select(e => $"{e.Line}:{e.Column} {e.Message}"));
         Assert.Equal(withUsage, query.Contains("sys.dm_db_index_usage_stats"));
+    }
+
+    /// <summary>The graph columns are there from SQL Server 2017.</summary>
+    [Fact]
+    public void TheGraphFormOfTheQueryParsesOnSqlServer2017()
+    {
+        var query = SchemaQueryService.IndexBatch(true, true, true, true, true, true);
+
+        using var reader = new StringReader(query);
+        new TSql140Parser(initialQuotedIdentifiers: true).Parse(reader, out var errors);
+
+        Assert.Empty(errors.Select(e => $"{e.Line}:{e.Column} {e.Message}"));
+    }
+
+    /// <summary>A column that a newer version added fails the whole batch on an older one.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheBatchReadsOnlyTheColumnsTheServerHas(bool newer)
+    {
+        var server = new FakeSqlServer("16.00.4000") { NewerIndexColumns = newer };
+
+        await Read(server);
+
+        foreach (var column in new[]
+        {
+            "i.optimize_for_sequential_key", "p.xml_compression", "ic2.column_store_order_ordinal",
+            "c.graph_type", "tb.is_edge", "i.compression_delay"
+        })
+            Assert.Equal(newer, server.LastQuery.Contains(column));
+        Assert.DoesNotContain("{", server.LastQuery);
+    }
+
+    /// <summary>
+    /// A statement cannot name a graph table's internal columns. The key list and the include list
+    /// both take the pseudo-column names, and write the two columns of one of them once.
+    /// </summary>
+    [Fact]
+    public async Task AGraphTablesInternalColumnsGoByTheirPseudoColumnNames()
+    {
+        var server = new FakeSqlServer("16.00.4000");
+
+        await Read(server);
+
+        var query = server.LastQuery;
+        var lists = query.Substring(0, query.IndexOf("AS include_columns", StringComparison.Ordinal));
+        foreach (var name in new[] { "$node_id", "$edge_id", "$from_id", "$to_id" })
+            Assert.Equal(2, lists.Split("N'" + name + "'").Length - 1);
+        Assert.Equal(2, lists.Split("GROUP BY k.column_name").Length - 1);
+    }
+
+    [Fact]
+    public async Task WhatTheCatalogSaysReachesTheScript()
+    {
+        var index = Assert.Single(await Read(new FakeSqlServer("16.00.4000")));
+
+        Assert.Contains(
+            "WITH (IGNORE_DUP_KEY = ON, STATISTICS_NORECOMPUTE = ON, STATISTICS_INCREMENTAL = ON, " +
+            "OPTIMIZE_FOR_SEQUENTIAL_KEY = ON, DATA_COMPRESSION = PAGE ON PARTITIONS (2))" +
+            Environment.NewLine + "ON [fg2];",
+            Script(index));
+        Assert.Contains("-- Not scripted: extended properties of IX_T_A", Script(index));
+        Assert.Equal(30, index.CompressionDelay);
+        Assert.Equal("[A]", index.OrderColumns);
+    }
+
+    /// <summary>
+    /// An XML index's compression comes in the third result set and reaches its script by
+    /// <c>index_id</c>. Which internal rows the query matches to an index needs a server.
+    /// </summary>
+    [Fact]
+    public async Task TheCompressionOfAnInternalTableReachesEachXmlIndex()
+    {
+        var indexes = await Read(new FakeSqlServer("16.00.4000") { XmlIndexes = true });
+
+        var script = DdlScripter.FormatIndexes(new TableName(null, "dbo", "T"), indexes);
+
+        var end = Environment.NewLine + "WITH (XML_COMPRESSION = ON);";
+        Assert.Contains(
+            "CREATE PRIMARY XML INDEX [PX_T_D] ON [dbo].[T]" + Environment.NewLine + "([d])" + end, script);
+        Assert.Contains("USING XML INDEX [PX_T_D] FOR PATH" + end, script);
+        Assert.DoesNotContain("DATA_COMPRESSION", script);
     }
 
     [Fact]
@@ -73,19 +155,20 @@ public class IndexQueryTests
         var error = await Assert.ThrowsAsync<SqlException>(() => Read(server));
 
         Assert.Equal(262, error.Number);
-        Assert.Single(server.Queries);
+        // The one that says which columns there are, and the one that failed.
+        Assert.Equal(2, server.Queries.Count);
     }
 
     [Fact]
     public async Task ACancelledIndexReadIsNotRunAgain()
     {
         using var cts = new CancellationTokenSource();
-        var server = new FakeSqlServer("16.00.4000") { CancelOn = ("sys.indexes", cts, 300) };
+        var server = new FakeSqlServer("16.00.4000") { CancelOn = ("FROM sys.indexes AS i", cts, 300) };
 
         await Assert.ThrowsAsync<SqlException>(
             () => SchemaQueryService.ReadIndexesAsync(Command(server), cts.Token));
 
-        Assert.Single(server.Queries);
+        Assert.Equal(2, server.Queries.Count);
     }
 
     private static Task<IReadOnlyList<IndexInfo>> Read(FakeSqlServer server) =>

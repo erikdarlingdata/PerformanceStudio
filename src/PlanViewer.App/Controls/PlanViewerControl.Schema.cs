@@ -78,12 +78,7 @@ public partial class PlanViewerControl : UserControl
 
         var showTableDef = new MenuItem { Header = $"Show Table Definition — {headerName}" };
         showTableDef.Click += async (_, _) => await FetchAndShowSchemaAsync("Table", objectName,
-            async cs =>
-            {
-                var columns = await SchemaQueryService.FetchColumnsAsync(cs, lookupName, lookupDatabase);
-                var indexes = await SchemaQueryService.FetchIndexesAsync(cs, lookupName, lookupDatabase);
-                return DdlScripter.FormatColumns(scriptName, columns, indexes);
-            });
+            cs => SchemaQueryService.FetchDefinitionScriptAsync(cs, scriptName, lookupName, lookupDatabase));
         menu.Items.Add(showTableDef);
 
         /* Disable the schema items when there is no connection, and when the object is on a linked
