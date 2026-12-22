@@ -454,6 +454,7 @@ public class SingleInstanceTests
 
             Assert.True(SingleInstance.IsSecondaryInstance, "the lock does not depend on the socket");
             Assert.Contains("cannot hand work between instances", said.ToString());
+            Assert.Contains(shortFolder, said.ToString());
         }
         finally
         {
