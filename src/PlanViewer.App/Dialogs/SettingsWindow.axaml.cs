@@ -1145,16 +1145,18 @@ internal partial class SettingsWindow : Window
 			_appliedTimeDisplay = timeDisplay;
 		}
 
-		/* The recent plans and the open tabs are not edited here, but this window holds a copy
-		   from when it opened, and the app keeps changing them while the dialog is up (a plan
-		   handed over by a second launch or by SSMS, a detached window that closes). Writing
-		   the copy would put the old lists back on disk and drop those changes for good, so
-		   take the current lists from the live settings just before the write. */
+		/* The recent plans, the open tabs and the Query Store filter panel's state are not edited
+		   here, but this window holds a copy from when it opened, and the app keeps changing them
+		   while the dialog is up (a plan handed over by a second launch or by SSMS, a detached
+		   window that closes or toggles its panel). Writing the copy would put the old values back
+		   on disk and drop those changes for good, so take the current ones from the live settings
+		   just before the write. */
 		var live = AppSettingsService.Load();
 		_settings.RecentPlans = [.. live.RecentPlans];
 		_settings.RecentPlanChanges = live.RecentPlanChanges;
 		_settings.OpenTabs = [.. live.OpenTabs];
 		_settings.OpenTabNames = new(live.OpenTabNames);
+		_settings.QueryStoreFilterPanelExpanded = live.QueryStoreFilterPanelExpanded;
 
 		AppSettingsService.Save(_settings);
 

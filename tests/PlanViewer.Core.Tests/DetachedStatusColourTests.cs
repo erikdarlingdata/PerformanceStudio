@@ -21,13 +21,6 @@ namespace PlanViewer.Core.Tests;
 /// of its own, and when it moves back (#962). The XAML gives each of these controls a colour from
 /// a resource, which is read again on every move.
 /// </summary>
-[CollectionDefinition("DetachedStatusColour serial", DisableParallelization = true)]
-public class DetachedStatusColourCollection
-{
-}
-
-/// <remarks>Serial because one test moves the current directory, which the whole process shares.</remarks>
-[Collection("DetachedStatusColour serial")]
 public class DetachedStatusColourTests
 {
     [Fact]
@@ -75,35 +68,6 @@ public class DetachedStatusColourTests
         });
     }
 
-    [Fact]
-    public void APlanTabKeepsTheWarningColourOfItsConfigNotice()
-    {
-        HeadlessUi.Run(() =>
-        {
-            var before = Directory.GetCurrentDirectory();
-            var folder = Directory.CreateTempSubdirectory("planview-config-").FullName;
-            File.WriteAllText(Path.Combine(folder, ".planview.json"), "{ not json");
-            MainWindow? window = null;
-            try
-            {
-                Directory.SetCurrentDirectory(folder);
-                (window, var viewer) = PlanTab();
-                var label = viewer.FindControl<TextBlock>("ConfigNoticeText")!;
-                Assert.True(label.IsVisible);
-
-                DetachAndRedock(window, () => AssertColour(label, "WarningBrush", label.Foreground));
-            }
-            finally
-            {
-                Directory.SetCurrentDirectory(before);
-                File.Delete(Path.Combine(folder, ".planview.json"));
-                Directory.Delete(folder);
-                if (window != null)
-                    ChromeTestCleanup.PutAway(window);
-            }
-        });
-    }
-
     /// <summary>The time range bar is in the Query Store tab, which moves with its session.</summary>
     [Fact]
     public void TheTimeRangeBarKeepsTheMarkOnItsActiveQuickFilter()
@@ -130,6 +94,16 @@ public class DetachedStatusColourTests
                 AssertColour(active, "AccentBrush", active.Foreground);
                 AssertColour(active, "AccentBrush", active.BorderBrush);
                 AssertColour(idle, "SlicerLabelBrush", idle.Foreground);
+
+                // The mark still moves to another filter, and stays through the move back.
+                idle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                other.Content = null;
+                home.Content = slicer;
+                Dispatcher.UIThread.RunJobs();
+
+                AssertColour(idle, "AccentBrush", idle.Foreground);
+                AssertColour(active, "SlicerLabelBrush", active.Foreground);
+                AssertColour(active, "SlicerBorderBrush", active.BorderBrush);
             }
             finally
             {

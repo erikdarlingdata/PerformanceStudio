@@ -20,6 +20,7 @@ using AvaloniaEdit.CodeCompletion;
 using AvaloniaEdit.TextMate;
 using Microsoft.Data.SqlClient;
 using PlanViewer.App.Dialogs;
+using PlanViewer.App.Helpers;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Interfaces;
 using PlanViewer.Core.Models;
@@ -97,7 +98,7 @@ public partial class QuerySessionControl : UserControl
            toolbar sideways, which means a long server name ellipsizes — the hover is where
            the rest of it has to live. */
         ToolTip.SetTip(ServerLabel, ServerLabel.Text);
-        ServerLabel.Foreground = Token("SuccessBrush", Brushes.LimeGreen);
+        ServerLabel.BindBrush(TextBlock.ForegroundProperty, "SuccessBrush");
         ConnectButton.Content = Helpers.AppIcons.MakeContent(Helpers.AppIcons.Connect, "Reconnect");
 
         /* Connecting is the one way a fresh session stops being empty without a keystroke

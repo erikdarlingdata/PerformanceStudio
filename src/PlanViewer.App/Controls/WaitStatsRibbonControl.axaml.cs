@@ -253,6 +253,7 @@ public partial class WaitStatsRibbonControl : UserControl
                 if (avgGapPx < 40) labelSkip = (int)Math.Ceiling(40.0 / avgGapPx);
             }
 
+            var labelsEnd = double.NegativeInfinity;
             for (int li = 0; li < dayIndices.Count; li += labelSkip)
             {
                 var i = dayIndices[li];
@@ -263,15 +264,14 @@ public partial class WaitStatsRibbonControl : UserControl
                     FontSize = 8,
                     Foreground = labelBrush,
                 };
-                Canvas.SetLeft(tb, i * stepX + 2);
-                Canvas.SetTop(tb, h - PaddingBottom + 1);
-                RibbonCanvas.Children.Add(tb);
+                PlaceAxisLabel(tb, i * stepX + 2, w, h, ref labelsEnd);
             }
         }
         else
         {
             // Fallback if no day boundary exists (range < 1 day)
             int labelInterval = Math.Max(1, n / 6);
+            var labelsEnd = double.NegativeInfinity;
             for (int i = 0; i < n; i += labelInterval)
             {
                 var dt = allHours[i];
@@ -281,11 +281,20 @@ public partial class WaitStatsRibbonControl : UserControl
                     FontSize = 8,
                     Foreground = labelBrush,
                 };
-                Canvas.SetLeft(tb, i * stepX);
-                Canvas.SetTop(tb, h - PaddingBottom + 1);
-                RibbonCanvas.Children.Add(tb);
+                PlaceAxisLabel(tb, i * stepX, w, h, ref labelsEnd);
             }
         }
+    }
+
+    /// <summary>
+    /// A label that would pass the right edge moves left to stay in the chart, and is left out when
+    /// it would then touch the one before it.
+    /// </summary>
+    private void PlaceAxisLabel(TextBlock label, double left, double chartWidth, double chartHeight, ref double rowEnd)
+    {
+        var width = AxisLabels.Measure(RibbonCanvas, label);
+        AxisLabels.Place(RibbonCanvas, label, Math.Min(left, chartWidth - width),
+            chartHeight - PaddingBottom + 1, chartWidth, 0, ref rowEnd);
     }
 
     private IBrush ResolveBrush(string category, bool isNamed)
