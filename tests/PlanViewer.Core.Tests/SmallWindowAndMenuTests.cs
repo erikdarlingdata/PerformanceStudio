@@ -33,27 +33,35 @@ public class SmallWindowAndMenuTests
             {
                 window.Show();
                 var tabs = window.FindControl<TabControl>("MainTabControl")!;
-                var save = window.GetLogicalDescendants().OfType<MenuItem>()
-                    .Single(item => item.Header as string == "_Save Query...");
+                MenuItem Item(string header) => window.GetLogicalDescendants().OfType<MenuItem>()
+                    .Single(item => item.Header as string == header);
+                var save = Item("_Save Query");
+                var saveAs = Item("Save Query _As...");
                 // Start from no tab, whatever the window restored.
                 tabs.Items.Clear();
                 Assert.False(save.IsEnabled, "no tab is open");
+                Assert.False(saveAs.IsEnabled, "no tab is open");
 
                 window.NewQuery_Click(window, new RoutedEventArgs());
                 Assert.True(save.IsEnabled, "a query tab is in front");
+                Assert.True(saveAs.IsEnabled, "a query tab is in front");
                 var query = tabs.SelectedItem;
 
                 window.LoadPlanFile(PlanPath());
                 Assert.False(save.IsEnabled, "a plan tab is in front");
+                Assert.False(saveAs.IsEnabled, "a plan tab is in front");
 
                 tabs.SelectedItem = query;
                 Assert.True(save.IsEnabled, "back on the query tab");
+                Assert.True(saveAs.IsEnabled, "back on the query tab");
 
                 tabs.Items.Remove(query);
                 Assert.False(save.IsEnabled, "the query tab is gone and a plan tab is in front");
+                Assert.False(saveAs.IsEnabled, "the query tab is gone and a plan tab is in front");
 
                 tabs.Items.Clear();
                 Assert.False(save.IsEnabled, "no tab is left");
+                Assert.False(saveAs.IsEnabled, "no tab is left");
             }
             finally
             {
