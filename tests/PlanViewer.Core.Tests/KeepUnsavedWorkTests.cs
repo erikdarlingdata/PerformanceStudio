@@ -354,6 +354,24 @@ public class KeepUnsavedWorkTests
         });
     }
 
+    [Fact]
+    public void AStampOfALinkIsTheOneOfItsFile() => WithFile((path, other) =>
+    {
+        try
+        {
+            File.CreateSymbolicLink(other, path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Assert.Skip("This account may not make symbolic links.");
+        }
+
+        File.SetLastWriteTimeUtc(path, new DateTime(2020, 1, 2, 3, 4, 5, DateTimeKind.Utc));
+
+        Assert.NotNull(FileStamp.Of(path));
+        Assert.Equal(FileStamp.Of(path), FileStamp.Of(other));
+    });
+
     private static void Reset()
     {
         ScratchBufferPersistenceTests.ResetScratchState();
