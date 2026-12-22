@@ -216,8 +216,13 @@
                      to the strip's width, or to the two content-sized columns plus the other columns'
                      minimums when the strip is narrower than that, so in a wide window the Wait Stats
                      column fills the remaining width and its rows ellipsize, and in a narrow one the
-                     grid keeps its minimums and scrolls. -->
+                     grid keeps its minimums and scrolls.
+
+                     Auto-hide is off here, as on the Wait Stats card below: an overlay bar lay on the
+                     cards' last line of text. Without auto-hide the bar gets its own row under the
+                     cards while it shows. -->
                 <ScrollViewer x:Name="InsightsStrip"
+                              AllowAutoHide="False"
                               HorizontalScrollBarVisibility="Auto"
                               VerticalScrollBarVisibility="Disabled">
                 <Grid x:Name="InsightsGrid" MaxHeight="220" HorizontalAlignment="Stretch">
@@ -319,7 +324,7 @@
                                     Classes="insightAccent waits"/>
                             <!-- Horizontal scrolling off: the row grid below ellipsizes its flexible
                                  column instead, so a full wait list never grows a sideways scrollbar.
-                                 Auto-hide is off here, unlike the app's other scrollers: this card's
+                                 Auto-hide is off here: this card's
                                  right column ("up to N%") sits at the content's right edge, and an
                                  overlay bar drew over it. Without auto-hide the scroll viewer gives
                                  the bar its own column while it shows, so the content ends where the
