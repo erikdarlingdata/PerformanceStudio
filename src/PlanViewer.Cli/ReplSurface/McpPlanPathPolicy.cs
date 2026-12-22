@@ -4,6 +4,8 @@ namespace PlanViewer.Cli.ReplSurface;
 
 internal static class McpPlanPathPolicy
 {
+    internal const string RefusedMessage = "Plan path is outside the allowed roots or does not exist.";
+
     private static readonly TimeSpan DefaultRootsTimeout = TimeSpan.FromSeconds(5);
 
     public static async ValueTask<McpAuthorizedPlanFile> OpenAsync(
@@ -73,7 +75,7 @@ internal static class McpPlanPathPolicy
             }
         }
 
-        throw new UnauthorizedAccessException("Plan path is outside the allowed roots or does not exist.");
+        throw new UnauthorizedAccessException(RefusedMessage);
     }
 
     private static async ValueTask<IReadOnlyList<PlanRoot>> GetEffectiveRootsAsync(

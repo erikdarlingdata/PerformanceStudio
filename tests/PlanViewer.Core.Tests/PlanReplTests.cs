@@ -35,6 +35,47 @@ public sealed class PlanReplTests
         Assert.Single(indexes.GetResult<MissingIndexesResult>().Indexes);
     }
 
+    [Theory]
+    [InlineData("plan open", "Usage: plan open <file.sqlplan>")]
+    [InlineData("open", "Usage: open <file.sqlplan>")]
+    [InlineData("plan bogus", "Usage: plan list, plan open <file.sqlplan>")]
+    public async Task MissingPathOrUnknownSubcommand_ShowsTheUsage(string command, string usage)
+    {
+        await using var host = ReplTestHost.Create(PlanReplApp.Create);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var session = await host.OpenSessionAsync(cancellationToken: cancellationToken);
+
+        var execution = await session.RunCommandAsync($"{command} --no-logo", cancellationToken);
+
+        Assert.NotEqual(0, execution.ExitCode);
+        Assert.Contains(usage, execution.OutputText, StringComparison.Ordinal);
+        Assert.DoesNotContain("Scope validation", execution.OutputText, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WarningsTable_CutsTextOnlyOnAConsole(bool outputRedirected)
+    {
+        var catalog = new InMemoryPlanCatalog();
+        await using var host = ReplTestHost.Create(() => PlanReplApp.Create(catalog, outputRedirected));
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var session = await host.OpenSessionAsync(cancellationToken: cancellationToken);
+        var path = Path.GetFullPath(Path.Combine("Plans", "row_goal_plan.sqlplan"));
+        await session.RunCommandAsync($"plan open \"{path}\" --no-logo", cancellationToken);
+        var id = Assert.Single(catalog.GetAllSessions()).SessionId;
+        var json = await session.RunCommandAsync($"plan {id} warnings --json --no-logo", cancellationToken);
+        var message = json.GetResult<PlanWarningsResult>().Warnings.MaxBy(w => w.Message.Length)!.Message;
+        Assert.True(message.Length > 120);
+
+        var table = await session.RunCommandAsync($"plan {id} warnings --no-logo", cancellationToken);
+
+        if (outputRedirected)
+            Assert.Contains(message, table.OutputText, StringComparison.Ordinal);
+        else
+            Assert.DoesNotContain(message, table.OutputText, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task OneShotList_UsesJsonStructuredOutput()
     {

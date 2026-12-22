@@ -243,8 +243,9 @@ public sealed class McpPlanTools
     }
 
     [McpServerTool(Name = "get_expensive_operators")]
-    [Description("Returns the top N most expensive operators from a loaded plan, ranked by cost percentage " +
-        "for estimated plans, or by own (self) time for actual plans: children subtracted, the larger of own CPU " +
+    [Description("Returns the top N most expensive operators from a loaded plan, ranked by each operator's " +
+        "own estimated cost (estimated_cost) across every statement for estimated plans, where cost_percent is only the " +
+        "share of the operator's own statement, or by own (self) time for actual plans: children subtracted, the larger of own CPU " +
         "and own elapsed (own_time_ms), with exchange (Parallelism) operators excluded. actual_elapsed_ms and " +
         "actual_cpu_ms are cumulative in row mode; use own_elapsed_ms and own_cpu_ms for the operator's own work. " +
         "estimated_rows is the optimizer's estimate for one execution and actual_rows is the total across every " +

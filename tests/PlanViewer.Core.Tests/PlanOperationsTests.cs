@@ -175,12 +175,28 @@ public sealed class PlanOperationsTests
 
         var result = operations.GetExpensiveOperators(opened.SessionId, 1, TestContext.Current.CancellationToken);
 
-        Assert.Equal("cost_percent", result.RankedBy);
+        Assert.Equal("estimated_cost", result.RankedBy);
         var item = Assert.Single(result.Operators);
         Assert.Equal("Index Scan", item.PhysicalOp);
         Assert.Equal(80, item.CostPercent);
     }
 
+
+    [Fact]
+    public async Task GetExpensiveOperators_RanksAnEstimatedPlanByOwnCostAcrossStatements()
+    {
+        var operations = new PlanOperations(new InMemoryPlanCatalog());
+        var path = Path.GetFullPath(Path.Combine("Plans", "exec_stored_procedure_plan.sqlplan"));
+        var opened = await operations.OpenAsync(path, TestContext.Current.CancellationToken);
+
+        var result = operations.GetExpensiveOperators(opened.SessionId, 5, TestContext.Current.CancellationToken);
+
+        Assert.Equal("Sort", result.Operators[0].PhysicalOp);
+        Assert.True(result.Operators[0].EstimatedCost > 1);
+        var costs = result.Operators.Select(item => item.EstimatedCost).ToList();
+        Assert.Equal(costs.OrderByDescending(cost => cost), costs);
+        Assert.DoesNotContain(result.Operators, item => item.PhysicalOp == "Table Insert");
+    }
 
     [Fact]
     public void GetExpensiveOperators_UsesOwnTimeAndKeepsStableTies()
@@ -304,7 +320,7 @@ public sealed class PlanOperationsTests
         var estimatedOps = new PlanOperations(estimatedCatalog);
         var opened = await estimatedOps.OpenAsync(
             Path.GetFullPath(Path.Combine("Plans", "row_goal_plan.sqlplan")), TestContext.Current.CancellationToken);
-        Assert.Equal("cost_percent",
+        Assert.Equal("estimated_cost",
             estimatedOps.GetExpensiveOperators(opened.SessionId, 3, TestContext.Current.CancellationToken).RankedBy);
     }
     [Fact]

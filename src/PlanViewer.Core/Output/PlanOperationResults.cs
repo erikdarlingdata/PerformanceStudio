@@ -151,8 +151,13 @@ public sealed class ExpensiveOperatorItem
     [JsonPropertyName("logical_op")]
     public string LogicalOp { get; init; } = "";
 
+    /// <summary>The operator's share of its own statement's cost.</summary>
     [JsonPropertyName("cost_percent")]
     public int CostPercent { get; init; }
+
+    /// <summary>The operator's own estimated cost; estimated plans are ranked by it.</summary>
+    [JsonPropertyName("estimated_cost")]
+    public double EstimatedCost { get; init; }
 
     /// <summary>The optimizer's estimate for one execution of the operator.</summary>
     [JsonPropertyName("estimated_rows")]

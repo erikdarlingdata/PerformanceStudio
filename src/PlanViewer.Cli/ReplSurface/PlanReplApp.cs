@@ -18,9 +18,13 @@ public static class PlanReplApp
         "plan {id} close"
     ];
 
+    private const int RedirectedTableWidth = 1_000_000;
+
     public static ReplApp Create() => Create(new InMemoryPlanCatalog());
 
-    public static ReplApp Create(IPlanCatalog catalog)
+    public static ReplApp Create(IPlanCatalog catalog) => Create(catalog, Console.IsOutputRedirected);
+
+    internal static ReplApp Create(IPlanCatalog catalog, bool outputRedirected)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         var operations = new PlanOperations(catalog);
@@ -29,6 +33,11 @@ public static class PlanReplApp
             .WithBanner("Open a plan with: plan open <file.sqlplan>")
             .UseDefaultInteractive()
             .UseCliProfile();
+
+        // Redirected output has no width, and the library would cut table cells to fit its
+        // fallback of 120 columns. A console keeps its real width.
+        if (outputRedirected)
+            app.Options(options => options.Output.PreferredWidth = RedirectedTableWidth);
 
         app.MapModule(new PlanReplModule(catalog, operations));
         app.UseMcpServer(options =>
