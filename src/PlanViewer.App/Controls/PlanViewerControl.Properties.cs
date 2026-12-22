@@ -1293,6 +1293,9 @@ public partial class PlanViewerControl : UserControl
     /// </summary>
     private static (bool IsSkewed, long MaxRows, long MinRows) ThreadRowSkew(PlanNode node)
     {
+        // A serial operator in a parallel plan records threads too, and has no split to be uneven (#917, as rule 8).
+        if (!node.Parallel) return (false, 0, 0);
+
         // Thread 0 is the coordinator and normally moves no rows in a parallel operator.
         var workers = node.PerThreadStats.Where(t => t.ThreadId > 0).ToList();
         if (workers.Count < 2) workers = node.PerThreadStats;
