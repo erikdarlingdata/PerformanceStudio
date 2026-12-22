@@ -101,6 +101,8 @@ public static partial class DdlScripter
             // A login that cannot see the history table gets no name for it.
             if (definition.TemporalType == 2 && definition.HistoryTable == null)
                 _notScripted.Add("system versioning: the history table could not be read");
+            if (definition.TemporalType == 1 && definition.HistoryOf == null)
+                _notScripted.Add("the link to its current table: this is a history table, and the current table could not be read by this login");
             _notScripted.AddRange(definition.NotScripted);
 
             if (definition.LockEscalation != "TABLE")
@@ -198,6 +200,13 @@ public static partial class DdlScripter
                     continue;
                 }
 
+                // A CLR type has no base type to write in its place.
+                if (column.IsTypeHidden && column.TypeName.Length == 0)
+                {
+                    _notScripted.Add($"column {column.Name}, whose type could not be read by this login");
+                    continue;
+                }
+
                 _elements.Add(Column(column));
             }
         }
@@ -222,6 +231,11 @@ public static partial class DdlScripter
                 _notes.Add($"Could not read the expression of computed column {name}, which is written as a plain column: VIEW DEFINITION may be missing");
 
             line.Append(' ').Append(DataType(column));
+
+            if (column.IsTypeHidden)
+                _notScripted.Add($"the type of column {name}, which is written as {DataType(column)}: it could not be read by this login");
+            if (column.IsXmlCollectionHidden)
+                _notScripted.Add($"the XML schema collection of column {name}, which is written as plain xml: it could not be read by this login");
 
             if (column.IsColumnSet)
             {
@@ -513,9 +527,15 @@ public static partial class DdlScripter
         {
             foreach (var key in definition.ForeignKeys)
             {
+                if (key.Referenced is not { } referenced)
+                {
+                    _notScripted.Add($"foreign key {key.Name}, whose referenced table or columns could not be read by this login");
+                    continue;
+                }
+
                 if (key.IsKeyDisabled)
                 {
-                    _notScripted.Add($"foreign key {key.Name}, which references a disabled index of {DisplayName(key.Referenced)}");
+                    _notScripted.Add($"foreign key {key.Name}, which references a disabled index of {DisplayName(referenced)}");
                     continue;
                 }
 
@@ -523,7 +543,7 @@ public static partial class DdlScripter
 
                 var body = new StringBuilder();
                 body.AppendLine($"    FOREIGN KEY ({string.Join(", ", key.Columns.Select(BracketName))})");
-                body.Append($"    REFERENCES {QuoteTableName(key.Referenced)} ({string.Join(", ", key.ReferencedColumns.Select(BracketName))})");
+                body.Append($"    REFERENCES {QuoteTableName(referenced)} ({string.Join(", ", key.ReferencedColumns.Select(BracketName))})");
                 if (key.DeleteAction != "NO_ACTION")
                     body.AppendLine().Append($"    ON DELETE {key.DeleteAction.Replace('_', ' ')}");
                 if (key.UpdateAction != "NO_ACTION")
@@ -546,6 +566,12 @@ public static partial class DdlScripter
         {
             foreach (var edge in definition.EdgeConstraints)
             {
+                if (edge.Connections == null)
+                {
+                    _notScripted.Add($"edge constraint {edge.Name}, whose connected tables could not be read by this login");
+                    continue;
+                }
+
                 AddState("Edge constraint", edge.Name, edge.IsDisabled, edge.IsNotTrusted);
 
                 var connections = string.Join(", ",
@@ -573,7 +599,21 @@ public static partial class DdlScripter
     }
 
     internal static string TempTableMessage(TableName name) =>
-        $"-- {CommentText(DisplayName(name))} is a temp table. Temp tables cannot be looked up: only the session that made one can see it.";
+        name.Name.StartsWith("##", StringComparison.Ordinal)
+            ? $"-- {CommentText(DisplayName(name))} is a global temp table. This script does not read those."
+            : $"-- {CommentText(DisplayName(name))} is a temp table. Temp tables cannot be looked up: only the session that made one can see it.";
+
+    internal static string OldServerMessage(TableName name) =>
+        $"-- Show Table Definition needs SQL Server 2016 or later, so {CommentText(DisplayName(name))} is not scripted.";
+
+    /// <summary>For an object that is neither a table nor a module, from its sys.all_objects type_desc.</summary>
+    internal static string OtherObjectMessage(string schema, string objectName, string typeDesc)
+    {
+        var kind = typeDesc.Replace('_', ' ').ToLowerInvariant();
+        // Not u: it is "a unique constraint".
+        var article = kind.Length > 0 && "aeio".Contains(kind[0]) ? "an" : "a";
+        return $"-- {CommentText($"{schema}.{objectName}")} is {article} {CommentText(kind)}. This script does not create it.";
+    }
 
     internal static string MissingObjectMessage(TableName name, string database) =>
         $"-- {CommentText(DisplayName(name))} does not exist in database {CommentText(database)}, or this login cannot see it.";
