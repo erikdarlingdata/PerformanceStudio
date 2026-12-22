@@ -33,15 +33,19 @@ public class AnalysisSummary
     [JsonPropertyName("total_statements")]
     public int TotalStatements { get; set; }
 
+    /// <summary>Critical and warning findings. Info findings are in info_findings.</summary>
     [JsonPropertyName("total_warnings")]
     public int TotalWarnings { get; set; }
 
     [JsonPropertyName("critical_warnings")]
     public int CriticalWarnings { get; set; }
 
+    [JsonPropertyName("info_findings")]
+    public int InfoFindings { get; set; }
+
     /// <summary>
     /// Findings a suppression in .planview.json matched (#651). They are left out of
-    /// total_warnings, critical_warnings and warning_types.
+    /// total_warnings, critical_warnings, info_findings and warning_types.
     /// </summary>
     [JsonPropertyName("suppressed_warnings")]
     public int SuppressedWarnings { get; set; }

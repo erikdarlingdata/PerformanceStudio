@@ -356,7 +356,7 @@ Statements: 1
       ON dbo.Comments (PostId)
 
 === Summary ===
-  Warnings: 8 (4 critical)
+  Warnings: 8 (4 critical), 2 info
   Missing indexes: 2
   Actual stats: yes
   Warning types: Filter Operator, Large Memory Grant, Parallel Skew,
@@ -598,7 +598,7 @@ The `rules.severity_overrides` map gives a rule number a new severity. The allow
 
 The `suppressions` list marks single findings as accepted. Use it when a finding is correct but you cannot or will not act on it. A suppressed finding is not removed. It stays in the output with `"suppressed": true` and its reason. The text output tags it as `[suppressed: <reason>]` and the HTML output shows a `suppressed: <reason>` badge. A suppressed finding keeps its severity, including one set by `severity_overrides`.
 
-A suppressed finding does not count toward `total_warnings`, `critical_warnings` or `warning_types`. The summary reports it in `suppressed_warnings` instead. The same rule applies to the counts in the desktop app.
+A suppressed finding does not count toward `total_warnings`, `critical_warnings`, `info_findings` or `warning_types`. The summary reports it in `suppressed_warnings` instead, and the MCP tool `get_plan_warnings` in `suppressed_count`. The same rule applies to the counts in the desktop app.
 
 Each suppression has these fields:
 
