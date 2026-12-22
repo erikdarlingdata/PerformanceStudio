@@ -1,8 +1,8 @@
-using System.Globalization;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -978,11 +978,19 @@ internal partial class SettingsWindow : Window
 	};
 
 	/// <summary>
-	/// Hands each number the box takes to <paramref name="apply"/>. An emptied box is not a value:
-	/// the setting goes back to the one it had when the box got the focus (a number backspaced
-	/// away digit by digit passes through shorter ones), and the box shows it again when the focus
-	/// leaves. Text that is not a whole number is treated the same way. Returns the note that
-	/// states the limits, which shows when the typed text is outside them or is not a number.
+	/// Hands <paramref name="apply"/> the number the box stands for, when that changes. While the
+	/// box has the focus the text says which: a whole number within the limits is itself, and one
+	/// past the maximum is the maximum. Anything else is the number the box had when it got the
+	/// focus: an emptied box (a number backspaced away digit by digit passes through shorter
+	/// ones), text that is not a whole number, and a number below the minimum, which the first
+	/// digits of a longer one are.
+	///
+	/// <para>Leaving the box makes it show that setting, with a number below the minimum now the
+	/// minimum. So does Enter on a text that is not the setting, which then does not save.</para>
+	///
+	/// <para>Returns the note that states the limits. It shows at once for a number past the
+	/// maximum and for text that is not a number, and for a number below the minimum only once
+	/// the box shows the minimum.</para>
 	/// </summary>
 	private static TextBlock OnNumberChanged(NumericUpDown box, Action<int> apply)
 	{
@@ -994,34 +1002,55 @@ internal partial class SettingsWindow : Window
 			Margin = new Thickness(8, 0, 0, 0),
 			VerticalAlignment = VerticalAlignment.Center,
 		};
-		var kept = box.Value;
-		var refused = false;
+		var kept = box.Value;     // what the box had when it got the focus
+		var applied = box.Value;  // what the setting has
+		var refused = false;      // the typed text is not a number
+		decimal? past = null;     // the limit that the typed number is past
+
+		void Apply(decimal? number)
+		{
+			if (number is not { } value || value == applied) return;
+			applied = value;
+			apply((int)value);
+		}
+
+		// Makes the box show the number the setting gets, with the note if that is not what was typed.
+		void Settle()
+		{
+			// A note that is up stays: the box is left after an Enter has shown the limit.
+			var say = note.IsVisible || refused || past != null;
+			var number = refused ? kept : past ?? box.Value ?? kept;
+			refused = false;
+			past = null;
+			box.Value = number;
+			box.Text = number?.ToString(box.FormatString, box.NumberFormat);
+			note.IsVisible = say;
+			Apply(number);
+		}
+
 		box.ValueChanged += (_, _) =>
 		{
-			// Without the focus the code set the value (Revert), so the note is out of date.
-			if (!box.IsKeyboardFocusWithin)
-				note.IsVisible = false;
-
-			if (box.Value is { } value)
-			{
-				if (!box.IsKeyboardFocusWithin)
-					kept = value;
-				apply((int)value);
-			}
-			else if (kept is { } had)
-				apply((int)had);
+			// With the focus the text says what the setting is, below. Without it the code set the
+			// value (Revert), and the note is out of date.
+			if (box.IsKeyboardFocusWithin) return;
+			note.IsVisible = false;
+			kept = box.Value ?? kept;
+			Apply(kept);
 		};
 		box.PropertyChanged += (_, e) =>
 		{
 			if (e.Property == NumericUpDown.TextProperty && box.IsKeyboardFocusWithin)
 			{
 				var text = box.Text ?? "";
+				// A double reads a number too long for the box's decimal, which is past a limit too.
 				var isNumber = double.TryParse(text, box.ParsingNumberStyle, box.NumberFormat, out var typed);
 				refused = !isNumber && text.Length > 0;
-				note.IsVisible = refused
-					|| (isNumber && (typed < (double)box.Minimum || typed > (double)box.Maximum));
-				if (refused && kept is { } had)
-					apply((int)had);
+				past = !isNumber ? null
+					: typed > (double)box.Maximum ? box.Maximum
+					: typed < (double)box.Minimum ? box.Minimum
+					: null;
+				note.IsVisible = refused || past == box.Maximum;
+				Apply(!isNumber || past == box.Minimum ? kept : past ?? box.Value);
 				return;
 			}
 
@@ -1029,14 +1058,16 @@ internal partial class SettingsWindow : Window
 
 			if (box.IsKeyboardFocusWithin)
 				kept = box.Value ?? kept;
-			else if (box.Value == null || refused)
-			{
-				var shown = note.IsVisible;
-				refused = false;
-				box.Value = kept;
-				note.IsVisible = shown;
-			}
+			else
+				Settle();
 		};
+		// Ahead of the box's own Enter and the window's Save button.
+		box.AddHandler(InputElement.KeyDownEvent, (_, e) =>
+		{
+			if (e.Key != Key.Enter || (!refused && past == null && box.Value != null)) return;
+			Settle();
+			e.Handled = true;
+		}, RoutingStrategies.Tunnel);
 		return note;
 	}
 

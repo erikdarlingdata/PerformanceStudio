@@ -55,6 +55,138 @@ public class Issue970Tests
         });
     }
 
+    /// <summary>"12x" then Backspace reads 12 again, which the box's Value never stopped being.</summary>
+    [Fact]
+    public void ACorrectedTypoSetsTheNumberTheBoxShows()
+    {
+        WithSettings(window =>
+        {
+            var box = Box(window, "Top elements limit");
+            var before = (int)box.Value!.Value;
+
+            Type(window, box, "12x");
+            Assert.Equal(before, Draft(window).QueryStoreTopLimit);
+
+            window.KeyPressQwerty(PhysicalKey.Backspace, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal("12", box.Text);
+            Assert.False(Note(box).IsVisible);
+            Assert.Equal(12, Draft(window).QueryStoreTopLimit);
+        });
+    }
+
+    [Fact]
+    public void ALetterTypedAndLeftIsNotAChange()
+    {
+        WithSettings(window =>
+        {
+            var box = Box(window, "Top elements limit");
+
+            Type(window, box, "x");
+            window.FindControl<Button>("CancelButton")!.Focus();
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.False((bool)Field(window, "_isDirty"));
+        });
+    }
+
+    /// <summary>The first digits of 8080 are below the port's minimum, and are not the port.</summary>
+    [Fact]
+    public void TheDigitsBeforeANumberAreNotSetAndNotComplainedAbout()
+    {
+        WithSettings(window =>
+        {
+            var box = Port(window);
+            var before = (int)Field(window, "_mcpPort");
+
+            Type(window, box, "808");
+            Assert.False(Note(box).IsVisible);
+            Assert.Equal(before, (int)Field(window, "_mcpPort"));
+
+            window.KeyTextInput("0");
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(Note(box).IsVisible);
+            Assert.Equal(8080, (int)Field(window, "_mcpPort"));
+        });
+    }
+
+    [Fact]
+    public void ANumberBelowTheMinimumBecomesItOnLeaving()
+    {
+        WithSettings(window =>
+        {
+            var box = Port(window);
+
+            Type(window, box, "80");
+            window.FindControl<Button>("CancelButton")!.Focus();
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal("1024", box.Text);
+            Assert.Equal(1024, (int)Field(window, "_mcpPort"));
+            Assert.True(Note(box).IsVisible);
+        });
+    }
+
+    [Fact]
+    public void EnterOnANumberBelowTheMinimumShowsWhatWillBeSaved()
+    {
+        WithSettings(window =>
+        {
+            var box = Port(window);
+
+            Type(window, box, "80");
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.True(window.IsVisible, "Enter saved a number the box had not shown");
+            Assert.Equal("1024", box.Text);
+            Assert.Equal(1024, (int)Field(window, "_mcpPort"));
+            Assert.True(Note(box).IsVisible);
+        });
+    }
+
+    [Fact]
+    public void TheSecondEnterSavesTheNumberShown()
+    {
+        WithSettings(window =>
+        {
+            AppSettings? saved = null;
+            window.SettingsSaved += s => saved = s;
+            var box = Box(window, "Number of top databases");
+
+            Type(window, box, "1");
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Null(saved);
+            Assert.Equal("2", box.Text);
+
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(2, saved?.MultiQsTopDbCount);
+        });
+    }
+
+    /// <summary>A pasted number longer than a decimal holds is past the limit like any other.</summary>
+    [Fact]
+    public void ANumberTooLongForADecimalBecomesTheLimit()
+    {
+        WithSettings(window =>
+        {
+            var box = Box(window, "Top elements limit");
+            var inner = box.GetVisualDescendants().OfType<TextBox>().Single();
+            Assert.True(inner.Focus());
+
+            inner.Text = new string('9', 30);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(200, Draft(window).QueryStoreTopLimit);
+
+            window.FindControl<Button>("CancelButton")!.Focus();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("200", box.Text);
+        });
+    }
+
     [Fact]
     public void TheFirstTabGoesToTheFirstSetting()
     {
@@ -161,6 +293,22 @@ public class Issue970Tests
         ((Control)window.FindControl<ContentControl>("DetailPanel")!.Content!)
             .GetLogicalDescendants().OfType<TextBlock>().Single(t => t.Text == label)
             .GetLogicalParent()!.GetLogicalDescendants().OfType<NumericUpDown>().Single();
+
+    private static NumericUpDown Port(SettingsWindow window)
+    {
+        window.FindControl<ListBox>("SectionList")!.SelectedIndex = 3;
+        Dispatcher.UIThread.RunJobs();
+        window.UpdateLayout();
+        return Box(window, "Port");
+    }
+
+    private static object Field(SettingsWindow window, string name) =>
+        typeof(SettingsWindow)
+            .GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .GetValue(window)!;
+
+    /// <summary>The settings as a Save would write them now.</summary>
+    private static AppSettings Draft(SettingsWindow window) => (AppSettings)Field(window, "_settings");
 
     private static TextBlock Note(NumericUpDown box) =>
         box.GetLogicalParent()!.GetLogicalChildren().OfType<TextBlock>().Single();
