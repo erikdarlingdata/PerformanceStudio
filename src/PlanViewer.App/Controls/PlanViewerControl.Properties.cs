@@ -1087,7 +1087,7 @@ public partial class PlanViewerControl : UserControl
     /// local time with no zone, so nothing is converted. Text that is no date stays as it is.
     /// </summary>
     private static string FormatStatisticsUpdate(string value) =>
-        DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var updated)
+        DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var updated)
             ? updated.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
             : value;
 

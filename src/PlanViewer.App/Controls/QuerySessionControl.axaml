@@ -115,7 +115,7 @@
                         <Button x:Name="ExecuteButton" Content="Actual Plan" Click="Execute_Click"
                                 Height="28" Padding="7,0" FontSize="12" IsEnabled="False"
                                 Theme="{StaticResource AppButton}"
-                                ToolTip.Tip="Run query and capture execution plan with runtime stats (F5 / Ctrl+E)"/>
+                                ToolTip.Tip="Run query and capture execution plan with runtime stats (Ctrl+E, or F5 outside a Query Store view)"/>
                         <!-- "Est Plan", not "Estimated Plan": the product already calls these
                              tabs "Est Plan N" everywhere they are created, so the short form is
                              the name rather than an abbreviation of one. The tooltip still spells

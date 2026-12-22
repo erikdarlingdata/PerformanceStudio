@@ -33,20 +33,23 @@ public class PropertiesPanelIssue967Tests
         });
     }
 
-    [Fact]
-    public void StatisticsShowWhenTheyWereUpdatedAsADateAndTime()
+    /// <summary>The server's clock is shown as the plan has it, also with an offset on it.</summary>
+    [Theory]
+    [InlineData("2019-09-26T15:03:34.27", "2019-09-26 15:03")]
+    [InlineData("2019-09-26T15:03:34.27+13:00", "2019-09-26 15:03")]
+    [InlineData("not a date", "not a date")]
+    public void StatisticsShowWhenTheyWereUpdatedAsADateAndTime(string inPlan, string onScreen)
     {
         WithPanel(statement =>
         {
-            statement.StatsUsage[0].LastUpdate = "2019-09-26T15:03:34.27";
-            statement.StatsUsage[1].LastUpdate = "not a date";
+            foreach (var stat in statement.StatsUsage)
+                stat.LastUpdate = inPlan;
         }, (viewer, _) =>
         {
-            var shown = Texts(viewer).ToList();
+            var shown = Texts(viewer).Where(t => t.Contains("Updated: ", StringComparison.Ordinal)).ToList();
 
-            Assert.Contains(shown, t => t.EndsWith("Updated: 2019-09-26 15:03", StringComparison.Ordinal));
-            Assert.Contains(shown, t => t.EndsWith("Updated: not a date", StringComparison.Ordinal));
-            Assert.DoesNotContain(shown, t => t.Contains("T15:03", StringComparison.Ordinal));
+            Assert.NotEmpty(shown);
+            Assert.All(shown, t => Assert.EndsWith("Updated: " + onScreen, t));
         });
     }
 
