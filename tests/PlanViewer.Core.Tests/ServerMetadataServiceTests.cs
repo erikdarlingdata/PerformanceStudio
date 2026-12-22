@@ -464,6 +464,18 @@ public class ServerMetadataServiceTests
     }
 
     [Fact]
+    public async Task ASettingsErrorThatEndsTheConnectionKeepsWhatTheServerIs()
+    {
+        var metadata = await ServerMetadataService.ReadServerMetadataAsync(
+            new FakeSqlServer("16.00.4000") { ClosesOnRefusedConfigurations = true },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal((3, "Developer Edition (64-bit)"), (metadata.EngineEdition, metadata.Edition));
+        Assert.True(metadata.SettingsUnavailable);
+        Assert.True(metadata.HardwareUnavailable);
+    }
+
+    [Fact]
     public async Task SettingsThatCouldNotBeReadAreNotReportedAsZero()
     {
         var metadata = await ServerMetadataService.ReadServerMetadataAsync(

@@ -48,6 +48,11 @@ internal sealed class FakeSqlServer(string version) : DbConnection
     public bool RefusesScopedConfigs { get; init; }
     public bool RefusesConfigurations { get; init; }
 
+    /// <summary>The refused settings read also ends the connection, as a severe error does.</summary>
+    public bool ClosesOnRefusedConfigurations { get; init; }
+
+    private ConnectionState _state = ConnectionState.Open;
+
     /// <summary>SERVERPROPERTY('EngineEdition'): 3 is Enterprise and Developer.</summary>
     public int? EngineEdition { get; init; } = 3;
 
@@ -98,6 +103,8 @@ internal sealed class FakeSqlServer(string version) : DbConnection
 
     public DbDataReader Run(string query)
     {
+        if (_state != ConnectionState.Open)
+            throw new InvalidOperationException("The connection is closed.");
         Queries.Add(query);
         var results = new List<DataTable>();
 
@@ -109,7 +116,9 @@ internal sealed class FakeSqlServer(string version) : DbConnection
 
         if (query.Contains("dm_os_sys_info") && DeniesServerState)
             throw SqlErrors.Create(300, "VIEW SERVER STATE permission was denied.");
-        if (query.Contains("sys.configurations") && RefusesConfigurations)
+        if (query.Contains("sys.configurations") && ClosesOnRefusedConfigurations)
+            _state = ConnectionState.Closed;
+        if (query.Contains("sys.configurations") && (RefusesConfigurations || ClosesOnRefusedConfigurations))
             throw SqlErrors.Create(229, "The SELECT permission was denied.");
         if (query.Contains("dm_db_index_usage_stats") && UsageError is { } usageError)
             throw SqlErrors.Create(usageError, "permission was denied");
@@ -246,7 +255,7 @@ internal sealed class FakeSqlServer(string version) : DbConnection
     public override string ConnectionString { get; set; } = "";
     public override string Database => "db";
     public override string DataSource => Host;
-    public override ConnectionState State => ConnectionState.Open;
+    public override ConnectionState State => _state;
     public override void ChangeDatabase(string databaseName) => throw new NotSupportedException();
     public override void Close() { }
     public override void Open() { }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
@@ -106,6 +107,13 @@ FROM sys.database_scoped_configurations;";
            for Azure SQL Database), so they stay unknown without having failed. */
         if (metadata.IsAzure)
             return metadata;
+
+        /* A settings error severe enough to close the connection leaves nothing to read with. */
+        if (conn.State != ConnectionState.Open)
+        {
+            metadata.HardwareUnavailable = true;
+            return metadata;
+        }
 
         try
         {

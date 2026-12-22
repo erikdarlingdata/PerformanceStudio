@@ -2065,8 +2065,7 @@ public class PlanAnalyzerTests
     [Fact]
     public void Rule38_StandardEdition_Dop2_BatchMode_MaxDop0_UnknownCpus_EmitsInfo()
     {
-        // The hardware was not read, so nothing says whether the cap bites: the same message as
-        // with no server context.
+        // The hardware was not read, so nothing says whether the cap bites.
         var stmt = BuildBatchModeDop2Statement();
         var plan = BuildSyntheticPlan(stmt);
         var metadata = new ServerMetadata
@@ -2080,7 +2079,8 @@ public class PlanAnalyzerTests
         var warning = Assert.Single(
             stmt.PlanWarnings, w => w.WarningType == "Standard Edition DOP Limitation");
         Assert.Equal(PlanWarningSeverity.Info, warning.Severity);
-        Assert.Contains("If this server runs Standard Edition", warning.Message);
+        Assert.DoesNotContain("If this server runs", warning.Message);
+        Assert.Contains("the server's CPU count could not be read", warning.Message);
     }
 
     /* The settings were not read, so the 0 in MaxDop is not "no limit". With more than 2 CPUs, or a
@@ -2105,7 +2105,8 @@ public class PlanAnalyzerTests
             .Where(w => w.WarningType == "Standard Edition DOP Limitation").ToList();
         Assert.Equal(suspects ? 1 : 0, warnings.Count);
         Assert.All(warnings, w => Assert.Equal(PlanWarningSeverity.Info, w.Severity));
-        Assert.All(warnings, w => Assert.DoesNotContain("MAXDOP", w.Message));
+        Assert.All(warnings, w => Assert.DoesNotContain("MAXDOP is", w.Message));
+        Assert.All(warnings, w => Assert.Contains("the server's MAXDOP setting could not be read", w.Message));
     }
 
     [Theory]

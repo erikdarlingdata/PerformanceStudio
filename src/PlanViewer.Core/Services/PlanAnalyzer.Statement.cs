@@ -511,11 +511,14 @@ public static partial class PlanAnalyzer
                 {
                     // No server context, edition unknown (e.g. collection failure), or a CPU count or
                     // MAXDOP that was needed and not read — suspect the limitation
+                    var unread = serverMetadata?.SettingsUnavailable == true ? "MAXDOP setting" : "CPU count";
                     stmt.PlanWarnings.Add(new PlanWarning
                     {
                         RuleNumber = 38,
                         WarningType = "Standard Edition DOP Limitation",
-                        Message = "DOP is limited to 2 and the plan uses batch mode operators. This may be caused by the SQL Server Standard Edition limitation, which caps parallelism at 2 when batch mode is in use. If this server runs Standard Edition, Developer or Enterprise Edition would allow higher DOP.",
+                        Message = cannotTell
+                            ? $"DOP is limited to 2 and the plan uses batch mode operators. This server runs SQL Server Standard Edition, which caps parallelism at 2 when batch mode is in use. That may be the cause, but the server's {unread} could not be read. If it is, Developer or Enterprise Edition would allow higher DOP."
+                            : "DOP is limited to 2 and the plan uses batch mode operators. This may be caused by the SQL Server Standard Edition limitation, which caps parallelism at 2 when batch mode is in use. If this server runs Standard Edition, Developer or Enterprise Edition would allow higher DOP.",
                         Severity = PlanWarningSeverity.Info
                     });
                 }
