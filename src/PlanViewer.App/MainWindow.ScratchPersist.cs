@@ -551,7 +551,11 @@ public partial class MainWindow : Window
         }
 
         if (!ValidatePlanXml(xml, "Pasted Plan"))
+        {
+            if (listed)
+                PastedPlanStore.Delete(id);
             return false;
+        }
 
         AddPastedPlanTab(xml, id);
         return true;

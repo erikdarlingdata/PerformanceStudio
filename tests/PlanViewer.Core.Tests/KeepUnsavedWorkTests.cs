@@ -70,6 +70,23 @@ public class KeepUnsavedWorkTests
         Assert.Equal("SELECT 2 AS edited;", again[1].QueryEditor.Text);
     });
 
+    /// <summary>The time and the length alone would call this the same file.</summary>
+    [Fact]
+    public void AFileRewrittenWithTheSameTimeAndLengthStillCountsAsChanged() => WithFile((path, _) =>
+    {
+        Crash(path, "SELECT 2 AS edited;");
+        var written = File.GetLastWriteTimeUtc(path);
+        File.WriteAllText(path, "SELECT 9;");
+        File.SetLastWriteTimeUtc(path, written);
+
+        var sessions = Sessions(new MainWindow()).ToList();
+
+        Assert.Equal(2, sessions.Count);
+        Assert.Equal("SELECT 9;", sessions[0].QueryEditor.Text);
+        Assert.False(sessions[0].IsDirty);
+        Assert.Equal("SELECT 2 AS edited;", sessions[1].QueryEditor.Text);
+    });
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -245,6 +262,33 @@ public class KeepUnsavedWorkTests
                 Assert.False(File.Exists(PastedPlanStore.PathFor(id)));
                 Assert.Empty(Listed());
                 Assert.Empty(Plans(new MainWindow()));
+            }
+            finally
+            {
+                Reset();
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData("<ShowPlanXML")]
+    [InlineData("<other />")]
+    public void AKeptPlanThatIsNoLongerAPlanIsSkippedAndDeleted(string damaged)
+    {
+        HeadlessUi.Run(() =>
+        {
+            try
+            {
+                var id = Guid.NewGuid();
+                PastedPlanStore.Write(id, damaged);
+                PastedPlanStore.Flush();
+                Seed(PastedPlanStore.EntryFor(id));
+
+                Assert.Empty(Plans(new MainWindow()));
+                PastedPlanStore.Flush();
+
+                Assert.False(File.Exists(PastedPlanStore.PathFor(id)));
+                Assert.Empty(Listed());
             }
             finally
             {

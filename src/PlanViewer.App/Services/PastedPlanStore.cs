@@ -26,7 +26,10 @@ internal static class PastedPlanStore
 
     private const string Extension = ".sqlplan";
 
-    /// <summary>The last write or delete asked for. Each one starts when the one before it ends.</summary>
+    /// <summary>
+    /// The last write or delete asked for. Each one starts when the one before it ends. Only the
+    /// UI thread asks, so the field has no lock.
+    /// </summary>
     private static Task _pending = Task.CompletedTask;
 
     /// <summary>The <c>open_tabs</c> entry for a kept plan.</summary>
