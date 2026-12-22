@@ -176,7 +176,9 @@ public class ConnectionDialogKeysAndStartTests
             window.PlanQueryStoreSessionCreated = session => Offline(session, () => checks++);
             Press(QueryStoreButton(window));
             var dialog = Assert.Single(window.OwnedWindows.OfType<ConnectionDialog>());
-            dialog.ListDatabasesAsync = _ => Task.FromResult(new List<string> { "master" });
+            // Holds the plan's database, which the box shows, so that Connect goes straight on.
+            dialog.ListDatabasesAsync = _ => Task.FromResult(
+                new List<string> { "master", Box(dialog, "DatabaseInputBox").Text! });
             Box(dialog, "ServerNameBox").Text = "tcp:127.0.0.1,1";
             // A connection that wants a login the dialog stored none for.
             dialog.Closing += (_, _) =>
