@@ -142,6 +142,10 @@ public partial class PlanViewerControl : UserControl
     /// </summary>
     private string? _recoveredStatementText;
 
+    /* Set when that text does not contain the plan's copy. Forced parameterization rewrote the plan's literals
+       to @0, @1, so the captured text holds the values with nothing to substitute. */
+    private bool _recoveredTextHasLiterals;
+
     // Pan state
     private bool _isPanning;
     private Point _panStart;
@@ -744,6 +748,8 @@ public partial class PlanViewerControl : UserControl
         var everyStatement = PlanStatements.EnumerateAllWithContainer(_currentPlan).ToList();
         _recoveredStatementText = ResultMapper.RecoveredStatementText(
             everyStatement.Select(e => e.Statement).ToList(), queryText);
+        _recoveredTextHasLiterals = _recoveredStatementText != null
+            && !ResultMapper.ContainsPlanText(_recoveredStatementText, everyStatement[0].Statement);
 
         /* Only statements with a root node can render on the canvas. The same filter has always
            applied to the outer batch (where the parser's synthetic statement roots mean it
@@ -834,6 +840,7 @@ public partial class PlanViewerControl : UserControl
         _currentStatement = null;
         _queryText = null;
         _recoveredStatementText = null;
+        _recoveredTextHasLiterals = false;
         _selectedNodeBorder = null;
         _selectedNode = null;
         LastLoadError = null;

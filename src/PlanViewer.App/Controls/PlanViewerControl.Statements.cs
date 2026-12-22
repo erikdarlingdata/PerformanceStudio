@@ -276,12 +276,7 @@ public partial class PlanViewerControl : UserControl
         var substituted = ResultMapper.SubstituteParameters(
             _recoveredStatementText ?? statement.StatementText, statement.Parameters);
 
-        /* Forced parameterization rewrites the literals of the plan's text to @0, @1. The captured query still
-           has them, so it holds the values with nothing substituted. */
-        var writtenWithValues = _recoveredStatementText != null
-            && ResultMapper.IsForcedParameterization(statement.Parameters);
-
-        return (substituted.Text, writtenWithValues || substituted.SubstitutionCount > 0);
+        return (substituted.Text, _recoveredTextHasLiterals || substituted.SubstitutionCount > 0);
     }
 
     private static void CollectNodeWarnings(PlanNode node, List<PlanWarning> warnings)

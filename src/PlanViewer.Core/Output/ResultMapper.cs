@@ -151,6 +151,15 @@ public static class ResultMapper
                 : parameters.Where(p => !declared.Contains(p.Name)).ToList());
     }
 
+    /// <summary>Whether <paramref name="captured"/> contains the plan's copy of the statement, whitespace aside.</summary>
+    public static bool ContainsPlanText(string captured, PlanStatement statement)
+    {
+        static string Flatten(string text) =>
+            string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+        return Flatten(captured).Contains(Flatten(statement.StatementText), StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// Whether <paramref name="captured"/> is the longer copy of the statement's truncated text:
     /// it contains that text, whitespace aside. Forced parameterization rewrites the plan's text,
@@ -159,20 +168,14 @@ public static class ResultMapper
     /// </summary>
     private static bool HoldsStatement(string captured, PlanStatement statement)
     {
-        static string Flatten(string text) =>
-            string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-
-        if (Flatten(captured).Contains(Flatten(statement.StatementText), StringComparison.Ordinal))
+        if (ContainsPlanText(captured, statement))
             return true;
 
         return captured.Length >= statement.StatementText.Length
-            && IsForcedParameterization(statement.Parameters)
+            && statement.Parameters.Count > 0
+            && statement.Parameters.All(p => ForcedParameterName.IsMatch(p.Name))
             && !ExecKeyword.IsMatch(PlanAnalyzer.MaskCommentsAndLiterals(captured));
     }
-
-    /// <summary>Whether the parameters are the @0, @1 names that forced parameterization gives literals.</summary>
-    public static bool IsForcedParameterization(IReadOnlyList<PlanParameter> parameters) =>
-        parameters.Count > 0 && parameters.All(p => ForcedParameterName.IsMatch(p.Name));
 
     private static readonly Regex ForcedParameterName = new(@"^@\d+$");
     private static readonly Regex ExecKeyword = new(@"\bEXEC(UTE)?\b", RegexOptions.IgnoreCase);

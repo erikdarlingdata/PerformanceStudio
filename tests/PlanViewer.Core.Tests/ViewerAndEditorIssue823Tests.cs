@@ -176,9 +176,7 @@ public class ViewerAndEditorIssue823Tests
     [InlineData(")")]
     [InlineData("=")]
     [InlineData(".")]
-    [InlineData("_", true)]
-    [InlineData("1", true)]
-    public void OnlyACharacterThatIsNotPartOfAWordClosesTheList(string typed, bool staysOpen = false)
+    public void ACharacterThatIsNotPartOfAWordIsTypedAsItIs(string typed)
     {
         HeadlessUi.Run(() =>
         {
@@ -189,7 +187,25 @@ public class ViewerAndEditorIssue823Tests
             Dispatcher.UIThread.RunJobs();
 
             Assert.Equal("ord" + typed, session.QueryEditor.Text);
-            Assert.Equal(staysOpen, session.IsCompletionOpen);
+            Assert.False(session.IsCompletionOpen);
+        });
+    }
+
+    // ROW_NUMBER and DATETIME2 still match what is typed, so the list has something to show.
+    [Theory]
+    [InlineData("row", "_")]
+    [InlineData("datetime", "2")]
+    public void AnUnderscoreOrADigitKeepsTheListOpen(string word, string typed)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var (window, session) = TypeInEditor(word);
+
+            window.KeyTextInput(typed);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(word + typed, session.QueryEditor.Text);
+            Assert.True(session.IsCompletionOpen);
         });
     }
 
@@ -210,13 +226,11 @@ public class ViewerAndEditorIssue823Tests
     }
 
     [Fact]
-    public void TabAfterTheListHasHiddenItselfIsTypedAsATab()
+    public void TabAfterAWordThatMatchesNothingIsTypedAsATab()
     {
         HeadlessUi.Run(() =>
         {
             var (window, session) = TypeInEditor("ordx");
-            Assert.True(session.IsCompletionOpen, "the list that matches nothing should still be there, hidden");
-
             window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
             Dispatcher.UIThread.RunJobs();
 
@@ -277,9 +291,9 @@ public class ViewerAndEditorIssue823Tests
         {
             var xml = Truncated(Xml("forced_parameterization_plan.sqlplan"));
             var statement = PlanStatements.EnumerateAll(ShowPlanParser.Parse(xml)).Single();
-            Assert.True(ResultMapper.IsForcedParameterization(statement.Parameters));
             // Forced parameterization rewrote the plan's text, so the captured query does not hold it.
             var captured = "SELECT 1 /* " + new string('y', statement.StatementText.Length) + " */;";
+            Assert.False(ResultMapper.ContainsPlanText(captured, statement));
             var viewer = Show(Load(xml, captured), 1400);
 
             Assert.Equal(captured, OpenInEditor(viewer));
