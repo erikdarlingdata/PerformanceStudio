@@ -32,54 +32,85 @@ namespace PlanViewer.App.Controls;
 
 public partial class QuerySessionControl : UserControl
 {
-    private bool AddPlanTab(string planXml, string queryText, bool estimated, string? labelOverride = null)
-        => AddPlanTab(planXml, queryText, estimated, labelOverride, sourceDatabase: null, out _);
-
-    private bool AddPlanTab(string planXml, string queryText, bool estimated, string? labelOverride, out string? failure)
-        => AddPlanTab(planXml, queryText, estimated, labelOverride, sourceDatabase: null, out failure);
+    /// <summary>
+    /// The origin of a plan made on the session's connection as it is now, or null without one.
+    /// </summary>
+    private PlanOrigin? CurrentOrigin(string? database) =>
+        _serverConnection == null
+            ? null
+            : new PlanOrigin(_serverConnection, _sessionCredentials, database, _serverMetadata?.Clone());
 
     /// <summary>
-    /// Points a plan viewer hosted in this session at the database its plan came from:
-    /// <paramref name="sourceDatabase"/> when a Query Store grid supplied one, the toolbar's when
-    /// not. The viewer's schema lookups (Show Indexes, Show Table Definition) run on its
-    /// ConnectionString and its status label names the database, so both follow the plan rather
-    /// than whatever the toolbar shows (E1).
+    /// Points a plan viewer hosted in this session at where its plan came from. The viewer's
+    /// schema lookups (Show Indexes, Show Table Definition) run on its ConnectionString and its
+    /// status label names the server, so both follow the plan and not the toolbar (E1, #819).
+    /// <paramref name="sourceDatabase"/> is set only for a plan from a Query Store grid or
+    /// History.
     /// </summary>
-    private void ConnectViewer(PlanViewerControl viewer, string? sourceDatabase)
+    private void ConnectViewer(PlanViewerControl viewer, string? sourceDatabase, PlanOrigin? origin)
     {
         viewer.SourceDatabase = sourceDatabase;
-        viewer.ConnectionString = sourceDatabase != null && _serverConnection != null
-            ? TryBuildConnectionString(_serverConnection, sourceDatabase)
-            : _connectionString;
-        viewer.SetConnectionServices(_sessionCredentials, _connectionStore);
-        if (_serverConnection != null)
-            viewer.SetConnectionStatus(_serverConnection.ServerName, sourceDatabase ?? _selectedDatabase);
+        viewer.Origin = origin;
+
+        if (origin == null)
+        {
+            viewer.ConnectionString = _connectionString;
+            viewer.SetConnectionServices(_sessionCredentials, _connectionStore);
+            return;
+        }
+
+        viewer.ConnectionString = TryBuildConnectionString(origin.Connection, origin.Database, origin.Credentials);
+        viewer.SetConnectionServices(origin.Credentials, _connectionStore);
+        viewer.SetConnectionStatus(origin.Connection.ServerName, origin.Database);
     }
 
     /// <summary>
-    /// Gives a plan tab the server and database facts of the database its plan came from. The
-    /// session keeps one <see cref="ServerMetadata"/> whose <c>Database</c> follows the toolbar,
-    /// so a tab that read it live would describe whatever the toolbar shows now. The tab gets a
-    /// copy instead: the toolbar's database facts when the plan came from the toolbar's
-    /// database, or, for a plan from another database (a Query Store grid or History opened on
-    /// one), that database's own facts, fetched here on the viewer's connection. Until that
-    /// fetch lands the tab has no database facts rather than the toolbar's. Advice, Compare and
-    /// the text output read the tab's copy through <see cref="MetadataFor"/>.
+    /// Gives a plan tab the server and database facts of where its plan came from. The session's
+    /// <see cref="ServerMetadata"/> follows the toolbar, so a tab that read it live would describe
+    /// whatever the toolbar shows now. The tab gets a copy instead. When the copy's database
+    /// facts are not the plan's database's (another database, or not read yet), that database's
+    /// facts are fetched here on the viewer's connection, and until they land the tab has none.
+    /// Advice, Compare and the text output read the tab's copy through <see cref="MetadataFor"/>.
     /// </summary>
-    private void AttachPlanMetadata(PlanViewerControl viewer, string? sourceDatabase)
+    private void AttachPlanMetadata(PlanViewerControl viewer)
     {
-        var snapshot = _serverMetadata?.Clone();
+        var origin = viewer.Origin;
+        var facts = origin?.ServerFacts;
 
-        var otherDatabase = snapshot != null
-            && sourceDatabase != null
-            && !string.Equals(sourceDatabase, _selectedDatabase, StringComparison.OrdinalIgnoreCase);
-        if (otherDatabase)
+        // Facts not read when the plan was made are still the session's if it has not moved.
+        if (facts == null && (origin == null || ReferenceEquals(origin.Connection, _serverConnection)))
+            facts = _serverMetadata;
+
+        var snapshot = facts?.Clone();
+
+        var needsDatabaseFacts = snapshot != null
+            && origin?.Database != null
+            && !string.Equals(snapshot.Database?.Name, origin.Database, StringComparison.OrdinalIgnoreCase);
+        if (needsDatabaseFacts)
             snapshot!.Database = null;
 
         viewer.Metadata = snapshot;
+        if (origin != null)
+            viewer.Origin = origin with { ServerFacts = snapshot };
 
-        if (otherDatabase && viewer.ConnectionString != null)
+        if (needsDatabaseFacts && viewer.ConnectionString != null)
             _ = LoadPlanDatabaseMetadataAsync(viewer, snapshot!, viewer.ConnectionString);
+    }
+
+    /// <summary>
+    /// Gives the session's server facts, just read, to the plan tabs of that connection that opened
+    /// before them. Execute stays enabled during a reconnect, so a plan can land first.
+    /// </summary>
+    private void GiveFactsToWaitingPlans()
+    {
+        if (_serverMetadata == null) return;
+
+        foreach (var tab in DocumentTabs)
+        {
+            if (tab.Content is PlanViewerControl { Metadata: null, Origin: { } origin } viewer
+                && ReferenceEquals(origin.Connection, _serverConnection))
+                AttachPlanMetadata(viewer);
+        }
     }
 
     private async Task LoadPlanDatabaseMetadataAsync(PlanViewerControl viewer, ServerMetadata snapshot,
@@ -106,11 +137,12 @@ public partial class QuerySessionControl : UserControl
         = ServerMetadataService.FetchDatabaseMetadataAsync;
 
     /// <summary>
-    /// The metadata to describe <paramref name="viewer"/>'s plan with: the copy the tab was
-    /// given when it opened (<see cref="AttachPlanMetadata"/>), and only when the tab has none the
-    /// session's own.
+    /// The metadata to describe <paramref name="viewer"/>'s plan with: the tab's own copy
+    /// (<see cref="AttachPlanMetadata"/>). The session's is the fallback only for a tab with no
+    /// origin, because it may describe another server than the plan's.
     /// </summary>
-    internal ServerMetadata? MetadataFor(PlanViewerControl viewer) => viewer.Metadata ?? _serverMetadata;
+    internal ServerMetadata? MetadataFor(PlanViewerControl viewer) =>
+        viewer.Origin != null ? viewer.Metadata : viewer.Metadata ?? _serverMetadata;
 
     /// <param name="sourceDatabase">
     /// The database this plan came from, when that is a Query Store grid's own picker rather
@@ -118,7 +150,7 @@ public partial class QuerySessionControl : UserControl
     /// <see cref="PlanViewerControl.SourceDatabase"/> for why (E1).
     /// </param>
     private bool AddPlanTab(string planXml, string queryText, bool estimated, string? labelOverride,
-        string? sourceDatabase, out string? failure)
+        string? sourceDatabase, PlanOrigin? origin, out string? failure)
     {
         failure = null;
         _planCounter++;
@@ -127,8 +159,8 @@ public partial class QuerySessionControl : UserControl
         var viewer = new PlanViewerControl();
         // Sub-tab of this session: the session's toolbar above it owns the connection (#U5).
         viewer.HostedInSession = true;
-        ConnectViewer(viewer, sourceDatabase);
-        AttachPlanMetadata(viewer, sourceDatabase);
+        ConnectViewer(viewer, sourceDatabase, origin ?? CurrentOrigin(sourceDatabase ?? _selectedDatabase));
+        AttachPlanMetadata(viewer);
         viewer.OpenInEditorRequested += OnOpenInEditorRequested;
 
         if (!viewer.LoadPlan(planXml, label, queryText))
@@ -633,8 +665,12 @@ public partial class QuerySessionControl : UserControl
     /// </summary>
     private void UpdatePlanTabButtonState()
     {
-        var hasPlanTab = GetSelectedPlanViewer() != null;
-        var hasConnection = _connectionString != null && _selectedDatabase != null;
+        var viewer = GetSelectedPlanViewer();
+        var hasPlanTab = viewer != null;
+        // The plan runs where it came from, so it is that connection that has to be there (#819).
+        var hasConnection = viewer?.Origin is { } origin
+            ? origin.Database != null
+            : _connectionString != null && _selectedDatabase != null;
 
         CopyReproButton.IsEnabled = hasPlanTab;
         GetActualPlanButton.IsEnabled = hasPlanTab && hasConnection;

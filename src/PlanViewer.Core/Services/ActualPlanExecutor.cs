@@ -62,39 +62,18 @@ public static class ActualPlanExecutor
         await using var connection = new SqlConnection(builder.ConnectionString);
         await connection.OpenAsync(cancellationToken);
 
-        /* USE and the SET options go in a batch of their own, so a first batch that must start
-           one (CREATE PROCEDURE, VIEW and the like) still does. */
-        using (var settingsCmd = new SqlCommand(sessionSettings, connection))
-        {
-            settingsCmd.CommandTimeout = timeoutSeconds;
-            await settingsCmd.ExecuteNonQueryAsync(cancellationToken);
-        }
-
-        /* SET STATISTICS XML is session state: on for every batch below, and off again at the
-           end so the pooled connection does not keep it. */
-        using (var enableCmd = new SqlCommand("SET STATISTICS XML ON;", connection))
-        {
-            enableCmd.CommandTimeout = timeoutSeconds;
-            await enableCmd.ExecuteNonQueryAsync(cancellationToken);
-        }
-
-        for (int b = 0; b < batches.Count; b++)
-        {
-            try
+        await SendScriptsAsync(
+            sessionSettings,
+            batches,
+            async text =>
             {
-                for (int run = 0; run < batches[b].Batch.Repeat; run++)
-                {
-                    /* A repeated batch (GO 5) runs every time, but only the first run's plan is
-                       kept: five copies of the same plan are noise. */
-                    await RunBatchAsync(connection, batches[b].Script, timeoutSeconds,
-                        run == 0 ? capturedPlanXmls : null, cancellationToken);
-                }
-            }
-            catch (SqlException ex) when (batches.Count > 1 && !cancellationToken.IsCancellationRequested)
-            {
-                throw new BatchExecutionException(b + 1, batches.Count, batches[b].Batch, ex);
-            }
-        }
+                using var command = new SqlCommand(text, connection);
+                command.CommandTimeout = timeoutSeconds;
+                await command.ExecuteNonQueryAsync(cancellationToken);
+            },
+            (script, keepPlan) => RunBatchAsync(connection, script, timeoutSeconds,
+                keepPlan ? capturedPlanXmls : null, cancellationToken),
+            cancellationToken);
 
         try
         {
@@ -107,6 +86,54 @@ public static class ActualPlanExecutor
         if (capturedPlanXmls.Count == 0) return null;
         if (capturedPlanXmls.Count == 1) return capturedPlanXmls[0];
         return EstimatedPlanExecutor.MergeShowPlanXmls(capturedPlanXmls);
+    }
+
+    /// <summary>
+    /// Sends a capture run in order: the session settings, SET STATISTICS XML ON, then each batch
+    /// as often as its GO line says. <paramref name="execute"/> sends a statement that returns
+    /// nothing, <paramref name="run"/> sends a batch and says whether to keep its plan. Separate
+    /// from the connection so that the order, and what a failure says, can be tested without a
+    /// server.
+    /// </summary>
+    internal static async Task SendScriptsAsync(
+        string sessionSettings,
+        IReadOnlyList<(SqlBatch Batch, string Script)> batches,
+        Func<string, Task> execute,
+        Func<string, bool, Task> run,
+        CancellationToken cancellationToken)
+    {
+        /* USE and the SET options go in a batch of their own, so a first batch that must start
+           one (CREATE PROCEDURE, VIEW and the like) still does. SET STATISTICS XML is session
+           state: on for every batch below, and off again at the end so the pooled connection
+           does not keep it. */
+        foreach (var setup in new[] { sessionSettings, "SET STATISTICS XML ON;" })
+        {
+            try
+            {
+                await execute(setup);
+            }
+            catch (DbException ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new SessionSetupException(setup, (ex as SqlException)?.LineNumber ?? 0, ex);
+            }
+        }
+
+        for (int b = 0; b < batches.Count; b++)
+        {
+            try
+            {
+                for (int i = 0; i < batches[b].Batch.Repeat; i++)
+                {
+                    /* A repeated batch (GO 5) runs every time, but only the first run's plan is
+                       kept: five copies of the same plan are noise. */
+                    await run(batches[b].Script, i == 0);
+                }
+            }
+            catch (DbException ex) when (batches.Count > 1 && !cancellationToken.IsCancellationRequested)
+            {
+                throw new BatchExecutionException(b + 1, batches.Count, batches[b].Batch, ex);
+            }
+        }
     }
 
     /// <summary>
@@ -152,9 +179,17 @@ public static class ActualPlanExecutor
         await ReadResultSetsAsync(reader, capturedPlanXmls, cancellationToken);
     }
 
-    /* The SQL type names whose values arrive as a string. */
-    private static bool IsTextType(string typeName) =>
-        typeName is "xml" or "ntext" or "nvarchar" or "nchar" or "text" or "varchar" or "char";
+    /* The names SqlClient gives the columns whose values are not text. Reading one of these can
+       throw: a decimal or a sql_variant beyond .NET's range, or a CLR type, whose name has three
+       parts (database.schema.type). The text names are xml, ntext, nvarchar, nchar, text,
+       varchar, char and json. A name in neither list is read, so that a new one cannot drop a
+       plan without a word (#853). */
+    private static bool CanHoldPlanXml(string typeName) =>
+        !typeName.Contains('.') && typeName is not
+            ("bigint" or "binary" or "bit" or "date" or "datetime" or "datetime2" or "datetimeoffset"
+            or "decimal" or "float" or "image" or "int" or "money" or "numeric" or "real"
+            or "smalldatetime" or "smallint" or "smallmoney" or "sql_variant" or "table" or "time"
+            or "timestamp" or "tinyint" or "udt" or "uniqueidentifier" or "varbinary" or "vector");
 
     /// <summary>
     /// Reads every result set of a batch, keeping the plan XML ones and discarding the data.
@@ -169,7 +204,7 @@ public static class ActualPlanExecutor
         {
             /* Only a text column can hold plan XML. Reading any other value converts it,
                and a CLR type or a decimal beyond .NET's range throws (#829). */
-            if (reader.FieldCount == 1 && IsTextType(reader.GetDataTypeName(0))
+            if (reader.FieldCount == 1 && CanHoldPlanXml(reader.GetDataTypeName(0))
                 && await reader.ReadAsync(cancellationToken))
             {
                 var value = reader.GetValue(0)?.ToString();
