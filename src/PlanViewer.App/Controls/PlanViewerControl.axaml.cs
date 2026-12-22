@@ -541,10 +541,10 @@ public partial class PlanViewerControl : UserControl
     /// </summary>
     private string? CurrentPickerLabel()
     {
-        if (Dispatcher.UIThread.CheckAccess())
+        if (Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
             return MainWindow.PickerLabelFor(this);
 
-        var read = Dispatcher.UIThread.InvokeAsync(() => MainWindow.PickerLabelFor(this));
+        var read = Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => MainWindow.PickerLabelFor(this));
         return read.GetTask().Wait(TimeSpan.FromSeconds(2)) ? read.Result : null;
     }
 
