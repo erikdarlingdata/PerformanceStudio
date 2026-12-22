@@ -102,6 +102,12 @@ internal static class SingleInstance
     internal static string[]? StartupArguments { get; set; }
 
     /// <summary>
+    /// What the window tells the user at its start about the pipe, null when there is nothing to
+    /// say. Set by <c>Program.NoteUnusablePipe</c>.
+    /// </summary>
+    internal static string? PipeNotice { get; set; }
+
+    /// <summary>
     /// The line a bare second launch sends to mean "surface your main window". The
     /// double-colons make it unrepresentable as a Windows file name on purpose — see the
     /// class comment for why that property is the entire backward-compatibility story.
@@ -356,8 +362,11 @@ internal static class SingleInstance
     /// file in <paramref name="folder"/> (<see cref="UserFolder"/> when null), so there the folder
     /// and not the name tells two pipes apart. A socket path has little room, so when it does not
     /// fit there, both ends use <see cref="ShortSocketFolder"/> instead. This is the one place
-    /// that chooses. It throws <see cref="IOException"/> when a folder cannot be used. The folders
-    /// are checked on every call, so for every server and client.</para>
+    /// that chooses. The folders are checked on every call, so for every server and client.</para>
+    ///
+    /// <para>It throws when a folder cannot be used: <see cref="IOException"/> from the checks here,
+    /// or whatever creating, reading or setting a folder throws, such as
+    /// <see cref="UnauthorizedAccessException"/>.</para>
     /// </summary>
     internal static string PipeAddress(string pipeName, string? folder = null)
     {
@@ -379,6 +388,32 @@ internal static class SingleInstance
         RequirePrivateFolder(shortFolder);
         return Path.Combine(shortFolder, SocketFileName);
     }
+
+    /// <summary>
+    /// Why <see cref="PipeAddress"/> fails, null when it does not. Asked twice: an owner that is
+    /// exiting removes its folder under /tmp, which can land between the steps of one check.
+    /// </summary>
+    internal static Exception? PipeAddressError(string pipeName, string? folder = null)
+    {
+        Exception? error = null;
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            try
+            {
+                PipeAddress(pipeName, folder);
+                return null;
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+        }
+
+        return error;
+    }
+
+    /// <summary>This process cannot make the pipe's address, so no later try can hand anything over.</summary>
+    internal sealed class NoPipeAddressException(Exception cause) : IOException(cause.Message, cause);
 
     /// <summary>
     /// The folder for the socket when its path beside the lock file in <paramref name="folder"/>

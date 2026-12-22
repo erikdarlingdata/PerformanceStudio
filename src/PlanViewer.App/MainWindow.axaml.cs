@@ -192,6 +192,11 @@ public partial class MainWindow : Window
         // Accept command-line argument or restore previously open plans
         OpenFromStartupArgs(SingleInstance.StartupArguments ?? []);
 
+        /* What Program said on stderr about the pipe is said here too (#881). Once the window
+           shows, so that the message is in front of it. */
+        if (SingleInstance.PipeNotice is { } notice)
+            Opened += (_, _) => ShowError(notice);
+
         // Start MCP server if enabled in settings.
         // Not in the test host (#451): this reads the user's real ~/.planview settings and,
         // when enabled there, binds a real TCP port from inside the test runner. The menu

@@ -244,11 +244,23 @@ public class SingleInstanceSessionTests
             Assert.True(SingleInstance.IsSecondaryInstance, "the lock does not depend on the socket");
             Assert.Contains("cannot hand work between instances", said);
             Assert.Contains(shortFolder, said);
+            Assert.Contains(shortFolder, SingleInstance.PipeNotice);
         }
         finally
         {
             SingleInstance.IsSecondaryInstance = false;
+            SingleInstance.PipeNotice = null;
         }
+
+        // A claim that fails says nothing: the hand-over loop makes one a few times a second (#930).
+        Assert.Empty(StderrOf(() => Assert.False(
+            PlanViewer.App.Program.TryBecomeSingleInstanceOwner(name, folder))));
+
+        // With no address there is no later try to wait for, when the caller asks to be told.
+        Assert.False(PlanViewer.App.Program.TrySendToRunningInstance("line", maxAttempts: 1, folder: folder));
+        Assert.Throws<SingleInstance.NoPipeAddressException>(
+            () => PlanViewer.App.Program.TrySendToRunningInstance(
+                "line", maxAttempts: 1, folder: folder, throwWhenRefused: true));
     }
 
     /// <summary>

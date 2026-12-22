@@ -22,8 +22,6 @@ class Program
     /// </summary>
     private static IDisposable? _singleInstanceSlot;
 
-    private static bool _saidPipeUnusable;
-
     [STAThread]
     public static void Main(string[] args)
     {
@@ -100,6 +98,8 @@ class Program
                 SingleInstance.IsSecondaryInstance = outcome == HandOver.Secondary;
             }
 
+            NoteUnusablePipe();
+
             // The files the other instance took are not opened here as well.
             if (pending.Count < files.Count)
                 SingleInstance.StartupArguments = [Environment.GetCommandLineArgs()[0], .. pending];
@@ -157,7 +157,8 @@ class Program
     /// so what is left is for this process to open.
     ///
     /// <para>A send that throws <see cref="UnauthorizedAccessException"/> ends the wait: the pipe
-    /// is another user's or runs with other rights, and later tries would get the same answer.</para>
+    /// is another user's or runs with other rights, and later tries would get the same answer. So
+    /// does <see cref="SingleInstance.NoPipeAddressException"/>.</para>
     /// </summary>
     internal static HandOver HandOverOrClaim(
         Queue<string> messages,
@@ -178,7 +179,7 @@ class Program
                     lastProgress = clock();
                 }
             }
-            catch (UnauthorizedAccessException)
+            catch (Exception ex) when (ex is UnauthorizedAccessException or SingleInstance.NoPipeAddressException)
             {
                 refused = true;
             }
@@ -218,24 +219,45 @@ class Program
     /// itself fails.</para>
     /// </summary>
     internal static void ClaimSlotForNewInstance(
-        string mutexName = SingleInstance.MutexName, string? folder = null) =>
+        string mutexName = SingleInstance.MutexName, string? folder = null)
+    {
         SingleInstance.IsSecondaryInstance = !TryBecomeSingleInstanceOwner(mutexName, folder);
+        NoteUnusablePipe(folder);
+    }
+
+    /// <summary>
+    /// Says so where the pipe has no address that can be used, so that no file can be handed to or
+    /// by this launch: a long settings path puts the socket under /tmp (see
+    /// <see cref="SingleInstance.PipeAddress"/>), and that folder may be a link or another user's.
+    /// On stderr, and in the window, because a launch from a desktop has no console (#881). Called
+    /// once by each launch that opens a window.
+    /// </summary>
+    internal static void NoteUnusablePipe(string? folder = null)
+    {
+        if (SingleInstance.PipeAddressError(SingleInstance.PipeName, folder) is not { } error)
+            return;
+
+        Console.Error.WriteLine(
+            $"PerformanceStudio: cannot hand work between instances ({error.GetType().Name}). {error.Message}");
+        SingleInstance.PipeNotice =
+            "Performance Studio cannot pass a file from a new launch to a window that is open, " +
+            "so each new launch opens another window.\n\n" + error.Message;
+    }
 
     /// <summary>
     /// Tries to claim the single-instance slot (#489). True means this process is the
     /// owner and should run; false means another instance holds the slot and this launch
     /// should hand its work over instead (or, for <c>--new-instance</c>, run as a secondary).
     /// </summary>
-    private static bool TryBecomeSingleInstanceOwner(
+    internal static bool TryBecomeSingleInstanceOwner(
         string mutexName = SingleInstance.MutexName, string? folder = null)
     {
-        bool owner;
         try
         {
             var slot = SingleInstance.TryClaimSlot(mutexName, folder);
             if (slot != null)
                 _singleInstanceSlot = slot;
-            owner = slot != null;
+            return slot != null;
         }
         catch (Exception ex)
         {
@@ -258,26 +280,6 @@ class Program
                 $"PerformanceStudio: single-instance detection unavailable ({ex.GetType().Name}); running as a full instance. {ex.Message}");
             return true;
         }
-
-        /* The slot can work where the pipe cannot: a long settings path puts the socket under /tmp
-           (see SingleInstance.PipeAddress), and that folder may not be usable. A second launch then
-           cannot hand its work over and runs fully, so say why. */
-        try
-        {
-            SingleInstance.PipeAddress(SingleInstance.PipeName, folder);
-        }
-        catch (Exception ex) when (!_saidPipeUnusable)
-        {
-            _saidPipeUnusable = true;
-            Console.Error.WriteLine(
-                $"PerformanceStudio: cannot hand work between instances ({ex.GetType().Name}). {ex.Message}");
-        }
-        catch (Exception)
-        {
-            // Said on an earlier try.
-        }
-
-        return owner;
     }
 
     /// <summary>
@@ -288,9 +290,11 @@ class Program
     /// <para>When <paramref name="slotIsHeld"/>, each attempt off Windows tries this build's
     /// address and then the one of v1.34.0 and older, since one of those may be the holder.</para>
     ///
-    /// <para><paramref name="throwWhenRefused"/> lets the <see cref="UnauthorizedAccessException"/>
-    /// of a pipe with another owner through, on Windows, where an elevated launch meets it beside a
-    /// Studio that is not elevated.</para>
+    /// <para><paramref name="throwWhenRefused"/> throws for what later tries cannot change: the
+    /// <see cref="UnauthorizedAccessException"/> of a pipe with another owner, on Windows, where one
+    /// of two copies runs elevated and the other does not, and
+    /// <see cref="SingleInstance.NoPipeAddressException"/> where this process cannot make the pipe's
+    /// address and no released build took the line either.</para>
     /// </summary>
     internal static bool TrySendToRunningInstance(
         string message,
@@ -319,6 +323,9 @@ class Program
                 TrySend(() => SingleInstance.CreateReleasedBuildClient(pipeName), message, connectMilliseconds))
                 return true;
         }
+
+        if (throwWhenRefused && SingleInstance.PipeAddressError(pipeName, folder) is { } error)
+            throw new SingleInstance.NoPipeAddressException(error);
 
         return false;
     }

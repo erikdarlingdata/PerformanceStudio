@@ -315,6 +315,23 @@ public class SingleInstanceTests
         Assert.Equal(TimeSpan.Zero, time.Now);
     }
 
+    /// <summary>Waiting cannot mend a folder that this process cannot use (#930).</summary>
+    [Fact]
+    public void APipeWithNoAddressMakesTheLaunchASecondaryAtOnce()
+    {
+        var time = new FakeTime();
+        var messages = new Queue<string>(["a.sql"]);
+
+        var outcome = PlanViewer.App.Program.HandOverOrClaim(
+            messages,
+            _ => throw new SingleInstance.NoPipeAddressException(new IOException("a link")),
+            () => false, time.Clock, time.Sleep);
+
+        Assert.Equal(PlanViewer.App.Program.HandOver.Secondary, outcome);
+        Assert.Equal(["a.sql"], messages);
+        Assert.Equal(TimeSpan.Zero, time.Now);
+    }
+
     [Fact]
     public void SeveralFilesAreHandedOverInOrderAndEachOnce()
     {
@@ -710,6 +727,41 @@ public class SingleInstanceTests
             await stop.CancelAsync();
             await loop.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
         }
+    }
+
+    /// <summary>A launch from a desktop has no console, so the window says it (#881).</summary>
+    [Fact]
+    public void TheWindowShowsWhatWasSaidAboutThePipe()
+    {
+        HeadlessUi.Run(() =>
+        {
+            const string notice = "Each new launch opens another window.";
+            MainWindow? window = null;
+            try
+            {
+                SingleInstance.PipeNotice = notice;
+                window = new MainWindow();
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+
+                var dialog = Assert.Single(window.OwnedWindows);
+                var text = Assert.Single(((DockPanel)dialog.Content!).Children.OfType<TextBlock>());
+                Assert.Equal(notice, text.Text);
+                dialog.Close();
+            }
+            finally
+            {
+                SingleInstance.PipeNotice = null;
+                if (window != null)
+                {
+                    foreach (var session in window.MainTabControl.Items.OfType<TabItem>()
+                                 .Select(t => t.Content).OfType<QuerySessionControl>())
+                        session.MarkClean();
+                    window.Close();
+                    Dispatcher.UIThread.RunJobs();
+                }
+            }
+        });
     }
 
     /// <summary>
