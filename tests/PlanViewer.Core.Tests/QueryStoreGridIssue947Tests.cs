@@ -291,14 +291,11 @@ public class QueryStoreGridIssue947Tests
 
     // ── Helpers ────────────────────────────────────────────────────────────
 
-    private static string Copy(QueryStorePlan plan)
-    {
-        var line = "";
-        WithGrid(grid => line = (string)typeof(QueryStoreGridControl)
+    /// <summary>On the UI thread already: a second <c>HeadlessUi.Run</c> inside one never returns.</summary>
+    private static string Copy(QueryStorePlan plan) =>
+        (string)typeof(QueryStoreGridControl)
             .GetMethod("FormatRowForClipboard", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(grid, [new QueryStoreRow(plan, new ServerUtcOffset())])!);
-        return line;
-    }
+            .Invoke(NewGrid(), [new QueryStoreRow(plan, new ServerUtcOffset())])!;
 
     /// <summary>Grouping by module moves Module to the front on screen, and the copy with it (#970).</summary>
     [Fact]
