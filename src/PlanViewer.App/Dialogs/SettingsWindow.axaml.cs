@@ -77,6 +77,9 @@ internal partial class SettingsWindow : Window
 	private string _proxyTypedPassword = "";
 	private bool _hasStoredProxyPassword;
 
+	/// <summary>The stored password as last read, so Save can tell that another copy changed it. Never shown.</summary>
+	private string _storedProxyPasswordRead = "";
+
 	/// <summary>Set by Reset, the one gesture that means "remove the saved proxy password".</summary>
 	private bool _clearStoredProxyPassword;
 
@@ -396,6 +399,7 @@ internal partial class SettingsWindow : Window
 		_proxyAddress = proxy.Address;
 		_proxyUsername = proxy.Username;
 		_proxyTypedPassword = "";
+		_storedProxyPasswordRead = proxy.Password;
 
 		_integrationsOriginal = (_mcpEnabled, _mcpPort, _proxyMode, _proxyAddress, _proxyUsername);
 		_integrationsLoaded = true;
@@ -635,10 +639,13 @@ internal partial class SettingsWindow : Window
 
 		if (mcpChanged)
 		{
+			// Only what changed here, so the other one keeps what another copy saved since.
 			SettingsFile.Update(o =>
 			{
-				o["mcp_enabled"] = _mcpEnabled;
-				o["mcp_port"] = _mcpPort;
+				if (_mcpEnabled != _integrationsOriginal.Enabled)
+					o["mcp_enabled"] = _mcpEnabled;
+				if (_mcpPort != _integrationsOriginal.Port)
+					o["mcp_port"] = _mcpPort;
 			});
 		}
 
@@ -664,10 +671,19 @@ internal partial class SettingsWindow : Window
 				   empty, and the difference was a password nobody asked to delete. */
 				TouchCredential = passwordChanged
 			};
-			proxy.Save();
+			// Only what changed here, as for MCP. ProxySettings.Save says when a password changes that.
+			proxy.Save(new ProxySettings
+			{
+				Mode = _integrationsOriginal.Mode,
+				Address = _integrationsOriginal.Address,
+				Username = _integrationsOriginal.Username,
+				Password = _storedProxyPasswordRead
+			});
 
 			if (_proxyTypedPassword.Length > 0)
 				_hasStoredProxyPassword = true;
+			if (passwordChanged)
+				_storedProxyPasswordRead = _proxyTypedPassword;
 		}
 
 		_integrationsOriginal = (_mcpEnabled, _mcpPort, _proxyMode, _proxyAddress, _proxyUsername);
@@ -1176,7 +1192,11 @@ internal partial class SettingsWindow : Window
 		const int shownLength = 20;
 		var first = colors[bad[0]];
 		if (first.Length > shownLength)
-			first = first[..shownLength] + "…";
+		{
+			// Not between the two halves of one character.
+			var cut = char.IsHighSurrogate(first[shownLength - 1]) ? shownLength - 1 : shownLength;
+			first = first[..cut] + "…";
+		}
 
 		SaveErrorText.Text = (bad.Count == 1
 				? $"Top database color {numbers} is not a color: \"{first}\"."

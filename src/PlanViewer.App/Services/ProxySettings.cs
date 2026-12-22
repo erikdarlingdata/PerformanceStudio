@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using PlanViewer.Core.Services;
 
 namespace PlanViewer.App.Services;
@@ -38,33 +39,67 @@ internal sealed class ProxySettings
         }
         s.Address = obj["proxy_address"]?.GetValue<string>() ?? "";
         s.Username = obj["proxy_username"]?.GetValue<string>() ?? "";
-
-        try
-        {
-            var cred = CredentialServiceFactory.Create().GetCredential(CredentialServerId);
-            if (cred.HasValue)
-                s.Password = cred.Value.Password;
-        }
-        catch
-        {
-            // Credential store unavailable — leave password empty.
-        }
+        s.Password = StoredPassword();
 
         return s;
     }
 
-    public void Save()
+    private static string StoredPassword()
     {
-        SettingsFile.Update(o =>
+        try
         {
-            o["proxy_mode"] = Mode.ToString().ToLowerInvariant();
-            o["proxy_address"] = Address;
-            o["proxy_username"] = Username;
-        });
+            return CredentialServiceFactory.Create().GetCredential(CredentialServerId)?.Password ?? "";
+        }
+        catch
+        {
+            // Credential store unavailable — leave password empty.
+            return "";
+        }
+    }
 
-        if (!TouchCredential)
-            return;
+    /// <summary>
+    /// Writes the proxy keys and, when <see cref="TouchCredential"/> is set, the stored password.
+    ///
+    /// <para>The stored password goes to whatever address is in the file, so the two are kept
+    /// together. A password is written with all three keys, the ones it was typed beside. An
+    /// address is not changed under a password that was saved after <paramref name="loaded"/> was
+    /// read. Both writes are made under the settings save lock.</para>
+    /// </summary>
+    /// <param name="loaded">
+    /// What the caller read before its changes. Only the keys that differ from it are written, so
+    /// the others keep what another copy saved since. Null writes all three.
+    /// </param>
+    /// <exception cref="IOException">
+    /// The settings file could not be read, or the address was not saved because the stored
+    /// password is a new one.
+    /// </exception>
+    public void Save(ProxySettings? loaded = null)
+    {
+        var from = TouchCredential ? null : loaded;
 
+        SettingsFile.Update(
+            o =>
+            {
+                if (from != null && Address != from.Address
+                    && StoredPassword() is { Length: > 0 } stored && stored != from.Password)
+                {
+                    throw new IOException("The proxy address was not saved, because another copy of " +
+                        "Performance Studio saved a new proxy password. Close Settings, open it again " +
+                        "and change the address.");
+                }
+
+                if (from == null || Mode != from.Mode)
+                    o["proxy_mode"] = Mode.ToString().ToLowerInvariant();
+                if (from == null || Address != from.Address)
+                    o["proxy_address"] = Address;
+                if (from == null || Username != from.Username)
+                    o["proxy_username"] = Username;
+            },
+            afterWrite: TouchCredential ? SaveCredential : null);
+    }
+
+    private void SaveCredential()
+    {
         try
         {
             var svc = CredentialServiceFactory.Create();

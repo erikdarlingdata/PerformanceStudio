@@ -145,13 +145,21 @@ public class SpoolIndexAndParserNameTests
     }
 
     [Theory]
-    [InlineData("@t", "dbo")]
+    [InlineData("@t", "")]
     [InlineData("sysschobjs", "sys")]
     public void TableThatCannotTakeAnIndex_SuggestsNothing(string table, string schema)
     {
         var spool = Spool(Seek("Prefix", Col("a", table, schema)), "", Scan(2, table, schema));
 
         Assert.Null(Suggestion(spool));
+    }
+
+    [Fact]
+    public void ATableWhoseNameStartsWithAtSign_IsSuggestedAnIndex()
+    {
+        var spool = Spool(Seek("Prefix", Col("a", "@t")), "", Scan(2, "@t"));
+
+        Assert.Contains("[dbo].[@t]", Suggestion(spool));
     }
 
     [Fact]

@@ -488,6 +488,36 @@ public class TabsAndFilesIssue924Tests
 
         Assert.Equal(3, texts.Distinct().Count());
         Assert.All(texts, text => Assert.True(text.Length <= 60, text));
+
+        // All three show both places, the second entry too, which differs from the others at one.
+        Assert.Equal(["11", "21", "12"], texts.Select(text => new string(text.Where(c => c is '1' or '2').ToArray())));
+    }
+
+    [Fact]
+    public void AShortenedNameIsNotCutInsideASurrogatePair()
+    {
+        // Two-unit characters, on both odd and even places. The third pair differs in one of them.
+        string Faces(int count) => string.Concat(Enumerable.Repeat("\U0001F600", count));
+        var top = Path.GetPathRoot(Path.GetTempPath())!;
+        string[][] groups =
+        [
+            [Path.Combine(top, Faces(60), "q.xml")],
+            [Path.Combine(top, "x" + Faces(60), "x" + Faces(40) + ".xml")],
+            [Path.Combine(top, "x" + Faces(20) + "\U0001F600" + Faces(20), "q.xml"),
+             Path.Combine(top, "x" + Faces(20) + "\U0001F601" + Faces(20), "q.xml")],
+        ];
+
+        foreach (var paths in groups)
+        {
+            for (var room = 30; room <= 70; room++)
+            {
+                var texts = MainWindow.RecentPlanTexts(paths, text => text.Length <= room);
+
+                // A lone half of a pair enumerates as U+FFFD.
+                Assert.All(texts, text => Assert.DoesNotContain(System.Text.Rune.ReplacementChar, text.EnumerateRunes()));
+                Assert.Equal(paths.Length, texts.Distinct().Count());
+            }
+        }
     }
 
     [Fact]
@@ -759,9 +789,32 @@ public class TabsAndFilesIssue924Tests
         {
             var asQuery = SqlFileText.Decode(bytes, 1252).Text;
 
-            Assert.StartsWith(sql, asQuery);
-            Assert.DoesNotContain('\0', asQuery);
+            Assert.Equal(sql, asQuery);
             Assert.Equal(PlanXml.ReadFile(path), asQuery);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void TheOddLastByteOfAUtf16FileIsLeftOut(bool bigEndian, bool marked)
+    {
+        const string plan = "<ShowPlanXML xmlns=\"http://schemas.microsoft.com/sqlserver/2004/07/showplan\" />";
+        var encoding = new UnicodeEncoding(bigEndian, byteOrderMark: marked);
+        byte[] bytes = [.. encoding.GetPreamble(), .. encoding.GetBytes(plan), 0x41];
+        var path = Path.Combine(Path.GetTempPath(), $"{Path.GetRandomFileName()}.sql");
+        File.WriteAllBytes(path, bytes);
+        try
+        {
+            Assert.Equal(plan, SqlFileText.Decode(bytes, 1252).Text);
+            Assert.Equal(plan, MainWindow.ReadSqlText(path, out _));
+            Assert.Equal(plan, PlanXml.ReadFile(path));
         }
         finally
         {

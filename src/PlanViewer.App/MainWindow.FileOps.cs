@@ -527,6 +527,8 @@ public partial class MainWindow : Window
     /// <summary><see cref="ReadSqlText"/> for bytes already read, so the caller can hash the same ones.</summary>
     private static string DecodeSqlText(byte[] bytes, out Encoding? encoding)
     {
+        bytes = SqlFileText.WithoutDanglingByte(bytes);
+
         encoding = DetectBomEncoding(bytes);
         if (encoding != null)
         {

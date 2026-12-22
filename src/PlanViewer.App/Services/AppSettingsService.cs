@@ -211,8 +211,10 @@ internal sealed class AppSettingsService
 
             /* After the clamps and the colour repairs, so that a value only counts as this
                process's change when its user changes it. Written by the next save otherwise,
-               it would go over what another copy saved since (#934). Before the migrations,
-               which move data to new places and have to be written. */
+               it would go over what another copy saved since (#934). So a clamped value stays
+               as it is in the file until its user changes it, and the old palette is changed
+               over in memory at each start until a palette edit writes it. Before the
+               migrations, which move data to new places and have to be written. */
             _baseline = JsonSerializer.Serialize(settings, JsonOptions);
             // A file with "recent_plans": null leaves no list to copy.
             _baselinePlans = [.. settings.RecentPlans ?? []];
@@ -419,35 +421,9 @@ internal sealed class AppSettingsService
     /// <summary>The file whose open handle is the settings lock. It holds nothing and stays.</summary>
     internal static string SaveLockPath => Path.Combine(SettingsDir, "appsettings.lock");
 
-    /// <summary>How long a save waits for another copy's save to finish.</summary>
-    private static readonly TimeSpan LockWait = TimeSpan.FromMilliseconds(500);
-
-    /// <summary>
-    /// Takes the settings lock: <see cref="SaveLockPath"/> open with no sharing, which is an
-    /// flock off Windows. The system closes the handle of a process that dies, so a crash does
-    /// not keep the lock. Null when it cannot be had within <see cref="LockWait"/>; the save then
-    /// goes ahead without it.
-    /// </summary>
-    private static FileStream? TryLockForSave()
-    {
-        var waited = Stopwatch.StartNew();
-        while (true)
-        {
-            try
-            {
-                return new FileStream(SaveLockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-            }
-            catch (IOException) when (waited.Elapsed < LockWait)
-            {
-                Thread.Sleep(10);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                Debug.WriteLine($"AppSettingsService: saving without the settings lock: {ex.Message}");
-                return null;
-            }
-        }
-    }
+    /// <summary>The settings lock, see <see cref="SettingsFileStore.TryLockForSave"/>.</summary>
+    private static FileStream? TryLockForSave() =>
+        SettingsFileStore.TryLockForSave(SaveLockPath, nameof(AppSettingsService));
 
     /// <summary>
     /// Reads the settings file for <see cref="Save"/>, null when there is none to keep. Another

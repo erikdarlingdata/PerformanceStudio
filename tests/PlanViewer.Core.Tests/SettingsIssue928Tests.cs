@@ -229,6 +229,8 @@ public class SettingsIssue928Tests
     [Fact]
     public void TwoCopiesThatSaveAtTheSameTimeLoseNothing()
     {
+        // A wait no stall reaches, so neither save goes ahead without the lock.
+        using var wait = SaveLockWait.Of(TimeSpan.FromMinutes(1));
         WithSettingsFile("{}", () =>
         {
             var first = AppSettingsService.Load().Clone();
@@ -259,9 +261,48 @@ public class SettingsIssue928Tests
         });
     }
 
+    /// <summary>The other copy holds the lock, reads, and writes while this one's save waits.</summary>
+    [Fact]
+    public void ASaveWaitsForTheCopyThatHoldsTheLock()
+    {
+        using var wait = SaveLockWait.Of(TimeSpan.FromMinutes(1));
+        WithSettingsFile("{}", () =>
+        {
+            var mine = AppSettingsService.Load().Clone();
+            var baseline = AppSettingsService.WriteChanges(mine, null);
+            mine.QueryStoreSlicerDays = 7;
+
+            SaveLockWait.WhileHeld(
+                AppSettingsService.SaveLockPath,
+                () => AppSettingsService.WriteChanges(mine, baseline),
+                read: OnDisk,
+                write: theirs =>
+                {
+                    theirs["query_store_top_limit"] = 40;
+                    File.WriteAllText(AppSettingsService.SettingsFilePath, theirs.ToJsonString());
+                });
+
+            Assert.Equal(7, (int)OnDisk()["query_store_slicer_days"]!);
+            Assert.Equal(40, (int)OnDisk()["query_store_top_limit"]!);
+        });
+    }
+
+    /// <summary>A missing folder is not a held file, so no wait would change it.</summary>
+    [Fact]
+    public void ALockThatNoWaitCanGetIsNotWaitedFor()
+    {
+        using var wait = SaveLockWait.Of(TimeSpan.FromMinutes(1));
+        var path = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName(), "x.lock");
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+
+        Assert.Null(SettingsFileStore.TryLockForSave(path, "test"));
+        Assert.True(waited.Elapsed < TimeSpan.FromSeconds(20), $"waited {waited.Elapsed}");
+    }
+
     [Fact]
     public void ASaveThatCannotHaveTheLockStillWrites()
     {
+        using var wait = SaveLockWait.Of(TimeSpan.FromMilliseconds(50));
         WithSettingsFile("{}", () =>
         {
             var mine = AppSettingsService.Load();
@@ -423,7 +464,7 @@ public class SettingsIssue928Tests
     }
 
     [Fact]
-    public void TypingPastTheIndentationMaximumSavesNothingPastIt()
+    public void TypingPastTheIndentationMaximumSavesTheMaximum()
     {
         WithSettingsFile("{}", () => HeadlessUi.Run(() =>
         {
@@ -442,8 +483,8 @@ public class SettingsIssue928Tests
             LeaveFor(window, "CancelButton");
             Press(window, "SaveButton");
 
-            var saved = OnDisk()["format_options"]?["IndentationSize"];
-            Assert.InRange(saved == null ? 4 : (int)saved, 0, 16);
+            // A number past the maximum is held to it (#970).
+            Assert.Equal(16, (int)OnDisk()["format_options"]!["IndentationSize"]!);
         }));
     }
 
@@ -464,6 +505,30 @@ public class SettingsIssue928Tests
                 var error = window.FindControl<TextBlock>("SaveErrorText")!;
                 Assert.Contains("\"notacolour" + new string('z', 10) + "…\"", error.Text);
                 Assert.DoesNotContain(new string('z', 11), error.Text);
+            }
+            finally
+            {
+                CloseWithoutPrompting(window);
+            }
+        }));
+    }
+
+    [Fact]
+    public void ABadColourIsNotCutInsideASurrogatePair()
+    {
+        var colors = AppSettingsService.DefaultTopDbColors.ToList();
+        colors[0] = new string('z', 19) + "\U0001F600zzz";
+        var json = new JsonObject { ["multi_qs_top_db_colors"] = ColourArray(colors) }.ToJsonString();
+
+        WithSettingsFile(json, () => HeadlessUi.Run(() =>
+        {
+            var window = OpenSettings(0);
+            try
+            {
+                Press(window, "SaveButton");
+
+                var error = window.FindControl<TextBlock>("SaveErrorText")!;
+                Assert.Contains("\"" + new string('z', 19) + "\u2026\"", error.Text, StringComparison.Ordinal);
             }
             finally
             {

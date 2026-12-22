@@ -51,10 +51,11 @@ public static partial class PlanAnalyzer
     /// <summary>
     /// True when a node scans or modifies a table variable rather than a real table. The scan's
     /// Object element renders a table variable's name as "[@tv]", where a real table always has a
-    /// schema: "[db].[dbo].[t]" — so the leading @ alone tells them apart.
+    /// schema: "[db].[dbo].[t]". A schema's name can start with @ too, so it takes both.
     /// </summary>
-    private static bool IsTableVariable(PlanNode node) =>
-        !string.IsNullOrEmpty(node.ObjectName) && node.ObjectName.StartsWith("@");
+    internal static bool IsTableVariable(PlanNode node) =>
+        string.IsNullOrEmpty(node.SchemaName)
+        && !string.IsNullOrEmpty(node.ObjectName) && node.ObjectName.StartsWith('@');
 
     /* #440: collects the operators it found, because this walk already knows exactly which ones
        touched a table variable and used to throw that away. Two lists rather than one, since the

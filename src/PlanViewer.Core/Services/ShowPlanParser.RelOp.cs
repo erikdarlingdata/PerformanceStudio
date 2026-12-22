@@ -332,7 +332,7 @@ public static partial class ShowPlanParser
             if (!string.IsNullOrEmpty(refsStr))
                 node.OuterReferences = refsStr;
             node.BareOuterReferences.AddRange(outerRefsEl.Elements(Ns + "ColumnReference")
-                .Where(c => c.Attribute("Table") == null)
+                .Where(c => UnbracketName(c.Attribute("Table")?.Value).Length == 0)
                 .Select(c => UnbracketName(c.Attribute("Column")?.Value))
                 .Where(s => s.Length > 0));
         }
@@ -853,7 +853,9 @@ public static partial class ShowPlanParser
             }
         }
 
-        if (found is not { } table || table.Table.Length == 0 || table.Table.StartsWith('@') || table.Schema == "sys")
+        // A table variable has no schema. A table in one can have a name that starts with @.
+        if (found is not { } table || table.Table.Length == 0 || table.Schema == "sys"
+            || (table.Schema.Length == 0 && table.Table.StartsWith('@')))
             return null;
 
         return table;

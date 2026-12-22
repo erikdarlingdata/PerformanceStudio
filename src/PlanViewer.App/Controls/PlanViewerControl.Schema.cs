@@ -24,8 +24,8 @@ public partial class PlanViewerControl : UserControl
     {
         var table = SchemaQueryService.TableNameFromPlan(node.SchemaName, node.ObjectName!).Name;
 
-        // #temp tables, ##global temp, @table variables
-        if (table.StartsWith('#') || table.StartsWith('@'))
+        // #temp tables, ##global temp, @table variables (which have no schema)
+        if (table.StartsWith('#') || PlanAnalyzer.IsTableVariable(node))
             return true;
 
         // An internal worktable has no schema. A user table of the same name has one.

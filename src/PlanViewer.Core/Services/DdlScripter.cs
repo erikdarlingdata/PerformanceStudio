@@ -84,8 +84,9 @@ public static partial class DdlScripter
     /// <summary>
     /// A comment for an index whose compression is not known, so that a statement without it is not
     /// taken to mean there is none. The catalog keeps no partition row for a disabled nonclustered
-    /// or secondary XML index. An XML or spatial index gets its rows from an internal table, and has
-    /// none when that read found nothing. Null when the compression was read.
+    /// or secondary XML index. A disabled clustered, primary XML or spatial index keeps its row. An
+    /// XML or spatial index gets its rows from an internal table, and has none when that read found
+    /// nothing. Null when the compression was read.
     /// </summary>
     private static string? CompressionNotRead(IndexInfo ix)
     {
@@ -94,7 +95,9 @@ public static partial class DdlScripter
         if (ix.Partitions.Count > 0 || ix.MemoryOptimizedDurability != null || !(special || ix.IsDisabled))
             return null;
 
-        var why = ix.IsDisabled ? "the catalog keeps none for this disabled index" : "it could not be read";
+        var keepsNoRow = ix.IsDisabled
+            && (ix.XmlIndexType == 1 || ix.IndexType.StartsWith("NONCLUSTERED", StringComparison.OrdinalIgnoreCase));
+        var why = keepsNoRow ? "the catalog keeps none for this disabled index" : "it could not be read";
         return $"-- Not scripted: the compression of {CommentText(ix.IndexName)}, because {why}";
     }
 
@@ -270,6 +273,7 @@ public static partial class DdlScripter
         var name = BracketName(ix.IndexName);
         var type = ix.IndexType.ToUpperInvariant();
         var withOptions = BuildWithOptions(ix);
+        var afterwards = new List<string>();
 
         /* The internal table of an XML index with XML compression reports page compression too,
            and CREATE XML INDEX takes no DATA_COMPRESSION. */
@@ -297,6 +301,14 @@ public static partial class DdlScripter
             sb.AppendLine($"({ix.KeyColumns})");
             sb.Append($"USING {ix.SpatialTessellation}");
             withOptions = BuildSpatialOptions(ix).Concat(withOptions).ToList();
+
+            /* A partitioned one follows the table: CREATE SPATIAL INDEX takes a filegroup after ON,
+               not a partition scheme. It takes no ON PARTITIONS either, so compression that differs
+               by partition is set by a rebuild. */
+            if (ix.PartitionScheme != null)
+                onClause = null;
+            afterwards = withOptions.Where(o => o.Contains(" ON PARTITIONS (", StringComparison.Ordinal)).ToList();
+            withOptions = withOptions.Except(afterwards).ToList();
         }
         else
         {
@@ -317,6 +329,13 @@ public static partial class DdlScripter
         }
 
         sb.AppendLine(";");
+
+        if (afterwards.Count > 0)
+        {
+            sb.AppendLine($"ALTER INDEX {name} ON {tableName} REBUILD PARTITION = ALL");
+            sb.AppendLine($"WITH ({string.Join(", ", afterwards)});");
+        }
+
         return true;
     }
 

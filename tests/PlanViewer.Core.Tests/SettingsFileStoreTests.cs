@@ -185,6 +185,41 @@ public class SettingsFileStoreTests
         Assert.Equal(2, store.Load().Count);
     }
 
+    [Fact]
+    public void AConnectionSaveWaitsForTheCopyThatHoldsTheLock()
+    {
+        using var wait = SaveLockWait.Of(TimeSpan.FromMinutes(1));
+        var path = ConnectionStore.ConfigFilePath;
+        File.WriteAllText(path, "[]");
+        var store = new ConnectionStore();
+
+        SaveLockWait.WhileHeld(
+            ConnectionStore.SaveLockPath,
+            () => store.AddOrUpdate(new ServerConnection { ServerName = "mine" }),
+            read: () => File.ReadAllText(path),
+            write: _ => File.WriteAllText(path, """[{"ServerName":"theirs"}]"""));
+
+        Assert.Equal(["mine", "theirs"], store.Load().Select(c => c.ServerName).Order());
+    }
+
+    [Fact]
+    public void AnIntegrationsSaveWaitsForTheCopyThatHoldsTheLock()
+    {
+        using var wait = SaveLockWait.Of(TimeSpan.FromMinutes(1));
+        var path = SettingsFile.Path;
+        File.WriteAllText(path, "{}");
+
+        SaveLockWait.WhileHeld(
+            SettingsFile.SaveLockPath,
+            () => SettingsFile.Update(o => o["mine"] = 1),
+            read: () => File.ReadAllText(path),
+            write: _ => File.WriteAllText(path, """{"theirs":2}"""));
+
+        var saved = SettingsFile.Read();
+        Assert.Equal(1, (int)saved["mine"]!);
+        Assert.Equal(2, (int)saved["theirs"]!);
+    }
+
     // ── SettingsFile ─────────────────────────────────────────────────────
 
     [Fact]

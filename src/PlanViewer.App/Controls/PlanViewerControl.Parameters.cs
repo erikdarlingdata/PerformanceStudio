@@ -365,11 +365,9 @@ public partial class PlanViewerControl : UserControl
 
     private static void CollectTableVariableNames(PlanNode node, HashSet<string> names)
     {
-        if (!string.IsNullOrEmpty(node.ObjectName) && node.ObjectName.StartsWith("@"))
-        {
-            // A table variable has no schema, so ObjectName is its whole name, dots and all
-            names.Add(node.ObjectName);
-        }
+        // A table variable has no schema, so ObjectName is its whole name.
+        if (PlanAnalyzer.IsTableVariable(node))
+            names.Add(node.ObjectName!);
         foreach (var child in node.Children)
             CollectTableVariableNames(child, names);
     }
