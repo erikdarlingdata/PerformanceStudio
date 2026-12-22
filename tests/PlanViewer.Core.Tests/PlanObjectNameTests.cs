@@ -104,8 +104,8 @@ public class PlanObjectNameTests
             "<OptimizerStatsUsage>" +
             $"<StatisticsInfo Database=\"[odd]]db]\" Schema=\"[odd.sch]\" Table=\"{Table}\" Statistics=\"[st]]1]\" />" +
             "</OptimizerStatsUsage>" +
-            $"<Warnings UnmatchedIndexes=\"true\"><UnmatchedIndexes><Parameterization Schema=\"[odd.sch]\" Table=\"{Table}\" />" +
-            "</UnmatchedIndexes></Warnings>" +
+            $"<UnmatchedIndexes><Parameterization><Object Schema=\"[odd.sch]\" Table=\"{Table}\" /></Parameterization>" +
+            "</UnmatchedIndexes><Warnings UnmatchedIndexes=\"true\" />" +
             "<IndexedViewInfo><Object Schema=\"[dbo]\" Table=\"[v]]1]\" /></IndexedViewInfo>";
         var udf =
             "<DefinedValues><DefinedValue><ScalarOperator ScalarString=\"x\">" +

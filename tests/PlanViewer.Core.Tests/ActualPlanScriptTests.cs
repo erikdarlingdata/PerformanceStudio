@@ -126,9 +126,27 @@ public class ActualPlanScriptTests
         Assert.Equal(new[] { plan, plan }, captured);
     }
 
+    [Fact]
+    public async Task ACaptureDoesNotTakeAQuerysOwnShowplanColumnForAPlan()
+    {
+        const string plan = "<ShowPlanXML />";
+        using var reader = new ResultSets(("xml", "<ShowPlanXML own=\"1\" />"), ("xml", plan))
+        {
+            names = ["query_plan", ActualPlanExecutor.PlanColumnName]
+        };
+        var captured = new List<string>();
+
+        await ActualPlanExecutor.ReadResultSetsAsync(reader, captured, TestContext.Current.CancellationToken);
+
+        Assert.Equal(new[] { plan }, captured);
+    }
+
     /// <summary>One column and one row per result set. A null value throws when read.</summary>
     private sealed class ResultSets(params (string Type, string? Value)[] sets) : DbDataReader
     {
+        /* The column names, when they are not the plan column's. */
+        public string[]? names;
+
         private int _set;
         private bool _read;
 
@@ -171,7 +189,7 @@ public class ActualPlanScriptTests
         public override short GetInt16(int ordinal) => throw new NotSupportedException();
         public override int GetInt32(int ordinal) => throw new NotSupportedException();
         public override long GetInt64(int ordinal) => throw new NotSupportedException();
-        public override string GetName(int ordinal) => throw new NotSupportedException();
+        public override string GetName(int ordinal) => names?[_set] ?? ActualPlanExecutor.PlanColumnName;
         public override int GetOrdinal(string name) => throw new NotSupportedException();
         public override string GetString(int ordinal) => throw new NotSupportedException();
         public override int GetValues(object[] values) => throw new NotSupportedException();

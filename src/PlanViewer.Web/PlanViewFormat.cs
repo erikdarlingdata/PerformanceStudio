@@ -148,12 +148,7 @@ public static class PlanViewFormat
         return HasPlanNodeId(node) ? $"Node {node.NodeId} \u00b7 {cost}" : cost;
     }
 
-    public static string FormatKB(long kb)
-    {
-        if (kb < 1024) return $"{kb:N0} KB";
-        if (kb < 1024 * 1024) return $"{kb / 1024.0:N1} MB";
-        return $"{kb / (1024.0 * 1024.0):N2} GB";
-    }
+    public static string FormatKB(long kb) => TextFormatter.FormatMemoryGrantKB(kb);
 
     public static string FormatMs(long ms)
     {
@@ -244,6 +239,10 @@ public static class PlanViewFormat
                 parts.Add($"Estimated rows per execution: {MetricFormatter.FormatEstimatedRows(node.EstimateRows)}");
             if (node.ActualLogicalReads > 0) parts.Add($"Logical reads: {node.ActualLogicalReads:N0}");
             if (node.ActualPhysicalReads > 0) parts.Add($"Physical reads: {node.ActualPhysicalReads:N0}");
+            if (node.ActualReadAheads > 0) parts.Add($"Read-ahead reads: {node.ActualReadAheads:N0}");
+            if (node.ActualLobLogicalReads > 0) parts.Add($"LOB logical reads: {node.ActualLobLogicalReads:N0}");
+            if (node.ActualLobPhysicalReads > 0) parts.Add($"LOB physical reads: {node.ActualLobPhysicalReads:N0}");
+            if (node.ActualLobReadAheads > 0) parts.Add($"LOB read-ahead reads: {node.ActualLobReadAheads:N0}");
         }
         else
         {
@@ -266,6 +265,12 @@ public static class PlanViewFormat
         return string.Join("\n", parts);
     }
 
+    /// <summary>
+    /// The text of an uploaded plan file, read as the desktop app reads it, so UTF-16 with no byte
+    /// order mark is read too. The browser's stream can only be read asynchronously.
+    /// </summary>
+    public static Task<string> ReadUploadAsync(Stream upload) => PlanXml.ReadStreamAsync(upload);
+
     public static string GetOperatorLabel(PlanNode node)
     {
         if (node.PhysicalOp == "Parallelism" && !string.IsNullOrEmpty(node.LogicalOp) && node.LogicalOp != "Parallelism")
@@ -282,7 +287,8 @@ public static class PlanViewFormat
         !string.IsNullOrEmpty(node.ProbeResidual) ||
         !string.IsNullOrEmpty(node.MergeResidual) ||
         !string.IsNullOrEmpty(node.PassThru) ||
-        !string.IsNullOrEmpty(node.SetPredicate);
+        !string.IsNullOrEmpty(node.SetPredicate) ||
+        node.GuessedSelectivity;
 
     public static bool HasOperatorDetails(PlanNode node) =>
         !string.IsNullOrEmpty(node.OrderBy) ||

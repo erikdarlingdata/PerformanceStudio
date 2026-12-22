@@ -16,12 +16,14 @@ public static class WaitRatioFormatter
     {
         if (waitRatio < 0) waitRatio = 0;
 
-        if (waitRatio < 1.0)
+        /* Each limit is where the number, rounded as it prints, reaches the next unit: 999.5 ms
+           prints as "1,000" and 59.95 s as "60.0". */
+        var ms = waitRatio * 1000.0;
+        if (ms < 999.5)
         {
-            var ms = waitRatio * 1000.0;
-            return ms < 10 ? $"{ms:N1} ms/sec" : $"{ms:N0} ms/sec";
+            return ms < 9.95 ? $"{ms:N1} ms/sec" : $"{ms:N0} ms/sec";
         }
-        if (waitRatio < 60.0)
+        if (waitRatio < 59.95)
         {
             return $"{waitRatio:N1} s/sec";
         }

@@ -153,8 +153,9 @@ public class QueryStoreOverviewIssue911Tests
         {
             var canvas = overview.FindControl<Canvas>("WaitStatsCanvas")!;
 
-            Assert.Equal(25, Tips(overview.FindControl<TimeRangeSlicerControl>("OverviewTimeSlicer")!).Count);
-            Assert.Equal(canvas.Bounds.Width * 24 / 25, Canvas.GetLeft(Bars(overview)[1]), 3);
+            // Both of alpha's days in hours: its second day is on the axis to its end (#1012).
+            Assert.Equal(48, Tips(overview.FindControl<TimeRangeSlicerControl>("OverviewTimeSlicer")!).Count);
+            Assert.Equal(canvas.Bounds.Width * 24 / 48, Canvas.GetLeft(Bars(overview)[1]), 3);
         });
     }
 
@@ -424,7 +425,8 @@ public class QueryStoreOverviewIssue911Tests
 
     private static QueryStoreOverviewControl NewOverview(int? topN = null, int serverOffsetMinutes = 0) =>
         new(new ServerConnection { ServerName = "tcp:127.0.0.1,1", DisplayName = "unit test" },
-            new NoCredentials(), new ServerUtcOffset { Minutes = serverOffsetMinutes }, topN: topN);
+            new NoCredentials(), new ServerUtcOffset { Minutes = serverOffsetMinutes, ClockAhead = Epoch.AddDays(200) - DateTime.UtcNow },
+            topN: topN);
 
     private static void Settle(Window window)
     {

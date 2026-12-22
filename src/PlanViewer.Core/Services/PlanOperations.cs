@@ -322,12 +322,7 @@ public sealed class PlanOperations
             sha256,
             CryptoStreamMode.Read,
             leaveOpen: true);
-        using var reader = new StreamReader(
-            hashingStream,
-            Encoding.UTF8,
-            detectEncodingFromByteOrderMarks: true,
-            bufferSize: 64 * 1024,
-            leaveOpen: true);
+        using var reader = PlanXml.PlanReader(stream, hashingStream, leaveOpen: true);
         var content = new StringBuilder((int)Math.Min(stream.Length, DefaultMaxPlanFileBytes));
         var buffer = ArrayPool<char>.Shared.Rent(64 * 1024);
         try
@@ -537,6 +532,10 @@ public sealed class PlanOperations
                 OwnCpuMs = item.Node.OwnCpuMs,
                 LogicalReads = item.Node.ActualLogicalReads,
                 PhysicalReads = item.Node.ActualPhysicalReads,
+                ReadAheads = item.Node.ActualReadAheads,
+                LobLogicalReads = item.Node.ActualLobLogicalReads,
+                LobPhysicalReads = item.Node.ActualLobPhysicalReads,
+                LobReadAheads = item.Node.ActualLobReadAheads,
                 ObjectName = useBareObjectNames ? item.Node.BareObjectName : item.Node.ObjectName,
                 Statement = item.Statement
             }).ToList(),

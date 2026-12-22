@@ -41,7 +41,7 @@ internal static class ColumnFilterValue
         return Parse(text, MinuteFormats, out date);
     }
 
-    // The column is written with the current culture's time separator, so that is read too.
+    // The column is written with ':', and a user may type their culture's separator, so that is read too.
     private static bool Parse(string? text, string[] formats, out DateTime date) =>
         DateTime.TryParseExact(text, formats, CultureInfo.InvariantCulture, DateTimeStyles.None, out date)
         || DateTime.TryParseExact(text, formats, CultureInfo.CurrentCulture, DateTimeStyles.None, out date);

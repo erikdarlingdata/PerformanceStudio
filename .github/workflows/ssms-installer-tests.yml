@@ -4,7 +4,7 @@ name: SSMS installer tests
 # The check uses System.IO.Packaging.PackageDigitalSignatureManager, which exists only on
 # .NET Framework. The installer targets net472, so its tests do too, and they need Windows.
 # That is why they are not in PlanViewer.sln: ci.yml builds the solution on ubuntu-latest and
-# cannot run net472 tests. This workflow builds and runs only the new test project.
+# cannot run net472 tests. This workflow runs only that test project, and builds the extension.
 # It is not a required check, so the path filter below is safe: a PR that skips it is not blocked.
 
 on:
@@ -12,6 +12,7 @@ on:
     branches: [dev, main]
     paths:
       - 'src/PlanViewer.Ssms.Installer/**'
+      - 'src/PlanViewer.Ssms/**'
       - 'tests/PlanViewer.Ssms.Installer.Tests/**'
       - 'Directory.Build.props'
       - 'src/Directory.Build.props'
@@ -34,3 +35,24 @@ jobs:
 
       - name: Run the SSMS installer tests
         run: dotnet test tests/PlanViewer.Ssms.Installer.Tests/PlanViewer.Ssms.Installer.Tests.csproj -c Release --verbosity normal -- --hangdump --hangdump-timeout 5m --hangdump-type none
+
+  # PlanViewer.Ssms is a legacy project outside PlanViewer.sln. release.yml builds it, but a failed
+  # build there only leaves the extension out of the release, so a break has to show up here.
+  extension:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57 # v3.0.0
+
+      - name: Build the SSMS extension
+        shell: pwsh
+        run: |
+          msbuild src/PlanViewer.Ssms/PlanViewer.Ssms.csproj -restore -t:Build -p:Configuration=Release -p:DeployExtension=false
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path 'src/PlanViewer.Ssms/bin/Release/PlanViewer.Ssms.vsix')) {
+            Write-Host '::error::The build made no PlanViewer.Ssms.vsix'
+            exit 1
+          }

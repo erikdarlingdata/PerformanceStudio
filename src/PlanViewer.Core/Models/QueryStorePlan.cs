@@ -22,6 +22,8 @@ public class QueryStoreFilter
     public string[]? ExecutionTypeDescs { get; set; }
 
     public string? QueryTextSearch { get; set; }
+    /// <summary>True when <see cref="QueryTextSearch"/> is meant as written, with no wildcards.</summary>
+    public bool QueryTextSearchIsPlain { get; set; }
 
     public long? MinExecutions { get; set; }
     public long? MinDurationMs { get; set; }
@@ -73,7 +75,8 @@ public class QueryStoreFilter
     /// @query_text_search default behavior: trims, then wraps the term in leading/
     /// trailing % wildcards when not already present. When <paramref name="escapeBrackets"/>
     /// is true, escapes [ ] _ with a backslash for use with ESCAPE '\' (so they match
-    /// literally); % always stays a LIKE wildcard. The default (false) preserves phase-1
+    /// literally), and a backslash with another, so that it stays a backslash; % always stays a
+    /// LIKE wildcard. The default (false) preserves phase-1
     /// behavior: %, _, [, ] all remain LIKE wildcards (sp_QuickieStore's default
     /// @escape_brackets = 0). Returns null for null/whitespace input (no filter),
     /// matching ParseExecutionType's contract.
@@ -85,8 +88,21 @@ public class QueryStoreFilter
         if (!s.StartsWith('%')) s = "%" + s;
         if (!s.EndsWith('%')) s += "%";
         if (escapeBrackets)
-            s = s.Replace("[", "\\[").Replace("]", "\\]").Replace("_", "\\_");
+            s = s.Replace("\\", "\\\\").Replace("[", "\\[").Replace("]", "\\]").Replace("_", "\\_");
         return s;
+    }
+
+    /// <summary>
+    /// The LIKE pattern for a query-text search that is meant as written, for use with ESCAPE '\':
+    /// the text is found anywhere, and \ % _ [ ] in it are characters. Returns null for
+    /// null/whitespace input (no filter).
+    /// </summary>
+    public static string? BuildPlainTextSearchPattern(string? input)
+    {
+        if (string.IsNullOrWhiteSpace(input)) return null;
+        var s = input.Trim().Replace("\\", "\\\\").Replace("%", "\\%")
+            .Replace("[", "\\[").Replace("]", "\\]").Replace("_", "\\_");
+        return "%" + s + "%";
     }
 
     /// <summary>

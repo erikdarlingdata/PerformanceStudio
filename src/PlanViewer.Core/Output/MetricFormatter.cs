@@ -75,6 +75,32 @@ public static class MetricFormatter
         => executions.ToString("#,##0.#", provider ?? CultureInfo.CurrentCulture);
 
     /// <summary>
+    /// A memory grant as a share of what the server can give, for the brackets after a grant line:
+    /// "6.3% of max server memory". A max server memory above physical memory, as its default of
+    /// 2,147,483,647 MB is, limits nothing, so the share is then of physical memory and says so.
+    /// Null when there is nothing real to divide by.
+    /// </summary>
+    /// <param name="isAzure">Azure SQL, where physical memory is that of the machine that hosts the
+    /// database and not the database's limit, so no share is taken of it.</param>
+    public static string? FormatGrantShare(
+        long grantedKB, long maxServerMemoryMB, long physicalMemoryMB, bool isAzure,
+        IFormatProvider? provider = null)
+    {
+        if (isAzure)
+            physicalMemoryMB = 0;
+
+        // Physical memory is 0 when the login may not read it (ServerMetadata.HardwareUnavailable).
+        var aboveHardware = physicalMemoryMB > 0 && maxServerMemoryMB > physicalMemoryMB;
+        var limitMB = aboveHardware ? physicalMemoryMB : maxServerMemoryMB;
+        if (limitMB <= 0 || limitMB >= int.MaxValue)
+            return null;
+
+        var percent = grantedKB / 1024.0 / limitMB * 100;
+        var limit = aboveHardware ? "physical memory" : "max server memory";
+        return string.Create(provider ?? CultureInfo.CurrentCulture, $"{percent:N1}% of {limit}");
+    }
+
+    /// <summary>
     /// A duration in milliseconds on the ladder the statements grid already uses:
     /// under a second stays in milliseconds ("847ms"), under a minute scales to seconds
     /// with one decimal ("3.5s"), and anything longer splits into minutes and seconds
@@ -107,8 +133,10 @@ public static class MetricFormatter
         if (ms < 1000)
             return ms.ToString("N0", provider) + "ms";
 
-        if (ms < 60_000)
+        // From 59,950ms one decimal of a second rounds to "60.0", so those are a minute already.
+        if (ms < 59_950)
             return (ms / 1000.0).ToString("F1", provider) + "s";
+        ms = Math.Max(ms, 60_000);
 
         var minutes = (ms / 60_000).ToString("N0", provider);
         var seconds = (ms % 60_000 / 1000).ToString("N0", provider);

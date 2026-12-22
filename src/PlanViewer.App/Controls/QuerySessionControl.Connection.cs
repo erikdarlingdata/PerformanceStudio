@@ -271,10 +271,15 @@ public partial class QuerySessionControl : UserControl
             await using var conn = new SqlConnection(connectionString);
             await conn.OpenAsync();
             await using var cmd = new SqlCommand(
-                "SELECT DATEDIFF(MINUTE, GETUTCDATE(), GETDATE())", conn);
-            var offset = await cmd.ExecuteScalarAsync();
-            if (offset is int mins)
-                target.Minutes = mins;
+                "SELECT DATEDIFF(MINUTE, GETUTCDATE(), GETDATE()), GETUTCDATE();", conn);
+            await using (var clock = await cmd.ExecuteReaderAsync(CommandBehavior.SingleRow))
+            {
+                if (await clock.ReadAsync())
+                {
+                    target.Minutes = clock.GetInt32(0);
+                    target.ClockAhead = DateTime.SpecifyKind(clock.GetDateTime(1), DateTimeKind.Utc) - DateTime.UtcNow;
+                }
+            }
 
             // The zone, in commands of their own: a failure here leaves the offset set above.
             await using var editionCmd = new SqlCommand(

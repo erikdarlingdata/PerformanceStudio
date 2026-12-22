@@ -195,9 +195,10 @@ public static partial class ShowPlanParser
             node.TableReferenceId = (int)ParseDouble(objEl.Attribute("TableReferenceId")?.Value);
         }
 
-        // Nonclustered indexes maintained by modification operators (Update/SimpleUpdate)
+        // Nonclustered indexes maintained by modification operators. A single-row INSERT ... VALUES
+        // is a ScalarInsert, which lists them the same way Update does.
         var opName = physicalOpEl.Name.LocalName;
-        if (opName is "Update" or "SimpleUpdate" or "CreateIndex")
+        if (opName is "Update" or "SimpleUpdate" or "CreateIndex" or "ScalarInsert")
         {
             var ncObjects = ScopedDescendants(physicalOpEl, Ns + "Object")
                 .Where(o => string.Equals(o.Attribute("IndexKind")?.Value, "NonClustered", StringComparison.OrdinalIgnoreCase))
@@ -238,11 +239,23 @@ public static partial class ShowPlanParser
         var seekParts = new List<string>();
         foreach (var sp in seekPreds)
         {
-            foreach (var seekKeys in sp.Elements(Ns + "SeekKeys"))
+            // SQL Server 2005 writes SeekPredicate, which holds the ranges itself. Later versions
+            // write SeekPredicateNew, which holds them in SeekKeys elements.
+            var keySets = sp.Name == Ns + "SeekPredicate"
+                ? new[] { sp }
+                : sp.Elements(Ns + "SeekKeys");
+            foreach (var seekKeys in keySets)
             {
-                // Each SeekKeys has Prefix, StartRange, EndRange with ScanType
+                // Prefix, StartRange and EndRange with a ScanType, or IsNotNull with just a column
                 foreach (var range in seekKeys.Elements())
                 {
+                    if (range.Name == Ns + "IsNotNull")
+                    {
+                        seekParts.AddRange(range.Elements(Ns + "ColumnReference")
+                            .Select(c => $"{FormatColumnRef(c)} IS NOT NULL"));
+                        continue;
+                    }
+
                     var scanType = range.Attribute("ScanType")?.Value;
                     var cols = range.Element(Ns + "RangeColumns")?
                         .Elements(Ns + "ColumnReference")
@@ -697,8 +710,8 @@ public static partial class ShowPlanParser
                 totalLobReadAheads += ParseLong(thread.Attribute("ActualLobReadAheads")?.Value);
 
                 // Wave 3.10: Columnstore segment reads/skips
-                totalSegmentReads += ParseLong(thread.Attribute("ActualSegmentReads")?.Value);
-                totalSegmentSkips += ParseLong(thread.Attribute("ActualSegmentSkips")?.Value);
+                totalSegmentReads += ParseLong(thread.Attribute("SegmentReads")?.Value);
+                totalSegmentSkips += ParseLong(thread.Attribute("SegmentSkips")?.Value);
 
                 // Wave 3.11: UDF timing
                 totalUdfCpu += ParseLong(thread.Attribute("UdfCpuTime")?.Value);

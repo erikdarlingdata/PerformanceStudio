@@ -56,16 +56,12 @@ public partial class QueryStoreHistoryControl : UserControl
 			{
 				rows = await HistoryFetcher(ct);
 			}
-			else if (_useFullHistory)
+			else if (HistoryRange() is { } range)
 			{
-				rows = await QueryStoreService.FetchAggregateHistoryAsync(
-					_connectionString, _queryHash, _maxHoursBack, ct);
-			}
-			else if (_slicerStartUtc.HasValue && _slicerEndUtc.HasValue)
-			{
-				rows = await QueryStoreService.FetchAggregateHistoryAsync(
-					_connectionString, _queryHash, ct: ct,
-					startUtc: _slicerStartUtc.Value, endUtc: _slicerEndUtc.Value);
+				rows = await (RangeFetcher?.Invoke(range.Start, range.End, ct)
+					?? QueryStoreService.FetchAggregateHistoryAsync(
+						_connectionString, _queryHash, ct: ct,
+						startUtc: range.Start, endUtc: range.End));
 			}
 			else
 			{
@@ -103,6 +99,25 @@ public partial class QueryStoreHistoryControl : UserControl
 			if (!IsSupersededLoad(thisLoad))
 				LoadingPanel.IsVisible = false;
 		}
+	}
+
+	/// <summary>A range that every Query Store interval overlaps.</summary>
+	private static readonly (DateTime Start, DateTime End) AllTime = (
+		new DateTime(1900, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+		new DateTime(9999, 12, 31, 0, 0, 0, DateTimeKind.Utc));
+
+	/// <summary>
+	/// The range the lit button asks for. Full History is all the store keeps, not the slicer's
+	/// default history length. Null is Range Period with no slicer range to take, which reads that
+	/// length.
+	/// </summary>
+	internal (DateTime Start, DateTime End)? HistoryRange()
+	{
+		if (_useFullHistory)
+			return AllTime;
+		if (_slicerStartUtc is { } start && _slicerEndUtc is { } end)
+			return (start, end);
+		return null;
 	}
 
 	/// <summary>
@@ -238,6 +253,6 @@ public partial class QueryStoreHistoryControl : UserControl
 	internal static string FormatHistoryStatus(int intervals, int plans, long totalExecutions, DateTime first, DateTime last) =>
 		$"{intervals} {(intervals == 1 ? "interval" : "intervals")}, {plans} {(plans == 1 ? "plan" : "plans")}, " +
 		$"{totalExecutions:N0} total {(totalExecutions == 1 ? "execution" : "executions")} | " +
-		$"{first:MM/dd HH:mm} to {last:MM/dd HH:mm}";
+		$"{first.ToString("MM/dd HH:mm", TimeDisplayHelper.Culture)} to {last.ToString("MM/dd HH:mm", TimeDisplayHelper.Culture)}";
 
 }

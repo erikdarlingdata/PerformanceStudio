@@ -15,6 +15,9 @@ public class QueryStoreTimeSlice
     /// </summary>
     public int? BucketMinutes { get; set; }
 
+    /// <summary>Some of the totals are an even share of a daily interval's. The bar's tooltip says so.</summary>
+    public bool HasDailyShare { get; set; }
+
     public double TotalCpu { get; set; }
     public double TotalDuration { get; set; }
     public double TotalReads { get; set; }

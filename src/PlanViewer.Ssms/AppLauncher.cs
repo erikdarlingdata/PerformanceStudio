@@ -263,26 +263,47 @@ namespace PlanViewer.Ssms
         /// <summary>
         /// Shows a file picker so the user can locate the app manually.
         /// Saves the chosen path to the registry for next time.
-        /// Returns the exe path, or null if the user cancelled.
+        /// Returns the exe path, or null if the user cancelled or chose another file.
         /// </summary>
         public static string BrowseForApp()
         {
             using (var dialog = new System.Windows.Forms.OpenFileDialog())
             {
                 dialog.Title = "Locate Performance Studio";
-                dialog.Filter = "Performance Studio|PlanViewer.App.exe|All executables|*.exe";
+                dialog.Filter = "Performance Studio|PlanViewer.App.exe";
                 dialog.FileName = ExeName;
 
                 if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK
                     && File.Exists(dialog.FileName))
                 {
-                    // Save the directory to registry so we find it automatically next time
-                    SaveRegistryPath(Path.GetDirectoryName(dialog.FileName));
-                    return dialog.FileName;
+                    return UseChosenFile(dialog.FileName, SaveRegistryPath,
+                        message => System.Windows.Forms.MessageBox.Show(
+                            message,
+                            "Performance Studio",
+                            System.Windows.Forms.MessageBoxButtons.OK,
+                            System.Windows.Forms.MessageBoxIcon.Warning));
                 }
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// Takes the file chosen in the picker. Only the folder is saved, and the next lookup
+        /// looks for PlanViewer.App.exe in it, so a file of another name is refused. A typed
+        /// name gets past the picker's filter.
+        /// </summary>
+        internal static string UseChosenFile(string path, Action<string> saveDirectory, Action<string> showError)
+        {
+            if (!string.Equals(Path.GetFileName(path), ExeName, StringComparison.OrdinalIgnoreCase))
+            {
+                showError("That file is not " + ExeName + ":\n" + path);
+                return null;
+            }
+
+            // Save the directory to registry so we find it automatically next time
+            saveDirectory(Path.GetDirectoryName(path));
+            return path;
         }
 
         private static void SaveRegistryPath(string directory)

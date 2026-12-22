@@ -85,6 +85,23 @@ public class QueryStoreAnalyzePlansTests
     }
 
     [Fact]
+    public async Task TheSummaryOfOnePlanSaysPlan()
+    {
+        var directory = Directory.CreateTempSubdirectory("planview-qs-");
+        try
+        {
+            await Analyze([Plan(1, 10, GoodPlanXml())], directory, new StringWriter());
+
+            var header = File.ReadLines(Path.Combine(directory.FullName, QueryStoreCommand.SummaryFileName)).First();
+            Assert.Contains("(1 plan, top by cpu", header);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task WhenEveryPlanWorks_NothingIsCountedAsFailed()
     {
         var directory = Directory.CreateTempSubdirectory("planview-qs-");
@@ -96,7 +113,9 @@ public class QueryStoreAnalyzePlansTests
             var failed = await Analyze(plans, directory, new StringWriter());
 
             Assert.Equal(0, failed);
-            Assert.True(File.Exists(Path.Combine(directory.FullName, QueryStoreCommand.SummaryFileName)));
+            // Each row is a plan: the two here can be two plans of one query (#1005).
+            var header = File.ReadLines(Path.Combine(directory.FullName, QueryStoreCommand.SummaryFileName)).First();
+            Assert.Contains("(2 plans, top by cpu", header);
         }
         finally
         {

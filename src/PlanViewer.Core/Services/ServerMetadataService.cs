@@ -28,6 +28,7 @@ WHERE name IN (
     private const string HardwareQuery = @"
 SELECT cpu_count, physical_memory_kb FROM sys.dm_os_sys_info;";
 
+    /* By name: on Azure SQL Database DB_ID() need not match sys.databases.database_id. */
     private const string DatabaseMetadataQuery = @"
 SELECT
     d.name,
@@ -40,7 +41,7 @@ SELECT
     d.is_auto_update_stats_async_on,
     d.is_parameterization_forced
 FROM sys.databases AS d
-WHERE d.database_id = DB_ID();";
+WHERE d.name = DB_NAME();";
 
     private const string ScopedConfigQuery = @"
 SELECT name,
@@ -221,6 +222,11 @@ FROM sys.database_scoped_configurations;";
             db.IsAutoUpdateStatsOn = reader.GetBoolean(6);          // is_auto_update_stats_on
             db.IsAutoUpdateStatsAsyncOn = reader.GetBoolean(7);     // is_auto_update_stats_async_on
             db.IsParameterizationForced = reader.GetBoolean(8);     // is_parameterization_forced
+        }
+        else
+        {
+            /* No row, so the values above are not known: not compat 0 with every option off. */
+            db.Unavailable = true;
         }
     }
 

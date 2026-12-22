@@ -68,7 +68,8 @@ public static class QueryStoreCommand
 
         var outputDirOption = new Option<DirectoryInfo?>("--output-dir")
         {
-            Description = "Directory for output files (default: current directory)"
+            Description = "Directory for output files (default: current directory)",
+            CustomParser = PlanAnalysisRunner.PathParser(static path => new DirectoryInfo(path), "--output-dir")
         };
 
         var outputOption = PlanAnalysisRunner.CreateOutputOption(
@@ -460,8 +461,10 @@ public static class QueryStoreCommand
             analyzerConfig, serverMetadata, Console.Error);
 
         Console.Error.WriteLine();
+        var notStored = plans.Count(p => string.IsNullOrEmpty(p.PlanXml));
         if (plans.Count > 1)
-            Console.Error.WriteLine($"Processed {plans.Count} plans: {plans.Count - failed} succeeded, {failed} failed");
+            Console.Error.WriteLine($"Processed {plans.Count} plans: {plans.Count - failed - notStored} succeeded, {failed} failed"
+                + (notStored > 0 ? $", {notStored} with no plan stored" : ""));
         Console.Error.WriteLine($"Output: {outDir}");
         Console.Error.WriteLine($"Summary: {Path.Combine(outDir, SummaryFileName)}");
 
@@ -489,7 +492,7 @@ public static class QueryStoreCommand
         var (metricHeader, metricFmt) = GetMetricFormatter(orderBy);
 
         var summaryLines = new List<string>();
-        summaryLines.Add($"=== Query Store Analysis: {database} ({plans.Count} queries, top by {orderBy}, last {hoursBack}h) ===");
+        summaryLines.Add($"=== Query Store Analysis: {database} ({plans.Count} {(plans.Count == 1 ? "plan" : "plans")}, top by {orderBy}, last {hoursBack}h) ===");
         summaryLines.Add("");
         summaryLines.Add(string.Format(" {0,-4} {1,-10} {2,-10} {3,-20} {4,-20} {5,14} {6,12} {7,8} {8,8} {9,8}",
             "#", "Query ID", "Plan ID", "Query Hash", "Module", metricHeader, "Executions", "Warns", "Crit", "Info"));
@@ -500,6 +503,18 @@ public static class QueryStoreCommand
         {
             var qsPlan = plans[i];
             var label = $"query_{qsPlan.QueryId}_plan_{qsPlan.PlanId}";
+            var moduleName = string.IsNullOrEmpty(qsPlan.ModuleName) ? "(ad hoc)" : qsPlan.ModuleName;
+            if (moduleName.Length > 18)
+                moduleName = moduleName[..18] + "..";
+
+            /* Not a failure: there is no file to write, and the row keeps its numbers. */
+            if (string.IsNullOrEmpty(qsPlan.PlanXml))
+            {
+                log.WriteLine($"[{i + 1}/{plans.Count}] Query {qsPlan.QueryId} / Plan {qsPlan.PlanId}... no plan stored");
+                summaryLines.Add(string.Format(" {0,-4} {1,-10} {2,-10} {3,-20} {4,-20} {5,14} {6,12:N0} no plan stored",
+                    i + 1, qsPlan.QueryId, qsPlan.PlanId, qsPlan.QueryHash, moduleName, metricFmt(qsPlan), qsPlan.CountExecutions));
+                continue;
+            }
 
             try
             {
@@ -525,11 +540,9 @@ public static class QueryStoreCommand
                 var info = result.Summary.InfoFindings;
                 var metricValue = metricFmt(qsPlan);
 
-                var moduleName = string.IsNullOrEmpty(qsPlan.ModuleName) ? "(ad hoc)" : qsPlan.ModuleName;
                 summaryLines.Add(string.Format(" {0,-4} {1,-10} {2,-10} {3,-20} {4,-20} {5,14} {6,12:N0} {7,8} {8,8} {9,8}",
                     i + 1, qsPlan.QueryId, qsPlan.PlanId, qsPlan.QueryHash,
-                    moduleName.Length > 18 ? moduleName[..18] + ".." : moduleName,
-                    metricValue, qsPlan.CountExecutions, warnings, critical, info));
+                    moduleName, metricValue, qsPlan.CountExecutions, warnings, critical, info));
 
                 log.WriteLine($"OK ({warnings} warnings, {critical} critical, {info} info)");
             }

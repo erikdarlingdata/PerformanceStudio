@@ -87,6 +87,12 @@ public static partial class PlanAnalyzer
         @"(?<![<>])([<>=!]{1,2})(?![<>=])|\s(like)\s",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    /* A string literal or a bracketed name in a ScalarString. A comparison sign, a parenthesis or
+       a function name inside one is text, not code (#1003). */
+    private static readonly Regex QuotedTextRegex = new(
+        @"'(?:[^']|'')*'|\[(?:[^\]]|\]\])*\]",
+        RegexOptions.NonBacktracking);
+
     /* What joins one comparison to the next in a compound predicate. String literals and
        bracketed identifiers are matched first, so an AND inside one of them (N'Tom AND Jerry',
        [Terms and Conditions]) is consumed whole and never reaches the capture group. Only a
