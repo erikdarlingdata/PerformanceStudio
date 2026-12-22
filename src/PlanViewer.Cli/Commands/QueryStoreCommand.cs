@@ -491,8 +491,8 @@ public static class QueryStoreCommand
         var summaryLines = new List<string>();
         summaryLines.Add($"=== Query Store Analysis: {database} ({plans.Count} queries, top by {orderBy}, last {hoursBack}h) ===");
         summaryLines.Add("");
-        summaryLines.Add(string.Format(" {0,-4} {1,-10} {2,-10} {3,-20} {4,-20} {5,14} {6,12} {7,8} {8,8}",
-            "#", "Query ID", "Plan ID", "Query Hash", "Module", metricHeader, "Executions", "Warns", "Crit"));
+        summaryLines.Add(string.Format(" {0,-4} {1,-10} {2,-10} {3,-20} {4,-20} {5,14} {6,12} {7,8} {8,8} {9,8}",
+            "#", "Query ID", "Plan ID", "Query Hash", "Module", metricHeader, "Executions", "Warns", "Crit", "Info"));
         summaryLines.Add(new string('-', 130));
 
         var failed = 0;
@@ -522,15 +522,16 @@ public static class QueryStoreCommand
 
                 var warnings = result.Summary.TotalWarnings;
                 var critical = result.Summary.CriticalWarnings;
+                var info = result.Summary.InfoFindings;
                 var metricValue = metricFmt(qsPlan);
 
                 var moduleName = string.IsNullOrEmpty(qsPlan.ModuleName) ? "(ad hoc)" : qsPlan.ModuleName;
-                summaryLines.Add(string.Format(" {0,-4} {1,-10} {2,-10} {3,-20} {4,-20} {5,14} {6,12:N0} {7,8} {8,8}",
+                summaryLines.Add(string.Format(" {0,-4} {1,-10} {2,-10} {3,-20} {4,-20} {5,14} {6,12:N0} {7,8} {8,8} {9,8}",
                     i + 1, qsPlan.QueryId, qsPlan.PlanId, qsPlan.QueryHash,
                     moduleName.Length > 18 ? moduleName[..18] + ".." : moduleName,
-                    metricValue, qsPlan.CountExecutions, warnings, critical));
+                    metricValue, qsPlan.CountExecutions, warnings, critical, info));
 
-                log.WriteLine($"OK ({warnings} warnings, {critical} critical)");
+                log.WriteLine($"OK ({warnings} warnings, {critical} critical, {info} info)");
             }
             catch (Exception ex)
             {
