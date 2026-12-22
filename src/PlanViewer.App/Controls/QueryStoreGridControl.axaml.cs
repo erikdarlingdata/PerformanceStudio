@@ -39,16 +39,15 @@ public partial class QueryStoreGridControl : UserControl
     /// </summary>
     private CancellationTokenSource _fetchCts = new();
     /// <summary>
-    /// Guards the picker's own CheckEnabledAsync race: two selections before the first check
-    /// lands used to let whichever finished last win, even for a database the user had already
-    /// clicked past. See <see cref="QsDatabase_SelectionChanged"/> (E6).
+    /// The check of the newest database pick. A newer pick cancels it, so only the newest pick can
+    /// switch the grid, whichever check finishes first. See <see cref="QsDatabase_SelectionChanged"/> (E6).
     /// </summary>
     private CancellationTokenSource? _databaseCheckCts;
     /// <summary>What the status strip said when a database check began, for a pick that is called off.</summary>
     private string _statusBeforeCheck = "";
     /// <summary>
     /// Why a pick was refused while a fetch was still running. That fetch writes its own status when
-    /// it lands, and then puts this in front of it.
+    /// it lands, and then puts this in front of it. A fetch the user starts afterwards clears it.
     /// </summary>
     private string? _refusedPickReason;
     private ObservableCollection<QueryStoreRow> _rows = new();
@@ -71,6 +70,9 @@ public partial class QueryStoreGridControl : UserControl
     private string _lastFetchedOrderBy = "cpu";
     private bool _initialOrderByLoaded;
     private bool _suppressRangeChanged;
+    /// <summary>True while a fetch loads its own slicer, which raises the range change that asks for
+    /// its plans: that is the same fetch, not one the user started.</summary>
+    private bool _loadingSlicer;
     private string? _waitHighlightCategory;
     private const int AutoSelectTopN = 1; // number of rows auto-selected after each fetch
     private bool _waitStatsSupported;  // false until version + capture mode confirmed
@@ -84,14 +86,19 @@ public partial class QueryStoreGridControl : UserControl
 
     public string Database => _database;
 
-    /* What a database pick and a flat fetch ask the server, so a test can hold each answer and
-       choose the order they land in. */
+    /* What a database pick, a fetch and its wait stats ask the server, so a test can hold each
+       answer and choose the order they land in. */
     internal Func<string, CancellationToken, System.Threading.Tasks.Task<(bool Enabled, string? State, bool ReadOnlyReplica)>> QueryStoreCheck { get; set; }
         = QueryStoreService.CheckEnabledAsync;
     internal Func<string, CancellationToken, System.Threading.Tasks.Task<bool>> WaitCaptureCheck { get; set; }
         = QueryStoreService.IsWaitStatsCaptureEnabledAsync;
     internal Func<string, CancellationToken, System.Threading.Tasks.Task<List<QueryStorePlan>>>? TopPlansFetcher { get; set; }
-    internal Func<string, CancellationToken, System.Threading.Tasks.Task<QueryStoreGroupedResult>>? GroupedFetcher { get; set; }
+    /// <summary>The flag says whether the plans behind the groups are asked for.</summary>
+    internal Func<string, bool, CancellationToken, System.Threading.Tasks.Task<QueryStoreGroupedResult>>? GroupedFetcher { get; set; }
+    internal Func<string, CancellationToken, System.Threading.Tasks.Task<List<QueryStoreTimeSlice>>>? TimeSliceFetcher { get; set; }
+    internal Func<string, CancellationToken, System.Threading.Tasks.Task<List<WaitCategoryTotal>>>? GlobalWaitsFetcher { get; set; }
+    internal Func<IReadOnlyList<long>, IDictionary<long, double>?, CancellationToken,
+        System.Threading.Tasks.Task<List<(long PlanId, WaitCategoryTotal Wait)>>>? PlanWaitsFetcher { get; set; }
 
     public QueryStoreGridControl(ServerConnection serverConnection, ICredentialService credentialService,
         ServerUtcOffset serverOffset, string initialDatabase, List<string> databases, bool supportsWaitStats = false)
@@ -124,13 +131,11 @@ public partial class QueryStoreGridControl : UserControl
             _ => "query-hash"
         });
         /* The box's handler stands down until the first fetch is away, so the grouping it names is
-           read here: the grid used to open grouped by query hash under a box saying None or Module.
-           Before the headers are built, which ask the grouping what can be filtered. */
+           read here. Before the headers are built, which ask the grouping what can be filtered. */
         _groupByMode = GroupByInBox();
 
         /* The time display mode is one setting for the whole app, so the box opens on the mode in
-           effect. It used to open on Local whatever the setting or another grid had chosen, and
-           could say Local beside times shown in Server mode. The tags are the mode names. */
+           effect, whether the setting or another grid chose it. The tags are the mode names. */
         SelectComboByTag(TimeDisplayBox, TimeDisplayHelper.Current.ToString());
         Helpers.TimeDisplayFollower.Follow(this, ShowTimeDisplayMode);
 
@@ -260,13 +265,13 @@ public partial class QueryStoreGridControl : UserControl
             }
 
             /* False on a server without wait stats capture (2016, or turned off). A check that fails
-               does not hold up the switch: the wait stats stay hidden and the strip says why. A
-               cancel goes on to the handlers below. */
+               does not hold up the switch: the wait stats stay hidden and the strip says why. That
+               includes a cancel this pick did not ask for. Its own goes on to the handlers below. */
             try
             {
                 waitStats = await WaitCaptureCheck(newConnStr, cts.Token);
             }
-            catch (Exception ex) when (!CancellationHelper.IsCancellation(ex, cts.Token))
+            catch (Exception ex) when (!cts.Token.IsCancellationRequested)
             {
                 waitStats = false;
                 waitStatsFailure = ex.Message;
@@ -303,8 +308,7 @@ public partial class QueryStoreGridControl : UserControl
     /// <summary>
     /// Points the grid at another database and drops everything it showed or was fetching for the
     /// old one. The grouped root rows are the source a sort or filter rebuilds the visible list
-    /// from, so they go too: left behind, a header click brought the old database's groups back
-    /// under the new one.
+    /// from, so they go too, or a header click would show the old database's groups under the new one.
     /// </summary>
     private void SwitchToDatabase(string db, string newConnStr, bool supportsWaitStats)
     {
@@ -354,15 +358,24 @@ public partial class QueryStoreGridControl : UserControl
     }
 
     /// <summary>
-    /// Cancels whatever fetch is running and leaves nothing looking busy. A new source takes its
-    /// place, so the cancelled run is no longer the current one and writes nothing when it wakes.
+    /// Cancels whatever fetch is running and puts a new source in its place, so the cancelled run is
+    /// no longer the current one. Its wait panel spinner goes off here: a replaced fetch leaves the
+    /// spinner alone when it wakes, and the one replacing it may start no wait fetch of its own.
     /// </summary>
-    private void DropFetch()
+    private CancellationTokenSource BeginFetch()
     {
         _fetchCts.Cancel();
+        _fetchCts.Dispose();
         _fetchCts = new CancellationTokenSource();
-        GridLoadingOverlay.IsVisible = false;
         WaitStatsProfile.SetLoading(false);
+        return _fetchCts;
+    }
+
+    /// <summary>Cancels whatever fetch is running and leaves nothing looking busy.</summary>
+    private void DropFetch()
+    {
+        BeginFetch();
+        GridLoadingOverlay.IsVisible = false;
         FetchButton.IsEnabled = true;
     }
 
@@ -516,8 +529,11 @@ public class QueryStoreRow : INotifyPropertyChanged
     private WaitProfile? _waitProfile;
     private string? _waitHighlightCategory;
 
-    /// <summary>Raw wait category totals for this row. Used for upward consolidation in grouped mode.</summary>
-    public List<WaitCategoryTotal> RawWaitCategories { get; set; } = new();
+    /// <summary>
+    /// On a grouped parent row, every plan behind its totals, shown or not. Its wait profile is
+    /// taken over these. Empty when the server sent none: the leaves under the row stand for them.
+    /// </summary>
+    public IReadOnlyList<long> PlanIdsBehindTotals { get; set; } = [];
 
     // Hierarchy support
     private bool _isExpanded;

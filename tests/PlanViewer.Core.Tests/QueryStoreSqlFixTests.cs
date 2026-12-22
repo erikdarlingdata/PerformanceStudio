@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using System.Text.RegularExpressions;
+using Microsoft.SqlServer.TransactSql.ScriptDom;
 using PlanViewer.Core.Models;
 using PlanViewer.Core.Services;
 
@@ -70,11 +72,38 @@ public class QueryStoreSqlFixTests
     [Fact]
     public void PlanWaitRatio_ReturnsTheDurationOfAPlanThatNeverWaited()
     {
-        var sql = Flatten(QueryStoreService.BuildPlanWaitStatsSql(filterByPlanIds: false));
+        var sql = Flatten(QueryStoreService.BuildPlanWaitStatsSql(filterByPlanIds: false, includeDurations: true));
 
         // The durations drive the join, so a plan without wait rows keeps its row.
         Assert.Matches(@"GROUP BY rs\.plan_id \) d /\*.*?\*/ LEFT JOIN \(", sql);
         Assert.Contains("SELECT d.plan_id,", sql);
+    }
+
+    /// <summary>A caller that does not ask for durations has no use for a plan that never waited.</summary>
+    [Theory]
+    [InlineData(false, QualifiedJoinType.Inner)]
+    [InlineData(true, QualifiedJoinType.LeftOuter)]
+    public void PlanWaitRatio_ReturnsAPlanThatNeverWaitedOnlyWhenDurationsAreAsked(
+        bool includeDurations, QualifiedJoinType expected)
+    {
+        var script = QueryStoreTimeWindowTests.Parse(
+            QueryStoreService.BuildPlanWaitStatsSql(filterByPlanIds: false, includeDurations));
+        var finder = new DurationToWaitJoin();
+        script.Accept(finder);
+
+        Assert.Equal(expected, Assert.Single(finder.Found).QualifiedJoinType);
+    }
+
+    /// <summary>The join of the duration table to the wait table: both of its sides are derived tables.</summary>
+    private sealed class DurationToWaitJoin : TSqlFragmentVisitor
+    {
+        public readonly List<QualifiedJoin> Found = new();
+
+        public override void Visit(QualifiedJoin join)
+        {
+            if (join.FirstTableReference is QueryDerivedTable && join.SecondTableReference is QueryDerivedTable)
+                Found.Add(join);
+        }
     }
 
     [Fact]

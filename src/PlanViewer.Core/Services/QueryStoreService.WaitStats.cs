@@ -34,11 +34,17 @@ SELECT CASE
             var result = await cmd.ExecuteScalarAsync(ct);
             return result is int i && i == 1;
         }
-        catch (SqlException ex) when (ex.Number == 207)
+        catch (SqlException ex) when (IsMissingColumn(ex.Number))
         {
             return false;
         }
     }
+
+    /// <summary>
+    /// Error 207, invalid column name: what the capture check gets on SQL Server 2016, which has no
+    /// wait stats capture option.
+    /// </summary>
+    internal static bool IsMissingColumn(int errorNumber) => errorNumber == 207;
 
     /// <summary>The query of <see cref="FetchGlobalWaitStatsAsync"/>.</summary>
     internal const string GlobalWaitStatsSql = @"
@@ -94,7 +100,7 @@ ORDER BY wait_ratio DESC;";
     /// When <paramref name="planIds"/> is provided, only those plan IDs are queried (via temp table).
     /// When <paramref name="planDurationsMs"/> is given, it receives each plan's duration (the
     /// denominator above), for the plans that never waited too: the ratios of several plans can
-    /// only be combined through it.
+    /// only be combined through it. Without it, a plan that never waited returns no row.
     /// </summary>
     public static async Task<List<(long PlanId, WaitCategoryTotal Wait)>> FetchPlanWaitStatsAsync(
         string connectionString, DateTime startUtc, DateTime endUtc,
@@ -129,7 +135,7 @@ CREATE TABLE #plan_ids (plan_id bigint NOT NULL PRIMARY KEY);";
             }
         }
 
-        var sql = BuildPlanWaitStatsSql(planIds != null);
+        var sql = BuildPlanWaitStatsSql(planIds != null, includeDurations: planDurationsMs != null);
 
         await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 120 };
         cmd.Parameters.Add(new SqlParameter("@start", startUtc));
@@ -160,8 +166,10 @@ CREATE TABLE #plan_ids (plan_id bigint NOT NULL PRIMARY KEY);";
     /// add up to the plan's real wait fraction. Wait rows are regular executions only, and the
     /// derived table filters runtime stats the same way, so aborted rows are neither joined to
     /// the wait rows (no double count) nor added to the denominator.
+    /// With <paramref name="includeDurations"/>, a plan that never waited returns a row too, with no
+    /// category, for its duration.
     /// </summary>
-    internal static string BuildPlanWaitStatsSql(bool filterByPlanIds)
+    internal static string BuildPlanWaitStatsSql(bool filterByPlanIds, bool includeDurations = false)
     {
         var wsPlanFilter = filterByPlanIds
             ? "\nAND   EXISTS (SELECT 1 FROM #plan_ids pid WHERE pid.plan_id = ws.plan_id)"
@@ -191,8 +199,9 @@ FROM
     AND   rs.execution_type = 0" + rsPlanFilter + @"
     GROUP BY rs.plan_id
 ) d
-/* LEFT JOIN: a plan that never waited still returns its duration. */
-LEFT JOIN
+" + (includeDurations
+            ? "/* LEFT JOIN: a plan that never waited still returns its duration. */\nLEFT JOIN"
+            : "JOIN") + @"
 (
     SELECT
         ws.plan_id,
