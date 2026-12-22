@@ -110,7 +110,7 @@ public class QueryStoreOverviewLayoutTests
     {
         With(width, height, (overview, window) =>
         {
-            Load(overview, window, databases: 8);
+            Load(overview, window, databases: 12);
 
             var slicer = overview.FindControl<TimeRangeSlicerControl>("OverviewTimeSlicer")!;
             var canvas = slicer.FindControl<Canvas>("SlicerCanvas")!;

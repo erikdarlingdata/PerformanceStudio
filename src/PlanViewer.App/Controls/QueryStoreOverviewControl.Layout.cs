@@ -33,8 +33,10 @@ public sealed class OverviewRowsPanel : Panel
     /// </summary>
     private static (double Top, double Cards) Split(double room, double cardsNeed)
     {
-        var least = Math.Max(room / 3, TopRowMinHeight);
-        var most = Math.Max(room / 3, TopRowMaxHeight);
+        // A host with no limit on the height has no third to give.
+        var third = double.IsInfinity(room) ? 0 : room / 3;
+        var least = Math.Max(third, TopRowMinHeight);
+        var most = Math.Max(third, TopRowMaxHeight);
         var top = Math.Min(room, Math.Min(most, Math.Max(least, room - cardsNeed)));
         return (top, Math.Min(cardsNeed, room - top));
     }
