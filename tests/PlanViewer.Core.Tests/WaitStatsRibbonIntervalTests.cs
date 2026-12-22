@@ -11,7 +11,7 @@ namespace PlanViewer.Core.Tests;
 
 /// <summary>
 /// A bar of the wait ribbon stands for its Query Store interval: with a daily interval the bars are
-/// days side by side, where they were hours a day apart, and a tooltip names the whole day.
+/// days side by side, and a tooltip names the whole day.
 /// </summary>
 public class WaitStatsRibbonIntervalTests
 {
@@ -62,12 +62,13 @@ public class WaitStatsRibbonIntervalTests
         HeadlessUi.Run(() =>
         {
             var before = TimeDisplayHelper.Current;
-            TimeDisplayHelper.Current = TimeDisplayMode.Utc;
-            var ribbon = new WaitStatsRibbonControl();
-            var window = new Window { Content = ribbon, Width = 816, Height = 200 };
-            window.Show();
+            var window = new Window { Width = 816, Height = 200 };
             try
             {
+                TimeDisplayHelper.Current = TimeDisplayMode.Utc;
+                var ribbon = new WaitStatsRibbonControl();
+                window.Content = ribbon;
+                window.Show();
                 window.UpdateLayout();
                 ribbon.SetData(data);
 

@@ -243,7 +243,9 @@ ORDER BY bucket_hour, wait_ratio DESC;";
     /// <summary>
     /// Wait stats for the ribbon chart, grouped by the hour the interval started + category.
     /// WaitRatio = SUM(total_query_wait_time_ms) / the bucket's length in ms: an hour, or the
-    /// interval when that is longer.
+    /// interval when that is longer. The open interval counts at its full length, so the newest bar
+    /// reads low until it closes. In the one hour that holds both a daily interval and an hourly
+    /// one, right after a change of length, the shorter length counts.
     /// </summary>
     public static async Task<List<WaitCategoryTimeSlice>> FetchGlobalWaitStatsRibbonAsync(
         string connectionString, DateTime startUtc, DateTime endUtc,

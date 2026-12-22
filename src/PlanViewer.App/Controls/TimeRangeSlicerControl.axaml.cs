@@ -35,6 +35,10 @@ public partial class TimeRangeSlicerControl : UserControl
             .Where(i => _data[i].IntervalStartUtc < endUtc && EndOf(i) > startUtc)
             .Select(i => _data[i].IntervalStartUtc);
 
+    /// <summary>The interval length of the bucket that starts at this time, or null when none does or it has no data.</summary>
+    internal int? IntervalMinutesAt(DateTime startUtc) =>
+        _data.Find(bucket => bucket.IntervalStartUtc == startUtc)?.IntervalMinutes;
+
     /// <summary>The time the bucket at this place on the axis stands for: an hour, or its day.</summary>
     private TimeSpan LengthAt(int index)
     {

@@ -312,6 +312,8 @@ public partial class QueryStoreOverviewControl : UserControl
                 .Select(g => new QueryStoreTimeSlice
                 {
                     IntervalStartUtc = g.Key,
+                    // The longest: a day that a change of interval cut short in one database is whole in the others.
+                    IntervalMinutes = g.Max(x => x.IntervalMinutes),
                     TotalCpu = g.Sum(x => x.TotalCpu),
                     TotalDuration = g.Sum(x => x.TotalDuration),
                     TotalReads = g.Sum(x => x.TotalReads),
