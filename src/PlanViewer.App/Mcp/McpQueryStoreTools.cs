@@ -316,7 +316,8 @@ public sealed class McpQueryStoreTools
                 label,
                 parsed,
                 qsPlan.QueryText,
-                serverName, database);
+                serverName, database,
+                AzureSql.IsAzureSqlDatabase(serverMetadata?.EngineEdition, serverName));
             AdmitMcpSession(
                 sessionManager,
                 operations,
@@ -540,8 +541,8 @@ public sealed class McpQueryStoreTools
         ParsedPlan parsed,
         string? queryText,
         string connectionInfo,
-        string? database = null,
-        bool isAzureSqlDb = false)
+        string? database,
+        bool isAzureSqlDb)
     {
         /* Query Store keeps the full query_sql_text, so a statement past the showplan cap gets its
            complete text in the analysis the same way a session-captured plan does (#502). */

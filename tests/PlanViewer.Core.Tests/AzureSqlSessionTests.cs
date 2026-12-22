@@ -5,6 +5,7 @@ using PlanViewer.App.Controls;
 using PlanViewer.App.Mcp;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Models;
+using PlanViewer.Core.Services;
 
 namespace PlanViewer.Core.Tests;
 
@@ -73,6 +74,28 @@ public partial class SessionPlanOriginTests
             // One read of the edition serves the server's facts and the time zone.
             Assert.Equal(edition, forTheTimeZone);
         });
+    }
+
+    /// <summary>A plan that get_query_store_top opened follows its server in the same way.</summary>
+    [Theory]
+    [InlineData("sql2022", 3, true)]
+    [InlineData("made-up.database.windows.net", 5, false)]
+    [InlineData("made-up.database.windows.net", null, false)]
+    [InlineData("sql.contoso.example", 5, false)]
+    [InlineData("mi.a1b2c3.database.windows.net", 8, true)]
+    public void AQueryStorePlansMcpScriptFollowsItsServer(string server, int? edition, bool canUse)
+    {
+        var manager = new PlanSessionManager();
+        McpQueryStoreTools.OpenPlan(
+            new QueryStorePlan { QueryId = 1, PlanId = 2, QueryText = "SELECT 1;", PlanXml = SessionHarness.SamplePlanXml() },
+            "TestDB", server, edition == null ? null : new ServerMetadata { EngineEdition = edition },
+            manager, new PlanOperations(manager), manager.BeginMcpCall(), [],
+            TestContext.Current.CancellationToken);
+
+        var script = McpPlanTools.GetReproScript(manager, Assert.Single(manager.GetAllSessions()).SessionId);
+
+        Assert.Contains("SELECT 1", script);
+        Assert.Equal(canUse, script.Contains("USE [TestDB]"));
     }
 
     /// <summary>Connects to a server that answers with <paramref name="edition"/>, or whose facts
