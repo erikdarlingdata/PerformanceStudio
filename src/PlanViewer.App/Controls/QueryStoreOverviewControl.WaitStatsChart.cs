@@ -74,10 +74,12 @@ public partial class QueryStoreOverviewControl : UserControl
             var guess = QueryStoreTimeline.BucketStep(waitHours);
             stepAt = _ => guess;
         }
-        var inRange = OverviewTimeSlicer.StepAt == null
-            ? waitHours
-            : waitHours.Where(h => h < _waitRange.End && h + stepAt(h) > _waitRange.Start);
-        var axisHours = inRange.Union(OverviewTimeSlicer.BucketStartsIn(_waitRange.Start, _waitRange.End));
+        var longBefore = dbHourData
+            .Where(x => OverviewTimeSlicer.StepAt != null && x.Hour < _waitRange.Start
+                && QueryStoreTimeline.Coverage(x.Minutes) > stepAt(x.Hour))
+            .Select(x => x.Hour);
+        var axisHours = waitHours.Except(longBefore)
+            .Union(OverviewTimeSlicer.BucketStartsIn(_waitRange.Start, _waitRange.End));
         var allHours = QueryStoreTimeline.FillGaps(axisHours, h => h, h => h, stepAt);
         var n = allHours.Count;
         if (n == 0) return;
