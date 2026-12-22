@@ -494,7 +494,7 @@ public partial class PlanViewerControl : UserControl
     /// <summary>
     /// The database this plan came from, when that is a Query Store grid's own database picker
     /// (or a History control opened from one) rather than the session's toolbar — null for every
-    /// other plan tab (executed or pasted), which keep using the toolbar's database. A grid's picker is
+    /// other plan tab, whose database is in <see cref="Origin"/>. A grid's picker is
     /// independent of the toolbar's, so a plan pulled from one can be sitting on a different
     /// database than DatabaseBox shows; Get Actual Plan (QuerySessionControl.Execution.cs) reads
     /// this back to re-run such a plan against the database it actually came from, instead of
@@ -904,11 +904,13 @@ public partial class PlanViewerControl : UserControl
     internal void UsePlanConnection(ServerConnection connection, string? database,
         IReadOnlyList<string> databases, ICredentialService credentials)
     {
-        // The toolbar keeps the login this connection opened with.
-        _planCredentialService = credentials;
-        var connectionString = TryBuildPlanConnectionString(connection, database);
+        // A failed reconnect leaves the connection before it in place and working.
+        var stillOn = ConnectionString != null ? _planConnection : null;
+        var connectionString = TryBuildPlanConnectionString(connection, database, credentials, stillOn);
         if (connectionString == null) return;
 
+        // The toolbar keeps the login this connection opened with, paired with its server.
+        _planCredentialService = credentials;
         _planConnection = connection;
         _planSelectedDatabase = database;
         ConnectionString = connectionString;
@@ -927,14 +929,18 @@ public partial class PlanViewerControl : UserControl
 
     /// <summary>
     /// The connection string for <paramref name="database"/>, with the toolbar's label showing
-    /// the server, or null with the label showing why the stored login cannot be read. The
-    /// callers are event handlers, where an exception that escapes ends the app.
+    /// the server, or null with the label showing why the stored login cannot be read. When
+    /// <paramref name="stillOn"/> is a connection the tab keeps despite the failure, the label
+    /// goes on naming it and the reason is in the tooltip. Otherwise the tab has no connection
+    /// string, and the label says so in the error colour. The callers are event handlers, where
+    /// an exception that escapes ends the app.
     /// </summary>
-    private string? TryBuildPlanConnectionString(ServerConnection connection, string? database)
+    private string? TryBuildPlanConnectionString(ServerConnection connection, string? database,
+        ICredentialService credentials, ServerConnection? stillOn)
     {
         try
         {
-            var connectionString = connection.GetConnectionString(_planCredentialService!, database);
+            var connectionString = connection.GetConnectionString(credentials, database);
             PlanServerLabel.Text = connection.ServerName;
             PlanServerLabel.Foreground = FindBrushResource("SuccessBrush");
             ToolTip.SetTip(PlanServerLabel, null);
@@ -942,8 +948,16 @@ public partial class PlanViewerControl : UserControl
         }
         catch (Exception ex)
         {
-            PlanServerLabel.Text = ex.Message;
-            PlanServerLabel.Foreground = FindBrushResource("ErrorBrush");
+            if (stillOn != null)
+            {
+                PlanServerLabel.Text = $"{stillOn.ServerName} (reconnect failed)";
+            }
+            else
+            {
+                PlanServerLabel.Text = $"{connection.ServerName}: {ex.Message}";
+                PlanServerLabel.Foreground = FindBrushResource("ErrorBrush");
+            }
+
             ToolTip.SetTip(PlanServerLabel, ex.Message);
             return null;
         }
@@ -973,7 +987,8 @@ public partial class PlanViewerControl : UserControl
         if (_planConnection == null || _planCredentialService == null || PlanDatabaseBox.SelectedItem == null) return;
 
         _planSelectedDatabase = PlanDatabaseBox.SelectedItem.ToString();
-        ConnectionString = TryBuildPlanConnectionString(_planConnection, _planSelectedDatabase);
+        ConnectionString = TryBuildPlanConnectionString(
+            _planConnection, _planSelectedDatabase, _planCredentialService, stillOn: null);
     }
 
     #endregion

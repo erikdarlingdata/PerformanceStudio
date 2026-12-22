@@ -86,6 +86,9 @@ public partial class QuerySessionControl : UserControl
            makes itself is the newest pick and owns the result. */
         _databaseMetadataCts?.Cancel();
 
+        // The last server's facts are not this one's, and its own are not read yet.
+        _serverMetadata = null;
+
         ServerLabel.Text = _serverConnection.ApplicationIntentReadOnly
             ? $"{_serverConnection.ServerName} (Read-only)"
             : _serverConnection.ServerName;
@@ -112,7 +115,7 @@ public partial class QuerySessionControl : UserControl
         DatabaseBox.ItemsSource = databases;
         DatabaseBox.IsEnabled = true;
 
-        await FetchServerMetadataAsync();
+        await FetchServerMetadataAsync(serverOffset);
         await ServerUtcOffsetFetcher(offsetConnectionString, serverOffset);
 
         if (_selectedDatabase != null)
@@ -197,18 +200,25 @@ public partial class QuerySessionControl : UserControl
         return false;
     }
 
-    private async Task FetchServerMetadataAsync()
+    /// <param name="connect">
+    /// The offset holder of the connect that is asking. Every connect makes its own, so it also
+    /// says whether a later connect has taken the session over while this fetch was out.
+    /// </param>
+    private async Task FetchServerMetadataAsync(ServerUtcOffset connect)
     {
         if (_connectionString == null) return;
+        ServerMetadata? facts = null;
         try
         {
-            _serverMetadata = await ServerMetadataFetcher(_connectionString, IsAzureConnection);
+            facts = await ServerMetadataFetcher(_connectionString, IsAzureConnection);
         }
         catch
         {
             // Non-fatal — advice will just lack server context
-            _serverMetadata = null;
         }
+
+        if (ReferenceEquals(connect, _serverOffset))
+            _serverMetadata = facts;
     }
 
     /// <summary>
@@ -256,7 +266,15 @@ public partial class QuerySessionControl : UserControl
 
     private async Task FetchDatabaseMetadataAsync()
     {
-        if (_connectionString == null || _serverMetadata == null) return;
+        /* Before the early return: a pick whose login cannot be read has no connection string,
+           and the fetch before it must still not land. The facts held now describe the database
+           before this pick, so they go at once and a failed fetch leaves none (#819). */
+        _databaseMetadataCts?.Cancel();
+        if (_serverMetadata != null)
+            _serverMetadata.Database = null;
+
+        var facts = _serverMetadata;
+        if (_connectionString == null || facts == null) return;
 
         /* The database picker can change again before this lands — Database_SelectionChanged
            calls this on every pick, and nothing stopped an older fetch from landing after a
@@ -264,17 +282,16 @@ public partial class QuerySessionControl : UserControl
            (E7). Same shape as the Query Store grid's own database check
            (QueryStoreGridControl.QsDatabase_SelectionChanged). Cancelled, never disposed: the
            older fetch reads its own token when it wakes, and Token on a disposed source throws. */
-        _databaseMetadataCts?.Cancel();
         var cts = new CancellationTokenSource();
         _databaseMetadataCts = cts;
 
         try
         {
             var database = await DatabaseMetadataFetcher(
-                _connectionString, _serverMetadata.SupportsScopedConfigs, cts.Token);
+                _connectionString, facts.SupportsScopedConfigs, cts.Token);
             if (cts.Token.IsCancellationRequested) return; // superseded — the newer pick owns this
 
-            _serverMetadata.Database = database;
+            facts.Database = database;
         }
         catch (OperationCanceledException)
         {
