@@ -16,8 +16,8 @@
         <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
         <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml"/>
 
-        <!-- Every SQL editor. The stock selection is the bright accent under unchanged syntax
-             colours, which left blue keywords on blue. -->
+        <!-- Every SQL editor. Selected text keeps its syntax colours, so the fill is dark enough
+             to read them on, and the accent border marks the selection's edge. -->
         <Style Selector="ae|TextArea">
             <Setter Property="SelectionBrush" Value="{DynamicResource EditorSelectionBrush}"/>
             <Setter Property="SelectionBorder" Value="{DynamicResource EditorSelectionPen}"/>

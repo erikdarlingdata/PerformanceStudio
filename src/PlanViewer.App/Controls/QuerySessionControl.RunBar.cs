@@ -6,7 +6,8 @@ using Avalonia.Interactivity;
 namespace PlanViewer.App.Controls;
 
 /// <summary>
-/// What the editor knows about the run in progress: the bar under it, and the Escape that cancels.
+/// What the editor knows about the run in progress: the bar under it, and the cancel that its
+/// Cancel button and Escape share.
 /// </summary>
 public partial class QuerySessionControl
 {
@@ -22,8 +23,31 @@ public partial class QuerySessionControl
         _runningRun = run;
         RunStatusText.Text = status;
         RunProgressBar.IsIndeterminate = true;
+        RunCancelButton.IsEnabled = true;
         RunBar.IsVisible = true;
+        /* Heard from the token, so the bar follows a cancel from anywhere: its own button, Escape,
+           and the Cancel button and Escape of the run's loading tab. */
+        run.Token.Register(() => ShowCancelPending(run));
         return new RunShown(this, run);
+    }
+
+    /// <summary>A cancel is requested and the run has not ended: the bar says so until it does.</summary>
+    private void ShowCancelPending(CancellationTokenSource run)
+    {
+        if (!ReferenceEquals(_runningRun, run)) return;
+
+        RunStatusText.Text = "Cancelling...";
+        RunProgressBar.IsIndeterminate = false;
+        RunCancelButton.IsEnabled = false;
+    }
+
+    /// <summary>Cancels the run in progress. False when there is none left to cancel.</summary>
+    private bool CancelRunningRun()
+    {
+        if (_runningRun is not { IsCancellationRequested: false } run) return false;
+
+        run.Cancel();
+        return true;
     }
 
     private readonly struct RunShown(QuerySessionControl session, CancellationTokenSource run) : IDisposable
@@ -41,7 +65,7 @@ public partial class QuerySessionControl
 
     private void RunCancel_Click(object? sender, RoutedEventArgs e)
     {
-        _runningRun?.Cancel();
+        CancelRunningRun();
         FocusEditor();
     }
 
@@ -54,9 +78,6 @@ public partial class QuerySessionControl
     {
         if (e.Key != Key.Escape || !ReferenceEquals(e.Source, QueryEditor.TextArea)) return;
         if (_completionWindow != null || QueryEditor.SearchPanel?.IsOpened == true) return;
-        if (_runningRun is not { IsCancellationRequested: false } run) return;
-
-        run.Cancel();
-        e.Handled = true;
+        if (CancelRunningRun()) e.Handled = true;
     }
 }

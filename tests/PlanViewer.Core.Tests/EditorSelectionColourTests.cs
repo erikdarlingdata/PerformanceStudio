@@ -4,8 +4,8 @@ using Avalonia.Media;
 namespace PlanViewer.Core.Tests;
 
 /// <summary>
-/// Selected keywords were blue on bright blue. The selection keeps the syntax colours, so its
-/// fill has to leave each of them readable and still stand out from the editor's background.
+/// The editor's selection keeps the syntax colours, so its fill has to leave each of them readable
+/// and still stand out from the editor's background.
 /// </summary>
 public class EditorSelectionColourTests
 {

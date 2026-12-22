@@ -66,10 +66,10 @@ public partial class QuerySessionControl : UserControl
     private bool _recolourPosted;
 
     /// <summary>
-    /// The highlighter redraws only inside the lines that were visible at the last finished layout.
-    /// Colours that are ready while the layout is still building the lines of a paste are dropped,
-    /// and those lines stayed uncoloured until the next edit. So after an edit that brings in
-    /// several lines, the visible ones are tokenized once more, after the layout.
+    /// The highlighter redraws only inside the lines that were visible at the last finished layout,
+    /// so it drops colours that are ready while the layout is still building the lines of a paste.
+    /// After an edit that brings in several lines, this tokenizes the visible ones once more, after
+    /// the layout, which redraws them.
     /// </summary>
     private void OnEditorDocumentChanged(object? sender, DocumentChangeEventArgs e)
     {
@@ -85,15 +85,16 @@ public partial class QuerySessionControl : UserControl
     }
 
     /// <summary>
-    /// Whether the inserted text holds two line breaks, or one with text around it. Enter, with
-    /// whatever indentation comes with it, does not count.
+    /// Whether the inserted text holds two line breaks, or one with text around it. A lone carriage
+    /// return is a line break too. Enter, with whatever indentation comes with it, does not count.
     /// </summary>
     private static bool BringsInLines(string inserted)
     {
-        var first = inserted.IndexOf('\n');
+        var text = inserted.ReplaceLineEndings("\n");
+        var first = text.IndexOf('\n');
         if (first < 0) return false;
 
-        return inserted.IndexOf('\n', first + 1) >= 0 || !string.IsNullOrWhiteSpace(inserted);
+        return text.IndexOf('\n', first + 1) >= 0 || !string.IsNullOrWhiteSpace(text);
     }
 
     private void SetupEditorContextMenu()
@@ -326,10 +327,8 @@ public partial class QuerySessionControl : UserControl
            session, and cancelling the current run for all of them meant a keystroke on a finished
            plan, a Query Store grid or the Overview reached past its own tab and stopped a capture
            running somewhere else. */
-        else if (e.Key == Key.Escape && EscapeBelongsToCurrentRun()
-                 && _executionCts is { IsCancellationRequested: false } run)
+        else if (e.Key == Key.Escape && EscapeBelongsToCurrentRun() && CancelRunningRun())
         {
-            run.Cancel();
             e.Handled = true;
         }
         /* Ctrl+F4 → close the document being looked at.
