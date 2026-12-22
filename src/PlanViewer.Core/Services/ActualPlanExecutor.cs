@@ -250,7 +250,7 @@ public static class ActualPlanExecutor
     /// Cuts the text into GO-separated batches and builds the script each one runs, and the
     /// <paramref name="sessionSettings"/> (USE, SET options) to send before them. The first batch
     /// is wrapped in <c>sp_executesql</c> only when it needs parameters from the plan. The rest
-    /// run as written, on the same connection, so SET options, temp tables and USE carry over
+    /// run as written, less a PLAN PER VALUE hint, on the same connection, so SET options, temp tables and USE carry over
     /// from the batches before. Every capture path, in the app and in the CLI, goes through here.
     /// </summary>
     internal static List<(SqlBatch Batch, string Script)> BuildBatchScripts(
@@ -261,7 +261,7 @@ public static class ActualPlanExecutor
         var result = new List<(SqlBatch, string)>();
         foreach (var batch in SqlBatchSplitter.Split(queryText))
         {
-            var script = batch.Text;
+            var script = PlanPerValueHint.Remove(batch.Text, keepLines: true);
             if (result.Count == 0)
             {
                 (sessionSettings, script) = ReproScriptBuilder.BuildExecutionScripts(

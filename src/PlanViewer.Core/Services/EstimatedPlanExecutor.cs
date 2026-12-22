@@ -95,7 +95,9 @@ public static class EstimatedPlanExecutor
                         "SQL Server did not confirm that SHOWPLAN_XML is on. " +
                         "That batch and the ones after it were not sent, because they could run.");
 
-                planXmls.AddRange((await send(batches[b].Text)).Where(IsShowPlanXml));
+                /* A plan variant's text holds PLAN PER VALUE, which the server rejects (#948). */
+                var text = PlanPerValueHint.Remove(batches[b].Text, keepLines: true);
+                planXmls.AddRange((await send(text)).Where(IsShowPlanXml));
             }
             catch (SqlException ex) when (batches.Count > 1 && !cancellationToken.IsCancellationRequested)
             {
