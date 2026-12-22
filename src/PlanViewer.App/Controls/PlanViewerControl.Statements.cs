@@ -238,14 +238,20 @@ public partial class PlanViewerControl : UserControl
     /// </summary>
     private void UpdateStatementMenuForSelection()
     {
-        var hasValues = StatementsGrid.SelectedItem is StatementRow row && RunnableStatement(row.Statement).HasValues;
+        var (_, hasValues, hintRemoved) =
+            StatementsGrid.SelectedItem is StatementRow row ? RunnableStatement(row.Statement) : default;
 
         // Say so on the label rather than substituting silently: the text the plan records and the
         // text that will run are different things, and which one you just copied matters.
-        CopyStatementTextItem.Header = hasValues ? "Copy Query Text (with values)" : "Copy Query Text";
-        OpenStatementInEditorItem.Header = hasValues
-            ? "Open in Query Editor (with values)"
-            : "Open in Query Editor";
+        var difference = (hasValues, hintRemoved) switch
+        {
+            (true, true) => " (with values, without PLAN PER VALUE)",
+            (true, false) => " (with values)",
+            (false, true) => " (without PLAN PER VALUE)",
+            _ => "",
+        };
+        CopyStatementTextItem.Header = "Copy Query Text" + difference;
+        OpenStatementInEditorItem.Header = "Open in Query Editor" + difference;
 
         ParameterizedStatementSeparator.IsVisible = hasValues;
         CopyParameterizedStatementTextItem.IsVisible = hasValues;
@@ -287,16 +293,18 @@ public partial class PlanViewerControl : UserControl
     }
 
     /// <summary>
-    /// What Copy Query Text and Open in Query Editor hand over for a statement, and whether it holds parameter
-    /// values. The menu and both actions read this one answer, so a label cannot disagree with its action.
+    /// What Copy Query Text and Open in Query Editor hand over for a statement, whether it holds parameter
+    /// values, and whether a hint was taken out. The menu and both actions read this one answer, so a label
+    /// cannot disagree with its action.
     /// The PLAN PER VALUE hint of a plan variant is left out, because a query that holds it can't run (#948).
     /// </summary>
-    private (string Text, bool HasValues) RunnableStatement(PlanStatement statement)
+    private (string Text, bool HasValues, bool HintRemoved) RunnableStatement(PlanStatement statement)
     {
         var substituted = ResultMapper.SubstituteParameters(
             _recoveredStatementText ?? statement.StatementText, statement.Parameters);
 
-        return (PlanPerValueHint.Remove(substituted.Text), _recoveredTextHasLiterals || substituted.SubstitutionCount > 0);
+        var text = PlanPerValueHint.Remove(substituted.Text);
+        return (text, _recoveredTextHasLiterals || substituted.SubstitutionCount > 0, text != substituted.Text);
     }
 
     private static void CollectNodeWarnings(PlanNode node, List<PlanWarning> warnings)

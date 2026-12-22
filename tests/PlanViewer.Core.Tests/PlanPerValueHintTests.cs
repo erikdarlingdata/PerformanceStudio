@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Services;
@@ -26,7 +27,7 @@ public class PlanPerValueHintTests
             .ToArray();
 
     [Theory]
-    [InlineData($"{Query}\r\n    OPTION( {Range})", Query)]
+    [InlineData($"{Query}\r\n    OPTION( {Range})", $"{Query}\r\n")]
     [InlineData($"{Query} option ({Range});", $"{Query};")]
     [InlineData($"{Query} OPTION ({Optional})", Query)]
     [InlineData($"{Query}\r\n    OPTION( {Range}, MAXDOP 1)", $"{Query}\r\n    OPTION( MAXDOP 1)")]
@@ -44,10 +45,17 @@ public class PlanPerValueHintTests
     [InlineData($"{Query} OPTION ({Range}, {Optional}, MAXDOP 1)", $"{Query} OPTION (MAXDOP 1)")]
     [InlineData($"{Query} OPTION ({Range}, MAXDOP 1, {Optional});", $"{Query} OPTION (MAXDOP 1);")]
     /* Odd spacing, a line break and a comment between the words. */
-    [InlineData($"{Query} option(plan  /* a */ Per\r\n\tVALUE (ObjectID = 1, QueryVariantID = 1))", Query)]
+    [InlineData($"{Query} option(plan  /* a */ Per\r\n\tVALUE (ObjectID = 1, QueryVariantID = 1))", $"{Query}\r\n")]
     [InlineData(
         $"{Query} OPTION ( PLAN -- b\r\n PER VALUE (ObjectID = 1) , MAXDOP 1)",
-        $"{Query} OPTION (  MAXDOP 1)")]
+        $"{Query} OPTION ( \r\n MAXDOP 1)")]
+    /* Hints with parentheses of their own, before and after it. */
+    [InlineData(
+        $"{Query} OPTION (OPTIMIZE FOR (@p = 1), {Range})",
+        $"{Query} OPTION (OPTIMIZE FOR (@p = 1))")]
+    [InlineData(
+        $"{Query} OPTION ({Range}, USE HINT('DISABLE_PARAMETER_SNIFFING'))",
+        $"{Query} OPTION (USE HINT('DISABLE_PARAMETER_SNIFFING'))")]
     public void TheHintIsTakenOutOfWhatIsSent(string text, string expected) =>
         Assert.Equal(expected, Assert.Single(Sent(text)));
 
@@ -65,8 +73,54 @@ public class PlanPerValueHintTests
     [InlineData($"{Query} OPTION( {Range}")]
     [InlineData($"{Query} OPTION( {Range}, MAXD")]
     [InlineData($"{Query} AND t.b = 'x OPTION( {Range})")]
-    public void OtherTextIsLeftAsItIs(string text) =>
+    /* The three words of the hint, and no hint. */
+    [InlineData("SELECT a AS plan_per_value FROM dbo.t WHERE a = @value")]
+    public void OtherTextIsLeftAsItIs(string text)
+    {
         Assert.Equal(text, Assert.Single(Sent(text)));
+        Assert.Same(text, PlanPerValueHint.Remove(text));
+    }
+
+    /* The server counts lines from the start of the batch it was sent. */
+    [Fact]
+    public void EveryBatchKeepsItsLineNumbers()
+    {
+        const string hint = "PLAN PER VALUE(ObjectID = 1,\r\n QueryVariantID = 1)";
+        var text = $"{Query}\r\n OPTION (MAXDOP 1,\r\n {hint});\r\nSELECT 1 AS first_batch;\r\nGO\r\n"
+            + $"{Query}\r\n OPTION ({hint});\r\nSELECT 2 AS later_batch;";
+
+        var sent = ActualPlanExecutor.BuildBatchScripts(text, "db", null, null, false, out _);
+
+        Assert.Equal(2, sent.Count);
+        foreach (var ((batch, script), marker) in sent.Zip(new[] { "first_batch", "later_batch" }))
+        {
+            Assert.DoesNotContain("PLAN PER VALUE", script);
+            Assert.Equal(LineOf(text, marker), batch.StartLine - 1 + LineOf(script, marker));
+        }
+
+        static int LineOf(string script, string marker) =>
+            script[..script.IndexOf(marker, System.StringComparison.Ordinal)].Count(c => c == '\n') + 1;
+    }
+
+    /* The list on a line of its own is not sent, but its line is. */
+    [Theory]
+    [InlineData("SELECT a FROM dbo.t", "SELECT a FROM dbo.t")]
+    [InlineData("SELECT @p", "N'\r\nSELECT @p'")]
+    public void AParameterListLeavesItsLineBreak(string body, string expected)
+    {
+        const string plan = """
+            <ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan">
+              <ParameterList><ColumnReference Column="@p" ParameterDataType="int" ParameterCompiledValue="(1)" /></ParameterList>
+            </ShowPlanXML>
+            """;
+
+        var script = Assert.Single(
+            ActualPlanExecutor.BuildBatchScripts($"(@p int)\r\n{body}", "db", plan, null, false, out _)).Script;
+
+        Assert.Contains(expected, script);
+        if (!script.StartsWith("EXECUTE", System.StringComparison.Ordinal))
+            Assert.Equal($"\r\n{body}", script);
+    }
 
     [Fact]
     public void ALaterBatchLosesTheHintToo() =>

@@ -564,6 +564,8 @@ public partial class MainWindow : Window
         var progress = new CaptureProgressPanel(this, "Executing query...", cts);
         var tab = AddLoadingTab("Actual Plan", progress.Root, cts);
 
+        /* Whether the run had its connection: from there a cancel can leave changes behind. */
+        var ran = false;
         try
         {
             // Fetch server metadata for advice and Plan Insights
@@ -589,7 +591,8 @@ public partial class MainWindow : Window
                     connectionString, database, queryText,
                     viewer.RawXml, isolationLevel: null,
                     isAzureSqlDb: isAzure, timeoutSeconds: 0, cts.Token,
-                    transactionRolledBack: () => rolledBack = true);
+                    transactionRolledBack: () => rolledBack = true,
+                    connected: () => ran = true);
             }
             catch (CaptureFailedException ex) when (ex.PlanXml != null && !cts.IsCancellationRequested)
             {
@@ -634,7 +637,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) when (CancellationHelper.IsCancellation(ex, cts.Token))
         {
-            await EndCancelledCaptureAsync(tab);
+            await EndCancelledCaptureAsync(tab, ran);
         }
         catch (Exception ex)
         {
@@ -658,11 +661,18 @@ public partial class MainWindow : Window
     /// detached window's panel "Cancelled."; a running capture cannot be detached any more, so the
     /// branch is gone.</para>
     ///
+    /// <para>A query that had started also says what stays, because the tab that would have said
+    /// it is gone. <paramref name="ran"/> is false when nothing was sent.</para>
+    ///
     /// <para>Internal so a test can cancel a capture without a server to run one against.</para>
     /// </summary>
-    internal async Task EndCancelledCaptureAsync(TabItem tab)
+    internal async Task EndCancelledCaptureAsync(TabItem tab, bool ran = false)
     {
         if (MainTabControl.Items.Contains(tab))
             await TryCloseTabAsync(tab);
+
+        /* Not while the window is closing: there is nobody to tell. */
+        if (ran && IsVisible)
+            ShowError(ActualPlanExecutor.CancelledRun);
     }
 }

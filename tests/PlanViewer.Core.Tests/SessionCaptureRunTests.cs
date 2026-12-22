@@ -1,7 +1,10 @@
+using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
@@ -80,6 +83,136 @@ public partial class SessionPlanOriginTests
                     t => t.Text?.EndsWith(ActualPlanExecutor.OpenTransactionRolledBack) == true);
             }
         });
+    }
+
+    [Theory]
+    [InlineData("ExecuteButton", true)]
+    [InlineData("ExecuteEstButton", false)]
+    public void ACancelledActualRunSaysWhatStays(string button, bool says)
+    {
+        WithSession(session =>
+        {
+            Connect(session, ServerA, "loginA");
+            var held = HoldRuns(session);
+            session.FindControl<TextEditor>("QueryEditor")!.Text = "delete dbo.t;";
+            Click(session, button);
+
+            SessionHarness.CancelExecution(session);
+            held.Single().TrySetCanceled();
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(says ? ActualPlanExecutor.CancelledRun : "",
+                session.FindControl<TextBlock>("StatusText")!.Text ?? "");
+        });
+    }
+
+    [Fact]
+    public void ACancelledGetActualPlanSaysWhatStays()
+    {
+        WithSession(session =>
+        {
+            Connect(session, ServerA, "loginA");
+            var grid = session.NewQueryStoreGrid("Sales", ["master", "Sales"], supportsWaitStats: false);
+            session.OnQueryStorePlansSelected(grid, [SamplePlan()]);
+            var held = HoldRuns(session);
+            session.ConfirmRun = (_, _) => Task.FromResult(true);
+            Click(session, "GetActualPlanButton");
+
+            SessionHarness.CancelExecution(session);
+            held.Single().TrySetCanceled();
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(ActualPlanExecutor.CancelledRun, session.FindControl<TextBlock>("StatusText")!.Text);
+        });
+    }
+
+    [Fact]
+    public void ARunThatEndsAfterTheNewerOneLeavesItsMessage()
+    {
+        WithSession(session =>
+        {
+            Connect(session, ServerA, "loginA");
+            var held = HoldRuns(session);
+            session.FindControl<TextEditor>("QueryEditor")!.Text = "delete dbo.t;";
+            Click(session, "ExecuteButton");
+            Click(session, "ExecuteButton");
+            held[1].SetResult(SessionHarness.SamplePlanXml());
+            Dispatcher.UIThread.RunJobs();
+            var status = session.FindControl<TextBlock>("StatusText")!;
+            Assert.Contains("Actual plan captured", status.Text);
+
+            held[0].TrySetCanceled();
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Contains("Actual plan captured", status.Text);
+        });
+    }
+
+    [Fact]
+    public void ARunThatEndsLateDoesNotTakeTheNoteFromTheNewerOne()
+    {
+        WithSession(session =>
+        {
+            Connect(session, ServerA, "loginA");
+            using var older = new CancellationTokenSource();
+            session.CapturePlan = (_, _, _, _, _, _, run) =>
+            {
+                session.NoteRolledBack(run);
+                session.NoteRolledBack(older.Token);
+                return Task.FromResult<string?>(SessionHarness.SamplePlanXml());
+            };
+            session.FindControl<TextEditor>("QueryEditor")!.Text = "begin tran;";
+
+            Click(session, "ExecuteButton");
+
+            Assert.Equal(ActualPlanExecutor.OpenTransactionRolledBack,
+                SelectedViewer(session).FindControl<SelectableTextBlock>("RunMessageText")!.Text);
+        });
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ACancelledRunFromAPlanFileSaysWhatStaysOnceItsQueryStarted(bool ran)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var (window, _) = SessionHarness.NewSession();
+            try
+            {
+                using var run = new CancellationTokenSource();
+                var progress = new PlanViewer.App.Helpers.CaptureProgressPanel(window, "Executing query...", run);
+                var tab = window.AddLoadingTab("Actual Plan", progress.Root, run);
+                run.Cancel();
+
+                var ended = window.EndCancelledCaptureAsync(tab, ran);
+                Dispatcher.UIThread.RunJobs();
+
+                Assert.True(ended.IsCompletedSuccessfully);
+                var said = window.OwnedWindows
+                    .SelectMany(w => w.GetLogicalDescendants().OfType<TextBlock>())
+                    .Any(t => t.Text == ActualPlanExecutor.CancelledRun);
+                Assert.Equal(ran, said);
+            }
+            finally
+            {
+                foreach (var dialog in window.OwnedWindows.ToList())
+                    dialog.Close();
+                ChromeTestCleanup.PutAway(window);
+            }
+        });
+    }
+
+    /* Each run waits on its own source, which the test ends. */
+    private static List<TaskCompletionSource<string?>> HoldRuns(QuerySessionControl session)
+    {
+        var held = new List<TaskCompletionSource<string?>>();
+        session.CapturePlan = (_, _, _, _, _, _, _) =>
+        {
+            held.Add(new TaskCompletionSource<string?>());
+            return held[^1].Task;
+        };
+        return held;
     }
 
     [Fact]

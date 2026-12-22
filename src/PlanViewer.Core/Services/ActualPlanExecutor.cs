@@ -26,8 +26,16 @@ namespace PlanViewer.Core.Services;
 /// </summary>
 public static class ActualPlanExecutor
 {
-    /// <summary>What the app and the CLI say when a script ends with a transaction still open.</summary>
-    public const string OpenTransactionRolledBack = "The script left a transaction open. It was rolled back.";
+    /// <summary>
+    /// What the app and the CLI say when a script ends with a transaction still open. It does not
+    /// say that the rollback is done: after a large change the server may still be rolling back,
+    /// and holding locks, for a while after the connection closes.
+    /// </summary>
+    public const string OpenTransactionRolledBack = "The script left a transaction open. Closing the connection rolls it back.";
+
+    /// <summary>What the app says when an actual plan run is cancelled.</summary>
+    public const string CancelledRun =
+        "The run was cancelled. Changes from finished batches and committed statements stay. An open transaction is rolled back.";
 
     /// <summary>
     /// Executes the given query text and captures the actual execution plan XML.
@@ -42,10 +50,12 @@ public static class ActualPlanExecutor
     /// <param name="cancellationToken">Cancellation token for user abort.</param>
     /// <param name="transactionRolledBack">Called when the script ran to its end with a transaction
     /// still open. The connection closes on return, which rolls it back.</param>
+    /// <param name="connected">Called when the connection is open, before anything is sent on it. A
+    /// run cancelled before that has changed nothing.</param>
     /// <returns>The actual execution plan XML, or null if no plan was captured.</returns>
     /// <exception cref="CaptureFailedException">A batch failed. It carries the plans captured
     /// before the failure.</exception>
-    public static async Task<string?> ExecuteForActualPlanAsync(
+    public static Task<string?> ExecuteForActualPlanAsync(
         string connectionString,
         string? databaseName,
         string queryText,
@@ -54,39 +64,89 @@ public static class ActualPlanExecutor
         bool isAzureSqlDb,
         int timeoutSeconds,
         CancellationToken cancellationToken,
-        Action? transactionRolledBack = null)
+        Action? transactionRolledBack = null,
+        Action? connected = null) =>
+        ExecuteOnAsync(text => new SqlConnection(text), connectionString, databaseName, queryText, planXml,
+            isolationLevel, isAzureSqlDb, timeoutSeconds, cancellationToken, transactionRolledBack, connected);
+
+    /// <summary>
+    /// <see cref="ExecuteForActualPlanAsync"/> on the connection that <paramref name="connect"/>
+    /// makes. A test passes one that records what it is sent.
+    /// </summary>
+    internal static async Task<string?> ExecuteOnAsync(
+        Func<string, DbConnection> connect,
+        string connectionString,
+        string? databaseName,
+        string queryText,
+        string? planXml,
+        string? isolationLevel,
+        bool isAzureSqlDb,
+        int timeoutSeconds,
+        CancellationToken cancellationToken,
+        Action? transactionRolledBack,
+        Action? connected = null)
     {
         /* The text is cut into batches at GO lines, because the server does not know GO. */
         var batches = BuildBatchScripts(queryText, databaseName, planXml, isolationLevel, isAzureSqlDb,
             out var sessionSettings);
         if (batches.Count == 0) return null; /* nothing but blanks and GO lines: nothing to run */
 
-        await using var connection = new SqlConnection(
+        await using var connection = connect(
             CaptureConnectionString(connectionString, databaseName, isAzureSqlDb));
         await connection.OpenAsync(cancellationToken);
+        connected?.Invoke();
 
         return await CaptureAsync(
             sessionSettings,
             batches,
             async text =>
             {
-                using var command = new SqlCommand(text, connection);
-                command.CommandTimeout = timeoutSeconds;
+                using var command = Command(connection, text, timeoutSeconds);
                 await command.ExecuteNonQueryAsync(cancellationToken);
             },
             (script, plans) => RunBatchAsync(connection, script, timeoutSeconds, plans, cancellationToken),
-            async () =>
-            {
-                using var disableCmd = new SqlCommand("SET STATISTICS XML OFF;", connection);
-                disableCmd.CommandTimeout = 5;
-                await disableCmd.ExecuteNonQueryAsync(cancellationToken);
-
-                using var countCmd = new SqlCommand("SELECT @@TRANCOUNT;", connection);
-                countCmd.CommandTimeout = 5;
-                return await countCmd.ExecuteScalarAsync(cancellationToken) as int?;
-            },
+            () => CountOpenTransactionsAsync(connection, cancellationToken),
             transactionRolledBack,
             cancellationToken);
+    }
+
+    private static DbCommand Command(DbConnection connection, string text, int timeoutSeconds)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = text;
+        command.CommandTimeout = timeoutSeconds;
+        return command;
+    }
+
+    /* A script can leave the session showing plans instead of running (SHOWPLAN), or parsing,
+       compiling or describing only (PARSEONLY, NOEXEC, FMTONLY). A SELECT then answers with no
+       number, and an open transaction would go unsaid. Each SHOWPLAN setting has to be a batch
+       of its own. STATISTICS XML goes off with the last of them. */
+    private static readonly string[] BeforeTheCount =
+    [
+        "SET SHOWPLAN_XML OFF;",
+        "SET SHOWPLAN_TEXT OFF;",
+        "SET SHOWPLAN_ALL OFF;",
+        "SET PARSEONLY OFF; SET NOEXEC OFF; SET FMTONLY OFF; SET STATISTICS XML OFF;",
+    ];
+
+    /* How many transactions the script left open. */
+    private static async Task<int?> CountOpenTransactionsAsync(
+        DbConnection connection, CancellationToken cancellationToken)
+    {
+        foreach (var setting in BeforeTheCount)
+        {
+            /* A setting that fails must not cost the count, which has a try of its own. */
+            try
+            {
+                using var command = Command(connection, setting, 5);
+                await command.ExecuteNonQueryAsync(cancellationToken);
+            }
+            catch (DbException) { }
+        }
+
+        using var count = Command(connection, "SELECT @@TRANCOUNT;", 5);
+        return await count.ExecuteScalarAsync(cancellationToken) as int?;
     }
 
     /// <summary>
@@ -157,7 +217,9 @@ public static class ActualPlanExecutor
                 },
                 cancellationToken);
         }
-        catch (Exception ex) when (ex is DbException or BatchExecutionException
+        /* Whatever ended the run, a connection that closed under the reader included, the plans
+           captured before it go with the failure. */
+        catch (Exception ex) when (ex is not (SessionSetupException or OperationCanceledException)
             && !cancellationToken.IsCancellationRequested)
         {
             var leftOpen = await LeftATransactionOpenAsync();
@@ -239,7 +301,8 @@ public static class ActualPlanExecutor
                     await run(batches[b].Script, i == 0);
                 }
             }
-            catch (DbException ex) when (batches.Count > 1 && !cancellationToken.IsCancellationRequested)
+            catch (Exception ex) when (batches.Count > 1 && ex is not OperationCanceledException
+                && !cancellationToken.IsCancellationRequested)
             {
                 throw new BatchExecutionException(b + 1, batches.Count, batches[b].Batch, ex);
             }
@@ -249,9 +312,12 @@ public static class ActualPlanExecutor
     /// <summary>
     /// Cuts the text into GO-separated batches and builds the script each one runs, and the
     /// <paramref name="sessionSettings"/> (USE, SET options) to send before them. The first batch
-    /// is wrapped in <c>sp_executesql</c> only when it needs parameters from the plan. The rest
-    /// run as written, less a PLAN PER VALUE hint, on the same connection, so SET options, temp tables and USE carry over
-    /// from the batches before. Every capture path, in the app and in the CLI, goes through here.
+    /// is wrapped in <c>sp_executesql</c> only when it needs parameters from the plan. The later
+    /// batches are sent as written, apart from a PLAN PER VALUE hint, which is taken out. They run
+    /// on the same connection, so SET options, temp tables and USE carry over from the batches
+    /// before. Every batch keeps its line breaks, so that a line number from the server counts
+    /// from the batch's first line in the text. Every capture path, in the app and in the CLI,
+    /// goes through here.
     /// </summary>
     internal static List<(SqlBatch Batch, string Script)> BuildBatchScripts(
         string queryText, string? databaseName, string? planXml, string? isolationLevel, bool isAzureSqlDb,
@@ -261,11 +327,15 @@ public static class ActualPlanExecutor
         var result = new List<(SqlBatch, string)>();
         foreach (var batch in SqlBatchSplitter.Split(queryText))
         {
-            var script = PlanPerValueHint.Remove(batch.Text, keepLines: true);
+            string script;
             if (result.Count == 0)
             {
                 (sessionSettings, script) = ReproScriptBuilder.BuildExecutionScripts(
                     batch.Text, databaseName, planXml, isolationLevel, isAzureSqlDb);
+            }
+            else
+            {
+                script = PlanPerValueHint.Remove(batch.Text, keepLines: true);
             }
             result.Add((batch, script));
         }
@@ -273,11 +343,10 @@ public static class ActualPlanExecutor
     }
 
     private static async Task RunBatchAsync(
-        SqlConnection connection, string script, int timeoutSeconds,
+        DbConnection connection, string script, int timeoutSeconds,
         List<string>? capturedPlanXmls, CancellationToken cancellationToken)
     {
-        using var command = new SqlCommand(script, connection);
-        command.CommandTimeout = timeoutSeconds;
+        using var command = Command(connection, script, timeoutSeconds);
 
         /* Wire cancellation token to SqlCommand.Cancel() for clean abort */
         await using var registration = cancellationToken.Register(() =>
