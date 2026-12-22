@@ -12,6 +12,7 @@ using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Microsoft.Data.SqlClient;
 using PlanViewer.App;
 using PlanViewer.App.Controls;
 using PlanViewer.App.Dialogs;
@@ -627,6 +628,119 @@ public class ConnectionDialogKeysAndStartTests
             Key(window, PhysicalKey.Escape);
 
             Assert.False(window.IsVisible);
+        });
+    }
+
+    [Fact]
+    public void AWindowsTabLeavesTheLoginFieldsEmptyAndAPickedSqlServerStillGetsItsLogin()
+    {
+        var credentials = new InMemoryCredentialService();
+        // A login this server had before it was saved with Windows authentication.
+        credentials.SaveCredential("alpha", "one", "p1");
+        credentials.SaveCredential("beta", "reader", "beta-password");
+        var alpha = Windows("alpha");
+
+        WithStore([alpha, Sql("beta")], () =>
+        {
+            var dialog = new ConnectionDialog(
+                new SessionCredentialService(credentials, "alpha", null), new ConnectionStore(),
+                currentConnection: alpha);
+            dialog.Show();
+            Dispatcher.UIThread.RunJobs();
+            var list = dialog.FindControl<ListBox>("ServerList")!;
+
+            dialog.FindControl<ComboBox>("AuthTypeBox")!.SelectedIndex = 1;
+            Assert.Equal("", Box(dialog, "LoginBox").Text);
+            Assert.Equal("", Box(dialog, "PasswordBox").Text);
+
+            list.SelectedItem = "beta";
+            Assert.Equal("reader", Box(dialog, "LoginBox").Text);
+            Assert.Equal("beta-password", Box(dialog, "PasswordBox").Text);
+
+            list.SelectedItem = "alpha";
+            Assert.Equal("", Box(dialog, "LoginBox").Text);
+            Assert.Equal("", Box(dialog, "PasswordBox").Text);
+            dialog.Close();
+        });
+    }
+
+    [Fact]
+    public void AWindowsTabWhoseServerHasSinceBeenSavedWithALoginGetsThatLogin()
+    {
+        var credentials = new InMemoryCredentialService();
+        credentials.SaveCredential("alpha", "two", "p2");
+
+        // Another tab has switched this server to SQL Server authentication.
+        WithStore([Sql("alpha")], () =>
+        {
+            var dialog = new ConnectionDialog(
+                new SessionCredentialService(credentials, "alpha", null), new ConnectionStore(),
+                currentConnection: Windows("alpha"));
+
+            Assert.Equal("two", Box(dialog, "LoginBox").Text);
+            Assert.Equal("p2", Box(dialog, "PasswordBox").Text);
+        });
+    }
+
+    [Theory]
+    [InlineData("anotherServer")]
+    [InlineData("typedDatabase")]
+    [InlineData("newList")]
+    public void TheDialogStillRecordsPicksAfterAListChangeThatThrew(string change)
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("alpha")], dialog =>
+        {
+            List<string> databases = ["master", "model", "Other"];
+            var picker = dialog.FindControl<ComboBox>("DatabaseBox")!;
+            dialog.SelectPreferredDatabase(databases, "alpha", null, false);
+
+            var broken = true;
+            picker.SelectionChanged += (_, _) =>
+            {
+                if (broken) throw new InvalidOperationException("broken list");
+            };
+            Assert.ThrowsAny<InvalidOperationException>(() =>
+            {
+                if (change == "anotherServer")
+                    Box(dialog, "ServerNameBox").Text = "beta";
+                else if (change == "typedDatabase")
+                    Box(dialog, "DatabaseInputBox").Text = "Mine";
+                else
+                    dialog.SelectPreferredDatabase(["model", "Other"], "alpha", "Other", true);
+            });
+            broken = false;
+
+            // No list the dialog writes comes in between: one that did not throw would reset the flag.
+            picker.ItemsSource ??= databases;
+            picker.SelectedIndex = -1;
+            picker.SelectedItem = "model";
+            // Typing a database name drops every selection but the user's own pick.
+            Box(dialog, "DatabaseInputBox").Text = "Elsewhere";
+
+            Assert.Equal("model", picker.SelectedItem);
+        });
+    }
+
+    [Fact]
+    public void QueryStoreForAnotherDatabaseAsksTheSameCheckAsTheButton()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var (window, session) = SessionHarness.NewSession();
+            Offline(session, () => { });
+            var asked = new List<string>();
+            session.QueryStoreEnabledFetcher = connectionString =>
+            {
+                asked.Add(connectionString);
+                return Task.FromResult<(bool, string?, bool)>((false, "OFF", false));
+            };
+            HeadlessUi.WaitFor(session.UseConnectionAsync(
+                Windows("tcp:127.0.0.1,1"), "master", ["master", "Other"]));
+
+            HeadlessUi.WaitFor(session.OpenQueryStoreForDatabaseAsync("Other"));
+
+            Assert.Equal("Other", new SqlConnectionStringBuilder(Assert.Single(asked)).InitialCatalog);
+            window.Close();
         });
     }
 

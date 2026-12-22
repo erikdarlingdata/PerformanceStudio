@@ -205,6 +205,25 @@ internal static class HeadlessUi
     }
 
     /// <summary>
+    /// Runs the UI's work until <paramref name="task"/> ends, then throws what it threw. A task
+    /// that never ends fails the test here instead of hanging the run.
+    /// </summary>
+    internal static void WaitFor(Task task, TimeSpan? deadline = null)
+    {
+        var limit = deadline ?? TimeSpan.FromSeconds(30);
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (!task.IsCompleted)
+        {
+            if (waited.Elapsed > limit)
+                Assert.Fail($"The task the test waits for did not finish within {limit.TotalSeconds} seconds.");
+            Dispatcher.UIThread.RunJobs();
+            System.Threading.Thread.Yield();
+        }
+
+        task.GetAwaiter().GetResult();
+    }
+
+    /// <summary>
     /// Runs one body on the UI thread and hands back whatever it threw rather than throwing here,
     /// so <see cref="Run"/> can decide which of two failures to report.
     ///

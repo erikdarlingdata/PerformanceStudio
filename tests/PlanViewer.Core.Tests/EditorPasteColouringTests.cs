@@ -149,9 +149,14 @@ public class EditorPasteColouringTests
             Assert.True(PumpUntil(window, () => MiscolouredLines(view).Count == 0), "no colours to start with");
 
             var highlighter = view.LineTransformers.OfType<TextMateColoringTransformer>().Single();
-            var model = (TMModel)typeof(TextMateColoringTransformer)
-                .GetField("_model", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(highlighter)!;
+            /* No public member of the installation or of the highlighter gives out the tokenizer's
+               model, so it is read from the highlighter's private field. */
+            var model = typeof(TextMateColoringTransformer)
+                .GetField("_model", BindingFlags.Instance | BindingFlags.NonPublic)
+                ?.GetValue(highlighter) as TMModel;
+            Assert.True(model != null,
+                "AvaloniaEdit.TextMate's TextMateColoringTransformer has no TMModel in a field named _model, "
+                + "which this test reads. Find where the library holds the model now.");
             var gate = new TokenizerGate();
             model.AddModelTokensChangedListener(gate);
             gate.Hold();
