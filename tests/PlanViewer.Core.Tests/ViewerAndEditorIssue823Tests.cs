@@ -101,7 +101,7 @@ public class ViewerAndEditorIssue823Tests
     {
         HeadlessUi.Run(() =>
         {
-            var viewer = Show(Load(Xml("eager_table_spool_plan.sqlplan")), 800);
+            var viewer = Show(Load(Xml("serially-parallel.sqlplan")), 1400);
             var scroll = Named<ScrollViewer>(viewer, "PlanScrollViewer");
             var (statement, node) = MiddleNode(viewer);
             Select(viewer, statement);
@@ -120,7 +120,7 @@ public class ViewerAndEditorIssue823Tests
     {
         HeadlessUi.Run(() =>
         {
-            var viewer = Show(Load(Xml("eager_table_spool_plan.sqlplan")), 800);
+            var viewer = Show(Load(Xml("serially-parallel.sqlplan")), 1400);
             var scroll = Named<ScrollViewer>(viewer, "PlanScrollViewer");
             var (statement, node) = MiddleNode(viewer);
             Select(viewer, statement);

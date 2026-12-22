@@ -85,7 +85,6 @@ public partial class PlanViewerControl : UserControl
         // An actual plan can have operator figures and no QueryTimeStats: it has no Elapsed or CPU rows.
         var isActual = PlanStatements.HasActualStats(statement);
         RuntimeSummaryTitle.Text = isActual ? "Runtime Summary" : "Predicted Runtime";
-        RuntimeSummaryEmpty.Text = isActual ? "No runtime stats in this plan" : "Estimated plan: no runtime stats";
 
         var hasSpillInTree = statement.RootNode != null && HasSpillInPlanTree(statement.RootNode);
 
@@ -219,6 +218,7 @@ public partial class PlanViewerControl : UserControl
         }
         else
         {
+            RuntimeSummaryEmpty.Text = isActual ? "No runtime stats in this plan" : "Estimated plan: no runtime stats";
             RuntimeSummaryEmpty.IsVisible = true;
         }
         SetInsightQuiet(RuntimeSummaryTitle, RuntimeSummaryAccent, grid.Children.Count == 0);
