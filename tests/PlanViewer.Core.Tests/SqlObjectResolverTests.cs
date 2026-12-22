@@ -5,6 +5,15 @@ namespace PlanViewer.Core.Tests;
 public class SqlObjectResolverTests
 {
     [Fact]
+    public void Resolve_InAStatementOnlySqlServer2025Accepts_FindsTheTable()
+    {
+        const string sql = "SELECT p.Id FROM dbo.Posts AS p WHERE REGEXP_LIKE(p.Title, 'index') AND p.Score > 1;";
+
+        Assert.Equal("Posts", SqlObjectResolver.Resolve(sql, sql.IndexOf("dbo.Posts"))?.ObjectName);
+        Assert.Contains(SqlObjectResolver.ResolveAll(sql), found => found.ObjectName == "Posts");
+    }
+
+    [Fact]
     public void Resolve_TableInSelect_ReturnsTable()
     {
         var sql = "SELECT * FROM dbo.Posts";

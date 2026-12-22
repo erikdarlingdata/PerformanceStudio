@@ -87,7 +87,7 @@ public static class SqlObjectResolver
 
     private static ResolvedSqlObject? ResolveParsed(string sqlText, int offset)
     {
-        var parser = new TSql160Parser(initialQuotedIdentifiers: true);
+        var parser = new TSql170Parser(initialQuotedIdentifiers: true);
 
         using var reader = new StringReader(sqlText);
         var fragment = parser.Parse(reader, out var errors);
@@ -115,7 +115,7 @@ public static class SqlObjectResolver
 
     private static IReadOnlyList<ResolvedSqlObject> ResolveAllParsed(string sqlText)
     {
-        var parser = new TSql160Parser(initialQuotedIdentifiers: true);
+        var parser = new TSql170Parser(initialQuotedIdentifiers: true);
 
         using var reader = new StringReader(sqlText);
         var fragment = parser.Parse(reader, out var errors);

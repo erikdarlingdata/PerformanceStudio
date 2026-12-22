@@ -29,7 +29,7 @@ public static class PlanPerValueHint
 
         /* The tokens keep string literals, comments and quoted names whole, so nothing inside one
            can look like the hint or unbalance a parenthesis. */
-        var tokens = new TSql160Parser(initialQuotedIdentifiers: true)
+        var tokens = new TSql170Parser(initialQuotedIdentifiers: true)
             .GetTokenStream(new StringReader(queryText), out var errors);
         if (errors.Count > 0) return queryText;
 
