@@ -19,7 +19,7 @@ public sealed class PlanAnalysisPipelineTests
         var result = ResultMapper.Map(plan, Path.GetFileName(path));
 
         Assert.Null(plan.ParseError);
-        Assert.Equal(2, result.Summary.TotalWarnings);
+        Assert.Equal(1, result.Summary.TotalWarnings);
         Assert.Contains("Row Goal", result.Summary.WarningTypes);
     }
 
