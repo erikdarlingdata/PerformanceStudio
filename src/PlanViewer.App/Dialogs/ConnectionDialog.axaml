@@ -100,33 +100,35 @@
             </StackPanel>
         </StackPanel>
 
-        <!-- Test Connection, status and Database take the room above the buttons. The DockPanel is
-             as high as its content, so Database follows the status, and a long status gets all
-             the room Database leaves and scrolls past it. -->
-        <DockPanel Grid.Row="7" VerticalAlignment="Top">
-        <StackPanel DockPanel.Dock="Bottom">
+        <!-- Test Connection, status and Database take the room above the buttons. The grid is as
+             high as its content, so Database follows the status, and a long status gets all the
+             room Database leaves and scrolls past it. Tab follows the order of the elements here,
+             so the status row comes first. -->
+        <Grid Grid.Row="7" VerticalAlignment="Top" RowDefinitions="*,Auto">
+        <!-- Test Connection + Status. The status sits beside the button, and shows whole lines. -->
+        <Grid Margin="0,0,0,12" ColumnDefinitions="Auto,*" ColumnSpacing="10">
+            <Button x:Name="TestButton" Content="Test Connection" Click="TestConnection_Click"
+                    Height="32" Padding="12,0" FontSize="12" VerticalAlignment="Top"
+                    Theme="{StaticResource AppButton}"/>
+            <controls:WholeLines Grid.Column="1" VerticalAlignment="Center">
+            <ScrollViewer x:Name="StatusScroll"
+                          HorizontalScrollBarVisibility="Disabled" AllowAutoHide="False">
+                <!-- Hidden while empty, so that Tab does not stop on nothing. -->
+                <SelectableTextBlock x:Name="StatusText" FontSize="12"
+                                     LineHeight="{x:Static controls:WholeLines.LineHeight}" TextWrapping="Wrap"
+                                     IsVisible="{Binding $self.Text, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                     Foreground="{DynamicResource ForegroundBrush}"/>
+            </ScrollViewer>
+            </controls:WholeLines>
+        </Grid>
+        <StackPanel Grid.Row="1">
             <TextBlock Text="Database" Foreground="{DynamicResource ForegroundBrush}"
                        FontSize="12" Margin="0,0,0,4"/>
             <ComboBox x:Name="DatabaseBox" Height="32" FontSize="13"
                       HorizontalAlignment="Stretch" Margin="0,0,0,12"
                       IsEnabled="False" PlaceholderText="Optional - Test Connection to browse databases"/>
         </StackPanel>
-        <!-- Test Connection + Status. The status sits beside the button, and shows whole lines. -->
-        <Grid Margin="0,0,0,12" ColumnDefinitions="Auto,*" ColumnSpacing="10">
-            <Button x:Name="TestButton" Content="Test Connection" Click="TestConnection_Click"
-                    Height="32" Padding="12,0" FontSize="12" VerticalAlignment="Top"
-                    Theme="{StaticResource AppButton}"/>
-            <controls:WholeLines Grid.Column="1" LineHeight="16" VerticalAlignment="Center">
-            <ScrollViewer x:Name="StatusScroll"
-                          HorizontalScrollBarVisibility="Disabled" AllowAutoHide="False">
-                <!-- Hidden while empty, so that Tab does not stop on nothing. -->
-                <SelectableTextBlock x:Name="StatusText" FontSize="12" LineHeight="16" TextWrapping="Wrap"
-                                     IsVisible="{Binding $self.Text, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
-                                     Foreground="{DynamicResource ForegroundBrush}"/>
-            </ScrollViewer>
-            </controls:WholeLines>
         </Grid>
-        </DockPanel>
 
         <!-- Buttons -->
         <StackPanel Grid.Row="8" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">

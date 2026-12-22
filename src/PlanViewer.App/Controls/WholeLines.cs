@@ -10,7 +10,8 @@ namespace PlanViewer.App.Controls;
 /// </summary>
 public sealed class WholeLines : Decorator
 {
-    public double LineHeight { get; set; } = 16;
+    /// <summary>The height of a line. The text inside sets its LineHeight to this.</summary>
+    public const double LineHeight = 16;
 
     protected override Size MeasureOverride(Size availableSize)
     {

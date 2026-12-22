@@ -532,15 +532,41 @@ public class ConnectionDialogKeysAndStartTests
             }
 
             // Database leaves the status all the room it does not use, in whole lines (#970).
-            Assert.Equal(0, scroll.Viewport.Height % 16, 3);
+            Assert.Equal(0, scroll.Viewport.Height % WholeLines.LineHeight, 3);
             var database = dialog.FindControl<ComboBox>("DatabaseBox")!;
             var databaseBottom = database.TranslatePoint(new Point(0, database.Bounds.Height), dialog)!.Value.Y;
             var connectTop = dialog.FindControl<Button>("ConnectButton")!.TranslatePoint(default, dialog)!.Value.Y;
             var spare = connectTop - databaseBottom - 12;
-            Assert.True(spare is >= -0.5 and < 16, $"{spare} left unused under the Database list");
+            Assert.True(spare >= -0.5 && spare < WholeLines.LineHeight, $"{spare} left unused under the Database list");
 
             status.SelectAll();
             Assert.Equal(message, status.SelectedText);
+        });
+    }
+
+    /// <summary>Database is under Test Connection on screen, so Tab reaches it before the buttons.</summary>
+    [Fact]
+    public void TabFromTestConnectionGoesToDatabaseBeforeTheButtons()
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("alpha")], dialog =>
+        {
+            var test = dialog.FindControl<Button>("TestButton")!;
+            var database = dialog.FindControl<ComboBox>("DatabaseBox")!;
+            Press(test);
+            dialog.UpdateLayout();
+            Assert.True(database.IsEnabled);
+            Assert.True(test.Focus());
+
+            // The status text takes a stop of its own on the way.
+            Key(dialog, PhysicalKey.Tab);
+            var focused = dialog.FocusManager!.GetFocusedElement();
+            if (focused == dialog.FindControl<SelectableTextBlock>("StatusText"))
+            {
+                Key(dialog, PhysicalKey.Tab);
+                focused = dialog.FocusManager!.GetFocusedElement();
+            }
+
+            Assert.Same(database, focused);
         });
     }
 
