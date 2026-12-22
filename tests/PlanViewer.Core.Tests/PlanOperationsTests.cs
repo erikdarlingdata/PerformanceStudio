@@ -195,7 +195,8 @@ public sealed class PlanOperationsTests
         Assert.True(result.Operators[0].EstimatedCost > 1);
         var costs = result.Operators.Select(item => item.EstimatedCost).ToList();
         Assert.Equal(costs.OrderByDescending(cost => cost), costs);
-        Assert.DoesNotContain(result.Operators, item => item.PhysicalOp == "Table Insert");
+        // The Table Insert of the statement costing 0.0147 used to take third place.
+        Assert.All(costs, cost => Assert.True(cost > 0.0147));
     }
 
     [Fact]
