@@ -272,7 +272,7 @@ public partial class QuerySessionControl : UserControl
                 return;
 
             await using var zoneCmd = new SqlCommand(ServerTimeZoneSql(edition, conn.ServerVersion), conn);
-            await using var zone = await zoneCmd.ExecuteReaderAsync();
+            await using var zone = await zoneCmd.ExecuteReaderAsync(CommandBehavior.SingleRow);
             if (await zone.ReadAsync())
                 target.UseTimeZone(ServerTimeZoneId(zone), DateTime.UtcNow);
         }

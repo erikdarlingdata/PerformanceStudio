@@ -99,6 +99,7 @@ public partial class QueryStoreGridControl : UserControl
     internal Func<string, CancellationToken, System.Threading.Tasks.Task<List<WaitCategoryTotal>>>? GlobalWaitsFetcher { get; set; }
     internal Func<IReadOnlyList<long>, IDictionary<long, double>?, CancellationToken,
         System.Threading.Tasks.Task<List<(long PlanId, WaitCategoryTotal Wait)>>>? PlanWaitsFetcher { get; set; }
+    internal Func<string, CancellationToken, System.Threading.Tasks.Task<List<WaitCategoryTimeSlice>>>? RibbonFetcher { get; set; }
 
     public QueryStoreGridControl(ServerConnection serverConnection, ICredentialService credentialService,
         ServerUtcOffset serverOffset, string initialDatabase, List<string> databases, bool supportsWaitStats = false)
@@ -345,8 +346,8 @@ public partial class QueryStoreGridControl : UserControl
 
         /* Query and plan ids (the Search by chips and the panel's id lists) belong to one database:
            the same number names another query, or none, in the next. Left on, the next fetch
-           searched the new database for ids from the old one and found nothing, under a chip that
-           still looked current. Hashes, module, text and the thresholds mean the same in every
+           would search the new database for ids from the old one and find nothing, under a chip that
+           still looks current. Hashes, module, text and the thresholds mean the same in every
            database and stay. */
         _serverFilterState.ClearDatabaseScoped();
         foreach (var kind in QueryStoreServerFilterState.DatabaseScopedKinds)
@@ -368,6 +369,7 @@ public partial class QueryStoreGridControl : UserControl
         _fetchCts.Dispose();
         _fetchCts = new CancellationTokenSource();
         WaitStatsProfile.SetLoading(false);
+        _failedWaitReads.Clear();
         return _fetchCts;
     }
 

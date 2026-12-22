@@ -62,8 +62,8 @@ public sealed class ServerUtcOffset
     }
 
     /// <summary>
-    /// Windows zone ids are letters, digits, spaces and <c>. + - ( )</c>, start with a letter or a
-    /// digit, and are far shorter than 64 characters. The id is the server's reply, and off Windows
+    /// Windows zone ids are letters, digits, spaces and <c>. + - ( )</c>, and start with a letter or a
+    /// digit. The cap is 64 characters, well above any of them. The id is the server's reply, and off Windows
     /// the lookup reads it as a name under the zone data folder, so anything that could be read as a
     /// path is turned away first.
     /// </summary>

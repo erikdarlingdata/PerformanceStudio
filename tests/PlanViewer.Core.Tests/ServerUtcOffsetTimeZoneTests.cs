@@ -107,6 +107,8 @@ public class ServerUtcOffsetTimeZoneTests
     [InlineData(".zone")]
     [InlineData("-zone")]
     [InlineData("(zone)")]
+    [InlineData("   ")] // blank
+    [InlineData("Pacific\u0001Standard Time")] // a control character that is not whitespace
     public void AnIdWithOtherCharactersIsNotLookedUp(string id)
     {
         var server = new ServerUtcOffset { Minutes = July };
@@ -126,7 +128,7 @@ public class ServerUtcOffsetTimeZoneTests
     [Theory]
     [InlineData(64, true)]
     [InlineData(65, false)]
-    public void AnIdLongerThan64CharactersIsNotLookedUp(int length, bool lookedUp)
+    public void AnIdIsLookedUpToACapOf64Characters(int length, bool lookedUp)
     {
         var asked = new List<string>();
 
@@ -150,6 +152,7 @@ public class ServerUtcOffsetTimeZoneTests
     [InlineData("UTC-11")]
     [InlineData("W. Europe Standard Time")]
     [InlineData("Russia Time Zone 3")]
+    [InlineData("Dateline Standard Time")]
     [InlineData("Pacific Standard Time\n")] // Trim takes the newline off before the check
     public void AWindowsZoneIdIsLookedUp(string id)
     {
@@ -207,8 +210,10 @@ public class ServerUtcOffsetTimeZoneTests
         var sql = QuerySessionControl.ServerTimeZoneSql(edition, version);
 
         var script = QueryStoreTimeWindowTests.Parse(sql);
-        Assert.Equal(function, sql.Contains("CURRENT_TIMEZONE_ID()", StringComparison.Ordinal));
-        Assert.Equal(!function, sql.Contains("xp_regread", StringComparison.Ordinal));
+        Assert.Equal(function, Collect<FunctionCall>(script)
+            .Any(c => c.FunctionName.Value == "CURRENT_TIMEZONE_ID"));
+        Assert.Equal(!function, Collect<ExecutableProcedureReference>(script)
+            .Any(p => p.ProcedureReference.ProcedureReference.Name.BaseIdentifier.Value == "xp_regread"));
 
         // Both batches give the reader the columns it asks for by name.
         Assert.Equal(new[] { "time_zone_id", "dynamic_daylight_time_disabled" },
@@ -275,10 +280,22 @@ public class ServerUtcOffsetTimeZoneTests
         Assert.Empty(Collect<ThrowStatement>(script));
         Assert.Empty(Collect<RaiseErrorStatement>(script));
 
+        // Each CATCH sets to NULL what its own read writes.
+        AssertSetsNull(outer.CatchStatements, Output(name, "TimeZoneKeyName"));
+        AssertSetsNull(inner.CatchStatements, Output(disabled, "DynamicDaylightTimeDisabled"));
+
         // The row gives back what each read wrote.
         Assert.Equal(
             new[] { Output(name, "TimeZoneKeyName"), Output(disabled, "DynamicDaylightTimeDisabled") },
             ResultColumns(script).Select(c => Assert.IsType<VariableReference>(c.Expression).Name));
+    }
+
+    /// <summary>The CATCH holds one statement, which sets that variable to NULL.</summary>
+    private static void AssertSetsNull(StatementList handler, string variable)
+    {
+        var set = Assert.IsType<SetVariableStatement>(Assert.Single(handler.Statements));
+        Assert.Equal(variable, set.Variable.Name);
+        Assert.IsType<NullLiteral>(set.Expression);
     }
 
     /// <summary>The variable that the read of one registry value writes to.</summary>
