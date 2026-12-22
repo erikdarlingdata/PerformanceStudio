@@ -70,8 +70,8 @@ public class QueryStoreGridDatabaseSwitchTests
 
                 Assert.Equal("B", grid.Database);
                 // The switch leaves nothing looking busy for a fetch it called off.
-                Assert.True(grid.FindControl<Button>("FetchButton")!.IsEnabled);
-                Assert.False(grid.FindControl<Control>("GridLoadingOverlay")!.IsVisible);
+                var idle = grid.FindControl<Button>("FetchButton")!.IsEnabled
+                    && !grid.FindControl<Control>("GridLoadingOverlay")!.IsVisible;
 
                 plans.SetResult(new List<QueryStorePlan> { Plan(1) });
                 Pump();
@@ -79,6 +79,7 @@ public class QueryStoreGridDatabaseSwitchTests
                 Assert.True(fetch.IsCompletedSuccessfully);
                 Assert.Empty(Rows(grid));
                 Assert.Empty(Visible(grid));
+                Assert.True(idle);
                 Assert.Equal("", grid.FindControl<TextBlock>("StatusText")!.Text);
             }
             finally
@@ -244,6 +245,9 @@ public class QueryStoreGridDatabaseSwitchTests
         SetField(grid, "_connectionString", NotAConnectionString);
         SetField(grid, "_groupByMode", QueryStoreGroupBy.None);
         grid.WaitCaptureCheck = (_, _) => Task.FromResult(false);
+        /* The constructor posts the first fetch. Run it now, or it lands in the middle of a test's
+           own steps and writes over what that test is about to read. */
+        Pump();
         return grid;
     }
 
