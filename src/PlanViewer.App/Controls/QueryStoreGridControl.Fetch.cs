@@ -544,7 +544,8 @@ public partial class QueryStoreGridControl : UserControl
                     // Build level-2 children (QueryId/PlanId)
                     var leafChildren = new List<QueryStoreRow>();
                     var leaves = grouped.LeafRows
-                        .Where(l => l.QueryHash == mid.QueryHash && l.QueryPlanHash == mid.QueryPlanHash)
+                        .Where(l => l.QueryHash == mid.QueryHash && l.QueryPlanHash == mid.QueryPlanHash
+                            && l.ModuleName == mid.ModuleName)
                         .ToList();
                     foreach (var leaf in leaves)
                     {

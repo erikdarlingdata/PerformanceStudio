@@ -466,7 +466,7 @@ SELECT query_hash, plan_hash, module_name,
 INTO #plan_hash_rows
 FROM ph WHERE rnum <= 5;
 
-/* Step 3: Top and bottom QueryId/PlanId per query_hash/plan_hash */
+/* Step 3: Top and bottom QueryId/PlanId per query_hash/plan_hash/module, the key of a step 2 row */
 ;WITH ranked AS (
     SELECT
         CONVERT(varchar(18), q.query_hash, 1) AS query_hash,
@@ -484,14 +484,19 @@ FROM ph WHERE rnum <= 5;
         ps.total_executions,
         ps.last_execution_time,
         ps.execution_type_desc,
-        ROW_NUMBER() OVER (PARTITION BY q.query_hash, p.query_plan_hash ORDER BY {planRank} DESC, ps.plan_id) AS rn_top,
-        ROW_NUMBER() OVER (PARTITION BY q.query_hash, p.query_plan_hash ORDER BY {planRank} ASC, ps.plan_id DESC) AS rn_bottom
+        ROW_NUMBER() OVER (PARTITION BY q.query_hash, p.query_plan_hash,
+            {ModuleLabelSql}
+            ORDER BY {planRank} DESC, ps.plan_id) AS rn_top,
+        ROW_NUMBER() OVER (PARTITION BY q.query_hash, p.query_plan_hash,
+            {ModuleLabelSql}
+            ORDER BY {planRank} ASC, ps.plan_id DESC) AS rn_bottom
     FROM #plan_stats ps
     JOIN sys.query_store_plan p ON ps.plan_id = p.plan_id
     JOIN sys.query_store_query q ON p.query_id = q.query_id
     WHERE EXISTS (SELECT 1 FROM #plan_hash_rows phr
                   WHERE phr.query_hash = CONVERT(varchar(18), q.query_hash, 1)
-                    AND phr.plan_hash = CONVERT(varchar(18), p.query_plan_hash, 1)){filterSql}
+                    AND phr.plan_hash = CONVERT(varchar(18), p.query_plan_hash, 1)
+                    AND phr.module_name = {ModuleLabelSql}){filterSql}
 )
 SELECT *
 into #ranked_light
