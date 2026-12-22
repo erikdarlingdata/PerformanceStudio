@@ -408,7 +408,7 @@ public static class QueryStoreCommand
             {
                 result.AddError(
                     $"Argument '{TerminalText.Safe(value)}' not recognized for {option.Name}. " +
-                    $"Use 0x and 16 hex digits, such as {ExampleHash}.");
+                    $"Use 16 hex digits, with or without 0x, such as {ExampleHash}.");
             }
         });
     }

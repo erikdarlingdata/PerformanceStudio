@@ -159,18 +159,39 @@ public sealed class PlanSessionManager : IPlanCatalog
         }
     }
 
-    public IReadOnlyList<PlanSessionSummary> GetAllSessions() =>
-        _sessions.Values.Select(session => new PlanSessionSummary
+    public int SessionCount => _sessions.Count;
+
+    public IReadOnlyList<PlanSessionSummary> GetAllSessions()
+    {
+        var sessions = _sessions.Values.ToList();
+        var labels = ReadLabels(sessions);
+        return sessions.Select((session, index) => new PlanSessionSummary
         {
             SessionId = session.SessionId,
-            Label = session.Label,
+            Label = labels[index],
             Source = session.Source,
             Server = session.ConnectionInfo,
-            Database = session.OriginDatabase ?? session.DatabaseName,
+            Database = session.ListedDatabase,
             StatementCount = session.StatementCount,
             WarningCount = session.WarningCount,
             CriticalWarningCount = session.CriticalWarningCount,
             MissingIndexCount = session.MissingIndexCount,
             HasActualStats = session.HasActualStats
         }).ToList();
+    }
+
+    /// <summary>
+    /// The sessions' names, all read in one visit to the UI thread so that a call waits for it once at
+    /// most. A UI thread that does not answer gives the names last read.
+    /// </summary>
+    internal static IReadOnlyList<string> ReadLabels(IReadOnlyList<PlanSession> sessions)
+    {
+        /* Only a plan in one of the app's tabs has a name to read there. */
+        if (sessions.All(session => session.LabelSource is null))
+            return sessions.Select(session => session.Label).ToList();
+
+        return UiThreadRead.TryRead(() => sessions.Select(session => session.Label).ToList(), out var labels)
+            ? labels
+            : sessions.Select(session => session.KeptLabel).ToList();
+    }
 }

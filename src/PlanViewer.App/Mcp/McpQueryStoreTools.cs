@@ -131,8 +131,8 @@ public sealed class McpQueryStoreTools
                 return $"Invalid order_by value '{McpHelpers.Truncate(order_by, 64)}'. " +
                     $"Must be one of: {string.Join(", ", QueryStoreService.OrderByValues)}.";
 
-            /* The query converts a hash to binary(8), and a value it cannot convert came back as a raw
-               SQL error (#941). */
+            /* The query converts a hash to binary(8), so a value it cannot convert is refused here, by
+               argument name (#941). */
             if (!string.IsNullOrWhiteSpace(query_hash))
             {
                 if (!QueryStoreFilter.TryNormalizeHash(query_hash, out var hash))

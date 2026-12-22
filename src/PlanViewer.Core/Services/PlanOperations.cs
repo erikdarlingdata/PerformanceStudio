@@ -857,7 +857,7 @@ public sealed class PlanOperations
         Label = session.Label,
         Source = session.Source,
         Server = session.ConnectionInfo,
-        Database = session.OriginDatabase ?? session.DatabaseName,
+        Database = session.ListedDatabase,
         StatementCount = session.StatementCount,
         WarningCount = session.WarningCount,
         CriticalWarningCount = session.CriticalWarningCount,

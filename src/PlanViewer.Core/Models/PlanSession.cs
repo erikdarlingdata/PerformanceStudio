@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Text.Json.Serialization;
 using PlanViewer.Core.Output;
+using PlanViewer.Core.Services;
 
 namespace PlanViewer.Core.Models;
 
@@ -27,6 +29,12 @@ public sealed class PlanSession
     /// thread asks for <see cref="Label"/>, so it must be safe to call from any thread.
     /// </summary>
     public Func<string?>? LabelSource { get; init; }
+
+    /// <summary>The name <see cref="LabelSource"/> read last, given without reading it again.</summary>
+    public Func<string?>? KeptLabelSource { get; init; }
+
+    /// <summary><see cref="Label"/> for a caller that must not wait for a new read.</summary>
+    internal string KeptLabel => KeptLabelSource?.Invoke() ?? _label;
     public required string Source { get; init; }
     public required ParsedPlan Plan { get; init; }
     public AnalysisResult? Analysis { get; init; }
@@ -41,6 +49,31 @@ public sealed class PlanSession
     /// Kept apart because a repro script takes the plan's own database before this one.
     /// </summary>
     public string? OriginDatabase { get; init; }
+
+    /// <summary>
+    /// The database the plan list names. It follows the repro script's choice: <see cref="DatabaseName"/>,
+    /// else the one the plan's object references name. A plan that names none has
+    /// <see cref="OriginDatabase"/>, and one that names several has none, as its script does.
+    /// </summary>
+    internal string? ListedDatabase
+    {
+        get
+        {
+            if (DatabaseName is not null)
+                return DatabaseName;
+
+            /* Parsed once: the plan XML does not change. */
+            var named = _namedDatabases ??= PlanDatabase.Names(RawPlanXml ?? Plan.RawXml);
+            return named.Count switch
+            {
+                0 => OriginDatabase,
+                1 => named[0],
+                _ => null,
+            };
+        }
+    }
+
+    private IReadOnlyList<string>? _namedDatabases;
     public int StatementCount { get; init; }
     public bool HasActualStats { get; init; }
     public int WarningCount { get; init; }
