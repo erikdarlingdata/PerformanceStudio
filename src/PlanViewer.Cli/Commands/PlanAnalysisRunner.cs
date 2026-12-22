@@ -1,5 +1,6 @@
 using System;
 using System.CommandLine;
+using System.CommandLine.Parsing;
 using System.IO;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -36,6 +37,48 @@ public static class PlanAnalysisRunner
         !string.IsNullOrWhiteSpace(plan.ParseError)
             ? $"Could not parse the plan XML: {plan.ParseError}"
             : PlanStatements.NoStatementsMessage(plan);
+
+    /// <summary>
+    /// The parser of a file or folder value. A value the platform takes for no path at all ("" anywhere,
+    /// spaces on Windows, as an unset variable in a script gives) is a parse error. Without this parser
+    /// System.CommandLine ends some of them in a stack trace.
+    /// </summary>
+    /// <param name="create">Makes the FileInfo or DirectoryInfo.</param>
+    /// <param name="name">The option or argument, as the message names it.</param>
+    public static Func<ArgumentResult, T?> PathParser<T>(Func<string, T> create, string name)
+        where T : FileSystemInfo =>
+        result =>
+        {
+            if (result.Tokens.Count == 0)
+                return null;
+            try
+            {
+                return create(result.Tokens[^1].Value);
+            }
+            catch (ArgumentException)
+            {
+                result.AddError($"{name} needs a path, and the value given is blank.");
+                return null;
+            }
+        };
+
+    /// <summary>
+    /// Creates the output directory. When it cannot, it writes one line that names the folder to
+    /// <paramref name="error"/> and returns false.
+    /// </summary>
+    public static bool TryCreateOutputDirectory(string outDir, TextWriter error)
+    {
+        try
+        {
+            Directory.CreateDirectory(outDir);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            error.WriteLine(TerminalText.Safe($"Could not create the output directory {outDir}: {ex.Message}"));
+            return false;
+        }
+    }
 
     /// <summary>
     /// Serializes an analysis result, and says what went wrong when the operator tree is too

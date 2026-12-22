@@ -637,7 +637,7 @@ pre.query-text, pre.text-output {
     private static void WriteFooter(StringBuilder sb)
     {
         var year = DateTime.Now.Year;
-        var date = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
+        var date = DateTime.Now.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
         sb.AppendLine("<div class=\"export-footer\">");
         sb.AppendLine($"<div>Exported {date} &mdash; <a href=\"https://github.com/erikdarlingdata/PerformanceStudio\">Performance Studio</a></div>");
         sb.AppendLine($"<div>Copyright &copy; 2019-{year} Darling Data</div>");
@@ -656,12 +656,7 @@ pre.query-text, pre.text-output {
             CollectNodeWarnings(child, warnings);
     }
 
-    private static string FormatKB(long kb)
-    {
-        if (kb < 1024) return $"{kb:N0} KB";
-        if (kb < 1024 * 1024) return $"{kb / 1024.0:N1} MB";
-        return $"{kb / (1024.0 * 1024.0):N2} GB";
-    }
+    private static string FormatKB(long kb) => TextFormatter.FormatMemoryGrantKB(kb);
 
     private static string Encode(string text) => HttpUtility.HtmlEncode(text);
 

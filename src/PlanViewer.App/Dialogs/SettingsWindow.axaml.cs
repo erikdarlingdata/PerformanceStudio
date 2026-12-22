@@ -9,6 +9,7 @@ using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Shapes;
 using Avalonia.Controls.Templates;
@@ -306,6 +307,7 @@ internal partial class SettingsWindow : Window
 			};
 			var textBox = new TextBox
 			{
+				[AutomationProperties.NameProperty] = $"Top database color {i + 1}",
 				Text = hex, Width = 100, Height = 28, FontSize = 12,
 				Foreground = (IBrush?)this.FindResource("ForegroundBrush") ?? Brushes.White
 			};
@@ -432,6 +434,7 @@ internal partial class SettingsWindow : Window
 		panel.Children.Add(enabledBox);
 
 		var portBox = CreateNumericUpDown(_mcpPort, 1024, 65535);
+		portBox.Width = 130; // five digits beside the two spinner buttons
 		var portBoxNote = OnNumberChanged(portBox, value => Commit(token, () => _mcpPort = value));
 		panel.Children.Add(CreateRow("Port", BesideNote(portBox, portBoxNote)));
 
@@ -537,6 +540,7 @@ internal partial class SettingsWindow : Window
 
 	private static void AddProxyRow(Grid grid, int row, string label, Control input)
 	{
+		AutomationProperties.SetName(input, "Proxy " + label.ToLowerInvariant());
 		var text = new TextBlock { Text = label, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
 		Grid.SetRow(text, row);
 		Grid.SetColumn(text, 0);
@@ -807,7 +811,8 @@ internal partial class SettingsWindow : Window
 		{
 			Header = "Value",
 			Width = new DataGridLength(1, DataGridLengthUnitType.Star),
-			MinWidth = 110,
+			// Room for the number of Indentation Size beside its two spinner buttons.
+			MinWidth = 124,
 		};
 		valueColumn.CellTemplate = new FuncDataTemplate<FormatOptionRow>((row, _) =>
 		{
@@ -818,6 +823,7 @@ internal partial class SettingsWindow : Window
 			{
 				var toggle = new ToggleSwitch
 				{
+					[AutomationProperties.NameProperty] = row.Name,
 					[!ToggleSwitch.IsCheckedProperty] = new Binding("BoolValue"),
 					Margin = new Thickness(4, 0),
 					VerticalAlignment = VerticalAlignment.Center,
@@ -828,6 +834,7 @@ internal partial class SettingsWindow : Window
 			{
 				var combo = new ComboBox
 				{
+					[AutomationProperties.NameProperty] = row.Name,
 					ItemsSource = row.ChoiceOptions,
 					[!ComboBox.SelectedItemProperty] = new Binding("CurrentValue"),
 					VerticalAlignment = VerticalAlignment.Center,
@@ -844,6 +851,7 @@ internal partial class SettingsWindow : Window
 			{
 				var tb = new TextBox
 				{
+					[AutomationProperties.NameProperty] = row.Name,
 					[!TextBox.TextProperty] = new Binding("CurrentValue"),
 					VerticalAlignment = VerticalAlignment.Center,
 					Margin = new Thickness(4, 0),
@@ -873,6 +881,7 @@ internal partial class SettingsWindow : Window
 				var toggle = new ToggleSwitch
 				{
 					IsChecked = row.DefaultBoolValue,
+					[AutomationProperties.NameProperty] = "Default for " + row.Name,
 					IsEnabled = false,
 					Margin = new Thickness(4, 0),
 					VerticalAlignment = VerticalAlignment.Center,
@@ -923,8 +932,14 @@ internal partial class SettingsWindow : Window
 		box.Height = double.NaN;
 		box.HorizontalAlignment = HorizontalAlignment.Stretch;
 		box.Margin = new Thickness(4, 0);
+		AutomationProperties.SetName(box, row.Name);
 		var note = OnNumberChanged(box, value => row.CurrentValue = value.ToString());
-		DockPanel.SetDock(note, Dock.Right);
+		note.HorizontalAlignment = HorizontalAlignment.Left;
+		// Under the box: beside it, the note took the room that the number needs. The line is there
+		// without the note too: a row that grew as the box was left moved the rows below it away
+		// from under the click that left it.
+		var noteLine = new Panel { MinHeight = 16, Children = { note } };
+		DockPanel.SetDock(noteLine, Dock.Bottom);
 
 		// Revert Format to Defaults sets the row, so the box follows it.
 		void Follow(object? sender, PropertyChangedEventArgs e)
@@ -935,7 +950,7 @@ internal partial class SettingsWindow : Window
 
 		box.AttachedToVisualTree += (_, _) => row.PropertyChanged += Follow;
 		box.DetachedFromVisualTree += (_, _) => row.PropertyChanged -= Follow;
-		return new DockPanel { Children = { note, box } };
+		return new DockPanel { Children = { noteLine, box } };
 	}
 
 	private static string SplitPascalCase(string name)
@@ -973,15 +988,12 @@ internal partial class SettingsWindow : Window
 
 	private static StackPanel CreateRow(string label, Control control)
 	{
-		return new StackPanel
-		{
-			Spacing = 4,
-			Children =
-			{
-				new TextBlock { Text = label, FontSize = 13 },
-				control
-			}
-		};
+		var text = new TextBlock { Text = label, FontSize = 13 };
+		// The label names the box or list under it for a screen reader; a number box has its note beside it.
+		var field = control is Panel { Children: [NumericUpDown number, ..] } ? number : control;
+		if (field is ComboBox or NumericUpDown)
+			AutomationProperties.SetLabeledBy(field, text);
+		return new StackPanel { Spacing = 4, Children = { text, control } };
 	}
 
 	private static ComboBox CreateTagComboBox((string Content, string Tag)[] options, string selectedTag)
@@ -1016,7 +1028,7 @@ internal partial class SettingsWindow : Window
 	/// typed, held to the maximum, or what the box had at focus while the text is empty, not a
 	/// number or below the minimum. Leaving the box, or Enter on such a text or one past the
 	/// maximum (which then does not save), shows the setting, a number below the minimum now the
-	/// minimum. Returns the note that states the limits.
+	/// minimum, with the note if that is not what was typed or the box was emptied. Returns the note that states the limits.
 	/// </summary>
 	private static TextBlock OnNumberChanged(NumericUpDown box, Action<int> apply)
 	{
@@ -1044,7 +1056,8 @@ internal partial class SettingsWindow : Window
 		void Settle()
 		{
 			// A note that is up stays: the box is left after an Enter has shown the limit.
-			var say = note.IsVisible || refused || past != null;
+			// An emptied box takes its old number back, which the note explains as it does the others.
+			var say = note.IsVisible || refused || past != null || box.Value == null;
 			var number = refused ? kept : past ?? box.Value ?? kept;
 			refused = false;
 			past = null;

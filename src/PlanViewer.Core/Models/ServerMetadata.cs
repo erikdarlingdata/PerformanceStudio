@@ -7,6 +7,9 @@ public class ServerMetadata
     /// <summary>What every screen and report prints for a value that was tried and not read.</summary>
     public const string NotReadNote = "could not be read";
 
+    /// <summary>What they print for the database when the server has no row for it.</summary>
+    public const string NotAvailableNote = "not available";
+
     // Instance
     public string? ServerName { get; set; }
     public string? ProductVersion { get; set; }
@@ -54,6 +57,8 @@ public class ServerMetadata
 
 public class DatabaseMetadata
 {
+    /// <summary>The server returned no row for the database, so nothing below it is known.</summary>
+    public bool Unavailable { get; set; }
     public string Name { get; set; } = "";
     public int CompatibilityLevel { get; set; }
     public string CollationName { get; set; } = "";

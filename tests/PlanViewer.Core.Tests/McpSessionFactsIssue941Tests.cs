@@ -33,7 +33,8 @@ public class McpSessionFactsIssue941Tests
     private static readonly string[] ActualNumbers =
     [
         "actual_rows", "actual_elapsed_ms", "actual_cpu_ms", "own_elapsed_ms", "own_cpu_ms",
-        "logical_reads", "physical_reads",
+        "logical_reads", "physical_reads", "read_aheads",
+        "lob_logical_reads", "lob_physical_reads", "lob_read_aheads",
     ];
 
     [Fact]
@@ -56,6 +57,15 @@ public class McpSessionFactsIssue941Tests
 
         Assert.Contains(operators, op => op.GetProperty("physical_reads") is { ValueKind: JsonValueKind.Number } reads
             && reads.GetInt64() == 0);
+    }
+
+    [Fact]
+    public void ReadAheadsAreListedBesidePhysicalReads()
+    {
+        var operators = ExpensiveOperators("memory_grant_wait_plan.sqlplan");
+
+        Assert.Contains(operators, op => op.GetProperty("read_aheads") is { ValueKind: JsonValueKind.Number } reads
+            && reads.GetInt64() > 0);
     }
 
     [Fact]

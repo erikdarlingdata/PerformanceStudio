@@ -329,6 +329,7 @@ public partial class QuerySessionControl : UserControl
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center
         };
+        Avalonia.Automation.AutomationProperties.SetName(detachBtn, "Open in a window");
         Avalonia.Controls.ToolTip.SetTip(detachBtn, "Detach to Window");
 
         var tab = CreateSubTab(label, control, detachBtn);

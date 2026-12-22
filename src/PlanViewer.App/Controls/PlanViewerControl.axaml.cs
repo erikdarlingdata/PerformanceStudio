@@ -288,6 +288,8 @@ public partial class PlanViewerControl : UserControl
             if (_insightsFitPending && e.NewSize.Height > 0)
                 ApplyInsightsFit(e.NewSize.Height);
         };
+        // The minimap is drawn to its canvas's size: when it first gets one, and as a drag resizes it.
+        MinimapCanvas.SizeChanged += (_, _) => RenderMinimap();
         InsightsExpander.PropertyChanged += (_, e) =>
         {
             if (e.Property == Expander.IsExpandedProperty && !_applyingInsightsFit)

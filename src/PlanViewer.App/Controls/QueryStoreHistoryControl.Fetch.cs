@@ -238,6 +238,6 @@ public partial class QueryStoreHistoryControl : UserControl
 	internal static string FormatHistoryStatus(int intervals, int plans, long totalExecutions, DateTime first, DateTime last) =>
 		$"{intervals} {(intervals == 1 ? "interval" : "intervals")}, {plans} {(plans == 1 ? "plan" : "plans")}, " +
 		$"{totalExecutions:N0} total {(totalExecutions == 1 ? "execution" : "executions")} | " +
-		$"{first:MM/dd HH:mm} to {last:MM/dd HH:mm}";
+		$"{first.ToString("MM/dd HH:mm", TimeDisplayHelper.Culture)} to {last.ToString("MM/dd HH:mm", TimeDisplayHelper.Culture)}";
 
 }

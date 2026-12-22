@@ -53,6 +53,8 @@ public static class ActualPlanExecutor
     /// <param name="connected">Called when the connection is open, before anything is sent on it. A
     /// run cancelled before that has changed nothing.</param>
     /// <returns>The actual execution plan XML, or null if no plan was captured.</returns>
+    /// <exception cref="InvalidOperationException">No plan was captured, and a result shaped like
+    /// one was skipped because of its column name. The message gives the name.</exception>
     /// <exception cref="CaptureFailedException">A batch failed. It carries the plans captured
     /// before the failure.</exception>
     public static Task<string?> ExecuteForActualPlanAsync(
@@ -96,7 +98,10 @@ public static class ActualPlanExecutor
         await connection.OpenAsync(cancellationToken);
         connected?.Invoke();
 
-        return await CaptureAsync(
+        /* Column names of results that held showplan XML and were not taken for plans. */
+        var otherNames = new List<string>();
+        var leftOpen = false;
+        var captured = await CaptureAsync(
             sessionSettings,
             batches,
             async text =>
@@ -104,10 +109,29 @@ public static class ActualPlanExecutor
                 using var command = Command(connection, text, timeoutSeconds);
                 await command.ExecuteNonQueryAsync(cancellationToken);
             },
-            (script, plans) => RunBatchAsync(connection, script, timeoutSeconds, plans, cancellationToken),
+            (script, plans) => RunBatchAsync(connection, script, timeoutSeconds, plans, otherNames, cancellationToken),
             () => CountOpenTransactionsAsync(connection, cancellationToken),
-            transactionLeftOpen,
+            () =>
+            {
+                leftOpen = true;
+                transactionLeftOpen?.Invoke();
+            },
             cancellationToken);
+
+        if (captured == null && otherNames.Count > 0)
+            throw new InvalidOperationException(NotTakenForAPlan(otherNames[0], leftOpen));
+
+        return captured;
+    }
+
+    /* Why there is no plan, when a result looked like one. A server that names the column of its
+       plans differently would otherwise give "no plan" with no reason. */
+    internal static string NotTakenForAPlan(string columnName, bool leftOpen)
+    {
+        var named = columnName.Length == 0 ? "has no name" : $"is named \"{columnName}\"";
+        return $"No plan captured. A result holding showplan XML was not taken for one: its column {named}, "
+            + $"and a plan's column is named \"{PlanColumnName}\"."
+            + (leftOpen ? " " + OpenTransactionRollsBack : "");
     }
 
     private static DbCommand Command(DbConnection connection, string text, int timeoutSeconds)
@@ -344,7 +368,7 @@ public static class ActualPlanExecutor
 
     private static async Task RunBatchAsync(
         DbConnection connection, string script, int timeoutSeconds,
-        List<string>? capturedPlanXmls, CancellationToken cancellationToken)
+        List<string>? capturedPlanXmls, List<string> otherNames, CancellationToken cancellationToken)
     {
         using var command = Command(connection, script, timeoutSeconds);
 
@@ -355,7 +379,7 @@ public static class ActualPlanExecutor
         });
 
         using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        await ReadResultSetsAsync(reader, capturedPlanXmls, cancellationToken);
+        await ReadResultSetsAsync(reader, capturedPlanXmls, cancellationToken, otherNames);
     }
 
     /* The names SqlClient gives the columns whose values are not text. Reading one of these can
@@ -371,10 +395,20 @@ public static class ActualPlanExecutor
             or "timestamp" or "tinyint" or "udt" or "uniqueidentifier" or "varbinary" or "vector");
 
     /// <summary>
+    /// The name the server gives the column of a plan result set, with SET STATISTICS XML as with
+    /// SET SHOWPLAN_XML. A query can return showplan XML of its own, such as one that reads
+    /// sys.dm_exec_query_plan, so the text alone does not say that a result is a plan of this run.
+    /// </summary>
+    internal const string PlanColumnName = "Microsoft SQL Server 2005 XML Showplan";
+
+    /// <summary>
     /// Reads every result set of a batch, keeping the plan XML ones and discarding the data.
+    /// <paramref name="otherNames"/> gets the column name of each result that is shaped like a plan,
+    /// one row of showplan XML in one column, and has another name.
     /// </summary>
     internal static async Task ReadResultSetsAsync(
-        DbDataReader reader, List<string>? capturedPlanXmls, CancellationToken cancellationToken)
+        DbDataReader reader, List<string>? capturedPlanXmls, CancellationToken cancellationToken,
+        List<string>? otherNames = null)
     {
         /* Iterate all result sets. SET STATISTICS XML ON causes SQL Server to
            append a plan XML result set after each statement's data result set.
@@ -386,16 +420,21 @@ public static class ActualPlanExecutor
             if (reader.FieldCount == 1 && CanHoldPlanXml(reader.GetDataTypeName(0))
                 && await reader.ReadAsync(cancellationToken))
             {
+                var name = reader.GetName(0);
                 var value = reader.GetValue(0)?.ToString();
-                if (value != null && value.TrimStart().StartsWith("<ShowPlanXML", StringComparison.Ordinal))
+                var isShowPlan = value != null && value.TrimStart().StartsWith("<ShowPlanXML", StringComparison.Ordinal);
+                if (isShowPlan && name == PlanColumnName)
                 {
                     /* This is a plan XML result set — capture it */
-                    capturedPlanXmls?.Add(value);
+                    capturedPlanXmls?.Add(value!);
                 }
                 else
                 {
                     /* Data result set — consume and discard remaining rows */
-                    while (await reader.ReadAsync(cancellationToken)) { }
+                    var rows = 1;
+                    while (await reader.ReadAsync(cancellationToken)) rows++;
+                    if (isShowPlan && rows == 1)
+                        otherNames?.Add(name);
                 }
             }
             else

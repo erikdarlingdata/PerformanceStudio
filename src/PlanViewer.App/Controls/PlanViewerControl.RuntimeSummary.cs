@@ -292,7 +292,9 @@ public partial class PlanViewerControl : UserControl
         AddRow("Max memory", $"{m.MaxServerMemoryMB:N0} MB");
 
         // Database
-        if (m.Database != null)
+        if (m.Database is { Unavailable: true })
+            AddRow("Database", ServerMetadata.NotAvailableNote);
+        else if (m.Database != null)
             AddRow("Database", $"{m.Database.Name} (compat {m.Database.CompatibilityLevel})");
         if (m.Database?.ScopedConfigsUnavailable == true)
             AddRow("Scoped configs", ServerMetadata.NotReadNote);

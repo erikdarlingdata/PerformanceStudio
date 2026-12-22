@@ -111,7 +111,7 @@ internal static class SettingsFileStore
     {
         try
         {
-            var stamped = $"{path}.bad-{DateTime.UtcNow:yyyyMMddHHmmssfff}";
+            var stamped = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{path}.bad-{DateTime.UtcNow:yyyyMMddHHmmssfff}");
             var quarantined = stamped;
             for (var n = 1; File.Exists(quarantined); n++)
                 quarantined = $"{stamped}-{n}";

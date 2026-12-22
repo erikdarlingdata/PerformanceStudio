@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient;
@@ -116,8 +117,6 @@ FROM sys.database_query_store_options;";
     {
         var (sql, parameters) = BuildTopPlansSql(topN, orderBy, hoursBack, filter, startUtc, endUtc);
 
-        var plans = new List<QueryStorePlan>();
-
         await using var conn = new SqlConnection(connectionString);
         await conn.OpenAsync(ct);
         await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 120 };
@@ -125,11 +124,20 @@ FROM sys.database_query_store_options;";
             cmd.Parameters.Add(p);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
 
+        return await ReadTopPlansAsync(reader, ct);
+    }
+
+    /// <summary>
+    /// The rows of the top-plans batch. A row whose plan XML is NULL stays, with its numbers and an
+    /// empty <see cref="QueryStorePlan.PlanXml"/>: the server has already counted it in the top N.
+    /// </summary>
+    internal static async Task<List<QueryStorePlan>> ReadTopPlansAsync(DbDataReader reader, CancellationToken ct)
+    {
+        var plans = new List<QueryStorePlan>();
+
         while (await reader.ReadAsync(ct))
         {
-            var planXml = reader.IsDBNull(3) ? null : reader.GetString(3);
-            if (string.IsNullOrEmpty(planXml))
-                continue;
+            var planXml = reader.IsDBNull(3) ? "" : reader.GetString(3);
 
             plans.Add(new QueryStorePlan
             {

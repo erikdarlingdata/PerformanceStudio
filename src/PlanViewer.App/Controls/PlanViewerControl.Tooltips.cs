@@ -89,7 +89,9 @@ public partial class PlanViewerControl : UserControl
         }
 
         // Actual I/O
-        if (node.HasActualStats && (node.ActualLogicalReads > 0 || node.ActualPhysicalReads > 0))
+        // A columnstore scan can have LOB reads and no others.
+        if (node.HasActualStats && (node.ActualLogicalReads > 0 || node.ActualPhysicalReads > 0
+            || node.ActualLobLogicalReads > 0 || node.ActualLobPhysicalReads > 0 || node.ActualLobReadAheads > 0))
         {
             AddTooltipSection(stack, "Actual I/O");
             AddTooltipRow(stack, "Logical Reads", $"{node.ActualLogicalReads:N0}");
@@ -99,6 +101,12 @@ public partial class PlanViewerControl : UserControl
                 AddTooltipRow(stack, "Scans", $"{node.ActualScans:N0}");
             if (node.ActualReadAheads > 0)
                 AddTooltipRow(stack, "Read-Aheads", $"{node.ActualReadAheads:N0}");
+            if (node.ActualLobLogicalReads > 0)
+                AddTooltipRow(stack, "LOB Logical Reads", $"{node.ActualLobLogicalReads:N0}");
+            if (node.ActualLobPhysicalReads > 0)
+                AddTooltipRow(stack, "LOB Physical Reads", $"{node.ActualLobPhysicalReads:N0}");
+            if (node.ActualLobReadAheads > 0)
+                AddTooltipRow(stack, "LOB Read-Aheads", $"{node.ActualLobReadAheads:N0}");
         }
 
         // Actual timing

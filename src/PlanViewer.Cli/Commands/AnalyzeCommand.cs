@@ -24,7 +24,8 @@ public static class AnalyzeCommand
         var fileArg = new Argument<FileInfo?>("file")
         {
             Description = "Path to a .sqlplan file, .sql file, or directory of .sql files",
-            Arity = ArgumentArity.ZeroOrOne
+            Arity = ArgumentArity.ZeroOrOne,
+            CustomParser = PlanAnalysisRunner.PathParser(static path => new FileInfo(path), "file")
         };
 
         var stdinOption = new Option<bool>("--stdin")
@@ -64,7 +65,8 @@ public static class AnalyzeCommand
 
         var outputDirOption = new Option<DirectoryInfo?>("--output-dir")
         {
-            Description = "Directory for output files (default: current directory)"
+            Description = "Directory for output files (default: current directory)",
+            CustomParser = PlanAnalysisRunner.PathParser(static path => new DirectoryInfo(path), "--output-dir")
         };
 
         var estimatedOption = new Option<bool>("--estimated")
@@ -160,9 +162,13 @@ public static class AnalyzeCommand
                 return;
             }
 
+            // A .sqlplan file is only read, so it needs no .env file and no password, with --server or without.
+            var savedPlan = string.IsNullOrEmpty(query) && file is { Exists: true }
+                && file.Extension.Equals(".sqlplan", StringComparison.OrdinalIgnoreCase);
+
             // Load .env file if present (CLI args take precedence). A saved plan or plan XML on stdin needs no
             // server, so a .env file is not read for it unless --server was given on the command line.
-            var env = server == null &&
+            var env = savedPlan || server == null &&
                       ConnectionHelper.PlanInputNeedsNoServer(file, stdin, query, passwordStdin, Console.IsInputRedirected)
                 ? EnvFile.None
                 : ConnectionHelper.LoadEnvFile();
@@ -180,10 +186,11 @@ public static class AnalyzeCommand
 
             // Resolve password from --password-stdin, --password, or PLANVIEW_PASSWORD
             // (in that order). --stdin for plan XML conflicts with --password-stdin.
-            if (!PasswordResolver.TryResolve(
+            string? password = null;
+            if (!savedPlan && !PasswordResolver.TryResolve(
                     passwordInline, passwordStdin, stdin,
                     () => CliConnectionResolver.UsesPassword(auth) ? env.PasswordFor(settings) : null,
-                    out var password))
+                    out password))
             {
                 Environment.ExitCode = 1;
                 return;
@@ -406,6 +413,15 @@ public static class AnalyzeCommand
         ICredentialService? credentialService, string? login, string? password,
         AnalyzerConfig analyzerConfig)
     {
+        // A saved plan is only read, so it needs no database, login or output directory. The caller has
+        // read no .env file and no password for it.
+        if (string.IsNullOrEmpty(query) && fileOrDir is { Exists: true }
+            && fileOrDir.Extension.Equals(".sqlplan", StringComparison.OrdinalIgnoreCase))
+        {
+            await RunAsync(fileOrDir, false, outputFormat, compact, warningsOnly, analyzerConfig);
+            return;
+        }
+
         if (timeout < 0)
         {
             Console.Error.WriteLine("--timeout must be >= 0");
@@ -489,12 +505,6 @@ public static class AnalyzeCommand
         else if (fileOrDir.Exists)
         {
             var ext = fileOrDir.Extension.ToLowerInvariant();
-            if (ext == ".sqlplan")
-            {
-                // Redirect to existing file analysis path
-                await RunAsync(fileOrDir, false, outputFormat, compact, warningsOnly, analyzerConfig);
-                return;
-            }
             if (ext != ".sql")
             {
                 Console.Error.WriteLine(TerminalText.Safe(
@@ -525,7 +535,11 @@ public static class AnalyzeCommand
 
         // Resolve output directory
         var outDir = outputDir?.FullName ?? Directory.GetCurrentDirectory();
-        Directory.CreateDirectory(outDir);
+        if (!PlanAnalysisRunner.TryCreateOutputDirectory(outDir, Console.Error))
+        {
+            Environment.ExitCode = 1;
+            return;
+        }
 
         var isAzure = CliConnectionResolver.IsAzureSqlDb(server);
         var planType = estimated ? "estimated" : "actual";
@@ -545,62 +559,19 @@ public static class AnalyzeCommand
             var (name, sqlText) = sqlInputs[i];
             var label = total > 1 ? $"[{i + 1}/{total}] {name}" : name;
 
-            try
-            {
-                Console.Error.Write($"{TerminalText.Safe(label)} ... ");
-                var sw = Stopwatch.StartNew();
-
-                // Capture plan
-                string? planXml;
-                var leftOpen = false;
-                if (estimated)
-                {
-                    planXml = await EstimatedPlanExecutor.GetEstimatedPlanAsync(
-                        connectionString, database, sqlText, timeout);
-                }
-                else
-                {
-                    planXml = await ActualPlanExecutor.ExecuteForActualPlanAsync(
+            var succeeded = await CaptureAndWriteAsync(
+                name, label, sqlText,
+                leftOpen => estimated
+                    ? EstimatedPlanExecutor.GetEstimatedPlanAsync(connectionString, database, sqlText, timeout)
+                    : ActualPlanExecutor.ExecuteForActualPlanAsync(
                         connectionString, database, sqlText,
                         planXml: null, isolationLevel: null,
                         isAzureSqlDb: isAzure, timeoutSeconds: timeout,
                         CancellationToken.None,
-                        transactionLeftOpen: () => leftOpen = true);
-                }
-
-                sw.Stop();
-
-                if (string.IsNullOrEmpty(planXml))
-                {
-                    Console.Error.WriteLine($"NO PLAN ({sw.Elapsed.TotalSeconds:F1}s)");
-                    if (leftOpen) Console.Error.WriteLine(ActualPlanExecutor.OpenTransactionRollsBack);
-                    errors++;
-                    continue;
-                }
-
-                // Write .sqlplan file
-                var planPath = Path.Combine(outDir, $"{name}.sqlplan");
-                await File.WriteAllTextAsync(planPath, planXml);
-
-                /* Parse, analyze, map result. This path just executed sqlText itself, so a
-                   single-statement query past the showplan cap gets its full text in the output
-                   instead of the plan's 4,000-character stub (#502). */
-                var plan = PlanAnalysisRunner.Analyze(planXml, analyzerConfig, serverMetadata);
-                if (PlanAnalysisRunner.ParseFailure(plan) is { } parseFailure)
-                    throw new InvalidOperationException(parseFailure);
-                var result = ResultMapper.Map(plan, $"{name}.sql", capturedQueryText: sqlText);
-
-                await PlanAnalysisRunner.WriteResultFilesAsync(
-                    result, outDir, name, outputFormat, compact ? CompactJsonOptions : JsonOptions, warningsOnly);
-
-                Console.Error.WriteLine($"OK ({sw.Elapsed.TotalSeconds:F1}s)");
-                if (leftOpen) Console.Error.WriteLine(ActualPlanExecutor.OpenTransactionRollsBack);
-            }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine(DescribeFailure(ex));
+                        transactionLeftOpen: leftOpen),
+                outDir, outputFormat, compact, warningsOnly, analyzerConfig, serverMetadata, Console.Error);
+            if (!succeeded)
                 errors++;
-            }
         }
 
         // Summary
@@ -613,6 +584,104 @@ public static class AnalyzeCommand
 
         if (errors > 0)
             Environment.ExitCode = 1;
+    }
+
+    /// <summary>
+    /// Captures the plan of one SQL input and writes its .sqlplan and analysis files. A run that fails
+    /// after it captured plans writes those the same way, and says so on <paramref name="error"/>.
+    /// </summary>
+    /// <param name="capture">Runs the SQL and returns the plan XML. It calls the action it is given when
+    /// the script leaves a transaction open.</param>
+    /// <returns>False when the input failed.</returns>
+    internal static async Task<bool> CaptureAndWriteAsync(
+        string name, string label, string sqlText, Func<Action, Task<string?>> capture,
+        string outDir, string outputFormat, bool compact, bool warningsOnly,
+        AnalyzerConfig analyzerConfig, ServerMetadata? serverMetadata, TextWriter error)
+    {
+        var planPath = Path.Combine(outDir, $"{name}.sqlplan");
+        var planWritten = false;
+        var succeeded = false;
+
+        /* The files this input can write, as they were before it ran. One that is still so after a
+           failure is from an earlier run, and could be taken for the output of this one. */
+        var earlier = new[] { planPath, Path.Combine(outDir, $"{name}.analysis.json"), Path.Combine(outDir, $"{name}.analysis.txt") }
+            .Where(File.Exists)
+            .Select(path => (Name: path, Written: File.GetLastWriteTimeUtc(path)))
+            .ToList();
+
+        // Writes the .sqlplan file and the analysis files, and returns how many statements the plan has.
+        async Task<int> WriteFilesAsync(string planXml, string? capturedQueryText)
+        {
+            await File.WriteAllTextAsync(planPath, planXml);
+            planWritten = true;
+
+            var plan = PlanAnalysisRunner.Analyze(planXml, analyzerConfig, serverMetadata);
+            if (PlanAnalysisRunner.ParseFailure(plan) is { } parseFailure)
+                throw new InvalidOperationException(parseFailure);
+            var result = ResultMapper.Map(plan, $"{name}.sql", capturedQueryText: capturedQueryText);
+            var statements = result.Summary.TotalStatements;
+
+            await PlanAnalysisRunner.WriteResultFilesAsync(
+                result, outDir, name, outputFormat, compact ? CompactJsonOptions : JsonOptions, warningsOnly);
+            return statements;
+        }
+
+        try
+        {
+            error.Write($"{TerminalText.Safe(label)} ... ");
+            var sw = Stopwatch.StartNew();
+            var leftOpen = false;
+            var planXml = await capture(() => leftOpen = true);
+            sw.Stop();
+
+            if (string.IsNullOrEmpty(planXml))
+            {
+                error.WriteLine($"NO PLAN ({sw.Elapsed.TotalSeconds:F1}s)");
+                if (leftOpen) error.WriteLine(ActualPlanExecutor.OpenTransactionRollsBack);
+                return false;
+            }
+
+            /* This path just executed sqlText itself, so a single-statement query past the showplan
+               cap gets its full text in the output instead of the plan's 4,000-character stub (#502). */
+            await WriteFilesAsync(planXml, sqlText);
+
+            error.WriteLine($"OK ({sw.Elapsed.TotalSeconds:F1}s)");
+            if (leftOpen) error.WriteLine(ActualPlanExecutor.OpenTransactionRollsBack);
+            return succeeded = true;
+        }
+        catch (CaptureFailedException ex) when (ex.PlanXml != null)
+        {
+            error.WriteLine(DescribeFailure(ex));
+            try
+            {
+                /* No captured text: it is the whole script, and these plans are only part of its run. */
+                var kept = await WriteFilesAsync(ex.PlanXml, capturedQueryText: null);
+                error.WriteLine(TerminalText.Safe(
+                    $"Kept {kept} {(kept == 1 ? "plan" : "plans")} from before the failure: {planPath}"));
+            }
+            catch (Exception writeError)
+            {
+                error.WriteLine(
+                    $"Could not write all the files for the plans from before the failure: {TerminalText.Safe(writeError.Message)}");
+                if (planWritten) error.WriteLine(TerminalText.Safe($"The plans are in {planPath}"));
+            }
+            return false;
+        }
+        catch (Exception ex)
+        {
+            error.WriteLine(DescribeFailure(ex));
+            return false;
+        }
+        finally
+        {
+            var left = succeeded
+                ? []
+                : earlier.Where(f => File.Exists(f.Name) && File.GetLastWriteTimeUtc(f.Name) == f.Written)
+                    .Select(f => f.Name)
+                    .ToList();
+            if (left.Count > 0)
+                error.WriteLine(TerminalText.Safe($"Left from an earlier run, not replaced: {string.Join(", ", left)}"));
+        }
     }
 
     /// <summary>

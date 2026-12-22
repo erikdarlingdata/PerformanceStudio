@@ -16,6 +16,22 @@
         <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
         <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml"/>
 
+        <!-- The parts of a number box, a date box and a spinner that take the focus get a name for a
+             screen reader: the text box that of the box around it. Only number boxes have a
+             spinner, so its buttons say what they do to a number. -->
+        <Style Selector="NumericUpDown /template/ TextBox#PART_TextBox">
+            <Setter Property="AutomationProperties.LabeledBy" Value="{Binding $parent[NumericUpDown]}"/>
+        </Style>
+        <Style Selector="CalendarDatePicker /template/ TextBox#PART_TextBox">
+            <Setter Property="AutomationProperties.LabeledBy" Value="{Binding $parent[CalendarDatePicker]}"/>
+        </Style>
+        <Style Selector="ButtonSpinner /template/ RepeatButton#PART_IncreaseButton">
+            <Setter Property="AutomationProperties.Name" Value="Increase"/>
+        </Style>
+        <Style Selector="ButtonSpinner /template/ RepeatButton#PART_DecreaseButton">
+            <Setter Property="AutomationProperties.Name" Value="Decrease"/>
+        </Style>
+
         <!-- Every SQL editor. Selected text keeps its syntax colours, so the fill is dark enough
              to read them on, and the accent border marks the selection's edge. -->
         <Style Selector="ae|TextArea">

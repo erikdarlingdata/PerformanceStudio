@@ -454,7 +454,9 @@ public static partial class SchemaQueryService
     /// <summary>
     /// The script for an object, ready to show: a CREATE TABLE for a table, its own definition for
     /// a view, procedure, function or trigger, and otherwise a comment that says what it is or why
-    /// it cannot be read. <paramref name="scriptName"/> is the name as the script writes it, and
+    /// it cannot be read. A synonym gets the line that says what it stands for, then the script of
+    /// that object, under the object's own name.
+    /// <paramref name="scriptName"/> is the name as the script writes it, and
     /// <paramref name="lookupName"/> the one OBJECT_ID reads in <paramref name="database"/>.
     /// </summary>
     public static async Task<string> FetchDefinitionScriptAsync(
@@ -465,15 +467,15 @@ public static partial class SchemaQueryService
         if (TempTableAnswer(scriptName) is { } temp)
             return temp;
 
-        await using var conn = new SqlConnection(ConnectionStringFor(connectionString, database));
-        await conn.OpenAsync(ct);
-
-        return await ReadDefinitionScriptAsync(query =>
-        {
-            var cmd = new SqlCommand(query, conn) { CommandTimeout = 30 };
-            cmd.Parameters.Add("@objectName", SqlDbType.NVarChar, 776).Value = lookupName;
-            return cmd;
-        }, scriptName, ct);
+        return await ReadWithBaseAsync(connectionString, lookupName, database,
+            (on, name) =>
+            {
+                var cmd = new SqlCommand { Connection = on, CommandTimeout = 30 };
+                cmd.Parameters.Add("@objectName", SqlDbType.NVarChar, 776).Value = name;
+                return cmd;
+            },
+            (commands, openBase) => ReadDefinitionScriptAsync(commands, scriptName, ct, openBase),
+            ct);
     }
 
     /// <summary>
@@ -488,31 +490,52 @@ public static partial class SchemaQueryService
         if (TempTableAnswer(scriptName) is { } temp)
             return temp;
 
+        return await ReadWithBaseAsync(connectionString, lookupName, database,
+            (on, name) =>
+            {
+                var cmd = new SqlCommand { Connection = on, CommandTimeout = 10 };
+                cmd.Parameters.AddWithValue("@objectName", name);
+                return cmd;
+            },
+            (commands, openBase) => ReadIndexScriptAsync(commands, scriptName, ct, openBase),
+            ct);
+    }
+
+    /// <summary>
+    /// Runs <paramref name="read"/> with the commands for an object, and with the way to those of a
+    /// synonym's base object. <paramref name="createCommand"/> makes a command, with its @objectName,
+    /// on a connection; its text is set here.
+    /// </summary>
+    private static async Task<string> ReadWithBaseAsync(
+        string connectionString, string lookupName, string? database,
+        Func<SqlConnection, string, SqlCommand> createCommand,
+        Func<Func<string, DbCommand>, Func<string?, string, Task<Func<string, DbCommand>>>, Task<string>> read,
+        CancellationToken ct)
+    {
         await using var conn = new SqlConnection(ConnectionStringFor(connectionString, database));
         await conn.OpenAsync(ct);
 
         // Open only for a synonym whose base object is named with its database.
         SqlConnection? baseConn = null;
 
-        static Func<string, DbCommand> Commands(SqlConnection on, string name) => query =>
+        Func<string, DbCommand> Commands(SqlConnection on, string name) => query =>
         {
-            var cmd = new SqlCommand(query, on) { CommandTimeout = 10 };
-            cmd.Parameters.AddWithValue("@objectName", name);
+            var cmd = createCommand(on, name);
+            cmd.CommandText = query;
             return cmd;
         };
 
         try
         {
-            return await ReadIndexScriptAsync(Commands(conn, lookupName), scriptName, ct,
-                async (baseDatabase, baseLookupName) =>
-                {
-                    if (baseDatabase == null)
-                        return Commands(conn, baseLookupName);
+            return await read(Commands(conn, lookupName), async (baseDatabase, baseLookupName) =>
+            {
+                if (baseDatabase == null)
+                    return Commands(conn, baseLookupName);
 
-                    baseConn = new SqlConnection(ConnectionStringFor(connectionString, baseDatabase));
-                    await baseConn.OpenAsync(ct);
-                    return Commands(baseConn, baseLookupName);
-                });
+                baseConn = new SqlConnection(ConnectionStringFor(connectionString, baseDatabase));
+                await baseConn.OpenAsync(ct);
+                return Commands(baseConn, baseLookupName);
+            });
         }
         finally
         {
@@ -542,8 +565,11 @@ public static partial class SchemaQueryService
 
             if (openBase != null && found.Text("object_type") == "SN")
             {
-                return await ReadSynonymIndexScriptAsync(
-                    createCommand, scriptName, found.Text("synonym_base") ?? "", openBase, ct);
+                // SQL Server does not run a chain of synonyms, so there is no base to open from there.
+                return await ReadSynonymScriptAsync(
+                    createCommand, scriptName, found.Text("synonym_base") ?? "", openBase,
+                    (commands, baseName) => ReadIndexScriptAsync(commands, baseName, ct),
+                    "Its indexes are", "no indexes are shown", ct);
             }
         }
 
@@ -560,29 +586,37 @@ public static partial class SchemaQueryService
         WHERE sn.object_id = OBJECT_ID(@objectName);
         """;
 
-    private static async Task<string> ReadSynonymIndexScriptAsync(
+    /// <summary>
+    /// A synonym's line, then <paramref name="readBase"/>'s script of the object it stands for, or
+    /// why there is none. <paramref name="itsScript"/> and <paramref name="noScript"/> name the
+    /// script in that answer.
+    /// </summary>
+    private static async Task<string> ReadSynonymScriptAsync(
         Func<string, DbCommand> createCommand, TableName synonym, string baseObject,
-        Func<string?, string, Task<Func<string, DbCommand>>> openBase, CancellationToken ct)
+        Func<string?, string, Task<Func<string, DbCommand>>> openBase,
+        Func<Func<string, DbCommand>, TableName, Task<string>> readBase,
+        string itsScript, string noScript, CancellationToken ct)
     {
         var header = DdlScripter.SynonymMessage(synonym, baseObject);
         var rows = (await ReadSetsAsync(createCommand, SynonymBaseQuery, ct))[0];
         if (rows.Count == 0)
         {
             return header + Environment.NewLine
-                + "-- The synonym was dropped while it was being read, so no indexes are shown.";
+                + $"-- The synonym was dropped while it was being read, so {noScript}.";
         }
 
         var parts = rows[0];
         if (parts.Text("server_name") != null)
-            return header + Environment.NewLine + "-- Its indexes are on another server, which is not read.";
+            return header + Environment.NewLine + $"-- {itsScript} on another server, which is not read.";
 
         // PARSENAME gives NULL for every part of a name that it cannot split.
         if (parts.Text("object_name") is not { } name)
-            return header + Environment.NewLine + "-- Its base object's name could not be read, so no indexes are shown.";
+            return header + Environment.NewLine + $"-- Its base object's name could not be read, so {noScript}.";
 
         var database = parts.Text("database_name");
         var schema = parts.Text("schema_name");
-        var baseName = new TableName(database, schema, name);
+        // A base with no database part is in the synonym's own, which the script has to name too.
+        var baseName = new TableName(database ?? synonym.Database, schema, name);
         var lookupName = schema == null ? QuoteName(name) : LookupName(schema, name);
 
         var script = TempTableAnswer(baseName);
@@ -596,12 +630,20 @@ public static partial class SchemaQueryService
             catch (DbException ex) when (!ct.IsCancellationRequested)
             {
                 // No access to that database, or no such database: a synonym may name either.
-                return header + Environment.NewLine + "-- Its indexes are in a database that could not be opened: "
+                return header + Environment.NewLine + $"-- {itsScript} in a database that could not be opened: "
                     + ex.Message.ReplaceLineEndings(" ");
             }
 
-            // A base object is never a synonym, so there is no base to open from there.
-            script = await ReadIndexScriptAsync(baseCommands, baseName, ct);
+            try
+            {
+                script = await readBase(baseCommands, baseName);
+            }
+            catch (DbException ex) when (!ct.IsCancellationRequested)
+            {
+                // Such as a timeout behind a schema lock. What the synonym stands for is known.
+                return header + Environment.NewLine + $"-- {itsScript} not shown, because the read failed: "
+                    + ex.Message.ReplaceLineEndings(" ");
+            }
         }
 
         return header + Environment.NewLine + Environment.NewLine + script;
@@ -623,9 +665,14 @@ public static partial class SchemaQueryService
             ? DdlScripter.MissingObjectMessage(name, found.Text("database_name") ?? "")
             : null;
 
-    /// <summary>The reads of <see cref="FetchDefinitionScriptAsync"/>.</summary>
+    /// <summary>
+    /// The reads of <see cref="FetchDefinitionScriptAsync"/>. <paramref name="openBase"/> is as for
+    /// <see cref="ReadIndexScriptAsync"/>: without it, a synonym gets only the line that says what
+    /// it stands for.
+    /// </summary>
     internal static async Task<string> ReadDefinitionScriptAsync(
-        Func<string, DbCommand> createCommand, TableName scriptName, CancellationToken ct)
+        Func<string, DbCommand> createCommand, TableName scriptName, CancellationToken ct,
+        Func<string?, string, Task<Func<string, DbCommand>>>? openBase = null)
     {
         if (TempTableAnswer(scriptName) is { } temp)
             return temp;
@@ -637,7 +684,18 @@ public static partial class SchemaQueryService
         var type = found.Text("object_type")!;
 
         if (type == "SN")
-            return DdlScripter.SynonymMessage(scriptName, found.Text("synonym_base") ?? "");
+        {
+            var baseObject = found.Text("synonym_base") ?? "";
+            if (openBase == null)
+                return DdlScripter.SynonymMessage(scriptName, baseObject);
+
+            /* A base that is itself a synonym (one made before the synonym it names) gets no
+               base to open, so it is only said to be one: SQL Server does not run such a chain. */
+            return await ReadSynonymScriptAsync(
+                createCommand, scriptName, baseObject, openBase,
+                (commands, baseName) => ReadDefinitionScriptAsync(commands, baseName, ct),
+                "Its definition is", "no definition is shown", ct);
+        }
 
         var seesAll = found.Value("sees_all_definitions") == null || found.Flag("sees_all_definitions");
         // sys.database_permissions lists a limited login its own rows and no error.

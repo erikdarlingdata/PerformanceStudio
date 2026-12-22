@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
@@ -655,7 +656,7 @@ public partial class TimeRangeSlicerControl : UserControl
         {
             var x = i * stepX + stepX / 2;
             var dt = TimeDisplayHelper.ConvertForDisplay(_data[i].IntervalStartUtc, ServerOffset);
-            var label = dt.ToString("MM/dd HH:mm");
+            var label = dt.ToString("MM/dd HH:mm", TimeDisplayHelper.Culture);
             var tb = new TextBlock
             {
                 Text = label,
@@ -690,7 +691,7 @@ public partial class TimeRangeSlicerControl : UserControl
                 });
                 var dayLabel = new TextBlock
                 {
-                    Text = curDisplay.ToString("MM/dd"),
+                    Text = curDisplay.ToString("MM/dd", TimeDisplayHelper.Culture),
                     FontSize = 8,
                     Foreground = dayLineBrush,
                     Opacity = 0.8,
@@ -931,8 +932,8 @@ public partial class TimeRangeSlicerControl : UserControl
     {
         var start = TimeDisplayHelper.ConvertForDisplay(startUtc, server);
         var end = TimeDisplayHelper.ConvertForDisplay(startUtc + step, server);
-        var endText = end.Date == start.Date ? $"{end:HH:mm}" : $"{end:yyyy-MM-dd HH:mm}";
-        return $"{start:yyyy-MM-dd HH:mm} \u2013 {endText}{TimeDisplayHelper.Suffix}";
+        var endText = end.ToString(end.Date == start.Date ? "HH:mm" : "yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+        return $"{start.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} \u2013 {endText}{TimeDisplayHelper.Suffix}";
     }
 
     private void DrawHandle(double x, double canvasHeight, IBrush brush)
@@ -1281,7 +1282,7 @@ public partial class TimeRangeSlicerControl : UserControl
         var spanText = span.TotalHours >= 48
             ? $"{span.TotalDays:F1}d"
             : $"{span.TotalHours:F0}h";
-        RangeLabel.Text = $"{start:yyyy-MM-dd HH:mm} → {end:yyyy-MM-dd HH:mm}{TimeDisplayHelper.Suffix}  ({spanText})";
+        RangeLabel.Text = $"{start.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} → {end.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}{TimeDisplayHelper.Suffix}  ({spanText})";
         // For a bar too narrow to show all of it.
         ToolTip.SetTip(RangeLabel, RangeLabel.Text);
     }

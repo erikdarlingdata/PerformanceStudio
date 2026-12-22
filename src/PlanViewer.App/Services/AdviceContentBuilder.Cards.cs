@@ -197,13 +197,17 @@ internal static partial class AdviceContentBuilder
             $"MAXDOP {ctx.MaxDop}, cost threshold {ctx.CostThresholdForParallelism}, " +
             $"max memory {ctx.MaxServerMemoryMB:N0} MB"));
 
+        if (ctx.DatabaseNote != null)
+            rows.Add(("Database", ctx.DatabaseNote));
+
         if (ctx.Database is { } db)
         {
             var collation = string.IsNullOrWhiteSpace(db.CollationName) ? "" : $", {db.CollationName}";
             rows.Add(("Database", $"{db.Name} (compat {db.CompatibilityLevel}{collation})"));
-            if (db.ScopedConfigsNote != null)
-                rows.Add(("Scoped configs", db.ScopedConfigsNote));
         }
+
+        if ((ctx.Database?.ScopedConfigsNote ?? ctx.ScopedConfigsNote) is { } scopedConfigsNote)
+            rows.Add(("Scoped configs", scopedConfigsNote));
 
         var grid = new Grid
         {
@@ -252,23 +256,25 @@ internal static partial class AdviceContentBuilder
     private static List<Border> OutlierChips(ServerContextResult? ctx)
     {
         var chips = new List<Border>();
-        if (ctx?.Database is not { } db)
-            return chips;
 
-        if (db.SnapshotIsolationState > 0)
-            chips.Add(Chip("Snapshot isolation ON", WarningBrush));
-        if (db.ReadCommittedSnapshot)
-            chips.Add(Chip("RCSI ON", WarningBrush));
-        if (!db.AutoCreateStats)
-            chips.Add(Chip("Auto create stats OFF", CriticalBrush));
-        if (!db.AutoUpdateStats)
-            chips.Add(Chip("Auto update stats OFF", CriticalBrush));
-        if (db.AutoUpdateStatsAsync)
-            chips.Add(Chip("Auto update stats async ON", WarningBrush));
-        if (db.ParameterizationForced)
-            chips.Add(Chip("Forced parameterization ON", WarningBrush));
+        if (ctx?.Database is { } db)
+        {
+            if (db.SnapshotIsolationState > 0)
+                chips.Add(Chip("Snapshot isolation ON", WarningBrush));
+            if (db.ReadCommittedSnapshot)
+                chips.Add(Chip("RCSI ON", WarningBrush));
+            if (!db.AutoCreateStats)
+                chips.Add(Chip("Auto create stats OFF", CriticalBrush));
+            if (!db.AutoUpdateStats)
+                chips.Add(Chip("Auto update stats OFF", CriticalBrush));
+            if (db.AutoUpdateStatsAsync)
+                chips.Add(Chip("Auto update stats async ON", WarningBrush));
+            if (db.ParameterizationForced)
+                chips.Add(Chip("Forced parameterization ON", WarningBrush));
+        }
 
-        foreach (var sc in db.NonDefaultScopedConfigs)
+        /* Beside the database's facts when they could not be read. */
+        foreach (var sc in ctx?.Database?.NonDefaultScopedConfigs ?? ctx?.NonDefaultScopedConfigs ?? [])
             chips.Add(Chip(sc.Describe(), WarningBrush));
 
         return chips;

@@ -1,3 +1,4 @@
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
@@ -37,6 +38,7 @@ internal static class PlanPickerRow
         box.SelectionChanged += (_, _) => ToolTip.SetTip(box, box.SelectedItem);
 
         var label = new TextBlock { Text = caption, VerticalAlignment = VerticalAlignment.Center, FontSize = 13 };
+        AutomationProperties.SetLabeledBy(box, label);
         Grid.SetColumn(box, 1);
 
         return new Grid

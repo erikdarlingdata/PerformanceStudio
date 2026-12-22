@@ -54,13 +54,13 @@
                                 <TextBlock Text="Start" FontSize="11"
                                            Foreground="{DynamicResource SlicerLabelBrush}"/>
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <CalendarDatePicker x:Name="StartDatePicker"
+                                    <CalendarDatePicker AutomationProperties.Name="Start date" x:Name="StartDatePicker"
                                                         Width="180" Height="30" FontSize="12"
                                                         DisplayDateStart="{x:Null}"
                                                         DisplayDateEnd="{x:Null}"
                                                         CustomDateFormatString="yyyy-MM-dd"
                                                         SelectedDateFormat="Custom"/>
-                                    <TimePicker x:Name="StartTimePicker"
+                                    <TimePicker AutomationProperties.Name="Start time" x:Name="StartTimePicker"
                                                 Width="120" Height="30" FontSize="12"
                                                 ClockIdentifier="24HourClock"
                                                 MinuteIncrement="15"/>
@@ -71,13 +71,13 @@
                                 <TextBlock Text="End" FontSize="11"
                                            Foreground="{DynamicResource SlicerLabelBrush}"/>
                                 <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <CalendarDatePicker x:Name="EndDatePicker"
+                                    <CalendarDatePicker AutomationProperties.Name="End date" x:Name="EndDatePicker"
                                                         Width="180" Height="30" FontSize="12"
                                                         DisplayDateStart="{x:Null}"
                                                         DisplayDateEnd="{x:Null}"
                                                         CustomDateFormatString="yyyy-MM-dd"
                                                         SelectedDateFormat="Custom"/>
-                                    <TimePicker x:Name="EndTimePicker"
+                                    <TimePicker AutomationProperties.Name="End time" x:Name="EndTimePicker"
                                                 Width="120" Height="30" FontSize="12"
                                                 ClockIdentifier="24HourClock"
                                                 MinuteIncrement="15"/>

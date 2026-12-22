@@ -11,12 +11,12 @@
                        Foreground="{DynamicResource ForegroundBrush}"/>
             <TextBlock Text="Operator:" FontSize="11" Margin="0,0,0,2"
                        Foreground="{DynamicResource ForegroundBrush}"/>
-            <ComboBox x:Name="OperatorComboBox" HorizontalAlignment="Stretch"
+            <ComboBox AutomationProperties.Name="Filter operator" x:Name="OperatorComboBox" HorizontalAlignment="Stretch"
                       Height="28" FontSize="12" Margin="0,0,0,8"
                       SelectionChanged="OperatorComboBox_SelectionChanged"/>
             <TextBlock x:Name="ValueLabel" Text="Value:" FontSize="11" Margin="0,0,0,2"
                        Foreground="{DynamicResource ForegroundBrush}"/>
-            <TextBox x:Name="ValueTextBox" HorizontalAlignment="Stretch"
+            <TextBox AutomationProperties.Name="Filter value" x:Name="ValueTextBox" HorizontalAlignment="Stretch"
                      Height="28" FontSize="12" Margin="0,0,0,12"
                      TextChanged="ValueTextBox_TextChanged"
                      KeyDown="ValueTextBox_KeyDown"/>

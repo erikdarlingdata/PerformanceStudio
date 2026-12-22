@@ -250,12 +250,25 @@ public static partial class PlanAnalyzer
     }
 
     /// <summary>
-    /// Checks if a node has any spill-related warnings (Sort/Hash/Exchange spills).
+    /// The one test for "this warning says an operator spilled", shared by the analyzer and the
+    /// scorer. A Sort, Hash or Exchange detail element carries <see cref="PlanWarning.SpillDetails"/>.
+    /// A bare SpillToTempDb and SpillOccurred carry none (#1003).
     /// </summary>
-    private static bool HasSpillWarning(PlanNode node)
-    {
-        return node.Warnings.Any(w => w.SpillDetails != null);
-    }
+    internal static bool IsSpillWarning(PlanWarning warning) =>
+        warning.SpillDetails != null
+        || warning.WarningType is "Spill to TempDb" or "Spill Occurred";
+
+    /// <summary>
+    /// True when the node has a spill of any kind (see <see cref="IsSpillWarning"/>).
+    /// </summary>
+    internal static bool HasSpillWarning(PlanNode node) => node.Warnings.Any(IsSpillWarning);
+
+    /// <summary>
+    /// True when a spill warning is an exchange's spill. A bare SpillToTempDb on a Parallelism
+    /// operator is one too: it comes beside the ExchangeSpillDetails that describe the same spill.
+    /// </summary>
+    internal static bool IsExchangeSpill(PlanWarning warning, PlanNode node) =>
+        warning.SpillDetails?.SpillType == "Exchange" || node.PhysicalOp == "Parallelism";
 
     /// <summary>
     /// Formats a node reference for use in warning messages. Includes object name

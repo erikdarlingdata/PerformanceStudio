@@ -190,6 +190,8 @@ public partial class QueryStoreGridControl : UserControl
             && header.Children.OfType<TextBlock>().LastOrDefault() is { } text)
         {
             text.Text = label;
+            if (header.Children.OfType<Button>().FirstOrDefault() is { } button)
+                Avalonia.Automation.AutomationProperties.SetName(button, "Filter " + label);
             // The new text has no arrow. It goes back in through the one method that writes it (#906).
             UpdateSortIndicators(ResultsGrid.Columns.FirstOrDefault(c =>
                 _sortedColumnTag != null && SortTagOf(c) == _sortedColumnTag));
@@ -220,6 +222,7 @@ public partial class QueryStoreGridControl : UserControl
         };
         btn.Click += ColumnFilter_Click;
         ToolTip.SetTip(btn, "Click to filter");
+        Avalonia.Automation.AutomationProperties.SetName(btn, "Filter " + label);
 
         var text = HeaderLabel(label);
 

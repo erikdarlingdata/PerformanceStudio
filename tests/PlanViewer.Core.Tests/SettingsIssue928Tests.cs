@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using System.Threading;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
 using Avalonia.Threading; // Dispatcher.UIThread.RunJobs, see HeadlessUi's class doc for why
@@ -594,14 +595,46 @@ public class SettingsIssue928Tests
 
             // Backspaced digit by digit, so a shorter number is there for a moment.
             Empty(box, halfDeleted);
+            // Nothing is said while the box is only empty.
+            Assert.False(LimitNote(box).IsVisible);
             LeaveFor(window, "CancelButton");
             Assert.Equal(stored, box.Value);
+            Assert.True(LimitNote(box).IsVisible, "the number came back with no word of why");
 
             // And emptied with Enter pressed straight away, so the box never loses the focus.
             Empty(box);
             Press(window, "SaveButton");
 
             Assert.Equal(stored, (int)OnDisk()[property]!);
+        }));
+    }
+
+    [Theory]
+    [InlineData("Default history length (days)", 0, "query_store_slicer_days", 40)]
+    [InlineData("Top elements limit", 0, "query_store_top_limit", 40)]
+    [InlineData("Number of top databases", 0, "multi_qs_top_db_count", 12)]
+    [InlineData("Max plans shown in colour (the rest are grey)", 1, "query_history_max_plans", 5)]
+    public void EnterOnAnEmptiedNumberBoxShowsTheLimitsBeforeItSaves(
+        string label, int section, string property, int stored)
+    {
+        WithSettingsFile($$"""{"{{property}}":{{stored}}}""", () => HeadlessUi.Run(() =>
+        {
+            var window = OpenSettings(section);
+            try
+            {
+                var box = NumberBox(window, label);
+                Empty(box);
+
+                PressEnter(box);
+
+                Assert.True(window.IsVisible, "the first Enter does not save");
+                Assert.Equal(stored, box.Value);
+                Assert.True(LimitNote(box).IsVisible, "the number came back with no word of why");
+            }
+            finally
+            {
+                CloseWithoutPrompting(window);
+            }
         }));
     }
 
@@ -621,6 +654,7 @@ public class SettingsIssue928Tests
                 Empty(box, "520");
                 LeaveFor(window, "CancelButton");
                 Assert.Equal(5200m, box.Value);
+                Assert.True(LimitNote(box).IsVisible, "the number came back with no word of why");
 
                 Empty(box);
                 Press(window, "SaveButton");
@@ -740,6 +774,17 @@ public class SettingsIssue928Tests
         text.Text = "";
         Dispatcher.UIThread.RunJobs();
         Assert.Null(box.Value);
+    }
+
+    private static TextBlock LimitNote(NumericUpDown box) =>
+        box.GetLogicalParent()!.GetLogicalChildren().OfType<TextBlock>()
+            .Single(t => t.Text?.StartsWith("Limit:", StringComparison.Ordinal) == true);
+
+    private static void PressEnter(NumericUpDown box)
+    {
+        box.GetVisualDescendants().OfType<TextBox>().Single()
+            .RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+        Dispatcher.UIThread.RunJobs();
     }
 
     private static void LeaveFor(SettingsWindow window, string button)

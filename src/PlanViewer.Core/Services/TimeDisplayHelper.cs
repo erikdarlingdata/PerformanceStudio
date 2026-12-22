@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Linq;
 
 namespace PlanViewer.Core.Services;
@@ -152,7 +153,45 @@ public static class TimeDisplayHelper
 
     public static string FormatForDisplay(DateTime utcTime, ServerUtcOffset? server, string format = "yyyy-MM-dd HH:mm")
     {
-        return ConvertForDisplay(utcTime, server).ToString(format);
+        /* A year-first pattern is ISO style and reads the same everywhere. A short one, such as an
+           axis label's MM/dd, follows the user's culture. */
+        var culture = format.StartsWith("yyyy-", StringComparison.Ordinal) ? CultureInfo.InvariantCulture : Culture;
+        return ConvertForDisplay(utcTime, server).ToString(format, culture);
+    }
+
+    private static Tuple<CultureInfo, CultureInfo>? _gregorian;
+
+    /// <summary>
+    /// What a short date label (an axis, a tooltip) or a culture's own standard pattern is written
+    /// with: the user's culture, with the Gregorian calendar. Some cultures default to another one
+    /// (Thai, Persian, Umm al-Qura), which showed 2026 as 2569, or as another month and day
+    /// altogether. The separators and the culture's own patterns stay. A year-first pattern
+    /// (yyyy-MM-dd HH:mm) and a date a program reads take <see cref="CultureInfo.InvariantCulture"/>.
+    /// </summary>
+    public static CultureInfo Culture
+    {
+        get
+        {
+            var current = CultureInfo.CurrentCulture;
+            if (current.DateTimeFormat.Calendar is GregorianCalendar)
+                return current;
+
+            var cached = _gregorian;
+            if (cached == null || !ReferenceEquals(cached.Item1, current))
+                _gregorian = cached = Tuple.Create(current, WithGregorianCalendar(current));
+            return cached.Item2;
+        }
+    }
+
+    private static CultureInfo WithGregorianCalendar(CultureInfo culture)
+    {
+        var calendar = culture.OptionalCalendars.OfType<GregorianCalendar>().FirstOrDefault();
+        if (calendar == null)
+            return CultureInfo.InvariantCulture;
+
+        var copy = (CultureInfo)culture.Clone();
+        copy.DateTimeFormat.Calendar = calendar;
+        return copy;
     }
 
     public static string Suffix => Current switch

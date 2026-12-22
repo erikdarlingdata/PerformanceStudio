@@ -110,7 +110,7 @@
                                    Foreground="{DynamicResource ForegroundMutedBrush}"
                                    Margin="2,0,0,0"/>
                         <Border Classes="separator"/>
-                        <ComboBox x:Name="DatabaseBox" Width="180" Height="28" FontSize="12"
+                        <ComboBox AutomationProperties.Name="Database" x:Name="DatabaseBox" Width="180" Height="28" FontSize="12"
                                   IsEnabled="False" PlaceholderText="Database"
                                   SelectionChanged="Database_SelectionChanged"/>
                         <Border x:Name="ExecuteGroupSeparator" Classes="separator"/>
@@ -230,7 +230,7 @@
                            Foreground="{DynamicResource ForegroundMutedBrush}"
                            ToolTip.Tip="Editor font size (Ctrl+mousewheel)"/>
                 <!-- A size that is no preset is shown as the placeholder, in the colour of a selected value. -->
-                <ComboBox x:Name="ZoomBox" Width="72" Height="22" FontSize="11"
+                <ComboBox AutomationProperties.Name="Editor font size" x:Name="ZoomBox" Width="72" Height="22" FontSize="11"
                           VerticalAlignment="Center"
                           PlaceholderForeground="{Binding $self.Foreground}"
                           SelectionChanged="Zoom_SelectionChanged"
