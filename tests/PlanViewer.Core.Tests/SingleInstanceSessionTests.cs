@@ -307,8 +307,9 @@ public class SingleInstanceSessionTests
                 PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             Report(reportPath, $"mutexCreated={createdNew}");
 
-            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-            server.WaitForConnectionAsync(limit.Token).GetAwaiter().GetResult();
+            // Blocking, so the mutex is let go of on the thread that took it. The parent kills this
+            // process if no line comes.
+            server.WaitForConnection();
             using var reader = new StreamReader(server);
             Report(reportPath + ".line", $"received={reader.ReadLine()}");
             return;
