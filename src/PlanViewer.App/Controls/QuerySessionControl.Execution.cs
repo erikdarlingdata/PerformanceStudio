@@ -117,18 +117,8 @@ public partial class QuerySessionControl : UserControl
                           _serverConnection.ServerName.Contains(".database.azure.com",
                               StringComparison.OrdinalIgnoreCase);
 
-            if (estimated)
-            {
-                planXml = await EstimatedPlanExecutor.GetEstimatedPlanAsync(
-                    _connectionString, _selectedDatabase, queryText, timeoutSeconds: 0, ct);
-            }
-            else
-            {
-                planXml = await ActualPlanExecutor.ExecuteForActualPlanAsync(
-                    _connectionString, _selectedDatabase, queryText,
-                    planXml: null, isolationLevel: null,
-                    isAzureSqlDb: isAzure, timeoutSeconds: 0, ct);
-            }
+            planXml = await CapturePlan(_connectionString!, _selectedDatabase!, queryText,
+                planXml: null, estimated, isAzure, ct);
 
             sw.Stop();
 
@@ -270,7 +260,7 @@ public partial class QuerySessionControl : UserControl
         }
 
         /* Show confirmation dialog */
-        var confirmed = await ShowConfirmationDialog(
+        var confirmed = await (ConfirmRun ?? ((title, message) => ShowConfirmationDialog(title, message)))(
             "Get Actual Plan",
             $"The query will execute in [{database}] with SET STATISTICS XML ON to capture the actual plan.\n\nAll data results will be discarded.\n\nContinue?");
 
@@ -296,10 +286,8 @@ public partial class QuerySessionControl : UserControl
             var sw = Stopwatch.StartNew();
             var isAzure = IsAzureConnection;
 
-            var actualPlanXml = await ActualPlanExecutor.ExecuteForActualPlanAsync(
-                connectionString, database, queryText,
-                planXml, isolationLevel: null,
-                isAzureSqlDb: isAzure, timeoutSeconds: 0, ct);
+            var actualPlanXml = await CapturePlan(connectionString, database!, queryText,
+                planXml, estimated: false, isAzure, ct);
 
             sw.Stop();
 
@@ -335,6 +323,27 @@ public partial class QuerySessionControl : UserControl
             UpdatePlanTabButtonState();
         }
     }
+
+    /// <summary>How a run gets its plan XML from the server. A seam for tests.</summary>
+    internal delegate Task<string?> PlanCapture(string connectionString, string database, string queryText,
+        string? planXml, bool estimated, bool isAzureSqlDb, CancellationToken cancellationToken);
+
+    internal PlanCapture CapturePlan { get; set; } = CaptureFromServerAsync;
+
+    private static async Task<string?> CaptureFromServerAsync(string connectionString, string database,
+        string queryText, string? planXml, bool estimated, bool isAzureSqlDb, CancellationToken cancellationToken)
+        => estimated
+            ? await EstimatedPlanExecutor.GetEstimatedPlanAsync(
+                connectionString, database, queryText, timeoutSeconds: 0, cancellationToken)
+            : await ActualPlanExecutor.ExecuteForActualPlanAsync(
+                connectionString, database, queryText, planXml, isolationLevel: null,
+                isAzureSqlDb: isAzureSqlDb, timeoutSeconds: 0, cancellationToken);
+
+    /// <summary>
+    /// Stands in for the Get Actual Plan confirmation, so a test can read what it says. Null in
+    /// the app.
+    /// </summary>
+    internal Func<string, string, Task<bool>>? ConfirmRun { get; set; }
 
     /// <summary>
     /// Shows a modal confirmation dialog and returns true if the user confirmed.

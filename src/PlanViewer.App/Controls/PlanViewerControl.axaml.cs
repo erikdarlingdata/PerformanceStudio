@@ -893,13 +893,24 @@ public partial class PlanViewerControl : UserControl
         var result = await dialog.ShowDialog<bool?>(parentWindow);
         if (result != true || dialog.ResultConnection == null) return;
 
+        UsePlanConnection(dialog.ResultConnection, dialog.ResultDatabase, dialog.ResultDatabases,
+            dialog.ResultCredentials!);
+    }
+
+    /// <summary>
+    /// Moves the toolbar to a connection the dialog has just opened. Internal so a test can do it
+    /// without a dialog.
+    /// </summary>
+    internal void UsePlanConnection(ServerConnection connection, string? database,
+        IReadOnlyList<string> databases, ICredentialService credentials)
+    {
         // The toolbar keeps the login this connection opened with.
-        _planCredentialService = dialog.ResultCredentials;
-        var connectionString = TryBuildPlanConnectionString(dialog.ResultConnection, dialog.ResultDatabase);
+        _planCredentialService = credentials;
+        var connectionString = TryBuildPlanConnectionString(connection, database);
         if (connectionString == null) return;
 
-        _planConnection = dialog.ResultConnection;
-        _planSelectedDatabase = dialog.ResultDatabase;
+        _planConnection = connection;
+        _planSelectedDatabase = database;
         ConnectionString = connectionString;
         PlanConnectButton.Content = AppIcons.MakeContent(AppIcons.Connect, "Reconnect");
 
@@ -909,7 +920,7 @@ public partial class PlanViewerControl : UserControl
            again here through a second, hardcoded-master connection was a wasted round trip
            whose swallowed failure left a green toolbar over a dead database picker. Same
            hand-over QuerySessionControl's connect block takes. */
-        PlanDatabaseBox.ItemsSource = dialog.ResultDatabases;
+        PlanDatabaseBox.ItemsSource = databases;
         PlanDatabaseBox.IsEnabled = true;
         SelectPlanDatabase();
     }

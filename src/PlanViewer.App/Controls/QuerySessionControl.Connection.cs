@@ -113,7 +113,7 @@ public partial class QuerySessionControl : UserControl
         DatabaseBox.IsEnabled = true;
 
         await FetchServerMetadataAsync();
-        await FetchServerUtcOffset(offsetConnectionString, serverOffset);
+        await ServerUtcOffsetFetcher(offsetConnectionString, serverOffset);
 
         if (_selectedDatabase != null)
         {
@@ -202,8 +202,7 @@ public partial class QuerySessionControl : UserControl
         if (_connectionString == null) return;
         try
         {
-            _serverMetadata = await ServerMetadataService.FetchServerMetadataAsync(
-                _connectionString, IsAzureConnection);
+            _serverMetadata = await ServerMetadataFetcher(_connectionString, IsAzureConnection);
         }
         catch
         {
@@ -211,6 +210,15 @@ public partial class QuerySessionControl : UserControl
             _serverMetadata = null;
         }
     }
+
+    /// <summary>
+    /// How a connect asks the server for its facts and for its offset from UTC. Seams for tests,
+    /// which have no server to ask. The database facts use <see cref="DatabaseMetadataFetcher"/>.
+    /// </summary>
+    internal Func<string, bool, Task<ServerMetadata>> ServerMetadataFetcher { get; set; }
+        = (connectionString, isAzure) => ServerMetadataService.FetchServerMetadataAsync(connectionString, isAzure);
+
+    internal Func<string?, ServerUtcOffset, Task> ServerUtcOffsetFetcher { get; set; } = FetchServerUtcOffset;
 
     /// <summary>
     /// Starts the offset holder for a new connection. A connect replaces the holder instead of
@@ -262,7 +270,7 @@ public partial class QuerySessionControl : UserControl
 
         try
         {
-            var database = await ServerMetadataService.FetchDatabaseMetadataAsync(
+            var database = await DatabaseMetadataFetcher(
                 _connectionString, _serverMetadata.SupportsScopedConfigs, cts.Token);
             if (cts.Token.IsCancellationRequested) return; // superseded — the newer pick owns this
 
