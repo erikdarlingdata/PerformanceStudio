@@ -300,7 +300,6 @@ public partial class QueryStoreGridControl : UserControl
             return;
 
         var selected = ResultsGrid.SelectedItem;
-        var focused = ResultsGrid.IsKeyboardFocusWithin;
         var top = FirstRowInView();
         var across = FirstColumnInView();
 
@@ -316,9 +315,6 @@ public partial class QueryStoreGridControl : UserControl
             ResultsGrid.UpdateLayout();
             ResultsGrid.ScrollIntoView(_filteredRows[top], across);
         }
-
-        if (focused)
-            ResultsGrid.Focus();
     }
 
     /// <summary>The position in the list of the first row on screen, or -1 when none is.</summary>

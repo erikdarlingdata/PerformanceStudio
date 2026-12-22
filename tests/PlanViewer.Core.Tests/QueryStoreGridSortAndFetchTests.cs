@@ -172,6 +172,10 @@ public class QueryStoreGridSortAndFetchTests
                     .Single(b => b.Name == "PART_HorizontalScrollbar");
                 var across = sideways.Value;
                 Assert.True(across > 0, "the grid is not scrolled across");
+                results.SelectedItem = Visible(grid)[top];
+                results.Focus();
+                Settle(window);
+                Assert.True(results.IsKeyboardFocusWithin);
 
                 // Longer waits for later plans: the order turns around.
                 waits.SetResult(Enumerable.Range(1, 200).Select(i => Wait(i, "CPU", i)).ToList());
@@ -180,6 +184,8 @@ public class QueryStoreGridSortAndFetchTests
                 Assert.Equal(200, Visible(grid)[0].PlanId);
                 Assert.Equal(top, FirstInView(grid));
                 Assert.Equal(across, sideways.Value);
+                // The keyboard stays in the grid.
+                Assert.True(results.IsKeyboardFocusWithin);
             }
             finally
             {
