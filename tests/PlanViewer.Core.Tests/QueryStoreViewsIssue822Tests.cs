@@ -97,6 +97,7 @@ public class QueryStoreViewsIssue822Tests
         HeadlessUi.Run(() =>
         {
             using var rig = new Rig(WithAGap()); // hours 0 and 1, then 8 to 21: 16 buckets
+            rig.Click("QF_3"); // moves the handles away from where the box starts
             rig.Drag(0.1 / 16, 1.5 / 16);
 
             AssertNear(Epoch, rig.Slicer.SelectionStart);

@@ -253,7 +253,7 @@ public partial class QueryStoreOverviewControl : UserControl
 
     public async Task LoadAsync()
     {
-        _cts?.Cancel();
+        var previous = _cts;
         var cts = new CancellationTokenSource();
         _cts = cts;
         _runningCts = cts;
@@ -261,6 +261,9 @@ public partial class QueryStoreOverviewControl : UserControl
         var ct = cts.Token;
         var done = new TaskCompletionSource();
         _newestRun = done.Task;
+        /* Cancelled only now that this run is the registered one: the cancelled run can carry on
+           inside Cancel(), and it has to see that it was replaced. */
+        previous?.Cancel();
 
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
@@ -493,12 +496,13 @@ public partial class QueryStoreOverviewControl : UserControl
         // This is the control's rule, not this site's: LoadAsync and the detach handler cancel
         // the same way, because a create-once view means any of the three can be the one that
         // pulls the source out from under a run that is still using it.
-        _cts?.Cancel();
+        var previous = _cts;
         var newCts = new CancellationTokenSource();
         _cts = newCts;
         _runningCts = newCts;
         var done = new TaskCompletionSource();
         _newestRun = done.Task;
+        previous?.Cancel(); // after the lines above, for the reason LoadAsync gives
 
         ClearRefreshError();
         try
