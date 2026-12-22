@@ -211,8 +211,7 @@ public static class DdlScripter
         }
         else
         {
-            var kind = ix.XmlIndexType >= 2 ? "selective XML" : ix.IndexType;
-            sb.AppendLine($"-- {CommentText(ix.IndexName)} is a {CommentText(kind)} index. This script does not create it.");
+            sb.AppendLine(NotScripted(ix));
             return;
         }
 
@@ -223,6 +222,12 @@ public static class DdlScripter
         }
 
         sb.AppendLine(";");
+    }
+
+    private static string NotScripted(IndexInfo ix)
+    {
+        var kind = ix.XmlIndexType >= 2 ? "selective XML" : ix.IndexType;
+        return $"-- {CommentText(ix.IndexName)} is a {CommentText(kind)} index. This script does not create it.";
     }
 
     private static IEnumerable<string> BuildSpatialOptions(IndexInfo ix)
@@ -286,11 +291,13 @@ public static class DdlScripter
         var pkIndex = indexes.FirstOrDefault(ix => ix.IsPrimaryKey);
         var durability = indexes.Select(ix => ix.MemoryOptimizedDurability).FirstOrDefault(d => d != null);
 
-        /* A memory-optimized table cannot be created with no index. One with no primary key
-           (SCHEMA_ONLY) declares its indexes here (#817). */
-        var inlineIndexes = durability != null && pkIndex == null
-            ? indexes.Where(ix => !IsHash(ix) || ix.BucketCount != null).ToList()
-            : new List<IndexInfo>();
+        /* A memory-optimized table cannot be created with no index. It declares its primary key here,
+           or every index when it has none (SCHEMA_ONLY) (#817). A hash index whose bucket count was
+           not read gets a comment instead. */
+        var declared = durability == null ? new List<IndexInfo>()
+            : indexes.Where(ix => pkIndex == null || ix == pkIndex).ToList();
+        var inlineIndexes = declared.Where(ix => !IsHash(ix) || ix.BucketCount != null).ToList();
+        var diskPk = durability == null ? pkIndex : null;
 
         var sb = new System.Text.StringBuilder();
         sb.AppendLine($"CREATE TABLE {QuoteTableName(table)}");
@@ -325,24 +332,20 @@ public static class DdlScripter
             }
 
             // Check if a PK constraint or an index follows the columns
-            var needsTrailingComma = !isLast || pkIndex != null || inlineIndexes.Count > 0;
+            var needsTrailingComma = !isLast || diskPk != null || inlineIndexes.Count > 0;
 
             sb.AppendLine(needsTrailingComma ? "," : "");
         }
 
         // Add PK constraint
-        if (pkIndex != null && durability != null)
+        if (diskPk != null)
         {
-            sb.AppendLine($"    {MemoryOptimizedIndex(pkIndex)}");
-        }
-        else if (pkIndex != null)
-        {
-            var clustered = pkIndex.IndexType.Contains("CLUSTERED", System.StringComparison.OrdinalIgnoreCase)
-                && !pkIndex.IndexType.Contains("NONCLUSTERED", System.StringComparison.OrdinalIgnoreCase)
+            var clustered = diskPk.IndexType.Contains("CLUSTERED", System.StringComparison.OrdinalIgnoreCase)
+                && !diskPk.IndexType.Contains("NONCLUSTERED", System.StringComparison.OrdinalIgnoreCase)
                 ? "CLUSTERED " : "NONCLUSTERED ";
-            sb.AppendLine($"    CONSTRAINT {BracketName(pkIndex.IndexName)}");
-            sb.Append($"        PRIMARY KEY {clustered}({pkIndex.KeyColumns})");
-            var pkOptions = BuildWithOptions(pkIndex);
+            sb.AppendLine($"    CONSTRAINT {BracketName(diskPk.IndexName)}");
+            sb.Append($"        PRIMARY KEY {clustered}({diskPk.KeyColumns})");
+            var pkOptions = BuildWithOptions(diskPk);
             if (pkOptions.Count > 0)
             {
                 sb.AppendLine();
@@ -353,6 +356,8 @@ public static class DdlScripter
 
         if (inlineIndexes.Count > 0)
             sb.AppendLine(string.Join("," + Environment.NewLine, inlineIndexes.Select(ix => "    " + MemoryOptimizedIndex(ix))));
+        foreach (var ix in declared.Except(inlineIndexes))
+            sb.AppendLine($"    {NotScripted(ix)}");
 
         sb.Append(")");
 
