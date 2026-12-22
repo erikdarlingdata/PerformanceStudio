@@ -29,6 +29,9 @@ public class UiPanelsAndMenusTests
     {
         viewer = new PlanViewerControl();
         Assert.True(viewer.LoadPlan(Xml, "plan.sqlplan"), viewer.LastLoadError);
+        // The statement is selected once the viewer is in a window
+        new Window { Content = viewer, Width = 1280, Height = 800 }.Show();
+        Dispatcher.UIThread.RunJobs();
         var statement = (PlanStatement)typeof(PlanViewerControl).GetField("_currentStatement", Hidden)!.GetValue(viewer)!;
         var node = statement.RootNode!;
         // The root is the SELECT operator: the statement's rows, and the scan's own set on it
