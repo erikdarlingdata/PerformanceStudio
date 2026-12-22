@@ -437,8 +437,15 @@ public sealed class McpPlanPathPolicyTests
 
         public void Dispose()
         {
+            // The link goes first, by itself, so that nothing behind it is deleted through it.
             foreach (var link in _links)
-                Directory.Delete(link);
+            {
+                if (OperatingSystem.IsWindows())
+                    Directory.Delete(link);
+                else
+                    File.Delete(link);
+            }
+
             Directory.Delete(Root, recursive: true);
         }
     }
