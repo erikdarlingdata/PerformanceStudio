@@ -280,6 +280,8 @@ public partial class PlanViewerControl : UserControl
         // Hardware
         if (m.CpuCount > 0)
             AddRow("Hardware", $"{m.CpuCount} CPUs, {m.PhysicalMemoryMB:N0} MB RAM");
+        else if (m.HardwareUnavailable)
+            AddRow("Hardware", ServerMetadata.NotReadNote);
 
         // Instance settings
         AddRow("MAXDOP", m.MaxDop.ToString());
@@ -289,6 +291,8 @@ public partial class PlanViewerControl : UserControl
         // Database
         if (m.Database != null)
             AddRow("Database", $"{m.Database.Name} (compat {m.Database.CompatibilityLevel})");
+        if (m.Database?.ScopedConfigsUnavailable == true)
+            AddRow("Scoped configs", ServerMetadata.NotReadNote);
 
         ServerContextContent.Children.Add(grid);
         ServerContextBorder.IsVisible = true;

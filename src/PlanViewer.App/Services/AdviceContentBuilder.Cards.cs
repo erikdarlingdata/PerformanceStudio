@@ -179,6 +179,8 @@ internal static partial class AdviceContentBuilder
 
         if (ctx.CpuCount > 0)
             rows.Add(("Hardware", $"{ctx.CpuCount:N0} CPUs, {ctx.PhysicalMemoryMB:N0} MB RAM"));
+        else if (ctx.HardwareNote != null)
+            rows.Add(("Hardware", ctx.HardwareNote));
 
         rows.Add(("Instance",
             $"MAXDOP {ctx.MaxDop}, cost threshold {ctx.CostThresholdForParallelism}, " +
@@ -188,6 +190,8 @@ internal static partial class AdviceContentBuilder
         {
             var collation = string.IsNullOrWhiteSpace(db.CollationName) ? "" : $", {db.CollationName}";
             rows.Add(("Database", $"{db.Name} (compat {db.CompatibilityLevel}{collation})"));
+            if (db.ScopedConfigsNote != null)
+                rows.Add(("Scoped configs", db.ScopedConfigsNote));
         }
 
         var grid = new Grid
@@ -254,7 +258,7 @@ internal static partial class AdviceContentBuilder
             chips.Add(Chip("Forced parameterization ON", WarningBrush));
 
         foreach (var sc in db.NonDefaultScopedConfigs)
-            chips.Add(Chip($"{sc.Name} = {sc.Value}", WarningBrush));
+            chips.Add(Chip(sc.Describe(), WarningBrush));
 
         return chips;
     }
