@@ -80,6 +80,9 @@ public partial class QuerySessionControl : UserControl
         if (connectionString == null) return;
         _connectionString = connectionString;
 
+        // Taken now: the run belongs to this connection even if the session moves before it ends.
+        var origin = CurrentOrigin(_selectedDatabase)!;
+
         var queryText = queryTextOverride?.Trim()
                         ?? GetSelectedTextOrNull()?.Trim()
                         ?? QueryEditor.Text?.Trim();
@@ -112,23 +115,8 @@ public partial class QuerySessionControl : UserControl
             var sw = Stopwatch.StartNew();
             string? planXml;
 
-            var isAzure = _serverConnection!.ServerName.Contains(".database.windows.net",
-                              StringComparison.OrdinalIgnoreCase) ||
-                          _serverConnection.ServerName.Contains(".database.azure.com",
-                              StringComparison.OrdinalIgnoreCase);
-
-            if (estimated)
-            {
-                planXml = await EstimatedPlanExecutor.GetEstimatedPlanAsync(
-                    _connectionString, _selectedDatabase, queryText, timeoutSeconds: 0, ct);
-            }
-            else
-            {
-                planXml = await ActualPlanExecutor.ExecuteForActualPlanAsync(
-                    _connectionString, _selectedDatabase, queryText,
-                    planXml: null, isolationLevel: null,
-                    isAzureSqlDb: isAzure, timeoutSeconds: 0, ct);
-            }
+            planXml = await CapturePlan(connectionString, origin.Database!, queryText,
+                planXml: null, estimated, IsAzureServer(origin.Connection), ct);
 
             sw.Stop();
 
@@ -146,7 +134,7 @@ public partial class QuerySessionControl : UserControl
 
             // Replace loading content with the plan viewer
             SetStatus($"{planType} plan captured ({sw.Elapsed.TotalSeconds:F1}s)");
-            ShowCapturedPlan(loadingTab, planXml, tabLabel, queryText);
+            ShowCapturedPlan(loadingTab, planXml, tabLabel, queryText, origin: origin);
         }
         catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct))
         {
@@ -184,13 +172,13 @@ public partial class QuerySessionControl : UserControl
     /// is above this; everything that decides what the user ends up looking at is here.</para>
     /// </summary>
     internal void ShowCapturedPlan(TabItem planTab, string planXml, string tabLabel, string queryText,
-        string? sourceDatabase = null)
+        string? sourceDatabase = null, PlanOrigin? origin = null)
     {
         var viewer = new PlanViewerControl();
         // Sub-tab of this session: the session's toolbar above it owns the connection (#U5).
         viewer.HostedInSession = true;
-        ConnectViewer(viewer, sourceDatabase);
-        AttachPlanMetadata(viewer, sourceDatabase);
+        ConnectViewer(viewer, sourceDatabase, origin ?? CurrentOrigin(sourceDatabase ?? _selectedDatabase));
+        AttachPlanMetadata(viewer);
         viewer.OpenInEditorRequested += OnOpenInEditorRequested;
         viewer.LoadPlan(planXml, tabLabel, queryText);
         planTab.Content = viewer;
@@ -208,19 +196,20 @@ public partial class QuerySessionControl : UserControl
 
     /// <summary>
     /// Resolves which database and connection string Get Actual Plan should run
-    /// <paramref name="viewer"/>'s query against: the viewer's own <see
-    /// cref="PlanViewerControl.SourceDatabase"/> when it has one — a plan pulled from a Query
-    /// Store grid's own database picker, or a History control opened from it, either of which
-    /// can differ from the toolbar's (E1) — or the toolbar's
-    /// <c>_selectedDatabase</c>/<c>_connectionString</c> when it does not, which is every other
-    /// plan tab (executed or pasted).
+    /// <paramref name="viewer"/>'s query against: the ones its plan came from
+    /// (<see cref="PlanViewerControl.Origin"/>, #819). A viewer with no origin takes its
+    /// <see cref="PlanViewerControl.SourceDatabase"/> or the toolbar's database on the
+    /// session's connection.
     ///
-    /// <para>Internal so a test can pin the choice directly — through <see
-    /// cref="PlanViewerControl.SourceDatabase"/> and this method — rather than by executing a
-    /// query to observe which database it landed in.</para>
+    /// <para>Internal so a test can pin the choice directly rather than by executing a query to
+    /// observe which database it landed in.</para>
     /// </summary>
     internal (string? Database, string? ConnectionString) ResolveExecutionTarget(PlanViewerControl viewer)
     {
+        if (viewer.Origin is { } origin)
+            return (origin.Database,
+                origin.Connection.GetConnectionString(origin.Credentials, origin.Database));
+
         if (viewer.SourceDatabase != null)
             return (viewer.SourceDatabase,
                 _serverConnection?.GetConnectionString(_sessionCredentials, viewer.SourceDatabase));
@@ -237,7 +226,7 @@ public partial class QuerySessionControl : UserControl
             return;
         }
 
-        if (_connectionString == null || _selectedDatabase == null)
+        if (viewer.Origin == null && (_connectionString == null || _selectedDatabase == null))
         {
             SetErrorStatus("Connect to a server first");
             return;
@@ -263,16 +252,18 @@ public partial class QuerySessionControl : UserControl
             return;
         }
 
-        if (connectionString == null)
+        // Taken before the dialog, so what it names is what runs.
+        var origin = viewer.Origin ?? CurrentOrigin(database);
+        if (origin == null || database == null || connectionString == null)
         {
             SetErrorStatus("Connect to a server first");
             return;
         }
 
         /* Show confirmation dialog */
-        var confirmed = await ShowConfirmationDialog(
+        var confirmed = await (ConfirmRun ?? ((title, message) => ShowConfirmationDialog(title, message)))(
             "Get Actual Plan",
-            $"The query will execute in [{database}] with SET STATISTICS XML ON to capture the actual plan.\n\nAll data results will be discarded.\n\nContinue?");
+            $"The query will execute in [{database}] on {origin.Connection.ServerName} with SET STATISTICS XML ON to capture the actual plan.\n\nAll data results will be discarded.\n\nContinue?");
 
         if (!confirmed) return;
 
@@ -294,12 +285,8 @@ public partial class QuerySessionControl : UserControl
         try
         {
             var sw = Stopwatch.StartNew();
-            var isAzure = IsAzureConnection;
-
-            var actualPlanXml = await ActualPlanExecutor.ExecuteForActualPlanAsync(
-                connectionString, database, queryText,
-                planXml, isolationLevel: null,
-                isAzureSqlDb: isAzure, timeoutSeconds: 0, ct);
+            var actualPlanXml = await CapturePlan(connectionString, database, queryText,
+                planXml, estimated: false, IsAzureServer(origin.Connection), ct);
 
             sw.Stop();
 
@@ -314,10 +301,9 @@ public partial class QuerySessionControl : UserControl
 
             SetStatus($"Actual plan captured ({sw.Elapsed.TotalSeconds:F1}s)");
 
-            // Carry the source database forward, so a second Get Actual Plan on THIS tab (the
-            // one just captured) still runs where the first one did rather than reverting to
-            // the toolbar's (E1). Null for a toolbar-sourced plan, same as its own viewer.
-            ShowCapturedPlan(loadingTab, actualPlanXml, tabLabel, queryText, viewer.SourceDatabase);
+            // Carry the origin forward, so a second Get Actual Plan on THIS tab (the one just
+            // captured) still runs where the first one did (E1, #819).
+            ShowCapturedPlan(loadingTab, actualPlanXml, tabLabel, queryText, viewer.SourceDatabase, origin);
         }
         catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct))
         {
@@ -335,6 +321,27 @@ public partial class QuerySessionControl : UserControl
             UpdatePlanTabButtonState();
         }
     }
+
+    /// <summary>How a run gets its plan XML from the server. A seam for tests.</summary>
+    internal delegate Task<string?> PlanCapture(string connectionString, string database, string queryText,
+        string? planXml, bool estimated, bool isAzureSqlDb, CancellationToken cancellationToken);
+
+    internal PlanCapture CapturePlan { get; set; } = CaptureFromServerAsync;
+
+    private static async Task<string?> CaptureFromServerAsync(string connectionString, string database,
+        string queryText, string? planXml, bool estimated, bool isAzureSqlDb, CancellationToken cancellationToken)
+        => estimated
+            ? await EstimatedPlanExecutor.GetEstimatedPlanAsync(
+                connectionString, database, queryText, timeoutSeconds: 0, cancellationToken)
+            : await ActualPlanExecutor.ExecuteForActualPlanAsync(
+                connectionString, database, queryText, planXml, isolationLevel: null,
+                isAzureSqlDb: isAzureSqlDb, timeoutSeconds: 0, cancellationToken);
+
+    /// <summary>
+    /// Stands in for the Get Actual Plan confirmation, so a test can read what it says. Null in
+    /// the app.
+    /// </summary>
+    internal Func<string, string, Task<bool>>? ConfirmRun { get; set; }
 
     /// <summary>
     /// Shows a modal confirmation dialog and returns true if the user confirmed.
