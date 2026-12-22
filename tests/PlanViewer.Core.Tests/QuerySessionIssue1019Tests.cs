@@ -70,7 +70,10 @@ public class QuerySessionIssue1019Tests
         var path = Path.Combine(folder, fileName);
         File.WriteAllText(path, fileName.EndsWith(".sqlplan") ? SessionHarness.SamplePlanXml() : "SELECT 1;");
         var window = new MainWindow();
-        window.OpenFileByExtension(path);
+        if (fileName.EndsWith(".sqlplan"))
+            window.LoadPlanFile(path);
+        else
+            window.LoadSqlFile(path);
         window.FlushPendingSessionPersistForTests();
         var entry = Assert.Single(window.CollectOpenTabEntries());
 
