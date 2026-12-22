@@ -90,18 +90,23 @@ public class QueryStoreViewsIssue822Tests
         });
     }
 
-    /// <summary>The end of the last bucket selected, not the start of the next one after a gap.</summary>
+    /// <summary>
+    /// With a daily interval, a selection ends an hour after the start of its last bucket, not at
+    /// the start of the next day. The queries filter by the interval's start, so both take the same.
+    /// </summary>
     [Fact]
-    public void ABoxThatEndsBeforeAGapEndsAtItsLastHour()
+    public void ABoxOverDailyBucketsEndsAnHourAfterItsLastBucketStarts()
     {
         HeadlessUi.Run(() =>
         {
-            using var rig = new Rig(WithAGap()); // hours 0 to 21 on the axis, 2 to 7 of them empty (#911)
+            var days = Enumerable.Range(0, 4).Select(d => Bucket(d * 24)).ToList();
+            days.ForEach(b => b.IntervalMinutes = 1440);
+            using var rig = new Rig(days);
             rig.Click("QF_3"); // moves the handles away from where the box starts
-            rig.Drag(0.1 / 22, 1.5 / 22);
+            rig.Drag(0.1 / 4, 1.5 / 4);
 
             AssertNear(Epoch, rig.Slicer.SelectionStart);
-            AssertNear(Epoch.AddHours(2), rig.Slicer.SelectionEnd);
+            AssertNear(Epoch.AddHours(25), rig.Slicer.SelectionEnd);
         });
     }
 

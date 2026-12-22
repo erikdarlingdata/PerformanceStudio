@@ -17,8 +17,22 @@ public static class QueryStoreTimeline
     private static readonly TimeSpan OneDay = TimeSpan.FromDays(1);
 
     /// <summary>
-    /// How far apart the buckets of a chart are: one hour, or, when the Query Store interval is
-    /// longer than that, the smallest distance between the buckets, up to a day.
+    /// How far apart the buckets of a chart are, from the Query Store interval lengths the buckets
+    /// carry: one hour when any is 60 minutes or less, else one day. 1440 is the only longer
+    /// interval, so a length in between is a daily one that was cut short. With no length at all
+    /// the step is guessed from the bucket starts.
+    /// </summary>
+    public static TimeSpan BucketStep(IEnumerable<int?> intervalMinutes, IEnumerable<DateTime> bucketStarts)
+    {
+        var shortest = intervalMinutes.Min(); // nulls are passed over
+        if (shortest == null)
+            return BucketStep(bucketStarts);
+        return shortest <= OneHour.TotalMinutes ? OneHour : OneDay;
+    }
+
+    /// <summary>
+    /// The guess, for buckets with no interval length: one hour, or, when all of them are further
+    /// apart than that, the smallest distance between them, up to a day.
     /// </summary>
     public static TimeSpan BucketStep(IEnumerable<DateTime> bucketStarts)
     {

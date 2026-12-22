@@ -62,12 +62,13 @@ public partial class QueryStoreOverviewControl : UserControl
 
         if (dbHourData.Count == 0) return;
 
-        /* The hours from the first with waits to the last, the ones with none included (#911). The
-           step is read from the time range bar's buckets too: waits alone can be hours apart on a
-           server whose interval is an hour. */
+        /* The bar's buckets in the range the waits were read for, so the quiet hours at its edges
+           show as they do on the bar, and the step is the bar's (#911). The waits' own hours give
+           the step only when the bar has no buckets. */
         var waitHours = dbHourData.Select(x => x.Hour).Distinct().ToList();
-        var step = QueryStoreTimeline.BucketStep(waitHours.Concat(_timeSlices.Select(s => s.IntervalStartUtc)));
-        var allHours = QueryStoreTimeline.FillGaps(waitHours, h => h, h => h, step);
+        var step = OverviewTimeSlicer.Step ?? QueryStoreTimeline.BucketStep(waitHours);
+        var axisHours = waitHours.Union(OverviewTimeSlicer.BucketStartsIn(_waitRange.Start, _waitRange.End));
+        var allHours = QueryStoreTimeline.FillGaps(axisHours, h => h, h => h, step);
         var n = allHours.Count;
         if (n == 0) return;
 
@@ -113,7 +114,7 @@ public partial class QueryStoreOverviewControl : UserControl
                     othersTotal += item.Total;
             }
 
-            var hourText = TimeRangeSlicerControl.BucketHourText(hour, _serverOffset);
+            var hourText = TimeRangeSlicerControl.BucketRangeText(hour, step, _serverOffset);
             double y = paddingTop + chartH; // bottom
             var x = i * stepX;
 

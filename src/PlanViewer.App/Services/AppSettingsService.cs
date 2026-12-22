@@ -386,16 +386,22 @@ internal sealed class AppSettingsService
     };
 
     /// <summary>
-    /// The Settings window used to fill the list past the eighth color by starting the eight over,
-    /// so databases shared colors. Those repeats become the new defaults; any other color is one
-    /// the user chose and stays.
+    /// A slot after the eighth that holds the base color at its place in the cycle of eight is a
+    /// repeat, so two databases would share a color. It gets a default that is not in the list:
+    /// the one at its own index when free, else the first free one. Every other color stays.
     /// </summary>
     private static void ReplaceRepeatedTopDbColors(List<string> colors)
     {
+        bool IsFree(string color) => !colors.Contains(color, StringComparer.OrdinalIgnoreCase);
+
         for (var i = BaseTopDbColorCount; i < Math.Min(colors.Count, DefaultTopDbColors.Count); i++)
         {
-            if (string.Equals(colors[i], DefaultTopDbColors[i % BaseTopDbColorCount], StringComparison.OrdinalIgnoreCase))
-                colors[i] = DefaultTopDbColors[i];
+            if (!string.Equals(colors[i], DefaultTopDbColors[i % BaseTopDbColorCount], StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            colors[i] = IsFree(DefaultTopDbColors[i])
+                ? DefaultTopDbColors[i]
+                : DefaultTopDbColors.FirstOrDefault(IsFree) ?? colors[i];
         }
     }
 

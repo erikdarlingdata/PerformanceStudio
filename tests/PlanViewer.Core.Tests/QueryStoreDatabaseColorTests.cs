@@ -57,6 +57,20 @@ public class QueryStoreDatabaseColorTests
         Assert.Equal(12, loaded.Distinct(StringComparer.OrdinalIgnoreCase).Count());
     }
 
+    [Fact]
+    public void ARepeatedColourTakesADefaultThatIsNotInTheListYet()
+    {
+        // Slot 9 repeats the first colour, and the user chose slot 9's own default for slot 10.
+        var defaults = AppSettingsService.DefaultTopDbColors;
+        var saved = FirstEight.Concat(["#3987E5", defaults[8].ToLowerInvariant()]).ToList();
+
+        var loaded = LoadSavedColours(saved);
+
+        Assert.Equal(defaults[9], loaded[8]);
+        Assert.Equal(defaults[8], loaded[9], ignoreCase: true);
+        Assert.Equal(10, loaded.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+    }
+
     private static List<string> LoadSavedColours(List<string> colours)
     {
         var path = AppSettingsService.SettingsFilePath;

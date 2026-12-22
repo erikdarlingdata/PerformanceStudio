@@ -22,6 +22,17 @@ public partial class TimeRangeSlicerControl : UserControl
     /// <summary>The buckets read alone, for the question whether a range has any data.</summary>
     private List<QueryStoreTimeSlice> _read = new();
 
+    /// <summary>How far apart the buckets on the axis are. Set when the buckets arrive.</summary>
+    private TimeSpan _step;
+
+    /// <summary>The step of the axis, or null with no buckets. The Overview's wait chart uses the same.</summary>
+    internal TimeSpan? Step => _read.Count > 0 ? _step : null;
+
+    /// <summary>The starts of the buckets on the axis that the range overlaps, the empty ones included.</summary>
+    internal IEnumerable<DateTime> BucketStartsIn(DateTime startUtc, DateTime endUtc) => _data
+        .Select(b => b.IntervalStartUtc)
+        .Where(t => t < endUtc && t + _step > startUtc);
+
     private string _metric = "cpu";
 
     // Range as normalised [0..1] positions within _data
@@ -114,9 +125,10 @@ public partial class TimeRangeSlicerControl : UserControl
         DateTime? selectionStart = null, DateTime? selectionEnd = null)
     {
         _read = data;
+        _step = QueryStoreTimeline.BucketStep(
+            data.Select(d => d.IntervalMinutes), data.Select(d => d.IntervalStartUtc));
         _data = QueryStoreTimeline.FillGaps(data, d => d.IntervalStartUtc,
-            start => new QueryStoreTimeSlice { IntervalStartUtc = start },
-            QueryStoreTimeline.BucketStep(data.Select(d => d.IntervalStartUtc)));
+            start => new QueryStoreTimeSlice { IntervalStartUtc = start }, _step);
         _metric = metric;
 
         /* A selection that came from a preset (24h, 7d, ...) is not a range to keep: it is a window
@@ -796,7 +808,7 @@ public partial class TimeRangeSlicerControl : UserControl
 
             var tipContent = new TextBlock
             {
-                Text = $"{metricLabel}: {valText}\n{BucketHourText(_data[i].IntervalStartUtc, ServerOffset)}",
+                Text = $"{metricLabel}: {valText}\n{BucketRangeText(_data[i].IntervalStartUtc, _step, ServerOffset)}",
                 FontSize   = 12,
                 FontFamily = TooltipFont,
                 Padding    = new Thickness(6, 4),
@@ -873,14 +885,15 @@ public partial class TimeRangeSlicerControl : UserControl
     }
 
     /// <summary>
-    /// The hour a bucket covers, in the display mode: the second line of this bar's tooltip and of
-    /// the Overview wait chart's (#911).
+    /// The time a bucket covers, in the display mode: the second line of this bar's tooltip and of
+    /// the Overview wait chart's (#911). The end has its date when that is not the start's.
     /// </summary>
-    internal static string BucketHourText(DateTime startUtc, ServerUtcOffset server)
+    internal static string BucketRangeText(DateTime startUtc, TimeSpan step, ServerUtcOffset server)
     {
         var start = TimeDisplayHelper.ConvertForDisplay(startUtc, server);
-        var end = TimeDisplayHelper.ConvertForDisplay(startUtc.AddHours(1), server);
-        return $"{start:yyyy-MM-dd HH:mm} \u2013 {end:HH:mm}{TimeDisplayHelper.Suffix}";
+        var end = TimeDisplayHelper.ConvertForDisplay(startUtc + step, server);
+        var endText = end.Date == start.Date ? $"{end:HH:mm}" : $"{end:yyyy-MM-dd HH:mm}";
+        return $"{start:yyyy-MM-dd HH:mm} \u2013 {endText}{TimeDisplayHelper.Suffix}";
     }
 
     private void DrawHandle(double x, double canvasHeight, IBrush brush)

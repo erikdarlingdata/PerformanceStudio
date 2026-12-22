@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
@@ -59,6 +58,94 @@ public class QueryStoreOverviewIssue911Tests
             Assert.Equal(5, tips.Count);
             Assert.Contains("Total CPU (ms): 0", tips[2]);
             Assert.Contains("2026-01-03 00:00", tips[2]);
+        });
+    }
+
+    /// <summary>One nightly job: the buckets are a day apart, the interval is an hour.</summary>
+    [Fact]
+    public void AOnceADaySeriesOnAnHourlyIntervalKeepsItsQuietHours()
+    {
+        WithSlicer(BucketsOf(60, 0, 24, 48), slicer =>
+        {
+            var tips = Tips(slicer);
+
+            Assert.Equal(49, tips.Count);
+            Assert.Contains("Total CPU (ms): 0", tips[23]);
+            Assert.Contains("2026-01-01 23:00 \u2013 2026-01-02 00:00 (UTC)", tips[23]);
+            Assert.Contains("Total CPU (ms): 100", tips[24]);
+        });
+    }
+
+    [Fact]
+    public void HoursThreeAndFourApartOnAnHourlyIntervalAreFilled()
+    {
+        WithSlicer(BucketsOf(60, 0, 3, 7), slicer =>
+        {
+            var tips = Tips(slicer);
+
+            Assert.Equal(8, tips.Count);
+            Assert.Contains("2026-01-01 01:00 \u2013 02:00 (UTC)", tips[1]);
+            Assert.Contains("Total CPU (ms): 100", tips[3]);
+            Assert.Contains("Total CPU (ms): 100", tips[7]);
+        });
+    }
+
+    /// <summary>The tooltip of a daily bucket covers the day, empty or not.</summary>
+    [Fact]
+    public void ADailyIntervalIsDrawnAndNamedByTheDay()
+    {
+        WithSlicer(BucketsOf(1440, 0, 72), slicer =>
+        {
+            var tips = Tips(slicer);
+
+            Assert.Equal(4, tips.Count);
+            Assert.Contains("2026-01-01 00:00 \u2013 2026-01-02 00:00 (UTC)", tips[0]);
+            Assert.Contains("2026-01-02 00:00 \u2013 2026-01-03 00:00 (UTC)", tips[1]);
+        });
+    }
+
+    [Fact]
+    public void TheWaitChartNamesADailyBucketByTheDay()
+    {
+        WithOverview(Daily("alpha", 0, 24), [Wait("alpha", 0), Wait("alpha", 24)], overview =>
+        {
+            var tip = (string)ToolTip.GetTip(Bars(overview)[0])!;
+
+            Assert.EndsWith("\n2026-01-01 00:00 \u2013 2026-01-02 00:00 (UTC)", tip);
+        });
+    }
+
+    /// <summary>One database daily, one hourly: the chart is hourly, and the wait chart steps like the bar.</summary>
+    [Fact]
+    public void TheShortestIntervalAmongTheDatabasesSetsTheStepOfBothCharts()
+    {
+        List<DatabaseTimeSlice> slices =
+        [
+            .. Daily("alpha", 0, 24),
+            new() { DatabaseName = "bravo", IntervalStartUtc = Epoch, IntervalMinutes = 60, TotalCpu = 100 },
+        ];
+
+        WithOverview(slices, [Wait("alpha", 0), Wait("alpha", 24)], overview =>
+        {
+            var canvas = overview.FindControl<Canvas>("WaitStatsCanvas")!;
+
+            Assert.Equal(25, Tips(overview.FindControl<TimeRangeSlicerControl>("OverviewTimeSlicer")!).Count);
+            Assert.Equal(canvas.Bounds.Width * 24 / 25, Canvas.GetLeft(Bars(overview)[1]), 3);
+        });
+    }
+
+    /// <summary>The wait chart shows the quiet hours at both edges of the selection, and none outside it.</summary>
+    [Fact]
+    public void TheWaitChartCoversTheSelectedHoursOfTheBar()
+    {
+        // The default range is the last 24 of these 48 hours.
+        WithOverview(Range(0, 48), [Wait("alpha", 30), Wait("alpha", 31)], overview =>
+        {
+            var canvas = overview.FindControl<Canvas>("WaitStatsCanvas")!;
+            var bars = Bars(overview);
+
+            Assert.Equal(canvas.Bounds.Width * 6 / 24, Canvas.GetLeft(bars[0]), 3);
+            Assert.Equal(canvas.Bounds.Width * 7 / 24, Canvas.GetLeft(bars[1]), 3);
         });
     }
 
@@ -185,10 +272,7 @@ public class QueryStoreOverviewIssue911Tests
 
                 var overview = NewOverview(topN: 3);
 
-                var days = typeof(QueryStoreOverviewControl)
-                    .GetField("_daysBack", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(overview);
-                Assert.Equal(3, days);
+                Assert.Equal(3, overview.HistoryDays);
             }
             finally
             {
@@ -246,12 +330,19 @@ public class QueryStoreOverviewIssue911Tests
 
     // ---- plumbing ------------------------------------------------------------------------------
 
-    private static List<QueryStoreTimeSlice> Buckets(params int[] hours) => hours.Select(h => new QueryStoreTimeSlice
+    /// <summary>Buckets that carry no interval length, so the step is guessed from them.</summary>
+    private static List<QueryStoreTimeSlice> Buckets(params int[] hours) => BucketsOf(null, hours);
+
+    private static List<QueryStoreTimeSlice> BucketsOf(int? minutes, params int[] hours) => hours.Select(h => new QueryStoreTimeSlice
     {
         IntervalStartUtc = Epoch.AddHours(h),
+        IntervalMinutes = minutes,
         TotalCpu = 100,
         TotalExecutions = 10,
     }).ToList();
+
+    private static List<DatabaseTimeSlice> Daily(string database, params int[] hours) => hours.Select(h => new DatabaseTimeSlice
+        { DatabaseName = database, IntervalStartUtc = Epoch.AddHours(h), IntervalMinutes = 1440, TotalCpu = 100 }).ToList();
 
     private static int[] Range(int from, int count) => Enumerable.Range(from, count).ToArray();
 
@@ -322,6 +413,12 @@ public class QueryStoreOverviewIssue911Tests
 
     /// <summary>An Overview that has loaded: one database's buckets and its waits, with a second database outside the top one.</summary>
     private static void WithOverview(int[] sliceHours, List<DatabaseWaitAmountTimeSlice> waits,
+        Action<QueryStoreOverviewControl> body, TimeDisplayMode mode = TimeDisplayMode.Utc, int serverOffsetMinutes = 0) =>
+        WithOverview(sliceHours.Select(h => new DatabaseTimeSlice
+                { DatabaseName = "alpha", IntervalStartUtc = Epoch.AddHours(h), TotalCpu = 100 }).ToList(),
+            waits, body, mode, serverOffsetMinutes);
+
+    private static void WithOverview(List<DatabaseTimeSlice> slices, List<DatabaseWaitAmountTimeSlice> waits,
         Action<QueryStoreOverviewControl> body, TimeDisplayMode mode = TimeDisplayMode.Utc, int serverOffsetMinutes = 0)
     {
         HeadlessUi.Run(() =>
@@ -338,10 +435,8 @@ public class QueryStoreOverviewIssue911Tests
 
                 overview.FetchStates = _ => Task.FromResult(new List<DatabaseQueryStoreState>
                     { new() { DatabaseName = "alpha", State = QueryStoreState.ReadWrite } });
-                overview.FetchTimeSlices = (_, _) => Task.FromResult((
-                    sliceHours.Select(h => new DatabaseTimeSlice
-                        { DatabaseName = "alpha", IntervalStartUtc = Epoch.AddHours(h), TotalCpu = 100 }).ToList(),
-                    new List<(string Database, string Error)>()));
+                overview.FetchTimeSlices = (_, _) =>
+                    Task.FromResult((slices, new List<(string Database, string Error)>()));
                 overview.FetchMetrics = (_, _, _, _) =>
                     Task.FromResult((Metrics("alpha", "other"), new List<(string Database, string Error)>()));
                 overview.FetchWaits = (_, _, _, _) =>
