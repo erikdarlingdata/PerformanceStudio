@@ -139,8 +139,7 @@ public class SingleInstanceTests
 
     /// <summary>
     /// "PerformanceStudio.exe --new-instance file.sqlplan" must still open the file: the
-    /// flag disappears and the path keeps its place as the first real argument, because
-    /// OpenFromStartupArgs only ever looks at args[1].
+    /// flag disappears and the path keeps its place as the first real argument.
     /// </summary>
     [Fact]
     public void TheNewInstanceFlagIsRemovedAndTheFileArgSurvives()

@@ -1,6 +1,7 @@
 using Avalonia;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
 using System.Threading;
@@ -20,6 +21,8 @@ class Program
     /// moment the acquiring method returned, so no instance ever actually held it).
     /// </summary>
     private static IDisposable? _singleInstanceSlot;
+
+    private static bool _saidPipeUnusable;
 
     [STAThread]
     public static void Main(string[] args)
@@ -46,16 +49,10 @@ class Program
         velopack.Run();
 
         /* #489: every instance holds a whole-file AppSettings snapshot and Save writes the
-           whole file, so a second instance makes the settings file last-write-wins — the
-           instance that exits second silently clobbers the other's open_tabs and every
-           other setting (AtomicFile prevents torn writes, not lost updates). File-argument
-           launches already forwarded to the running instance over the pipe; a BARE second
-           launch ran a full instance and was exactly the clobber case. So unless the user
-           explicitly asks for a second instance, a launch that finds one running hands it
-           its work — a file path, or a bare "surface yourself" — and exits. A launch that
-           does ask (--new-instance) still gets its own window, but it claims the slot first
-           and, if another instance already holds it, runs as a secondary that leaves the
-           saved session alone — see ClaimSlotForNewInstance. */
+           whole file, so two instances lose each other's open_tabs and settings. A launch that
+           finds one running therefore hands it its files, or a bare "surface yourself", and
+           exits. --new-instance asks for a window of its own, and runs as a secondary when
+           another instance holds the slot, see ClaimSlotForNewInstance. */
         var newInstanceRequested = SingleInstance.NewInstanceRequested(args);
 
         // The flag is a launcher directive, not a file: strip it so nothing downstream can
@@ -65,49 +62,44 @@ class Program
 
         if (!newInstanceRequested)
         {
-            /* The pre-#489 forwarding, kept first and unchanged: a with-file launch tries
-               the pipe before anything else. Beyond being the common case, probing before
-               the mutex makes the WITH-FILE path version-skew-proof — an already-running
-               build that predates the mutex answers its pipe but holds no mutex, and a
-               mutex-first flow would run a second full window beside it instead of handing
-               the file over.
+            // Resolved here, once: the running instance checks each path against its own working directory.
+            var files = SingleInstance.FileArguments(effectiveArgs);
+            var pending = new Queue<string>(files);
 
-               A BARE launch during that same skew is the one #489 case deliberately left
-               open: it cannot probe first, because an old receiver silently drops the
-               sentinel (File.Exists guard) while delivery still reports success — the
-               launch would exit having surfaced nothing, which is worse than a second
-               instance. So a bare launch beside a pre-mutex build claims the free mutex
-               and runs fully: the pre-#489 status quo, for one transient upgrade window
-               that ends when the old instance exits. Documented rather than solved; a
-               real fix needs an acknowledged (duplex) surfacing protocol. */
-            // Resolved here, once: the running instance checks the path against its own working directory.
-            var fileArgument = effectiveArgs.Length > 0
-                ? SingleInstance.ResolveFileArgument(effectiveArgs[0])
-                : null;
+            /* The pipe before the mutex: a running build from before the mutex answers its pipe
+               and holds no mutex, so a mutex-first launch would open a second window beside it.
+               A bare launch cannot do this, because such a build drops the sentinel while the
+               send still succeeds, and the launch would exit having shown nothing. */
+            while (pending.Count > 0 && TrySendToRunningInstance(pending.Peek(), maxAttempts: 1))
+                pending.Dequeue();
 
-            if (fileArgument != null && TrySendToRunningInstance(fileArgument, maxAttempts: 1))
+            if (files.Count > 0 && pending.Count == 0)
                 return;
 
             if (!TryBecomeSingleInstanceOwner())
             {
-                /* Another instance owns the slot but hasn't answered its pipe yet — bare
-                   launches never probed above, and a with-file probe may have raced the
-                   owner's boot (the pipe server starts in the MainWindow constructor,
-                   which on a cold start is seconds after its Main). Retry for ~2s before
-                   giving up on delivery. */
-                var message = fileArgument ?? SingleInstance.ActivateSentinel;
-                if (TrySendToRunningInstance(message, maxAttempts: 4, slotIsHeld: true))
+                // The owner may still be starting, or on its way out.
+                if (files.Count == 0)
+                    pending.Enqueue(SingleInstance.ActivateSentinel);
+
+                var clock = Stopwatch.StartNew();
+                var outcome = HandOverOrClaim(
+                    pending,
+                    message => TrySendToRunningInstance(
+                        message, maxAttempts: 1, slotIsHeld: true, connectMilliseconds: HandOverConnectMilliseconds),
+                    () => TryBecomeSingleInstanceOwner(),
+                    () => clock.Elapsed,
+                    Thread.Sleep);
+
+                if (outcome == HandOver.Delivered)
                     return;
 
-                /* Delivery failed after retries: the owner is wedged, exiting, or still
-                   booting slowly. Losing the user's action — their double-clicked file, or
-                   the app simply appearing at all — is worse than a rare second instance,
-                   so fall through and run fully. This is also the honest residue of the
-                   startup race: two simultaneous bare launches can BOTH end up proceeding
-                   when the loser's retries run out before the winner's pipe exists. The
-                   mutex closes most of that window; what remains falls back to the
-                   pre-#489 last-write-wins behavior, which is the accepted floor. */
+                SingleInstance.IsSecondaryInstance = outcome == HandOver.Secondary;
             }
+
+            // The files the other instance took are not opened here as well.
+            if (pending.Count < files.Count)
+                SingleInstance.StartupArguments = [Environment.GetCommandLineArgs()[0], .. pending];
         }
         else
         {
@@ -131,9 +123,36 @@ class Program
             .WithInterFont()
             .LogToTrace();
 
-    /// <summary>How a launch that found the slot held ended.</summary>
-    internal enum HandOver { Delivered, Owner, Secondary }
+    /// <summary>
+    /// How long a launch that finds the slot held goes on with nothing taken. It has to outlast
+    /// a cold start of the owner, whose pipe opens with its window.
+    /// </summary>
+    private static readonly TimeSpan HandOverLimit = TimeSpan.FromSeconds(20);
 
+    private static readonly TimeSpan HandOverPause = TimeSpan.FromMilliseconds(100);
+
+    // A connect that finds no pipe lasts this long, so it is short: a freed slot is noticed soon.
+    private const int HandOverConnectMilliseconds = 200;
+
+    /// <summary>How a launch that found the slot held ended.</summary>
+    internal enum HandOver
+    {
+        /// <summary>The running instance took every message, so this launch exits.</summary>
+        Delivered,
+
+        /// <summary>The slot came free and this launch holds it.</summary>
+        Owner,
+
+        /// <summary>The slot stayed held, so this launch runs as a secondary.</summary>
+        Secondary,
+    }
+
+    /// <summary>
+    /// Sends <paramref name="messages"/> to the instance that holds the slot, in order, and tries
+    /// to claim the slot between tries, until they are all sent, the slot is this process's, or
+    /// <see cref="HandOverLimit"/> passes with nothing sent. A message that was sent is removed,
+    /// so what is left is for this process to open.
+    /// </summary>
     internal static HandOver HandOverOrClaim(
         Queue<string> messages,
         Func<string, bool> send,
@@ -141,14 +160,26 @@ class Program
         Func<TimeSpan> clock,
         Action<TimeSpan> sleep)
     {
-        for (var attempt = 1; attempt <= 4; attempt++)
+        var lastProgress = clock();
+        while (true)
         {
-            if (send(messages.Peek()))
-                return HandOver.Delivered;
-            sleep(TimeSpan.FromMilliseconds(100));
-        }
+            while (messages.Count > 0 && send(messages.Peek()))
+            {
+                messages.Dequeue();
+                lastProgress = clock();
+            }
 
-        return HandOver.Owner;
+            if (messages.Count == 0)
+                return HandOver.Delivered;
+
+            if (claim())
+                return HandOver.Owner;
+
+            if (clock() - lastProgress >= HandOverLimit)
+                return HandOver.Secondary;
+
+            sleep(HandOverPause);
+        }
     }
 
     /// <summary>
@@ -221,10 +252,15 @@ class Program
         {
             SingleInstance.PipeAddress(SingleInstance.PipeName, folder);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!_saidPipeUnusable)
         {
+            _saidPipeUnusable = true;
             Console.Error.WriteLine(
                 $"PerformanceStudio: cannot hand work between instances ({ex.GetType().Name}). {ex.Message}");
+        }
+        catch (Exception)
+        {
+            // Said on an earlier try.
         }
 
         return owner;
@@ -243,7 +279,8 @@ class Program
         int maxAttempts,
         bool slotIsHeld = false,
         string pipeName = SingleInstance.PipeName,
-        string? folder = null)
+        string? folder = null,
+        int connectMilliseconds = 500)
     {
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
@@ -254,30 +291,26 @@ class Program
                 Thread.Sleep(100);
             }
 
-            if (TrySend(() => SingleInstance.CreatePipeClient(pipeName, folder), message))
+            if (TrySend(() => SingleInstance.CreatePipeClient(pipeName, folder), message, connectMilliseconds))
                 return true;
 
             // Windows has one address for both.
             if (slotIsHeld && !OperatingSystem.IsWindows() &&
-                TrySend(() => SingleInstance.CreateReleasedBuildClient(pipeName), message))
+                TrySend(() => SingleInstance.CreateReleasedBuildClient(pipeName), message, connectMilliseconds))
                 return true;
         }
 
         return false;
     }
 
-    private static bool TrySend(Func<NamedPipeClientStream> createClient, string message)
+    private static bool TrySend(
+        Func<NamedPipeClientStream> createClient, string message, int connectMilliseconds)
     {
         try
         {
             using var client = createClient();
-            // 500ms per address: a running instance's listener is idle and connects
-            // immediately, while Connect burns the full timeout when nothing is
-            // listening — so the single-attempt probe on a with-file launch adds at
-            // most the same half second it always has, and the 4-attempt retry path
-            // totals roughly the ~2s boot grace it exists for (about twice that off
-            // Windows, where it tries two addresses).
-            client.Connect(500);
+            // A listening instance connects at once. With no listener, Connect uses the whole timeout.
+            client.Connect(connectMilliseconds);
             using var writer = new StreamWriter(client);
             writer.WriteLine(message);
             writer.Flush();
