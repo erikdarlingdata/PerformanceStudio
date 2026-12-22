@@ -255,7 +255,8 @@ public class QueryStoreGridWholeNumberTests
             var grid = NewGrid();
             var status = grid.FindControl<TextBlock>("StatusText")!;
 
-            Assert.IsType<WrapPanel>(status.Parent);
+            // The Panel around the status keeps its place in the strip when a long message hides it.
+            Assert.IsType<WrapPanel>(Assert.IsType<Panel>(status.Parent).Parent);
             Assert.Equal(Avalonia.Media.TextTrimming.CharacterEllipsis, status.TextTrimming);
         });
     }

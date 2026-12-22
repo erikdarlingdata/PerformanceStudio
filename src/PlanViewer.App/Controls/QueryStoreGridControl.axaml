@@ -6,7 +6,7 @@
              x:Class="PlanViewer.App.Controls.QueryStoreGridControl"
              AutomationProperties.Name="Query Store"
              Background="{DynamicResource BackgroundBrush}">
-    <Grid RowDefinitions="Auto,*">
+    <Grid RowDefinitions="Auto,*,Auto">
         <!-- Everything above the results. It takes its own height until that would leave the
              results less than their minimum, and scrolls from there on (QueryStoreGridControl.Layout.cs). -->
         <ScrollViewer x:Name="TopScroller" Grid.Row="0">
@@ -40,7 +40,7 @@
                          sat past the right edge where nobody could read it. Now it wraps to a second line
                          and stays in view. MinWidth keeps it on that line even while empty, so the toolbar
                          does not change height each time the text appears and goes. -->
-                    <WrapPanel Orientation="Horizontal" ItemSpacing="12" LineSpacing="6">
+                    <WrapPanel x:Name="ToolbarWrap" Orientation="Horizontal" ItemSpacing="12" LineSpacing="6">
                         <StackPanel Spacing="4">
                             <TextBlock Text="Database" Foreground="{DynamicResource ForegroundBrush}" FontSize="11"/>
                             <ComboBox AutomationProperties.Name="Database" x:Name="QsDatabaseBox" Width="200" Height="36" FontSize="13"
@@ -137,9 +137,15 @@
                                     Height="28" Padding="10,0" FontSize="12"
                                     Theme="{StaticResource AppButton}"/>
                         </StackPanel>
-                        <TextBlock x:Name="StatusText" VerticalAlignment="Center" MinWidth="140"
-                                   TextTrimming="CharacterEllipsis"
-                                   FontSize="12" Foreground="{DynamicResource ForegroundBrush}"/>
+                        <!-- The empty text keeps the status' place when a long message has hidden the
+                             status: without it the wrap row it had to itself goes, and the filters
+                             and the results jump. -->
+                        <Panel VerticalAlignment="Center">
+                            <TextBlock MinWidth="140" FontSize="12"/>
+                            <TextBlock x:Name="StatusText" MinWidth="140"
+                                       TextTrimming="CharacterEllipsis"
+                                       FontSize="12" Foreground="{DynamicResource ForegroundBrush}"/>
+                        </Panel>
                     </WrapPanel>
                 </Border>
 
@@ -538,5 +544,7 @@
                        TextAlignment="Center"/>
         </Border>
         </Grid>
+        <!-- A status too wide for the toolbar, whole. -->
+        <local:StatusLine x:Name="LongStatus" Grid.Row="2"/>
     </Grid>
 </UserControl>

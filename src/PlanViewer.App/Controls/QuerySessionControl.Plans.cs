@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
@@ -221,7 +222,6 @@ public partial class QuerySessionControl : UserControl
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center
         };
-        Avalonia.Automation.AutomationProperties.SetName(closeBtn, "Close tab");
 
         var header = new StackPanel
         {
@@ -236,6 +236,7 @@ public partial class QuerySessionControl : UserControl
 
         var tab = new TabItem { Header = header, Content = content };
         closeBtn.Tag = tab;
+        AutomationProperties.SetName(closeBtn, "Close tab");
         closeBtn.Click += ClosePlanTab_Click;
 
         var contextMenu = new ContextMenu
@@ -280,9 +281,9 @@ public partial class QuerySessionControl : UserControl
             Padding = new Avalonia.Thickness(2, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
-        Avalonia.Automation.AutomationProperties.SetName(textBox, "Tab name");
 
         headerText.IsVisible = false;
+        AutomationProperties.SetName(textBox, "Tab name");
         header.Children.Insert(0, textBox);
         textBox.Focus();
         textBox.SelectAll();
@@ -305,6 +306,8 @@ public partial class QuerySessionControl : UserControl
                     textBox.Text = headerText.Text;
                 CommitRename();
                 ke.Handled = true;
+                // The box took the focus with it (#991).
+                FocusShown();
             }
         };
 

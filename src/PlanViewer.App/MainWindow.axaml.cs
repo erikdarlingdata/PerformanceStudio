@@ -201,6 +201,15 @@ public partial class MainWindow : Window
                     e.Handled = true;
                 }
             }
+            else if (e is { KeyModifiers: KeyModifiers.None, Key: Key.F10 })
+            {
+                // The other key for the menu bar on Windows and Linux. Avalonia has only Alt.
+                if (MainMenu.IsOpen)
+                    MainMenu.Close();
+                else
+                    MainMenu.Open();
+                e.Handled = true;
+            }
         }, RoutingStrategies.Tunnel);
 
         // Accept command-line argument or restore previously open plans

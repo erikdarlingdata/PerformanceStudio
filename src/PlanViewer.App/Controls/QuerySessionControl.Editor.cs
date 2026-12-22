@@ -687,9 +687,8 @@ public partial class QuerySessionControl : UserControl
         StatusText[!TextBlock.ForegroundProperty] =
             new DynamicResourceExtension(isError ? "ErrorBrush" : "ForegroundBrush");
 
-        /* The bar is one line and trims with an ellipsis, so a long message - an error, usually -
-           is readable only on hover. Setting the tip to the same text costs nothing when it fits and
-           is the difference between a truncated error and a recoverable one when it does not. */
+        /* A message too wide for the toolbar goes whole to the line at the bottom (LongStatus,
+           which watches this text). The tip says the same on the one that stays. */
         ToolTip.SetTip(StatusText, string.IsNullOrEmpty(text) ? null : text);
 
         if (clearAfter is not { } delay || string.IsNullOrEmpty(text))

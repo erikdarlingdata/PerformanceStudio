@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ae="using:AvaloniaEdit"
              xmlns:helpers="using:PlanViewer.App.Helpers"
+             xmlns:controls="using:PlanViewer.App.Controls"
              x:Class="PlanViewer.App.Controls.QuerySessionControl"
              Background="{DynamicResource BackgroundBrush}">
     <UserControl.Resources>
@@ -19,15 +20,15 @@
         -->
     </UserControl.Resources>
 
-    <!-- Three rows: the toolbar, then the view bar and the document strip SHARING row 1, then the
-         surface. The bar and the strip share a row on purpose — they are one band, and giving each
+    <!-- Four rows: the toolbar, then the view bar and the document strip SHARING row 1, then the
+         surface, then the line for a status too wide for the toolbar. The bar and the strip share a row on purpose — they are one band, and giving each
          its own would add a band of chrome above every query for nothing.
 
          Two columns, and the toolbar and the surface span both, so that the strip stays a direct
          child of this grid: its Bounds.Y is what the toolbar-layout tests measure as "the row below
          the toolbar has not moved", and nesting it one level deeper would make that Y a constant 0
          and the assertion vacuous. -->
-    <Grid RowDefinitions="Auto,Auto,*" ColumnDefinitions="Auto,*">
+    <Grid RowDefinitions="Auto,Auto,*,Auto" ColumnDefinitions="Auto,*">
         <!-- Toolbar.
 
              One fixed row of slots, in an order that never changes with connection state:
@@ -53,7 +54,8 @@
                      capped at 240 it trims to an ellipsis (with the full text on hover, set
                      alongside the text) instead of shoving the toolbar off-screen. That number
                      rather than something roomier because whatever it takes comes straight out
-                     of the buttons' visible width, and the hover carries the rest of an error. -->
+                     of the buttons' visible width. A message too wide for it is not shown here:
+                     it goes whole to the line at the bottom of the session (LongStatus). -->
                 <TextBlock x:Name="StatusText" DockPanel.Dock="Right"
                            HorizontalAlignment="Right" VerticalAlignment="Center"
                            MaxWidth="240"
@@ -471,5 +473,8 @@
             <ContentControl x:Name="DocumentHost" IsVisible="False"
                             Content="{Binding #SubTabControl.SelectedContent}"/>
         </Grid>
+
+        <!-- Row 3: below the surface, so that nothing above it moves when the line comes or goes. -->
+        <controls:StatusLine x:Name="LongStatus" Grid.Row="3" Grid.ColumnSpan="2"/>
     </Grid>
 </UserControl>
