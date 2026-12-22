@@ -3,6 +3,7 @@ using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PlanViewer.App.Controls;
@@ -44,7 +45,8 @@ public class GreyedSchemaItemTests
             try
             {
                 Dispatcher.UIThread.RunJobs();
-                menu.Open(viewer);
+                viewer.ContextMenu = menu;
+                viewer.RaiseEvent(new ContextRequestedEventArgs());
                 Dispatcher.UIThread.RunJobs();
 
                 foreach (var start in new[] { "Show Indexes", "Show Table Definition" })
@@ -81,7 +83,7 @@ public class GreyedSchemaItemTests
                 session.QueryEditor.Text = "SELECT * FROM srv.db.dbo.t;";
                 session.QueryEditor.CaretOffset = session.QueryEditor.Text.IndexOf("dbo.t") + 4;
                 Dispatcher.UIThread.RunJobs();
-                menu.Open(session.QueryEditor.TextArea);
+                session.QueryEditor.TextArea.RaiseEvent(new ContextRequestedEventArgs());
                 Dispatcher.UIThread.RunJobs();
 
                 var item = menu.Items.OfType<MenuItem>()
