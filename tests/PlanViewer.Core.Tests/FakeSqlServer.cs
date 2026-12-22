@@ -54,6 +54,12 @@ internal sealed class FakeSqlServer(string version) : DbConnection
     public bool NewerIndexColumns { get; init; } = true;
 
     /// <summary>
+    /// The object's indexes are a primary XML index and a secondary one. Neither has partition rows
+    /// of its own, so their compression is in the third result set, from the internal table.
+    /// </summary>
+    public bool XmlIndexes { get; init; }
+
+    /// <summary>
     /// A query naming this is cancelled while it runs: the token is cancelled and the server
     /// answers with an error, which is what SqlClient does.
     /// </summary>
@@ -104,7 +110,9 @@ internal sealed class FakeSqlServer(string version) : DbConnection
             results.Add(Named(("has_sequential_key", has), ("has_store_order", has), ("has_xml_compression", has), ("has_compression_delay", has),
                 ("has_graph", has)));
         }
-        if (query.Contains("FROM sys.indexes AS i"))
+        if (query.Contains("FROM sys.indexes AS i") && XmlIndexes)
+            results.AddRange(XmlIndexSets());
+        else if (query.Contains("FROM sys.indexes AS i"))
         {
             results.Add(OneIndex(withUsage: query.Contains("us.user_seeks")));
             results.Add(Named(("index_id", 2), ("partition_number", 1), ("data_compression", "NONE"), ("xml_compression", false)));
@@ -129,6 +137,34 @@ internal sealed class FakeSqlServer(string version) : DbConnection
             ("compression_delay", 30), ("order_columns", "[A]"), ("file_group", "fg2"),
             ("is_default_file_group", false), ("table_data_space", "PRIMARY"), ("has_extended_properties", 1),
             ("is_unique_constraint", false));
+    }
+
+    /// <summary>The three result sets of the index batch for <see cref="XmlIndexes"/>.</summary>
+    private static DataTable[] XmlIndexSets()
+    {
+        string[] partition = ["index_id", "partition_number", "data_compression", "xml_compression"];
+
+        return
+        [
+            Rows(
+                ["index_name", "index_type", "key_columns", "index_id", "allow_row_locks",
+                    "allow_page_locks", "xml_index_type", "xml_secondary_type", "xml_primary_index"],
+                ["PX_T_D", "XML", "[d]", 256000, true, true, 0, null, null],
+                ["SX_T_D", "XML", "[d]", 256001, true, true, 1, "PATH", "PX_T_D"]),
+            Rows(partition),
+            // An internal table with XML compression reports page compression too.
+            Rows(partition, [256000, 1, "PAGE", true], [256001, 1, "PAGE", true])
+        ];
+    }
+
+    private static DataTable Rows(string[] columns, params object?[][] rows)
+    {
+        var table = new DataTable();
+        foreach (var name in columns)
+            table.Columns.Add(name, typeof(object));
+        foreach (var row in rows)
+            table.Rows.Add(row.Select(v => v ?? DBNull.Value).ToArray());
+        return table;
     }
 
     /// <summary>One row by column name. A column that is not given reads as NULL.</summary>

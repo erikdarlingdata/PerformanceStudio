@@ -37,7 +37,7 @@ public sealed class IndexInfo
     public bool AllowRowLocks { get; init; } = true;
     public bool AllowPageLocks { get; init; } = true;
     public bool IsDisabled { get; init; }
-    /// <summary>The compression of each partition. An XML or spatial index reports its internal table's.</summary>
+    /// <summary>The compression of each partition. For an XML or spatial index it is that of its index on an internal table.</summary>
     public IReadOnlyList<PartitionCompression> Partitions { get; init; } = [];
     public bool IgnoreDupKey { get; init; }
     /// <summary>STATISTICS_NORECOMPUTE.</summary>
@@ -93,8 +93,8 @@ SELECT
     has_compression_delay = COL_LENGTH(N'sys.indexes', N'compression_delay');";
 
     /// <summary>
-    /// The indexes of an object, then the compression of each partition of each, then that of the
-    /// internal tables which hold an XML or spatial index.
+    /// The indexes of an object, then the compression of each partition of each, then that of each
+    /// XML or spatial index, read from the internal table which holds it.
     /// </summary>
     internal static string IndexBatch(
         bool withUsage, bool hasSequentialKey, bool hasStoreOrder, bool hasXmlCompression, bool hasGraph,
@@ -133,20 +133,32 @@ SELECT
         FOR XML PATH(''), TYPE
     ).value('.', 'nvarchar(max)'), 1, 2, '')";
 
+    /* An XML or spatial index is stored as an index of the same name on an internal table. A primary
+       XML index or a spatial index owns that table, as parent_minor_id. A secondary XML index is
+       one more index on its primary index's table, so its index_id there is found by name. */
     private const string InternalPartitionQuery = @"
 SELECT
-    index_id = it.parent_minor_id,
+    index_id = i.index_id,
     partition_number = p.partition_number,
     data_compression = p.data_compression_desc,
     xml_compression = {xml_compression}
-FROM sys.internal_tables AS it
+FROM sys.indexes AS i
+LEFT JOIN sys.xml_indexes AS xi
+  ON  xi.object_id = i.object_id
+  AND xi.index_id = i.index_id
+JOIN sys.internal_tables AS it
+  ON  it.parent_object_id = i.object_id
+  AND it.parent_minor_id = ISNULL(xi.using_xml_index_id, i.index_id)
+JOIN sys.indexes AS ii
+  ON  ii.object_id = it.object_id
+  AND ii.name = i.name
 JOIN sys.partitions AS p
-  ON  p.object_id = it.object_id
-  AND p.index_id = 1
-WHERE it.parent_object_id = OBJECT_ID(@objectName)
+  ON  p.object_id = ii.object_id
+  AND p.index_id = ii.index_id
+WHERE i.object_id = OBJECT_ID(@objectName)
 AND   it.internal_type_desc IN (N'XML_INDEX_NODES', N'EXTENDED_INDEXES')
 ORDER BY
-    it.parent_minor_id,
+    i.index_id,
     p.partition_number;";
 
     private const string UsageColumns = @"

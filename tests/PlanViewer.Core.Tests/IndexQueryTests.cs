@@ -104,6 +104,24 @@ public class IndexQueryTests
         Assert.Equal("[A]", index.OrderColumns);
     }
 
+    /// <summary>
+    /// An XML index's compression comes in the third result set and reaches its script by
+    /// <c>index_id</c>. Which internal rows the query matches to an index needs a server.
+    /// </summary>
+    [Fact]
+    public async Task TheCompressionOfAnInternalTableReachesEachXmlIndex()
+    {
+        var indexes = await Read(new FakeSqlServer("16.00.4000") { XmlIndexes = true });
+
+        var script = DdlScripter.FormatIndexes(new TableName(null, "dbo", "T"), indexes);
+
+        var end = Environment.NewLine + "WITH (XML_COMPRESSION = ON);";
+        Assert.Contains(
+            "CREATE PRIMARY XML INDEX [PX_T_D] ON [dbo].[T]" + Environment.NewLine + "([d])" + end, script);
+        Assert.Contains("USING XML INDEX [PX_T_D] FOR PATH" + end, script);
+        Assert.DoesNotContain("DATA_COMPRESSION", script);
+    }
+
     [Fact]
     public async Task ALoginThatMayReadTheUsageNumbersGetsThem()
     {
