@@ -85,6 +85,12 @@ public class WebViewerUiRulesTests
     }
 
     [Fact]
+    public void AClosedCard_DoesNotStretchIntoAnEmptyBox()
+    {
+        Assert.Equal("start", Declaration(Rule(Css(), "details.insight-card"), "align-self"));
+    }
+
+    [Fact]
     public void OnANarrowScreen_NoInsightCardSpansASecondColumn()
     {
         var css = Css();

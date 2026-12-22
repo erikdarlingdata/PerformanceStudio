@@ -558,6 +558,11 @@ textarea::placeholder {
     grid-column: span 2;
 }
 
+/* A closed card keeps its own height; beside a tall one it would stretch into an empty box. */
+details.insight-card {
+    align-self: start;
+}
+
 .insight-card {
     border-radius: 6px;
     border: 1px solid var(--border);
