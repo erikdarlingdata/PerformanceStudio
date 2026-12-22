@@ -29,6 +29,13 @@
   <ItemGroup>
     <Reference Include="WindowsBase" />
     <Reference Include="System.IO.Compression" />
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The extension's launcher, for LocateAppTests. PlanViewer.Ssms is a legacy VSIX project that
+         dotnet cannot build, so this project compiles the one file. -->
+    <Compile Include="..\..\src\PlanViewer.Ssms\AppLauncher.cs" Link="Ssms\AppLauncher.cs" />
   </ItemGroup>
 
   <ItemGroup>

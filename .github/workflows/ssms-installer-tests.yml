@@ -12,6 +12,7 @@ on:
     branches: [dev, main]
     paths:
       - 'src/PlanViewer.Ssms.Installer/**'
+      - 'src/PlanViewer.Ssms/AppLauncher.cs'
       - 'tests/PlanViewer.Ssms.Installer.Tests/**'
       - 'Directory.Build.props'
       - 'src/Directory.Build.props'
