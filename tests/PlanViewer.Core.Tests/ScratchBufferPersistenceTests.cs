@@ -407,7 +407,7 @@ public class ScratchBufferPersistenceTests
     }
 
     [Fact]
-    public void AStartWhoseSettingsWereLockedSweepsNothing()
+    public void AStartWhoseSettingsWereLockedOpensTheBuffersAndLeavesTheFileAlone()
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(),
             "Unix permissions don't reliably block a same-user read the way FileShare.None does on Windows.");
@@ -419,19 +419,102 @@ public class ScratchBufferPersistenceTests
             {
                 AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
                 WriteExpiredOrphan(id);
-                File.WriteAllText(AppSettingsService.SettingsFilePath, "{}");
+                const string saved = "{ \"open_tabs\": [\"a-tab-only-this-file-knows.sql\"] }";
+                File.WriteAllText(AppSettingsService.SettingsFilePath, saved);
 
+                MainWindow window;
                 using (new FileStream(AppSettingsService.SettingsFilePath, FileMode.Open, FileAccess.Read, FileShare.None))
                 {
-                    _ = new MainWindow();
+                    window = new MainWindow();
                 }
 
                 Assert.True(File.Exists(ScratchBufferStore.BufferPathFor(id)));
+                Assert.Equal(new Guid?[] { id }, Sessions(window).Select(s => s.ScratchBufferId));
+                window.FlushPendingSessionPersistForTests();
+                Assert.Equal(saved, File.ReadAllText(AppSettingsService.SettingsFilePath));
             }
             finally
             {
                 // The save block lasts for the process on purpose; the tests after this one need it gone.
                 AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
+                ResetScratchState();
+            }
+        });
+    }
+
+    /// <summary>
+    /// The buffers a start cannot match to a list must still come back (#813). Without a tab, the
+    /// next start reads the new settings file, finds nothing that names them, and deletes them
+    /// three days later: the text is never seen in the app again. So they all open, oldest write
+    /// first, and the start after that finds them on the list.
+    /// </summary>
+    [Fact]
+    public void AStartWhoseSettingsDidNotParseOpensEveryBufferAndTheNextStartKeepsThem()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var older = Guid.NewGuid();
+            var newer = Guid.NewGuid();
+            var empty = Guid.NewGuid();
+            var path = AppSettingsService.SettingsFilePath;
+            try
+            {
+                AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
+                ScratchBufferStore.Write(newer, "SELECT 2 AS newer;");
+                WriteExpiredOrphan(older);
+                ScratchBufferStore.Write(empty, "");
+                File.WriteAllText(path, "{ not valid json");
+
+                var first = new MainWindow();
+
+                Assert.Equal(new Guid?[] { older, newer }, Sessions(first).Select(s => s.ScratchBufferId));
+                Assert.All(Sessions(first), s => Assert.True(s.IsDirty));
+                Assert.False(File.Exists(ScratchBufferStore.BufferPathFor(empty)));
+
+                // The next start, which reads the file the first one wrote.
+                AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
+                var second = new MainWindow();
+
+                Assert.Equal(new Guid?[] { older, newer }, Sessions(second).Select(s => s.ScratchBufferId));
+                Assert.Equal("SELECT 1 AS only_copy;", Sessions(second).First().QueryEditor.Text);
+                Assert.False(File.Exists(ScratchBufferStore.OrphanMarkerPathFor(older)));
+            }
+            finally
+            {
+                foreach (var moved in Directory.GetFiles(Path.GetDirectoryName(path)!, Path.GetFileName(path) + ".bad-*"))
+                    File.Delete(moved);
+                AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
+                ResetScratchState();
+            }
+        });
+    }
+
+    /// <summary>
+    /// A marker older than the buffer it times is stale: the buffer was written, so it was in use,
+    /// after the start that left the marker (#813). However old the marker is, the buffer stays and
+    /// the grace period starts again.
+    /// </summary>
+    [Fact]
+    public void AMarkerOlderThanItsBufferStartsTheGracePeriodAgain()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var id = Guid.NewGuid();
+            try
+            {
+                AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
+                WriteExpiredOrphan(id);
+                File.SetLastWriteTimeUtc(ScratchBufferStore.BufferPathFor(id), DateTime.UtcNow - TimeSpan.FromHours(1));
+
+                Seed();
+                var before = DateTime.UtcNow - TimeSpan.FromMinutes(1);
+                _ = new MainWindow();
+
+                Assert.True(File.Exists(ScratchBufferStore.BufferPathFor(id)));
+                Assert.True(File.GetLastWriteTimeUtc(ScratchBufferStore.OrphanMarkerPathFor(id)) > before);
+            }
+            finally
+            {
                 ResetScratchState();
             }
         });

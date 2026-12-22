@@ -170,6 +170,63 @@ public class ReopenChangedFileTests
         });
     }
 
+    [Fact]
+    public void APlanThatCannotBeReadAgainKeepsTheLoadedPlanAndSaysSo()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var path = Path.Combine(Path.GetTempPath(), $"{Path.GetRandomFileName()}.sqlplan");
+            MainWindow? window = null;
+            try
+            {
+                File.Copy(Path.Combine("Plans", "convert_implicit_plan.sqlplan"), path);
+                window = new MainWindow();
+                window.Show(); // an error dialog would be one of its owned windows
+                window.LoadPlanFile(path);
+                var tab = (TabItem)window.MainTabControl.SelectedItem!;
+                var viewer = ((DockPanel)tab.Content!).Children.OfType<PlanViewerControl>().Single();
+                var loaded = viewer.CurrentPlan;
+
+                // Over the plan size limit, which is refused on the length before anything is read.
+                using (var file = new FileStream(path, FileMode.Open, FileAccess.Write))
+                    file.SetLength(64 * 1024 * 1024);
+                window.LoadPlanFile(path);
+                Dispatcher.UIThread.RunJobs();
+
+                Assert.Empty(window.OwnedWindows);
+                Assert.Same(tab, window.MainTabControl.SelectedItem);
+                Assert.Same(loaded, viewer.CurrentPlan);
+                Assert.Contains("could not be read again", viewer.FindControl<TextBlock>("CostText")!.Text);
+
+                // A lock stops a read on Windows only.
+                if (OperatingSystem.IsWindows())
+                {
+                    viewer.FindControl<TextBlock>("CostText")!.Text = "";
+                    File.Copy(Path.Combine("Plans", "eager_table_spool_plan.sqlplan"), path, overwrite: true);
+                    using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+                        window.LoadPlanFile(path);
+                    Dispatcher.UIThread.RunJobs();
+
+                    Assert.Empty(window.OwnedWindows);
+                    Assert.Same(loaded, viewer.CurrentPlan);
+                    Assert.Contains("could not be read again", viewer.FindControl<TextBlock>("CostText")!.Text);
+                }
+            }
+            finally
+            {
+                if (window != null)
+                {
+                    foreach (var dialog in window.OwnedWindows.ToList())
+                        dialog.Close();
+                    window.Close();
+                    Dispatcher.UIThread.RunJobs();
+                }
+
+                File.Delete(path);
+            }
+        });
+    }
+
     /// <summary>A shown window with one query file open, put away again however the test ends.</summary>
     private static void WithQuery(string text, Action<MainWindow, TabItem, QuerySessionControl, string> body)
     {
