@@ -165,13 +165,16 @@ public sealed class PlanSessionManager : IPlanCatalog
     {
         var sessions = _sessions.Values.ToList();
         var labels = ReadLabels(sessions);
+        /* The first call reads each plan's XML for its database names, once. Side by side, because
+           20 plans of 5 MB take over 2 seconds one after another. */
+        var databases = sessions.AsParallel().AsOrdered().Select(session => session.ListedDatabase).ToList();
         return sessions.Select((session, index) => new PlanSessionSummary
         {
             SessionId = session.SessionId,
             Label = labels[index],
             Source = session.Source,
             Server = session.ConnectionInfo,
-            Database = session.ListedDatabase,
+            Database = databases[index],
             StatementCount = session.StatementCount,
             WarningCount = session.WarningCount,
             CriticalWarningCount = session.CriticalWarningCount,

@@ -154,8 +154,7 @@ public class McpSessionFactsIssue941Tests
             SetHeader(tab, "Renamed");
 
             var call = Task.Run(() => McpPlanTools.ListPlans(PlanSessionManager.Instance));
-            while (!call.IsCompleted)
-                Dispatcher.UIThread.RunJobs();
+            RunJobsUntilDone(call);
 
             Assert.Contains("\"Renamed\"", call.Result);
         }));
@@ -229,8 +228,7 @@ public class McpSessionFactsIssue941Tests
             var call = Task.Run(() => McpPlanTools.ListPlans(PlanSessionManager.Instance));
             window.MainTabControl.Items.Remove(tab);
             tab.Content = null;
-            while (!call.IsCompleted)
-                Dispatcher.UIThread.RunJobs();
+            RunJobsUntilDone(call);
 
             Assert.Contains("\"Renamed\"", call.Result);
             Assert.Equal("Renamed", Listed(viewer).GetProperty("Label").GetString());
@@ -260,8 +258,7 @@ public class McpSessionFactsIssue941Tests
                 Assert.Equal("Bad before", Listed(bad).GetProperty("Label").GetString());
                 Assert.Equal("Good after", Listed(good).GetProperty("Label").GetString());
                 var call = Task.Run(() => McpPlanTools.ListPlans(PlanSessionManager.Instance));
-                while (!call.IsCompleted)
-                    Dispatcher.UIThread.RunJobs();
+                RunJobsUntilDone(call);
                 Assert.Contains("\"Good after\"", call.Result);
                 Assert.Contains("\"Bad before\"", call.Result);
             }
@@ -302,8 +299,7 @@ public class McpSessionFactsIssue941Tests
             var call = Task.Run(() => compare
                 ? McpPlanTools.ComparePlans(PlanSessionManager.Instance, ids[0], ids[1])
                 : McpPlanTools.ListPlans(PlanSessionManager.Instance));
-            while (!call.IsCompleted)
-                Dispatcher.UIThread.RunJobs();
+            RunJobsUntilDone(call);
 
             Assert.Equal(2, reads);
             Assert.False(readAfterAJob);
@@ -369,17 +365,57 @@ public class McpSessionFactsIssue941Tests
         return Listed(json, Id(viewer)).GetProperty("Label").GetString()!;
     }
 
+    /* A call that never comes back fails the test instead of hanging the run */
+    private static void RunJobsUntilDone(Task call)
+    {
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (!call.IsCompleted)
+        {
+            Assert.True(waited.Elapsed < System.TimeSpan.FromSeconds(60), "The call did not finish in 60 seconds.");
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
+    [Fact]
+    public void AReadThatFailsOnTheUiThreadSaysSoWithoutThrowing()
+    {
+        HeadlessUi.Run(() => Assert.False(UiThreadRead.TryRead<int>(
+            () => throw new System.InvalidOperationException("no tab"), out _)));
+    }
+
+    /* list_plans reads the database from the whole plan, get_repro_script from the statement it writes */
+    [Fact]
+    public void APlanWhoseStatementsNameTwoDatabasesIsListedWithNone()
+    {
+        var xml = System.IO.File.ReadAllText(PlanPath(Estimated))
+            .Replace("encoding=\"utf-16\"", "encoding=\"utf-8\"");
+        var start = xml.IndexOf("<StmtSimple", System.StringComparison.Ordinal);
+        var end = xml.IndexOf("</StmtSimple>", System.StringComparison.Ordinal) + "</StmtSimple>".Length;
+        xml = xml.Insert(end, xml[start..end].Replace("[TestDB]", "[Sales]"));
+        var manager = new PlanSessionManager();
+        manager.Register(new PlanSession
+        {
+            SessionId = "two", Label = "two", Source = "file", RawPlanXml = xml,
+            Plan = PlanViewer.Core.Services.ShowPlanParser.Parse(xml)
+        });
+
+        Assert.Equal(JsonValueKind.Null,
+            Listed(McpPlanTools.ListPlans(manager), "two").GetProperty("database").ValueKind);
+        Assert.Contains("USE [TestDB]", McpPlanTools.GetReproScript(manager, "two", 1));
+        Assert.Contains("USE [Sales]", McpPlanTools.GetReproScript(manager, "two", 2));
+    }
+
     private static T WithNoWait<T>(System.Func<T> call)
     {
-        var wait = UiThreadRead.Wait;
-        UiThreadRead.Wait = System.TimeSpan.Zero;
+        var wait = UiThreadRead.WaitOverride.Value;
+        UiThreadRead.WaitOverride.Value = System.TimeSpan.Zero;
         try
         {
             return call();
         }
         finally
         {
-            UiThreadRead.Wait = wait;
+            UiThreadRead.WaitOverride.Value = wait;
         }
     }
 

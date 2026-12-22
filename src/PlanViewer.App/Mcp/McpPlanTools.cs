@@ -25,8 +25,8 @@ public sealed class McpPlanTools
     [Description("Lists all execution plans currently loaded in the application. Returns session IDs, labels, " +
         "statement counts, warning counts, and source type (file, pasted, estimated, executed or query-store). " +
         "Label is the name the app's Compare Plans picker shows. server is where the plan came from, null when unknown. " +
-        "database is the one get_repro_script puts in its USE statement: a Query Store plan's own, else the one the " +
-        "plan's object references name. When the plan names none it is the database the plan was run in. It is null " +
+        "database is for the whole plan: a Query Store plan's own, else the one the object references of all its " +
+        "statements name, which get_repro_script puts in its USE statement. When the plan names none it is the database the plan was run in. It is null " +
         "when unknown, or when the plan names several. Use this first to discover available plans.")]
     public static string ListPlans(PlanSessionManager sessionManager)
     {

@@ -20,7 +20,7 @@ public class McpArgumentsIssue941Tests
     private static async Task<List<CallToolResult>> CallAsync(
         params (string Tool, string ArgumentsJson)[] calls)
     {
-        await using var server = await McpHostServiceTests.RunningServer.StartAsync(Token);
+        await using var server = await McpHostServiceTests.RunningServer.StartAsync(Token, new OneSavedConnection());
         await using var client = await McpClient.CreateAsync(
             new HttpClientTransport(new HttpClientTransportOptions
             {
@@ -100,20 +100,20 @@ public class McpArgumentsIssue941Tests
         AssertNoSuchConnection("no-such", TextOf(results[3]));
     }
 
-    /* Which of the two answers comes back depends on whether the machine has saved connections. */
-    private static void AssertNoSuchConnection(string name, string answer)
+    /* A list of its own: the saved connections are whatever the machine, or another test, left. */
+    private sealed class OneSavedConnection : ConnectionStore
     {
-        if (new ConnectionStore().Load().Count == 0)
-            Assert.Equal("No saved connections. Add a connection in the application via the query editor toolbar.", answer);
-        else
-            Assert.StartsWith($"Connection '{name}' not found. Available: ", answer, StringComparison.Ordinal);
+        public override List<ServerConnection> Load() => [new() { ServerName = "the-saved-one" }];
     }
+
+    private static void AssertNoSuchConnection(string name, string answer) =>
+        Assert.StartsWith($"Connection '{name}' not found. Available: the-saved-one", answer, StringComparison.Ordinal);
 
     private static Task<string> TopByQueryHashAsync(string hash) =>
         McpQueryStoreTools.GetQueryStoreTop(
             new PlanSessionManager(),
             new PlanOperations(new PlanSessionManager()),
-            new ConnectionStore(),
+            new OneSavedConnection(),
             new InMemoryCredentialService(),
             "no-such-connection",
             "database",
