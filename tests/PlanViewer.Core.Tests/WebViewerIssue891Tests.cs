@@ -59,6 +59,27 @@ public class WebViewerIssue891Tests
         Assert.Contains("SELECT 891", PlanViewFormat.SharedText(null, result), StringComparison.Ordinal);
     }
 
+    /// <summary>The number on a statement's tab: its own and its operators' warnings, as the summary counts them (#929).</summary>
+    [Fact]
+    public void TheTabCountLeavesOutInfoAndSuppressedFindings()
+    {
+        static WarningResult Finding(string severity, bool suppressed = false) =>
+            new() { Type = severity, Severity = severity, Message = "m", IsSuppressed = suppressed };
+
+        var statement = new StatementResult
+        {
+            Warnings = { Finding("Critical"), Finding("Info") },
+            OperatorTree = new OperatorResult
+            {
+                Warnings = { Finding("Warning", suppressed: true) },
+                Children = { new OperatorResult { Warnings = { Finding("Warning"), Finding("Info") } } }
+            }
+        };
+
+        Assert.Equal(2, PlanViewFormat.CountWarnings(statement));
+        Assert.Equal(5, PlanViewFormat.GetAllWarnings(statement).Count);
+    }
+
     [Theory]
     [InlineData(0.4, false)]
     [InlineData(0.5, true)]
