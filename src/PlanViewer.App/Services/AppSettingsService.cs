@@ -27,6 +27,12 @@ internal sealed class AppSettingsService
     private static AppSettings? _cached;
 
     /// <summary>
+    /// The settings file's last write time and length when this process last had its recent plans:
+    /// at a load, at a reload, and after a save that found no other write. Null when unknown.
+    /// </summary>
+    private static (DateTime Written, long Length)? _seen;
+
+    /// <summary>
     /// Set by <see cref="Load"/> when <see cref="SettingsPath"/> exists but could not even be
     /// read (locked, permissions) — as opposed to missing, or present but unparseable, both of
     /// which are fine to overwrite. <see cref="Save"/> consults this so a transient read failure
@@ -110,6 +116,7 @@ internal sealed class AppSettingsService
         // new one hasn't been read yet, let alone failed to read.
         _cached = null;
         _baseline = null;
+        _seen = null;
         _saveBlocked = false;
         _savedTabsUnknown = false;
     }
@@ -156,6 +163,8 @@ internal sealed class AppSettingsService
 
         try
         {
+            // Before the read, so that a write during it is read again.
+            var stamp = FileStamp();
             var outcome = SettingsFileStore.Read<AppSettings>(
                 SettingsPath,
                 nameof(AppSettingsService),
@@ -195,6 +204,7 @@ internal sealed class AppSettingsService
                it would go over what another copy saved since (#934). Before the migrations,
                which move data to new places and have to be written. */
             _baseline = JsonSerializer.Serialize(settings, JsonOptions);
+            _seen = stamp;
 
             // Settings written before the open-tab list held queries use the old key.
             // Ahead of MigrateFormatSettings, which can Save mid-load and would otherwise
@@ -272,8 +282,9 @@ internal sealed class AppSettingsService
 
         try
         {
-            if (WriteChanges(settings, _baseline) is { } written)
+            if (WriteChanges(settings, _baseline, out var seen) is { } written)
             {
+                _seen = seen;
                 // This process's own values, not the merged file: a value the other instance
                 // changed would otherwise look like a change of this one at the next save, and
                 // be put back.
@@ -293,25 +304,39 @@ internal sealed class AppSettingsService
     /// or null when nothing was written. The baseline is a parameter so that a test can be two
     /// copies of the app at once.
     /// </summary>
-    internal static string? WriteChanges(AppSettings settings, string? baseline)
+    internal static string? WriteChanges(AppSettings settings, string? baseline) =>
+        WriteChanges(settings, baseline, out _);
+
+    /// <summary>
+    /// <paramref name="seen"/> is what <see cref="_seen"/> becomes when the writer is this process:
+    /// the written file's stamp, or null when another copy had written since, because what it wrote
+    /// is now in the file and not in <paramref name="settings"/>.
+    /// </summary>
+    private static string? WriteChanges(AppSettings settings, string? baseline, out (DateTime, long)? seen)
     {
+        seen = null;
         var current = JsonSerializer.Serialize(settings, JsonOptions);
         Directory.CreateDirectory(SettingsDir);
 
         using var held = TryLockForSave();
+        var untouched = FileStamp() == _seen;
         if (!TryReadForSave(out var onDisk))
             return null;
 
         AtomicFile.WriteAllText(
             SettingsPath, ContentToWrite(onDisk, current, baseline, settings.RecentPlanChanges));
         settings.RecentPlanChanges.Clear();
+        if (untouched)
+            seen = FileStamp();
         return current;
     }
 
     /// <summary>
     /// Replaces the recent plans with the list on disk, which another instance may have changed.
     /// A change of this process that no save has written yet is saved first; while it cannot be,
-    /// the list stays as it is. So does a list that cannot be read.
+    /// the list stays as it is. So does a list that cannot be read. A file with the last write time
+    /// and length it had when this process last had its list is not read: this runs on each
+    /// opening of the File menu and each filling of a query tab's empty state.
     /// </summary>
     public static void ReloadRecentPlans(AppSettings settings)
     {
@@ -329,6 +354,10 @@ internal sealed class AppSettingsService
                 return;
         }
 
+        var stamp = FileStamp();
+        if (stamp != null && stamp == _seen)
+            return;
+
         try
         {
             if (ParseSettingsObject(File.ReadAllText(SettingsPath))?["recent_plans"] is not JsonArray onDisk)
@@ -341,10 +370,28 @@ internal sealed class AppSettingsService
             var baseline = JsonNode.Parse(_baseline)!.AsObject();
             baseline["recent_plans"] = JsonSerializer.SerializeToNode(settings.RecentPlans);
             _baseline = baseline.ToJsonString(JsonOptions);
+            _seen = stamp;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             Debug.WriteLine($"AppSettings: failed to read the recent plans again: {ex.Message}");
+        }
+    }
+
+    /// <summary>The settings file's last write time and length, a link's from its target. Null
+    /// when there is no file to ask.</summary>
+    private static (DateTime, long)? FileStamp()
+    {
+        try
+        {
+            var file = new FileInfo(SettingsPath);
+            if (file.LinkTarget != null)
+                file = file.ResolveLinkTarget(returnFinalTarget: true) as FileInfo ?? file;
+            return file.Exists ? (file.LastWriteTimeUtc, file.Length) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
         }
     }
 

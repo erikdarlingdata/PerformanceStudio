@@ -186,6 +186,57 @@ public class RecentPlansTwoInstancesTests
         });
     }
 
+    /// <summary>A number in the list is a file that will not parse, which leaves the list as it is.</summary>
+    [Fact]
+    public void AnEntryThatIsNotATextDoesNotThrowWhenReadAgain()
+    {
+        WithRecentPlans([Plan("a")], mine =>
+        {
+            var path = AppSettingsService.SettingsFilePath;
+            File.WriteAllText(path, """{"recent_plans":[1,true,"b"]}""");
+
+            AppSettingsService.ReloadRecentPlans(mine);
+
+            Assert.Equal(Plans("a"), mine.RecentPlans);
+        });
+    }
+
+    [Fact]
+    public void AFileWithTheSameTimeAndLengthIsNotReadAgain()
+    {
+        WithRecentPlans([Plan("a")], mine =>
+        {
+            var path = AppSettingsService.SettingsFilePath;
+            var time = File.GetLastWriteTimeUtc(path);
+
+            // Same length, and the time it had.
+            Write([Plan("b")]);
+            File.SetLastWriteTimeUtc(path, time);
+            AppSettingsService.ReloadRecentPlans(mine);
+            Assert.Equal(Plans("a"), mine.RecentPlans);
+
+            File.SetLastWriteTimeUtc(path, time.AddSeconds(1));
+            AppSettingsService.ReloadRecentPlans(mine);
+            Assert.Equal(Plans("b"), mine.RecentPlans);
+        });
+    }
+
+    /// <summary>A save merges the other copy's plans into the file, not into this one's list.</summary>
+    [Fact]
+    public void APlanTheOtherCopyOpenedBeforeThisOnesSaveIsStillReadAgain()
+    {
+        WithRecentPlans([Plan("a")], mine =>
+        {
+            AppSettingsService.ReloadRecentPlans(mine);
+            OtherOpens("x");
+            Open(mine, "b");
+
+            AppSettingsService.ReloadRecentPlans(mine);
+
+            Assert.Equal(Plans("b", "x", "a"), mine.RecentPlans);
+        });
+    }
+
     // ── plumbing ──────────────────────────────────────────────────────────
 
     private static void WithRecentPlans(List<string> start, Action<AppSettings> body)
