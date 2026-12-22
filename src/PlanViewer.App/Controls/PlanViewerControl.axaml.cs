@@ -524,6 +524,53 @@ public partial class PlanViewerControl : UserControl
     public string? SourceDatabase { get; set; }
 
     /// <summary>
+    /// Where this tab's plan came from, as list_plans says it: file, pasted, estimated, executed
+    /// or query-store (#941). Set before <see cref="LoadPlan"/>.
+    /// </summary>
+    internal string PlanSource { get; set; } = "file";
+
+    /// <summary>
+    /// The database a run from a plan tab of its own ran in. Such a tab has no <see cref="Origin"/>.
+    /// </summary>
+    internal string? RunDatabase { get; set; }
+
+    /// <summary>
+    /// The name the Compare Plans picker shows for this tab. The tabs belong to the UI thread and MCP
+    /// calls arrive on others, so the read is made there. A UI thread that does not answer, a failed
+    /// read and a viewer that is in no tab all give the name last read, or null when none was.
+    /// </summary>
+    private string? CurrentPickerLabel() =>
+        UiThreadRead.TryRead(ReadPickerLabel, out var label) ? label : _keptPickerLabel;
+
+    /// <summary>Reads the name on the UI thread and keeps it. Never throws.</summary>
+    private string? ReadPickerLabel()
+    {
+        try
+        {
+            if (PickerLabelReader(this) is { } label)
+                _keptPickerLabel = label;
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"Reading a plan tab's name failed: {ex.Message}");
+        }
+
+        return _keptPickerLabel;
+    }
+
+    private volatile string? _keptPickerLabel;
+
+    /// <summary>Reads this viewer's Compare Plans name. A test can set it to fail or to watch the reads.</summary>
+    internal Func<PlanViewerControl, string?> PickerLabelReader { get; set; } = MainWindow.PickerLabelFor;
+
+    /* A new plan tab loads before it goes into the strip, so this is where the name is first known. */
+    protected override void OnAttachedToLogicalTree(LogicalTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToLogicalTree(e);
+        ReadPickerLabel();
+    }
+
+    /// <summary>
     /// Whether this viewer is living as a sub-tab inside a query session, rather than as a
     /// top-level tab of its own.
     ///
@@ -848,12 +895,20 @@ public partial class PlanViewerControl : UserControl
                 CountNodeWarnings(s.RootNode, ref warningCount, ref criticalCount);
         }
 
-        const string sessionSource = "file";
+        /* #941: a plan from a file or a paste came from no server this app knows of, whatever
+           the toolbar is later connected to, so only the other sources name one. */
+        var fromServer = PlanSource is not ("file" or "pasted");
+        /* For a viewer that is in its tab already. */
+        ReadPickerLabel();
         PlanSessionManager.Instance.Register(new PlanViewer.Core.Models.PlanSession
         {
             SessionId = _mcpSessionId,
             Label = label,
-            Source = sessionSource,
+            LabelSource = CurrentPickerLabel,
+            KeptLabelSource = () => _keptPickerLabel,
+            Source = PlanSource,
+            ConnectionInfo = fromServer ? Origin?.Connection.ServerName ?? PlanConnection?.ServerName : null,
+            OriginDatabase = fromServer ? Origin?.Database ?? RunDatabase : null,
             Plan = _currentPlan,
             QueryText = queryText,
             DatabaseName = SourceDatabase,

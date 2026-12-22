@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Linq;
 
 namespace PlanViewer.Core.Models;
 
@@ -50,6 +51,21 @@ public class QueryStoreFilter
             _ => throw new ArgumentException(
                 $"Unknown execution type '{input}'. Valid values: regular, aborted, exception, failed, any."),
         };
+    }
+
+    /// <summary>
+    /// Reads a query hash or plan hash as a person or a client gives it: 16 hex digits, with or
+    /// without 0x. <paramref name="hash"/> gets it with the 0x, which the server's conversion to
+    /// binary(8) needs. Anything else is refused.
+    /// </summary>
+    public static bool TryNormalizeHash(string? input, out string hash)
+    {
+        var digits = input?.Trim() ?? "";
+        if (digits.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            digits = digits[2..];
+
+        hash = digits.Length == 16 && digits.All(Uri.IsHexDigit) ? "0x" + digits : "";
+        return hash.Length > 0;
     }
 
     /// <summary>
