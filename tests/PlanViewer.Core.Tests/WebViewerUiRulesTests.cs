@@ -29,10 +29,7 @@ public class WebViewerUiRulesTests
         var ink = Colour(css, Declaration(Rule(css, $".warning-row.{severity} .severity"), "color"));
         var ground = Colour(css, Declaration(Rule(css, ".warning-row"), "background"));
 
-        var ratio = (Math.Max(Luminance(ink), Luminance(ground)) + 0.05)
-            / (Math.Min(Luminance(ink), Luminance(ground)) + 0.05);
-
-        Assert.True(ratio >= 4.5, $"{severity}: {ratio:N2}:1");
+        AssertReads(ink, ground);
     }
 
     [Fact]
@@ -79,9 +76,97 @@ public class WebViewerUiRulesTests
     }
 
     [Fact]
-    public void WaitStats_StillSayWhyThereAreNone()
+    public void AnEstimatedPlan_GetsNoWaitStatsCard_AndAnActualOneStillSaysWhyItIsEmpty()
     {
-        Assert.Contains("Estimated plan: no wait stats", Source("Pages", "InsightsPanel.razor"));
+        var panel = Source("Pages", "InsightsPanel.razor");
+
+        Assert.Matches(@"@if \(!isEstimatedRuntime \|\| Stmt\.WaitStats\.Count > 0\)\s*\{\s*<details class=""insight-card waits", panel);
+        Assert.DoesNotContain("Estimated plan: no wait stats", panel);
+        Assert.Contains("\"No waits recorded\" : \"No wait stats in this plan\"", panel);
+    }
+
+    [Theory]
+    [InlineData(".warning-msg")]
+    [InlineData(".warning-fix")]
+    [InlineData(".prop-warning-msg")]
+    public void WarningText_KeepsItsLineBreaks(string selector)
+    {
+        Assert.Equal("pre-line", Declaration(Rule(Css(), selector), "white-space"));
+    }
+
+    [Theory]
+    [InlineData(".header-content")]
+    [InlineData(".header-nav")]
+    public void TheHeader_WrapsInsteadOfScrollingThePage(string selector)
+    {
+        Assert.Equal("wrap", Declaration(Rule(Css(), selector), "flex-wrap"));
+    }
+
+    [Theory]
+    [InlineData(".warn-count-badge.critical")]
+    [InlineData(".warn-count-badge.warning")]
+    [InlineData(".warn-count-badge.info")]
+    [InlineData(".stmt-tab-warns")]
+    [InlineData(".prop-warn-count")]
+    [InlineData(".prop-warn-count.info")]
+    public void WhiteDigits_ReadOnTheirBadge(string selector)
+    {
+        var css = Css();
+
+        AssertReads("#ffffff", Colour(css, Declaration(Rule(css, selector), "background")));
+    }
+
+    [Theory]
+    [InlineData(".warn-legacy")]
+    [InlineData(".warn-benefit")]
+    public void AGreyTag_ReadsOnItsOwnShade(string selector)
+    {
+        var css = Css();
+        var tag = Rule(css, selector);
+
+        var shade = Regex.Match(Declaration(tag, "background"), @"^rgba\(0, 0, 0, (0\.\d+)\)$");
+        Assert.True(shade.Success, $"{selector} is not shaded with black over the white row");
+        var level = (int)Math.Round(255 * (1 - double.Parse(shade.Groups[1].Value, CultureInfo.InvariantCulture)));
+
+        AssertReads(Colour(css, Declaration(tag, "color")), $"#{level:x2}{level:x2}{level:x2}");
+    }
+
+    [Theory]
+    [InlineData(".warning-op")]
+    [InlineData(".tab.active")]
+    [InlineData(".stmt-tab.active")]
+    public void SmallTextOnWhite_Reads(string selector)
+    {
+        var css = Css();
+
+        AssertReads(Colour(css, Declaration(Rule(css, selector), "color")), Colour(css, "var(--bg)"));
+    }
+
+    [Theory]
+    [InlineData(".tab")]
+    [InlineData(".stmt-tab")]
+    public void HoveringTheSelectedTab_DoesNotRecolourIt(string tab)
+    {
+        var css = Css();
+
+        Assert.DoesNotContain($"\n{tab}:hover", css);
+        Rule(css, $"{tab}:not(.active):hover");
+    }
+
+    [Theory]
+    [InlineData("critical")]
+    [InlineData("warning")]
+    [InlineData("info")]
+    public void APanelWarningName_HasTheColourItHasInTheList(string severity)
+    {
+        var css = Css();
+
+        Assert.Equal(
+            Declaration(Rule(css, $".warning-row.{severity} .severity"), "color"),
+            Declaration(Rule(css, $".prop-warning.{severity} .prop-warning-type"), "color"));
+        Assert.Equal("", Declaration(Rule(css, ".prop-warning-type"), "color"));
+        Assert.Contains("class=\"prop-warning @w.Severity.ToString().ToLowerInvariant()\"",
+            Source("Pages", "OperatorPropertiesPanel.razor"));
     }
 
     [Fact]
@@ -97,6 +182,14 @@ public class WebViewerUiRulesTests
         var narrow = css[css.IndexOf("@media (max-width: 600px)", StringComparison.Ordinal)..];
 
         Assert.Matches(@"\.insight-card\.params,\s*\.insight-card\.waits\.has-items \{\s*grid-column: auto;", narrow);
+    }
+
+    private static void AssertReads(string ink, string ground)
+    {
+        var ratio = (Math.Max(Luminance(ink), Luminance(ground)) + 0.05)
+            / (Math.Min(Luminance(ink), Luminance(ground)) + 0.05);
+
+        Assert.True(ratio >= 4.5, $"{ink} on {ground}: {ratio:N2}:1");
     }
 
     /// <summary>The body of the rule whose whole selector is <paramref name="selector"/>.</summary>

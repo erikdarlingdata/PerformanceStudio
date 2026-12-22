@@ -789,7 +789,7 @@
                         <div class="prop-grid">
                             @foreach (var w in Node.Warnings)
                             {
-                                <div class="prop-warning">
+                                <div class="prop-warning @w.Severity.ToString().ToLowerInvariant()">
                                     <span class="prop-warning-type">@w.WarningType</span>
                                     <span class="prop-warning-msg">@w.Message</span>
                                 </div>

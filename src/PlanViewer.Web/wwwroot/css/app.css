@@ -23,7 +23,7 @@
     --missing: #8e44ad;
     --sniffing: #e74c3c;
 
-    /* The severity word on a warning row: dark enough to read as small text (4.5:1 or better). */
+    /* Severity colours as small text, or as the ground under white digits (4.5:1 or better). */
     --severity-warning-text: #9a5b00;
     --severity-info-text: #0b6a99;
 
@@ -69,6 +69,7 @@ header {
 
 .header-content {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 1rem;
     max-width: 1400px;
@@ -96,7 +97,8 @@ header {
 
 .header-nav {
     display: flex;
-    gap: 1.5rem;
+    flex-wrap: wrap;
+    gap: 0.25rem 1.5rem;
     margin-left: auto;
 }
 
@@ -216,11 +218,11 @@ main {
 }
 
 .tab.active {
-    color: var(--accent);
+    color: var(--severity-info-text);
     border-bottom-color: var(--accent);
 }
 
-.tab:hover {
+.tab:not(.active):hover {
     color: var(--text);
 }
 
@@ -514,11 +516,11 @@ textarea::placeholder {
 }
 
 .stmt-tab.active {
-    color: var(--accent);
+    color: var(--severity-info-text);
     border-bottom-color: var(--accent);
 }
 
-.stmt-tab:hover {
+.stmt-tab:not(.active):hover {
     color: var(--text);
 }
 
@@ -535,7 +537,7 @@ textarea::placeholder {
 
 .stmt-tab-warns {
     display: inline-block;
-    background: var(--warning-color);
+    background: var(--severity-warning-text);
     color: #fff;
     font-size: 0.65rem;
     padding: 0 0.35rem;
@@ -817,8 +819,8 @@ details.insight-card:not([open]) { border-bottom: 1px solid var(--border); }
 }
 
 .warn-count-badge.critical { background: var(--critical); }
-.warn-count-badge.warning { background: var(--warning-color); }
-.warn-count-badge.info { background: var(--accent); }
+.warn-count-badge.warning { background: var(--severity-warning-text); }
+.warn-count-badge.info { background: var(--severity-info-text); }
 
 .warnings-list {
     padding: 0.5rem 0.75rem;
@@ -854,7 +856,7 @@ details.insight-card:not([open]) { border-bottom: 1px solid var(--border); }
 }
 
 .warning-op {
-    color: var(--text-muted);
+    color: var(--text-secondary);
     margin-right: 0.5rem;
     font-size: 0.75rem;
 }
@@ -862,6 +864,7 @@ details.insight-card:not([open]) { border-bottom: 1px solid var(--border); }
 .warning-msg {
     color: var(--text-secondary);
     display: block;
+    white-space: pre-line;
     margin-top: 0.15rem;
     font-size: 0.75rem;
 }
@@ -869,7 +872,7 @@ details.insight-card:not([open]) { border-bottom: 1px solid var(--border); }
 .warn-benefit {
     font-size: 0.7rem;
     font-weight: 600;
-    color: var(--text-muted);
+    color: var(--text-secondary);
     padding: 0.05rem 0.35rem;
     border-radius: 3px;
     background: rgba(0, 0, 0, 0.05);
@@ -886,7 +889,7 @@ details.insight-card:not([open]) { border-bottom: 1px solid var(--border); }
 .warn-legacy {
     font-size: 0.65rem;
     font-weight: 600;
-    color: var(--text-muted);
+    color: var(--text-secondary);
     padding: 0.05rem 0.3rem;
     border-radius: 3px;
     background: rgba(0, 0, 0, 0.08);
@@ -896,6 +899,7 @@ details.insight-card:not([open]) { border-bottom: 1px solid var(--border); }
 .warning-fix {
     color: var(--text-secondary);
     display: block;
+    white-space: pre-line;
     margin-top: 0.25rem;
     font-size: 0.75rem;
     font-style: italic;
@@ -1145,6 +1149,16 @@ details.insight-card:not([open]) { border-bottom: 1px solid var(--border); }
     .insight-card.waits.has-items {
         grid-column: auto;
     }
+    header {
+        padding: 0.6rem 1rem;
+    }
+    .header-divider {
+        display: none;
+    }
+    .header-nav {
+        gap: 0.25rem;
+        margin-left: 0;
+    }
 }
 
 /* === Selected Node === */
@@ -1333,7 +1347,7 @@ main:has(.properties-panel) {
     font-weight: 600;
 }
 
-.prop-warn-count.info { background: var(--accent); }
+.prop-warn-count.info { background: var(--severity-info-text); }
 
 .prop-warning {
     padding: 0.3rem 0;
@@ -1347,14 +1361,18 @@ main:has(.properties-panel) {
 
 .prop-warning-type {
     font-weight: 600;
-    color: var(--orange);
     display: block;
     font-size: 0.75rem;
 }
 
+.prop-warning.critical .prop-warning-type { color: var(--critical); }
+.prop-warning.warning .prop-warning-type { color: var(--severity-warning-text); }
+.prop-warning.info .prop-warning-type { color: var(--severity-info-text); }
+
 .prop-warning-msg {
     color: var(--text-secondary);
     display: block;
+    white-space: pre-line;
     font-size: 0.72rem;
     margin-top: 0.1rem;
 }
