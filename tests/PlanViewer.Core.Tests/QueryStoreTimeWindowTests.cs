@@ -235,7 +235,7 @@ public class QueryStoreTimeWindowTests
             case FunctionCall call when call.FunctionName.Value.Equals("GETUTCDATE", StringComparison.OrdinalIgnoreCase):
                 return Now;
             case FunctionCall call when call.FunctionName.Value.Equals("DATEADD", StringComparison.OrdinalIgnoreCase):
-                var part = ColumnName((ColumnReferenceExpression)call.Parameters[0]).ToUpperInvariant();
+                var part = ((IdentifierLiteral)call.Parameters[0]).Value.ToUpperInvariant();
                 var number = (int)Value(call.Parameters[1], reader);
                 var date = (DateTime)Value(call.Parameters[2], reader);
                 return part switch
