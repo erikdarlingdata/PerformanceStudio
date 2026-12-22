@@ -4,6 +4,9 @@ using PlanViewer.Core.Models;
 
 namespace PlanViewer.Core.Services;
 
+/// <summary>A plan that is over the whole retained-bytes budget by itself, so closing sessions cannot help.</summary>
+internal sealed class PlanTooLargeException(string message) : InvalidOperationException(message);
+
 internal sealed class PlanResourceBudget
 {
     internal const long DefaultMaxEstimatedRetainedBytes = 64L * 1024 * 1024;
@@ -164,9 +167,11 @@ internal sealed class PlanResourceBudget
         const long mebibyte = 1024 * 1024;
         const long limit = DefaultMaxEstimatedRetainedBytes / mebibyte;
         // A plan that is over the whole budget by itself cannot be helped by closing sessions.
-        return new InvalidOperationException(bytes > DefaultMaxEstimatedRetainedBytes
-            ? $"This plan is too large to open: its retained-analysis estimate of {(bytes + mebibyte - 1) / mebibyte} MiB is over the {limit} MiB budget. Closing other sessions will not help."
-            : $"Opening this plan would exceed the aggregate {limit} MiB retained-analysis estimate budget. Close a session before opening another plan.");
+        return bytes > DefaultMaxEstimatedRetainedBytes
+            ? new PlanTooLargeException(
+                $"This plan is too large to open: its retained-analysis estimate of {(bytes + mebibyte - 1) / mebibyte} MiB is over the {limit} MiB budget. Closing other sessions will not help.")
+            : new InvalidOperationException(
+                $"Opening this plan would exceed the aggregate {limit} MiB retained-analysis estimate budget. Close a session before opening another plan.");
     }
 
     /// <summary>Reserves the bytes, or returns null when the budget has no room for them now.</summary>

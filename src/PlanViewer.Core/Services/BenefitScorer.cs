@@ -166,6 +166,10 @@ public static class BenefitScorer
                     }
                     break;
 
+                case "UDF Execution": // Rule 4, timing recorded on the statement only
+                    ScoreUdfWarning(warning, stmt.QueryUdfElapsedTimeMs, elapsedMs);
+                    break;
+
                     // Rules that cannot be quantified: leave MaxBenefitPercent as null
                     // Rule 18 (Compile Memory Exceeded), Rule 20 (Local Variables),
                     // Rule 27 (Optimize For Unknown)
@@ -197,7 +201,7 @@ public static class BenefitScorer
 
             if (warning.WarningType == "UDF Execution") // Rule 4
             {
-                ScoreUdfWarning(warning, node, elapsedMs);
+                ScoreUdfWarning(warning, node.UdfElapsedTimeMs, elapsedMs);
             }
             else if (warning.WarningType == "Filter Operator") // Rule 1
             {
@@ -239,11 +243,11 @@ public static class BenefitScorer
     /// <summary>
     /// Rule 4: UDF Execution — benefit is UDF elapsed time / statement elapsed.
     /// </summary>
-    private static void ScoreUdfWarning(PlanWarning warning, PlanNode node, long stmtElapsedMs)
+    private static void ScoreUdfWarning(PlanWarning warning, long udfElapsedMs, long stmtElapsedMs)
     {
-        if (stmtElapsedMs > 0 && node.UdfElapsedTimeMs > 0)
+        if (stmtElapsedMs > 0 && udfElapsedMs > 0)
         {
-            var benefit = (double)node.UdfElapsedTimeMs / stmtElapsedMs * 100;
+            var benefit = (double)udfElapsedMs / stmtElapsedMs * 100;
             warning.MaxBenefitPercent = Math.Round(Math.Min(100, benefit), 1);
         }
     }

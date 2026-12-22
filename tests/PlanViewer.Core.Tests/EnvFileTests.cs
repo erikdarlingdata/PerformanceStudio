@@ -61,15 +61,16 @@ public class EnvFileTests : IDisposable
             new ConnectionSettings(
                 commandLine.Server ?? "srv-in-file",
                 commandLine.Database ?? "db-in-file",
-                commandLine.Login ?? "login-in-file",
+                // The file's login belongs to the server the file names.
+                key == "PLANVIEW_SERVER" ? null : commandLine.Login ?? "login-in-file",
                 // A server from the command line keeps validation on, whatever the file says.
                 key != "PLANVIEW_SERVER"),
             settings);
 
-        // The file's trust flag is also not listed when it was ignored, so the line never claims validation is off.
+        // The file's login and trust flag are also not listed when they were ignored.
         string[] keys = ["PLANVIEW_SERVER", "PLANVIEW_DATABASE", "PLANVIEW_LOGIN", "PLANVIEW_TRUST_CERT"];
         Assert.Equal(
-            $"Using settings from {env.FilePath}: {string.Join(", ", keys.Where(k => k != key && !(key == "PLANVIEW_SERVER" && k == "PLANVIEW_TRUST_CERT")))}",
+            $"Using settings from {env.FilePath}: {string.Join(", ", keys.Where(k => k != key && !(key == "PLANVIEW_SERVER" && (k is "PLANVIEW_LOGIN" or "PLANVIEW_TRUST_CERT"))))}",
             env.Notice);
     }
 
@@ -107,6 +108,37 @@ public class EnvFileTests : IDisposable
 
         Assert.Equal("pw-in-file", env.PasswordFor(settings with { Login = "cli-login" }));
         Assert.Equal($"Using settings from {env.FilePath}: PLANVIEW_SERVER, PLANVIEW_PASSWORD", env.Notice);
+    }
+
+    [Fact]
+    public void LoginAndPasswordInTheFile_AreNotUsedForAnotherServer()
+    {
+        var env = Load(AllSettings);
+
+        var settings = env.Fill(EmptyCommandLine with { Server = "cli-server", TrustCert = true });
+
+        Assert.Null(settings.Login);
+        Assert.Null(env.PasswordFor(settings));
+        Assert.Null(env.PasswordFor(settings with { Login = "cli-login" }));
+        Assert.Equal($"Using settings from {env.FilePath}: PLANVIEW_DATABASE", env.Notice);
+        var warning = Assert.Single(env.Warnings);
+        Assert.StartsWith("Ignored PLANVIEW_LOGIN and PLANVIEW_PASSWORD in ", warning);
+        Assert.DoesNotContain("login-in-file", warning);
+        Assert.DoesNotContain("pw-in-file", warning);
+    }
+
+    [Theory]
+    [InlineData("PLANVIEW_SERVER=SRV-in-file")]
+    [InlineData("")]
+    public void LoginAndPasswordInTheFile_AreUsedForItsOwnServerOrWhenItNamesNone(string serverLine)
+    {
+        var env = Load(serverLine + "\nPLANVIEW_LOGIN=login-in-file\nPLANVIEW_PASSWORD=pw-in-file\n");
+
+        var settings = env.Fill(EmptyCommandLine with { Server = "srv-in-file" });
+
+        Assert.Equal("login-in-file", settings.Login);
+        Assert.Equal("pw-in-file", env.PasswordFor(settings));
+        Assert.DoesNotContain(env.Warnings, w => w.StartsWith("Ignored", StringComparison.Ordinal));
     }
 
     [Fact]
