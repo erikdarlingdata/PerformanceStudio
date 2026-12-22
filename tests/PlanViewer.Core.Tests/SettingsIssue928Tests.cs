@@ -464,7 +464,7 @@ public class SettingsIssue928Tests
     }
 
     [Fact]
-    public void TypingPastTheIndentationMaximumSavesNothingPastIt()
+    public void TypingPastTheIndentationMaximumSavesTheMaximum()
     {
         WithSettingsFile("{}", () => HeadlessUi.Run(() =>
         {
@@ -483,8 +483,8 @@ public class SettingsIssue928Tests
             LeaveFor(window, "CancelButton");
             Press(window, "SaveButton");
 
-            // 2 was in range when typed. The box never took 20 or 200.
-            Assert.Equal(2, (int)OnDisk()["format_options"]!["IndentationSize"]!);
+            // A number past the maximum is held to it (#970).
+            Assert.Equal(16, (int)OnDisk()["format_options"]!["IndentationSize"]!);
         }));
     }
 
