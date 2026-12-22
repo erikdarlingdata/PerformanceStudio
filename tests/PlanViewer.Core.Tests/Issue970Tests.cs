@@ -78,7 +78,7 @@ public class Issue970Tests
             window.Show();
             try
             {
-                foreach (var name in new[] { "row_goal_plan.sqlplan", "key_lookup_plan.sqlplan", "row_goal_plan.sqlplan" })
+                foreach (var name in new[] { "row_goal_plan.sqlplan", "key_lookup_plan.sqlplan", "case_predicate_plan.sqlplan" })
                     window.LoadPlanFile(System.IO.Path.Combine(System.AppContext.BaseDirectory, "Plans", name));
                 var plans = window.CollectAllPlanTabs();
                 Assert.Equal(3, plans.Count);
