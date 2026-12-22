@@ -246,9 +246,10 @@ public partial class QuerySessionControl : UserControl
 
     /// <summary>
     /// Asks the server it just connected to for its offset from UTC and fills
-    /// <paramref name="target"/> with it. Takes the connection string and the holder rather than
-    /// reading the session's fields, so the answer lands on the connection that asked even if the
-    /// session has reconnected in the meantime. A failed query leaves the holder at zero.
+    /// <paramref name="target"/> with it, then asks for its time zone. Takes the connection string
+    /// and the holder rather than reading the session's fields, so the answer lands on the
+    /// connection that asked even if the session has reconnected in the meantime. A failed offset
+    /// query leaves the holder at zero, and a failed zone query leaves it with the offset alone.
     /// </summary>
     private static async Task FetchServerUtcOffset(string? connectionString, ServerUtcOffset target)
     {
@@ -262,8 +263,47 @@ public partial class QuerySessionControl : UserControl
             var offset = await cmd.ExecuteScalarAsync();
             if (offset is int mins)
                 target.Minutes = mins;
+
+            // The zone, in commands of their own: a failure here leaves the offset set above.
+            await using var editionCmd = new SqlCommand(
+                "SELECT CONVERT(integer, SERVERPROPERTY('EngineEdition'));", conn);
+            if (await editionCmd.ExecuteScalarAsync() is not int edition)
+                return;
+
+            await using var zoneCmd = new SqlCommand(ServerTimeZoneSql(edition, conn.ServerVersion), conn);
+            target.UseTimeZone(await zoneCmd.ExecuteScalarAsync() as string, DateTime.UtcNow);
         }
         catch { }
+    }
+
+    /// <summary>
+    /// The query for the server's Windows time zone id. SQL Server 2022 and later, Azure SQL
+    /// Database (engine edition 5), Managed Instance (8) and SQL database in Fabric (12) have
+    /// CURRENT_TIMEZONE_ID(). Naming it on an older version is a compile error, so the version
+    /// chooses. Those read the Windows registry, which fails on Linux and for a login that may not
+    /// run xp_regread.
+    /// </summary>
+    internal static string ServerTimeZoneSql(int engineEdition, string serverVersion)
+    {
+        var hasFunction = engineEdition is 5 or 8 or 12
+            || (int.TryParse(serverVersion.Split('.')[0], out var major) && major >= 16);
+
+        return hasFunction
+            ? @"
+SELECT
+    time_zone_id = CURRENT_TIMEZONE_ID();"
+            : @"
+DECLARE
+    @time_zone_id nvarchar(256);
+
+EXECUTE master.dbo.xp_regread
+    N'HKEY_LOCAL_MACHINE',
+    N'SYSTEM\CurrentControlSet\Control\TimeZoneInformation',
+    N'TimeZoneKeyName',
+    @time_zone_id OUTPUT;
+
+SELECT
+    time_zone_id = @time_zone_id;";
     }
 
     private async Task FetchDatabaseMetadataAsync()

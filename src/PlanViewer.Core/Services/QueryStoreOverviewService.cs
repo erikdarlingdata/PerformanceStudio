@@ -300,12 +300,8 @@ FROM sys.database_query_store_options;";
             : QueryStoreState.ReadOnlyReplica;
     }
 
-    private static async Task<DatabaseMetrics> FetchDatabaseMetricsAsync(
-        string masterConnectionString, string database,
-        DateTime startUtc, DateTime endUtc, CancellationToken ct)
-    {
-        var connStr = BuildDbConnectionString(masterConnectionString, database);
-        const string sql = @"
+    /// <summary>One database's totals over a range.</summary>
+    internal const string DatabaseMetricsSql = @"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 SELECT
     SUM(rs.avg_cpu_time * rs.count_executions) / 1000.0,
@@ -318,7 +314,14 @@ SELECT
 FROM sys.query_store_runtime_stats rs
 JOIN sys.query_store_runtime_stats_interval rsi
     ON rs.runtime_stats_interval_id = rsi.runtime_stats_interval_id
-WHERE rsi.start_time >= @start AND rsi.start_time < @end;";
+WHERE rsi.end_time > @start AND rsi.start_time < @end;";
+
+    private static async Task<DatabaseMetrics> FetchDatabaseMetricsAsync(
+        string masterConnectionString, string database,
+        DateTime startUtc, DateTime endUtc, CancellationToken ct)
+    {
+        var connStr = BuildDbConnectionString(masterConnectionString, database);
+        const string sql = DatabaseMetricsSql;
 
         await using var conn = new SqlConnection(connStr);
         await conn.OpenAsync(ct);
@@ -341,11 +344,8 @@ WHERE rsi.start_time >= @start AND rsi.start_time < @end;";
         return metrics;
     }
 
-    private static async Task<List<DatabaseTimeSlice>> FetchDatabaseTimeSlicesAsync(
-        string masterConnectionString, string database, int daysBack, CancellationToken ct)
-    {
-        var connStr = BuildDbConnectionString(masterConnectionString, database);
-        const string sql = @"
+    /// <summary>One database's hourly buckets for the overview's slicer.</summary>
+    internal const string DatabaseTimeSlicesSql = @"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 SELECT
     DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0) AS bucket_hour,
@@ -359,9 +359,15 @@ SELECT
 FROM sys.query_store_runtime_stats rs
 JOIN sys.query_store_runtime_stats_interval rsi
     ON rs.runtime_stats_interval_id = rsi.runtime_stats_interval_id
-WHERE rsi.start_time >= DATEADD(DAY, -@daysBack, GETUTCDATE())
+WHERE rsi.end_time > DATEADD(DAY, -@daysBack, GETUTCDATE())
 GROUP BY DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0)
 ORDER BY bucket_hour;";
+
+    private static async Task<List<DatabaseTimeSlice>> FetchDatabaseTimeSlicesAsync(
+        string masterConnectionString, string database, int daysBack, CancellationToken ct)
+    {
+        var connStr = BuildDbConnectionString(masterConnectionString, database);
+        const string sql = DatabaseTimeSlicesSql;
 
         var rows = new List<DatabaseTimeSlice>();
         await using var conn = new SqlConnection(connStr);
@@ -400,7 +406,7 @@ SELECT
 FROM sys.query_store_wait_stats ws
 JOIN sys.query_store_runtime_stats_interval rsi
     ON ws.runtime_stats_interval_id = rsi.runtime_stats_interval_id
-WHERE rsi.start_time >= @start AND rsi.start_time < @end
+WHERE rsi.end_time > @start AND rsi.start_time < @end
 AND   ws.execution_type = 0
 " + QueryStoreService.WaitCategoryExclusion + @"
 GROUP BY DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0)

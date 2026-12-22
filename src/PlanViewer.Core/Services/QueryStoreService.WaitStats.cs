@@ -40,15 +40,8 @@ SELECT CASE
         }
     }
 
-    /// <summary>
-    /// Global wait stats aggregated across all plans for a time range, grouped by category.
-    /// WaitRatio = SUM(total_query_wait_time_ms) / interval_duration_ms.
-    /// </summary>
-    public static async Task<List<WaitCategoryTotal>> FetchGlobalWaitStatsAsync(
-        string connectionString, DateTime startUtc, DateTime endUtc,
-        CancellationToken ct = default)
-    {
-        const string sql = @"
+    /// <summary>The query of <see cref="FetchGlobalWaitStatsAsync"/>.</summary>
+    internal const string GlobalWaitStatsSql = @"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 SELECT
     ws.wait_category,
@@ -58,11 +51,21 @@ SELECT
 FROM sys.query_store_wait_stats ws
 JOIN sys.query_store_runtime_stats_interval rsi
     ON ws.runtime_stats_interval_id = rsi.runtime_stats_interval_id
-WHERE rsi.start_time >= @start AND rsi.start_time < @end
+WHERE rsi.end_time > @start AND rsi.start_time < @end
 AND   ws.execution_type = 0
 " + WaitCategoryExclusion + @"
 GROUP BY ws.wait_category, ws.wait_category_desc
 ORDER BY wait_ratio DESC;";
+
+    /// <summary>
+    /// Global wait stats aggregated across all plans for a time range, grouped by category.
+    /// WaitRatio = SUM(total_query_wait_time_ms) / interval_duration_ms.
+    /// </summary>
+    public static async Task<List<WaitCategoryTotal>> FetchGlobalWaitStatsAsync(
+        string connectionString, DateTime startUtc, DateTime endUtc,
+        CancellationToken ct = default)
+    {
+        const string sql = GlobalWaitStatsSql;
 
         var rows = new List<WaitCategoryTotal>();
         await using var conn = new SqlConnection(connectionString);
@@ -184,7 +187,7 @@ FROM
     FROM sys.query_store_runtime_stats rs
     JOIN sys.query_store_runtime_stats_interval rsi2
         ON rs.runtime_stats_interval_id = rsi2.runtime_stats_interval_id
-    WHERE rsi2.start_time >= @start AND rsi2.start_time < @end
+    WHERE rsi2.end_time > @start AND rsi2.start_time < @end
     AND   rs.execution_type = 0" + rsPlanFilter + @"
     GROUP BY rs.plan_id
 ) d
@@ -199,7 +202,7 @@ LEFT JOIN
     FROM sys.query_store_wait_stats ws
     JOIN sys.query_store_runtime_stats_interval rsi
         ON ws.runtime_stats_interval_id = rsi.runtime_stats_interval_id
-    WHERE rsi.start_time >= @start AND rsi.start_time < @end
+    WHERE rsi.end_time > @start AND rsi.start_time < @end
     AND   ws.execution_type = 0
     " + WaitCategoryExclusion + wsPlanFilter + @"
     GROUP BY ws.plan_id, ws.wait_category, ws.wait_category_desc
@@ -209,15 +212,8 @@ WHERE d.total_duration_ms > 0
 ORDER BY d.plan_id, wait_ratio DESC;";
     }
 
-    /// <summary>
-    /// Hourly wait stats for the ribbon chart, grouped by hour + category.
-    /// WaitRatio = SUM(total_query_wait_time_ms) / 3_600_000 (one hour in ms).
-    /// </summary>
-    public static async Task<List<WaitCategoryTimeSlice>> FetchGlobalWaitStatsRibbonAsync(
-        string connectionString, DateTime startUtc, DateTime endUtc,
-        CancellationToken ct = default)
-    {
-        const string sql = @"
+    /// <summary>The query of <see cref="FetchGlobalWaitStatsRibbonAsync"/>.</summary>
+    internal const string WaitRibbonSql = @"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 SELECT
     DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0) AS bucket_hour,
@@ -227,12 +223,22 @@ SELECT
 FROM sys.query_store_wait_stats ws
 JOIN sys.query_store_runtime_stats_interval rsi
     ON ws.runtime_stats_interval_id = rsi.runtime_stats_interval_id
-WHERE rsi.start_time >= @start AND rsi.start_time < @end
+WHERE rsi.end_time > @start AND rsi.start_time < @end
 AND   ws.execution_type = 0
 " + WaitCategoryExclusion + @"
 GROUP BY DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0),
          ws.wait_category, ws.wait_category_desc
 ORDER BY bucket_hour, wait_ratio DESC;";
+
+    /// <summary>
+    /// Hourly wait stats for the ribbon chart, grouped by hour + category.
+    /// WaitRatio = SUM(total_query_wait_time_ms) / 3_600_000 (one hour in ms).
+    /// </summary>
+    public static async Task<List<WaitCategoryTimeSlice>> FetchGlobalWaitStatsRibbonAsync(
+        string connectionString, DateTime startUtc, DateTime endUtc,
+        CancellationToken ct = default)
+    {
+        const string sql = WaitRibbonSql;
 
         var rows = new List<WaitCategoryTimeSlice>();
         await using var conn = new SqlConnection(connectionString);

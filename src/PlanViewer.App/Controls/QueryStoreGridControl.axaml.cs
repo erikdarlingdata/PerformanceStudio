@@ -716,11 +716,11 @@ public class QueryStoreRow : INotifyPropertyChanged
     public long TotalMemSort => Plan.TotalMemoryGrantPages;
     public double AvgMemSort => Plan.AvgMemoryGrantPages;
 
-    public string LastExecutedLocal => TimeDisplayHelper.FormatForDisplay(Plan.LastExecutedUtc, _serverOffset.Minutes);
+    public string LastExecutedLocal => TimeDisplayHelper.FormatForDisplay(Plan.LastExecutedUtc, _serverOffset);
 
     /// <summary>The date and time <see cref="LastExecutedLocal"/> shows, in the current display mode.</summary>
     internal DateTime LastExecutedShown =>
-        TimeDisplayHelper.ConvertForDisplay(Plan.LastExecutedUtc, _serverOffset.Minutes);
+        TimeDisplayHelper.ConvertForDisplay(Plan.LastExecutedUtc, _serverOffset);
 
     public void NotifyTimeDisplayChanged() => OnPropertyChanged(nameof(LastExecutedLocal));
 
