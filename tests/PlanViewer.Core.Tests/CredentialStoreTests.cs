@@ -82,7 +82,7 @@ public sealed class CredentialStoreTests
         static string Item(string server, string account) =>
             $"keychain: \"test\"\n    \"acct\"<blob>=\"{account}\"\n    \"svce\"<blob>=\"PlanViewer:{server}\"\n";
         var service = new KeychainCredentialService(
-            (_, _) => (0, Item("srv", "sa") + Item("__proxy__", "proxyuser"), ""));
+            (_, _) => (0, Item("srv", "sa") + Item("__proxy__", "proxyuser") + Item("__PROXY__", "proxyuser"), ""));
 
         Assert.Equal([("srv", "sa")], service.ListAll());
     }
@@ -229,11 +229,43 @@ public sealed class CredentialRemoveTests
         }
     }
 
+    [Theory]
+    [InlineData("__proxy__")]
+    [InlineData("__PROXY__")]
+    public async Task AddLeavesTheProxyLogin(string name)
+    {
+        var realError = Console.Error;
+        var realExitCode = Environment.ExitCode;
+        var captured = new StringWriter();
+        var store = new KeepingCredentialService();
+        Console.SetError(captured);
+        try
+        {
+            await CliRoot.Create(store).Parse(["credential", "add", name, "--user", "x", "--password", "y"])
+                .InvokeAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.Equal(1, Environment.ExitCode);
+            Assert.Equal(0, store.Saves);
+            Assert.Contains("is the proxy login of the Performance Studio app", captured.ToString());
+        }
+        finally
+        {
+            Console.SetError(realError);
+            Environment.ExitCode = realExitCode;
+        }
+    }
+
     private sealed class KeepingCredentialService : ICredentialService
     {
         public int Deletes { get; private set; }
+        public int Saves { get; private set; }
 
-        public bool SaveCredential(string serverId, string username, string password) => true;
+        public bool SaveCredential(string serverId, string username, string password)
+        {
+            Saves++;
+            return true;
+        }
+
         public (string Username, string Password)? GetCredential(string serverId) => ("sa", "password");
 
         public bool DeleteCredential(string serverId)

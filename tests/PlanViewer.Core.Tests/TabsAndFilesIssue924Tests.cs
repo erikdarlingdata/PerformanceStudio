@@ -803,7 +803,7 @@ public class TabsAndFilesIssue924Tests
     [InlineData(false, true)]
     [InlineData(true, false)]
     [InlineData(true, true)]
-    public void TheOddLastByteOfAUtf16FileIsLeftOut(bool bigEndian, bool marked)
+    public async Task TheOddLastByteOfAUtf16FileIsLeftOut(bool bigEndian, bool marked)
     {
         const string plan = "<ShowPlanXML xmlns=\"http://schemas.microsoft.com/sqlserver/2004/07/showplan\" />";
         var encoding = new UnicodeEncoding(bigEndian, byteOrderMark: marked);
@@ -815,11 +815,42 @@ public class TabsAndFilesIssue924Tests
             Assert.Equal(plan, SqlFileText.Decode(bytes, 1252).Text);
             Assert.Equal(plan, MainWindow.ReadSqlText(path, out _));
             Assert.Equal(plan, PlanXml.ReadFile(path));
+            Assert.Equal(plan, await PlanXml.ReadFileAsync(path, TestContext.Current.CancellationToken));
+            using var stream = new MemoryStream(bytes);
+            Assert.Equal(plan, await PlanXml.ReadStreamAsync(stream, TestContext.Current.CancellationToken));
         }
         finally
         {
             File.Delete(path);
         }
+    }
+
+    /// <summary>
+    /// A U+FFFD the text holds is not the odd last byte, also when a read stops right after it. Here every
+    /// read is short, as a share or a pipe can answer (#1005).
+    /// </summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void AReplacementCharacterBeforeAShortReadIsNotTheOddByte(bool bigEndian, bool marked)
+    {
+        const string text = "<a b=\"\uFFFD\">x\uFFFD\uFFFDy</a>\uFFFD";
+        var encoding = new UnicodeEncoding(bigEndian, byteOrderMark: marked);
+        byte[] bytes = [.. encoding.GetPreamble(), .. encoding.GetBytes(text), 0x41];
+        using var input = new MemoryStream(bytes);
+        using var through = new TwoBytesAtATime(bytes);
+        using var reader = PlanXml.PlanReader(input, through);
+
+        Assert.Equal(text, reader.ReadToEnd());
+    }
+
+    private sealed class TwoBytesAtATime(byte[] bytes) : MemoryStream(bytes)
+    {
+        public override int Read(byte[] buffer, int offset, int count) => base.Read(buffer, offset, Math.Min(count, 2));
+
+        public override int Read(Span<byte> buffer) => base.Read(buffer[..Math.Min(buffer.Length, 2)]);
     }
 
     [Theory]

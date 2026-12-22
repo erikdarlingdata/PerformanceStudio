@@ -8,13 +8,16 @@ namespace PlanViewer.Core.Tests;
 public class WebUploadAndPredicateTests
 {
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AnUploadedUtf16PlanWithoutAByteOrderMarkIsRead(bool bigEndian)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task AnUploadedUtf16PlanWithoutAByteOrderMarkIsRead(bool bigEndian, bool oddLastByte)
     {
         const string xml = "<ShowPlanXML xmlns=\"http://schemas.microsoft.com/sqlserver/2004/07/showplan\"></ShowPlanXML>";
         var encoding = new UnicodeEncoding(bigEndian, byteOrderMark: false);
-        using var upload = new BrowserLikeStream(encoding.GetBytes(xml));
+        byte[] bytes = [.. encoding.GetBytes(xml), .. oddLastByte ? new byte[] { 0x41 } : []];
+        using var upload = new BrowserLikeStream(bytes);
 
         Assert.Equal(xml, await PlanViewFormat.ReadUploadAsync(upload));
     }
