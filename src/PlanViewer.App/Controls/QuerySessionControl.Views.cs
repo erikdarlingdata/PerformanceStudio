@@ -133,6 +133,23 @@ public partial class QuerySessionControl : UserControl
             }
         }
 
+        /* A connect that is still reading the server's facts: the control asks what the server
+           supports as it is built, so it is built after them. The view comes to the front at once,
+           and is filled only if the user is still on it. */
+        if (!_connectRead.IsCompleted)
+        {
+            SelectOverview();
+            SetStatus("Waiting for the connection...", autoClear: false);
+            await _connectRead;
+
+            /* Gone elsewhere, or connected again (which drops this request). */
+            if (_surface != SessionSurface.Overview || !_connectRead.IsCompleted)
+                return;
+        }
+
+        // The tab can have been closed during that wait, or while the dialog's connect ran.
+        if (_closedForGood) return;
+
         if (_overviewView == null)
         {
             _overviewView = BuildOverviewView();

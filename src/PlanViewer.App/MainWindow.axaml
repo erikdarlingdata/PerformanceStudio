@@ -13,6 +13,14 @@
     <DockPanel>
         <!-- Menu Bar -->
         <Menu x:Name="MainMenu" DockPanel.Dock="Top" Background="{DynamicResource BackgroundDarkBrush}">
+            <Menu.Styles>
+                <!-- Right or Left from an open menu onto Settings opens its popup, with nothing in it:
+                     Avalonia opens the next top-level item whatever it holds. The item still counts as
+                     open, so the arrow after it opens the next menu. -->
+                <Style Selector="Menu &gt; MenuItem:empty /template/ Popup#PART_Popup &gt; Border">
+                    <Setter Property="IsVisible" Value="False"/>
+                </Style>
+            </Menu.Styles>
             <MenuItem Header="_File">
                 <MenuItem Header="New _Query" Click="NewQuery_Click"
                           InputGesture="Ctrl+N"/>

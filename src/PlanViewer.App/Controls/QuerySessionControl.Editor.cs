@@ -263,6 +263,15 @@ public partial class QuerySessionControl : UserControl
         if (_replacePromptInFlight)
             return;
 
+        /* With a file behind the editor, the statement gets a session of its own. Put in this one it
+           would sit under the file's name, and the next Ctrl+S would write it over the file. Here the
+           file's text stays, with any unsaved edits and the undo history. */
+        if (SourceFilePath != null && OpenInNewSession is { } openInNewSession)
+        {
+            openInNewSession(this, queryText);
+            return;
+        }
+
         /* This used to assign unconditionally — the one wholesale overwrite in the app that
            skipped #462's dirty tracking, so a typed-but-unsaved query was replaced without a
            question. ConfirmationDialog rather than the three-button UnsavedChangesDialog:
@@ -321,6 +330,9 @@ public partial class QuerySessionControl : UserControl
                 // Through the session, which reports the load on its status strip.
                 if (refresh && !overview.IsLoading)
                     _ = ShowOverviewAsync();
+                return true;
+            // An Overview that waits on a connect: the editor is covered, and there is nothing to read yet.
+            case null when _surface == SessionSurface.Overview:
                 return true;
             default:
                 return false;

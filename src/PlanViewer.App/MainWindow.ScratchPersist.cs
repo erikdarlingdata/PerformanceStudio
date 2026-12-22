@@ -34,8 +34,8 @@ public partial class MainWindow : Window
        about; buffers exist on disk only after an exit nobody was asked about.
 
        FILE-BACKED TABS (#925). Unsaved edits to an opened .sql file are kept by the same rules,
-       in the same kind of buffer, with a FileOrigin beside it: the file's path, and its
-       last-write time and length (and a hash) as the tab last loaded or saved it. While a tab
+       in the same kind of buffer, with a FileOrigin beside it: the file's path, and a
+       hash of the file as the tab last loaded or saved it. While a tab
        has a buffer, its list entry is scratch:<guid> in place of the path. At the next start
        (RestoreFileEdits) the same file opens with the edits in it and unsaved. A file that
        changed on disk opens as it is now, and the edits open in a second, never-saved tab. A
@@ -305,8 +305,6 @@ public partial class MainWindow : Window
     {
         var origin = new FileOrigin(
             path,
-            session.SourceFileStamp?.LastWriteUtc ?? default,
-            session.SourceFileStamp?.Length ?? -1,
             session.SourceFileHash is { } hash ? Convert.ToHexString(hash) : null);
 
         if (origin == session.PersistedOrigin)
@@ -376,13 +374,21 @@ public partial class MainWindow : Window
     /// saved with. No tab is built for one, and every list write of this run carries it, so that
     /// the next start tries again and the sweep leaves its file alone.
     /// </summary>
-    private readonly List<(string Entry, string? Name)> _unreadEntries = new();
+    private readonly List<(string Entry, string? Name, string? FilePath)> _unreadEntries = new();
 
-    private void KeepUnreadEntry(string entry, IReadOnlyDictionary<string, string>? names)
+    /// <param name="filePath">The file the entry names, for an entry of a file.</param>
+    private void KeepUnreadEntry(string entry, IReadOnlyDictionary<string, string>? names, string? filePath = null)
     {
-        _unreadEntries.Add((entry, names?.GetValueOrDefault(entry)));
+        _unreadEntries.Add((entry, names?.GetValueOrDefault(entry), filePath));
         RequestSessionPersist();
     }
+
+    /// <summary>
+    /// Drops the kept entry of a file that a tab holds after all. The tab answers for it from here
+    /// on, so it is not listed twice, and closing the tab takes it off the list.
+    /// </summary>
+    private void ForgetUnreadFile(string filePath) =>
+        _unreadEntries.RemoveAll(u => u.FilePath != null && SamePath(u.FilePath, filePath));
 
     /// <summary>The content writer alone, with no list flush after it.</summary>
     internal void FlushScratchBuffersForTests() => FlushScratchBuffers();
@@ -528,11 +534,10 @@ public partial class MainWindow : Window
 
     /// <summary>Whether the file a tab just loaded is the one a buffer's edits were made to.</summary>
     private static bool IsSameVersion(QuerySessionControl session, FileOrigin origin) =>
-        session.SourceFileStamp is { } stamp
-        && stamp.LastWriteUtc == origin.LastWriteUtc
-        && stamp.Length == origin.Length
-        // An origin with no hash cannot show that this is the same file, so it counts as changed.
-        && session.SourceFileHash is { } hash
+        /* By the bytes alone: a branch switch and back, a sync tool or a touch writes the same
+           file at a new time. An origin with no hash cannot show that this is the same file, so it
+           counts as changed. */
+        session.SourceFileHash is { } hash
         && Convert.ToHexString(hash) == origin.Sha256;
 
     /// <summary>
