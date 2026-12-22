@@ -45,13 +45,19 @@ public class QueryStoreDatabaseColorTests
         }
     }
 
-    /// <summary>The Overview draws database colours beside wait colours, and the one added for #920 reads as neither.</summary>
+    /// <summary>
+    /// The Overview draws database colours beside wait colours, and the one added for #920 reads as
+    /// neither: it is over 120 in RGB from every other colour of both.
+    /// </summary>
     [Fact]
     public void TheNineteenthColourIsClearOfTheWaitColours()
     {
         HeadlessUi.Run(() =>
         {
             var nineteenth = Color.Parse(AppSettingsService.DefaultTopDbColors[18]);
+            foreach (var other in AppSettingsService.DefaultTopDbColors.Where((_, i) => i != 18))
+                Assert.True(Distance(nineteenth, Color.Parse(other)) > 120, $"near {other}");
+
             string[] waits =
             [
                 "Unknown", "CPU", "Worker Thread", "Lock", "Latch", "Buffer Latch", "Buffer IO", "Compilation",
@@ -63,7 +69,7 @@ public class QueryStoreDatabaseColorTests
             foreach (var wait in waits)
             {
                 Assert.True(Application.Current!.TryGetResource($"WaitCategory.{wait}", null, out var brush), wait);
-                Assert.True(Distance(nineteenth, ((ISolidColorBrush)brush!).Color) > 80, $"near {wait}");
+                Assert.True(Distance(nineteenth, ((ISolidColorBrush)brush!).Color) > 120, $"near {wait}");
             }
         });
     }

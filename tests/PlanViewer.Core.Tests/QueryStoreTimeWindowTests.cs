@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
@@ -207,6 +208,99 @@ public class QueryStoreTimeWindowTests
         Assert.Equal(new[] { "plan_id", "plan_id" }, orders);
     }
 
+    // ── The minutes of an hourly bucket ─────────────────────────────────────
+
+    /// <summary>
+    /// The queries behind the bars and the wait ribbon give an hour's bucket the minutes from the
+    /// start of the hour to where the last of its intervals ends, and a day at most (#989).
+    /// </summary>
+    [Theory]
+    [InlineData("slicer")]
+    [InlineData("overview slicer")]
+    [InlineData("wait ribbon")]
+    public void AnHourReachesToWhereItsLastIntervalEnds(string name)
+    {
+        var sql = ReaderFor(name).Sql;
+        var aggregate = (FunctionCall)Assert.Single(Collect<SelectScalarExpression>(Parse(sql)), IsBucketMinutes).Expression;
+
+        // The intervals of the hour from 14:00, or from 00:00, and what the hour reads.
+        AssertMinutes(600, ("14:48", "14:49"), ("14:49", "24:00")); // short ones, then a daily one
+        AssertMinutes(60, ("14:49", "15:00"));
+        AssertMinutes(900, ("00:00", "15:00")); // a daily one cut short
+        AssertMinutes(1440, ("00:00", "24:00"));
+        AssertMinutes(1440, ("14:49", "38:49")); // a daily one that started off the grid
+
+        void AssertMinutes(int expected, params (string Start, string End)[] intervals)
+        {
+            var minutes = intervals.Select(interval => (int)Value(aggregate.Parameters[0], new Reader(sql,
+                new Dictionary<string, object> { ["start_time"] = At(interval.Start), ["end_time"] = At(interval.End) },
+                From))).ToList();
+            var read = aggregate.FunctionName.Value.ToUpperInvariant() switch
+            {
+                "MAX" => minutes.Max(),
+                "MIN" => minutes.Min(),
+                var other => throw new NotSupportedException(other),
+            };
+
+            Assert.True(read == expected, $"{string.Join(", ", intervals)}: {read}, not {expected}");
+        }
+
+        // Hours past 23 are on the next day.
+        static DateTime At(string time) => Now.Date
+            .AddHours(int.Parse(time[..2], CultureInfo.InvariantCulture))
+            .AddMinutes(int.Parse(time[3..], CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>
+    /// The ribbon takes an hour's minutes from the interval table, as the bars do. An interval with
+    /// no wait rows counts too.
+    /// </summary>
+    [Fact]
+    public void TheWaitRibbonTakesAnHoursMinutesFromAllItsIntervals()
+    {
+        var script = Parse(QueryStoreService.WaitRibbonSql);
+
+        var join = Assert.Single(Collect<QualifiedJoin>(script),
+            j => j.SecondTableReference is QueryDerivedTable);
+        var waits = (QuerySpecification)((QueryDerivedTable)join.FirstTableReference).QueryExpression;
+        var lengths = (QueryDerivedTable)join.SecondTableReference;
+        var hours = (QuerySpecification)lengths.QueryExpression;
+
+        // The lengths are read from the interval table alone.
+        var table = Assert.IsType<NamedTableReference>(Assert.Single(hours.FromClause.TableReferences));
+        Assert.Equal("query_store_runtime_stats_interval", table.SchemaObject.BaseIdentifier.Value);
+        Assert.Single(hours.SelectElements.OfType<SelectScalarExpression>(), IsBucketMinutes);
+
+        // And that is the value the query returns.
+        var returned = ((QuerySpecification)Assert.Single(Collect<SelectStatement>(script)).QueryExpression)
+            .SelectElements.OfType<SelectScalarExpression>()
+            .Select(element => element.Expression).OfType<ColumnReferenceExpression>()
+            .Single(column => ColumnName(column) == "bucket_minutes");
+        Assert.Equal(lengths.Alias.Value, returned.MultiPartIdentifier.Identifiers[0].Value);
+
+        // One row for each hour, joined to the waits of the same hour.
+        var on = Assert.IsType<BooleanComparisonExpression>(join.SearchCondition);
+        Assert.Equal(BooleanComparisonType.Equals, on.ComparisonType);
+        Assert.Equal("bucket_hour", ColumnName((ColumnReferenceExpression)on.FirstExpression));
+        Assert.Equal("bucket_hour", ColumnName((ColumnReferenceExpression)on.SecondExpression));
+        var hour = Text(Hour(hours));
+        Assert.Equal(hour, Text(Hour(waits)));
+        Assert.Equal(hour, Text(Assert.Single(hours.GroupByClause.GroupingSpecifications)));
+
+        static ScalarExpression Hour(QuerySpecification query) => query.SelectElements
+            .OfType<SelectScalarExpression>()
+            .Single(element => element.ColumnName?.Value == "bucket_hour").Expression;
+
+        static string Text(TSqlFragment fragment) => string.Concat(fragment.ScriptTokenStream
+            .Skip(fragment.FirstTokenIndex)
+            .Take(fragment.LastTokenIndex - fragment.FirstTokenIndex + 1)
+            .Where(token => token.TokenType != TSqlTokenType.WhiteSpace)
+            .Select(token => token.Text));
+    }
+
+    private static bool IsBucketMinutes(SelectScalarExpression element) =>
+        element.ColumnName?.Value == "bucket_minutes" && element.Expression is FunctionCall;
+
     // ── Reading the parsed SQL ──────────────────────────────────────────────
 
     internal static TSqlFragment Parse(string sql)
@@ -260,10 +354,34 @@ public class QueryStoreTimeWindowTests
         };
     }
 
+    /// <summary>A date as SQL Server reads it: 0 is the first day of 1900.</summary>
+    private static DateTime Date(object value) =>
+        value is int days ? new DateTime(1900, 1, 1).AddDays(days) : (DateTime)value;
+
     private static object Value(ScalarExpression expression, Reader reader)
     {
         switch (expression)
         {
+            case ColumnReferenceExpression column:
+                return reader.Variables[ColumnName(column)];
+            case SearchedCaseExpression choice:
+                var when = choice.WhenClauses.FirstOrDefault(clause =>
+                {
+                    var test = (BooleanComparisonExpression)clause.WhenExpression;
+                    Assert.Equal(BooleanComparisonType.GreaterThan, test.ComparisonType);
+                    return (int)Value(test.FirstExpression, reader) > (int)Value(test.SecondExpression, reader);
+                });
+                return Value(when?.ThenExpression ?? choice.ElseExpression, reader);
+            case FunctionCall call when call.FunctionName.Value.Equals("DATEDIFF", StringComparison.OrdinalIgnoreCase):
+                // DATEDIFF counts the boundaries crossed, so both ends are cut to the unit first.
+                var unit = ((IdentifierLiteral)call.Parameters[0]).Value.ToUpperInvariant() switch
+                {
+                    "HOUR" => TimeSpan.TicksPerHour,
+                    "MINUTE" => TimeSpan.TicksPerMinute,
+                    var other => throw new NotSupportedException(other),
+                };
+                return (int)(Date(Value(call.Parameters[2], reader)).Ticks / unit
+                    - Date(Value(call.Parameters[1], reader)).Ticks / unit);
             case VariableReference variable:
                 return reader.Variables[variable.Name];
             case IntegerLiteral literal:
@@ -277,7 +395,7 @@ public class QueryStoreTimeWindowTests
             case FunctionCall call when call.FunctionName.Value.Equals("DATEADD", StringComparison.OrdinalIgnoreCase):
                 var part = ((IdentifierLiteral)call.Parameters[0]).Value.ToUpperInvariant();
                 var number = (int)Value(call.Parameters[1], reader);
-                var date = (DateTime)Value(call.Parameters[2], reader);
+                var date = Date(Value(call.Parameters[2], reader));
                 return part switch
                 {
                     "HOUR" => date.AddHours(number),

@@ -115,6 +115,30 @@ public class QueryStoreOverviewIssue911Tests
         });
     }
 
+    /// <summary>
+    /// A change to an hourly interval cut the open day short at 15:00, and no hour has data yet. Both
+    /// charts end the day there, unless another database's day is whole.
+    /// </summary>
+    [Theory]
+    [InlineData(false, "2026-01-02 00:00 \u2013 15:00 (UTC)")]
+    [InlineData(true, "2026-01-02 00:00 \u2013 2026-01-03 00:00 (UTC)")]
+    public void ADayCutShortEndsWhereItsIntervalDoesOnBothCharts(bool anotherDatabaseIsWhole, string range)
+    {
+        List<DatabaseTimeSlice> slices =
+        [
+            .. Daily("alpha", 0),
+            new() { DatabaseName = "alpha", IntervalStartUtc = Epoch.AddHours(24), BucketMinutes = 900, TotalCpu = 100 },
+        ];
+        if (anotherDatabaseIsWhole)
+            slices.AddRange(Daily("bravo", 0, 24));
+
+        WithOverview(slices, [Wait("alpha", 0), Wait("alpha", 24)], overview =>
+        {
+            Assert.EndsWith("\n" + range, Tips(overview.FindControl<TimeRangeSlicerControl>("OverviewTimeSlicer")!)[^1]);
+            Assert.EndsWith("\n" + range, (string)ToolTip.GetTip(Bars(overview)[^1])!);
+        });
+    }
+
     /// <summary>One database daily, one hourly: the chart is hourly, and the wait chart steps like the bar.</summary>
     [Fact]
     public void TheShortestIntervalAmongTheDatabasesSetsTheStepOfBothCharts()
@@ -122,7 +146,7 @@ public class QueryStoreOverviewIssue911Tests
         List<DatabaseTimeSlice> slices =
         [
             .. Daily("alpha", 0, 24),
-            new() { DatabaseName = "bravo", IntervalStartUtc = Epoch, IntervalMinutes = 60, TotalCpu = 100 },
+            new() { DatabaseName = "bravo", IntervalStartUtc = Epoch, BucketMinutes = 60, TotalCpu = 100 },
         ];
 
         WithOverview(slices, [Wait("alpha", 0), Wait("alpha", 24)], overview =>
@@ -140,8 +164,8 @@ public class QueryStoreOverviewIssue911Tests
     {
         List<DatabaseTimeSlice> slices =
         [
-            new() { DatabaseName = "alpha", IntervalStartUtc = Epoch.AddHours(22), IntervalMinutes = 60, TotalCpu = 100 },
-            new() { DatabaseName = "alpha", IntervalStartUtc = Epoch.AddHours(23), IntervalMinutes = 60, TotalCpu = 100 },
+            new() { DatabaseName = "alpha", IntervalStartUtc = Epoch.AddHours(22), BucketMinutes = 60, TotalCpu = 100 },
+            new() { DatabaseName = "alpha", IntervalStartUtc = Epoch.AddHours(23), BucketMinutes = 60, TotalCpu = 100 },
             .. Daily("alpha", 24, 48, 72),
         ];
 
@@ -353,19 +377,19 @@ public class QueryStoreOverviewIssue911Tests
 
     // ---- plumbing ------------------------------------------------------------------------------
 
-    /// <summary>Buckets that carry no interval length, so the step is guessed from them.</summary>
+    /// <summary>Buckets that carry no bucket minutes, so the step is guessed from them.</summary>
     private static List<QueryStoreTimeSlice> Buckets(params int[] hours) => BucketsOf(null, hours);
 
     private static List<QueryStoreTimeSlice> BucketsOf(int? minutes, params int[] hours) => hours.Select(h => new QueryStoreTimeSlice
     {
         IntervalStartUtc = Epoch.AddHours(h),
-        IntervalMinutes = minutes,
+        BucketMinutes = minutes,
         TotalCpu = 100,
         TotalExecutions = 10,
     }).ToList();
 
     private static List<DatabaseTimeSlice> Daily(string database, params int[] hours) => hours.Select(h => new DatabaseTimeSlice
-        { DatabaseName = database, IntervalStartUtc = Epoch.AddHours(h), IntervalMinutes = 1440, TotalCpu = 100 }).ToList();
+        { DatabaseName = database, IntervalStartUtc = Epoch.AddHours(h), BucketMinutes = 1440, TotalCpu = 100 }).ToList();
 
     private static int[] Range(int from, int count) => Enumerable.Range(from, count).ToArray();
 

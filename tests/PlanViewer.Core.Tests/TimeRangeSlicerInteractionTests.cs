@@ -496,8 +496,8 @@ public class TimeRangeSlicerInteractionTests
             {
                 var data = new List<WaitCategoryTimeSlice>
                 {
-                    new() { IntervalStartUtc = Epoch, IntervalMinutes = 60, WaitCategory = 1, WaitCategoryDesc = "CPU", WaitRatio = 1.0 },
-                    new() { IntervalStartUtc = Epoch.AddHours(47), IntervalMinutes = 60, WaitCategory = 1, WaitCategoryDesc = "CPU", WaitRatio = 1.0 },
+                    new() { IntervalStartUtc = Epoch, BucketMinutes = 60, WaitCategory = 1, WaitCategoryDesc = "CPU", WaitRatio = 1.0 },
+                    new() { IntervalStartUtc = Epoch.AddHours(47), BucketMinutes = 60, WaitCategory = 1, WaitCategoryDesc = "CPU", WaitRatio = 1.0 },
                 };
                 ribbon.SetData(data);
                 Settle(window);

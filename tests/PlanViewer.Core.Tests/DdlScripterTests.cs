@@ -202,18 +202,18 @@ public class DdlScripterTests
     }
 
     [Theory]
-    [InlineData("SELECT * FROM [odd].[a]]b.c];", "[odd].[a]]b.c]")]
-    [InlineData("SELECT * FROM other..Users;", "[other]..[Users]")]
-    [InlineData("SELECT * FROM other.dbo.Users;", "[other].[dbo].[Users]")]
-    [InlineData("SELECT * FROM Users;", "[Users]")]
-    public void QueryEditorName_KeepsItsParts(string sql, string expected)
+    // A schema other than dbo has a "Needs" line above the statement. Nothing else comes first.
+    [InlineData("SELECT * FROM [odd].[a]]b.c];", "[odd].[a]]b.c]", "-- Needs: schema odd\n")]
+    [InlineData("SELECT * FROM other..Users;", "[other]..[Users]", "")]
+    [InlineData("SELECT * FROM other.dbo.Users;", "[other].[dbo].[Users]", "")]
+    [InlineData("SELECT * FROM Users;", "[Users]", "")]
+    public void QueryEditorName_KeepsItsParts(string sql, string expected, string above)
     {
         var resolved = SqlObjectResolver.Resolve(sql, sql.Length - 3)!;
 
         var script = Table(resolved.ScriptName);
 
-        // A schema other than dbo has a "Needs" line above the statement.
-        Assert.Contains("CREATE TABLE " + expected + System.Environment.NewLine, script);
+        Assert.StartsWith(above + "CREATE TABLE " + expected + "\n", script.ReplaceLineEndings("\n"));
     }
 
     [Fact]

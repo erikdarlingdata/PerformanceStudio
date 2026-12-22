@@ -11,7 +11,7 @@ namespace PlanViewer.Core.Tests;
 
 /// <summary>
 /// A bar of the wait ribbon stands for its Query Store interval: with a daily interval the bars are
-/// days side by side, where they were hours a day apart, and a tooltip names the whole day.
+/// days side by side, and a tooltip names the whole day.
 /// </summary>
 public class WaitStatsRibbonIntervalTests
 {
@@ -20,7 +20,7 @@ public class WaitStatsRibbonIntervalTests
     private static WaitCategoryTimeSlice Bucket(int hour, int minutes) => new()
     {
         IntervalStartUtc = Epoch.AddHours(hour),
-        IntervalMinutes = minutes,
+        BucketMinutes = minutes,
         WaitCategory = 1,
         WaitCategoryDesc = "CPU",
         WaitRatio = 1.0,
@@ -57,17 +57,29 @@ public class WaitStatsRibbonIntervalTests
         WithBars([Bucket(0, 1440), Bucket(24, 900)], (bars, _) =>
             Assert.Contains("2026-01-02 00:00 \u2013 15:00", bars[1].Tip));
 
+    /// <summary>Rows of one bucket that differ read as the longest, as the Overview's merge does.</summary>
+    [Fact]
+    public void RowsOfABucketThatDifferReadAsTheLongest()
+    {
+        var shorter = Bucket(24, 60);
+        shorter.WaitCategory = 2;
+
+        WithBars([Bucket(0, 1440), Bucket(24, 900), shorter], (bars, _) =>
+            Assert.Contains("2026-01-02 00:00 \u2013 15:00", bars[1].Tip));
+    }
+
     private static void WithBars(
         List<WaitCategoryTimeSlice> data, Action<List<(double Left, double Width, string Tip)>, double> body) =>
         HeadlessUi.Run(() =>
         {
             var before = TimeDisplayHelper.Current;
-            TimeDisplayHelper.Current = TimeDisplayMode.Utc;
-            var ribbon = new WaitStatsRibbonControl();
-            var window = new Window { Content = ribbon, Width = 816, Height = 200 };
-            window.Show();
+            var window = new Window { Width = 816, Height = 200 };
             try
             {
+                TimeDisplayHelper.Current = TimeDisplayMode.Utc;
+                var ribbon = new WaitStatsRibbonControl();
+                window.Content = ribbon;
+                window.Show();
                 window.UpdateLayout();
                 ribbon.SetData(data);
 
