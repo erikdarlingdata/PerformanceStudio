@@ -532,14 +532,16 @@ public class ComparisonIssue912Tests
             Assert.True(shown.Bounds.Width <= box.Bounds.Width);
             Assert.Equal(label, ToolTip.GetTip(box));
 
-            // #916: the drop-down list keeps within the dialog, and cuts its names short too.
+            /* #916: the drop-down list keeps within the dialog, and cuts its names short too. It is
+               held to the box's width. A real popup is a window of its own, which the dialog does
+               not bound the way it bounds a headless one. */
             box.IsDropDownOpen = true;
             Dispatcher.UIThread.RunJobs();
             var item = (ComboBoxItem)box.ContainerFromIndex(box.SelectedIndex)!;
             var list = box.GetVisualDescendants().OfType<Popup>().Single().Child!;
             Assert.True(list.Bounds.Width > 0, "the list did not open");
-            Assert.True(list.Bounds.Width <= dialog.ClientSize.Width,
-                $"the list is {list.Bounds.Width} wide in a dialog of {dialog.ClientSize.Width}");
+            Assert.True(list.Bounds.Width <= box.Bounds.Width + 0.5,
+                $"the list is {list.Bounds.Width} wide under a box of {box.Bounds.Width}");
             var listed = item.GetVisualDescendants().OfType<TextBlock>().Single(text => text.Text == label);
             Assert.Equal(TextTrimming.CharacterEllipsis, listed.TextTrimming);
             Assert.True(listed.Bounds.Width > 0 && listed.Bounds.Width <= list.Bounds.Width,
