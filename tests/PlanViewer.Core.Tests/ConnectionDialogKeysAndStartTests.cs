@@ -559,14 +559,9 @@ public class ConnectionDialogKeysAndStartTests
 
             // The status text takes a stop of its own on the way.
             Key(dialog, PhysicalKey.Tab);
-            var focused = dialog.FocusManager!.GetFocusedElement();
-            if (focused == dialog.FindControl<SelectableTextBlock>("StatusText"))
-            {
-                Key(dialog, PhysicalKey.Tab);
-                focused = dialog.FocusManager!.GetFocusedElement();
-            }
-
-            Assert.Same(database, focused);
+            Assert.Same(dialog.FindControl<SelectableTextBlock>("StatusText"), dialog.FocusManager!.GetFocusedElement());
+            Key(dialog, PhysicalKey.Tab);
+            Assert.Same(database, dialog.FocusManager!.GetFocusedElement());
         });
     }
 

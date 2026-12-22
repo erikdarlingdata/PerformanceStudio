@@ -303,9 +303,7 @@ public class QueryStoreGridIssue947Tests
 
     /// <summary>On the UI thread already: a second <c>HeadlessUi.Run</c> inside one never returns.</summary>
     private static string Copy(QueryStorePlan plan) =>
-        (string)typeof(QueryStoreGridControl)
-            .GetMethod("FormatRowForClipboard", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(NewGrid(), [new QueryStoreRow(plan, new ServerUtcOffset())])!;
+        (string)Invoke(NewGrid(), "FormatRowForClipboard", new QueryStoreRow(plan, new ServerUtcOffset()))!;
 
     /// <summary>Grouping by module moves Module to the front on screen, and the copy with it (#970).</summary>
     [Fact]
@@ -316,9 +314,7 @@ public class QueryStoreGridIssue947Tests
             var row = new QueryStoreRow(
                 new QueryStorePlan { QueryId = 1, PlanId = 2, QueryHash = "0xA", QueryPlanHash = "0xB", ModuleName = "dbo.m" },
                 new ServerUtcOffset());
-            string[] Cells() => ((string)typeof(QueryStoreGridControl)
-                .GetMethod("FormatRowForClipboard", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(grid, [row])!).Split('\t');
+            string[] Cells() => ((string)Invoke(grid, "FormatRowForClipboard", row)!).Split('\t');
 
             Assert.Equal(["1", "2", "0xA", "0xB", "dbo.m"], Cells()[..5]);
 
@@ -330,9 +326,7 @@ public class QueryStoreGridIssue947Tests
                 .ToDictionary(p => p.First, p => p.Second);
             var columns = grid.FindControl<DataGrid>("ResultsGrid")!.Columns;
             // The copy takes each cell's place as its column's: a new column needs its cell.
-            var cells = (string?[])typeof(QueryStoreGridControl)
-                .GetMethod("ClipboardCells", BindingFlags.Static | BindingFlags.NonPublic)!
-                .Invoke(null, [row])!;
+            var cells = (string?[])Method(typeof(QueryStoreGridControl), "ClipboardCells").Invoke(null, [row])!;
             Assert.Equal(columns.Count, cells.Length);
             var onScreen = new[] { 2, 3, 4, 5, 6 }.OrderBy(i => columns[i].DisplayIndex)
                 .Select(i => expected.Values.ElementAt(i - 2)).ToArray();
@@ -435,19 +429,28 @@ public class QueryStoreGridIssue947Tests
     private static IEnumerable<QueryStoreRow> AllRows(QueryStoreGridControl grid) => Rows(grid, "_rows");
 
     private static IEnumerable<QueryStoreRow> Rows(QueryStoreGridControl grid, string field) =>
-        (IEnumerable<QueryStoreRow>)grid.GetType()
-            .GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(grid)!;
+        (IEnumerable<QueryStoreRow>)Field(grid.GetType(), field).GetValue(grid)!;
 
     private static object? Invoke(object target, string method, params object?[] args) =>
-        target.GetType()
-            .GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!
-            .Invoke(target, args);
+        Method(target.GetType(), method).Invoke(target, args);
 
     private static void SetField(object target, string name, object? value) =>
-        target.GetType()
-            .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!
-            .SetValue(target, value);
+        Field(target.GetType(), name).SetValue(target, value);
+
+    private static MethodInfo Method(Type type, string name)
+    {
+        var method = type.GetMethod(
+            name, BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+        Assert.True(method != null, $"{type.Name} has no method {name}");
+        return method!;
+    }
+
+    private static FieldInfo Field(Type type, string name)
+    {
+        var field = type.GetField(name, BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.True(field != null, $"{type.Name} has no field {name}");
+        return field!;
+    }
 
     private static void Pump()
     {

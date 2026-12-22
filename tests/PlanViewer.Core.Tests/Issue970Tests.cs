@@ -1,4 +1,5 @@
 using System.Linq;
+using System.Reflection;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -64,6 +65,9 @@ public class Issue970Tests
             var box = Box(window, "Top elements limit");
             var before = (int)box.Value!.Value;
 
+            AppSettings? saved = null;
+            window.SettingsSaved += s => saved = s;
+
             Type(window, box, "12x");
             Assert.Equal(before, Draft(window).QueryStoreTopLimit);
 
@@ -72,7 +76,10 @@ public class Issue970Tests
 
             Assert.Equal("12", box.Text);
             Assert.False(Note(box).IsVisible);
-            Assert.Equal(12, Draft(window).QueryStoreTopLimit);
+
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(12, saved?.QueryStoreTopLimit);
         });
     }
 
@@ -246,9 +253,10 @@ public class Issue970Tests
                 Dispatcher.UIThread.RunJobs();
                 window.UpdateLayout();
                 editor.FontSize = 15;
-                typeof(PlanViewer.App.Controls.QuerySessionControl)
-                    .GetMethod("SyncZoomDropdown", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
-                    .Invoke(session, null);
+                var sync = typeof(PlanViewer.App.Controls.QuerySessionControl)
+                    .GetMethod("SyncZoomDropdown", BindingFlags.Instance | BindingFlags.NonPublic);
+                Assert.True(sync != null, "QuerySessionControl has no method SyncZoomDropdown");
+                sync!.Invoke(session, null);
                 Assert.Equal(-1, zoom.SelectedIndex);
                 Assert.True(zoom.Focus());
 
@@ -281,9 +289,7 @@ public class Issue970Tests
             finally
             {
                 // Closing an edited window asks first; this one is thrown away.
-                typeof(SettingsWindow)
-                    .GetField("_isDirty", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
-                    .SetValue(window, false);
+                PrivateField("_isDirty").SetValue(window, false);
                 window.Close();
             }
         });
@@ -302,10 +308,14 @@ public class Issue970Tests
         return Box(window, "Port");
     }
 
-    private static object Field(SettingsWindow window, string name) =>
-        typeof(SettingsWindow)
-            .GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
-            .GetValue(window)!;
+    private static object Field(SettingsWindow window, string name) => PrivateField(name).GetValue(window)!;
+
+    private static FieldInfo PrivateField(string name)
+    {
+        var field = typeof(SettingsWindow).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.True(field != null, $"SettingsWindow has no field {name}");
+        return field!;
+    }
 
     /// <summary>The settings as a Save would write them now.</summary>
     private static AppSettings Draft(SettingsWindow window) => (AppSettings)Field(window, "_settings");

@@ -73,7 +73,7 @@ internal sealed class FakeSqlServer(string version) : DbConnection
 
     public List<(string Name, string Value, string? Secondary)> ScopedRows { get; } = new();
     /// <summary>The parts of the object's base name, when it is a synonym.</summary>
-    public (string? Database, string? Schema, string Name) SynonymBase { get; init; }
+    public (string? Database, string? Schema, string? Name) SynonymBase { get; init; }
 
     /// <summary>The synonym is gone by the time its base name is read.</summary>
     public bool SynonymDropped { get; init; }

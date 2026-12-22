@@ -571,8 +571,12 @@ public static partial class SchemaQueryService
         }
 
         var parts = rows[0];
-        if (parts.Text("server_name") != null || parts.Text("object_name") is not { } name)
+        if (parts.Text("server_name") != null)
             return header + Environment.NewLine + "-- Its indexes are on another server, which is not read.";
+
+        // PARSENAME gives NULL for every part of a name that it cannot split.
+        if (parts.Text("object_name") is not { } name)
+            return header + Environment.NewLine + "-- Its base object's name could not be read, so no indexes are shown.";
 
         var database = parts.Text("database_name");
         var schema = parts.Text("schema_name");

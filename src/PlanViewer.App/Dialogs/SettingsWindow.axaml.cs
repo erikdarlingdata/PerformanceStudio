@@ -978,19 +978,11 @@ internal partial class SettingsWindow : Window
 	};
 
 	/// <summary>
-	/// Hands <paramref name="apply"/> the number the box stands for, when that changes. While the
-	/// box has the focus the text says which: a whole number within the limits is itself, and one
-	/// past the maximum is the maximum. Anything else is the number the box had when it got the
-	/// focus: an emptied box (a number backspaced away digit by digit passes through shorter
-	/// ones), text that is not a whole number, and a number below the minimum, which the first
-	/// digits of a longer one are.
-	///
-	/// <para>Leaving the box makes it show that setting, with a number below the minimum now the
-	/// minimum. So does Enter on a text that is not the setting, which then does not save.</para>
-	///
-	/// <para>Returns the note that states the limits. It shows at once for a number past the
-	/// maximum and for text that is not a number, and for a number below the minimum only once
-	/// the box shows the minimum.</para>
+	/// Hands <paramref name="apply"/> the number the box stands for, when that changes: what is
+	/// typed, held to the maximum, or what the box had at focus while the text is empty, not a
+	/// number or below the minimum. Leaving the box, or Enter on such a text or one past the
+	/// maximum (which then does not save), shows the setting, a number below the minimum now the
+	/// minimum. Returns the note that states the limits.
 	/// </summary>
 	private static TextBlock OnNumberChanged(NumericUpDown box, Action<int> apply)
 	{

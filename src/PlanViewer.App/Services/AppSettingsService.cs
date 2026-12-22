@@ -127,6 +127,10 @@ internal sealed class AppSettingsService
     /// </summary>
     private static string? _baseline;
 
+    /// <summary>The recent plans of <see cref="_baseline"/>, kept so that
+    /// <see cref="ReloadRecentPlans"/> does not parse it to compare them.</summary>
+    private static List<string> _baselinePlans = new();
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -204,6 +208,8 @@ internal sealed class AppSettingsService
                it would go over what another copy saved since (#934). Before the migrations,
                which move data to new places and have to be written. */
             _baseline = JsonSerializer.Serialize(settings, JsonOptions);
+            // A file with "recent_plans": null leaves no list to copy.
+            _baselinePlans = [.. settings.RecentPlans ?? []];
             _seen = stamp;
 
             // Settings written before the open-tab list held queries use the old key.
@@ -289,6 +295,7 @@ internal sealed class AppSettingsService
                 // changed would otherwise look like a change of this one at the next save, and
                 // be put back.
                 _baseline = written;
+                _baselinePlans = [.. settings.RecentPlans ?? []];
                 _cached = settings;
             }
         }
@@ -310,7 +317,8 @@ internal sealed class AppSettingsService
     /// <summary>
     /// <paramref name="seen"/> is what <see cref="_seen"/> becomes when the writer is this process:
     /// the written file's stamp, or null when another copy had written since, because what it wrote
-    /// is now in the file and not in <paramref name="settings"/>.
+    /// is now in the file and not in <paramref name="settings"/>. Null too without the settings
+    /// lock, where another copy can write between the stamp and the read.
     /// </summary>
     private static string? WriteChanges(AppSettings settings, string? baseline, out (DateTime, long)? seen)
     {
@@ -326,7 +334,7 @@ internal sealed class AppSettingsService
         AtomicFile.WriteAllText(
             SettingsPath, ContentToWrite(onDisk, current, baseline, settings.RecentPlanChanges));
         settings.RecentPlanChanges.Clear();
-        if (untouched)
+        if (untouched && held != null)
             seen = FileStamp();
         return current;
     }
@@ -336,45 +344,52 @@ internal sealed class AppSettingsService
     /// A change of this process that no save has written yet is saved first; while it cannot be,
     /// the list stays as it is. So does a list that cannot be read. A file with the last write time
     /// and length it had when this process last had its list is not read: this runs on each
-    /// opening of the File menu and each filling of a query tab's empty state.
+    /// opening of the File menu and each filling of a query tab's empty state. True when the list
+    /// changed.
     /// </summary>
-    public static void ReloadRecentPlans(AppSettings settings)
+    public static bool ReloadRecentPlans(AppSettings settings)
     {
         if (_baseline == null)
-            return;
+            return false;
 
         bool Pending() => settings.RecentPlanChanges.Opened.Count > 0
-            || !JsonNode.DeepEquals(
-                JsonSerializer.SerializeToNode(settings.RecentPlans), JsonNode.Parse(_baseline)!["recent_plans"]);
+            || !settings.RecentPlans.SequenceEqual(_baselinePlans);
 
         if (Pending())
         {
             Save(settings);
             if (Pending())
-                return;
+                return false;
         }
 
         var stamp = FileStamp();
         if (stamp != null && stamp == _seen)
-            return;
+            return false;
 
         try
         {
             if (ParseSettingsObject(File.ReadAllText(SettingsPath))?["recent_plans"] is not JsonArray onDisk)
-                return;
+                return false;
+
+            var read = onDisk.Select(n => (string?)n).OfType<string>().ToList();
+            _seen = stamp;
+            if (read.SequenceEqual(settings.RecentPlans))
+                return false;
 
             settings.RecentPlans.Clear();
-            settings.RecentPlans.AddRange(onDisk.Select(n => (string?)n).OfType<string>());
+            settings.RecentPlans.AddRange(read);
 
             // Seen now, so the next save does not take these for changes of its own.
             var baseline = JsonNode.Parse(_baseline)!.AsObject();
-            baseline["recent_plans"] = JsonSerializer.SerializeToNode(settings.RecentPlans);
+            baseline["recent_plans"] = JsonSerializer.SerializeToNode(read);
             _baseline = baseline.ToJsonString(JsonOptions);
-            _seen = stamp;
+            _baselinePlans = read;
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             Debug.WriteLine($"AppSettings: failed to read the recent plans again: {ex.Message}");
+            return false;
         }
     }
 

@@ -35,12 +35,12 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// Takes what another running copy has added, removed or cleared since, and rebuilds the
-    /// menu (#970).
+    /// menu when that changed the list (#970).
     /// </summary>
     internal void ReadRecentPlansAgain()
     {
-        AppSettingsService.ReloadRecentPlans(_appSettings);
-        RebuildRecentPlansMenu();
+        if (AppSettingsService.ReloadRecentPlans(_appSettings))
+            RebuildRecentPlansMenu();
     }
 
     /// <summary>

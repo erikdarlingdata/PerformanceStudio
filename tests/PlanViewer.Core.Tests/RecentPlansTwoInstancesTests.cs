@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json.Nodes;
+using Avalonia.Controls;
+using PlanViewer.App;
 using PlanViewer.App.Services;
 
 namespace PlanViewer.Core.Tests;
@@ -138,7 +140,7 @@ public class RecentPlansTwoInstancesTests
             Open(mine, "c");
             OtherOpens("x");
 
-            AppSettingsService.ReloadRecentPlans(mine);
+            Assert.True(AppSettingsService.ReloadRecentPlans(mine));
             Assert.Equal(Plans("x", "c", "a", "b"), mine.RecentPlans);
 
             // What was read is not this instance's change: the other's later removal holds.
@@ -147,8 +149,66 @@ public class RecentPlansTwoInstancesTests
             AppSettingsService.Save(mine);
             Assert.Equal(Plans("c"), OnDisk());
 
-            AppSettingsService.ReloadRecentPlans(mine);
+            Assert.False(AppSettingsService.ReloadRecentPlans(mine));
             Assert.Equal(Plans("c"), mine.RecentPlans);
+        });
+    }
+
+    /// <summary>The File menu is rebuilt for a list that changed, and for nothing else (#970).</summary>
+    [Fact]
+    public void TheMenuIsRebuiltOnlyWhenTheListChanged()
+    {
+        WithRecentPlans([Plan("a")], _ => HeadlessUi.Run(() =>
+        {
+            var window = new MainWindow();
+            window.Show();
+            try
+            {
+                var menu = window.FindControl<MenuItem>("RecentPlansMenu")!;
+                var first = menu.Items[0];
+
+                // The other copy saved another setting, and the same list.
+                var path = AppSettingsService.SettingsFilePath;
+                var onDisk = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+                onDisk["query_store_top_limit"] = 123;
+                File.WriteAllText(path, onDisk.ToJsonString());
+                window.ReadRecentPlansAgain();
+                Assert.Same(first, menu.Items[0]);
+
+                OtherOpens("x");
+                window.ReadRecentPlansAgain();
+                Assert.Equal(Plan("x"), ((MenuItem)menu.Items[0]!).Tag);
+            }
+            finally
+            {
+                window.Close();
+            }
+        }));
+    }
+
+    /// <summary>Without the settings lock another copy can write between a save's stamp and its
+    /// read, so the file that save left is read again.</summary>
+    [Fact]
+    public void ASaveWithoutTheLockDoesNotCountTheFileAsSeen()
+    {
+        WithRecentPlans([Plan("a")], mine =>
+        {
+            var path = AppSettingsService.SettingsFilePath;
+            using (new FileStream(
+                AppSettingsService.SaveLockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            {
+                Open(mine, "b");
+            }
+
+            // The same length and time as the file that save left.
+            var time = File.GetLastWriteTimeUtc(path);
+            var length = new FileInfo(path).Length;
+            File.WriteAllText(path, File.ReadAllText(path).Replace("issue957-b", "issue957-c"));
+            File.SetLastWriteTimeUtc(path, time);
+            Assert.Equal(length, new FileInfo(path).Length);
+
+            Assert.True(AppSettingsService.ReloadRecentPlans(mine));
+            Assert.Equal(Plans("c", "a"), mine.RecentPlans);
         });
     }
 

@@ -112,6 +112,23 @@ public class SchemaIndexScriptTests
 
     private sealed class Refused(string message) : DbException(message);
 
+    /// <summary>PARSENAME gives NULL for a name it cannot split, which names no server.</summary>
+    [Fact]
+    public async Task ABaseNameThatCannotBeReadIsNotSaidToBeOnAnotherServer()
+    {
+        var synonym = new FakeSqlServer("16.00.4000")
+        {
+            NoIndexes = true,
+            ObjectType = "SN",
+            SynonymBase = (null, null, null),
+        };
+
+        var script = await Script(synonym, Table);
+
+        Assert.EndsWith("-- Its base object's name could not be read, so no indexes are shown.", script);
+        Assert.DoesNotContain("another server", script);
+    }
+
     /// <summary>Whether the object is there is asked only when no index came back.</summary>
     [Fact]
     public async Task IndexesThatAreFoundCostNoExtraRead()
