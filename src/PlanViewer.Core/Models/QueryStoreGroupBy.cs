@@ -48,16 +48,16 @@ public class QueryStoreGroupedPlanRow
 }
 
 /// <summary>
-/// Complete result of a grouped fetch. Contains group-level totals, intermediate-level rows
-/// (per plan_hash or query_hash) and leaf-level rows (per query_id/plan_id).
-/// </summary>
-/// <summary>
 /// One plan behind a shown group, with the keys of the group row and of the child row that count it
 /// in their totals.
 /// </summary>
 public record QueryStoreGroupedPlanKey(
     string ModuleName, string QueryHash, string QueryPlanHash, long PlanId);
 
+/// <summary>
+/// Complete result of a grouped fetch. Contains group-level totals, intermediate-level rows
+/// (per plan_hash or query_hash) and leaf-level rows (per query_id/plan_id).
+/// </summary>
 public class QueryStoreGroupedResult
 {
     /// <summary>
