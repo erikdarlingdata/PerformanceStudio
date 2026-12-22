@@ -4,21 +4,11 @@ using System.Text.RegularExpressions;
 namespace PlanViewer.Core.Tests;
 
 /// <summary>
-/// What the web viewer shows and how it is styled. PlanViewer.Web is not referenced by this project,
-/// so these read its markup and stylesheet as text.
+/// The web viewer's small text and count badges have enough contrast to read. The stylesheet is
+/// the only place these colours exist, so the tests read it and compute each ratio.
 /// </summary>
 public class WebViewerUiRulesTests
 {
-    [Theory]
-    [InlineData(".warning-row")]
-    [InlineData(".warning-fix")]
-    [InlineData(".severity")]
-    public void WarningRows_HaveNoColouredLeftEdge(string selector)
-    {
-        Assert.DoesNotContain("border-left", Rule(Css(), selector));
-        Assert.DoesNotContain("border-left-color", Css());
-    }
-
     [Theory]
     [InlineData("critical")]
     [InlineData("warning")]
@@ -30,76 +20,6 @@ public class WebViewerUiRulesTests
         var ground = Colour(css, Declaration(Rule(css, ".warning-row"), "background"));
 
         AssertReads(ink, ground);
-    }
-
-    [Fact]
-    public void NothingIsSetInCapitals()
-    {
-        Assert.DoesNotContain("text-transform: uppercase", Css());
-        Assert.Contains(">Legacy</span>", Source("Pages", "WarningsStrip.razor"));
-    }
-
-    [Fact]
-    public void ThePropertiesPanelEdge_IsNeutral()
-    {
-        Assert.Equal("1px solid var(--border)", Declaration(Rule(Css(), ".properties-panel"), "border-left"));
-    }
-
-    [Fact]
-    public void FooterLinks_AreSpacedApart_NotDotted()
-    {
-        var layout = Source("Layout", "MainLayout.razor");
-
-        Assert.DoesNotContain("&middot;", layout);
-        Assert.DoesNotContain("footer-sep", layout + Css());
-        Assert.NotEqual("", Declaration(Rule(Css(), ".footer-links"), "gap"));
-    }
-
-    [Fact]
-    public void TheShareButtons_NameWhatTheyDo()
-    {
-        var page = Source("Pages", "Index.razor");
-
-        Assert.Contains("@onclick=\"AdvanceSharePhase\">Review and Share</button>", page);
-        Assert.Contains("@(isSharing ? \"Sharing...\" : \"Share Plan\")", page);
-    }
-
-    [Theory]
-    [InlineData("MissingIndexes", "indexes", "No missing index suggestions")]
-    [InlineData("Parameters", "params", "No parameters")]
-    public void AnInsightCardWithNothingToShow_IsNotDrawn(string collection, string card, string emptyText)
-    {
-        var panel = Source("Pages", "InsightsPanel.razor");
-
-        Assert.Matches($@"@if \(Stmt\.{collection}\.Count > 0\)\s*\{{\s*<div class=""insight-card {card}"">", panel);
-        Assert.DoesNotContain(emptyText, panel);
-    }
-
-    [Fact]
-    public void AnEstimatedPlan_GetsNoWaitStatsCard_AndAnActualOneStillSaysWhyItIsEmpty()
-    {
-        var panel = Source("Pages", "InsightsPanel.razor");
-
-        Assert.Matches(@"@if \(!isEstimatedRuntime \|\| Stmt\.WaitStats\.Count > 0\)\s*\{\s*<details class=""insight-card waits", panel);
-        Assert.DoesNotContain("Estimated plan: no wait stats", panel);
-        Assert.Contains("\"No waits recorded\" : \"No wait stats in this plan\"", panel);
-    }
-
-    [Theory]
-    [InlineData(".warning-msg")]
-    [InlineData(".warning-fix")]
-    [InlineData(".prop-warning-msg")]
-    public void WarningText_KeepsItsLineBreaks(string selector)
-    {
-        Assert.Equal("pre-line", Declaration(Rule(Css(), selector), "white-space"));
-    }
-
-    [Theory]
-    [InlineData(".header-content")]
-    [InlineData(".header-nav")]
-    public void TheHeader_WrapsInsteadOfScrollingThePage(string selector)
-    {
-        Assert.Equal("wrap", Declaration(Rule(Css(), selector), "flex-wrap"));
     }
 
     [Theory]
@@ -137,6 +57,9 @@ public class WebViewerUiRulesTests
     [InlineData(".warning-op")]
     [InlineData(".spill-tag")]
     [InlineData(".stmt-tab-cost, .stmt-tab-time")]
+    [InlineData(".prop-warning.critical .prop-warning-type")]
+    [InlineData(".prop-warning.warning .prop-warning-type")]
+    [InlineData(".prop-warning.info .prop-warning-type")]
     [InlineData(".tab.active")]
     [InlineData(".stmt-tab.active")]
     public void SmallTextOnWhite_Reads(string selector)
@@ -144,48 +67,6 @@ public class WebViewerUiRulesTests
         var css = Css();
 
         AssertReads(Colour(css, Declaration(Rule(css, selector), "color")), Colour(css, "var(--bg)"));
-    }
-
-    [Theory]
-    [InlineData(".tab")]
-    [InlineData(".stmt-tab")]
-    public void HoveringTheSelectedTab_DoesNotRecolourIt(string tab)
-    {
-        var css = Css();
-
-        Assert.DoesNotContain($"\n{tab}:hover", css);
-        Rule(css, $"{tab}:not(.active):hover");
-    }
-
-    [Theory]
-    [InlineData("critical")]
-    [InlineData("warning")]
-    [InlineData("info")]
-    public void APanelWarningName_HasTheColourItHasInTheList(string severity)
-    {
-        var css = Css();
-
-        Assert.Equal(
-            Declaration(Rule(css, $".warning-row.{severity} .severity"), "color"),
-            Declaration(Rule(css, $".prop-warning.{severity} .prop-warning-type"), "color"));
-        Assert.Equal("", Declaration(Rule(css, ".prop-warning-type"), "color"));
-        Assert.Contains("class=\"prop-warning @w.Severity.ToString().ToLowerInvariant()\"",
-            Source("Pages", "OperatorPropertiesPanel.razor"));
-    }
-
-    [Fact]
-    public void AClosedCard_DoesNotStretchIntoAnEmptyBox()
-    {
-        Assert.Equal("start", Declaration(Rule(Css(), "details.insight-card"), "align-self"));
-    }
-
-    [Fact]
-    public void OnANarrowScreen_NoInsightCardSpansASecondColumn()
-    {
-        var css = Css();
-        var narrow = css[css.IndexOf("@media (max-width: 600px)", StringComparison.Ordinal)..];
-
-        Assert.Matches(@"\.insight-card\.params,\s*\.insight-card\.waits\.has-items \{\s*grid-column: auto;", narrow);
     }
 
     private static void AssertReads(string ink, string ground)

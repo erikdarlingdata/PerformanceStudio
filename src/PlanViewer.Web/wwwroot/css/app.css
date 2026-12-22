@@ -548,8 +548,8 @@ textarea::placeholder {
 
 /* === Insights Panel === */
 .insights-panel {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    display: flex;
+    flex-wrap: wrap;
     gap: 0.75rem;
     margin-bottom: 0.75rem;
 }
@@ -557,7 +557,7 @@ textarea::placeholder {
 /* Parameters and populated wait stats get extra width */
 .insight-card.params,
 .insight-card.waits.has-items {
-    grid-column: span 2;
+    flex: 2 1 320px;
 }
 
 /* A closed card keeps its own height; beside a tall one it would stretch into an empty box. */
@@ -565,7 +565,10 @@ details.insight-card {
     align-self: start;
 }
 
+/* A card with nothing to show is not drawn, so the others grow to fill each row. */
 .insight-card {
+    flex: 1 1 260px;
+    min-width: 0;
     border-radius: 6px;
     border: 1px solid var(--border);
     overflow: hidden;
@@ -1134,20 +1137,11 @@ details.insight-card:not([open]) { border-bottom: 1px solid var(--border); }
 }
 
 /* === Responsive === */
-@media (max-width: 900px) {
-    .insights-panel {
-        grid-template-columns: 1fr 1fr;
-    }
-}
-
 @media (max-width: 600px) {
-    .insights-panel {
-        grid-template-columns: 1fr;
-    }
-    /* A card that spans two columns would add a second one and squeeze the others to nothing. */
+    .insight-card,
     .insight-card.params,
     .insight-card.waits.has-items {
-        grid-column: auto;
+        flex-basis: 100%;
     }
     header {
         padding: 0.6rem 1rem;
