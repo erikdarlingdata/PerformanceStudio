@@ -173,8 +173,8 @@
 				<DataGridTextColumn Header="Total Writes" Binding="{ReflectionBinding TotalLogicalWritesDisplay}" SortMemberPath="TotalLogicalWrites" Width="145"/>
 				<DataGridTextColumn Header="Total Phys Reads" Binding="{ReflectionBinding TotalPhysicalReadsDisplay}" SortMemberPath="TotalPhysicalReads" Width="160"/>
 				<DataGridTextColumn Header="Total Memory (MB)" Binding="{ReflectionBinding TotalMemoryMbDisplay}" SortMemberPath="TotalMemoryMb" Width="165"/>
-				<DataGridTextColumn Header="Min DOP" Binding="{ReflectionBinding MinDop}" Width="95"/>
-				<DataGridTextColumn Header="Max DOP" Binding="{ReflectionBinding MaxDop}" Width="95"/>
+				<DataGridTextColumn Header="Min DOP" Binding="{ReflectionBinding MinDop}" Width="105"/>
+				<DataGridTextColumn Header="Max DOP" Binding="{ReflectionBinding MaxDop}" Width="105"/>
 				<DataGridTextColumn Header="Last Execution (Local)" Binding="{ReflectionBinding LastExecutionLocal}" Width="205"/>
 				<DataGridTextColumn Header="Execution Type" Binding="{ReflectionBinding ExecutionTypeDesc}" Width="145"/>
 			</DataGrid.Columns>
