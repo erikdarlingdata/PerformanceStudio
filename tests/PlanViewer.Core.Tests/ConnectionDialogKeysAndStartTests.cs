@@ -530,9 +530,13 @@ public class ConnectionDialogKeysAndStartTests
                 Assert.True(button.Bounds.Height >= 30, $"{name} is {button.Bounds.Height} high");
             }
 
-            // Headless lines are a little shorter than the app font's, so keep room to spare.
-            var spare = dialog.FindControl<Panel>("Spacer")!.Bounds.Height;
-            Assert.True(spare >= 20, $"only {spare} to spare");
+            // Database leaves the status all the room it does not use, in whole lines (#970).
+            Assert.Equal(0, scroll.Viewport.Height % 16, 3);
+            var database = dialog.FindControl<ComboBox>("DatabaseBox")!;
+            var databaseBottom = database.TranslatePoint(new Point(0, database.Bounds.Height), dialog)!.Value.Y;
+            var connectTop = dialog.FindControl<Button>("ConnectButton")!.TranslatePoint(default, dialog)!.Value.Y;
+            var spare = connectTop - databaseBottom - 12;
+            Assert.True(spare is >= -0.5 and < 16, $"{spare} left unused under the Database list");
 
             status.SelectAll();
             Assert.Equal(message, status.SelectedText);

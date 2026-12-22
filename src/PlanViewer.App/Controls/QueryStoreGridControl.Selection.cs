@@ -246,15 +246,28 @@ public partial class QueryStoreGridControl : UserControl
             await SetClipboardTextAsync(text);
     }
 
-    /// <summary>One results row as a tab-separated line, shared by Copy Row and Ctrl+C.</summary>
-    private static string FormatRowForClipboard(QueryStoreRow row) => string.Join('\t', new[]
+    /// <summary>
+    /// One results row as a tab-separated line, shared by Copy Row and Ctrl+C, with the columns in
+    /// the order on screen: a grouped view and a dragged header move them (#970).
+    /// </summary>
+    private string FormatRowForClipboard(QueryStoreRow row)
     {
-        row.QueryIdDisplay, row.PlanIdDisplay, row.QueryHash, row.QueryPlanHash, row.ModuleName,
-        row.LastExecutedLocal, row.ExecsDisplay, row.TotalCpuDisplay, row.AvgCpuDisplay,
+        // By the column's place in the XAML. The expand, tick and wait columns hold no text.
+        string?[] cells =
+        {
+        null, null, row.QueryIdDisplay, row.PlanIdDisplay, row.QueryHash, row.QueryPlanHash, row.ModuleName,
+        null, row.LastExecutedLocal, row.ExecsDisplay, row.TotalCpuDisplay, row.AvgCpuDisplay,
         row.TotalDurDisplay, row.AvgDurDisplay, row.TotalReadsDisplay, row.AvgReadsDisplay,
         row.TotalWritesDisplay, row.AvgWritesDisplay, row.TotalPhysReadsDisplay, row.AvgPhysReadsDisplay,
         row.TotalMemDisplay, row.AvgMemDisplay, row.FullQueryText, row.ExecutionTypeDesc,
-    }.Select(QuoteForClipboard));
+        };
+
+        return string.Join('\t', cells
+            .Select((cell, i) => (Cell: cell, Order: ResultsGrid.Columns[i].DisplayIndex))
+            .Where(c => c.Cell != null)
+            .OrderBy(c => c.Order)
+            .Select(c => QuoteForClipboard(c.Cell!)));
+    }
 
     /// <summary>
     /// A tab or a line break inside a value would start a new cell or row where it is pasted. Such a

@@ -444,7 +444,7 @@ public class SettingsIssue928Tests
     private static NumericUpDown NumberBox(SettingsWindow window, string label) =>
         Detail(window).GetLogicalDescendants().OfType<TextBlock>()
             .Single(t => t.Text == label)
-            .GetLogicalParent()!.GetLogicalChildren().OfType<NumericUpDown>().Single();
+            .GetLogicalParent()!.GetLogicalDescendants().OfType<NumericUpDown>().Single();
 
     private static NumericUpDown IndentationBox(SettingsWindow window)
     {

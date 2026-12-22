@@ -72,6 +72,9 @@ internal sealed class FakeSqlServer(string version) : DbConnection
     public (string Text, CancellationTokenSource Source, int Number)? CancelOn { get; init; }
 
     public List<(string Name, string Value, string? Secondary)> ScopedRows { get; } = new();
+    /// <summary>The parts of a synonym's base object name, when the object is a synonym.</summary>
+    public (string? Database, string? Schema, string Name)? SynonymBase { get; init; }
+
     public List<string> Queries { get; } = new();
     public string LastQuery => Queries.Count > 0 ? Queries[^1] : "";
 

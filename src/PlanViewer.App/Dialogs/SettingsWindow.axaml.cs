@@ -1,3 +1,4 @@
+using System.Globalization;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -114,6 +115,16 @@ internal partial class SettingsWindow : Window
 		ShowSection(0);
 	}
 
+	/// <summary>
+	/// Starts the focus on the section list, so that the first Tab goes to the section's first
+	/// setting and not to the button bar, which comes first in the window (#970).
+	/// </summary>
+	protected override void OnOpened(EventArgs e)
+	{
+		base.OnOpened(e);
+		SectionList.ContainerFromIndex(SectionList.SelectedIndex)?.Focus();
+	}
+
 	private void SectionList_SelectionChanged(object? sender, SelectionChangedEventArgs e)
 	{
 		/* Avalonia 12.1.4 raises SelectionChanged while the XAML loads (the first item has
@@ -207,9 +218,9 @@ internal partial class SettingsWindow : Window
 		panel.Children.Add(CreateChapterHeader("Query Store"));
 
 		var slicerDays = CreateNumericUpDown(_settings.QueryStoreSlicerDays, 1, 365);
-		OnNumberChanged(slicerDays, value =>
+		var slicerDaysNote = OnNumberChanged(slicerDays, value =>
 			Commit(token, () => _settings.QueryStoreSlicerDays = value));
-		panel.Children.Add(CreateRow("Default history length (days)", slicerDays));
+		panel.Children.Add(CreateRow("Default history length (days)", BesideNote(slicerDays, slicerDaysNote)));
 
 		var defaultMetric = CreateTagComboBox(MetricOptions, _settings.QueryStoreDefaultMetric);
 		defaultMetric.SelectionChanged += (_, _) =>
@@ -217,9 +228,9 @@ internal partial class SettingsWindow : Window
 		panel.Children.Add(CreateRow("Default metric for top queries", defaultMetric));
 
 		var topLimit = CreateNumericUpDown(_settings.QueryStoreTopLimit, 1, 200);
-		OnNumberChanged(topLimit, value =>
+		var topLimitNote = OnNumberChanged(topLimit, value =>
 			Commit(token, () => _settings.QueryStoreTopLimit = value));
-		panel.Children.Add(CreateRow("Top elements limit", topLimit));
+		panel.Children.Add(CreateRow("Top elements limit", BesideNote(topLimit, topLimitNote)));
 
 		var timeRange = CreateTagComboBox(TimeRangeOptions, _settings.QueryStoreDefaultTimeRange);
 		timeRange.SelectionChanged += (_, _) =>
@@ -241,12 +252,12 @@ internal partial class SettingsWindow : Window
 
 		var topDbCount = CreateNumericUpDown(_settings.MultiQsTopDbCount, 2, 20);
 		_topDbCountBox = topDbCount;
-		OnNumberChanged(topDbCount, value => Commit(token, () =>
+		var topDbCountNote = OnNumberChanged(topDbCount, value => Commit(token, () =>
 		{
 			_settings.MultiQsTopDbCount = value;
 			RebuildColorList(token);
 		}));
-		panel.Children.Add(CreateRow("Number of top databases", topDbCount));
+		panel.Children.Add(CreateRow("Number of top databases", BesideNote(topDbCount, topDbCountNote)));
 
 		_colorListPanel = new StackPanel { Spacing = 4 };
 		RebuildColorList(token);
@@ -354,9 +365,9 @@ internal partial class SettingsWindow : Window
 		/* Every plan is fetched and drawn. This only decides how many get their own colour and
 		   legend entry; the palette is the ceiling, and the rest are drawn grey. */
 		var maxPlans = CreateNumericUpDown(_settings.QueryHistoryMaxPlans, 1, PlanViewer.App.Controls.QueryStoreHistoryControl.MaxColoredPlans);
-		OnNumberChanged(maxPlans, value =>
+		var maxPlansNote = OnNumberChanged(maxPlans, value =>
 			Commit(token, () => _settings.QueryHistoryMaxPlans = value));
-		panel.Children.Add(CreateRow("Max plans shown in colour (the rest are grey)", maxPlans));
+		panel.Children.Add(CreateRow("Max plans shown in colour (the rest are grey)", BesideNote(maxPlans, maxPlansNote)));
 
 		return panel;
 	}
@@ -416,8 +427,8 @@ internal partial class SettingsWindow : Window
 		panel.Children.Add(enabledBox);
 
 		var portBox = CreateNumericUpDown(_mcpPort, 1024, 65535);
-		OnNumberChanged(portBox, value => Commit(token, () => _mcpPort = value));
-		panel.Children.Add(CreateRow("Port", portBox));
+		var portBoxNote = OnNumberChanged(portBox, value => Commit(token, () => _mcpPort = value));
+		panel.Children.Add(CreateRow("Port", BesideNote(portBox, portBoxNote)));
 
 		panel.Children.Add(new TextBlock
 		{
@@ -871,14 +882,15 @@ internal partial class SettingsWindow : Window
 		return panel;
 	}
 
-	private static NumericUpDown CreateFormatNumberBox(FormatOptionRow row, int min, int max)
+	private static DockPanel CreateFormatNumberBox(FormatOptionRow row, int min, int max)
 	{
 		var box = CreateNumericUpDown(int.TryParse(row.CurrentValue, out var start) ? start : min, min, max);
 		box.Width = double.NaN;
 		box.Height = double.NaN;
 		box.HorizontalAlignment = HorizontalAlignment.Stretch;
 		box.Margin = new Thickness(4, 0);
-		OnNumberChanged(box, value => row.CurrentValue = value.ToString());
+		var note = OnNumberChanged(box, value => row.CurrentValue = value.ToString());
+		DockPanel.SetDock(note, Dock.Right);
 
 		// Revert Format to Defaults sets the row, so the box follows it.
 		void Follow(object? sender, PropertyChangedEventArgs e)
@@ -889,7 +901,7 @@ internal partial class SettingsWindow : Window
 
 		box.AttachedToVisualTree += (_, _) => row.PropertyChanged += Follow;
 		box.DetachedFromVisualTree += (_, _) => row.PropertyChanged -= Follow;
-		return box;
+		return new DockPanel { Children = { note, box } };
 	}
 
 	private static string SplitPascalCase(string name)
@@ -956,6 +968,9 @@ internal partial class SettingsWindow : Window
 	{
 		Value = value,
 		Minimum = min, Maximum = max, FormatString = "0",
+		// A number past a limit becomes the limit, not the digits of it that fitted (#970).
+		ClipValueToMinMax = true,
+		ParsingNumberStyle = NumberStyles.Integer | NumberStyles.AllowThousands,
 		Width = 120, Height = 32, FontSize = 13,
 		HorizontalAlignment = HorizontalAlignment.Left,
 		HorizontalContentAlignment = HorizontalAlignment.Left,
@@ -966,13 +981,27 @@ internal partial class SettingsWindow : Window
 	/// Hands each number the box takes to <paramref name="apply"/>. An emptied box is not a value:
 	/// the setting goes back to the one it had when the box got the focus (a number backspaced
 	/// away digit by digit passes through shorter ones), and the box shows it again when the focus
-	/// leaves.
+	/// leaves. Text that is not a whole number is treated the same way. Returns the note that
+	/// states the limits, which shows when the typed text is outside them or is not a number.
 	/// </summary>
-	private static void OnNumberChanged(NumericUpDown box, Action<int> apply)
+	private static TextBlock OnNumberChanged(NumericUpDown box, Action<int> apply)
 	{
+		var note = new TextBlock
+		{
+			Text = string.Create(CultureInfo.CurrentCulture, $"Limit: {box.Minimum} to {box.Maximum}"),
+			IsVisible = false,
+			FontSize = 12,
+			Margin = new Thickness(8, 0, 0, 0),
+			VerticalAlignment = VerticalAlignment.Center,
+		};
 		var kept = box.Value;
+		var refused = false;
 		box.ValueChanged += (_, _) =>
 		{
+			// Without the focus the code set the value (Revert), so the note is out of date.
+			if (!box.IsKeyboardFocusWithin)
+				note.IsVisible = false;
+
 			if (box.Value is { } value)
 			{
 				if (!box.IsKeyboardFocusWithin)
@@ -984,14 +1013,35 @@ internal partial class SettingsWindow : Window
 		};
 		box.PropertyChanged += (_, e) =>
 		{
+			if (e.Property == NumericUpDown.TextProperty && box.IsKeyboardFocusWithin)
+			{
+				var text = box.Text ?? "";
+				var isNumber = double.TryParse(text, box.ParsingNumberStyle, box.NumberFormat, out var typed);
+				refused = !isNumber && text.Length > 0;
+				note.IsVisible = refused
+					|| (isNumber && (typed < (double)box.Minimum || typed > (double)box.Maximum));
+				if (refused && kept is { } had)
+					apply((int)had);
+				return;
+			}
+
 			if (e.Property != InputElement.IsKeyboardFocusWithinProperty) return;
 
 			if (box.IsKeyboardFocusWithin)
 				kept = box.Value ?? kept;
-			else if (box.Value == null)
+			else if (box.Value == null || refused)
+			{
+				var shown = note.IsVisible;
+				refused = false;
 				box.Value = kept;
+				note.IsVisible = shown;
+			}
 		};
+		return note;
 	}
+
+	private static StackPanel BesideNote(NumericUpDown box, TextBlock note) =>
+		new() { Orientation = Orientation.Horizontal, Children = { box, note } };
 
 	private static string GetComboTag(ComboBox box) =>
 		(box.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "";

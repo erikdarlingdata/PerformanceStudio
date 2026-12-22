@@ -254,9 +254,8 @@ internal sealed class AppSettingsService
     /// always writes its own, and a secondary instance
     /// (<see cref="SingleInstance.IsSecondaryInstance"/>) never writes them.</para>
     ///
-    /// <para>The file is read just before the write. A save by the other instance that lands
-    /// between the two is still lost; nothing locks the file across processes, and the gap is
-    /// milliseconds. With no file, or one that will not parse (it is moved aside), the whole
+    /// <para>The file is read just before the write, and a lock file is held from the one to the
+    /// other, so two instances take turns (#963): see <see cref="TryTakeSaveTurn"/>. With no file, or one that will not parse (it is moved aside), the whole
     /// object is written. A file that stays unreadable for a few tries is left alone: what it
     /// holds is unknown, and this process's changes go out with its next save.</para>
     /// </summary>
@@ -268,10 +267,11 @@ internal sealed class AppSettingsService
         try
         {
             var current = JsonSerializer.Serialize(settings, JsonOptions);
+            Directory.CreateDirectory(SettingsDir);
+            using var turn = TryTakeSaveTurn();
             if (!TryReadForSave(out var onDisk))
                 return;
 
-            Directory.CreateDirectory(SettingsDir);
             AtomicFile.WriteAllText(SettingsPath, ContentToWrite(onDisk, current, settings.RecentPlanChanges));
             settings.RecentPlanChanges.Clear();
 
@@ -283,6 +283,72 @@ internal sealed class AppSettingsService
         catch
         {
             // Best-effort persistence — don't crash the app
+        }
+    }
+
+    /// <summary>
+    /// Opens the lock file with no sharing, which keeps another instance's <see cref="Save"/> out
+    /// until it is disposed, or the process ends. Waits about a second for a turn. Null when none
+    /// comes, or the file cannot be opened at all; the save then goes on without it.
+    /// </summary>
+    private static FileStream? TryTakeSaveTurn()
+    {
+        for (var attempt = 1; attempt <= 100; attempt++)
+        {
+            try
+            {
+                return new FileStream(SettingsPath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException)
+            {
+                Thread.Sleep(10);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                break;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Replaces the recent plans with the list on disk, which another instance may have changed.
+    /// A change of this process that no save has written yet is saved first; while it cannot be,
+    /// the list stays as it is. So does a list that cannot be read.
+    /// </summary>
+    public static void ReloadRecentPlans(AppSettings settings)
+    {
+        if (_baseline == null)
+            return;
+
+        bool Pending() => settings.RecentPlanChanges.Opened.Count > 0
+            || !JsonNode.DeepEquals(
+                JsonSerializer.SerializeToNode(settings.RecentPlans), JsonNode.Parse(_baseline)!["recent_plans"]);
+
+        if (Pending())
+        {
+            Save(settings);
+            if (Pending())
+                return;
+        }
+
+        try
+        {
+            if (ParseSettingsObject(File.ReadAllText(SettingsPath))?["recent_plans"] is not JsonArray onDisk)
+                return;
+
+            settings.RecentPlans.Clear();
+            settings.RecentPlans.AddRange(onDisk.Select(n => (string?)n).OfType<string>());
+
+            // Seen now, so the next save does not take these for changes of its own.
+            var baseline = JsonNode.Parse(_baseline)!.AsObject();
+            baseline["recent_plans"] = JsonSerializer.SerializeToNode(settings.RecentPlans);
+            _baseline = baseline.ToJsonString(JsonOptions);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Debug.WriteLine($"AppSettings: failed to read the recent plans again: {ex.Message}");
         }
     }
 
@@ -556,7 +622,8 @@ internal sealed class AppSettingsService
 
 /// <summary>
 /// What adding recent plans did that the list itself does not show, kept for the next save's
-/// merge: see <see cref="AppSettingsService.Save"/>.
+/// merge: see <see cref="AppSettingsService.Save"/>. Two plain sets with no lock: the app uses
+/// them from the UI thread only.
 /// </summary>
 internal sealed class RecentPlanChanges
 {

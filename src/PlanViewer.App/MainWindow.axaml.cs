@@ -89,6 +89,13 @@ public partial class MainWindow : Window
 
         // Build the Recent Plans submenu from saved state
         RebuildRecentPlansMenu();
+        // The File menu, not its submenu: the items are then in place before the submenu opens.
+        var fileMenu = (MenuItem)RecentPlansMenu.Parent!;
+        fileMenu.SubmenuOpened += (_, e) =>
+        {
+            if (e.Source == fileMenu)
+                ReadRecentPlansAgain();
+        };
 
         // Wire up drag-and-drop
         AddHandler(DragDrop.DropEvent, OnDrop);

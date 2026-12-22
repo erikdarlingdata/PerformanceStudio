@@ -8,8 +8,8 @@ using PlanViewer.App.Services;
 namespace PlanViewer.Core.Tests;
 
 /// <summary>
-/// #957: two instances share appsettings.json, and the one that saved last put its own Recent
-/// Plans list over the other's.
+/// Two instances share appsettings.json. A save writes this one's own changes to Recent Plans
+/// onto the list on disk, saves take turns, and the list is read again when the menu opens.
 ///
 /// <para>The other instance is played by writing the settings file directly, which is all another
 /// process can do to this one.</para>
@@ -126,6 +126,83 @@ public class RecentPlansTwoInstancesTests
             Open(mine, "a");
 
             Assert.Equal(Plans("a", "x"), OnDisk());
+        });
+    }
+
+    /// <summary>The running copy shows the other's new plan without a restart (#970).</summary>
+    [Fact]
+    public void ReadingTheListAgainTakesWhatTheOtherInstanceDid()
+    {
+        WithRecentPlans([Plan("a"), Plan("b")], mine =>
+        {
+            Open(mine, "c");
+            OtherOpens("x");
+
+            AppSettingsService.ReloadRecentPlans(mine);
+            Assert.Equal(Plans("x", "c", "a", "b"), mine.RecentPlans);
+
+            // What was read is not this instance's change: the other's later removal holds.
+            Write([Plan("c")]);
+            mine.QueryStoreTopLimit = 50;
+            AppSettingsService.Save(mine);
+            Assert.Equal(Plans("c"), OnDisk());
+
+            AppSettingsService.ReloadRecentPlans(mine);
+            Assert.Equal(Plans("c"), mine.RecentPlans);
+        });
+    }
+
+    /// <summary>
+    /// A save that cannot write keeps its changes, and they go out with the next one (#963). A
+    /// folder where the temporary file goes is what stops the write here.
+    /// </summary>
+    [Fact]
+    public void ASaveThatFailsGoesOutWithTheNextOne()
+    {
+        WithRecentPlans([Plan("a")], mine =>
+        {
+            var blocker = Directory.CreateDirectory(AppSettingsService.SettingsFilePath + ".tmp");
+            try
+            {
+                mine.QueryStoreTopLimit = 50;
+                Open(mine, "b");
+                Assert.Equal(Plans("a"), OnDisk());
+
+                // Read again while it still cannot be written: the unsaved plan stays.
+                AppSettingsService.ReloadRecentPlans(mine);
+                Assert.Equal(Plans("b", "a"), mine.RecentPlans);
+            }
+            finally
+            {
+                blocker.Delete();
+            }
+
+            OtherOpens("x");
+            AppSettingsService.Save(mine);
+
+            Assert.Equal(Plans("b", "x", "a"), OnDisk());
+            var written = JsonNode.Parse(File.ReadAllText(AppSettingsService.SettingsFilePath))!;
+            Assert.Equal(50, (int)written["query_store_top_limit"]!);
+        });
+    }
+
+    /// <summary>A save waits while another holds the lock, and reads the file after it (#963).</summary>
+    [Fact]
+    public void ASaveTakesItsTurnAfterTheOtherInstances()
+    {
+        WithRecentPlans([Plan("a")], mine =>
+        {
+            System.Threading.Tasks.Task save;
+            using (new FileStream(AppSettingsService.SettingsFilePath + ".lock",
+                FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            {
+                save = System.Threading.Tasks.Task.Run(() => Open(mine, "b"), TestContext.Current.CancellationToken);
+                Assert.False(save.Wait(200, TestContext.Current.CancellationToken), "the save did not wait");
+                OtherOpens("x");
+            }
+
+            Assert.True(save.Wait(5000, TestContext.Current.CancellationToken));
+            Assert.Equal(Plans("b", "x", "a"), OnDisk());
         });
     }
 

@@ -459,8 +459,8 @@ public static partial class SchemaQueryService
 
     /// <summary>
     /// The Show Indexes script for an object, named as for <see cref="FetchDefinitionScriptAsync"/>.
-    /// A temp table, and a name that is not there, get the answer the definition script gives,
-    /// not "No indexes found" (#957).
+    /// A temp table, and a name that is not there, get the answer the definition script gives.
+    /// A synonym gets the definition script's line, then the indexes of the object it stands for.
     /// </summary>
     public static async Task<string> FetchIndexScriptAsync(
         string connectionString, TableName scriptName, string lookupName, string? database = null,
@@ -472,32 +472,94 @@ public static partial class SchemaQueryService
         await using var conn = new SqlConnection(ConnectionStringFor(connectionString, database));
         await conn.OpenAsync(ct);
 
-        return await ReadIndexScriptAsync(query =>
+        // Open only for a synonym whose base object is named with its database.
+        SqlConnection? baseConn = null;
+
+        static Func<string, DbCommand> Commands(SqlConnection on, string name) => query =>
         {
-            var cmd = new SqlCommand(query, conn) { CommandTimeout = 10 };
-            cmd.Parameters.AddWithValue("@objectName", lookupName);
+            var cmd = new SqlCommand(query, on) { CommandTimeout = 10 };
+            cmd.Parameters.AddWithValue("@objectName", name);
             return cmd;
-        }, scriptName, ct);
+        };
+
+        try
+        {
+            return await ReadIndexScriptAsync(Commands(conn, lookupName), scriptName, ct,
+                async (baseDatabase, baseLookupName) =>
+                {
+                    if (baseDatabase == null)
+                        return Commands(conn, baseLookupName);
+
+                    baseConn = new SqlConnection(ConnectionStringFor(connectionString, baseDatabase));
+                    await baseConn.OpenAsync(ct);
+                    return Commands(baseConn, baseLookupName);
+                });
+        }
+        finally
+        {
+            if (baseConn != null)
+                await baseConn.DisposeAsync();
+        }
     }
 
     /// <summary>
-    /// The reads of <see cref="FetchIndexScriptAsync"/>. Whether the object is there is read only
-    /// when no index came back.
+    /// The reads of <see cref="FetchIndexScriptAsync"/>. What the object is, is read only when no
+    /// index came back. <paramref name="openBase"/> gives the commands for a synonym's base object,
+    /// from its database (null for the synonym's own) and the name OBJECT_ID reads there.
     /// </summary>
     internal static async Task<string> ReadIndexScriptAsync(
-        Func<string, DbCommand> createCommand, TableName scriptName, CancellationToken ct)
+        Func<string, DbCommand> createCommand, TableName scriptName, CancellationToken ct,
+        Func<string?, string, Task<Func<string, DbCommand>>>? openBase = null)
     {
         if (TempTableAnswer(scriptName) is { } temp)
             return temp;
 
         var indexes = await ReadIndexesAsync(createCommand, ct);
-        if (indexes.Count == 0
-            && MissingObjectAnswer(scriptName, await ReadObjectAsync(createCommand, ct)) is { } missing)
+        if (indexes.Count == 0)
         {
-            return missing;
+            var found = await ReadObjectAsync(createCommand, ct);
+            if (MissingObjectAnswer(scriptName, found) is { } missing)
+                return missing;
+
+            if (openBase != null && found.Text("object_type") == "SN")
+            {
+                return await ReadSynonymIndexScriptAsync(
+                    createCommand, scriptName, found.Text("synonym_base") ?? "", openBase, ct);
+            }
         }
 
         return DdlScripter.FormatIndexes(scriptName, indexes);
+    }
+
+    private const string SynonymBaseQuery = """
+        SELECT
+            server_name = PARSENAME(sn.base_object_name, 4),
+            database_name = PARSENAME(sn.base_object_name, 3),
+            schema_name = PARSENAME(sn.base_object_name, 2),
+            object_name = PARSENAME(sn.base_object_name, 1)
+        FROM sys.synonyms AS sn
+        WHERE sn.object_id = OBJECT_ID(@objectName);
+        """;
+
+    private static async Task<string> ReadSynonymIndexScriptAsync(
+        Func<string, DbCommand> createCommand, TableName synonym, string baseObject,
+        Func<string?, string, Task<Func<string, DbCommand>>> openBase, CancellationToken ct)
+    {
+        var header = DdlScripter.SynonymMessage(synonym, baseObject);
+        var parts = (await ReadSetsAsync(createCommand, SynonymBaseQuery, ct))[0][0];
+        if (parts.Text("server_name") != null || parts.Text("object_name") is not { } name)
+            return header + Environment.NewLine + "-- Its indexes are on another server, which is not read.";
+
+        var database = parts.Text("database_name");
+        var schema = parts.Text("schema_name");
+        var baseName = new TableName(database, schema, name);
+        var lookupName = schema == null ? QuoteName(name) : LookupName(schema, name);
+
+        // A base object is never a synonym, so there is no base to open from there.
+        var script = TempTableAnswer(baseName)
+            ?? await ReadIndexScriptAsync(await openBase(database, lookupName), baseName, ct);
+
+        return header + Environment.NewLine + Environment.NewLine + script;
     }
 
     /// <summary>What a temp table gets in place of a lookup, or null for any other name.</summary>

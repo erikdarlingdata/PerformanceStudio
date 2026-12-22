@@ -291,10 +291,43 @@ public class QueryStoreGridIssue947Tests
 
     // ── Helpers ────────────────────────────────────────────────────────────
 
-    private static string Copy(QueryStorePlan plan) =>
-        (string)typeof(QueryStoreGridControl)
-            .GetMethod("FormatRowForClipboard", BindingFlags.Static | BindingFlags.NonPublic)!
-            .Invoke(null, [new QueryStoreRow(plan, new ServerUtcOffset())])!;
+    private static string Copy(QueryStorePlan plan)
+    {
+        var line = "";
+        WithGrid(grid => line = (string)typeof(QueryStoreGridControl)
+            .GetMethod("FormatRowForClipboard", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(grid, [new QueryStoreRow(plan, new ServerUtcOffset())])!);
+        return line;
+    }
+
+    /// <summary>Grouping by module moves Module to the front on screen, and the copy with it (#970).</summary>
+    [Fact]
+    public void ACopiedRowHasTheColumnsInTheOrderOnScreen()
+    {
+        WithGrid(grid =>
+        {
+            var row = new QueryStoreRow(
+                new QueryStorePlan { QueryId = 1, PlanId = 2, QueryHash = "0xA", QueryPlanHash = "0xB", ModuleName = "dbo.m" },
+                new ServerUtcOffset());
+            string[] Cells() => ((string)typeof(QueryStoreGridControl)
+                .GetMethod("FormatRowForClipboard", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(grid, [row])!).Split('\t');
+
+            Assert.Equal(["1", "2", "0xA", "0xB", "dbo.m"], Cells()[..5]);
+
+            SetField(grid, "_groupByMode", QueryStoreGroupBy.Module);
+            Invoke(grid, "ReorderColumnsForGroupBy");
+
+            var expected = new[] { "QueryId", "PlanId", "QueryHash", "PlanHash", "Module" }
+                .Zip(["1", "2", "0xA", "0xB", "dbo.m"])
+                .ToDictionary(p => p.First, p => p.Second);
+            var columns = grid.FindControl<DataGrid>("ResultsGrid")!.Columns;
+            var onScreen = new[] { 2, 3, 4, 5, 6 }.OrderBy(i => columns[i].DisplayIndex)
+                .Select(i => expected.Values.ElementAt(i - 2)).ToArray();
+            Assert.Equal("dbo.m", onScreen[0]);
+            Assert.Equal(onScreen, Cells()[..5]);
+        });
+    }
 
     private static void WithGrid(Action<QueryStoreGridControl> body)
     {
