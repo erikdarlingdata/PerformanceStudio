@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using PlanViewer.Core.Services;
 
@@ -39,20 +40,20 @@ public class QueryStoreHistoryRow : INotifyPropertyChanged
     public DateTime? LastExecutionUtc { get; set; }
     public string ExecutionTypeDesc { get; set; } = "";
 
-    // Display-formatted properties (2 decimal places)
-    public string AvgDurationMsDisplay => AvgDurationMs.ToString("N2");
-    public string AvgCpuMsDisplay => AvgCpuMs.ToString("N2");
-    public string AvgLogicalReadsDisplay => AvgLogicalReads.ToString("N2");
-    public string AvgLogicalWritesDisplay => AvgLogicalWrites.ToString("N2");
-    public string AvgPhysicalReadsDisplay => AvgPhysicalReads.ToString("N2");
-    public string AvgMemoryMbDisplay => AvgMemoryMb.ToString("N2");
-    public string AvgRowcountDisplay => AvgRowcount.ToString("N2");
-    public string TotalDurationMsDisplay => TotalDurationMs.ToString("N2");
-    public string TotalCpuMsDisplay => TotalCpuMs.ToString("N2");
-    public string TotalLogicalReadsDisplay => TotalLogicalReads.ToString("N0");
-    public string TotalLogicalWritesDisplay => TotalLogicalWrites.ToString("N0");
-    public string TotalPhysicalReadsDisplay => TotalPhysicalReads.ToString("N0");
-    public string TotalMemoryMbDisplay => TotalMemoryMb.ToString("N2");
+    // The cells' text, in the grid and in its copy
+    public string AvgDurationMsDisplay => QueryStoreMetricFormat.Format(nameof(AvgDurationMs), AvgDurationMs);
+    public string AvgCpuMsDisplay => QueryStoreMetricFormat.Format(nameof(AvgCpuMs), AvgCpuMs);
+    public string AvgLogicalReadsDisplay => QueryStoreMetricFormat.Format(nameof(AvgLogicalReads), AvgLogicalReads);
+    public string AvgLogicalWritesDisplay => QueryStoreMetricFormat.Format(nameof(AvgLogicalWrites), AvgLogicalWrites);
+    public string AvgPhysicalReadsDisplay => QueryStoreMetricFormat.Format(nameof(AvgPhysicalReads), AvgPhysicalReads);
+    public string AvgMemoryMbDisplay => QueryStoreMetricFormat.Format(nameof(AvgMemoryMb), AvgMemoryMb);
+    public string AvgRowcountDisplay => QueryStoreMetricFormat.Format(nameof(AvgRowcount), AvgRowcount);
+    public string TotalDurationMsDisplay => QueryStoreMetricFormat.Format(nameof(TotalDurationMs), TotalDurationMs);
+    public string TotalCpuMsDisplay => QueryStoreMetricFormat.Format(nameof(TotalCpuMs), TotalCpuMs);
+    public string TotalLogicalReadsDisplay => QueryStoreMetricFormat.Format(nameof(TotalLogicalReads), TotalLogicalReads);
+    public string TotalLogicalWritesDisplay => QueryStoreMetricFormat.Format(nameof(TotalLogicalWrites), TotalLogicalWrites);
+    public string TotalPhysicalReadsDisplay => QueryStoreMetricFormat.Format(nameof(TotalPhysicalReads), TotalPhysicalReads);
+    public string TotalMemoryMbDisplay => QueryStoreMetricFormat.Format(nameof(TotalMemoryMb), TotalMemoryMb);
 
     /// <summary>
     /// The offset holder of the connection this row was fetched on. Set by whoever fetched it
@@ -63,4 +64,38 @@ public class QueryStoreHistoryRow : INotifyPropertyChanged
 
 	public string IntervalStartLocal => TimeDisplayHelper.FormatForDisplay(IntervalStartUtc, ServerOffset);
     public string LastExecutionLocal => LastExecutionUtc.HasValue ? TimeDisplayHelper.FormatForDisplay(LastExecutionUtc.Value, ServerOffset) : "";
+}
+
+/// <summary>
+/// How Query Store History writes a metric's value: in the grid's cells, in a copy of them, on the
+/// chart's average line and in its hover tooltip. A metric is named by its
+/// <see cref="QueryStoreHistoryRow"/> property, which is also its tag in the metric selector.
+/// </summary>
+public static class QueryStoreMetricFormat
+{
+    /// <summary>The metrics that are whole numbers. An average of one can still have a fraction.</summary>
+    private static readonly HashSet<string> WholeNumbers = new(StringComparer.Ordinal)
+    {
+        nameof(QueryStoreHistoryRow.CountExecutions),
+        nameof(QueryStoreHistoryRow.TotalLogicalReads),
+        nameof(QueryStoreHistoryRow.TotalLogicalWrites),
+        nameof(QueryStoreHistoryRow.TotalPhysicalReads),
+    };
+
+    /// <summary>
+    /// Two decimals, or none for a whole number of a metric that counts. A value under 0.01 gets one
+    /// significant digit instead, so that only zero reads as zero (#910).
+    /// </summary>
+    public static string Format(string metric, double value)
+    {
+        /* The totals are sums of average times count, so a whole one can be off in the last places. */
+        if (WholeNumbers.Contains(metric) && Math.Abs(value - Math.Round(value)) <= Math.Abs(value) * 1e-9)
+            return value.ToString("N0");
+
+        if (value == 0 || Math.Abs(value) >= 0.01)
+            return value.ToString("N2");
+
+        var places = -(int)Math.Floor(Math.Log10(Math.Abs(value)));
+        return value.ToString("0." + new string('#', places));
+    }
 }

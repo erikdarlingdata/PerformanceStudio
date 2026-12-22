@@ -240,7 +240,7 @@ public partial class QueryStoreHistoryControl : UserControl
 				var time = DateTime.FromOADate(bestPoint.X);
 				var metric = MetricSelector.SelectedItem as ComboBoxItem;
 				var metricLabel = metric?.Content?.ToString() ?? "";
-				var metricValue = FormatMetricValue(metric?.Tag?.ToString() ?? "", bestPoint.Y);
+				var metricValue = QueryStoreMetricFormat.Format(metric?.Tag?.ToString() ?? "", bestPoint.Y);
 				_tooltipText.Text = $"{bestLabel}\n{metricLabel}: {metricValue}\n{time:MM/dd HH:mm}{TimeDisplayHelper.Suffix}";
 				_tooltip.IsOpen = true;
 			}
