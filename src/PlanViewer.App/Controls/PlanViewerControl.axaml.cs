@@ -70,6 +70,9 @@ public partial class PlanViewerControl : UserControl
     /// </summary>
     public string? SourceFilePath { get; set; }
 
+    /// <summary>The id a pasted plan is kept under across a restart (#925), or null when it is not kept.</summary>
+    internal Guid? PastedPlanId { get; set; }
+
     // Node selection
     private Border? _selectedNodeBorder;
     private IBrush? _selectedNodeOriginalBorder;

@@ -608,6 +608,9 @@ public partial class QuerySessionControl : UserControl
     internal void ShowSaveNotice(string text) =>
         ShowStatus(text, isError: false, ErrorStatusClearDelay);
 
+    /// <summary>Why a tab came back at start as it did (#925). Stays up: nothing else says it.</summary>
+    internal void ShowRestoreNotice(string text) => ShowStatus(text, isError: false, clearAfter: null);
+
     /// <summary>
     /// Reports something the session could not do. Red, and gone on its own before long.
     /// </summary>

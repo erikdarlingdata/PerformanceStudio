@@ -18,8 +18,10 @@
                           InputGesture="Ctrl+N"/>
                 <MenuItem Header="Open Q_uery..." Click="OpenQuery_Click"
                           InputGesture="Ctrl+Shift+O"/>
-                <MenuItem x:Name="SaveQueryMenuItem" Header="_Save Query..." Click="SaveQuery_Click" IsEnabled="False"
+                <MenuItem x:Name="SaveQueryMenuItem" Header="_Save Query" Click="SaveQuery_Click" IsEnabled="False"
                           InputGesture="Ctrl+S"/>
+                <MenuItem x:Name="SaveQueryAsMenuItem" Header="Save Query _As..." Click="SaveQueryAs_Click" IsEnabled="False"
+                          InputGesture="Ctrl+Shift+S"/>
                 <Separator/>
                 <!-- Named so a test can hold these gestures against the ones the query tab's
                      empty state prints beside the same two actions. -->

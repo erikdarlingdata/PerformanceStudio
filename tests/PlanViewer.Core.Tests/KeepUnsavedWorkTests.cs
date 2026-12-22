@@ -1,0 +1,385 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
+using Avalonia.Threading;
+using PlanViewer.App;
+using PlanViewer.App.Controls;
+using PlanViewer.App.Services;
+
+namespace PlanViewer.Core.Tests;
+
+/// <summary>
+/// #925: unsaved edits to an opened .sql file survive a crash, a pasted plan survives a restart,
+/// and Ctrl+S saves in place while Ctrl+Shift+S asks where. A crash here is a second window built
+/// while the first was never closed. Settings, buffers and kept plans are all in the run's own
+/// temporary folder (HeadlessUi redirects them).
+/// </summary>
+[Collection("SettingsFileStore serial")]
+public class KeepUnsavedWorkTests
+{
+    private const string Plan =
+        "<ShowPlanXML xmlns=\"http://schemas.microsoft.com/sqlserver/2004/07/showplan\" Version=\"1.5\" Build=\"16.0\">" +
+        "<BatchSequence><Batch><Statements><StmtSimple StatementText=\"SELECT 1\" StatementId=\"1\" StatementType=\"SELECT\" />" +
+        "</Statements></Batch></BatchSequence></ShowPlanXML>";
+
+    public KeepUnsavedWorkTests() => HeadlessUi.Run(Reset);
+
+    [Fact]
+    public void EditsToAFileComeBackOnTheSameFileAfterACrash() => WithFile((path, _) =>
+    {
+        Crash(path, "SELECT 2 AS edited;");
+
+        var session = Assert.Single(Sessions(new MainWindow()));
+
+        Assert.Equal(path, session.SourceFilePath);
+        Assert.Equal("SELECT 2 AS edited;", session.QueryEditor.Text);
+        Assert.True(session.IsDirty);
+        Assert.Equal("SELECT 1;", File.ReadAllText(path));
+        Assert.Equal(new[] { ScratchBufferStore.EntryFor(session.ScratchBufferId!.Value) }, Listed());
+    });
+
+    [Fact]
+    public void AFileThatChangedOnDiskOpensCleanAndTheEditsOpenBesideIt() => WithFile((path, _) =>
+    {
+        Crash(path, "SELECT 2 AS edited;");
+        File.WriteAllText(path, "SELECT 3 AS changed_outside;");
+
+        var window = new MainWindow();
+        var sessions = Sessions(window).ToList();
+
+        Assert.Equal(2, sessions.Count);
+        Assert.Equal(path, sessions[0].SourceFilePath);
+        Assert.Equal("SELECT 3 AS changed_outside;", sessions[0].QueryEditor.Text);
+        Assert.False(sessions[0].IsDirty);
+        Assert.Null(sessions[1].SourceFilePath);
+        Assert.Equal("SELECT 2 AS edited;", sessions[1].QueryEditor.Text);
+        Assert.True(sessions[1].IsDirty);
+        Assert.Contains("changed on disk", sessions[1].FindControl<TextBlock>("StatusText")!.Text);
+        Assert.Equal("SELECT 3 AS changed_outside;", File.ReadAllText(path));
+        Assert.False(File.Exists(ScratchBufferStore.OriginPathFor(sessions[1].ScratchBufferId!.Value)));
+
+        // The next start keeps both as they are.
+        var again = Sessions(new MainWindow()).ToList();
+        Assert.Equal(2, again.Count);
+        Assert.Equal("SELECT 2 AS edited;", again[1].QueryEditor.Text);
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EditsToAFileThatIsGoneOrUnreadableComeBackAsANeverSavedTab(bool locked) => WithFile((path, _) =>
+    {
+        Crash(path, "SELECT 2 AS edited;");
+        FileStream? hold = null;
+        if (locked)
+            hold = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        else
+            File.Delete(path);
+
+        using (hold)
+        {
+            var session = Assert.Single(Sessions(new MainWindow()));
+
+            Assert.Null(session.SourceFilePath);
+            Assert.Equal("SELECT 2 AS edited;", session.QueryEditor.Text);
+            Assert.True(session.IsDirty);
+        }
+
+        Assert.Equal(locked, File.Exists(path));
+    });
+
+    [Fact]
+    public void DontSaveAtTheWindowCloseLeavesNoBufferAndTheListHasThePath() => WithFile((path, _) =>
+    {
+        var window = new MainWindow();
+        window.Show();
+        var session = Edit(window, path, "SELECT 2 AS discarded;");
+        var id = session.ScratchBufferId!.Value;
+
+        window.Close();
+        Dispatcher.UIThread.RunJobs();
+        Assert.Single(window.OwnedWindows).GetLogicalDescendants().OfType<Button>()
+            .Single(b => (b.Content as string) == "Don't Save")
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.False(File.Exists(ScratchBufferStore.BufferPathFor(id)));
+        Assert.False(File.Exists(ScratchBufferStore.OriginPathFor(id)));
+        Assert.Equal(new[] { path }, Listed());
+    });
+
+    [Fact]
+    public void TextTypedBackToTheSavedTextDropsTheBuffer() => WithFile((path, _) =>
+    {
+        var window = new MainWindow();
+        var session = Edit(window, path, "SELECT 2;");
+        var id = session.ScratchBufferId!.Value;
+
+        session.QueryEditor.Text = "SELECT 1;";
+        window.FlushPendingScratchPersistForTests();
+
+        Assert.False(File.Exists(ScratchBufferStore.BufferPathFor(id)));
+        Assert.Equal(new[] { path }, Listed());
+    });
+
+    [Fact]
+    public void CtrlSSavesInPlaceAndCtrlShiftSAsksWhere() => WithFile((path, other) =>
+    {
+        var window = new MainWindow();
+        var asked = 0;
+        window.PickSavePath = (_, _) => { asked++; return System.Threading.Tasks.Task.FromResult<string?>(other); };
+        var session = Edit(window, path, "SELECT 2;");
+        var id = session.ScratchBufferId!.Value;
+
+        Press(window, KeyModifiers.Control);
+
+        Assert.Equal(0, asked);
+        Assert.Equal("SELECT 2;", File.ReadAllText(path));
+        Assert.False(session.IsDirty);
+        Assert.False(File.Exists(ScratchBufferStore.BufferPathFor(id)));
+        Assert.Equal(new[] { path }, Listed()); // written by the save itself, not a debounce later
+
+        session.QueryEditor.Text = "SELECT 3;";
+        Press(window, KeyModifiers.Control | KeyModifiers.Shift);
+
+        Assert.Equal(1, asked);
+        Assert.Equal(other, session.SourceFilePath);
+        Assert.Equal("SELECT 3;", File.ReadAllText(other));
+        Assert.Equal("SELECT 2;", File.ReadAllText(path));
+    });
+
+    [Fact]
+    public void CtrlSOnANeverSavedTabAsksWhere() => WithFile((_, other) =>
+    {
+        var window = new MainWindow();
+        var asked = 0;
+        window.PickSavePath = (_, _) => { asked++; return System.Threading.Tasks.Task.FromResult<string?>(other); };
+        window.NewQuery_Click(window, new RoutedEventArgs());
+        var session = Sessions(window).Last();
+        session.QueryEditor.Text = "SELECT 4;";
+
+        Press(window, KeyModifiers.Control);
+
+        Assert.Equal(1, asked);
+        Assert.Equal("SELECT 4;", File.ReadAllText(other));
+    });
+
+    [Fact]
+    public void AListWrittenByAnEarlierReleaseRestoresAsBefore() => WithFile((path, _) =>
+    {
+        var id = Guid.NewGuid();
+        ScratchBufferStore.Write(id, "SELECT 5 AS never_saved;");
+        Seed(path, ScratchBufferStore.EntryFor(id));
+
+        var sessions = Sessions(new MainWindow()).ToList();
+
+        Assert.Equal(path, sessions[0].SourceFilePath);
+        Assert.False(sessions[0].IsDirty);
+        Assert.Null(sessions[1].SourceFilePath);
+        Assert.Equal("SELECT 5 AS never_saved;", sessions[1].QueryEditor.Text);
+        Assert.Equal(new[] { path, ScratchBufferStore.EntryFor(id) }, Listed());
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void APastedPlanIsThereAfterARestart(bool closedNormally)
+    {
+        HeadlessUi.Run(() =>
+        {
+            try
+            {
+                var window = new MainWindow();
+                window.Show();
+                window.AddPastedPlanTab(Plan);
+                PastedPlanStore.Flush();
+                var id = Assert.Single(PastedPlanStore.List());
+                Assert.Equal(new[] { PastedPlanStore.EntryFor(id) }, Listed());
+
+                if (closedNormally)
+                {
+                    window.Close();
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.Equal(new[] { PastedPlanStore.EntryFor(id) }, Listed());
+                }
+
+                var next = new MainWindow();
+                var viewer = Assert.Single(Plans(next));
+                Assert.Equal("pasted", viewer.PlanSource);
+                Assert.Equal(Plan, viewer.RawXml);
+                Assert.Equal(id, viewer.PastedPlanId);
+                Assert.Equal(new[] { PastedPlanStore.EntryFor(id) }, Listed());
+            }
+            finally
+            {
+                Reset();
+            }
+        });
+    }
+
+    [Fact]
+    public void ClosingAPastedPlanTabEndsIt()
+    {
+        HeadlessUi.Run(() =>
+        {
+            try
+            {
+                var window = new MainWindow();
+                window.AddPastedPlanTab(Plan);
+                PastedPlanStore.Flush();
+                var id = Assert.Single(PastedPlanStore.List());
+
+                var tab = window.MainTabControl.Items.OfType<TabItem>().Last();
+                ((StackPanel)tab.Header!).Children.OfType<Button>().Single()
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+                window.FlushPendingSessionPersistForTests();
+                PastedPlanStore.Flush();
+
+                Assert.False(File.Exists(PastedPlanStore.PathFor(id)));
+                Assert.Empty(Listed());
+                Assert.Empty(Plans(new MainWindow()));
+            }
+            finally
+            {
+                Reset();
+            }
+        });
+    }
+
+    [Fact]
+    public void AStartSweepsAKeptPlanThatNothingHasListedForTheGracePeriod()
+    {
+        HeadlessUi.Run(() =>
+        {
+            try
+            {
+                var id = Guid.NewGuid();
+                PastedPlanStore.Write(id, Plan);
+                PastedPlanStore.Flush();
+                Seed();
+
+                _ = new MainWindow();
+                var marker = PastedPlanStore.PathFor(id) + ".orphaned";
+                Assert.True(File.Exists(marker), "unlisted: the clock starts");
+
+                var expired = DateTime.UtcNow - ScratchBufferStore.OrphanGracePeriod - TimeSpan.FromDays(1);
+                File.SetLastWriteTimeUtc(PastedPlanStore.PathFor(id), expired - TimeSpan.FromDays(1));
+                File.SetLastWriteTimeUtc(marker, expired);
+                Seed();
+                _ = new MainWindow();
+
+                Assert.False(File.Exists(PastedPlanStore.PathFor(id)));
+                Assert.False(File.Exists(marker));
+            }
+            finally
+            {
+                Reset();
+            }
+        });
+    }
+
+    [Fact]
+    public void OffWindowsTheFoldersForKeptTextAreOnlyTheUsers()
+    {
+        HeadlessUi.Run(() =>
+        {
+            if (OperatingSystem.IsWindows())
+                return; // the profile's own permissions do this there
+
+            try
+            {
+                ScratchBufferStore.Write(Guid.NewGuid(), "SELECT 1;");
+                PastedPlanStore.Write(Guid.NewGuid(), Plan);
+                PastedPlanStore.Flush();
+
+                const UnixFileMode ownerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+                Assert.Equal(ownerOnly, File.GetUnixFileMode(AppSettingsService.ScratchDirectory));
+                Assert.Equal(ownerOnly, File.GetUnixFileMode(AppSettingsService.PastedPlanDirectory));
+            }
+            finally
+            {
+                Reset();
+            }
+        });
+    }
+
+    private static void Reset()
+    {
+        ScratchBufferPersistenceTests.ResetScratchState();
+        PastedPlanStore.Flush();
+        if (Directory.Exists(AppSettingsService.PastedPlanDirectory))
+        {
+            foreach (var file in Directory.GetFiles(AppSettingsService.PastedPlanDirectory))
+                File.Delete(file);
+        }
+
+        Seed();
+    }
+
+    private static void WithFile(Action<string, string> test)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var folder = Directory.CreateTempSubdirectory("keep-unsaved-").FullName;
+            try
+            {
+                var path = Path.Combine(folder, "report.sql");
+                File.WriteAllText(path, "SELECT 1;");
+                test(path, Path.Combine(folder, "copy.sql"));
+            }
+            finally
+            {
+                Reset();
+                Directory.Delete(folder, recursive: true);
+            }
+        });
+    }
+
+    private static QuerySessionControl Edit(MainWindow window, string path, string text)
+    {
+        window.LoadSqlFile(path);
+        var session = Sessions(window).Single(s => s.SourceFilePath == path);
+        session.QueryEditor.Text = text;
+        window.FlushPendingScratchPersistForTests();
+        return session;
+    }
+
+    private static void Crash(string path, string text) => Edit(new MainWindow(), path, text);
+
+    private static void Press(MainWindow window, KeyModifiers modifiers)
+    {
+        window.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.S, KeyModifiers = modifiers });
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static IEnumerable<QuerySessionControl> Sessions(MainWindow window) =>
+        window.MainTabControl.Items.OfType<TabItem>().Select(t => t.Content).OfType<QuerySessionControl>();
+
+    private static IEnumerable<PlanViewerControl> Plans(MainWindow window) =>
+        window.MainTabControl.Items.OfType<TabItem>().Select(t => t.Content).OfType<DockPanel>()
+            .SelectMany(d => d.Children.OfType<PlanViewerControl>());
+
+    private static void Seed(params string[] entries)
+    {
+        var settings = AppSettingsService.Load();
+        settings.OpenTabs.Clear();
+        settings.OpenTabs.AddRange(entries);
+        settings.OpenTabNames.Clear();
+        AppSettingsService.Save(settings);
+    }
+
+    private static List<string> Listed()
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(AppSettingsService.SettingsFilePath));
+        return document.RootElement.TryGetProperty("open_tabs", out var tabs)
+            ? tabs.EnumerateArray().Select(e => e.GetString()!).ToList()
+            : new List<string>();
+    }
+}

@@ -412,9 +412,10 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// What the session-restore list records for a tab's content: the file path when there
-    /// is one, else the <c>scratch:&lt;guid&gt;</c> entry for a scratch session whose
-    /// content has actually been persisted (#496), else nothing. Layered ON TOP of
+    /// What the session-restore list records for a tab's content: the <c>scratch:&lt;guid&gt;</c>
+    /// entry for a query session with a persisted buffer (#496; with a file behind it, the
+    /// buffer is of its unsaved edits, #925), else the file path, else the <c>plan:&lt;guid&gt;</c>
+    /// entry of a kept pasted plan (#925), else nothing. Layered ON TOP of
     /// <see cref="GetContentFilePath"/> rather than folded into it, because that method
     /// also answers Copy Path — and a scratch buffer id is precisely not a path anyone
     /// should be handed to paste somewhere.
@@ -426,12 +427,18 @@ public partial class MainWindow : Window
     /// </summary>
     private static string? GetContentSessionEntry(Control? content)
     {
+        if (content is QuerySessionControl { ScratchBufferId: { } id })
+            return ScratchBufferStore.EntryFor(id);
+
         var path = GetContentFilePath(content);
         if (path != null)
             return path;
 
-        if (content is QuerySessionControl { SourceFilePath: null, ScratchBufferId: { } id })
-            return ScratchBufferStore.EntryFor(id);
+        if (content is DockPanel dock
+            && dock.Children.OfType<PlanViewerControl>().FirstOrDefault() is { PastedPlanId: { } planId })
+        {
+            return PastedPlanStore.EntryFor(planId);
+        }
 
         return null;
     }
@@ -575,10 +582,10 @@ public partial class MainWindow : Window
             {
                 ForgetDetachedTabContent(c);
 
-                /* #496: a detached scratch window ACTUALLY closing is the session leaving
-                   the app by the user's hand — the detached twin of TryCloseTabAsync's
-                   drop. This callback never runs on redock (the helper's redocked latch
-                   returns first), so a redocked scratch keeps its buffer.
+                /* #496: a detached window ACTUALLY closing is its content leaving the app by
+                   the user's hand — the detached twin of TryCloseTabAsync's drop, for a
+                   query's buffer and a pasted plan alike. This callback never runs on redock
+                   (the helper's redocked latch returns first), so redocked content keeps both.
 
                    Gated off during shutdown's force-close (#496 review, third finding):
                    the walk's prompts are modal only to their own window, so the user can
@@ -589,8 +596,8 @@ public partial class MainWindow : Window
                    final write has already made every keep-or-drop decision, and skipping
                    here loses nothing: OnClosed's flush sheds clean sessions' stale buffers
                    itself. */
-                if (!IsShuttingDown && c is QuerySessionControl { SourceFilePath: null } scratchSession)
-                    DropScratchBuffer(scratchSession);
+                if (!IsShuttingDown)
+                    DropKeptContent(c);
 
                 /* The detached twin of TryCloseTabAsync's release: this window closing is the
                    content leaving the app, so its plans have to come off the MCP session list

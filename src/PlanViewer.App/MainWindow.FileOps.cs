@@ -108,24 +108,48 @@ public partial class MainWindow : Window
         await SaveQueryAsync();
     }
 
+    private async void SaveQueryAs_Click(object? sender, RoutedEventArgs e)
+    {
+        await SaveQueryAsAsync();
+    }
+
     /// <summary>
-    /// Writes the active query tab's text to disk. Always prompts, but defaults to the
-    /// file the query came from so saving back over it is the path of least resistance.
-    /// Silently does nothing when the active tab is a plan rather than a query - the menu
-    /// item is reachable from anywhere and there is nothing to save.
+    /// Save (Ctrl+S): writes the active query tab to its file, asking first when the file changed
+    /// on disk, and asks where when it has no file yet. Silently does nothing when the active tab
+    /// is a plan rather than a query - the key is reachable from anywhere and there is nothing to
+    /// save.
     /// </summary>
     private async Task SaveQueryAsync()
     {
         if (MainTabControl.SelectedItem is not TabItem { Content: QuerySessionControl session } tab)
             return;
 
-        await SaveQueryAsync(tab, session);
+        if (session.SourceFilePath is { } path)
+            await SaveQueryAskingAsync(tab, session, path);
+        else
+            await SaveQueryAsAsync(tab, session);
+    }
+
+    /// <summary>Save As (Ctrl+Shift+S): asks where, whether or not the query has a file.</summary>
+    private async Task SaveQueryAsAsync()
+    {
+        if (MainTabControl.SelectedItem is not TabItem { Content: QuerySessionControl session } tab)
+            return;
+
+        await SaveQueryAsAsync(tab, session);
     }
 
     /// <summary>
-    /// Saves a named tab rather than whichever one is selected. The unsaved-changes prompt
-    /// (#462) walks every tab, so it needs to save one that is not the active one, and a
-    /// scratch tab answering Save arrives here to get a path.
+    /// Asks where to save a query and returns the path, or null when the user closed the dialog.
+    /// A test replaces it: the headless platform has no file dialog.
+    /// </summary>
+    internal Func<IStorageProvider, FilePickerSaveOptions, Task<string?>> PickSavePath { get; set; } =
+        async (picker, options) => (await picker.SaveFilePickerAsync(options))?.TryGetLocalPath();
+
+    /// <summary>
+    /// Asks where, then saves a named tab rather than whichever one is selected. The
+    /// unsaved-changes prompt (#462) walks every tab, so it needs to save one that is not the
+    /// active one, and a scratch tab answering Save arrives here to get a path.
     ///
     /// <para>#473 brings two wrinkles, both from sessions that are no longer tabs. A detached
     /// session has no <paramref name="tab"/> to retitle, hence the null. And the picker has to
@@ -135,14 +159,14 @@ public partial class MainWindow : Window
     /// that is closing. <paramref name="storage"/> is how the caller says which window.</para>
     /// </summary>
     /// <returns>Whether the query reached disk. False also covers the user closing the picker.</returns>
-    private async Task<bool> SaveQueryAsync(TabItem? tab, QuerySessionControl session, IStorageProvider? storage = null)
+    private async Task<bool> SaveQueryAsAsync(TabItem? tab, QuerySessionControl session, IStorageProvider? storage = null)
     {
         var picker = storage ?? StorageProvider;
         var existing = session.SourceFilePath;
 
         var options = new FilePickerSaveOptions
         {
-            Title = "Save Query",
+            Title = existing != null ? "Save Query As" : "Save Query",
             SuggestedFileName = existing != null ? Path.GetFileName(existing) : "Query.sql",
             DefaultExtension = "sql",
             FileTypeChoices = new[]
@@ -162,9 +186,7 @@ public partial class MainWindow : Window
                 options.SuggestedStartLocation = await picker.TryGetFolderFromPathAsync(directory);
         }
 
-        var file = await picker.SaveFilePickerAsync(options);
-
-        var path = file?.TryGetLocalPath();
+        var path = await PickSavePath(picker, options);
         return path != null && await SaveQueryAskingAsync(tab, session, path);
     }
 
@@ -275,14 +297,13 @@ public partial class MainWindow : Window
             if (previousPath == null || !SamePath(previousPath, path))
                 _userTabNames.Remove(session);
             session.SourceFilePath = path;
+            session.SourceFileStamp = FileStamp.Of(path);
             /* #496: a successful save is the user CHOOSING where this content lives — the
                real file just written — so the scratch buffer that was protecting it retires
-               here, at the moment the choice lands. After the SourceFilePath assignment
-               above on purpose: from this line on the session is file-backed, its edits are
-               the prompts' job (the scope fence), and the persist below writes the list
-               with the path where the scratch:<guid> entry used to be. A file-backed
-               session was never a scratch, has no buffer id, and passes through as a
-               no-op. */
+               here, at the moment the choice lands. The same for a buffer of unsaved edits to
+               a file (#925). After the SourceFilePath assignment above on purpose: the persist
+               below writes the list with the path where the scratch:<guid> entry used to be. */
+            var hadBuffer = session.ScratchBufferId != null;
             DropScratchBuffer(session);
             /* #490: the one way a tab's place in the session-restore list changes while tab
                membership stays constant — a scratch gaining its first file, or Save As moving
@@ -294,6 +315,11 @@ public partial class MainWindow : Window
             // Only a write that actually happened settles the dirty state; the catch below
             // deliberately leaves the session modified so the work is still guarded.
             session.MarkClean();
+
+            /* The buffer is gone, so the list must stop naming it now and not a debounce later:
+               a crash in between would bring no tab back for this file. */
+            if (hadBuffer)
+                FlushSessionPersist();
 
             if (tab != null)
                 SetTabLabel(tab, _userTabNames.TryGetValue(session, out var name) ? name : Path.GetFileName(path));
@@ -404,29 +430,39 @@ public partial class MainWindow : Window
                 return;
             }
 
-            var bytes = File.ReadAllBytes(filePath);
-            var text = DecodeSqlText(bytes, out var sourceEncoding);
-            var fileName = Path.GetFileName(filePath);
-
-            _queryCounter++;
-            var session = new QuerySessionControl(_credentialService, _connectionStore);
-            session.QueryEditor.Text = text;
-            session.SourceFilePath = FullSourcePath(filePath);
-            // What the file declared is what a save must write back — see SourceFileEncoding.
-            session.SourceFileEncoding = sourceEncoding;
-            session.SourceFileHash = SHA256.HashData(bytes);
-            // What was just loaded is what is on disk — the baseline every later edit is measured against.
-            session.MarkClean();
-
-            var tab = CreateTab(fileName, session);
-            MainTabControl.Items.Add(tab);
-            MainTabControl.SelectedItem = tab;
-            UpdateEmptyOverlay();
+            AddFileQueryTab(filePath);
         }
         catch (Exception ex)
         {
             ShowFileError("Error Opening File", $"Failed to open: {Path.GetFileName(filePath)}", ex.Message);
         }
+    }
+
+    /// <summary>A new query tab on a .sql file. Throws when the file cannot be read.</summary>
+    private QuerySessionControl AddFileQueryTab(string filePath)
+    {
+        // Stamped before the read, so a write in between reads as a change and not as this version.
+        var stamp = FileStamp.Of(filePath);
+        var bytes = File.ReadAllBytes(filePath);
+        var text = DecodeSqlText(bytes, out var sourceEncoding);
+        var fileName = Path.GetFileName(filePath);
+
+        _queryCounter++;
+        var session = new QuerySessionControl(_credentialService, _connectionStore);
+        session.QueryEditor.Text = text;
+        session.SourceFilePath = FullSourcePath(filePath);
+        // What the file declared is what a save must write back — see SourceFileEncoding.
+        session.SourceFileEncoding = sourceEncoding;
+        session.SourceFileHash = SHA256.HashData(bytes);
+        session.SourceFileStamp = stamp;
+        // What was just loaded is what is on disk — the baseline every later edit is measured against.
+        session.MarkClean();
+
+        var tab = CreateTab(fileName, session);
+        MainTabControl.Items.Add(tab);
+        MainTabControl.SelectedItem = tab;
+        UpdateEmptyOverlay();
+        return session;
     }
 
     /// <summary>
@@ -438,6 +474,7 @@ public partial class MainWindow : Window
     /// </summary>
     private static void RefreshFromDisk(QuerySessionControl session)
     {
+        var stamp = FileStamp.Of(session.SourceFilePath!);
         byte[] bytes;
         try
         {
@@ -453,7 +490,10 @@ public partial class MainWindow : Window
 
         var hash = SHA256.HashData(bytes);
         if (session.SourceFileHash is { } known && hash.AsSpan().SequenceEqual(known))
+        {
+            session.SourceFileStamp = stamp;
             return;
+        }
 
         var text = DecodeSqlText(bytes, out var encoding);
         var sameText = string.Equals(session.QueryEditor.Text, text, StringComparison.Ordinal);
@@ -468,6 +508,7 @@ public partial class MainWindow : Window
             session.QueryEditor.Text = text;
         session.SourceFileEncoding = encoding;
         session.SourceFileHash = hash;
+        session.SourceFileStamp = stamp;
         session.MarkClean();
     }
 
@@ -722,9 +763,9 @@ public partial class MainWindow : Window
 
             /* A plan sent from SSMS arrives as a temp file that the extension wrote for this one
                handoff. It holds the query text and any parameter values, so once the plan has
-               loaded, the file is deleted. The tab is then treated like a pasted plan, with no
-               file behind it: it goes on neither the recent list nor the tabs restored at the
-               next start. A file that fails to load, or to delete, is left for the extension's
+               loaded, the file is deleted. The tab then has no file behind it: it goes on
+               neither the recent list nor the tabs restored at the next start (unlike a pasted
+               plan, which is kept, #925). A file that fails to load, or to delete, is left for the extension's
                own sweep of files older than an hour. */
             var ssmsHandoff = IsSsmsHandoffFile(fullPath);
 
@@ -838,16 +879,7 @@ public partial class MainWindow : Window
         if (!ValidatePlanXml(xml, "Pasted Plan"))
             return;
 
-        var viewer = new PlanViewerControl();
-        viewer.SetConnectionServices(_credentialService, _connectionStore);
-        viewer.PlanSource = "pasted";
-        viewer.LoadPlan(xml, "Pasted Plan");
-
-        var content = CreatePlanTabContent(viewer);
-        var tab = CreateTab("Pasted Plan", content);
-        MainTabControl.Items.Add(tab);
-        MainTabControl.SelectedItem = tab;
-        UpdateEmptyOverlay();
+        AddPastedPlanTab(xml);
     }
 
     private bool ValidatePlanXml(string xml, string label)
@@ -1071,6 +1103,7 @@ public partial class MainWindow : Window
            exist. */
         FlushScratchBuffers();
         SaveOpenPlans();
+        PastedPlanStore.Flush();
     }
 
     /// <summary>
@@ -1100,9 +1133,10 @@ public partial class MainWindow : Window
     /// immediately rather than a debounce-interval later, so the common case (restore fine,
     /// crash any time afterwards) loses nothing.</para>
     ///
-    /// <para><b>Scratch entries (#496).</b> The list routes three ways now: a
-    /// <c>scratch:&lt;guid&gt;</c> entry recreates a dirty query tab from its persisted
-    /// buffer, a plain path opens by extension as always, and an old build reading a list
+    /// <para><b>Scratch entries (#496).</b> The list routes four ways now: a
+    /// <c>scratch:&lt;guid&gt;</c> entry recreates a tab from its persisted buffer (a never-saved
+    /// query, or unsaved edits to a file, #925), a <c>plan:&lt;guid&gt;</c> entry reopens a kept
+    /// pasted plan (#925), a plain path opens by extension as always, and an old build reading a list
     /// with scratch entries in it skips them on its File.Exists guard (see
     /// <see cref="ScratchBufferStore"/> for why that is guaranteed). Scratch buffers share
     /// the poison defense wholesale — the entry is already off the cleared list before its
@@ -1138,10 +1172,13 @@ public partial class MainWindow : Window
            a previous poisoned restore dropped. Before the restore loop, so what the loop is
            about to read (the referenced set) is exactly what the sweep keeps. */
         var referencedScratch = new HashSet<Guid>();
+        var referencedPlans = new HashSet<Guid>();
         foreach (var entry in savedTabs)
         {
             if (ScratchBufferStore.TryParseEntry(entry, out var referencedId))
                 referencedScratch.Add(referencedId);
+            else if (PastedPlanStore.TryParseEntry(entry, out var referencedPlan))
+                referencedPlans.Add(referencedPlan);
         }
         /* Not when the settings file could not be read (#813): the list is then empty because it
            is unknown, and every buffer on disk would look unreferenced. Those buffers are opened
@@ -1151,10 +1188,12 @@ public partial class MainWindow : Window
         {
             ScratchBufferStore.EndUnlistedRestore();
             ScratchBufferStore.SweepAllExcept(referencedScratch);
+            PastedPlanStore.SweepAllExcept(referencedPlans);
         }
 
         var restored = false;
         var restoredScratch = new HashSet<Guid>();
+        var restoredPlans = new HashSet<Guid>();
 
         foreach (var entry in savedTabs)
         {
@@ -1164,6 +1203,11 @@ public partial class MainWindow : Window
                    buffer twice must not open two tabs continuing one file — their flushes
                    would silently overwrite each other forever after. */
                 if (restoredScratch.Add(scratchId) && TryRestoreScratchTab(scratchId))
+                    restored = true;
+            }
+            else if (PastedPlanStore.TryParseEntry(entry, out var planId))
+            {
+                if (restoredPlans.Add(planId) && TryRestorePastedPlan(planId))
                     restored = true;
             }
             else if (File.Exists(entry))
@@ -1185,6 +1229,12 @@ public partial class MainWindow : Window
             foreach (var id in ScratchBufferStore.ListBuffers())
             {
                 if (restoredScratch.Add(id) && TryRestoreScratchTab(id, listed: false))
+                    restored = true;
+            }
+
+            foreach (var id in PastedPlanStore.List())
+            {
+                if (restoredPlans.Add(id) && TryRestorePastedPlan(id, listed: false))
                     restored = true;
             }
         }
