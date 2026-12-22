@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using PlanViewer.Core.Services;
+using TableDefinition = PlanViewer.Core.Services.TableDefinition;
 
 namespace PlanViewer.Core.Tests;
 
