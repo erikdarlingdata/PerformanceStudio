@@ -4,7 +4,9 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using Microsoft.Data.SqlClient;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Interfaces;
@@ -18,6 +20,7 @@ public partial class ConnectionDialog : Window
     private readonly ConnectionStore _connectionStore;
     private readonly string? _currentDatabase;
     private readonly string? _currentServer;
+    private readonly ServerConnection? _currentConnection;
     private List<ServerConnection> _savedConnections = new();
     private bool _connecting;
     private bool _closed;
@@ -49,6 +52,9 @@ public partial class ConnectionDialog : Window
     /* The server name that Test Connection or Connect last used the fields for. Null until
        then, and again once the fields have been filled for another server. */
     private string? _usedServer;
+
+    /* The name in the server box, to tell when the status line is about another server. */
+    private string _namedServer = "";
 
     /* The database choice. A pick in the dropdown belongs to the server whose list it was made
        in. The initial database box counts as the user's once they type in it or pick a saved
@@ -99,9 +105,16 @@ public partial class ConnectionDialog : Window
     /// The server <paramref name="currentDatabase"/> belongs to, so that it applies to that
     /// server only. Null when it applies to whichever server is chosen, as a plan's does.
     /// </param>
+    /// <param name="currentConnection">
+    /// The connection of the tab that asks, which the fields start from: its server with that
+    /// server's saved settings and login, or its own settings when the server is not saved.
+    /// Null for a tab that is not connected, which starts from the server used last.
+    /// </param>
     public ConnectionDialog(ICredentialService credentialService, ConnectionStore connectionStore,
-        string? currentDatabase = null, string? currentServer = null)
+        string? currentDatabase = null, string? currentServer = null,
+        ServerConnection? currentConnection = null)
     {
+        _currentConnection = currentConnection;
         /* A caller that is already connected holds the login of that connection in memory. The
            dialog reads and writes the store itself. */
         _credentialService = credentialService is SessionCredentialService session
@@ -128,6 +141,10 @@ public partial class ConnectionDialog : Window
         };
         DatabaseBox.SelectionChanged += DatabaseBox_SelectionChanged;
 
+        // The list raises no selection change for the row that is already selected.
+        ServerList.Tapped += ServerList_Tapped;
+        AddHandler(KeyDownEvent, ServerDropdown_KeyDown, RoutingStrategies.Tunnel);
+
         PopulateSavedServers();
         UpdateConnectEnabled();
     }
@@ -149,13 +166,48 @@ public partial class ConnectionDialog : Window
             .ToList();
         ServerList.ItemsSource = serverNames;
 
-        // Pre-fill the most recently used connection
-        var mostRecent = _savedConnections
-            .OrderByDescending(s => s.LastConnected)
-            .FirstOrDefault();
+        // A connected tab starts from its own server, any other from the one used last.
+        ServerConnection? start;
+        if (!string.IsNullOrWhiteSpace(_currentConnection?.ServerName))
+        {
+            start = FindSaved(_currentConnection.ServerName);
+            if (start == null)
+            {
+                // Not in the store: held here so that its name brings its settings back.
+                _savedConnections.Add(_currentConnection);
+                start = _currentConnection;
+            }
+        }
+        else
+        {
+            start = _savedConnections
+                .OrderByDescending(s => s.LastConnected)
+                .FirstOrDefault();
+        }
 
-        if (mostRecent != null)
-            ApplySavedConnection(mostRecent);
+        if (start != null)
+            ApplySavedConnection(start);
+    }
+
+    protected override void OnOpened(EventArgs e)
+    {
+        base.OnOpened(e);
+        FocusFirstNeeded();
+    }
+
+    /// <summary>
+    /// Puts the focus on what is left to do: the server name, a login or password that SQL Server
+    /// authentication still needs, or else Connect.
+    /// </summary>
+    private void FocusFirstNeeded()
+    {
+        var needsLogin = GetSelectedAuthType() == AuthenticationTypes.SqlServer;
+        InputElement next =
+            string.IsNullOrWhiteSpace(ServerNameBox.Text) ? ServerNameBox
+            : needsLogin && string.IsNullOrWhiteSpace(LoginBox.Text) ? LoginBox
+            : needsLogin && string.IsNullOrEmpty(PasswordBox.Text) ? PasswordBox
+            : ConnectButton;
+        next.Focus();
     }
 
     private static bool SameName(string? left, string? right) =>
@@ -299,6 +351,12 @@ public partial class ConnectionDialog : Window
 
     private void ServerNameChanged()
     {
+        // The status line was about the server named before. A running attempt keeps its own.
+        var name = ServerNameBox.Text?.Trim() ?? "";
+        if (!SameName(name, _namedServer) && !_connecting)
+            StatusText.Text = "";
+        _namedServer = name;
+
         if (_listedServer != null && !SameName(ServerNameBox.Text?.Trim(), _listedServer))
             ClearDatabaseList();
 
@@ -347,7 +405,29 @@ public partial class ConnectionDialog : Window
 
     private void ServerList_SelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        var serverName = ServerList.SelectedItem?.ToString();
+        PickSavedServer(ServerList.SelectedItem?.ToString());
+    }
+
+    private void ServerList_Tapped(object? sender, TappedEventArgs e)
+    {
+        var row = (e.Source as Avalonia.Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true);
+        if (row != null)
+            PickSavedServer(row.DataContext?.ToString());
+    }
+
+    /// <summary>Enter and Escape belong to the saved server list while it is open.</summary>
+    private void ServerDropdown_KeyDown(object? sender, KeyEventArgs e)
+    {
+        if (!ServerDropdown.IsOpen || e.Key is not (Key.Enter or Key.Escape)) return;
+
+        if (e.Key == Key.Enter)
+            PickSavedServer(ServerList.SelectedItem?.ToString());
+        ServerDropdown.IsOpen = false;
+        e.Handled = true;
+    }
+
+    private void PickSavedServer(string? serverName)
+    {
         if (string.IsNullOrEmpty(serverName)) return;
 
         ServerDropdown.IsOpen = false;
@@ -358,6 +438,8 @@ public partial class ConnectionDialog : Window
         ApplySavedConnection(saved);
         _databaseEntered = true;
         DropAutomaticDatabase();
+        // The focus was in the list, which is closed now.
+        FocusFirstNeeded();
     }
 
     private void AuthType_SelectionChanged(object? sender, SelectionChangedEventArgs e)
@@ -621,6 +703,7 @@ public partial class ConnectionDialog : Window
     {
         StatusText.Text = message;
         StatusText.Foreground = StatusBrush("ErrorBrush", Avalonia.Media.Brushes.OrangeRed);
+        StatusScroll.Offset = default;
     }
 
     private void DropdownButton_Click(object? sender, RoutedEventArgs e)

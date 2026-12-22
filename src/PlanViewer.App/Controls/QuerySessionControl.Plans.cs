@@ -642,6 +642,8 @@ public partial class QuerySessionControl : UserControl
         };
 
         cancelBtn.Click += (_, _) => dialog.Close();
+        compareBtn.IsDefault = true;
+        cancelBtn.IsCancel = true;
 
         dialog.ShowDialog(GetParentWindow());
     }

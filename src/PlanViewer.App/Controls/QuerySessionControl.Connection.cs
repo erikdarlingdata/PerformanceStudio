@@ -46,7 +46,7 @@ public partial class QuerySessionControl : UserControl
     {
         // Pass the session's current database so a reconnect comes back to it rather than master.
         var dialog = new ConnectionDialog(_credentialService, _connectionStore, _selectedDatabase,
-            _serverConnection?.ServerName);
+            _serverConnection?.ServerName, _serverConnection);
         var result = await dialog.ShowDialog<bool?>(GetParentWindow());
 
         if (result == true && dialog.ResultConnection != null)
@@ -113,23 +113,10 @@ public partial class QuerySessionControl : UserControl
            logins (Azure SQL DB, JIT access) can open when master is off limits. Asking
            again here through a second, hardcoded-master connection was a wasted round trip
            whose swallowed failure left a green toolbar over a dead database picker. */
-        DatabaseBox.ItemsSource = databases;
-        DatabaseBox.IsEnabled = true;
+        ShowDatabases(databases, database);
 
         await FetchServerMetadataAsync(serverOffset);
         await ServerUtcOffsetFetcher(offsetConnectionString, serverOffset);
-
-        if (_selectedDatabase != null)
-        {
-            for (int i = 0; i < DatabaseBox.Items.Count; i++)
-            {
-                if (DatabaseBox.Items[i]?.ToString() == _selectedDatabase)
-                {
-                    DatabaseBox.SelectedIndex = i;
-                    break;
-                }
-            }
-        }
 
         await FetchDatabaseMetadataAsync();
 
@@ -163,9 +150,26 @@ public partial class QuerySessionControl : UserControl
         }
     }
 
+    /// <summary>
+    /// Fills the database picker for a new connection and puts it on <paramref name="database"/>.
+    /// The picker keeps its old selection over a new list that holds it, and says so as if the user
+    /// had picked it, so none of this counts as a pick (#888).
+    /// </summary>
+    private void ShowDatabases(IReadOnlyList<string> databases, string? database)
+    {
+        _writingDatabaseList = true;
+        DatabaseBox.ItemsSource = databases;
+        DatabaseBox.IsEnabled = true;
+        DatabaseBox.SelectedIndex = -1;
+        DatabaseBox.SelectedItem = databases.FirstOrDefault(d => d == database);
+        _writingDatabaseList = false;
+    }
+
+    private bool _writingDatabaseList;
+
     private async void Database_SelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (_serverConnection == null || DatabaseBox.SelectedItem == null) return;
+        if (_writingDatabaseList || _serverConnection == null || DatabaseBox.SelectedItem == null) return;
 
         _selectedDatabase = DatabaseBox.SelectedItem.ToString();
         // Null when the login cannot be read: the session then asks to connect again, rather

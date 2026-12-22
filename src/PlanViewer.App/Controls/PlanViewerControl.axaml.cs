@@ -576,6 +576,9 @@ public partial class PlanViewerControl : UserControl
             _planSelectedDatabase = database;
     }
 
+    /// <summary>The connection the toolbar is on, or null when the tab has none.</summary>
+    internal ServerConnection? PlanConnection => _planConnection;
+
     /// <summary>
     /// Takes over a connection the ConnectionDialog just validated, for a standalone tab whose
     /// toolbar is visible: paints the status AND fills, enables and pre-selects the database
@@ -592,10 +595,26 @@ public partial class PlanViewerControl : UserControl
         _planConnection = connection;
         SetConnectionStatus(connection.ServerName, database);
 
+        ShowPlanDatabases(databases);
+    }
+
+    /// <summary>
+    /// Fills the toolbar's database picker for a new connection and puts it on
+    /// <see cref="_planSelectedDatabase"/>. The picker keeps its old selection over a new list
+    /// that holds it, and says so as if the user had picked it, so the list and the cleared
+    /// selection do not count as a pick (#888).
+    /// </summary>
+    private void ShowPlanDatabases(IReadOnlyList<string> databases)
+    {
+        _writingDatabaseList = true;
         PlanDatabaseBox.ItemsSource = databases;
         PlanDatabaseBox.IsEnabled = true;
+        PlanDatabaseBox.SelectedIndex = -1;
+        _writingDatabaseList = false;
         SelectPlanDatabase();
     }
+
+    private bool _writingDatabaseList;
 
     // Events for MainWindow to wire up advice/repro actions
     public event EventHandler? HumanAdviceRequested;
@@ -890,7 +909,7 @@ public partial class PlanViewerControl : UserControl
 
         // Pass the current database so a reconnect comes back to it rather than master.
         var dialog = new ConnectionDialog(_planCredentialService, _planConnectionStore, _planSelectedDatabase,
-            _planConnection?.ServerName);
+            _planConnection?.ServerName, _planConnection);
         var topLevel = TopLevel.GetTopLevel(this);
         if (topLevel is not Window parentWindow) return;
 
@@ -926,9 +945,7 @@ public partial class PlanViewerControl : UserControl
            again here through a second, hardcoded-master connection was a wasted round trip
            whose swallowed failure left a green toolbar over a dead database picker. Same
            hand-over QuerySessionControl's connect block takes. */
-        PlanDatabaseBox.ItemsSource = databases;
-        PlanDatabaseBox.IsEnabled = true;
-        SelectPlanDatabase();
+        ShowPlanDatabases(databases);
     }
 
     /// <summary>
@@ -988,6 +1005,7 @@ public partial class PlanViewerControl : UserControl
 
     private void PlanDatabase_SelectionChanged(object? sender, SelectionChangedEventArgs e)
     {
+        if (_writingDatabaseList) return;
         if (_planConnection == null || _planCredentialService == null || PlanDatabaseBox.SelectedItem == null) return;
 
         _planSelectedDatabase = PlanDatabaseBox.SelectedItem.ToString();

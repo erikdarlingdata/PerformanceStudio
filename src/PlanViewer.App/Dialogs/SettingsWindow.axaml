@@ -41,10 +41,10 @@
 						<Button x:Name="ResetButton" Content="Reset Section" Click="Reset_Click"
 								Height="32" Padding="16,0" FontSize="12"
 								Theme="{StaticResource AppButton}"/>
-					<Button x:Name="SaveButton" Content="Save" Click="Save_Click"
+					<Button x:Name="SaveButton" Content="Save" Click="Save_Click" IsDefault="True"
 							Height="32" Padding="16,0" FontSize="12"
 							Theme="{StaticResource AppButton}"/>
-					<Button x:Name="CancelButton" Content="Cancel" Click="Cancel_Click"
+					<Button x:Name="CancelButton" Content="Cancel" Click="Cancel_Click" IsCancel="True"
 							Height="32" Padding="16,0" FontSize="12"
 							Theme="{StaticResource AppButton}"/>
 				</StackPanel>

@@ -86,9 +86,10 @@ public static class UnsavedChangesDialog
             return button;
         }
 
-        MakeButton("Save", UnsavedChangesChoice.Save);
+        // Enter saves and Escape cancels. Neither loses anything.
+        MakeButton("Save", UnsavedChangesChoice.Save).IsDefault = true;
         MakeButton("Don't Save", UnsavedChangesChoice.DontSave);
-        MakeButton("Cancel", UnsavedChangesChoice.Cancel);
+        MakeButton("Cancel", UnsavedChangesChoice.Cancel).IsCancel = true;
 
         dialog.Content = new StackPanel
         {
