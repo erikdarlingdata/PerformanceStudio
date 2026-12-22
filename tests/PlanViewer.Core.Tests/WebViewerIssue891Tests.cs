@@ -1,0 +1,150 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using Avalonia.Controls;
+using Avalonia.LogicalTree;
+using PlanViewer.App.Controls;
+using PlanViewer.Core.Models;
+using PlanViewer.Core.Output;
+using PlanViewer.Web;
+
+namespace PlanViewer.Core.Tests;
+
+/// <summary>
+/// #891: the decisions behind the web page's buttons, tabs, address and shared report, and the
+/// benefit thresholds of the desktop surfaces that #882 did not cover.
+/// </summary>
+public class WebViewerIssue891Tests
+{
+    [Theory]
+    [InlineData(false, null, true)]
+    [InlineData(true, null, false)]
+    [InlineData(false, "token", false)]
+    public void OneLiveShareAtATime(bool sharing, string? deleteToken, bool expected) =>
+        Assert.Equal(expected, PlanViewFormat.CanShare(sharing, deleteToken));
+
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    public void NewPlanWaitsForAShareOrDelete(bool sharing, bool deleting, bool expected) =>
+        Assert.Equal(expected, PlanViewFormat.CanStartOver(sharing, deleting));
+
+    [Fact]
+    public void AnErrorStaysUntilTheOtherInputTabIsChosen()
+    {
+        Assert.Equal("bad", PlanViewFormat.ErrorAfterTabSwitch("paste", "paste", "bad"));
+        Assert.Null(PlanViewFormat.ErrorAfterTabSwitch("paste", "upload", "bad"));
+    }
+
+    [Theory]
+    [InlineData("https://x.test/app/?share=abc", "https://x.test/app/")]
+    [InlineData("https://x.test/app/?share=abc&a=1", "https://x.test/app/?a=1")]
+    [InlineData("https://x.test/?a=1&SHARE=abc#top", "https://x.test/?a=1#top")]
+    [InlineData("https://x.test/?a=1", "https://x.test/?a=1")]
+    [InlineData("https://x.test", "https://x.test")]
+    public void TheAddressLosesOnlyTheShare(string address, string expected) =>
+        Assert.Equal(expected, PlanViewFormat.AddressWithoutShare(address));
+
+    [Fact]
+    public void TheFirstTabOfNoStatementsIsZero() => Assert.Equal(0, PlanViewFormat.FirstTab([]));
+
+    [Fact]
+    public void AShareWithNoTextGetsOneFromItsResult()
+    {
+        var result = new AnalysisResult { Statements = { new StatementResult { StatementText = "SELECT 891" } } };
+
+        Assert.Equal("stored", PlanViewFormat.SharedText("stored", result));
+        Assert.Contains("SELECT 891", PlanViewFormat.SharedText(null, result), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(0.4, false)]
+    [InlineData(0.5, true)]
+    [InlineData(double.NaN, false)]
+    public void TheWaitStripShowsABenefitFromHalfAPercent(double benefit, bool shown)
+    {
+        var statement = new PlanStatement
+        {
+            WaitStats = { new WaitStatInfo { WaitType = "CXPACKET", WaitTimeMs = 10, WaitCount = 1 } },
+            WaitBenefits = { new WaitBenefit { WaitType = "CXPACKET", MaxBenefitPercent = benefit } },
+        };
+        var texts = new List<string>();
+
+        HeadlessUi.Run(() =>
+        {
+            var control = new PlanViewerControl();
+            Call(control, "ShowWaitStats", statement);
+            texts.AddRange(Texts(control));
+        });
+
+        Assert.Contains("CXPACKET", texts);
+        Assert.Equal(shown, texts.Any(t => t.StartsWith("up to ", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData(0.4, false)]
+    [InlineData(0.5, true)]
+    [InlineData(null, false)]
+    [InlineData(double.NaN, false)]
+    public void TheRootTooltipShowsABenefitFromHalfAPercent(double? benefit, bool shown)
+    {
+        var node = new PlanNode { NodeId = 1, PhysicalOp = "Sort", LogicalOp = "Sort" };
+        var warnings = new List<PlanWarning> { Warning("Sort Spill", benefit) };
+        var texts = new List<string>();
+
+        HeadlessUi.Run(() =>
+        {
+            var content = (Control)Call(new PlanViewerControl(), "BuildNodeTooltipContent", node, warnings)!;
+            texts.AddRange(Texts(content));
+        });
+
+        var line = Assert.Single(texts, t => t.Contains("Sort Spill", StringComparison.Ordinal));
+        Assert.Equal(shown, line.Contains(": up to ", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(0.0, false)]
+    [InlineData(12.5, true)]
+    public void ThePlanAndOperatorListHeadersLeaveOutABenefitThatRoundsToZero(double benefit, bool shown)
+    {
+        var root = new PlanNode { NodeId = -1, PhysicalOp = "SELECT", LogicalOp = "SELECT" };
+        var child = new PlanNode { NodeId = 1, PhysicalOp = "Sort", LogicalOp = "Sort", Parent = root };
+        child.Warnings.Add(Warning("Sort Spill", benefit));
+        root.Children.Add(child);
+        var statement = new PlanStatement { RootNode = root, PlanWarnings = { Warning("Memory Grant", benefit) } };
+        var texts = new List<string>();
+
+        HeadlessUi.Run(() =>
+        {
+            var control = new PlanViewerControl();
+            typeof(PlanViewerControl)
+                .GetField("_currentStatement", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(control, statement);
+            Call(control, "ShowPropertiesPanel", root);
+            texts.AddRange(Texts(control));
+        });
+
+        foreach (var type in new[] { "Memory Grant", "Sort Spill" })
+        {
+            var header = Assert.Single(texts, t => t.StartsWith($"\u26A0 {type}", StringComparison.Ordinal));
+            Assert.Equal(shown, header.Contains("% benefit", StringComparison.Ordinal));
+        }
+    }
+
+    private static PlanWarning Warning(string type, double? benefit) => new()
+    {
+        WarningType = type, Message = "m", Severity = PlanWarningSeverity.Warning, MaxBenefitPercent = benefit
+    };
+
+    private static object? Call(PlanViewerControl control, string name, params object[] arguments)
+    {
+        var method = typeof(PlanViewerControl).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.True(method is not null, $"PlanViewerControl.{name} no longer exists under that name.");
+        return method!.Invoke(control, arguments);
+    }
+
+    private static IEnumerable<string> Texts(Control root) =>
+        root.GetLogicalDescendants().Prepend(root).OfType<TextBlock>().Select(t => t.Text ?? "");
+}

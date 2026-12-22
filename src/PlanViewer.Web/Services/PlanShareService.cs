@@ -33,7 +33,8 @@ public sealed class PlanShareException : Exception
 public interface IPlanShareService
 {
     Task<PlanShareResult> ShareAsync(AnalysisResult result, string text, int ttlDays);
-    Task DeleteAsync(string shareId, string deleteToken);
+    /// <summary>False when the server had no such share: it has expired or is already gone.</summary>
+    Task<bool> DeleteAsync(string shareId, string deleteToken);
     Task<SharedPlan> LoadAsync(string id);
 }
 
@@ -58,6 +59,10 @@ public sealed class PlanShareService : IPlanShareService
     public const string ShareFailedMessage = "Failed to share the plan. Try again later.";
     public const string LoadFailedMessage = "Failed to load shared plan.";
     public const string DeleteFailedMessage = "Failed to delete shared plan.";
+
+    /* A 404 can also come from something in front of the service, so say what was answered
+       rather than report a delete. */
+    public const string AlreadyGoneMessage = "The share was already gone or expired.";
 
     private readonly HttpClient _http;
 
@@ -165,7 +170,7 @@ public sealed class PlanShareService : IPlanShareService
         return $"Share failed: server returned {(int)response.StatusCode}";
     }
 
-    public async Task DeleteAsync(string shareId, string deleteToken)
+    public async Task<bool> DeleteAsync(string shareId, string deleteToken)
     {
         /* The token goes in a header, not the query string: the proxy writes every request URL to
            its access log, and a ?token= there is a working delete link for anyone who reads the log. */
@@ -173,8 +178,11 @@ public sealed class PlanShareService : IPlanShareService
         request.Headers.Add("X-Delete-Token", deleteToken);
         var response = await ReachAsync(() => _http.SendAsync(request));
         // 404: the share has expired or is already gone, which is what Delete was asked for.
-        if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.NotFound)
+        if (response.StatusCode == HttpStatusCode.NotFound)
+            return false;
+        if (!response.IsSuccessStatusCode)
             throw new PlanShareException(DeleteFailedMessage);
+        return true;
     }
 
     public async Task<SharedPlan> LoadAsync(string id)

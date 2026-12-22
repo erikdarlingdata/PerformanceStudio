@@ -65,6 +65,48 @@ public static class PlanViewFormat
         return indexes.OrderByDescending(i => statements[i].EstimatedCost);
     }
 
+    /// <summary>
+    /// The statement selected after a load: the first tab's, or 0 when there are no statements.
+    /// </summary>
+    public static int FirstTab(IReadOnlyList<StatementResult> statements) =>
+        StatementTabOrder(statements).FirstOrDefault();
+
+    /// <summary>
+    /// One live share per page: a second one would replace the first link and its delete token.
+    /// </summary>
+    public static bool CanShare(bool isSharing, string? deleteToken) => !isSharing && deleteToken == null;
+
+    /// <summary>
+    /// A share that finishes after New Plan would put its link on the next plan's page, and a delete
+    /// that fails after it would put its error there with the delete token already gone.
+    /// </summary>
+    public static bool CanStartOver(bool isSharing, bool isDeleting) => !isSharing && !isDeleting;
+
+    /// <summary>The message left after a switch of input tab: one about the other tab's input goes.</summary>
+    public static string? ErrorAfterTabSwitch(string from, string to, string? error) => from == to ? error : null;
+
+    /// <summary>
+    /// The page's address without <c>?share=</c>. An opened share link leaves it there, and once the
+    /// reader is on a plan of their own a reload must not replace that with the shared one.
+    /// </summary>
+    public static string AddressWithoutShare(string address)
+    {
+        var uri = new Uri(address);
+        var parts = uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries);
+        var kept = parts.Where(part => !part.Split('=')[0].Equals("share", StringComparison.OrdinalIgnoreCase)).ToList();
+        if (kept.Count == parts.Length)
+            return address;
+        var query = kept.Count > 0 ? "?" + string.Join("&", kept) : "";
+        return uri.GetLeftPart(UriPartial.Path) + query + uri.Fragment;
+    }
+
+    /// <summary>
+    /// A shared plan's text report: the stored one, or one written from the result when the share
+    /// has none, so that Export HTML, Share and Full Text Analysis still have it.
+    /// </summary>
+    public static string SharedText(string? stored, AnalysisResult result) =>
+        stored ?? TextFormatter.Format(result, CultureInfo.CurrentCulture);
+
     /// <summary>False for the statement box (SELECT, INSERT and so on), which is not an operator and has no node id.</summary>
     public static bool HasPlanNodeId(PlanNode node) => node.NodeId >= 0;
 

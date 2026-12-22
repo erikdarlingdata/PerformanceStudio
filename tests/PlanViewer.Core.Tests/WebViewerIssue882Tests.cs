@@ -144,6 +144,18 @@ public class WebViewerIssue882Tests
     }
 
     [Fact]
+    public void APrefixedRootIsReadTheSameWay()
+    {
+        const string start = "<p:ShowPlanXML xmlns:p=\"http://schemas.microsoft.com/sqlserver/2004/07/showplan\">";
+
+        Assert.StartsWith("The plan XML is cut off. ", PlanViewFormat.PlanParseErrorMessage(start + "<p:BatchSequence>", "d"));
+        Assert.StartsWith("The plan XML could not be read. ",
+            PlanViewFormat.PlanParseErrorMessage(start + "</p:ShowPlanXML>", "d"));
+        Assert.Equal("no statements",
+            PlanViewFormat.NoStatementsErrorMessage(start + "</p:ShowPlanXML>", "no statements"));
+    }
+
+    [Fact]
     public void XmlWithNoStatementsSaysWhetherItIsAShowplan()
     {
         const string empty = "<ShowPlanXML xmlns=\"http://schemas.microsoft.com/sqlserver/2004/07/showplan\"></ShowPlanXML>";
@@ -161,12 +173,9 @@ public class WebViewerIssue882Tests
         var order = PlanViewFormat.StatementTabOrder(result.Statements).ToList();
 
         Assert.Equal(result.Statements.Count, order.Count);
-        Assert.NotEqual(0, order[0]);
-        var first = result.Statements[order[0]];
-        if (result.Statements.Any(s => s.QueryTime != null))
-            Assert.Equal(result.Statements.Max(s => s.QueryTime?.ElapsedTimeMs ?? 0), first.QueryTime!.ElapsedTimeMs);
-        else
-            Assert.Equal(result.Statements.Max(s => s.EstimatedCost), first.EstimatedCost);
+        // The fixture's costliest statement; it is an estimated plan, so cost decides
+        Assert.Equal(1, order[0]);
+        Assert.Equal(1, PlanViewFormat.FirstTab(result.Statements));
     }
 
     private static AnalysisResult WithBenefit(double benefit)
