@@ -75,6 +75,8 @@ public static class QueryStoreTimeline
     public static TimeSpan BucketStep(IEnumerable<DateTime> bucketStarts)
     {
         var ordered = bucketStarts.Distinct().OrderBy(t => t).ToList();
+        if (ordered.Count < 2)
+            return OneHour;
         var smallest = OneDay;
         for (var i = 1; i < ordered.Count; i++)
         {

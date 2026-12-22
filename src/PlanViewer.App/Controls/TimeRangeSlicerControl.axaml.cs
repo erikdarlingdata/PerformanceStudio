@@ -30,9 +30,27 @@ public partial class TimeRangeSlicerControl : UserControl
     internal Func<DateTime, TimeSpan>? StepAt => _read.Count > 0 ? _stepAt : null;
 
     /// <summary>The starts of the buckets on the axis that the range overlaps, the empty ones included.</summary>
-    internal IEnumerable<DateTime> BucketStartsIn(DateTime startUtc, DateTime endUtc) => _data
-        .Select(b => b.IntervalStartUtc)
-        .Where(t => t < endUtc && t + _stepAt(t) > startUtc);
+    internal IEnumerable<DateTime> BucketStartsIn(DateTime startUtc, DateTime endUtc) =>
+        Enumerable.Range(0, _data.Count)
+            .Where(i => _data[i].IntervalStartUtc < endUtc && EndOf(i) > startUtc)
+            .Select(i => _data[i].IntervalStartUtc);
+
+    /// <summary>The time the bucket at this place on the axis stands for: an hour, or its day.</summary>
+    private TimeSpan LengthAt(int index)
+    {
+        var bucket = _data[index];
+        var length = QueryStoreTimeline.BucketLength(bucket.IntervalStartUtc,
+            index + 1 < _data.Count ? _data[index + 1].IntervalStartUtc : null, _stepAt);
+
+        /* A change of interval cuts the open day short, and until a later bucket has data only this
+           one's own length says so. A length of an hour or less is not read: a bucket is then an
+           hour, which can hold several intervals. */
+        return bucket.IntervalMinutes is int minutes && minutes > 60 && minutes < length.TotalMinutes
+            ? TimeSpan.FromMinutes(minutes)
+            : length;
+    }
+
+    private DateTime EndOf(int index) => _data[index].IntervalStartUtc + LengthAt(index);
 
     private string _metric = "cpu";
 
@@ -179,9 +197,7 @@ public partial class TimeRangeSlicerControl : UserControl
             var defaultHours = int.TryParse(_activeFilterTag, out var h) ? h : 24;
             if (_data.Count >= 2)
             {
-                var last = _data[^1].IntervalStartUtc.AddHours(1);
-                var start24h = last.AddHours(-defaultHours);
-                _rangeStart = GetNormFromDateTime(start24h);
+                _rangeStart = QuickRangeStart(defaultHours);
             }
             else
             {
@@ -221,23 +237,21 @@ public partial class TimeRangeSlicerControl : UserControl
         idx = Math.Clamp(idx, 0, n - 1);
         var frac = pos - idx;                     // fraction within that bucket [0..1)
         var bucketStart = _data[idx].IntervalStartUtc;
-        var ticks = bucketStart.Ticks + (long)(frac * TimeSpan.TicksPerHour);
-        var last = _data[^1].IntervalStartUtc.AddHours(1);
-        ticks = Math.Clamp(ticks, _data[0].IntervalStartUtc.Ticks, last.Ticks);
+        var ticks = bucketStart.Ticks + (long)(frac * LengthAt(idx).Ticks);
+        ticks = Math.Clamp(ticks, _data[0].IntervalStartUtc.Ticks, EndOf(n - 1).Ticks);
         return new DateTime(ticks, DateTimeKind.Utc);
     }
 
     /// <summary>
-    /// The time a selection ends at. On a bucket edge that is the end of the bucket before it, not
-    /// the start of the next: with an interval longer than an hour the two differ, and the selection
-    /// stops at the last hour it covers. The queries take the same intervals either way.
+    /// The time a selection ends at. On a bucket edge that is the end of the bucket before it, which
+    /// is the start of the next one unless a change of interval left a space between them.
     /// </summary>
     private DateTime GetEndDateTimeAtNorm(double norm)
     {
         var pos = norm * _data.Count;
         var edge = (int)Math.Round(pos);
         if (edge >= 1 && edge <= _data.Count && Math.Abs(pos - edge) < BucketEdgeSlack)
-            return DateTime.SpecifyKind(_data[edge - 1].IntervalStartUtc.AddHours(1), DateTimeKind.Utc);
+            return DateTime.SpecifyKind(EndOf(edge - 1), DateTimeKind.Utc);
         return GetDateTimeAtNorm(norm);
     }
 
@@ -247,12 +261,13 @@ public partial class TimeRangeSlicerControl : UserControl
         var n = _data.Count;
         if (dt < _data[0].IntervalStartUtc) return 0;
         // Find first bucket whose end is past dt
-        var idx = _data.FindIndex(b => b.IntervalStartUtc.AddHours(1) > dt);
-        if (idx < 0) return 1.0; // dt is past all buckets
+        var idx = 0;
+        while (idx < n && EndOf(idx) <= dt) idx++;
+        if (idx == n) return 1.0; // dt is past all buckets
         // If dt is before this bucket's start (gap), snap to this bucket's start
         if (dt < _data[idx].IntervalStartUtc)
             return (double)idx / n;
-        var frac = (double)(dt.Ticks - _data[idx].IntervalStartUtc.Ticks) / TimeSpan.TicksPerHour;
+        var frac = (double)(dt.Ticks - _data[idx].IntervalStartUtc.Ticks) / LengthAt(idx).Ticks;
         return Math.Clamp((idx + Math.Clamp(frac, 0, 1)) / n, 0, 1);
     }
 
@@ -341,7 +356,9 @@ public partial class TimeRangeSlicerControl : UserControl
 
         /* A range no bucket overlaps used to be moved to the nearest hour that has data, without a
            word (#822). */
-        if (!_read.Any(b => b.IntervalStartUtc < endUtc!.Value && b.IntervalStartUtc.AddHours(1) > startUtc!.Value))
+        var read = _read.ToHashSet();
+        if (!Enumerable.Range(0, _data.Count).Any(i => read.Contains(_data[i])
+                && _data[i].IntervalStartUtc < endUtc!.Value && EndOf(i) > startUtc!.Value))
         {
             ShowRangeValidation("There is no data in this range.");
             return;
@@ -378,15 +395,20 @@ public partial class TimeRangeSlicerControl : UserControl
     private void ApplyQuickFilter(int hours)
     {
         if (_data.Count < 2) return;
-        var last = _data[^1].IntervalStartUtc.AddHours(1);
-        var start = last.AddHours(-hours);
-        _rangeStart = GetNormFromDateTime(start);
+        _rangeStart = QuickRangeStart(hours);
         _rangeEnd = 1.0;
         _selectionIsPreset = true;
         UpdateRangeLabel();
         Redraw();
         FireRangeChanged();
     }
+
+    /// <summary>
+    /// Where a quick range of this many hours starts, counted back from the end of the last bucket,
+    /// on a bucket edge: 3 hours of a daily interval are the whole last day.
+    /// </summary>
+    private double QuickRangeStart(int hours) => SnapToBuckets(
+        GetNormFromDateTime(EndOf(_data.Count - 1).AddHours(-hours)), 1.0, _data.Count).Start;
 
     private void HighlightActiveFilter()
     {
@@ -458,7 +480,7 @@ public partial class TimeRangeSlicerControl : UserControl
 
         // Set display date range limits from data bounds
         var firstDisplay = TimeDisplayHelper.ConvertForDisplay(_data[0].IntervalStartUtc, ServerOffset);
-        var lastDisplay = TimeDisplayHelper.ConvertForDisplay(_data[^1].IntervalStartUtc.AddHours(1), ServerOffset);
+        var lastDisplay = TimeDisplayHelper.ConvertForDisplay(EndOf(_data.Count - 1), ServerOffset);
         StartDatePicker.DisplayDateStart = firstDisplay.Date;
         StartDatePicker.DisplayDateEnd = lastDisplay.Date;
         EndDatePicker.DisplayDateStart = firstDisplay.Date;
@@ -869,8 +891,7 @@ public partial class TimeRangeSlicerControl : UserControl
 
             var tipContent = new TextBlock
             {
-                Text = $"{metricLabel}: {valText}\n{BucketRangeText(_data[i].IntervalStartUtc, QueryStoreTimeline.BucketLength(
-                    _data[i].IntervalStartUtc, i + 1 < _data.Count ? _data[i + 1].IntervalStartUtc : null, _stepAt), ServerOffset)}",
+                Text = $"{metricLabel}: {valText}\n{BucketRangeText(_data[i].IntervalStartUtc, LengthAt(i), ServerOffset)}",
                 FontSize   = 12,
                 FontFamily = TooltipFont,
                 Padding    = new Thickness(6, 4),
