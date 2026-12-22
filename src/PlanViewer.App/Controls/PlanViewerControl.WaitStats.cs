@@ -31,6 +31,13 @@ public partial class PlanViewerControl : UserControl
         var benefits = statement.WaitBenefits;
         WaitStatsContent.Children.Clear();
         SetWaitStatsCardWidth(0);
+        /* In an actual plan, a statement that has operators and no runtime figures did not run. One
+           with no query plan (DECLARE, SET) has only the root that stands for it. */
+        var ran = PlanStatements.HasActualStats(statement);
+        var didNotRun = !ran && statement.RootNode?.Children.Count > 0 && _currentPlan != null
+            && PlanStatements.HasActualStats(PlanStatements.EnumerateAll(_currentPlan));
+        // An estimated plan cannot have waits, so its card is hidden. An actual plan with none says why.
+        WaitStatsCard.IsVisible = waits.Count > 0 || ran || didNotRun;
 
         if (waits.Count == 0)
         {
@@ -38,24 +45,18 @@ public partial class PlanViewerControl : UserControl
             // The populated branch hangs the previous statement's totals on this tooltip;
             // without clearing it, an empty statement still answers hover with stale numbers.
             ToolTip.SetTip(WaitStatsHeader, null);
-            /* In an actual plan, a statement that has operators and no runtime figures did not run.
-               One with no query plan (DECLARE, SET) has only the root that stands for it. An actual
-               plan with no QueryTimeStats may come from a server that records no waits, so it does
-               not say that none were recorded. */
-            var ran = PlanStatements.HasActualStats(statement);
-            var planIsActual = ran || (_currentPlan != null
-                && PlanStatements.HasActualStats(PlanStatements.EnumerateAll(_currentPlan)));
-            WaitStatsEmpty.Text = !planIsActual ? "Estimated plan: no wait stats"
-                : !ran && statement.RootNode?.Children.Count > 0 ? "This statement did not run"
+            /* An actual plan with no QueryTimeStats may come from a server that records no waits,
+               so it does not say that none were recorded. */
+            WaitStatsEmpty.Text = didNotRun ? "This statement did not run"
                 : statement.QueryTimeStats != null ? "No waits recorded"
                 : "No wait stats in this plan";
             WaitStatsEmpty.IsVisible = true;
-            SetInsightQuiet(WaitStatsHeader, WaitStatsAccent, true);
+            SetInsightQuiet(WaitStatsHeader, true);
             return;
         }
 
         WaitStatsEmpty.IsVisible = false;
-        SetInsightQuiet(WaitStatsHeader, WaitStatsAccent, false);
+        SetInsightQuiet(WaitStatsHeader, false);
 
         // Build benefit lookup
         var benefitLookup = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
@@ -185,14 +186,15 @@ public partial class PlanViewerControl : UserControl
         };
     }
 
-    /// <summary>The Wait Stats column's minimum, as the XAML sets it.</summary>
+    /// <summary>The Wait Stats column's minimum before its rows ask for more.</summary>
     private const double WaitStatsCardDefaultMinWidth = 280;
 
     /// <summary>The most a wait type name, or the header, adds to the width the card asks for. A longer name is cut with an
     /// ellipsis and has its text in a tooltip, so one name cannot take the strip.</summary>
     private const double WaitNameMaxWidth = 280;
 
-    private const int WaitStatsCardColumn = 4;
+    /// <summary>What the Wait Stats rows on show need of their card, in px; 0 when there are none.</summary>
+    private double _waitStatsCardNeeded;
 
     /// <summary>
     /// Sizes the Wait Stats card to its rows, as <see cref="SizeParametersCard"/> does for Parameters: the card's column
@@ -228,9 +230,7 @@ public partial class PlanViewerControl : UserControl
     /// <summary>Sets the Wait Stats column to hold at least <paramref name="needed"/> px (0 puts its minimum back).</summary>
     private void SetWaitStatsCardWidth(double needed)
     {
-        var minWidth = Math.Max(WaitStatsCardDefaultMinWidth, Math.Ceiling(needed));
-        var column = InsightsGrid.ColumnDefinitions[WaitStatsCardColumn];
-        if (column.MinWidth != minWidth)
-            column.MinWidth = minWidth;
+        _waitStatsCardNeeded = Math.Ceiling(needed);
+        ArrangeInsightCards();
     }
 }

@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Microsoft.Data.SqlClient;
 using PlanViewer.App.Services;
@@ -26,6 +27,7 @@ public partial class ConnectionDialog : Window
     private bool _connecting;
     private bool _closed;
     private const string ConnectingStatus = "Connecting...";
+    private const string NoDatabaseListTip = "Test the connection to list its databases";
 
     public ServerConnection? ResultConnection { get; private set; }
     public string? ResultDatabase { get; private set; }
@@ -57,14 +59,32 @@ public partial class ConnectionDialog : Window
     /* The name in the server box, to tell when the status line is about another server. */
     private string _namedServer = "";
 
-    /* The database choice. A pick in the dropdown belongs to the server whose list it was made
-       in. The initial database box counts as the user's once they type in it or pick a saved
-       server, and then outranks what the dialog chose by itself. */
+    /* The database choice. A pick from the list belongs to the server whose list it was made
+       in, and typing in the box afterwards replaces it. The box counts as the user's once they
+       type in it or pick a saved server, and then outranks what the dialog chose by itself. */
     private bool _databaseEntered;
     private string? _listedServer;
     private string? _pickedDatabase;
     private string? _pickedServer;
     private bool _writingDatabaseList;
+
+    /* The box shows the database Connect opens. When that is not the entered one, it is a pick
+       or the session's database, and what the box held before is kept here and comes back when
+       the name goes. A name the dialog chose itself is only shown, so the one held is still the
+       one to connect through and to save. A name the user picked is theirs, like a typed
+       one. */
+    private string? _heldDatabase;
+    private bool _dialogsChoice;
+
+    /* The user emptied the box, which asks for master and not for the session's database. */
+    private bool _databaseEmptied;
+
+    /* The user typed while a connection was opening, so its answer leaves the box alone. */
+    private bool _typedWhileConnecting;
+
+    /// <summary>The database to connect through and save: the box, unless it only shows the dialog's choice.</summary>
+    private string EnteredDatabase =>
+        _dialogsChoice ? _heldDatabase ?? "" : DatabaseInputBox.Text ?? "";
 
     private sealed record ServerFields(
         int Auth, int Encrypt, bool TrustCert, bool ReadOnly, string Database, string Login, string Password)
@@ -145,13 +165,17 @@ public partial class ConnectionDialog : Window
         {
             if (e.Property == TextBox.TextProperty) DatabaseNameChanged();
         };
-        DatabaseBox.SelectionChanged += DatabaseBox_SelectionChanged;
 
         // The list raises no selection change for the row that is already selected.
         ServerList.Tapped += ServerList_Tapped;
         AddHandler(KeyDownEvent, ServerDropdown_KeyDown, RoutingStrategies.Tunnel);
 
+        // Arrow keys only move through the databases: a click or Enter picks one.
+        DatabaseList.Tapped += DatabaseList_Tapped;
+        AddHandler(KeyDownEvent, DatabaseDropdown_KeyDown, RoutingStrategies.Tunnel);
+
         PopulateSavedServers();
+        ShowDatabaseToBeOpened();
         UpdateConnectEnabled();
     }
 
@@ -295,7 +319,7 @@ public partial class ConnectionDialog : Window
         EncryptBox.SelectedIndex,
         TrustCertBox.IsChecked == true,
         ReadOnlyIntentCheckBox.IsChecked == true,
-        DatabaseInputBox.Text ?? "",
+        EnteredDatabase,
         LoginBox.Text ?? "",
         PasswordBox.Text ?? "");
 
@@ -306,6 +330,8 @@ public partial class ConnectionDialog : Window
         EncryptBox.SelectedIndex = fields.Encrypt;
         TrustCertBox.IsChecked = fields.TrustCert;
         ReadOnlyIntentCheckBox.IsChecked = fields.ReadOnly;
+        _heldDatabase = null;
+        _dialogsChoice = false;
         DatabaseInputBox.Text = fields.Database;
         LoginBox.Text = fields.Login;
         PasswordBox.Text = fields.Password;
@@ -338,6 +364,7 @@ public partial class ConnectionDialog : Window
         {
             _usedServer = null;
             _databaseEntered = false;
+            _databaseEmptied = false;
             WriteFields(next);
             return;
         }
@@ -373,53 +400,110 @@ public partial class ConnectionDialog : Window
             Remember(now.Password, was.Password, _filled.Password));
 
         if (now.Database == was.Database)
+        {
             _databaseEntered = false;
+            _databaseEmptied = false;
+        }
     }
 
     private void ServerNameChanged()
     {
-        // The status line describes the server named in the box, so it goes when the name changes.
-        // A running attempt keeps its own.
         var name = ServerNameBox.Text?.Trim() ?? "";
-        if (!SameName(name, _namedServer) && !_connecting)
-            StatusText.Text = "";
+        var moved = !SameName(name, _namedServer);
         _namedServer = name;
 
-        if (_listedServer != null && !SameName(ServerNameBox.Text?.Trim(), _listedServer))
+        if (moved)
+        {
+            // The status line describes the server named in the box, so it goes when the name
+            // changes. A running attempt keeps its own.
+            if (!_connecting)
+                StatusText.Text = "";
+
+            // A pick or the session's database shown for the other server goes with it.
+            RestoreHeldDatabase();
+        }
+
+        if (_listedServer != null && !SameName(name, _listedServer))
             ClearDatabaseList();
 
         if (!_writingFields)
+        {
             FollowTypedServer();
+            if (moved)
+                ShowDatabaseToBeOpened();
+        }
     }
 
     /// <summary>Drops a database list that came from another server.</summary>
     private void ClearDatabaseList()
     {
         _listedServer = null;
-        WriteDatabaseList(() => DatabaseBox.ItemsSource = null);
-        DatabaseBox.IsEnabled = false;
+        SetDatabaseListAvailable(false);
+        WriteDatabaseList(() => DatabaseList.ItemsSource = null);
         StatusText.Text = "";
     }
 
+    /// <summary>Takes a name the dialog put in the box out again, for what it replaced.</summary>
+    private void RestoreHeldDatabase()
+    {
+        if (_heldDatabase is not { } held) return;
+
+        _heldDatabase = null;
+        _dialogsChoice = false;
+        WriteDatabaseList(() => DatabaseInputBox.Text = held);
+    }
+
+    /// <summary>The session's (or the plan's) database, when it applies to this server.</summary>
+    private string? SessionDatabaseFor(string server) =>
+        _currentServer == null || SameName(server, _currentServer) ? _currentDatabase : null;
+
+    /// <summary>
+    /// Puts in the box what Connect would open when that is not the entered database: the user's
+    /// pick for the server now named, or else the session's database. The session's does not go
+    /// over a name the user typed or a saved one they picked, over a box they emptied, or past
+    /// a list that does not have it.
+    /// </summary>
+    private void ShowDatabaseToBeOpened()
+    {
+        var server = ServerNameBox.Text?.Trim() ?? "";
+        if (_pickedDatabase != null && SameName(server, _pickedServer))
+        {
+            ShowDatabase(_pickedDatabase, picked: true);
+            return;
+        }
+
+        if (_databaseEmptied || (_databaseEntered && !string.IsNullOrWhiteSpace(EnteredDatabase))) return;
+        if (SessionDatabaseFor(server) is not { } current) return;
+        if (DatabaseList.ItemsSource is IEnumerable<string> listed
+            && !listed.Contains(current, StringComparer.OrdinalIgnoreCase)) return;
+
+        ShowDatabase(current, picked: false);
+    }
+
+    private void SetDatabaseListAvailable(bool available)
+    {
+        if (!available)
+            DatabaseDropdown.IsOpen = false;
+        DatabaseDropdownButton.IsEnabled = available;
+        ToolTip.SetTip(DatabaseDropdownButton, available ? null : NoDatabaseListTip);
+    }
+
+    /// <summary>The user typed in the box, which replaces whatever the dialog put there.</summary>
     private void DatabaseNameChanged()
     {
-        if (_writingFields) return;
+        if (_writingFields || _writingDatabaseList) return;
 
         _databaseEntered = true;
-        DropAutomaticDatabase();
+        _databaseEmptied = string.IsNullOrWhiteSpace(DatabaseInputBox.Text);
+        _typedWhileConnecting = _connecting;
+        _heldDatabase = null;
+        _dialogsChoice = false;
+        _pickedDatabase = null;
+        _pickedServer = null;
+        WriteDatabaseList(() => DatabaseList.SelectedIndex = -1);
     }
 
-    /// <summary>Clears the dropdown's selection unless the user made it.</summary>
-    private void DropAutomaticDatabase()
-    {
-        if (SameName(_pickedServer, _listedServer) &&
-            DatabaseBox.SelectedItem?.ToString() == _pickedDatabase)
-            return;
-
-        WriteDatabaseList(() => DatabaseBox.SelectedIndex = -1);
-    }
-
-    /// <summary>Changes the dropdown without the change counting as the user's pick.</summary>
+    /// <summary>Changes the box or the list without the change counting as the user's typing.</summary>
     private void WriteDatabaseList(Action write)
     {
         _writingDatabaseList = true;
@@ -433,12 +517,95 @@ public partial class ConnectionDialog : Window
         }
     }
 
-    private void DatabaseBox_SelectionChanged(object? sender, SelectionChangedEventArgs e)
+    /// <summary>
+    /// Puts a pick or the dialog's choice in the box. A choice the box already holds, in any
+    /// case, leaves the box as it is.
+    /// </summary>
+    private void ShowDatabase(string database, bool picked)
     {
-        if (_writingDatabaseList || DatabaseBox.SelectedItem?.ToString() is not { } database) return;
+        if (!picked && SameName(DatabaseInputBox.Text?.Trim(), database)) return;
+
+        var held = _heldDatabase ?? DatabaseInputBox.Text ?? "";
+        var backToIt = !picked && SameName(held.Trim(), database);
+        _heldDatabase = backToIt ? null : held;
+        _dialogsChoice = !backToIt && !picked;
+        WriteDatabaseList(() => DatabaseInputBox.Text = backToIt ? held : database);
+    }
+
+    private void PickDatabase(string? database)
+    {
+        if (string.IsNullOrEmpty(database)) return;
 
         _pickedDatabase = database;
         _pickedServer = _listedServer;
+        ShowDatabase(database, picked: true);
+    }
+
+    private void DatabaseDropdownButton_Click(object? sender, RoutedEventArgs e)
+    {
+        if (DatabaseDropdown.IsOpen)
+            DatabaseDropdown.IsOpen = false;
+        else
+            OpenDatabaseList();
+    }
+
+    /// <summary>Opens the whole list, on the database in the box when it is one of them.</summary>
+    private void OpenDatabaseList()
+    {
+        if (DatabaseList.ItemsSource is not IEnumerable<string> databases) return;
+
+        var inBox = databases.ToList().FindIndex(d => SameName(d, DatabaseInputBox.Text?.Trim()));
+        DatabaseList.SelectedIndex = Math.Max(inBox, 0);
+
+        DatabaseDropdown.MinWidth = DatabaseGrid.Bounds.Width;
+        DatabaseDropdown.IsOpen = true;
+
+        // The rows exist only once the popup has been laid out.
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!DatabaseDropdown.IsOpen) return;
+            DatabaseList.ScrollIntoView(DatabaseList.SelectedIndex);
+            DatabaseList.ContainerFromIndex(DatabaseList.SelectedIndex)?.Focus();
+        }, DispatcherPriority.Loaded);
+    }
+
+    private void CloseDatabaseList()
+    {
+        DatabaseDropdown.IsOpen = false;
+        DatabaseInputBox.Focus();
+    }
+
+    private void DatabaseList_Tapped(object? sender, TappedEventArgs e)
+    {
+        var row = (e.Source as Avalonia.Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true);
+        if (row == null) return;
+
+        PickDatabase(row.DataContext?.ToString());
+        CloseDatabaseList();
+    }
+
+    /// <summary>
+    /// Down, with or without Alt, opens the database list from the box. Enter and Escape belong
+    /// to the list while it is open.
+    /// </summary>
+    private void DatabaseDropdown_KeyDown(object? sender, KeyEventArgs e)
+    {
+        if (DatabaseDropdown.IsOpen)
+        {
+            if (e.Key is not (Key.Enter or Key.Escape)) return;
+
+            if (e.Key == Key.Enter && DatabaseList.IsKeyboardFocusWithin)
+                PickDatabase(DatabaseList.SelectedItem?.ToString());
+            CloseDatabaseList();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Down && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Alt
+            && (DatabaseInputBox.IsFocused || DatabaseDropdownButton.IsFocused)
+            && DatabaseDropdownButton.IsEnabled)
+        {
+            OpenDatabaseList();
+            e.Handled = true;
+        }
     }
 
     private void ServerList_SelectionChanged(object? sender, SelectionChangedEventArgs e)
@@ -477,7 +644,17 @@ public partial class ConnectionDialog : Window
 
         ApplySavedConnection(saved);
         _databaseEntered = true;
-        DropAutomaticDatabase();
+        _databaseEmptied = false;
+
+        // All of the saved settings were asked for, so an earlier pick for this server goes.
+        if (SameName(_pickedServer, saved.ServerName))
+        {
+            _pickedDatabase = null;
+            _pickedServer = null;
+        }
+
+        WriteDatabaseList(() => DatabaseList.SelectedIndex = -1);
+        ShowDatabaseToBeOpened();
         // Picking closes the list, so the focus moves on.
         FocusFirstNeeded();
     }
@@ -526,13 +703,13 @@ public partial class ConnectionDialog : Window
 
     private async void TestConnection_Click(object? sender, RoutedEventArgs e)
     {
-        // Optional secondary action: validate the settings and fill the Database dropdown so the
+        // Optional secondary action: validate the settings and fill the database list so the
         // user can browse databases before connecting.
         await ConnectAndLoadDatabasesAsync();
     }
 
     /// <summary>
-    /// Opens a connection with the current settings and fills the Database dropdown with the
+    /// Opens a connection with the current settings and fills the database list with the
     /// databases the login can see. Shared by Test Connection and Connect so both take the same
     /// path. Reports progress and failures in StatusText; returns the databases and the one
     /// selected when the connection opened, null when it did not or when another server is in
@@ -549,13 +726,14 @@ public partial class ConnectionDialog : Window
 
         // For Azure SQL DB / JIT access the login often can't open master, so connect
         // through the database the user named (if any) instead of the hardcoded master.
-        var typedDatabase = DatabaseInputBox.Text?.Trim();
+        var typedDatabase = EnteredDatabase.Trim();
         var databaseEntered = _databaseEntered;
         var connectDatabase = string.IsNullOrEmpty(typedDatabase) ? "master" : typedDatabase;
 
         StatusText.Text = ConnectingStatus;
         StatusText.Foreground = StatusBrush("ForegroundBrush", Avalonia.Media.Brushes.White);
         _connecting = true;
+        _typedWhileConnecting = false;
         _usedServer = serverName;
         TestButton.IsEnabled = false;
         UpdateConnectEnabled();
@@ -587,7 +765,7 @@ public partial class ConnectionDialog : Window
         {
             if (LeftServer(serverName)) return null;
             ShowError(ex.Message);
-            DatabaseBox.IsEnabled = false;
+            SetDatabaseListAvailable(false);
             return null;
         }
         finally
@@ -610,11 +788,11 @@ public partial class ConnectionDialog : Window
     }
 
     /// <summary>
-    /// Fills the dropdown and picks the database to show, in order: the user's own pick for this
-    /// server, the initial database when the user typed it or picked a saved server, the
-    /// database a reconnecting session is on (or a plan came from), the initial database, then
-    /// master. The initial database box is a reachability hint for logins that can't open
-    /// master, so a pre-filled one does not outrank the session's own database.
+    /// Fills the list and puts the chosen database in the box, in order: the user's own pick for
+    /// this server, the entered database when the user typed it or picked a saved server, the
+    /// database a reconnecting session is on (or a plan came from), the entered database, then
+    /// master. A saved database is a reachability hint for logins that can't open master, so a
+    /// pre-filled one does not outrank the session's own database.
     /// </summary>
     internal string? SelectPreferredDatabase(
         List<string> databases, string server, string? typedDatabase, bool databaseEntered)
@@ -623,30 +801,45 @@ public partial class ConnectionDialog : Window
         {
             SameName(server, _pickedServer) ? _pickedDatabase : null,
             databaseEntered ? typedDatabase : null,
-            _currentServer == null || SameName(server, _currentServer) ? _currentDatabase : null,
+            databaseEntered && _databaseEmptied ? null : SessionDatabaseFor(server),
             typedDatabase,
             "master",
         };
 
         var index = databases.Count > 0 ? 0 : -1;
-        foreach (var candidate in candidates)
+        var picked = false;
+        var byDefault = true;
+        for (var i = 0; i < candidates.Length; i++)
         {
-            if (string.IsNullOrEmpty(candidate)) continue;
-            var found = databases.FindIndex(d => SameName(d, candidate));
+            if (string.IsNullOrEmpty(candidates[i])) continue;
+            var found = databases.FindIndex(d => SameName(d, candidates[i]));
             if (found < 0) continue;
             index = found;
+            picked = i == 0;
+            byDefault = i == candidates.Length - 1;
             break;
         }
 
         WriteDatabaseList(() =>
         {
-            DatabaseBox.ItemsSource = databases;
-            DatabaseBox.IsEnabled = true;
-            DatabaseBox.SelectedIndex = index;
+            DatabaseList.ItemsSource = databases;
+            DatabaseList.SelectedIndex = index;
         });
         _listedServer = server;
+        SetDatabaseListAvailable(index >= 0);
 
-        return index < 0 ? null : databases[index];
+        if (index < 0) return null;
+
+        // Master by default is what the empty box and its placeholder already say.
+        if (!_typedWhileConnecting)
+        {
+            if (byDefault && SameName(databases[index], "master") && string.IsNullOrWhiteSpace(EnteredDatabase))
+                RestoreHeldDatabase();
+            else
+                ShowDatabase(databases[index], picked);
+        }
+
+        return databases[index];
     }
 
     private async void Connect_Click(object? sender, RoutedEventArgs e)
@@ -659,7 +852,7 @@ public partial class ConnectionDialog : Window
         var connection = BuildServerConnection();
         var login = LoginBox.Text?.Trim() ?? "";
         var password = PasswordBox.Text ?? "";
-        var typedDatabase = DatabaseInputBox.Text?.Trim();
+        var typedDatabase = EnteredDatabase.Trim();
 
         // Single step: connect and enumerate databases here, so Test Connection is never a
         // prerequisite. On failure the message stays in StatusText and the dialog stays open.
@@ -767,7 +960,7 @@ public partial class ConnectionDialog : Window
     private ServerConnection BuildServerConnection()
     {
         var serverName = ServerNameBox.Text?.Trim() ?? "";
-        var databaseName = DatabaseInputBox.Text?.Trim();
+        var databaseName = EnteredDatabase.Trim();
         return new ServerConnection
         {
             // A saved server keeps its id, which is the key its login is stored under.

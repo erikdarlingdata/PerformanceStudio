@@ -6,9 +6,9 @@
                     var warnCount = allWarns.Count(w => w.Severity == "Warning");
                     var infoCount = allWarns.Count(w => w.Severity == "Info");
                 }
-                @if (critCount > 0) { <span class="warn-count-badge critical">@critCount</span> }
-                @if (warnCount > 0) { <span class="warn-count-badge warning">@warnCount</span> }
-                @if (infoCount > 0) { <span class="warn-count-badge info">@infoCount</span> }
+                @if (critCount > 0) { <span class="warn-count-badge critical">@critCount critical</span> }
+                @if (warnCount > 0) { <span class="warn-count-badge warning">@warnCount @(warnCount == 1 ? "warning" : "warnings")</span> }
+                @if (infoCount > 0) { <span class="warn-count-badge info">@infoCount info</span> }
             </h4>
             <div class="warnings-list">
                 @foreach (var w in GetAllWarnings(Stmt)
@@ -25,7 +25,7 @@
                         <span class="warning-type">@w.Type</span>
                         @if (w.IsLegacy)
                         {
-                            <span class="warn-legacy" title="Legacy rule: predates the benefit-scoring framework; content and scoring pending rework">legacy</span>
+                            <span class="warn-legacy" title="Legacy rule: predates the benefit-scoring framework; content and scoring pending rework">Legacy</span>
                         }
                         @if (MetricFormatter.ShowsBenefit(w.MaxBenefitPercent))
                         {

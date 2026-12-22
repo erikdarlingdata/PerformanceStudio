@@ -1,7 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="PlanViewer.App.Controls.ColumnFilterPopup"
-             Width="300">
+             Width="340">
     <Border Background="{DynamicResource BackgroundDarkBrush}"
             BorderBrush="{DynamicResource BorderBrush}"
             BorderThickness="1" CornerRadius="6">
@@ -30,7 +30,7 @@
                 <Button Content="Clear" Width="65" Height="28"
                         Click="ClearButton_Click"
                         Theme="{StaticResource AppButton}"/>
-                <Button Content="Apply" Width="65" Height="28"
+                <Button Content="Apply Filter" Height="28"
                         Click="ApplyButton_Click"
                         Theme="{StaticResource AppButton}"/>
             </StackPanel>

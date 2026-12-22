@@ -92,7 +92,7 @@ public class WebViewerIssue882Tests
         Assert.False(PlanViewFormat.HasPlanNodeId(root));
 
         Assert.Equal($"{child.PhysicalOp} (Node {child.NodeId})", PlanViewFormat.BuildTooltip(child).Split('\n')[0]);
-        Assert.StartsWith($"Node {child.NodeId} \u00b7 Cost: ", PlanViewFormat.PanelSubtitle(child));
+        Assert.StartsWith($"Node {child.NodeId}, cost ", PlanViewFormat.PanelSubtitle(child));
     }
 
     [Fact]

@@ -107,7 +107,7 @@ public partial class QueryStoreHistoryControl : UserControl
 		new DateTime(9999, 12, 31, 0, 0, 0, DateTimeKind.Utc));
 
 	/// <summary>
-	/// The range the lit button asks for. Full History is all the store keeps, not the slicer's
+	/// The range the selected segment asks for. Full History is all the store keeps, not the slicer's
 	/// default history length. Null is Range Period with no slicer range to take, which reads that
 	/// length.
 	/// </summary>
@@ -121,8 +121,8 @@ public partial class QueryStoreHistoryControl : UserControl
 	}
 
 	/// <summary>
-	/// After a load that did not finish, lights the button of the range still on screen, which also
-	/// lets the user press the other one again. Only the running load does this: one that a newer
+	/// After a load that did not finish, selects the segment of the range still on screen, which also
+	/// lets the user choose the other one again. Only the running load does this: one that a newer
 	/// load replaced, or that a detach cut off, leaves the range the user asked for.
 	/// </summary>
 	private void ReturnToShownRange(CancellationTokenSource load)
@@ -131,7 +131,7 @@ public partial class QueryStoreHistoryControl : UserControl
 			return;
 
 		_useFullHistory = shown;
-		UpdateRangeButtons();
+		ShowChosenRange();
 	}
 
 	/// <summary>
@@ -252,7 +252,7 @@ public partial class QueryStoreHistoryControl : UserControl
 	/// </summary>
 	internal static string FormatHistoryStatus(int intervals, int plans, long totalExecutions, DateTime first, DateTime last) =>
 		$"{intervals} {(intervals == 1 ? "interval" : "intervals")}, {plans} {(plans == 1 ? "plan" : "plans")}, " +
-		$"{totalExecutions:N0} total {(totalExecutions == 1 ? "execution" : "executions")} | " +
-		$"{first.ToString("MM/dd HH:mm", TimeDisplayHelper.Culture)} to {last.ToString("MM/dd HH:mm", TimeDisplayHelper.Culture)}";
+		$"{totalExecutions:N0} total {(totalExecutions == 1 ? "execution" : "executions")} " +
+		$"from {first.ToString("MM/dd HH:mm", TimeDisplayHelper.Culture)} to {last.ToString("MM/dd HH:mm", TimeDisplayHelper.Culture)}";
 
 }

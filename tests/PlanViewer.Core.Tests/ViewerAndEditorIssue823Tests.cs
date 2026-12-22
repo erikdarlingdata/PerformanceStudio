@@ -132,9 +132,9 @@ public class ViewerAndEditorIssue823Tests
     }
 
     [Theory]
-    [InlineData(false, "This statement did not run")]
-    [InlineData(true, "No wait stats in this plan")]
-    public void TheViewerWordsAStatementWithoutFiguresInAnActualPlan(bool noQueryPlan, string expected)
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheViewerSaysWhenAStatementInAnActualPlanDidNotRun(bool noQueryPlan)
     {
         var added = noQueryPlan
             ? Assign
@@ -149,7 +149,10 @@ public class ViewerAndEditorIssue823Tests
 
             Select(viewer, statement);
 
-            Assert.Equal(expected, Named<TextBlock>(viewer, "WaitStatsEmpty").Text);
+            // One with no query plan may well have run, so its card is hidden and says nothing.
+            Assert.Equal(!noQueryPlan, Named<Border>(viewer, "WaitStatsCard").IsVisible);
+            if (!noQueryPlan)
+                Assert.Equal("This statement did not run", Named<TextBlock>(viewer, "WaitStatsEmpty").Text);
         });
     }
 
@@ -174,21 +177,21 @@ public class ViewerAndEditorIssue823Tests
         {
             var viewer = Show(Load(Xml("convert_implicit_plan.sqlplan")), 1400);
 
+            Assert.True(Named<Border>(viewer, "WaitStatsCard").IsVisible);
             Assert.Equal("No waits recorded", Named<TextBlock>(viewer, "WaitStatsEmpty").Text);
             Assert.Contains("No waits recorded",
                 HtmlExporter.Export(ResultMapper.Map(viewer.CurrentPlan!, "test"), ""));
         });
     }
 
-    /* The export leaves the card out of an estimated plan; the app's card is always there. */
     [Fact]
-    public void TheViewerSaysAnEstimatedPlanHasNoWaitStats()
+    public void TheViewerHidesTheWaitStatsCardOfAnEstimatedPlan()
     {
         HeadlessUi.Run(() =>
         {
             var viewer = Show(Load(Xml("rid_lookup_plan.sqlplan")), 1400);
 
-            Assert.Equal("Estimated plan: no wait stats", Named<TextBlock>(viewer, "WaitStatsEmpty").Text);
+            Assert.False(Named<Border>(viewer, "WaitStatsCard").IsVisible);
         });
     }
 

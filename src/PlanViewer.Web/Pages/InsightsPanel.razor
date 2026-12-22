@@ -109,11 +109,11 @@
         </div>
 
         @* Missing Indexes *@
-        <div class="insight-card indexes @(Stmt.MissingIndexes.Count > 0 ? "has-items" : "")">
-            <h4>Missing Indexes <span class="insight-count">@Stmt.MissingIndexes.Count</span></h4>
-            <div class="insight-body">
-                @if (Stmt.MissingIndexes.Count > 0)
-                {
+        @if (Stmt.MissingIndexes.Count > 0)
+        {
+            <div class="insight-card indexes">
+                <h4>Missing Indexes <span class="insight-count">@Stmt.MissingIndexes.Count</span></h4>
+                <div class="insight-body">
                     @foreach (var mi in Stmt.MissingIndexes)
                     {
                         <div class="mi-item">
@@ -122,20 +122,16 @@
                             <pre class="mi-create">@mi.CreateStatement</pre>
                         </div>
                     }
-                }
-                else
-                {
-                    <div class="insight-empty">No missing index suggestions</div>
-                }
+                </div>
             </div>
-        </div>
+        }
 
         @* Parameters *@
-        <div class="insight-card params @(Stmt.Parameters.Count > 0 ? "has-items" : "")">
-            <h4>Parameters <span class="insight-count">@Stmt.Parameters.Count</span></h4>
-            <div class="insight-body">
-                @if (Stmt.Parameters.Count > 0)
-                {
+        @if (Stmt.Parameters.Count > 0)
+        {
+            <div class="insight-card params">
+                <h4>Parameters <span class="insight-count">@Stmt.Parameters.Count</span></h4>
+                <div class="insight-body">
                     <table class="params-table">
                         <thead>
                             <tr>
@@ -163,52 +159,51 @@
                             }
                         </tbody>
                     </table>
-                }
-                else
-                {
-                    <div class="insight-empty">No parameters</div>
-                }
+                </div>
             </div>
-        </div>
+        }
 
-        @* Wait Stats — collapsible (#215 E12): default-closed so it doesn't push improvement items below the fold *@
-        <details class="insight-card waits @(Stmt.WaitStats.Count > 0 ? "has-items" : "")">
-            <summary>Wait Stats
-                @if (Stmt.WaitStats.Count > 0)
-                {
-                    <span class="insight-count">@Stmt.WaitStats.Sum(w => w.WaitTimeMs).ToString("N0") ms</span>
-                }
-            </summary>
-            <div class="insight-body">
-                @if (Stmt.WaitStats.Count > 0)
-                {
-                    var maxWait = Stmt.WaitStats.Max(w => w.WaitTimeMs);
-                    var benefitLookup = Stmt.WaitBenefits.ToDictionary(wb => wb.WaitType, wb => wb.MaxBenefitPercent, StringComparer.OrdinalIgnoreCase);
-                    @foreach (var w in Stmt.WaitStats.OrderByDescending(w => w.WaitTimeMs))
+        @* Wait Stats — collapsible (#215 E12): default-closed so it doesn't push improvement items below the fold. An estimated plan never has waits, so it gets no card. *@
+        @if (!isEstimatedRuntime || Stmt.WaitStats.Count > 0)
+        {
+            <details class="insight-card waits @(Stmt.WaitStats.Count > 0 ? "has-items" : "")">
+                <summary>Wait Stats
+                    @if (Stmt.WaitStats.Count > 0)
                     {
-                        var barPct = maxWait > 0 ? (double)w.WaitTimeMs / maxWait * 100 : 0;
-                        benefitLookup.TryGetValue(w.WaitType, out var benefitPct);
-                        <div class="wait-row">
-                            <span class="wait-type">@w.WaitType</span>
-                            <div class="wait-bar-container">
-                                <div class="wait-bar" style="width: @barPct.ToString("F0")%"></div>
-                            </div>
-                            <span class="wait-ms">
-                                @w.WaitTimeMs.ToString("N0") ms
-                                @if (benefitPct > 0)
-                                {
-                                    <span class="wait-benefit">up to @(benefitPct >= 100 ? benefitPct.ToString("N0") : benefitPct.ToString("N1"))%</span>
-                                }
-                            </span>
-                        </div>
+                        <span class="insight-count">@Stmt.WaitStats.Sum(w => w.WaitTimeMs).ToString("N0") ms</span>
                     }
-                }
-                else
-                {
-                    <div class="insight-empty">@(isEstimatedRuntime ? "Estimated plan: no wait stats" : Stmt.QueryTime != null ? "No waits recorded" : "No wait stats in this plan")</div>
-                }
-            </div>
-        </details>
+                </summary>
+                <div class="insight-body">
+                    @if (Stmt.WaitStats.Count > 0)
+                    {
+                        var maxWait = Stmt.WaitStats.Max(w => w.WaitTimeMs);
+                        var benefitLookup = Stmt.WaitBenefits.ToDictionary(wb => wb.WaitType, wb => wb.MaxBenefitPercent, StringComparer.OrdinalIgnoreCase);
+                        @foreach (var w in Stmt.WaitStats.OrderByDescending(w => w.WaitTimeMs))
+                        {
+                            var barPct = maxWait > 0 ? (double)w.WaitTimeMs / maxWait * 100 : 0;
+                            benefitLookup.TryGetValue(w.WaitType, out var benefitPct);
+                            <div class="wait-row">
+                                <span class="wait-type">@w.WaitType</span>
+                                <div class="wait-bar-container">
+                                    <div class="wait-bar" style="width: @barPct.ToString("F0")%"></div>
+                                </div>
+                                <span class="wait-ms">
+                                    @w.WaitTimeMs.ToString("N0") ms
+                                    @if (benefitPct > 0)
+                                    {
+                                        <span class="wait-benefit">up to @(benefitPct >= 100 ? benefitPct.ToString("N0") : benefitPct.ToString("N1"))%</span>
+                                    }
+                                </span>
+                            </div>
+                        }
+                    }
+                    else
+                    {
+                        <div class="insight-empty">@(Stmt.QueryTime != null ? "No waits recorded" : "No wait stats in this plan")</div>
+                    }
+                </div>
+            </details>
+        }
     </div>
 
 @code {

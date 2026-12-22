@@ -423,7 +423,6 @@ public class ConnectionDialogKeysAndStartTests
     [Theory]
     [InlineData("AuthTypeBox")]
     [InlineData("EncryptBox")]
-    [InlineData("DatabaseBox")]
     public void EnterAndEscapeInAnOpenDropDownStayThere(string name)
     {
         WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
@@ -531,37 +530,131 @@ public class ConnectionDialogKeysAndStartTests
                 Assert.True(button.Bounds.Height >= 30, $"{name} is {button.Bounds.Height} high");
             }
 
-            // Database leaves the status all the room it does not use, in whole lines (#970).
+            // The status has all the room above the buttons, in whole lines (#970).
             Assert.Equal(0, scroll.Viewport.Height % WholeLines.LineHeight, 3);
-            var database = dialog.FindControl<ComboBox>("DatabaseBox")!;
-            var databaseBottom = database.TranslatePoint(new Point(0, database.Bounds.Height), dialog)!.Value.Y;
+            var statusBottom = scroll.TranslatePoint(new Point(0, scroll.Bounds.Height), dialog)!.Value.Y;
             var connectTop = dialog.FindControl<Button>("ConnectButton")!.TranslatePoint(default, dialog)!.Value.Y;
-            var spare = connectTop - databaseBottom - 12;
-            Assert.True(spare >= -0.5 && spare < WholeLines.LineHeight, $"{spare} left unused under the Database list");
+            var spare = connectTop - statusBottom - 12;
+            Assert.True(spare >= -0.5 && spare < WholeLines.LineHeight, $"{spare} left unused under the status");
 
             status.SelectAll();
             Assert.Equal(message, status.SelectedText);
         });
     }
 
-    /// <summary>Database is under Test Connection on screen, so Tab reaches it before the buttons.</summary>
+    /// <summary>Database is above Test Connection on screen, so Tab reaches it first.</summary>
     [Fact]
-    public void TabFromTestConnectionGoesToDatabaseBeforeTheButtons()
+    public void TabGoesFromDatabaseToItsListButtonThenTestConnection()
     {
         WithDialog(new InMemoryCredentialService(), [Windows("alpha")], dialog =>
         {
             var test = dialog.FindControl<Button>("TestButton")!;
-            var database = dialog.FindControl<ComboBox>("DatabaseBox")!;
             Press(test);
             dialog.UpdateLayout();
-            Assert.True(database.IsEnabled);
-            Assert.True(test.Focus());
+            Assert.True(Box(dialog, "DatabaseInputBox").Focus());
 
-            // The status text takes a stop of its own on the way.
+            Key(dialog, PhysicalKey.Tab);
+            Assert.Same(dialog.FindControl<Button>("DatabaseDropdownButton"), dialog.FocusManager!.GetFocusedElement());
+            Key(dialog, PhysicalKey.Tab);
+            Assert.Same(test, dialog.FocusManager!.GetFocusedElement());
             Key(dialog, PhysicalKey.Tab);
             Assert.Same(dialog.FindControl<SelectableTextBlock>("StatusText"), dialog.FocusManager!.GetFocusedElement());
-            Key(dialog, PhysicalKey.Tab);
-            Assert.Same(database, dialog.FocusManager!.GetFocusedElement());
+        });
+    }
+
+    [Theory]
+    [InlineData(RawInputModifiers.None)]
+    [InlineData(RawInputModifiers.Alt)]
+    public void DownOpensTheWholeDatabaseListWithTextInTheBox(RawInputModifiers modifiers)
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
+        {
+            var popup = dialog.FindControl<Popup>("DatabaseDropdown")!;
+            var list = dialog.FindControl<ListBox>("DatabaseList")!;
+            var box = Box(dialog, "DatabaseInputBox");
+            Press(dialog.FindControl<Button>("TestButton")!);
+            box.Text = "Oth";
+            box.Focus();
+
+            dialog.KeyPressQwerty(PhysicalKey.ArrowDown, modifiers);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.True(popup.IsOpen);
+            Assert.Equal(["master", "Other"], list.Items.Cast<string>());
+            Assert.Equal("Oth", box.Text);
+        });
+    }
+
+    [Fact]
+    public void EnterPicksFromTheOpenDatabaseListAndDoesNotConnect()
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
+        {
+            var popup = dialog.FindControl<Popup>("DatabaseDropdown")!;
+            var box = Box(dialog, "DatabaseInputBox");
+            Press(dialog.FindControl<Button>("TestButton")!);
+            box.Focus();
+            Key(dialog, PhysicalKey.ArrowDown);
+            var list = dialog.FindControl<ListBox>("DatabaseList")!;
+            var row = (Control)list.ContainerFromIndex(0)!;
+            Assert.True(row.IsFocused);
+
+            // Arrow keys move through the list without choosing.
+            Key(TopLevel.GetTopLevel(row)!, PhysicalKey.ArrowDown);
+            Assert.True(popup.IsOpen);
+            Assert.Equal("", box.Text);
+            Key(TopLevel.GetTopLevel(row)!, PhysicalKey.Enter);
+
+            Assert.False(popup.IsOpen);
+            Assert.Equal("Other", box.Text);
+            Assert.True(dialog.IsVisible);
+            Assert.Null(dialog.ResultConnection);
+            Assert.True(box.IsFocused);
+        });
+    }
+
+    [Fact]
+    public void EscapeClosesTheDatabaseListAndNotTheDialog()
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
+        {
+            var popup = dialog.FindControl<Popup>("DatabaseDropdown")!;
+            var box = Box(dialog, "DatabaseInputBox");
+            Press(dialog.FindControl<Button>("TestButton")!);
+            box.Text = "typed";
+            box.Focus();
+            Key(dialog, PhysicalKey.ArrowDown);
+            var list = dialog.FindControl<ListBox>("DatabaseList")!;
+            var row = (Control)list.ContainerFromIndex(0)!;
+
+            Key(TopLevel.GetTopLevel(row)!, PhysicalKey.Escape);
+
+            Assert.False(popup.IsOpen);
+            Assert.True(dialog.IsVisible);
+            Assert.Null(dialog.ResultConnection);
+            Assert.Equal("typed", box.Text);
+        });
+    }
+
+    [Fact]
+    public void ClickingADatabasePicksIt()
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
+        {
+            var popup = dialog.FindControl<Popup>("DatabaseDropdown")!;
+            Press(dialog.FindControl<Button>("TestButton")!);
+            Press(dialog.FindControl<Button>("DatabaseDropdownButton")!);
+            var list = dialog.FindControl<ListBox>("DatabaseList")!;
+            var row = (Control)list.ContainerFromIndex(1)!;
+            var host = TopLevel.GetTopLevel(row)!;
+            var at = row.TranslatePoint(new Point(row.Bounds.Width / 2, row.Bounds.Height / 2), host)!.Value;
+
+            host.MouseDown(at, MouseButton.Left);
+            host.MouseUp(at, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.False(popup.IsOpen);
+            Assert.Equal("Other", Box(dialog, "DatabaseInputBox").Text);
         });
     }
 
@@ -716,7 +809,7 @@ public class ConnectionDialogKeysAndStartTests
         WithDialog(new InMemoryCredentialService(), [Windows("alpha")], dialog =>
         {
             List<string> databases = ["master", "model", "Other"];
-            var picker = dialog.FindControl<ComboBox>("DatabaseBox")!;
+            var picker = dialog.FindControl<ListBox>("DatabaseList")!;
             dialog.SelectPreferredDatabase(databases, "alpha", null, false);
 
             var broken = true;
@@ -737,12 +830,17 @@ public class ConnectionDialogKeysAndStartTests
 
             // No list the dialog writes comes in between: one that did not throw would reset the flag.
             picker.ItemsSource ??= databases;
-            picker.SelectedIndex = -1;
+            dialog.FindControl<Button>("DatabaseDropdownButton")!.IsEnabled = true;
+            Press(dialog.FindControl<Button>("DatabaseDropdownButton")!);
             picker.SelectedItem = "model";
-            // Typing a database name drops every selection but the user's own pick.
-            Box(dialog, "DatabaseInputBox").Text = "Elsewhere";
+            var row = (Control)picker.ContainerFromItem("model")!;
+            row.Focus();
+            Key(TopLevel.GetTopLevel(row)!, PhysicalKey.Enter);
 
-            Assert.Equal("model", picker.SelectedItem);
+            Assert.Equal("model", Box(dialog, "DatabaseInputBox").Text);
+            // Typing still counts as typing, and takes the highlight off the list.
+            Box(dialog, "DatabaseInputBox").Text = "Elsewhere";
+            Assert.Null(picker.SelectedItem);
         });
     }
 

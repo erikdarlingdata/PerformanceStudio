@@ -234,7 +234,25 @@ public partial class QueryStoreGridControl : UserControl
         if (_refusedPickReason is not { } reason)
             return;
         _refusedPickReason = null;
-        StatusText.Text = $"{reason} | {StatusText.Text}";
+        var parts = PartsOf(StatusText.Text ?? "");
+        parts.Insert(0, reason);
+        StatusText.Text = JoinStatus(parts);
+    }
+
+    /* The parts of the last status made here: what was found, a refused pick's reason, the notes of
+       failed wait reads. Kept apart so that a note can be taken out again. */
+    private List<string> _statusParts = new();
+
+    /// <summary>The parts of <paramref name="said"/>. A status written over the joined one is a single part.</summary>
+    private List<string> PartsOf(string said) =>
+        said.Length == 0 ? new()
+        : said == StatusLine.Sentences(_statusParts) ? new(_statusParts)
+        : new() { said };
+
+    private string JoinStatus(List<string> parts)
+    {
+        _statusParts = parts;
+        return StatusLine.Sentences(parts);
     }
 
     /// <summary>
@@ -459,25 +477,20 @@ public partial class QueryStoreGridControl : UserControl
             $"{reading} could not be {(reading == WaitProfilesBuild ? "built" : "read")}: {failure}";
 
         var checking = StatusText.Text == CheckingStatus;
-        var said = (checking ? _statusBeforeCheck : StatusText.Text) ?? "";
+        var parts = PartsOf((checking ? _statusBeforeCheck : StatusText.Text) ?? "");
 
         if (_failedWaitReads.Remove(reading, out var earlier))
-        {
-            var stale = Note(reading, earlier);
-            said = said == stale
-                ? ""
-                : said.Replace($" | {stale}", "", StringComparison.Ordinal)
-                    .Replace($"{stale} | ", "", StringComparison.Ordinal);
-        }
+            parts.Remove(Note(reading, earlier));
 
         if (failure is not null)
         {
             _failedWaitReads[reading] = failure;
             var note = Note(reading, failure);
-            if (!said.Contains(note, StringComparison.Ordinal))
-                said = said.Length == 0 ? note : $"{said} | {note}";
+            if (!parts.Contains(note))
+                parts.Add(note);
         }
 
+        var said = JoinStatus(parts);
         if (checking)
             _statusBeforeCheck = said;
         else
