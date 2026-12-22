@@ -18,7 +18,7 @@
                                VerticalAlignment="Center" Margin="6,0,0,0"
                                TextTrimming="CharacterEllipsis" ClipToBounds="True"/>
                     <TextBlock x:Name="RangeLabel" Text=""
-                               FontSize="11" FontFamily="Cascadia Mono,Consolas,monospace"
+                               FontSize="11" FontFeatures="+tnum"
                                Foreground="{DynamicResource SlicerLabelBrush}"
                                VerticalAlignment="Center" Margin="12,0,0,0"
                                TextTrimming="CharacterEllipsis"/>
@@ -96,7 +96,7 @@
                                 <Button Content="Cancel" Width="70" Height="28" Padding="0"
                                         HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                                         Click="PopupCancel_Click"/>
-                                <Button x:Name="PopupApplyButton" Content="Apply" Width="70" Height="28" Padding="0"
+                                <Button x:Name="PopupApplyButton" Content="Set Time Range" Height="28" Padding="12,0"
                                         HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                                         Click="PopupApply_Click"/>
                             </StackPanel>

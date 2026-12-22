@@ -167,7 +167,7 @@ public class QueryStoreGroupTotalsTests
                 others.SetException(new InvalidOperationException("Timeout expired."));
                 Pump();
 
-                Assert.Equal($"{count} | The waits of the groups could not be read: Timeout expired.", Status(grid));
+                Assert.Equal($"{count}. The waits of the groups could not be read: Timeout expired.", Status(grid));
                 Assert.Equal(0.5, Leaf(mid, 1).WaitProfile!.GrandTotalRatio, 9);
                 Assert.Null(mid.WaitProfile);
                 Assert.Null(root.WaitProfile);
@@ -199,7 +199,7 @@ public class QueryStoreGroupTotalsTests
                 leaves.SetException(new InvalidOperationException("Timeout expired."));
                 Pump();
 
-                Assert.Equal($"{count} | Wait stats could not be read: Timeout expired.", Status(grid));
+                Assert.Equal($"{count}. Wait stats could not be read: Timeout expired.", Status(grid));
                 Assert.Equal(1, calls);
                 Assert.Null(Leaf(mid, 1).WaitProfile);
                 Assert.Null(mid.WaitProfile);

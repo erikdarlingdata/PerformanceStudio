@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -48,6 +50,21 @@ public sealed class StatusLine : Border
             AllowAutoHide = false,
             Content = _text,
         };
+    }
+
+    /// <summary>
+    /// The parts of a status, each a sentence, with a space between them. A part that stands alone
+    /// is left as it was written.
+    /// </summary>
+    internal static string Sentences(IReadOnlyList<string> parts) =>
+        parts.Count == 1 ? parts[0] : string.Join(" ", parts.Select(Sentence));
+
+    private static string Sentence(string part)
+    {
+        var said = part.TrimEnd();
+        return said.EndsWith('.') || said.EndsWith('!') || said.EndsWith('?') || said.EndsWith('…')
+            ? said
+            : said + ".";
     }
 
     /// <summary>Watches a status, and takes over from it when its message does not fit.</summary>
