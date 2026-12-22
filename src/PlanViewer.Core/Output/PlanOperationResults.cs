@@ -227,6 +227,18 @@ public sealed class ExpensiveOperatorItem
     [JsonPropertyName("physical_reads")]
     public long? PhysicalReads { get; init; }
 
+    [JsonPropertyName("read_aheads")]
+    public long? ReadAheads { get; init; }
+
+    [JsonPropertyName("lob_logical_reads")]
+    public long? LobLogicalReads { get; init; }
+
+    [JsonPropertyName("lob_physical_reads")]
+    public long? LobPhysicalReads { get; init; }
+
+    [JsonPropertyName("lob_read_aheads")]
+    public long? LobReadAheads { get; init; }
+
     [JsonPropertyName("object_name")]
     public string? ObjectName { get; init; }
 

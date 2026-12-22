@@ -179,7 +179,8 @@ public sealed class ComparisonStatement
 /// <summary>
 /// The one-line answer to "which plan is better", when there is an honest one. Null on the result
 /// when there is not — two plans with no runtime and no cost between them get no verdict rather
-/// than a manufactured one.
+/// than a manufactured one. So do two whose estimated cost goes against the elapsed time of the
+/// statements both plans timed.
 /// </summary>
 public sealed class ComparisonVerdict
 {

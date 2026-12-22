@@ -90,12 +90,12 @@ public static class TextFormatter
             {
                 var pctUsed = stmt.MemoryGrant.GrantedKB > 0
                     ? (double)stmt.MemoryGrant.MaxUsedKB / stmt.MemoryGrant.GrantedKB * 100 : 0;
-                var pctContext = "";
-                if (result.ServerContext?.MaxServerMemoryMB > 0)
-                {
-                    var grantedMB = stmt.MemoryGrant.GrantedKB / 1024.0;
-                    pctContext = string.Create(provider, $", {grantedMB / result.ServerContext.MaxServerMemoryMB * 100:N1}% of max server memory");
-                }
+                var share = result.ServerContext is { } server
+                    ? MetricFormatter.FormatGrantShare(
+                        stmt.MemoryGrant.GrantedKB, server.MaxServerMemoryMB, server.PhysicalMemoryMB,
+                        server.IsAzure, provider)
+                    : null;
+                var pctContext = share == null ? "" : $", {share}";
                 writer.WriteLine(string.Create(provider, $"Memory grant: {FormatMemoryGrantKB(stmt.MemoryGrant.GrantedKB, provider)} granted, {FormatMemoryGrantKB(stmt.MemoryGrant.MaxUsedKB, provider)} used ({pctUsed:N0}% utilized{pctContext})"));
             }
 
@@ -148,6 +148,14 @@ public static class TextFormatter
                             details.Add(string.Create(provider, $"{n.ActualLogicalReads:N0} logical reads"));
                         if (n.ActualPhysicalReads > 0)
                             details.Add(string.Create(provider, $"{n.ActualPhysicalReads:N0} physical reads"));
+                        if (n.ActualReadAheads > 0)
+                            details.Add(string.Create(provider, $"{n.ActualReadAheads:N0} read-ahead reads"));
+                        if (n.ActualLobLogicalReads > 0)
+                            details.Add(string.Create(provider, $"{n.ActualLobLogicalReads:N0} LOB logical reads"));
+                        if (n.ActualLobPhysicalReads > 0)
+                            details.Add(string.Create(provider, $"{n.ActualLobPhysicalReads:N0} LOB physical reads"));
+                        if (n.ActualLobReadAheads > 0)
+                            details.Add(string.Create(provider, $"{n.ActualLobReadAheads:N0} LOB read-ahead reads"));
                         if (details.Count > 0)
                             writer.WriteLine($"    {string.Join(", ", details)}");
                     }
@@ -445,8 +453,8 @@ public static class TextFormatter
     /// <summary>
     /// Formats a memory value given in KB to a human-readable string.
     /// Under 1,024 KB: show KB (e.g., "512 KB").
-    /// 1,024 KB to 1,048,576 KB: show MB with 1 decimal (e.g., "533.3 MB").
-    /// Over 1,048,576 KB: show GB with 2 decimals (e.g., "2.14 GB").
+    /// 1,024 KB to 1,048,524 KB: show MB with 1 decimal (e.g., "533.3 MB").
+    /// From 1,048,525 KB: show GB with 2 decimals (e.g., "2.14 GB").
     /// </summary>
     public static string FormatMemoryGrantKB(long kb, IFormatProvider? provider = null)
     {
@@ -457,7 +465,8 @@ public static class TextFormatter
 
         if (kb < 1024)
             return kb.ToString("N0", provider) + " KB";
-        if (kb < 1024 * 1024)
+        // From 1,048,525 KB one decimal of a megabyte rounds to "1,024.0", so those are a gigabyte.
+        if (kb < 1_048_525)
             return (kb / 1024.0).ToString("N1", provider) + " MB";
         return (kb / (1024.0 * 1024.0)).ToString("N2", provider) + " GB";
     }

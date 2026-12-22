@@ -118,12 +118,7 @@ public static class PlanViewFormat
         return HasPlanNodeId(node) ? $"Node {node.NodeId} \u00b7 {cost}" : cost;
     }
 
-    public static string FormatKB(long kb)
-    {
-        if (kb < 1024) return $"{kb:N0} KB";
-        if (kb < 1024 * 1024) return $"{kb / 1024.0:N1} MB";
-        return $"{kb / (1024.0 * 1024.0):N2} GB";
-    }
+    public static string FormatKB(long kb) => TextFormatter.FormatMemoryGrantKB(kb);
 
     public static string FormatMs(long ms)
     {
@@ -214,6 +209,10 @@ public static class PlanViewFormat
                 parts.Add($"Estimated rows per execution: {MetricFormatter.FormatEstimatedRows(node.EstimateRows)}");
             if (node.ActualLogicalReads > 0) parts.Add($"Logical reads: {node.ActualLogicalReads:N0}");
             if (node.ActualPhysicalReads > 0) parts.Add($"Physical reads: {node.ActualPhysicalReads:N0}");
+            if (node.ActualReadAheads > 0) parts.Add($"Read-ahead reads: {node.ActualReadAheads:N0}");
+            if (node.ActualLobLogicalReads > 0) parts.Add($"LOB logical reads: {node.ActualLobLogicalReads:N0}");
+            if (node.ActualLobPhysicalReads > 0) parts.Add($"LOB physical reads: {node.ActualLobPhysicalReads:N0}");
+            if (node.ActualLobReadAheads > 0) parts.Add($"LOB read-ahead reads: {node.ActualLobReadAheads:N0}");
         }
         else
         {

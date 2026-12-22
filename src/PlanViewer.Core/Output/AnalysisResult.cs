@@ -574,6 +574,22 @@ public class OperatorResult
     [JsonPropertyName("actual_physical_reads")]
     public long? ActualPhysicalReads { get; set; }
 
+    /// <summary>Pages read ahead of the operator asking for them. They came from disk, and
+    /// <see cref="ActualPhysicalReads"/> does not count them.</summary>
+    [JsonPropertyName("actual_read_aheads")]
+    public long? ActualReadAheads { get; set; }
+
+    /// <summary>Reads of large object pages, which the three figures above do not count. A
+    /// columnstore scan reads its segments this way, so all of its reads can be here.</summary>
+    [JsonPropertyName("actual_lob_logical_reads")]
+    public long? ActualLobLogicalReads { get; set; }
+
+    [JsonPropertyName("actual_lob_physical_reads")]
+    public long? ActualLobPhysicalReads { get; set; }
+
+    [JsonPropertyName("actual_lob_read_aheads")]
+    public long? ActualLobReadAheads { get; set; }
+
     // Warnings on this operator
     [JsonPropertyName("warnings")]
     public List<WarningResult> Warnings { get; set; } = new();
