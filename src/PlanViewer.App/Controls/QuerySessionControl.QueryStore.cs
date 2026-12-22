@@ -162,7 +162,7 @@ public partial class QuerySessionControl : UserControl
     /// check that comes before it in both callers.
     /// </summary>
     internal QueryStoreGridControl NewQueryStoreGrid(string database, List<string> databases, bool supportsWaitStats) =>
-        new(_serverConnection!, _credentialService, _serverOffset, database, databases, supportsWaitStats);
+        new(_serverConnection!, _sessionCredentials, _serverOffset, database, databases, supportsWaitStats);
 
     /// <summary>
     /// Puts a Query Store grid into the strip as a document and shows it.
@@ -233,7 +233,7 @@ public partial class QuerySessionControl : UserControl
         {
             try
             {
-                var connStr = _serverConnection!.GetConnectionString(_credentialService, _selectedDatabase!);
+                var connStr = _serverConnection!.GetConnectionString(_sessionCredentials, _selectedDatabase!);
                 supportsWaitStats = await QueryStoreService.IsWaitStatsCaptureEnabledAsync(connStr);
             }
             catch

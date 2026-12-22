@@ -51,7 +51,7 @@ public partial class QuerySessionControl : UserControl
         viewer.ConnectionString = sourceDatabase != null && _serverConnection != null
             ? TryBuildConnectionString(_serverConnection, sourceDatabase)
             : _connectionString;
-        viewer.SetConnectionServices(_credentialService, _connectionStore);
+        viewer.SetConnectionServices(_sessionCredentials, _connectionStore);
         if (_serverConnection != null)
             viewer.SetConnectionStatus(_serverConnection.ServerName, sourceDatabase ?? _selectedDatabase);
     }

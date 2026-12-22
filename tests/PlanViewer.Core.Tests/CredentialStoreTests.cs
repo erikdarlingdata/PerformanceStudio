@@ -48,6 +48,17 @@ public sealed class CredentialStoreTests
     }
 
     [Fact]
+    public void AKeychainAddThatFailsPutsTheEarlierLoginBack()
+    {
+        var keychain = new FakeKeychain(("sa", "one")) { AddsToRefuse = 1 };
+        var service = new KeychainCredentialService(keychain.Run);
+
+        Assert.False(service.SaveCredential("srv", "app", "two"));
+
+        Assert.Equal([("sa", "one")], keychain.Items);
+    }
+
+    [Fact]
     public void TheInMemoryStoreIsOneForTheProcess()
     {
         CredentialServiceFactory.ForgetProcessStore();
@@ -71,6 +82,8 @@ public sealed class CredentialStoreTests
 
         public bool RefuseDelete { get; init; }
 
+        public int AddsToRefuse { get; set; }
+
         public (int ExitCode, string StdOut, string StdErr) Run(string[] args, string? stdin)
         {
             if (stdin != null)
@@ -85,6 +98,9 @@ public sealed class CredentialStoreTests
                 case "delete-generic-password" when Items.Count > 0 && !RefuseDelete:
                     Items.RemoveAt(0);
                     return (0, "", "");
+                case "add-generic-password" when AddsToRefuse > 0:
+                    AddsToRefuse--;
+                    return (1, "", "");
                 case "add-generic-password":
                     var item = (Option("-a"), Encoding.UTF8.GetString(Convert.FromHexString(Option("-X"))));
                     var same = Items.FindIndex(i => i.Account == item.Item1);

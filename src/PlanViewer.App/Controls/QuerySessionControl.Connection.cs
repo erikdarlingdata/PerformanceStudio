@@ -49,7 +49,8 @@ public partial class QuerySessionControl : UserControl
         var result = await dialog.ShowDialog<bool?>(GetParentWindow());
 
         if (result == true && dialog.ResultConnection != null)
-            return await UseConnectionAsync(dialog.ResultConnection, dialog.ResultDatabase, dialog.ResultDatabases);
+            return await UseConnectionAsync(dialog.ResultConnection, dialog.ResultDatabase, dialog.ResultDatabases,
+                dialog.ResultCredentials);
 
         return false;
     }
@@ -59,12 +60,14 @@ public partial class QuerySessionControl : UserControl
     /// reason on the status line and the session unchanged, when its login cannot be read.
     /// </summary>
     internal async Task<bool> UseConnectionAsync(ServerConnection connection, string? database,
-        IReadOnlyList<string> databases)
+        IReadOnlyList<string> databases, ICredentialService? credentials = null)
     {
-        var connectionString = TryBuildConnectionString(connection, database);
+        var login = credentials ?? _credentialService;
+        var connectionString = TryBuildConnectionString(connection, database, login);
         if (connectionString == null) return false;
 
         _serverConnection = connection;
+        _sessionCredentials = login;
         _selectedDatabase = database;
         _connectionString = connectionString;
 
@@ -142,11 +145,12 @@ public partial class QuerySessionControl : UserControl
     /// status line when the stored login cannot be read. The callers are event handlers, where
     /// an exception that escapes ends the app.
     /// </summary>
-    private string? TryBuildConnectionString(ServerConnection connection, string? database)
+    private string? TryBuildConnectionString(ServerConnection connection, string? database,
+        ICredentialService? credentials = null)
     {
         try
         {
-            return connection.GetConnectionString(_credentialService, database);
+            return connection.GetConnectionString(credentials ?? _sessionCredentials, database);
         }
         catch (Exception ex)
         {

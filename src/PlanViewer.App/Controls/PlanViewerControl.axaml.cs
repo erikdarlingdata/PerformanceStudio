@@ -892,6 +892,8 @@ public partial class PlanViewerControl : UserControl
         var result = await dialog.ShowDialog<bool?>(parentWindow);
         if (result != true || dialog.ResultConnection == null) return;
 
+        // The toolbar keeps the login this connection opened with.
+        _planCredentialService = dialog.ResultCredentials;
         var connectionString = TryBuildPlanConnectionString(dialog.ResultConnection, dialog.ResultDatabase);
         if (connectionString == null) return;
 

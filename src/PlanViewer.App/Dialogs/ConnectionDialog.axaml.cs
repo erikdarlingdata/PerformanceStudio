@@ -21,9 +21,16 @@ public partial class ConnectionDialog : Window
     private List<ServerConnection> _savedConnections = new();
     private bool _connecting;
     private bool _closed;
+    private const string ConnectingStatus = "Connecting...";
 
     public ServerConnection? ResultConnection { get; private set; }
     public string? ResultDatabase { get; private set; }
+
+    /// <summary>
+    /// The credential service for the connection that opened: it answers for that server with the
+    /// login the connection opened with, so the caller keeps it until it connects again.
+    /// </summary>
+    public ICredentialService ResultCredentials { get; private set; }
 
     /// <summary>
     /// The databases the login could see when the winning connection opened, for the caller's
@@ -38,6 +45,10 @@ public partial class ConnectionDialog : Window
     private ServerFields _filled = ServerFields.Defaults;
     private ServerConnection? _filledFrom;
     private bool _writingFields;
+
+    /* The server name that Test Connection or Connect last used the fields for. Null until
+       then, and again once the fields have been filled for another server. */
+    private string? _usedServer;
 
     /* The database choice. A pick in the dropdown belongs to the server whose list it was made
        in. The initial database box counts as the user's once they type in it or pick a saved
@@ -91,7 +102,12 @@ public partial class ConnectionDialog : Window
     public ConnectionDialog(ICredentialService credentialService, ConnectionStore connectionStore,
         string? currentDatabase = null, string? currentServer = null)
     {
-        _credentialService = credentialService;
+        /* A caller that is already connected holds the login of that connection in memory. The
+           dialog reads and writes the store itself. */
+        _credentialService = credentialService is SessionCredentialService session
+            ? session.Store
+            : credentialService;
+        ResultCredentials = _credentialService;
         _connectionStore = connectionStore;
         _currentDatabase = string.IsNullOrWhiteSpace(currentDatabase) ? null : currentDatabase.Trim();
         _currentServer = string.IsNullOrWhiteSpace(currentServer) ? null : currentServer.Trim();
@@ -158,6 +174,7 @@ public partial class ConnectionDialog : Window
         _writingFields = false;
 
         _filledFrom = saved;
+        _usedServer = null;
         WriteFields(FieldsFor(saved));
     }
 
@@ -221,18 +238,30 @@ public partial class ConnectionDialog : Window
 
     /// <summary>
     /// Moves the fields to the server now named in the box: a saved server's settings and login
-    /// when the name is one, otherwise the defaults. A field the user changed stays as it is.
-    /// The authentication type also stays for a name that is not saved.
+    /// when the name is one, otherwise the defaults. A field the user changed stays as it is,
+    /// except that a saved server's encryption, certificate trust and read-only intent are always
+    /// its own. The authentication type also stays for a name that is not saved. After Test
+    /// Connection or Connect has used the fields, another server name replaces all of them.
     /// </summary>
     private void FollowTypedServer()
     {
-        var saved = FindSaved(ServerNameBox.Text?.Trim() ?? "");
-        if (ReferenceEquals(saved, _filledFrom)) return;
+        var name = ServerNameBox.Text?.Trim() ?? "";
+        var saved = FindSaved(name);
+        var leftUsedServer = _usedServer != null && !SameName(name, _usedServer);
+        if (!leftUsedServer && ReferenceEquals(saved, _filledFrom)) return;
         _filledFrom = saved;
 
         var now = ReadFields();
         var was = _filled;
         var next = saved != null ? FieldsFor(saved) : ServerFields.Defaults with { Auth = now.Auth };
+
+        if (leftUsedServer)
+        {
+            _usedServer = null;
+            _databaseEntered = false;
+            WriteFields(next);
+            return;
+        }
 
         // A login and password are a pair: if the user typed either, the other is not filled
         // from the store beside it.
@@ -242,11 +271,12 @@ public partial class ConnectionDialog : Window
 
         static T Follow<T>(T now, T was, T next) => Equals(now, was) ? next : now;
 
+        var isSaved = saved != null;
         WriteFields(new ServerFields(
             Follow(now.Auth, was.Auth, next.Auth),
-            Follow(now.Encrypt, was.Encrypt, next.Encrypt),
-            Follow(now.TrustCert, was.TrustCert, next.TrustCert),
-            Follow(now.ReadOnly, was.ReadOnly, next.ReadOnly),
+            isSaved ? next.Encrypt : Follow(now.Encrypt, was.Encrypt, next.Encrypt),
+            isSaved ? next.TrustCert : Follow(now.TrustCert, was.TrustCert, next.TrustCert),
+            isSaved ? next.ReadOnly : Follow(now.ReadOnly, was.ReadOnly, next.ReadOnly),
             Follow(now.Database, was.Database, next.Database),
             Follow(now.Login, was.Login, next.Login),
             Follow(now.Password, was.Password, next.Password)));
@@ -256,9 +286,9 @@ public partial class ConnectionDialog : Window
 
         _filled = new ServerFields(
             Remember(now.Auth, was.Auth, _filled.Auth),
-            Remember(now.Encrypt, was.Encrypt, _filled.Encrypt),
-            Remember(now.TrustCert, was.TrustCert, _filled.TrustCert),
-            Remember(now.ReadOnly, was.ReadOnly, _filled.ReadOnly),
+            isSaved ? _filled.Encrypt : Remember(now.Encrypt, was.Encrypt, _filled.Encrypt),
+            isSaved ? _filled.TrustCert : Remember(now.TrustCert, was.TrustCert, _filled.TrustCert),
+            isSaved ? _filled.ReadOnly : Remember(now.ReadOnly, was.ReadOnly, _filled.ReadOnly),
             Remember(now.Database, was.Database, _filled.Database),
             Remember(now.Login, was.Login, _filled.Login),
             Remember(now.Password, was.Password, _filled.Password));
@@ -383,7 +413,8 @@ public partial class ConnectionDialog : Window
     /// Opens a connection with the current settings and fills the Database dropdown with the
     /// databases the login can see. Shared by Test Connection and Connect so both take the same
     /// path. Reports progress and failures in StatusText; returns the databases and the one
-    /// selected when the connection opened, null when it did not.
+    /// selected when the connection opened, null when it did not or when another server is in
+    /// the box by then.
     /// </summary>
     private async Task<(List<string> Databases, string? Selected)?> ConnectAndLoadDatabasesAsync()
     {
@@ -400,9 +431,10 @@ public partial class ConnectionDialog : Window
         var databaseEntered = _databaseEntered;
         var connectDatabase = string.IsNullOrEmpty(typedDatabase) ? "master" : typedDatabase;
 
-        StatusText.Text = "Connecting...";
+        StatusText.Text = ConnectingStatus;
         StatusText.Foreground = StatusBrush("ForegroundBrush", Avalonia.Media.Brushes.White);
         _connecting = true;
+        _usedServer = serverName;
         TestButton.IsEnabled = false;
         UpdateConnectEnabled();
 
@@ -415,6 +447,7 @@ public partial class ConnectionDialog : Window
                 connectDatabase);
 
             var databases = await ListDatabasesAsync(connectionString);
+            if (LeftServer(serverName)) return null;
 
             // The named database is reachable (OpenAsync succeeded), so make sure it's
             // selectable even if enumeration didn't surface it (restricted JIT permissions).
@@ -430,6 +463,7 @@ public partial class ConnectionDialog : Window
         }
         catch (Exception ex)
         {
+            if (LeftServer(serverName)) return null;
             ShowError(ex.Message);
             DatabaseBox.IsEnabled = false;
             return null;
@@ -440,6 +474,17 @@ public partial class ConnectionDialog : Window
             TestButton.IsEnabled = true;
             UpdateConnectEnabled();
         }
+    }
+
+    /// <summary>
+    /// True when the box no longer names <paramref name="serverName"/>, so what the server
+    /// answered is not shown. Takes the progress message down with it.
+    /// </summary>
+    private bool LeftServer(string serverName)
+    {
+        if (SameName(ServerNameBox.Text?.Trim(), serverName)) return false;
+        if (StatusText.Text == ConnectingStatus) StatusText.Text = "";
+        return true;
     }
 
     /// <summary>
@@ -520,6 +565,13 @@ public partial class ConnectionDialog : Window
         if (!TrySaveConnection(connection))
             return;
 
+        (string Username, string Password)? openedWith = connection.AuthenticationType switch
+        {
+            AuthenticationTypes.SqlServer => (login, password),
+            AuthenticationTypes.EntraMFA when login.Length > 0 => (login, ""),
+            _ => null,
+        };
+        ResultCredentials = new SessionCredentialService(_credentialService, connection.Id, openedWith);
         ResultConnection = connection;
         ResultDatabase = result.Selected ?? (string.IsNullOrEmpty(typedDatabase) ? "master" : typedDatabase);
         ResultDatabases = result.Databases;

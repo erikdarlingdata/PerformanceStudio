@@ -223,7 +223,7 @@ public partial class QuerySessionControl : UserControl
     {
         if (viewer.SourceDatabase != null)
             return (viewer.SourceDatabase,
-                _serverConnection?.GetConnectionString(_credentialService, viewer.SourceDatabase));
+                _serverConnection?.GetConnectionString(_sessionCredentials, viewer.SourceDatabase));
 
         return (_selectedDatabase, _connectionString);
     }

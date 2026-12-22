@@ -54,23 +54,33 @@ public class KeychainCredentialService : ICredentialService
 
     public bool SaveCredential(string serverId, string username, string password)
     {
+        var line = AddLine(serverId, username, password);
+        if (line == null) return false;
+
+        /* An item is identified by service and account together, and reads search by service
+           alone, so an item for an earlier account has to go before this one is added. */
+        var earlier = GetCredential(serverId);
+        RemoveItems(serverId);
+        if (CredentialExists(serverId)) return false;
+
+        if (RunSecurity(["-i"], stdin: line).ExitCode == 0) return true;
+
+        // A save that fails leaves the login that was there.
+        if (earlier is { } login && AddLine(serverId, login.Username, login.Password) is { } restore)
+            RunSecurity(["-i"], stdin: restore);
+
+        return false;
+    }
+
+    /// <summary>The line that adds the item, or null when it can't be sent intact.</summary>
+    private string? AddLine(string serverId, string username, string password) =>
         // -X takes the password as hex, so it needs no quoting whatever characters it holds.
-        var line = InteractiveLine(Command(
+        InteractiveLine(Command(
             "add-generic-password",
             "-s", ServiceName(serverId),
             "-a", username,
             "-X", Convert.ToHexStringLower(Encoding.UTF8.GetBytes(password)),
             "-U"));
-        if (line == null) return false;
-
-        /* An item is identified by service and account together, and reads search by service
-           alone, so an item for an earlier account has to go before this one is added. */
-        RemoveItems(serverId);
-        if (CredentialExists(serverId)) return false;
-
-        var (exitCode, _, _) = RunSecurity(["-i"], stdin: line);
-        return exitCode == 0;
-    }
 
     public (string Username, string Password)? GetCredential(string serverId)
     {
