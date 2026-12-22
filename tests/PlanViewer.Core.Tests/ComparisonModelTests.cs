@@ -374,7 +374,7 @@ public class ComparisonModelTests
         var added = Compare(
             Plan(Statement(hash: "0x01", text: "select a from t;")),
             Plan(
-                Statement(hash: "", text: "SET NOCOUNT ON;", type: "SET ON/OFF"),
+                Statement(hash: "", text: "SET NOCOUNT ON;", kind: "SET ON/OFF"),
                 Statement(hash: "0x11", text: "select a from t2;")));
 
         Assert.Equal(
@@ -389,7 +389,7 @@ public class ComparisonModelTests
     {
         var result = Compare(
             Plan(Statement(hash: "0x01", text: "select a from t;")),
-            Plan(Statement(hash: "0x11", text: "update t set a = 1;", type: "UPDATE")));
+            Plan(Statement(hash: "0x11", text: "update t set a = 1;", kind: "UPDATE")));
 
         Assert.Equal(
             [StatementPresence.OnlyInA, StatementPresence.OnlyInB],
@@ -712,12 +712,12 @@ public class ComparisonModelTests
         (long Logical, long Physical)? io = null,
         bool runtime = false,
         string text = "select 1;",
-        string type = "SELECT")
+        string kind = "SELECT")
     {
         var statement = new StatementResult
         {
             StatementText = text,
-            StatementType = type,
+            StatementType = kind,
             QueryHash = hash,
             EstimatedCost = cost,
             EstimatedRows = rows,
