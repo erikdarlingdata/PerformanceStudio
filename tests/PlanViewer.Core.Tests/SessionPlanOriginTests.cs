@@ -423,7 +423,7 @@ public partial class SessionPlanOriginTests
     {
         var answer = new TaskCompletionSource<string?>();
         var asked = new List<string>();
-        session.CapturePlan = (text, _, _, _, _, _, _) =>
+        session.CapturePlan = (text, _, _, _, _, _, _, _) =>
         {
             asked.Add(text);
             return answer.Task;

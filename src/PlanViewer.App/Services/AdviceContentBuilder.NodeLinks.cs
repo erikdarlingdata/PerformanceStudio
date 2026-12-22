@@ -55,14 +55,18 @@ internal static partial class AdviceContentBuilder
 
             foreach (var run in stb.Inlines.OfType<Run>())
             {
-                if (run.Foreground != LinkBrush || !PlainForegrounds.TryGetValue(run, out var plain))
+                if (run.Foreground != LinkBrush || run.TextDecorations != Avalonia.Media.TextDecorations.Underline)
                     continue;
 
-                run.Foreground = plain;
+                // With no colour of its own to go back to, it takes the block's.
+                if (PlainForegrounds.TryGetValue(run, out var plain))
+                    run.Foreground = plain;
+                else
+                    run.ClearValue(TextElement.ForegroundProperty);
                 run.TextDecorations = null;
             }
 
-            stb.Cursor = Avalonia.Input.Cursor.Default;
+            stb.ClearValue(InputElement.CursorProperty);
         }
     }
 
@@ -75,7 +79,7 @@ internal static partial class AdviceContentBuilder
     /// header or a Border wrapping an Expander is invisible to it. Materialised first, because the
     /// plain-text branch rewrites the block it is standing on.</para>
     /// </summary>
-    private static void MakeNodeRefsClickable(Control panel, int statementIndex, Action<AdviceNodeLink> onLinkClick)
+    internal static void MakeNodeRefsClickable(Control panel, int statementIndex, Action<AdviceNodeLink> onLinkClick)
     {
         Action<int> onNodeClick = nodeId => onLinkClick(new AdviceNodeLink(statementIndex, nodeId));
         foreach (var stb in panel.GetLogicalDescendants().OfType<SelectableTextBlock>().ToList())
@@ -235,6 +239,10 @@ internal static partial class AdviceContentBuilder
         // Change cursor on hover over link runs
         stb.PointerMoved += (_, e) =>
         {
+            // A retired block has no links, and keeps the cursor it would have had.
+            if (!NodeClickCallbacks.TryGetValue(stb, out var _))
+                return;
+
             var point = e.GetPosition(stb);
             var hit = stb.TextLayout.HitTestPoint(point);
             if (!hit.IsInside)

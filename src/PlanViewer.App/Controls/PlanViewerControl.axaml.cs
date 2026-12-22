@@ -993,7 +993,7 @@ public partial class PlanViewerControl : UserControl
 
     /// <summary>
     /// Shows a message over the plan about the run that captured it: a failure after some plans
-    /// came back (red), or a transaction that was rolled back.
+    /// came back (red), or a transaction the script left open.
     /// </summary>
     internal void ShowRunMessage(string message, bool isError)
     {

@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using PlanViewer.App.Services;
 
 namespace PlanViewer.App.Helpers;
 
@@ -119,7 +120,16 @@ internal static class DetachedWindowHelper
 			if (redocked) return;
 			redocked = true;
 
-			onRedocking?.Invoke(detachedWindow);
+			/* What has to leave the window first may fail to. The content still goes home:
+			   stopping here leaves it half way, and the button does nothing a second time. */
+			try
+			{
+				onRedocking?.Invoke(detachedWindow);
+			}
+			catch (Exception ex)
+			{
+				CrashLogger.Write("DetachedWindowHelper.Redock", ex);
+			}
 			wrapper.Children.Remove(content);
 			detachedWindow.Content = null;
 			detachedWindow.Close();

@@ -29,7 +29,7 @@ public class EditorRunEscapeTests
         public CancellationToken Token { get; private set; }
 
         public HeldRun(QuerySessionControl session) =>
-            session.CapturePlan = (_, _, _, _, _, _, token) =>
+            session.CapturePlan = (_, _, _, _, _, _, _, token) =>
             {
                 Token = token;
                 return _answer.Task;

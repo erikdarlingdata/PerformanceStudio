@@ -641,7 +641,8 @@ public partial class MainWindow : Window
                     hc.CancelFetch();
             },
             closeGuard: DetachedQueryCloseGuard,
-            // Advice asked for in a detached session is owned by that window, and would close with it.
+            /* Advice asked for in a detached session is owned by that window, and would close with it.
+               A detached window that is closed, not re-docked, still takes them with it. */
             onRedocking: window => Services.AdviceWindowHelper.MoveAdviceWindows(window, this));
 
         RememberDetachedTabContent(detachedWindow, content);
