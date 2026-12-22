@@ -171,7 +171,7 @@ planview analyze my_query.sqlplan
 # Human-readable text output
 planview analyze my_query.sqlplan --output text
 
-# Text output, warnings and missing indexes only (skip operator tree)
+# Text output without the operator tree. Operator warnings and missing indexes stay
 planview analyze my_query.sqlplan --output text --warnings-only
 ```
 
@@ -256,6 +256,8 @@ The `.env` file has one `KEY=value` setting on each line. These rules apply:
 - A line can start with `export`, as in `export PLANVIEW_SERVER=sql2022`.
 - A value can be in single or double quotes. The value ends at the closing quote.
 - A `#` after a space ends an unquoted value, as in `PLANVIEW_SERVER=sql2022 # dev`. A `#` with no space before it stays in the value, so `pa#ss` is a valid password. If a value needs a space and a `#`, put the value in quotes.
+- A value that is only a comment is empty, as in `PLANVIEW_SERVER= # put your server here`.
+- An empty `PLANVIEW_SERVER`, `PLANVIEW_LOGIN` or `PLANVIEW_PASSWORD` counts as not set.
 
 When the `.env` file supplies a setting, the CLI prints one line to stderr. The line names the file and those settings, and it never shows their values:
 
@@ -266,10 +268,10 @@ Using settings from /work/.env: PLANVIEW_SERVER, PLANVIEW_TRUST_CERT
 The CLI takes a setting from the file only when the setting has an effect:
 
 - With no server from either place, `analyze` reads the plan file offline and takes nothing from the `.env` file.
-- A `.sqlplan` file, or plan XML on stdin, never needs a server. For these inputs `analyze` does not read the `.env` file. Give `--server` on the command line if you want a connection.
+- A plan file, or plan XML on stdin, never needs a server. A plan file is any file that does not end in `.sql`. For these inputs `analyze` does not read the `.env` file. Give `--server` on the command line if you want a connection.
 - `PLANVIEW_PASSWORD` is used only with a SQL login, so not with `--auth windows` or `--auth entra`.
 - `PLANVIEW_LOGIN` and `PLANVIEW_PASSWORD` are used only for the server that the file names. If you give a different server with `--server`, the CLI ignores them and prints a line to stderr. Pass `--login` and `--password-stdin` for that server. If the file names no server, they are used for the server you give.
-- `PLANVIEW_TRUST_CERT` in the file turns off certificate validation only for a server that the file names. For a server that you give with `--server`, the CLI ignores it and prints a line to stderr. Pass `--trust-cert` to turn validation off for that server.
+- `PLANVIEW_TRUST_CERT` in the file turns off certificate validation only for a server that the file names. It also applies when `--server` names that same server. For any other server the CLI ignores it and prints a line to stderr. Pass `--trust-cert` to turn validation off for that server.
 
 A `.env` file that holds a password stays out of git. On Linux and macOS, only you can read it (`chmod 600 .env`), and the CLI prints a warning if other users can read it.
 
@@ -296,10 +298,11 @@ planview analyze ./queries/ --server sql2022 --database StackOverflow2013 \
     --trust-cert --output-dir ./results/
 ```
 
-Batch mode produces three files per query:
-- `query_name.sqlplan` — the raw execution plan XML (openable in SSMS or the Performance Studio GUI)
-- `query_name.analysis.json` — structured analysis with warnings, missing indexes, and operator tree
-- `query_name.analysis.txt` — human-readable text report
+By default, batch mode writes two files per query:
+- `query_name.sqlplan`: the raw execution plan XML. SSMS and the Performance Studio app open it.
+- `query_name.analysis.json`: the analysis, with warnings, missing indexes and the operator tree.
+
+With `-o both` it writes a third file, `query_name.analysis.txt`, which is the text report. With `-o text` it writes the `.sqlplan` and `.txt` files.
 
 ### Manage credentials
 
@@ -359,6 +362,8 @@ Statements: 1
   Warning types: Filter Operator, Large Memory Grant, Parallel Skew,
                  Row Estimate Mismatch, Scan With Predicate
 ```
+
+When you redirect or pipe text output, it is written in the code page of the console. A character that the code page does not have can come out as `?` or as a similar letter. JSON output is safe, because it escapes every character outside ASCII. The text report writes `-` where the app shows a bullet.
 
 ### JSON output (default)
 
@@ -520,7 +525,7 @@ Options:
   --stdin                    Read plan XML from stdin
   -o, --output <format>      json (default), text, or both (with --server, both writes .json and .txt files)
   --compact                  Compact JSON (no indentation)
-  --warnings-only            Skip operator tree, only output warnings and indexes
+  --warnings-only            Skip operator tree. Operator warnings and missing indexes stay
   -s, --server <name>        SQL Server name (matches credential store key)
   -d, --database <name>      Database context for execution
   -q, --query <sql>          Inline SQL text to execute
@@ -535,6 +540,10 @@ Options:
   --config <path>            Path to a .planview.json config file (overrides auto-discovery)
 ```
 
+With `--warnings-only`, JSON has no `operator_tree`. Each statement has `operator_warnings` instead. It lists the warnings of its operators, and each one has its `node_id` and `operator`.
+
+Some options do nothing in some commands, such as `--output-dir` without `--server`. planview prints one line on stderr for each of these, and the exit code does not change.
+
 ### `planview credential`
 
 ```
@@ -547,7 +556,7 @@ On Linux, `planview credential` exits with an error. See [Platform Support](#pla
 
 ### Configuration file (.planview.json)
 
-A `.planview.json` file changes what the analyzer reports. The CLI commands `analyze`, `query-store` and `repl` read it. The desktop app reads it each time it opens a plan. The MCP server does not read it and always uses the defaults.
+A `.planview.json` file changes what the analyzer reports. The CLI commands `analyze`, `query-store` and `repl` read it, and so does `planview mcp serve`. The desktop app reads it each time it opens a plan. The desktop app's MCP server does not read it. It reports an open plan as the app analyzed it, and it uses the defaults for a plan that it fetches from Query Store.
 
 The file is looked for in this order, and the first one found wins:
 

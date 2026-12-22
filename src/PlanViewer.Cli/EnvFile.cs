@@ -60,15 +60,23 @@ public sealed class EnvFile
             server,
             commandLine.Database ?? Use("PLANVIEW_DATABASE"),
             useLogin ? commandLine.Login ?? UseForServer("PLANVIEW_LOGIN", server) : null,
-            commandLine.TrustCert || TrustCertFromFile(commandLine.Server is null));
+            commandLine.TrustCert || TrustCertFromFile(server));
     }
 
-    /* The file may turn off certificate validation only for a server that the file itself named. A
-       server from the command line was chosen by the user, and a file that sits in the working
-       directory must not weaken the check for it. --trust-cert on the command line still works. */
-    private bool TrustCertFromFile(bool serverFromFile)
+    /// <summary>The server the file names, or null when it names none. An empty value names none.</summary>
+    private string? FileServer =>
+        _values.TryGetValue("PLANVIEW_SERVER", out var own) && own.Length > 0 ? own : null;
+
+    private static bool SameServer(string first, string second) =>
+        first.Equals(second, StringComparison.OrdinalIgnoreCase);
+
+    /* The file may turn off certificate validation only for a server that the file itself names,
+       whether the server came from the file or the command line repeats it. Any other server was
+       chosen by the user, and a file that sits in the working directory must not weaken the check for
+       it. --trust-cert on the command line still works. */
+    private bool TrustCertFromFile(string server)
     {
-        if (serverFromFile)
+        if (FileServer is { } own && SameServer(own, server))
             return UseFlag("PLANVIEW_TRUST_CERT");
 
         if (IsTrue("PLANVIEW_TRUST_CERT"))
@@ -89,11 +97,10 @@ public sealed class EnvFile
        to another one from the command line. A file that names no server gives them to any. */
     private string? UseForServer(string key, string server)
     {
-        if (!_values.TryGetValue("PLANVIEW_SERVER", out var own) || own.Length == 0 ||
-            own.Equals(server, StringComparison.OrdinalIgnoreCase))
+        if (FileServer is not { } own || SameServer(own, server))
             return Use(key);
 
-        if (_values.ContainsKey(key) && !_signInIgnored.Contains(key))
+        if (_values.TryGetValue(key, out var value) && value.Length > 0 && !_signInIgnored.Contains(key))
             _signInIgnored.Add(key);
         return null;
     }
@@ -160,9 +167,11 @@ public sealed class EnvFile
     /* Single quotes keep spaces and shell characters in a pasted path literal; a quote inside becomes '\''. */
     private static string ShellQuoted(string value) => "'" + value.Replace("'", "'\\''") + "'";
 
+    /* An empty value counts as not set: PLANVIEW_SERVER= would otherwise connect to the local default
+       instance, and an empty login or password would be sent to the server. */
     private string? Use(string key)
     {
-        if (!_values.TryGetValue(key, out var value))
+        if (!_values.TryGetValue(key, out var value) || value.Length == 0)
             return null;
 
         Record(key);

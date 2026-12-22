@@ -181,7 +181,7 @@ public static class TextFormatter
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var sniff = p.SniffingIssue ? " [SNIFFING]" : "";
-                    writer.WriteLine($"  {p.Name} {p.DataType} = {p.CompiledValue ?? "?"}{sniff}");
+                    writer.WriteLine($"  {p.Name} {p.DataType} = {ParameterValue(p)}{sniff}");
                 }
             }
 
@@ -209,16 +209,17 @@ public static class TextFormatter
                 }
             }
 
+            // Without the tree (--warnings-only), the operators' warnings are in OperatorWarnings.
+            var nodeWarnings = new List<WarningResult>();
             if (stmt.OperatorTree != null)
-            {
-                var nodeWarnings = new List<WarningResult>();
                 CollectNodeWarnings(stmt.OperatorTree, nodeWarnings, cancellationToken);
-                if (nodeWarnings.Count > 0)
-                {
-                    writer.WriteLine();
-                    writer.WriteLine("Operator warnings:");
-                    WriteGroupedOperatorWarnings(nodeWarnings, writer, provider, cancellationToken);
-                }
+            else if (stmt.OperatorWarnings != null)
+                nodeWarnings.AddRange(stmt.OperatorWarnings);
+            if (nodeWarnings.Count > 0)
+            {
+                writer.WriteLine();
+                writer.WriteLine("Operator warnings:");
+                WriteGroupedOperatorWarnings(nodeWarnings, writer, provider, cancellationToken);
             }
 
             if (stmt.MissingIndexes.Count > 0)
@@ -235,6 +236,19 @@ public static class TextFormatter
 
             writer.WriteLine();
         }
+    }
+
+    /// <summary>
+    /// Both values when the plan has both and they differ, otherwise the one it has. A local variable
+    /// has no compiled value, so an actual plan shows its runtime value. "?" when it has neither.
+    /// </summary>
+    private static string ParameterValue(ParameterResult p)
+    {
+        var compiled = string.IsNullOrEmpty(p.CompiledValue) ? null : p.CompiledValue;
+        var runtime = string.IsNullOrEmpty(p.RuntimeValue) ? null : p.RuntimeValue;
+        if (compiled != null && runtime != null && compiled != runtime)
+            return $"compiled {compiled}, runtime {runtime}";
+        return compiled ?? runtime ?? "?";
     }
 
     private static void WriteServerContext(
@@ -379,17 +393,26 @@ public static class TextFormatter
             entries.Add((w.Severity, w.Operator ?? "?", data, explanation, w.MaxBenefitPercent, w.IsLegacy, w.Source, SuppressedTag(w)));
         }
 
-        // Group entries that share the same severity, type, and explanation
-        // Preserve the pre-sorted order (benefit desc, severity, type)
+        /* Entries that share a severity and an explanation are listed together. An entry with no
+           explanation shares nothing, so it is a group of its own: one group for all of them pulled a
+           small one up beside a large one. Entries are already sorted (benefit desc, severity, type)
+           and keep that order inside a group. Groups go by their largest benefit, then severity, and
+           on a tie the group with no smaller entries goes first. */
         var grouped = entries
-            .GroupBy(e => (e.Severity, e.Explanation ?? ""))
+            .Select((Entry, Index) => (Entry, Index))
+            .GroupBy(
+                e => (e.Entry.Severity, Explanation: e.Entry.Explanation ?? "", Alone: e.Entry.Explanation == null ? e.Index : -1),
+                e => e.Entry)
+            .OrderByDescending(g => g.Max(e => e.Benefit ?? -1))
+            .ThenBy(g => g.Key.Severity switch { "Critical" => 0, "Warning" => 1, _ => 2 })
+            .ThenByDescending(g => g.Min(e => e.Benefit ?? -1))
             .ToList();
 
         foreach (var group in grouped)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var items = group.ToList();
-            if (items.Count > 1 && group.Key.Item2 != "")
+            if (items.Count > 1 && group.Key.Explanation != "")
             {
                 // Multiple operators with the same explanation — list compactly
                 foreach (var item in items)
@@ -400,7 +423,7 @@ public static class TextFormatter
                         : "";
                     writer.WriteLine($"  [{item.Severity}] {item.Operator}{SourceTag(item.Source)}{legacyTag}{item.SuppressedTag}{benefitTag}: {IndentContinuationLines(item.Data, writer.NewLine)}");
                 }
-                writer.WriteLine($"  -> {group.Key.Item2}");
+                writer.WriteLine($"  -> {group.Key.Explanation}");
             }
             else
             {

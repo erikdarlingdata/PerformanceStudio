@@ -10,14 +10,16 @@ namespace PlanViewer.Cli;
 internal static class TerminalText
 {
     /// <summary>
-    /// Replaces every control character with '?': C0 (including carriage return and escape) and
-    /// C1 (U+0080 to U+009F), plus DEL. Tab and line feed stay, so multi-line messages still read as
-    /// multiple lines.
+    /// Replaces every control character with '?': C0 (including escape and a carriage return on its
+    /// own) and C1 (U+0080 to U+009F), plus DEL. Tab and line feed stay, so multi-line messages still
+    /// read as multiple lines, and a CR LF pair becomes a line feed: SQL Server error text has those.
     /// </summary>
     internal static string Safe(string? text)
     {
         if (string.IsNullOrEmpty(text))
             return text ?? "";
+
+        text = text.Replace("\r\n", "\n");
 
         var needsWork = false;
         foreach (var c in text)
@@ -54,10 +56,9 @@ internal static class TerminalText
 }
 
 /// <summary>
-/// Passes everything to the inner writer through <see cref="TerminalText.Safe"/>. A CR LF pair is
-/// written as LF first, because a plan's statement text often has Windows line ends and the pair
-/// does nothing a terminal would act on. Line ends the formatter writes itself go straight to the
-/// inner writer, so they are not touched.
+/// Passes everything to the inner writer through <see cref="TerminalText.Safe"/>, which writes a
+/// CR LF pair as LF: a plan's statement text often has Windows line ends. Line ends the formatter
+/// writes itself go straight to the inner writer, so they are not touched.
 /// </summary>
 internal sealed class SafeTextWriter : TextWriter
 {
@@ -86,6 +87,5 @@ internal sealed class SafeTextWriter : TextWriter
 
     public override void Flush() => _inner.Flush();
 
-    private static string Clean(string? text) =>
-        TerminalText.Safe(text?.Replace("\r\n", "\n"));
+    private static string Clean(string? text) => TerminalText.Safe(text);
 }

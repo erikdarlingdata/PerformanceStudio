@@ -151,6 +151,16 @@ public class StatementResult
     [JsonPropertyName("operator_tree")]
     public OperatorResult? OperatorTree { get; set; }
 
+    /// <summary>
+    /// The warnings of the statement's operators, in plan order, each with its node_id and operator. Set
+    /// only when the operator tree is left out (the command line's --warnings-only), so that leaving out
+    /// the tree does not lose them. Null everywhere else, where they are in <see cref="OperatorTree"/>,
+    /// and then the key is not written.
+    /// </summary>
+    [JsonPropertyName("operator_warnings")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<WarningResult>? OperatorWarnings { get; set; }
+
     // Plan features
     [JsonPropertyName("plan_guide")]
     public string? PlanGuide { get; set; }
