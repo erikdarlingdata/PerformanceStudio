@@ -110,6 +110,9 @@ public class Issue970Tests
             {
                 var editor = session.FindControl<AvaloniaEdit.TextEditor>("QueryEditor")!;
                 var zoom = session.FindControl<ComboBox>("ZoomBox")!;
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
                 editor.FontSize = 15;
                 typeof(PlanViewer.App.Controls.QuerySessionControl)
                     .GetMethod("SyncZoomDropdown", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
