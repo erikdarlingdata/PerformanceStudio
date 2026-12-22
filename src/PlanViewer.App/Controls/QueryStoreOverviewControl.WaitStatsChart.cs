@@ -65,7 +65,8 @@ public partial class QueryStoreOverviewControl : UserControl
 
         /* The bar's buckets in the range the waits were read for, so the quiet hours at its edges
            show as they do on the bar, and the steps are the bar's (#911). The waits' own hours give
-           the step only when the bar has no buckets. */
+           the step only when the bar has no buckets. A daily bucket can start hours before a range
+           on an hourly axis: it has its rate in the range's hours, not an axis from its start. */
         var waitHours = dbHourData.Select(x => x.Hour).Distinct().ToList();
         var stepAt = OverviewTimeSlicer.StepAt;
         if (stepAt == null)
@@ -73,7 +74,10 @@ public partial class QueryStoreOverviewControl : UserControl
             var guess = QueryStoreTimeline.BucketStep(waitHours);
             stepAt = _ => guess;
         }
-        var axisHours = waitHours.Union(OverviewTimeSlicer.BucketStartsIn(_waitRange.Start, _waitRange.End));
+        var inRange = OverviewTimeSlicer.StepAt == null
+            ? waitHours
+            : waitHours.Where(h => h < _waitRange.End && h + stepAt(h) > _waitRange.Start);
+        var axisHours = inRange.Union(OverviewTimeSlicer.BucketStartsIn(_waitRange.Start, _waitRange.End));
         var allHours = QueryStoreTimeline.FillGaps(axisHours, h => h, h => h, stepAt);
         var n = allHours.Count;
         if (n == 0) return;
@@ -85,9 +89,14 @@ public partial class QueryStoreOverviewControl : UserControl
            hour of its day where another database makes the chart hourly. The hours say what the
            ribbon says for the same database and time (#1012). */
         var hourLookup = dbHourData
-            .SelectMany(x => allHours
-                .Where(h => h >= x.Hour && h < x.Hour + QueryStoreTimeline.Coverage(x.Minutes))
-                .Select(h => (Slot: h, Item: x)))
+            .SelectMany(x =>
+            {
+                // The hours are in order, so each row's are found without a walk over all of them.
+                var first = allHours.BinarySearch(x.Hour);
+                var end = x.Hour + QueryStoreTimeline.Coverage(x.Minutes);
+                return allHours.Skip(first < 0 ? ~first : first).TakeWhile(h => h < end)
+                    .Select(h => (Slot: h, Item: x));
+            })
             .GroupBy(x => x.Slot, x => x.Item)
             .ToDictionary(g => g.Key, g => g.ToList());
 

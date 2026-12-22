@@ -58,9 +58,10 @@ public partial class QueryStoreHistoryControl : UserControl
 			}
 			else if (HistoryRange() is { } range)
 			{
-				rows = await QueryStoreService.FetchAggregateHistoryAsync(
-					_connectionString, _queryHash, ct: ct,
-					startUtc: range.Start, endUtc: range.End);
+				rows = await (RangeFetcher?.Invoke(range.Start, range.End, ct)
+					?? QueryStoreService.FetchAggregateHistoryAsync(
+						_connectionString, _queryHash, ct: ct,
+						startUtc: range.Start, endUtc: range.End));
 			}
 			else
 			{

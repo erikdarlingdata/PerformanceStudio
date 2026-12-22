@@ -31,7 +31,8 @@ public sealed class ServerUtcOffset
 
     /// <summary>
     /// How far the server's clock is ahead of this machine's, measured at the connect. Zero until
-    /// the fetch lands, and zero if it fails.
+    /// the fetch lands, and zero if it fails. It is not measured again, so a clock set on this
+    /// machine after the connect counts until the next one.
     /// </summary>
     public TimeSpan ClockAhead { get; set; }
 

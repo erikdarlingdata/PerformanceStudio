@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
@@ -82,6 +83,17 @@ public class QueryStoreIntervalIssue1012Tests
         });
     }
 
+    /// <summary>A range inside a daily database's day is not drawn from the day's start.</summary>
+    [Fact]
+    public void TheWaitChartStaysInTheRangeInsideADailyDay() =>
+        WithOverview([Slice("alpha", 24, 1440), Slice("bravo", 24, 60)], [Wait("alpha", 24, 1440, 1)], overview =>
+        {
+            Type(overview.FindControl<TimeRangeSlicerControl>("OverviewTimeSlicer")!, 34, 37);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(3, Bars(overview).Count);
+        });
+
     // ---- the quick ranges ---------------------------------------------------------------------
 
     /// <summary>Three daily buckets, the last one open. The clock is the server's.</summary>
@@ -89,6 +101,7 @@ public class QueryStoreIntervalIssue1012Tests
     [InlineData(48.5, "QF_24", 24)]
     [InlineData(48.5, "QF_3", 24)]
     [InlineData(48.5, "QF_48", 0)]
+    [InlineData(60.5, "QF_24", 24)] // mid-day: the 24 hours reach into yesterday
     [InlineData(71.5, "QF_24", 48)]
     [InlineData(5000, "QF_24", 48)] // old data: counted back from its end
     [InlineData(-100, "QF_24", 48)] // a clock before the last bucket is not used
@@ -338,13 +351,19 @@ public class QueryStoreIntervalIssue1012Tests
             var history = new QueryStoreHistoryControl("", "0x1", "select 1;", "master", new ServerUtcOffset(),
                 slicerStartUtc: At(0), slicerEndUtc: At(1), slicerDaysBack: 7)
             {
-                HistoryFetcher = _ => Task.FromResult(new List<QueryStoreHistoryRow>()),
+            };
+            var asked = new List<(DateTime Start, DateTime End)>();
+            history.RangeFetcher = (from, to, _) =>
+            {
+                asked.Add((from, to));
+                return Task.FromResult(new List<QueryStoreHistoryRow>());
             };
             Assert.Equal((At(0), At(1)), history.HistoryRange());
 
             history.FindControl<Button>("FullHistoryButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
 
-            var (start, end) = history.HistoryRange()!.Value;
+            var (start, end) = asked[^1];
             Assert.True(start < DateTime.UtcNow.AddYears(-20), $"starts at {start:O}");
             Assert.True(end > DateTime.UtcNow.AddYears(1), $"ends at {end:O}");
         });
@@ -400,10 +419,12 @@ public class QueryStoreIntervalIssue1012Tests
         HeadlessUi.Run(() =>
         {
             var before = TimeDisplayHelper.Current;
+            var culture = CultureInfo.CurrentCulture;
             var slicer = new TimeRangeSlicerControl { ServerUtcNow = () => At(now) };
             var window = new Window { Content = slicer, Width = 1200, Height = 400 };
             try
             {
+                CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
                 TimeDisplayHelper.Current = TimeDisplayMode.Utc;
                 window.Show();
                 Settle(window);
@@ -415,6 +436,7 @@ public class QueryStoreIntervalIssue1012Tests
             {
                 window.Close();
                 TimeDisplayHelper.Current = before;
+                CultureInfo.CurrentCulture = culture;
             }
         });
     }
@@ -468,9 +490,11 @@ public class QueryStoreIntervalIssue1012Tests
         HeadlessUi.Run(() =>
         {
             var before = TimeDisplayHelper.Current;
+            var culture = CultureInfo.CurrentCulture;
             var window = new Window { Width = 1400, Height = 900 };
             try
             {
+                CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
                 TimeDisplayHelper.Current = TimeDisplayMode.Utc;
                 var overview = new QueryStoreOverviewControl(
                     new ServerConnection { ServerName = "tcp:127.0.0.1,1", DisplayName = "unit test" },
@@ -499,6 +523,7 @@ public class QueryStoreIntervalIssue1012Tests
             {
                 window.Close();
                 TimeDisplayHelper.Current = before;
+                CultureInfo.CurrentCulture = culture;
                 Dispatcher.UIThread.RunJobs();
             }
         });

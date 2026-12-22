@@ -425,7 +425,8 @@ public class QueryStoreOverviewIssue911Tests
 
     private static QueryStoreOverviewControl NewOverview(int? topN = null, int serverOffsetMinutes = 0) =>
         new(new ServerConnection { ServerName = "tcp:127.0.0.1,1", DisplayName = "unit test" },
-            new NoCredentials(), new ServerUtcOffset { Minutes = serverOffsetMinutes }, topN: topN);
+            new NoCredentials(), new ServerUtcOffset { Minutes = serverOffsetMinutes, ClockAhead = Epoch.AddDays(200) - DateTime.UtcNow },
+            topN: topN);
 
     private static void Settle(Window window)
     {
