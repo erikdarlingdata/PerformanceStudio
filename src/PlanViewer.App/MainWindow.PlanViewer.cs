@@ -520,6 +520,17 @@ public partial class MainWindow : Window
         $"It runs with SET STATISTICS XML ON. {RunWarning.For(queryText)}";
 
     /// <summary>
+    /// The box a plan file tab shows before it runs the query. Internal so a test can open it
+    /// without a connection dialog in front.
+    /// </summary>
+    internal Task<bool> AskBeforeRunRepro(string target, string queryText) =>
+        Dialogs.ConfirmationDialog.ShowAsync(
+            this,
+            Dialogs.ConfirmationDialog.RunReproTitle,
+            GetActualPlanConfirmation(target, queryText),
+            Dialogs.ConfirmationDialog.RunReproButton);
+
+    /// <summary>
     /// Prompts for a connection, then executes the query from the plan to get an actual plan.
     /// </summary>
     private async Task GetActualPlanFromFile(PlanViewerControl viewer)
@@ -551,13 +562,7 @@ public partial class MainWindow : Window
            before the query runs, not after. */
         var target = GetActualPlanTarget(dialog.ResultConnection.ServerName, database, planDatabase);
 
-        var confirmed = await Dialogs.ConfirmationDialog.ShowAsync(
-            this,
-            Dialogs.ConfirmationDialog.RunReproTitle,
-            GetActualPlanConfirmation(target, queryText),
-            Dialogs.ConfirmationDialog.RunReproButton);
-
-        if (!confirmed) return;
+        if (!await AskBeforeRunRepro(target, queryText)) return;
 
         string connectionString;
         try

@@ -175,7 +175,7 @@ internal static class AdviceWindowHelper
 
         var window = new Window
         {
-            Title = $"Performance Studio \u2014 {title}",
+            Title = title,
             Width = 700,
             Height = 600,
             MinWidth = 400,

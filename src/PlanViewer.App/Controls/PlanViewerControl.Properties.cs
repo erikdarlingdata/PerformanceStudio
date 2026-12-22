@@ -58,10 +58,10 @@ public partial class PlanViewerControl : UserControl
         /// <summary>The copy menu, shared by every control in the row.</summary>
         public ContextMenu? Menu { get; set; }
 
-        /// <summary>What "Copy value" hands back.</summary>
+        /// <summary>What "Copy Value" hands back.</summary>
         public string CopyValue => BlockText ?? Value;
 
-        /// <summary>What "Copy name and value" hands back.</summary>
+        /// <summary>What "Copy Name and Value" hands back.</summary>
         public string CopyLabelAndValue => BlockText
             ?? (string.IsNullOrEmpty(Label) ? Value : $"{Label}: {Value}");
     }
