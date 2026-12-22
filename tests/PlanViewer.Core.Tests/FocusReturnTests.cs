@@ -216,8 +216,9 @@ public class FocusReturnTests
             var canvas = viewer.FindControl<ScrollViewer>("PlanScrollViewer")!;
             window.CaptureRenderedFrame();
 
-            // Well clear of the nodes, which start at the top left, and of the scroll bars.
-            ClickAt(window, canvas, new Point(canvas.Bounds.Width - 40, canvas.Bounds.Height - 40));
+            /* Clear of the nodes, which start at the top left, and of the minimap toggle and the
+               scroll bars at the far edges. */
+            ClickAt(window, canvas, new Point(canvas.Bounds.Width * 0.75, canvas.Bounds.Height * 0.75));
 
             Assert.Same(viewer, Focused(window));
             Assert.DoesNotContain(":focus-visible", viewer.Classes);

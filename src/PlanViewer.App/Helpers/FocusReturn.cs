@@ -1,0 +1,110 @@
+using System;
+using System.Linq;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
+using Avalonia.Threading;
+using PlanViewer.App.Controls;
+
+namespace PlanViewer.App.Helpers;
+
+/// <summary>
+/// Gives a window its focus back when a menu or a dialog has gone and left it nowhere (#952). The
+/// keys are heard where the focus is, so until then they do nothing.
+///
+/// <para>Two things leave it like that. Escape and a click on the menu bar leave the focus on the
+/// bar once the menu is closed. And Avalonia clears the keyboard focus when it closes a dialog that
+/// had nothing focused of its own, such as one dismissed with Escape as soon as it opened. On
+/// Windows the owner is activated, and has restored its focus, before that happens.</para>
+/// </summary>
+internal static class FocusReturn
+{
+    /// <param name="window">The window to look after.</param>
+    /// <param name="shown">What the window has in front, for when what had the focus is gone.</param>
+    /// <param name="menu">The window's menu bar. The focus does not stay on it once it is closed.</param>
+    public static void Attach(Window window, Func<Control?> shown, Menu? menu = null)
+    {
+        // Weak: a closed tab's plan is not to be kept alive for having once had the focus.
+        var last = new WeakReference<Control?>(null);
+
+        bool OnTheMenu(Control control) =>
+            menu != null && (ReferenceEquals(control, menu) || menu.IsLogicalAncestorOf(control));
+
+        window.AddHandler(InputElement.GotFocusEvent, (_, e) =>
+        {
+            // A popup is a top level of its own, and what is in one goes with it.
+            if (e.Source is Control control
+                && !ReferenceEquals(control, window)
+                && !OnTheMenu(control)
+                && ReferenceEquals(TopLevel.GetTopLevel(control), window))
+                last.SetTarget(control);
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+
+        bool Stranded()
+        {
+            if (window.FocusManager?.GetFocusedElement() is not Control focused || ReferenceEquals(focused, window))
+                return true;
+
+            if (OnTheMenu(focused))
+                return menu is { IsOpen: false };
+
+            var home = TopLevel.GetTopLevel(focused);
+            return home == null || (ReferenceEquals(home, window) && !focused.IsEffectivelyVisible);
+        }
+
+        void GiveBack()
+        {
+            // A dialog that is still up has the keyboard, whatever it has focused.
+            if (!window.IsActive || window.OwnedWindows.Count > 0 || !Stranded())
+                return;
+
+            if (last.TryGetTarget(out var had)
+                && had is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true, Focusable: true }
+                && ReferenceEquals(TopLevel.GetTopLevel(had), window))
+                had.Focus();
+            else if (shown() is { } content)
+                FocusContent(content);
+        }
+
+        /* Posted, and behind layout: a dialog is still closing when its owner is activated, and a
+           menu command that moves the focus has to have moved it. */
+        void Later() => Dispatcher.UIThread.Post(GiveBack, DispatcherPriority.Input);
+
+        window.Activated += (_, _) => Later();
+
+        if (menu != null)
+        {
+            menu.Closed += (_, e) =>
+            {
+                if (ReferenceEquals(e.Source, menu))
+                    Later();
+            };
+        }
+    }
+
+    /// <summary>Gives the focus to what a tab holds: a query session, a plan, or anything else
+    /// as a whole.</summary>
+    private static void FocusContent(Control content)
+    {
+        if (content is QuerySessionControl session)
+            session.FocusShown();
+        else
+            FocusWhole((content as Panel)?.Children.OfType<PlanViewerControl>().FirstOrDefault() ?? content);
+    }
+
+    /// <summary>
+    /// The whole of it, not a control inside: nothing is selected or scrolled. Code focus draws
+    /// no focus ring, and Tab does not stop here.
+    /// </summary>
+    internal static void FocusWhole(Control shown)
+    {
+        if (!shown.Focusable)
+        {
+            shown.Focusable = true;
+            KeyboardNavigation.SetIsTabStop(shown, false);
+        }
+
+        shown.Focus();
+    }
+}

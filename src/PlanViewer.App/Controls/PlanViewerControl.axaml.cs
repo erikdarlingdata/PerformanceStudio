@@ -310,6 +310,11 @@ public partial class PlanViewerControl : UserControl
         // Same wheel contract as the session toolbar's scrolling row (see OnPlanToolbarWheel).
         PlanToolbarScroll.AddHandler(PointerWheelChangedEvent, OnPlanToolbarWheel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
 
+        /* A click anywhere on the plan leaves the focus in it, so the keys reach what holds it
+           (#952). Tab does not stop on the plan itself. */
+        Focusable = true;
+        KeyboardNavigation.SetIsTabStop(this, false);
+
         // Use Tunnel routing so Ctrl+wheel zoom fires before ScrollViewer consumes the event
         PlanScrollViewer.AddHandler(PointerWheelChangedEvent, PlanScrollViewer_PointerWheelChanged, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         // Use Tunnel routing so pan handlers fire before ScrollViewer consumes the events
