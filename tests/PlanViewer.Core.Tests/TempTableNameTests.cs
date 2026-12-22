@@ -49,6 +49,18 @@ public class TempTableNameTests
         Assert.Equal(visibleName, ShowPlanParser.CleanTempTableName(visibleName + "00000000000A"));
     }
 
+    /// <summary>Under the full length it takes a run of 20 underscores to mark the internal form.</summary>
+    [Theory]
+    [InlineData(20, true)]
+    [InlineData(19, false)]
+    public void ShortenedName_IsReducedOnlyFromTwentyUnderscores(int underscores, bool reduced)
+    {
+        var name = "#orders" + new string('_', underscores) + "00000000000A";
+
+        Assert.True(name.Length < 128);
+        Assert.Equal(reduced ? "#orders" : name, ShowPlanParser.CleanTempTableName(name));
+    }
+
     /// <summary>
     /// #681: a statistic in OptimizerStatsUsage names its table the same internal way an operator's
     /// Object does, so the statistic's table is cleaned as the operator's is and the two agree.

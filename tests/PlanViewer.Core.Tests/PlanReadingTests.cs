@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Xml.Linq;
 using Avalonia.Controls;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
@@ -74,7 +75,7 @@ public class PlanReadingTests
     [Fact]
     public void ThePropertiesPanelShowsTheSegmentCounts() => HeadlessUi.Run(() =>
     {
-        var xml = File.ReadAllText(Path.Combine("Plans", "Parser", "columnstore_segments_plan.sqlplan"))
+        var xml = File.ReadAllText(PlanPath("columnstore_segments_plan.sqlplan"))
             .Replace("encoding=\"utf-16\"", "encoding=\"utf-8\"");
         var viewer = new PlanViewerControl();
         Assert.True(viewer.LoadPlan(xml, "plan"), viewer.LastLoadError);
@@ -91,6 +92,8 @@ public class PlanReadingTests
 
             var texts = viewer.GetLogicalDescendants().OfType<TextBlock>().Select(t => t.Text ?? "").ToList();
 
+            Assert.Contains("Segment Reads", texts);
+            Assert.Contains("Segment Skips", texts);
             Assert.Equal("1", texts[texts.IndexOf("Segment Reads") + 1]);
             Assert.Equal("2", texts[texts.IndexOf("Segment Skips") + 1]);
         }
@@ -115,6 +118,9 @@ public class PlanReadingTests
             Assert.Equal(1, s.StatementEstRows);
         });
 
+        // Each operation's statement carries the whole RECEIVE's cost, as a cursor's operations do, so
+        // the 8 and 92 percent below are shares of one total, and a sum of StatementSubTreeCost over
+        // statements counts the RECEIVE twice.
         var select = statements[0].RootNode!.Children.Single();
         Assert.Equal("Clustered Index Seek", select.PhysicalOp);
         Assert.Equal(8, select.CostPercent);
@@ -130,11 +136,70 @@ public class PlanReadingTests
     [Fact]
     public async Task ThePreflightCountsAReceiveOperationAsItCountsACursorOperation()
     {
-        await using var stream = File.OpenRead(Path.Combine("Plans", "Parser", "receive_plan.sqlplan"));
+        await using var stream = File.OpenRead(PlanPath("receive_plan.sqlplan"));
 
         var preflight = await PlanXmlPreflight.ValidateAsync(stream, TestContext.Current.CancellationToken);
 
         // The StmtReceive and its two operations.
         Assert.Equal(3, preflight.StatementCount);
     }
+
+    [Fact]
+    public void AFunctionCalledByAReceiveOperationKeepsItsStatements()
+    {
+        var doc = XDocument.Load(PlanPath("receive_plan.sqlplan"));
+        var ns = doc.Root!.Name.Namespace;
+        doc.Descendants(ns + "Operation").First().Add(
+            new XElement(ns + "UDF",
+                new XAttribute("ProcName", "dbo.h2_function"),
+                new XElement(ns + "Statements",
+                    new XElement(ns + "StmtSimple",
+                        new XAttribute("StatementText", "RETURN (1)"),
+                        new XAttribute("StatementType", "RETURN")))));
+
+        var statements = ShowPlanParser.Parse(doc.ToString()).Batches.SelectMany(b => b.Statements).ToList();
+
+        Assert.Equal(2, statements.Count);
+        var function = Assert.Single(statements[0].UdfPlans);
+        Assert.Equal("dbo.h2_function", function.ProcName);
+        Assert.Equal("RETURN (1)", Assert.Single(function.Statements).StatementText);
+        Assert.Empty(statements[1].UdfPlans);
+    }
+
+    [Theory]
+    [InlineData("no ReceivePlan")]
+    [InlineData("an empty ReceivePlan")]
+    [InlineData("an operation with no QueryPlan")]
+    [InlineData("a QueryPlan with no RelOp")]
+    public void AReceiveWithNothingReadableStillShowsItsStatement(string form)
+    {
+        var doc = XDocument.Load(PlanPath("receive_plan.sqlplan"));
+        var ns = doc.Root!.Name.Namespace;
+        var receivePlan = doc.Descendants(ns + "ReceivePlan").Single();
+        switch (form)
+        {
+            case "no ReceivePlan":
+                receivePlan.Remove();
+                break;
+            case "an empty ReceivePlan":
+                receivePlan.RemoveNodes();
+                break;
+            case "an operation with no QueryPlan":
+                receivePlan.Elements(ns + "Operation").Elements(ns + "QueryPlan").Remove();
+                break;
+            default:
+                receivePlan.Elements(ns + "Operation").Elements(ns + "QueryPlan").Elements(ns + "RelOp").Remove();
+                break;
+        }
+
+        var plan = ShowPlanParser.Parse(doc.ToString());
+
+        var statement = Assert.Single(plan.Batches.SelectMany(b => b.Statements));
+        Assert.Equal("RECEIVE TOP (1) * FROM dbo.h2_queue", statement.StatementText);
+        Assert.Equal("RECEIVE MSG", statement.StatementType);
+        Assert.False(statement.HasQueryPlan);
+        Assert.NotNull(statement.RootNode);
+    }
+
+    private static string PlanPath(string name) => Path.Combine(AppContext.BaseDirectory, "Plans", "Parser", name);
 }
