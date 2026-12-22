@@ -255,7 +255,7 @@ public sealed class McpQueryStoreTools
                         label,
                         parsed,
                         qsPlan.QueryText,
-                        conn.ServerName);
+                        conn.ServerName, database);
                     AdmitMcpSession(
                         sessionManager,
                         operations,
@@ -482,7 +482,8 @@ public sealed class McpQueryStoreTools
         string label,
         ParsedPlan parsed,
         string? queryText,
-        string connectionInfo)
+        string connectionInfo,
+        string? database = null)
     {
         /* Query Store keeps the full query_sql_text, so a statement past the showplan cap gets its
            complete text in the analysis the same way a session-captured plan does (#502). */
@@ -494,9 +495,6 @@ public sealed class McpQueryStoreTools
            Store EXEC plan registered statement_count 1 and warning_count 0 alongside an analysis
            full of findings. The counts now come from that analysis's own summary: one source, and
            nothing left to disagree with what an MCP client reads. */
-        var executableStatement = Core.Services.PlanStatements.EnumerateAll(parsed)
-            .FirstOrDefault(statement => statement.RootNode is not null);
-
         var session = new PlanSession
         {
             SessionId = sessionId,
@@ -505,7 +503,7 @@ public sealed class McpQueryStoreTools
             Plan = parsed,
             Analysis = analysis,
             RawPlanXml = parsed.RawXml,
-            DatabaseName = executableStatement?.RootNode?.DatabaseName,
+            DatabaseName = database,
             QueryText = queryText,
             ConnectionInfo = connectionInfo,
             StatementCount = analysis.Summary.TotalStatements,

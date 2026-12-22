@@ -330,37 +330,6 @@ public partial class QuerySessionControl : UserControl
     private Task<bool> ShowConfirmationDialog(string title, string message, string confirmCaption = "OK")
         => Dialogs.ConfirmationDialog.ShowAsync(GetParentWindow(), title, message, confirmCaption);
 
-    /// <summary>
-    /// Extracts the database name from plan XML's StmtSimple DatabaseContext attribute.
-    /// Returns null if not found.
-    /// </summary>
-    private static string? ExtractDatabaseFromPlanXml(string? planXml)
-    {
-        if (string.IsNullOrEmpty(planXml)) return null;
-
-        try
-        {
-            var doc = PlanXml.Parse(planXml);
-            XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
-
-            /* Try StmtSimple first — most queries have this */
-            var stmt = doc.Descendants(ns + "StmtSimple").FirstOrDefault();
-            var dbContext = stmt?.Attribute("DatabaseContext")?.Value;
-
-            if (!string.IsNullOrEmpty(dbContext))
-            {
-                /* DatabaseContext is typically "[dbname]" — strip brackets */
-                return dbContext.Trim('[', ']');
-            }
-        }
-        catch
-        {
-            /* XML parse failure — fall through to null */
-        }
-
-        return null;
-    }
-
     private Window GetParentWindow()
     {
         /* GetTopLevel rather than VisualRoot because Avalonia 12 hosts a Window inside a

@@ -157,11 +157,11 @@ public partial class MainWindow : Window
             if (viewer.CurrentPlan == null) return;
             var queryText = GetQueryTextFromPlan(viewer);
             var planXml = viewer.RawXml;
-            var database = ExtractDatabaseFromPlanXml(planXml);
+            var (planDatabase, databaseNote) = PlanDatabase.Find(planXml);
 
             var reproScript = ReproScriptBuilder.BuildReproScript(
-                queryText, database, planXml,
-                isolationLevel: null, source: "Performance Studio");
+                queryText, viewer.SourceDatabase ?? planDatabase, planXml,
+                isolationLevel: null, source: "Performance Studio", databaseNote: databaseNote);
 
             copyReproLabel.Text = await ClipboardHelper.TrySetTextAsync(this, reproScript)
                 ? "Copied!"
@@ -399,24 +399,17 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Extracts the database name from plan XML's StmtSimple DatabaseContext attribute.
+    /// What the Get Actual Plan confirmation says the query will run against: always the database,
+    /// and the plan's own when that is a different one.
     /// </summary>
-    private static string? ExtractDatabaseFromPlanXml(string? planXml)
+    internal static string GetActualPlanTarget(string server, string? database, string? planDatabase)
     {
-        if (string.IsNullOrEmpty(planXml)) return null;
+        if (string.IsNullOrEmpty(database)) return server;
 
-        try
-        {
-            var doc = PlanXml.Parse(planXml);
-            XNamespace ns = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
-            var stmt = doc.Descendants(ns + "StmtSimple").FirstOrDefault();
-            var dbContext = stmt?.Attribute("DatabaseContext")?.Value;
-            if (!string.IsNullOrEmpty(dbContext))
-                return dbContext.Trim('[', ']');
-        }
-        catch { }
-
-        return null;
+        var target = $"{server}, database [{database}]";
+        return string.IsNullOrEmpty(planDatabase) || planDatabase.Equals(database, StringComparison.OrdinalIgnoreCase)
+            ? target
+            : $"{target}\n\nThe plan came from database [{planDatabase}].";
     }
 
     /// <summary>
@@ -432,21 +425,22 @@ public partial class MainWindow : Window
         }
 
         // Show connection dialog
-        var dialog = new Dialogs.ConnectionDialog(_credentialService, _connectionStore);
+        /* The plan's own database is the dialog's default (#810). The dialog always returns a
+           database, so a fallback after it closed never applied and the query ran in master. */
+        var planDatabase = viewer.SourceDatabase ?? PlanDatabase.Find(viewer.RawXml).Name;
+        var dialog = new Dialogs.ConnectionDialog(_credentialService, _connectionStore, planDatabase);
         var result = await dialog.ShowDialog<bool?>(this);
         if (result != true || dialog.ResultConnection == null)
             return;
 
-        var database = dialog.ResultDatabase ?? ExtractDatabaseFromPlanXml(viewer.RawXml);
+        var database = dialog.ResultDatabase;
 
         /* Confirm before running it. The query session asks first; this path did
            not, and it is the riskier of the two: the SQL comes out of a .sqlplan
            the user opened rather than something they typed, and plan files get
            emailed around. Name the target so "which server was that?" is answered
            before the query runs, not after. */
-        var target = string.IsNullOrEmpty(database)
-            ? dialog.ResultConnection.ServerName
-            : $"{dialog.ResultConnection.ServerName}, database [{database}]";
+        var target = GetActualPlanTarget(dialog.ResultConnection.ServerName, database, planDatabase);
 
         var confirmed = await Dialogs.ConfirmationDialog.ShowAsync(
             this,

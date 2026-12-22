@@ -328,11 +328,14 @@ public sealed class McpPlanTools
     [McpServerTool(Name = "get_repro_script")]
     [Description("Generates a paste-ready T-SQL reproduction script from a loaded plan. " +
         "Extracts parameters, SET options, and database context into a runnable sp_executesql call. " +
-        "The script embeds the plan's query text, so running it runs whatever the plan says.")]
+        "The script embeds the plan's query text, so running it runs whatever the plan says. " +
+        "A plan with several statements returns a script for each, or for the one named by statement.")]
     public static string GetReproScript(
         PlanSessionManager sessionManager,
-        [Description("The session_id from list_plans.")] string session_id) =>
-        GetReproScript(sessionManager, session_id, TimeProvider.System);
+        [Description("The session_id from list_plans.")] string session_id,
+        [Description("Which statement, counting from 1 over the statements that have a query plan. Omit for all of them.")]
+        int? statement = null) =>
+        GetReproScript(sessionManager, session_id, TimeProvider.System, statement);
 
     /// <summary>
     /// get_repro_script with the clock its Generated: line reads, so a test can hold or move the
@@ -341,7 +344,8 @@ public sealed class McpPlanTools
     internal static string GetReproScript(
         PlanSessionManager sessionManager,
         string session_id,
-        TimeProvider clock)
+        TimeProvider clock,
+        int? statementNumber = null)
     {
         var session = sessionManager.GetSession(session_id);
         if (session == null)
@@ -349,31 +353,65 @@ public sealed class McpPlanTools
 
         try
         {
-            var statement = GetAnalysisSnapshot(session).Statements
-                .FirstOrDefault(candidate => candidate.OperatorTree is not null);
+            var planXml = GetRawPlanXml(session);
+            var (statements, total) = ReproStatements.Read(planXml);
 
-            if (statement is null)
-                return "No executable statement found in this plan.";
+            if (statementNumber < 1 || statementNumber > Math.Max(statements.Count, 1))
+                return $"statement must be from 1 to {statements.Count}: that is how many statements in this plan have a query plan.";
 
-            /* #482: the parameterized form on purpose. ReproScriptBuilder wraps this body in
-               sp_executesql with a parameter list read out of the same plan, so a body that already
-               has the literals inlined would declare parameters that appear nowhere in it — and the
-               plan it produced would be the constant-folded one, not the parameterized compile the
-               repro script exists to reproduce. Falls through to StatementText, which is the same
-               string whenever nothing was substituted. */
-            var queryText = session.QueryText
-                ?? statement.ParameterizedStatementText
-                ?? statement.StatementText
-                ?? "";
-            var databaseName = session.DatabaseName ?? statement.OperatorTree?.DatabaseName;
+            var count = $"-- This plan has {total} statements, {statements.Count} with a query plan.";
 
-            return ReproScriptBuilder.BuildReproScript(
-                queryText, databaseName, GetRawPlanXml(session), null, clock: clock);
+            /* One statement to script, or a tab's own query text, which holds them all. */
+            if (statements.Count <= 1 || (statementNumber is null && session.QueryText is not null))
+            {
+                var statement = GetAnalysisSnapshot(session).Statements
+                    .FirstOrDefault(candidate => candidate.OperatorTree is not null);
+
+                if (statement is null)
+                    return "No executable statement found in this plan.";
+
+                /* #482: the parameterized form on purpose. ReproScriptBuilder wraps this body in
+                   sp_executesql with a parameter list read out of the same plan, so a body that already
+                   has the literals inlined would declare parameters that appear nowhere in it — and the
+                   plan it produced would be the constant-folded one, not the parameterized compile the
+                   repro script exists to reproduce. Falls through to StatementText, which is the same
+                   string whenever nothing was substituted. */
+                var queryText = session.QueryText
+                    ?? statement.ParameterizedStatementText
+                    ?? statement.StatementText
+                    ?? "";
+
+                var script = BuildScript(session, queryText, planXml, clock);
+                return total <= 1
+                    ? script
+                    : $"{count} The script is for {(session.QueryText is null ? "the one with a query plan" : "the whole query text")}.{Environment.NewLine}{script}";
+            }
+
+            if (statementNumber is int picked)
+            {
+                var one = statements[picked - 1];
+                return $"{count} This is statement {picked} of those.{Environment.NewLine}" +
+                    BuildScript(session, one.Text, one.PlanXml, clock);
+            }
+
+            /* Each script in its own batch: they can declare the same names. */
+            var scripts = statements.Select(one => BuildScript(session, one.Text, one.PlanXml, clock));
+            return $"{count} A script for each follows, one batch each. Pass statement to get one.{Environment.NewLine}" +
+                string.Join($"GO{Environment.NewLine}{Environment.NewLine}", scripts);
         }
         catch (Exception ex)
         {
             return McpHelpers.FormatError("get_repro_script", ex);
         }
+    }
+
+    /* A Query Store session knows its database. Otherwise the plan's object references say it. */
+    private static string BuildScript(PlanSession session, string queryText, string? planXml, TimeProvider clock)
+    {
+        var (planDatabase, databaseNote) = PlanDatabase.Find(planXml);
+        return ReproScriptBuilder.BuildReproScript(
+            queryText, session.DatabaseName ?? planDatabase, planXml, null,
+            clock: clock, databaseNote: databaseNote);
     }
 
     private static AnalysisResult GetAnalysisSnapshot(PlanSession session) =>

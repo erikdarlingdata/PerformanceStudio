@@ -45,10 +45,16 @@ public static class ReproScriptBuilder
         string? isolationLevel,
         string source = "Query",
         bool isAzureSqlDb = false,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null,
+        string? databaseNote = null)
     {
         var sb = new StringBuilder();
         var warnings = new List<string>();
+
+        /* Why there is no USE line, when the caller looked for a database and could not name
+           one (#810). */
+        if (string.IsNullOrEmpty(databaseName) && !string.IsNullOrEmpty(databaseNote))
+            warnings.Add(databaseNote);
 
         /* Extract parameters from plan XML if available */
         var parameters = new List<QueryParameter>();
