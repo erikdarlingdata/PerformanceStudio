@@ -83,6 +83,28 @@ public class FocusReturnTests
         });
     }
 
+    /// <summary>The advice, comparison and schema windows are owned too, and stay open beside it.</summary>
+    [Fact]
+    public void AnOpenWindowThatIsNoDialogDoesNotKeepTheFocusAway()
+    {
+        WithSession((window, session) =>
+        {
+            var advice = new Window();
+            advice.Show(window);
+            Dispatcher.UIThread.RunJobs();
+            window.Activate();
+            session.QueryEditor.TextArea.Focus();
+
+            Click(window, MenuBarItem(window, "_Settings"));
+            var dialog = window.OwnedWindows.OfType<SettingsWindow>().Single();
+
+            CloseAsWindowsDoes(window, dialog, () => Press(dialog, PhysicalKey.Escape));
+
+            Assert.True(advice.IsVisible);
+            Assert.Same(session.QueryEditor.TextArea, Focused(window));
+        });
+    }
+
     [Fact]
     public void ADetachedQueryWindowGetsItsFocusBackToo()
     {
