@@ -505,6 +505,20 @@
       "internalComment": null
     },
     {
+      "name": "RESERVED_MEMORY_ALLOCATION_EXT",
+      "isPreemptive": false,
+      "isExternal": true,
+      "isImplemented": true,
+      "isEnabled": true,
+      "showWaitCount": true,
+      "showAverageWaitTime": false,
+      "timeCalculationModel": "cpu time based",
+      "applicableOperatorNames": null,
+      "description": null,
+      "helpfulUrls": null,
+      "internalComment": null
+    },
+    {
       "name": "SOS_PHYS_PAGE_CACHE",
       "isPreemptive": false,
       "isExternal": false,
