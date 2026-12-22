@@ -66,13 +66,13 @@ public class PlanViewerIssue1013Tests
 
     /* A cached plan from SQL Server 2022 has no parameter list at all when every value is UNKNOWN. */
     [Theory]
-    [InlineData("OPTIMIZE FOR (@p UNKNOWN)", "OPTIMIZE FOR UNKNOWN on @p:")]
-    [InlineData("OPTIMIZE FOR UNKNOWN", "OPTIMIZE FOR UNKNOWN:")]
-    public void APlanWithNoParameterList_GivesTheHintAsTheReason(string hint, string starts)
+    [InlineData("OPTIMIZE FOR (@p UNKNOWN)")]
+    [InlineData("OPTIMIZE FOR UNKNOWN")]
+    public void APlanWithNoParameterList_GivesTheHintAsTheReason(string hint)
     {
         var notes = Notes($"SELECT c FROM t WHERE c = @p OPTION ({hint})", "");
 
-        Assert.StartsWith(starts, Assert.Single(notes));
+        Assert.StartsWith("OPTIMIZE FOR UNKNOWN on @p:", Assert.Single(notes));
     }
 
     [Fact]

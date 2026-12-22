@@ -141,8 +141,15 @@ public class AnalysisTextPunctuationTests
     {
         HeadlessUi.Run(() =>
         {
-            // optimize_for_unknown_plan has no parameter list and one @variable in its text.
-            var localVariables = Annotations(Show(Load(FixtureXml("optimize_for_unknown_plan.sqlplan"))));
+            // optimize_for_unknown_plan has no parameter list and one @variable in its text, under the hint.
+            var unknown = FixtureXml("optimize_for_unknown_plan.sqlplan");
+            Assert.Contains(
+                "OPTIMIZE FOR UNKNOWN on @rep: optimizer used average density estimates instead of a sniffed value",
+                Annotations(Show(Load(unknown))));
+
+            const string hint = " OPTION (OPTIMIZE FOR UNKNOWN)";
+            Assert.Contains(hint, unknown, StringComparison.Ordinal);
+            var localVariables = Annotations(Show(Load(unknown.Replace(hint, ""))));
             Assert.Contains("Local variables detected (@rep): values not captured in plan XML", localVariables);
 
             /* The other annotations need a parameter list in a particular state, which no committed fixture is in.

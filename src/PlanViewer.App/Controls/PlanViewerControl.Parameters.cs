@@ -39,8 +39,7 @@ public partial class PlanViewerControl : UserControl
             {
                 // Local variables are still something to say, so this card stays lit.
                 // A cached or an estimated plan writes no parameter list at all when every value is UNKNOWN.
-                AddOptimizeForUnknownNote(allUnknown,
-                    localVars.Where(n => namedUnknown.Contains(n, StringComparer.OrdinalIgnoreCase)).ToList());
+                AddOptimizeForUnknownNote(allUnknown, localVars.Where(GivenUnknown).ToList());
                 var unexplained = localVars.Where(n => !GivenUnknown(n)).ToList();
                 if (unexplained.Count > 0)
                 {
