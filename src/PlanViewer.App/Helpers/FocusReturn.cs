@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -41,17 +42,10 @@ internal static class FocusReturn
                 last.SetTarget(control);
         }, RoutingStrategies.Bubble, handledEventsToo: true);
 
-        bool Stranded()
-        {
-            if (window.FocusManager?.GetFocusedElement() is not Control focused || ReferenceEquals(focused, window))
-                return true;
-
-            if (OnTheMenu(focused))
-                return menu is { IsOpen: false };
-
-            var home = TopLevel.GetTopLevel(focused);
-            return home == null || (ReferenceEquals(home, window) && !focused.IsEffectivelyVisible);
-        }
+        bool Stranded() =>
+            window.FocusManager?.GetFocusedElement() is Control focused && OnTheMenu(focused)
+                ? menu is { IsOpen: false }
+                : IsNowhere(window);
 
         void GiveBack()
         {
@@ -99,9 +93,28 @@ internal static class FocusReturn
         }, DispatcherPriority.Background);
     }
 
+    /// <summary>Whether no key press would reach anything in the window that has the focus.</summary>
+    internal static bool IsNowhere(Window window)
+    {
+        if (window.FocusManager?.GetFocusedElement() is not Visual focused || ReferenceEquals(focused, window))
+            return true;
+
+        /* Another window counts too: an activated window gives the focus back to what last had it
+           there, which may since have moved to a window of its own. A popup is no Window. */
+        var home = TopLevel.GetTopLevel(focused);
+        return home == null
+            || (ReferenceEquals(home, window) ? !focused.IsEffectivelyVisible : home is Window);
+    }
+
+    /// <summary>Whether the user got to the selected tab's header with the keys, and may press the
+    /// next arrow. The focus ring is what says it was not a click.</summary>
+    internal static bool OnWalkedTab(Window window) =>
+        window.FocusManager?.GetFocusedElement() is TabItem { IsSelected: true } tab
+        && tab.Classes.Contains(":focus-visible");
+
     /// <summary>Gives the focus to what a tab holds: a query session, a plan, or anything else
     /// as a whole.</summary>
-    private static void FocusContent(Control content)
+    internal static void FocusContent(Control content)
     {
         if (content is QuerySessionControl session)
             session.FocusShown();

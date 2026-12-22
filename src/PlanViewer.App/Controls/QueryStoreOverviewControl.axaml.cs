@@ -312,8 +312,6 @@ public partial class QueryStoreOverviewControl : UserControl
                 .Select(g => new QueryStoreTimeSlice
                 {
                     IntervalStartUtc = g.Key,
-                    // Databases can differ in interval length. The shortest sets the bar's step.
-                    IntervalMinutes = g.Min(x => x.IntervalMinutes),
                     TotalCpu = g.Sum(x => x.TotalCpu),
                     TotalDuration = g.Sum(x => x.TotalDuration),
                     TotalReads = g.Sum(x => x.TotalReads),
@@ -324,6 +322,12 @@ public partial class QueryStoreOverviewControl : UserControl
                 })
                 .OrderBy(x => x.IntervalStartUtc)
                 .ToList();
+
+            /* Each database can have its own interval length, and can have changed it, so the bar's
+               steps come from the databases apart, not from their sum (#920). */
+            var stepAt = QueryStoreTimeline.StepAt(_timeSlices
+                .GroupBy(s => s.DatabaseName)
+                .Select(db => db.Select(s => (s.IntervalStartUtc, s.IntervalMinutes))));
 
             /* Captured before LoadData, because LoadData resets the selection and raises
                RangeChanged — and these two fields are what that handler writes. They hold the
@@ -343,7 +347,7 @@ public partial class QueryStoreOverviewControl : UserControl
                 ct.ThrowIfCancellationRequested();
                 _unreadTimeSlices = unread;
                 UpdateUnreadNotice();
-                OverviewTimeSlicer.LoadData(consolidated, "cpu", previousStart, previousEnd);
+                OverviewTimeSlicer.LoadData(consolidated, "cpu", previousStart, previousEnd, stepAt);
                 _loaded = true;
                 // From here on a range change replaces this load's last phase.
                 if (ReferenceEquals(_loadingSlicerCts, cts)) _loadingSlicerCts = null;

@@ -10,9 +10,9 @@ public partial class QueryStoreGridControl : UserControl
     private const double MinResultsHeight = 120;
 
     /// <summary>
-    /// The time range bar, the toolbar, the server filters and the chips take their own height, and in
-    /// a small window that was all of it: Fetch and the results were under the bottom edge. They now
-    /// stop short of <see cref="MinResultsHeight"/> and scroll (#947).
+    /// The time range bar, the toolbar, the server filters and the chips take their own height, which
+    /// in a small window can be all of it. They stop <see cref="MinResultsHeight"/> short of the bottom
+    /// edge and scroll, so that Fetch and the results stay in reach (#947).
     /// </summary>
     protected override Size MeasureOverride(Size availableSize)
     {

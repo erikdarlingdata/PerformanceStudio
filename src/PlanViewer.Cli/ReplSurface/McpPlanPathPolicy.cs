@@ -95,7 +95,9 @@ internal static class McpPlanPathPolicy
         }
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new UnauthorizedAccessException("Client roots negotiation timed out.", exception);
+            // Not UnauthorizedAccessException: no path was looked at, so the caller must not be told
+            // that this one was refused.
+            throw new TimeoutException("Timed out waiting for the MCP client to list its roots.", exception);
         }
         catch (OperationCanceledException)
         {

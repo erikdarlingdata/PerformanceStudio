@@ -88,11 +88,16 @@ public sealed class PlanReplModule(IPlanCatalog catalog, PlanOperations operatio
                 },
                 // An empty string passes. Any other text is the message the caller sees, and
                 // an unknown subcommand lands here too, read as a plan id.
-                validation: (string id) => catalog.GetSession(id) is not null
+                validation: (string id, IMcpClientRoots? roots = null) => catalog.GetSession(id) is not null
                     ? ""
-                    : $"'{id}' is not a plan command or the id of an open plan. {PlanUsage}");
+                    : UnknownPlanId(id, fromMcp: roots is not null));
         });
     }
+
+    // An MCP client calls tools and cannot type a command, so it is told tool names.
+    private static string UnknownPlanId(string id, bool fromMcp) => fromMcp
+        ? $"'{id}' is not the id of an open plan. Call plan_list to see the open plans, or plan_open to open a .sqlplan file."
+        : $"'{id}' is not a plan command or the id of an open plan. {PlanUsage}";
 
     private async Task<object> OpenAsync(
         string path,
@@ -126,6 +131,10 @@ public sealed class PlanReplModule(IPlanCatalog catalog, PlanOperations operatio
             return roots is null
                 ? Results.Error("file_error", ex.Message)
                 : Results.Error("path_not_allowed", McpPlanPathPolicy.RefusedMessage);
+        }
+        catch (TimeoutException ex)
+        {
+            return Results.Error("roots_timeout", ex.Message);
         }
         catch (FileNotFoundException ex)
         {

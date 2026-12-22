@@ -74,7 +74,7 @@ public partial class QueryStoreHistoryControl : UserControl
 			_avgLine.Color = ScottPlot.Color.FromHex("#FFD54F").WithAlpha(150);
 			_avgLine.LineWidth = 2f;
 			_avgLine.LinePattern = LinePattern.DenselyDashed;
-			_avgLine.Text = $"avg: {FormatMetricValue(tag, avg)}";
+			_avgLine.Text = $"avg: {QueryStoreMetricFormat.Format(tag, avg)}";
 			_avgLine.LabelFontColor = ScottPlot.Color.FromHex("#E4E6EB");
 			_avgLine.LabelFontSize = 11;
 			_avgLine.LabelBackgroundColor = ScottPlot.Color.FromHex("#333333").WithAlpha(170);
@@ -96,16 +96,6 @@ public partial class QueryStoreHistoryControl : UserControl
 		HistoryChart.Plot.YLabel(label);
 		ApplyDarkTheme();
 		HistoryChart.Refresh();
-	}
-
-	/// <summary>
-	/// A metric's value as the average line and the hover tooltip write it, with the decimals the
-	/// grid's cells use: two, and none for a whole count of reads, writes or executions.
-	/// </summary>
-	private static string FormatMetricValue(string tag, double value)
-	{
-		var isCount = tag is "TotalLogicalReads" or "TotalLogicalWrites" or "TotalPhysicalReads" or "CountExecutions";
-		return value.ToString(isCount && value == Math.Floor(value) ? "N0" : "N2");
 	}
 
 	private void ConfigureSmartXAxis()
