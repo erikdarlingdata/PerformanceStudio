@@ -32,9 +32,7 @@ internal static partial class AdviceContentBuilder
     private static readonly SolidColorBrush LabelBrush = FromTheme("ForegroundBrush", "#E4E6EB");
     private static readonly SolidColorBrush ValueBrush = FromTheme("ForegroundBrush", "#E4E6EB");
     private static readonly SolidColorBrush CodeBrush = FromTheme("InsightParamsBrush", "#7BCF7B");
-    /* Subordinate text: stats under an operator, the detail lines of a warning, a wait's label.
-       This was #E4E6EB — the full-strength foreground under a name promising the opposite, so
-       "muted" detail was painted in exactly the same ink as the value it sat under. */
+    /* Subordinate text: stats under an operator, the detail lines of a warning, a wait's label. */
     private static readonly SolidColorBrush MutedBrush = FromTheme("ForegroundMutedBrush", "#B0B6C0");
     private static readonly SolidColorBrush OperatorBrush = FromTheme("PlanOperatorBrush", "#C792EA");
     private static readonly SolidColorBrush SqlKeywordBrush = FromTheme("SqlKeywordBrush", "#569CD6");

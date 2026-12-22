@@ -117,7 +117,17 @@ internal static partial class AdviceContentBuilder
         body.Children.Add(ChipRow(stats));
 
         if (listFindingTypes && summary.WarningTypes.Count > 0)
-            body.Children.Add(ChipRow(summary.WarningTypes.Select(t => Chip(t, QuietTextBrush)).ToList()));
+        {
+            var types = ChipRow(summary.WarningTypes.Select(t => Chip(t, QuietTextBrush)).ToList());
+            types.Children.Insert(0, new SelectableTextBlock
+            {
+                Text = "Finding types",
+                FontSize = 12,
+                Foreground = QuietTextBrush,
+                Margin = new Avalonia.Thickness(0, 0, 8, 4)
+            });
+            body.Children.Add(types);
+        }
 
         return new Border
         {

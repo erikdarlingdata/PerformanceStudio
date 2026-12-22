@@ -414,12 +414,14 @@ public class AdviceCardsTests
         {
             var closed = Show(AdviceContentBuilder.Build("", WithFindings(4)));
 
+            Assert.Contains("Finding types", StripTexts(closed));
             Assert.Contains("A listed type", StripTexts(closed));
             Assert.Single(HeaderTexts(closed), t => t == "1 info");
             Assert.DoesNotContain("nothing flagged", HeaderTexts(closed));
 
             var open = Show(AdviceContentBuilder.Build("", WithFindings(3)));
 
+            Assert.DoesNotContain("Finding types", StripTexts(open));
             Assert.DoesNotContain("A listed type", StripTexts(open));
             Assert.DoesNotContain("1 info", HeaderTexts(open));
         });
