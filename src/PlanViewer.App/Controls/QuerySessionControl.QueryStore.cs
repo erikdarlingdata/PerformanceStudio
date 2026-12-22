@@ -44,6 +44,10 @@ public partial class QuerySessionControl : UserControl
     internal Func<string, Task<(bool Enabled, string? State, bool ReadOnlyReplica)>> QueryStoreEnabledFetcher { get; set; }
         = connectionString => QueryStoreService.CheckEnabledAsync(connectionString);
 
+    /// <summary>How the session asks whether Query Store captures wait stats. A seam for tests.</summary>
+    internal Func<string, Task<bool>> WaitStatsCaptureFetcher { get; set; }
+        = connectionString => QueryStoreService.IsWaitStatsCaptureEnabledAsync(connectionString);
+
     /// <summary>
     /// Creates a sub-tab with a standard header (label + optional extra buttons + close button).
     /// Returns the TabItem. The close button closes the document: it gives up what the content
@@ -148,10 +152,13 @@ public partial class QuerySessionControl : UserControl
         {
             try
             {
-                supportsWaitStats = await QueryStoreService.IsWaitStatsCaptureEnabledAsync(connStr);
+                supportsWaitStats = await WaitStatsCaptureFetcher(connStr);
             }
             catch { supportsWaitStats = false; }
         }
+
+        // The tab can have been closed while the server was asked.
+        if (_closedForGood) return;
 
         var grid = NewQueryStoreGrid(taken, facts, database, supportsWaitStats);
         if (initialStartUtc.HasValue && initialEndUtc.HasValue)
@@ -184,20 +191,28 @@ public partial class QuerySessionControl : UserControl
     /// </summary>
     private sealed record TakenConnection(
         ServerConnection Server, ICredentialService Credentials, ServerUtcOffset Offset,
-        ServerMetadata? Facts, List<string> Databases, Task Read);
+        List<string> Databases, Task<ServerMetadata?> Read);
 
     private TakenConnection TakeConnection() => new(
         _serverConnection!, _sessionCredentials, _serverOffset,
-        _serverMetadata, DatabaseBox.Items.OfType<string>().ToList(), _connectRead);
+        DatabaseBox.Items.OfType<string>().ToList(), _connectRead);
 
     /// <summary>
-    /// The server facts of <paramref name="taken"/>, once its connect has read them. The session's
-    /// own while it is still on that connection, else what was there when it was taken.
+    /// The server facts of <paramref name="taken"/>, once its connect has read them: the session's
+    /// own while it is still on that connection, else the ones that connect read. A wait is said on
+    /// the status line, as the Overview says it.
     /// </summary>
     private async Task<ServerMetadata?> FactsOfAsync(TakenConnection taken)
     {
-        await taken.Read;
-        return ReferenceEquals(taken.Offset, _serverOffset) ? _serverMetadata : taken.Facts;
+        if (!taken.Read.IsCompleted)
+        {
+            SetStatus("Waiting for the connection...", autoClear: false);
+            await taken.Read;
+            ClearStatus();
+        }
+
+        var read = await taken.Read;
+        return ReferenceEquals(taken.Offset, _serverOffset) ? _serverMetadata : read;
     }
 
     /// <summary>
@@ -274,13 +289,16 @@ public partial class QuerySessionControl : UserControl
         {
             try
             {
-                supportsWaitStats = await QueryStoreService.IsWaitStatsCaptureEnabledAsync(connectionString);
+                supportsWaitStats = await WaitStatsCaptureFetcher(connectionString);
             }
             catch
             {
                 supportsWaitStats = false;
             }
         }
+
+        // The tab can have been closed while the server was asked.
+        if (_closedForGood) return;
 
         // The grid reads the login as it is built.
         if (TryBuildConnectionString(taken.Server, database, taken.Credentials) == null) return;

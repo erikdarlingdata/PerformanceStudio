@@ -85,13 +85,6 @@ public partial class QuerySessionControl : UserControl
     /// </summary>
     internal byte[]? SourceFileHash { get; set; }
 
-    /// <summary>
-    /// The last-write time and length of <see cref="SourceFilePath"/> as this session last read or
-    /// wrote it, or null. Kept with a buffer of unsaved edits (#925), where
-    /// <see cref="SourceFileHash"/> is what says whether the file is still the one they were made to.
-    /// </summary>
-    internal Services.FileStamp? SourceFileStamp { get; set; }
-
     /// <summary>What the file beside this session's buffer says now, so it is only written when that changes.</summary>
     internal Services.FileOrigin? PersistedOrigin { get; set; }
 

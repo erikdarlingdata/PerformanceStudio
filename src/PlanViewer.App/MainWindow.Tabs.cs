@@ -454,7 +454,8 @@ public partial class MainWindow : Window
     /// What marks a session-restore entry as a query on a file whose name does not say so. A start
     /// tells a query from a plan by ".sql", so query.txt listed by its path alone came back as a
     /// plan that is not valid XML, and its tab was lost. An older version finds no file by this
-    /// entry and skips it, as it does with <c>scratch:</c> and <c>plan:</c>.
+    /// entry and skips it, as it does with <c>scratch:</c> and <c>plan:</c>. It also writes its list
+    /// without the entry, so upgrading again does not bring the tab back.
     /// </summary>
     internal const string QueryEntryPrefix = "query:";
 

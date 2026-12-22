@@ -121,16 +121,18 @@ public partial class QuerySessionControl : UserControl
         ShowDatabases(databases, database);
 
         // What asks the server's facts of this connection waits for this: see ShowOverviewCoreAsync.
-        var factsRead = new TaskCompletionSource();
+        // Asynchronously, or the waiters would run here, before the rest of the connect.
+        var factsRead = new TaskCompletionSource<ServerMetadata?>(TaskCreationOptions.RunContinuationsAsynchronously);
         _connectRead = factsRead.Task;
+        ServerMetadata? facts = null;
         try
         {
-            await FetchServerMetadataAsync(serverOffset);
+            facts = await FetchServerMetadataAsync(serverOffset);
             await ServerUtcOffsetFetcher(offsetConnectionString, serverOffset);
         }
         finally
         {
-            factsRead.SetResult();
+            factsRead.SetResult(facts);
         }
 
         await FetchDatabaseMetadataAsync();
@@ -140,8 +142,11 @@ public partial class QuerySessionControl : UserControl
         return true;
     }
 
-    /// <summary>Completes when the latest connect has read the server's facts and offset.</summary>
-    private Task _connectRead = Task.CompletedTask;
+    /// <summary>
+    /// Completes when the latest connect has read the server's facts and offset. Its result is
+    /// those facts, also when a later connect has taken the session over, or null when unread.
+    /// </summary>
+    private Task<ServerMetadata?> _connectRead = Task.FromResult<ServerMetadata?>(null);
 
     /// <summary>
     /// Connects this session as <paramref name="other"/> is connected, if it is. It asks the server
@@ -154,8 +159,22 @@ public partial class QuerySessionControl : UserControl
         ServerMetadataFetcher = other.ServerMetadataFetcher;
         ServerUtcOffsetFetcher = other.ServerUtcOffsetFetcher;
         DatabaseMetadataFetcher = other.DatabaseMetadataFetcher;
-        _ = UseConnectionAsync(other._serverConnection, other._selectedDatabase,
+        _ = ConnectReportingAsync(other._serverConnection, other._selectedDatabase,
             other.DatabaseBox.Items.OfType<string>().ToList(), other._sessionCredentials);
+    }
+
+    /// <summary><see cref="UseConnectionAsync"/> for a caller that does not await it.</summary>
+    private async Task ConnectReportingAsync(ServerConnection connection, string? database,
+        IReadOnlyList<string> databases, ICredentialService credentials)
+    {
+        try
+        {
+            await UseConnectionAsync(connection, database, databases, credentials);
+        }
+        catch (Exception ex)
+        {
+            SetStatusFromException(ex);
+        }
     }
 
     /// <summary>
@@ -242,9 +261,10 @@ public partial class QuerySessionControl : UserControl
     /// The offset holder of the connect that is asking. Every connect makes its own, so it also
     /// says whether a later connect has taken the session over while this fetch was out.
     /// </param>
-    private async Task FetchServerMetadataAsync(ServerUtcOffset connect)
+    /// <returns>The facts read, whether or not the session kept them.</returns>
+    private async Task<ServerMetadata?> FetchServerMetadataAsync(ServerUtcOffset connect)
     {
-        if (_connectionString == null) return;
+        if (_connectionString == null) return null;
         ServerMetadata? facts = null;
         try
         {
@@ -255,10 +275,11 @@ public partial class QuerySessionControl : UserControl
             // Non-fatal — advice will just lack server context
         }
 
-        if (!ReferenceEquals(connect, _serverOffset)) return;
+        if (!ReferenceEquals(connect, _serverOffset)) return facts;
 
         _serverMetadata = facts;
         GiveFactsToWaitingPlans();
+        return facts;
     }
 
     /// <summary>

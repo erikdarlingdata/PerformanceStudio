@@ -142,10 +142,13 @@ public partial class QuerySessionControl : UserControl
             SetStatus("Waiting for the connection...", autoClear: false);
             await _connectRead;
 
-            /* Gone elsewhere, connected again (which drops this request), or the tab was closed. */
-            if (_surface != SessionSurface.Overview || !_connectRead.IsCompleted || _closedForGood)
+            /* Gone elsewhere, or connected again (which drops this request). */
+            if (_surface != SessionSurface.Overview || !_connectRead.IsCompleted)
                 return;
         }
+
+        // The tab can have been closed during that wait, or while the dialog's connect ran.
+        if (_closedForGood) return;
 
         if (_overviewView == null)
         {

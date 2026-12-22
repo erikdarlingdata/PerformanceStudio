@@ -663,6 +663,28 @@ public class KeepUnsavedWorkTests
         Assert.Equal("SELECT 2 AS edited;", sessions[1].QueryEditor.Text);
     });
 
+    /// <summary>An earlier build also wrote the file's last-write time and length.</summary>
+    [Fact]
+    public void AnOriginWithTheOldStampStillPutsTheEditsBack() => WithFile((path, _) =>
+    {
+        Crash(path, "SELECT 2 AS edited;");
+        Assert.True(ScratchBufferStore.TryParseEntry(Assert.Single(Listed()), out var id));
+        var origin = ScratchBufferStore.ReadOrigin(id)!;
+        File.WriteAllText(ScratchBufferStore.OriginPathFor(id), JsonSerializer.Serialize(new
+        {
+            path = origin.Path,
+            last_write_utc = DateTime.UtcNow,
+            length = 9L,
+            sha256 = origin.Sha256,
+        }));
+
+        var session = Assert.Single(Sessions(new MainWindow()));
+
+        Assert.Equal(path, session.SourceFilePath);
+        Assert.Equal("SELECT 2 AS edited;", session.QueryEditor.Text);
+        Assert.True(session.IsDirty);
+    });
+
     [Fact]
     public void AnOriginWithNoHashCountsAsChanged() => WithFile((path, _) =>
     {
@@ -692,7 +714,7 @@ public class KeepUnsavedWorkTests
         try
         {
             File.WriteAllText(ScratchBufferStore.OriginPathFor(id), relative
-                ? JsonSerializer.Serialize(new FileOrigin(name, default, 0, null))
+                ? JsonSerializer.Serialize(new FileOrigin(name, null))
                 : "{\"path\":\"C:");
 
             var session = Assert.Single(Sessions(new MainWindow()));
@@ -813,7 +835,7 @@ public class KeepUnsavedWorkTests
             {
                 var alone = Guid.NewGuid();
                 var pair = Guid.NewGuid();
-                var origin = new FileOrigin(Path.GetFullPath("gone.sql"), default, 0, null);
+                var origin = new FileOrigin(Path.GetFullPath("gone.sql"), null);
                 ScratchBufferStore.WriteOrigin(alone, origin);
                 ScratchBufferStore.Write(pair, "SELECT 1;");
                 ScratchBufferStore.WriteOrigin(pair, origin);
@@ -894,7 +916,7 @@ public class KeepUnsavedWorkTests
                 }
 
                 ScratchBufferStore.Write(buffer, "SELECT 1;");
-                ScratchBufferStore.WriteOrigin(buffer, new FileOrigin(Path.GetFullPath("a.sql"), default, 0, null));
+                ScratchBufferStore.WriteOrigin(buffer, new FileOrigin(Path.GetFullPath("a.sql"), null));
                 PastedPlanStore.Write(plan, Plan);
                 Written();
 
@@ -911,24 +933,6 @@ public class KeepUnsavedWorkTests
             }
         });
     }
-
-    [Fact]
-    public void AStampOfALinkIsTheOneOfItsFile() => WithFile((path, other) =>
-    {
-        try
-        {
-            File.CreateSymbolicLink(other, path);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            Assert.Skip("This account may not make symbolic links.");
-        }
-
-        File.SetLastWriteTimeUtc(path, new DateTime(2020, 1, 2, 3, 4, 5, DateTimeKind.Utc));
-
-        Assert.NotNull(FileStamp.Of(path));
-        Assert.Equal(FileStamp.Of(path), FileStamp.Of(other));
-    });
 
     /// <summary>Waits for the queued plan writes, then runs the list write each one posted.</summary>
     private static void Written()
