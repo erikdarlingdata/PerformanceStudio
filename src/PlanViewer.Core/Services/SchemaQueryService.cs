@@ -302,25 +302,11 @@ WHERE i.object_id = OBJECT_ID(@objectName)
     AND i.is_hypothetical = 0
 ORDER BY i.index_id;";
 
-    public static async Task<IReadOnlyList<IndexInfo>> FetchIndexesAsync(
-        string connectionString, string objectName, string? database = null, CancellationToken ct = default)
-    {
-        await using var conn = new SqlConnection(ConnectionStringFor(connectionString, database));
-        await conn.OpenAsync(ct);
-
-        return await ReadIndexesAsync(query =>
-        {
-            var cmd = new SqlCommand(query, conn) { CommandTimeout = 10 };
-            cmd.Parameters.AddWithValue("@objectName", objectName);
-            return cmd;
-        }, ct);
-    }
-
     /// <summary>"VIEW SERVER STATE permission was denied", or PERFORMANCE STATE from 2022.</summary>
     private const int ServerStateDenied = 300;
 
     /// <summary>
-    /// The reads of <see cref="FetchIndexesAsync"/>. A login that may not read the usage numbers
+    /// The indexes of <see cref="FetchIndexScriptAsync"/>. A login that may not read the usage numbers
     /// still gets the indexes, each marked <see cref="IndexInfo.UsageNotRead"/>.
     /// </summary>
     internal static async Task<IReadOnlyList<IndexInfo>> ReadIndexesAsync(

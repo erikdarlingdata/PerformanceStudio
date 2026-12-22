@@ -1152,6 +1152,7 @@ internal partial class SettingsWindow : Window
 		   take the current lists from the live settings just before the write. */
 		var live = AppSettingsService.Load();
 		_settings.RecentPlans = [.. live.RecentPlans];
+		_settings.RecentPlanChanges = live.RecentPlanChanges;
 		_settings.OpenTabs = [.. live.OpenTabs];
 		_settings.OpenTabNames = new(live.OpenTabNames);
 

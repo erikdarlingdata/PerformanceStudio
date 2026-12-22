@@ -72,8 +72,7 @@ public partial class PlanViewerControl : UserControl
 
         var showIndexes = new MenuItem { Header = $"Show Indexes — {headerName}" };
         showIndexes.Click += async (_, _) => await FetchAndShowSchemaAsync("Indexes", objectName,
-            async cs => DdlScripter.FormatIndexes(scriptName,
-                await SchemaQueryService.FetchIndexesAsync(cs, lookupName, lookupDatabase)));
+            cs => SchemaQueryService.FetchIndexScriptAsync(cs, scriptName, lookupName, lookupDatabase));
         menu.Items.Add(showIndexes);
 
         var showTableDef = new MenuItem { Header = $"Show Table Definition — {headerName}" };
