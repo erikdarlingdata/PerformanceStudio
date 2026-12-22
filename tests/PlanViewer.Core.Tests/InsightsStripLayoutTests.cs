@@ -17,7 +17,7 @@ namespace PlanViewer.Core.Tests;
 
 /// <summary>
 /// The Plan Insights panel in a window narrower and shorter than the plan viewer was drawn for: a
-/// 700 px window, and the main window's 640x480 minimum. The five insight cards stay reachable,
+/// 700 px window, and the main window's 640x480 minimum. The shown insight cards stay reachable,
 /// inside the viewer or by the strip's horizontal scroll bar; the Server Context card stops at its
 /// 360 px cap and wraps its text inside itself; and the panel starts collapsed in a viewer too short
 /// to leave the plan graph most of the height with the panel open, expanded in a tall one, and as
@@ -30,9 +30,10 @@ public class InsightsStripLayoutTests
 {
     private const double CardCap = 360;
 
-    /// <summary>The most the Missing Indexes, Parameters and Wait Stats columns may ask for with this fixture: 200 + 200,
-    /// and a Wait Stats card sized to its rows, which stops growing with its longest wait name (#918).</summary>
-    private const double StarColumnMinimumsLimit = 1300;
+    /// <summary>The most the Missing Indexes, Parameters and Wait Stats columns may ask for with this fixture: 200, nothing
+    /// for the hidden Parameters card, and a Wait Stats card sized to its rows, which stops growing with its longest wait
+    /// name (#918).</summary>
+    private const double StarColumnMinimumsLimit = 1100;
 
     /// <summary>At every width the grid is bounded: as wide as the strip, or as wide as its two content-sized
     /// cards plus the other three columns' minimums when the strip is narrower than that. The Wait Stats
@@ -78,7 +79,7 @@ public class InsightsStripLayoutTests
                when the strip is narrower than that. */
             var grid = Named<Grid>(viewer, "InsightsGrid");
             var starMinimums = grid.ColumnDefinitions.Skip(2).Sum(c => c.MinWidth);
-            Assert.InRange(starMinimums, 680, StarColumnMinimumsLimit);
+            Assert.InRange(starMinimums, 480, StarColumnMinimumsLimit);
             var contentColumns = grid.ColumnDefinitions[0].ActualWidth + grid.ColumnDefinitions[1].ActualWidth;
             var stripWidth = strip?.Viewport.Width ?? viewerWidth;
             var bound = Math.Max(stripWidth, contentColumns + starMinimums);

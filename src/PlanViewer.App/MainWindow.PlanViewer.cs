@@ -135,13 +135,7 @@ public partial class MainWindow : Window
 
         compareBtn.Click += (_, _) => ShowCompareDialog(viewer);
 
-        var separator1 = new TextBlock
-        {
-            Text = "|",
-            VerticalAlignment = VerticalAlignment.Center,
-            Foreground = new SolidColorBrush(Color.Parse("#E4E6EB")),
-            Margin = new Avalonia.Thickness(4, 0)
-        };
+        var separator1 = new Border { Classes = { "separator" } };
 
         /* The label is held separately because the click handler below swaps the button's text for
            confirmation and then swaps it back. It used to reassign Content wholesale, which with an
@@ -271,13 +265,7 @@ public partial class MainWindow : Window
             await GetActualPlanFromFile(viewer);
         };
 
-        var separator2 = new TextBlock
-        {
-            Text = "|",
-            VerticalAlignment = VerticalAlignment.Center,
-            Foreground = new SolidColorBrush(Color.Parse("#E4E6EB")),
-            Margin = new Avalonia.Thickness(4, 0)
-        };
+        var separator2 = new Border { Classes = { "separator" } };
 
         var queryStoreBtn = new Button
         {

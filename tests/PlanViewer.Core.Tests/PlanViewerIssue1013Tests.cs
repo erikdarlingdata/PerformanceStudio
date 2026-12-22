@@ -193,7 +193,7 @@ public class PlanViewerIssue1013Tests
             var (viewer, window) = Load(Plan("SELECT @n = COUNT(*) FROM t", ""));
 
             Assert.DoesNotContain(Card(viewer).Children.OfType<TextBlock>(), t => t.Text!.Contains("@n"));
-            Assert.True(viewer.FindControl<Control>("ParametersEmpty")!.IsVisible);
+            Assert.False(viewer.FindControl<Control>("ParametersCard")!.IsVisible);
             window.Close();
         });
     }
