@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Avalonia.Automation;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -25,6 +26,7 @@ internal static class AdviceWindowHelper
     /// <summary>
     /// Hands the Advice windows that <paramref name="from"/> owns to <paramref name="to"/>, so that
     /// they outlive <paramref name="from"/>. A window cannot change owner while it is shown.
+    /// A detached window that is closed, not re-docked, still closes its Advice windows with it.
     /// </summary>
     public static void MoveAdviceWindows(Window from, Window to)
     {
@@ -52,6 +54,7 @@ internal static class AdviceWindowHelper
             IsVisible = false
         };
         AutomationProperties.SetName(closedNote, ClosedNoteText);
+        AutomationProperties.SetLiveSetting(closedNote, AutomationLiveSetting.Polite);
 
         /* A link needs the analysis to name its statement: without it (the robot JSON) a "Node N"
            would be a bare number, and operator ids restart in every statement.
@@ -67,6 +70,9 @@ internal static class AdviceWindowHelper
         void SayPlanIsClosed()
         {
             closedNote.IsVisible = true;
+            // A screen reader is told of a live region by a name change, not by its showing.
+            ControlAutomationPeer.CreatePeerForElement(closedNote)
+                .RaisePropertyChangedEvent(AutomationElementIdentifiers.NameProperty, null, ClosedNoteText);
             AdviceContentBuilder.RetireNodeLinks(styledContent!);
         }
 

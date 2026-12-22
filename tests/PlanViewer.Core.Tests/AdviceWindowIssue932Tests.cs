@@ -5,6 +5,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Automation;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Fonts.Inter;
@@ -17,6 +18,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PlanViewer.App;
 using PlanViewer.App.Controls;
+using PlanViewer.App.Helpers;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Models;
 using PlanViewer.Core.Output;
@@ -125,6 +127,7 @@ public class AdviceWindowIssue932Tests
             var planTab = SelectedTab(window);
             var viewer = ViewerIn(planTab);
             var advice = OpenFileAdvice(window, viewer);
+            var linkColour = LinkColour(advice);
             var detached = window.DetachTabToWindow(planTab)!;
             try
             {
@@ -139,7 +142,7 @@ public class AdviceWindowIssue932Tests
                 Dispatcher.UIThread.RunJobs();
 
                 Assert.True(advice.IsVisible);
-                AssertSaysClosedWithNoLiveLinks(advice);
+                AssertSaysClosedWithNoLiveLinks(advice, linkColour);
             }
             finally
             {
@@ -157,6 +160,7 @@ public class AdviceWindowIssue932Tests
             window.LoadPlanFile(PlanPath(WidePlan));
             var planTab = SelectedTab(window);
             var advice = OpenFileAdvice(window, ViewerIn(planTab));
+            var linkColour = LinkColour(advice);
             window.LoadPlanFile(PlanPath(OtherPlan));
             Dispatcher.UIThread.RunJobs();
             Assert.False(SaysClosed(advice));
@@ -167,7 +171,7 @@ public class AdviceWindowIssue932Tests
             Assert.DoesNotContain(planTab, window.MainTabControl.Items.OfType<TabItem>());
 
             Assert.True(advice.IsVisible);
-            AssertSaysClosedWithNoLiveLinks(advice);
+            AssertSaysClosedWithNoLiveLinks(advice, linkColour);
         }));
     }
 
@@ -179,13 +183,14 @@ public class AdviceWindowIssue932Tests
             var session = NewSession(window);
             var planTab = AddSessionPlan(session, WidePlan);
             var advice = OpenSessionAdvice(window, session);
+            var linkColour = LinkColour(advice);
             AddSessionPlan(session, OtherPlan);
             var strip = session.FindControl<TabControl>("SubTabControl")!;
 
             Close(planTab);
             Assert.DoesNotContain(planTab, strip.Items.OfType<TabItem>());
 
-            AssertSaysClosedWithNoLiveLinks(advice);
+            AssertSaysClosedWithNoLiveLinks(advice, linkColour);
         }));
     }
 
@@ -198,11 +203,12 @@ public class AdviceWindowIssue932Tests
             var sessionTab = SelectedTab(window);
             AddSessionPlan(session, WidePlan);
             var advice = OpenSessionAdvice(window, session);
+            var linkColour = LinkColour(advice);
 
             Close(sessionTab);
             Assert.DoesNotContain(sessionTab, window.MainTabControl.Items.OfType<TabItem>());
 
-            AssertSaysClosedWithNoLiveLinks(advice);
+            AssertSaysClosedWithNoLiveLinks(advice, linkColour);
         }));
     }
 
@@ -217,9 +223,9 @@ public class AdviceWindowIssue932Tests
     {
         HeadlessUi.Run(() => WithWindow(window =>
         {
-            var viewer = ShowAdviceThenCloseItsPlan(window);
+            var (viewer, linkColour) = ShowAdviceThenCloseItsPlan(window);
             var advice = Assert.Single(window.OwnedWindows);
-            AssertSaysClosedWithNoLiveLinks(advice);
+            AssertSaysClosedWithNoLiveLinks(advice, linkColour);
 
             CollectGarbage();
 
@@ -243,10 +249,11 @@ public class AdviceWindowIssue932Tests
             Assert.False(viewer.IsAlive, "the Advice window holds its viewer");
             var advice = Assert.Single(window.OwnedWindows);
             Assert.False(SaysClosed(advice));
+            var linkColour = LinkColour(advice);
 
             FollowFirstLink(advice);
 
-            AssertSaysClosedWithNoLiveLinks(advice);
+            AssertSaysClosedWithNoLiveLinks(advice, linkColour);
         }));
     }
 
@@ -282,6 +289,7 @@ public class AdviceWindowIssue932Tests
             var detached = window.DetachTabToWindow(sessionTab)!;
             Dispatcher.UIThread.RunJobs();
             var advice = OpenSessionAdvice(detached, session);
+            var linkColour = LinkColour(advice);
 
             Redock(detached);
 
@@ -293,7 +301,7 @@ public class AdviceWindowIssue932Tests
             AssertSelectedAndOnScreen(window, viewer, nodeId);
 
             Close(SelectedTab(window));
-            AssertSaysClosedWithNoLiveLinks(advice);
+            AssertSaysClosedWithNoLiveLinks(advice, linkColour);
         }));
     }
 
@@ -339,6 +347,81 @@ public class AdviceWindowIssue932Tests
             Assert.Equal(21, note.FontSize);
             Assert.Equal(ClosedNote, AutomationProperties.GetName(note));
         }));
+    }
+
+    [Fact]
+    public void TheClosedNoteIsALiveRegionThatReportsItsNameWhenItShows()
+    {
+        HeadlessUi.Run(() => WithWindow(window =>
+        {
+            window.LoadPlanFile(PlanPath(WidePlan));
+            var planTab = SelectedTab(window);
+            var advice = OpenFileAdvice(window, ViewerIn(planTab));
+            var note = advice.GetLogicalDescendants().OfType<TextBlock>().Single(t => t.Text == ClosedNote);
+            var said = new List<object?>();
+            ControlAutomationPeer.CreatePeerForElement(note).PropertyChanged += (_, e) =>
+            {
+                if (e.Property == AutomationElementIdentifiers.NameProperty)
+                    said.Add(e.NewValue);
+            };
+            Assert.Equal(AutomationLiveSetting.Polite, AutomationProperties.GetLiveSetting(note));
+            Assert.Empty(said);
+
+            Close(planTab);
+
+            Assert.Equal(ClosedNote, Assert.Single(said));
+        }));
+    }
+
+    [Fact]
+    public void ARetiredLinkWithNoColourOfItsOwnLosesTheLinkLook()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var block = new SelectableTextBlock { Text = "Node 4 scans", Foreground = null };
+            var panel = new StackPanel { Children = { block } };
+            AdviceContentBuilder.MakeNodeRefsClickable(panel, 0, _ => { });
+            var link = block.Inlines!.OfType<Run>().First();
+            Assert.Equal(TextDecorations.Underline, link.TextDecorations);
+            var linked = link.Foreground;
+
+            AdviceContentBuilder.RetireNodeLinks(panel);
+
+            Assert.Null(link.TextDecorations);
+            Assert.NotSame(linked, link.Foreground);
+        });
+    }
+
+    // ── A re-dock that something goes wrong in (#938) ─────────────────────
+
+    [Fact]
+    public void ARedockFinishesWhenWhatHasToLeaveTheWindowFirstThrows()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var content = new Border();
+            Control? sentHome = null;
+            var detached = DetachedWindowHelper.ShowDetached(content, "Detached", icon: null, backgroundBrush: null,
+                onRedock: home => sentHome = home,
+                onRedocking: _ => throw new InvalidOperationException("the Advice window would not move"));
+            var open = true;
+            detached.Closed += (_, _) => open = false;
+            try
+            {
+                Dispatcher.UIThread.RunJobs();
+
+                Redock(detached);
+
+                Assert.Same(content, sentHome);
+                Assert.Null(content.Parent);
+                Assert.False(open, "the detached window is still open");
+            }
+            finally
+            {
+                if (open)
+                    detached.Close();
+            }
+        });
     }
 
     [Fact]
@@ -618,16 +701,17 @@ public class AdviceWindowIssue932Tests
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference ShowAdviceThenCloseItsPlan(MainWindow window)
+    private static (WeakReference Viewer, Color LinkColour) ShowAdviceThenCloseItsPlan(MainWindow window)
     {
         var viewer = new PlanViewerControl();
         Assert.True(viewer.LoadPlan(File.ReadAllText(PlanPath(WidePlan)), "plan", "SELECT 1"), viewer.LastLoadError);
         var analysis = ResultMapper.Map(viewer.CurrentPlan!, "file");
         AdviceWindowHelper.Show(window, "Advice for Humans", "text", analysis, viewer);
         Dispatcher.UIThread.RunJobs();
+        var linkColour = LinkColour(Assert.Single(window.OwnedWindows));
 
         viewer.ReleaseOnClose();
-        return new WeakReference(viewer);
+        return (new WeakReference(viewer), linkColour);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -656,14 +740,18 @@ public class AdviceWindowIssue932Tests
             .Where(run => run.TextDecorations == TextDecorations.Underline)
             .ToList();
 
-    private static void AssertSaysClosedWithNoLiveLinks(Window advice)
+    /// <summary>The colour the links are drawn in, read from one while the plan is open.</summary>
+    private static Color LinkColour(Window advice) =>
+        Assert.IsAssignableFrom<ISolidColorBrush>(Links(advice)[0].Foreground).Color;
+
+    private static void AssertSaysClosedWithNoLiveLinks(Window advice, Color linkColour)
     {
         Assert.True(SaysClosed(advice), "the window does not say that the plan is closed");
         Assert.Empty(Links(advice));
         Assert.DoesNotContain(
             advice.GetLogicalDescendants().OfType<SelectableTextBlock>()
                 .SelectMany(block => block.Inlines?.OfType<Run>() ?? []),
-            run => run.Foreground is ISolidColorBrush brush && brush.Color == Color.Parse("#4FC3F7"));
+            run => run.Foreground is ISolidColorBrush brush && brush.Color == linkColour);
     }
 
     private static List<Rect> ButtonBounds(Window advice) =>
