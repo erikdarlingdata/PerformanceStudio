@@ -282,8 +282,8 @@ public class AccessibleNamesTests
                         Settle(window);
                     }
 
-                    // The two bars are only drawn.
-                    AssertNamed(window, control.GetType().Name, control is not (WaitProfileBarControl or BarChartCell));
+                    // The ribbon and the two bars are only drawn.
+                    AssertNamed(window, control.GetType().Name, control is not (WaitStatsRibbonControl or WaitProfileBarControl or BarChartCell));
                 }
                 finally
                 {
