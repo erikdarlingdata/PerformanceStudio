@@ -16,6 +16,14 @@
         <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
         <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml"/>
 
+        <!-- Every SQL editor. The stock selection is the bright accent under unchanged syntax
+             colours, which left blue keywords on blue. -->
+        <Style Selector="ae|TextArea">
+            <Setter Property="SelectionBrush" Value="{DynamicResource EditorSelectionBrush}"/>
+            <Setter Property="SelectionBorder" Value="{DynamicResource EditorSelectionPen}"/>
+            <Setter Property="SelectionForeground" Value="{x:Null}"/>
+        </Style>
+
         <!-- Scrollbars are slim overlay rails that expand on hover. This half turns the
              overlay on; the geometry that makes it grabbable is in Application.Resources
              below, and neither half is correct without the other.
@@ -36,14 +44,6 @@
 
              Set explicitly rather than left to the Fluent default, because the default is
              precisely what #464 overrode here and the decision should be visible. -->
-        <!-- Every SQL editor. The stock selection is the bright accent under unchanged syntax
-             colours, which left blue keywords on blue. -->
-        <Style Selector="ae|TextArea">
-            <Setter Property="SelectionBrush" Value="{DynamicResource EditorSelectionBrush}"/>
-            <Setter Property="SelectionBorder" Value="{DynamicResource EditorSelectionPen}"/>
-            <Setter Property="SelectionForeground" Value="{x:Null}"/>
-        </Style>
-
         <Style Selector="ScrollViewer">
             <Setter Property="AllowAutoHide" Value="True"/>
         </Style>
