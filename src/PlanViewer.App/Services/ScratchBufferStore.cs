@@ -201,11 +201,18 @@ internal static class ScratchBufferStore
     }
 
     /// <summary>The file a buffer's edits belong to, or null for a never-saved tab's buffer.</summary>
-    internal static FileOrigin? ReadOrigin(Guid id)
+    internal static FileOrigin? ReadOrigin(Guid id) => ReadOrigin(id, out _);
+
+    /// <param name="unreadable">
+    /// True when the origin file is there and could not be read now. A damaged one is not: it
+    /// reads the same every time.
+    /// </param>
+    internal static FileOrigin? ReadOrigin(Guid id, out bool unreadable)
     {
+        unreadable = false;
+        var path = OriginPathFor(id);
         try
         {
-            var path = OriginPathFor(id);
             if (!File.Exists(path))
                 return null;
 
@@ -214,9 +221,14 @@ internal static class ScratchBufferStore
                Any extension is allowed: Open Query and Save As both take all files. */
             return origin?.Path is { } file && Path.IsPathFullyQualified(file) ? origin : null;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        catch (JsonException)
         {
             // Without it the buffer opens as a never-saved tab, so the text is still there.
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            unreadable = File.Exists(path);
             return null;
         }
     }

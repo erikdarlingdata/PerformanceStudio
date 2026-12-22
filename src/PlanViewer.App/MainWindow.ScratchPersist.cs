@@ -371,22 +371,39 @@ public partial class MainWindow : Window
         FlushSessionPersist();
     }
 
+    /// <summary>
+    /// Entries of this start whose file is there but could not be read, with the tab name each was
+    /// saved with. No tab is built for one, and every list write of this run carries it, so that
+    /// the next start tries again and the sweep leaves its file alone.
+    /// </summary>
+    private readonly List<(string Entry, string? Name)> _unreadEntries = new();
+
+    private void KeepUnreadEntry(string entry, IReadOnlyDictionary<string, string>? names)
+    {
+        _unreadEntries.Add((entry, names?.GetValueOrDefault(entry)));
+        RequestSessionPersist();
+    }
+
     /// <summary>The content writer alone, with no list flush after it.</summary>
     internal void FlushScratchBuffersForTests() => FlushScratchBuffers();
 
     /// <summary>
     /// Recreates one tab from its persisted buffer during restore: a never-saved tab, or for a
     /// buffer of file edits whatever <see cref="RestoreFileEdits"/> makes of it. False when the
-    /// buffer cannot come back. An entry that fails to load is skipped and never re-added (the
-    /// #495 poison invariant: the session that would re-list it is never created).
+    /// buffer gives no tab now.
     ///
-    /// <para><b>What happens to the file of a skipped entry.</b> It is deleted only when the
-    /// failure would repeat. A sharing violation or a refused read can clear a moment later, and
-    /// this may be the only copy of the text, so on <see cref="IOException"/> and
-    /// <see cref="UnauthorizedAccessException"/> the file stays. Nothing lists it any more, so the
-    /// sweep of a later start collects it (<see cref="ScratchBufferStore.Sweep"/>), and only after
-    /// it has stayed unlisted for <see cref="ScratchBufferStore.OrphanGracePeriod"/>: a file a few
-    /// days old is not taken. Kept pasted plans follow the same rule.</para>
+    /// <para><b>A read that fails for now.</b> A sharing violation or a refused read
+    /// (<see cref="IOException"/>, <see cref="UnauthorizedAccessException"/>) can clear a moment
+    /// later, and this may be the only copy of the text. While the file is there, it stays and so
+    /// does its entry (<see cref="_unreadEntries"/>): the next start tries again, and a listed
+    /// file is not swept. That holds for the buffer and for its origin, since a buffer opened
+    /// without knowing its file would be a never-saved tab's from then on. A file tab's own file
+    /// still opens, and edits made there get a buffer of their own.</para>
+    ///
+    /// <para><b>Any other failure</b> would repeat. The file is deleted and the entry is never
+    /// re-added (the #495 poison invariant: the session that would re-list it is never created).
+    /// Only a read that failed is listed again, never an entry whose tab was being built. Kept
+    /// pasted plans follow the same rules.</para>
     /// </summary>
     /// <param name="listed">
     /// False for a buffer found on disk with no list to name it (#813). One that cannot be
@@ -395,8 +412,10 @@ public partial class MainWindow : Window
     /// <param name="names">The saved tab names by list entry, when the buffer is a listed one.</param>
     private bool TryRestoreScratchTab(Guid id, bool listed = true, Dictionary<string, string>? names = null)
     {
-        var origin = ScratchBufferStore.ReadOrigin(id);
-        var restored = RestoreBuffer(id, origin, listed);
+        var origin = ScratchBufferStore.ReadOrigin(id, out var unreadable);
+        var restored = false;
+        if (!unreadable)
+            restored = RestoreBuffer(id, origin, listed, out unreadable);
 
         /* A file tab with unsaved edits is listed by its buffer, so a name the user gave it (#924)
            is saved under that entry. When the buffer did not go back into the file's tab, the name
@@ -411,12 +430,17 @@ public partial class MainWindow : Window
             SetUserTabName(fileTab, name);
         }
 
+        // After the move above: a name the file's tab took is saved under that tab's entry.
+        if (unreadable)
+            KeepUnreadEntry(ScratchBufferStore.EntryFor(id), names);
+
         return restored;
     }
 
     /// <summary>The part of <see cref="TryRestoreScratchTab"/> that reads the buffer and opens a tab on it.</summary>
-    private bool RestoreBuffer(Guid id, FileOrigin? origin, bool listed)
+    private bool RestoreBuffer(Guid id, FileOrigin? origin, bool listed, out bool unreadable)
     {
+        unreadable = false;
         string text;
         try
         {
@@ -424,7 +448,9 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            if (listed && ex is not (IOException or UnauthorizedAccessException))
+            if (ex is IOException or UnauthorizedAccessException)
+                unreadable = File.Exists(ScratchBufferStore.BufferPathFor(id));
+            else if (listed)
                 ScratchBufferStore.TryDelete(id);
 
             // The edits cannot be read, but the file they were made to can still open.
@@ -595,7 +621,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Recreates one pasted plan tab during restore, by the rules of <see cref="TryRestoreScratchTab"/>.</summary>
-    private bool TryRestorePastedPlan(Guid id, bool listed = true)
+    private bool TryRestorePastedPlan(Guid id, bool listed = true, Dictionary<string, string>? names = null)
     {
         string xml;
         try
@@ -604,9 +630,17 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            // A plan too large or not XML fails every time. A locked file may not.
-            if (listed && ex is not (IOException or UnauthorizedAccessException))
+            // A locked file may read at the next start. A plan too large or not XML fails every time.
+            if (ex is IOException or UnauthorizedAccessException)
+            {
+                if (File.Exists(PastedPlanStore.PathFor(id)))
+                    KeepUnreadEntry(PastedPlanStore.EntryFor(id), names);
+            }
+            else if (listed)
+            {
                 PastedPlanStore.Delete(id);
+            }
+
             return false;
         }
 

@@ -906,6 +906,8 @@ public partial class MainWindow : Window
     /// a restart with scratch tabs interleaved among the files exactly where they were
     /// (deliberately better than #495's append-after compromise, which was about detached
     /// windows, not about tabs sitting between other tabs).
+    /// Last come the entries this start could not read (<see cref="_unreadEntries"/>): behind the
+    /// tabs, so that a file's own tab is restored before the buffer of its edits.
     /// </summary>
     /// <remarks>
     /// <para>Separate from <see cref="SaveOpenPlans"/> so a test can assert what would be
@@ -930,6 +932,7 @@ public partial class MainWindow : Window
                 entries.Add(entry);
         }
 
+        entries.AddRange(_unreadEntries.Select(u => u.Entry));
         return entries;
     }
 
@@ -951,6 +954,12 @@ public partial class MainWindow : Window
         {
             var entry = GetContentSessionEntry(content);
             if (!string.IsNullOrEmpty(entry) && _userTabNames.TryGetValue(content!, out var name))
+                names[entry] = name;
+        }
+
+        foreach (var (entry, name) in _unreadEntries)
+        {
+            if (name != null)
                 names[entry] = name;
         }
 
@@ -1135,8 +1144,9 @@ public partial class MainWindow : Window
     /// with scratch entries in it skips them on its File.Exists guard (see
     /// <see cref="ScratchBufferStore"/> for why that is guaranteed). Scratch buffers share
     /// the poison defense wholesale — the entry is already off the cleared list before its
-    /// buffer is read, and a buffer that fails to load is skipped and never re-added
-    /// (<see cref="TryRestoreScratchTab"/> says when its file is deleted).</para>
+    /// buffer is read, and a buffer that fails to load is not re-added. The one exception is a
+    /// file that is there but cannot be read now, which stays listed
+    /// (<see cref="TryRestoreScratchTab"/>).</para>
     ///
     /// <para><b>Never in a secondary instance.</b> Everything above is written for the one
     /// instance that owns the saved session: the clear-and-save empties the owner's list on
@@ -1202,7 +1212,7 @@ public partial class MainWindow : Window
             }
             else if (PastedPlanStore.TryParseEntry(entry, out var planId))
             {
-                if (restoredPlans.Add(planId) && TryRestorePastedPlan(planId))
+                if (restoredPlans.Add(planId) && TryRestorePastedPlan(planId, names: savedNames))
                     restored = true;
             }
             else if (File.Exists(entry))

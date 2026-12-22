@@ -473,11 +473,14 @@ public class KeepUnsavedWorkTests
         });
     }
 
-    /// <summary>A scanner or a backup tool holding the file at start-up must not cost the text.</summary>
+    /// <summary>
+    /// A hold that lets the file be deleted but not read, which <see cref="FileShare.None"/> does
+    /// not on Windows: here a delete at the failed read would show.
+    /// </summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void AKeptFileThatCannotBeReadForNowIsLeftForLater(bool pastedPlan)
+    public void AKeptFileThatCannotBeReadForNowIsNotDeleted(bool pastedPlan)
     {
         HeadlessUi.Run(() =>
         {
@@ -508,11 +511,6 @@ public class KeepUnsavedWorkTests
                 }
 
                 Assert.True(File.Exists(kept));
-
-                // Nothing lists it now. The next start begins its grace period and leaves it.
-                _ = new MainWindow();
-                Assert.True(File.Exists(kept));
-                Assert.True(File.Exists(kept + ".orphaned"));
             }
             finally
             {
@@ -520,6 +518,135 @@ public class KeepUnsavedWorkTests
             }
         });
     }
+
+    /// <summary>A scanner or a backup tool holding the file at start-up must not cost the text.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ALockedKeptFileStaysListedAndComesBackAtALaterStart(bool pastedPlan)
+    {
+        HeadlessUi.Run(() =>
+        {
+            try
+            {
+                var id = Guid.NewGuid();
+                string kept, entry, gone;
+                if (pastedPlan)
+                {
+                    PastedPlanStore.Write(id, Plan);
+                    Written();
+                    kept = PastedPlanStore.PathFor(id);
+                    entry = PastedPlanStore.EntryFor(id);
+                    gone = PastedPlanStore.EntryFor(Guid.NewGuid());
+                }
+                else
+                {
+                    ScratchBufferStore.Write(id, "SELECT 1 AS only_copy;");
+                    kept = ScratchBufferStore.BufferPathFor(id);
+                    entry = ScratchBufferStore.EntryFor(id);
+                    gone = ScratchBufferStore.EntryFor(Guid.NewGuid());
+                }
+
+                Seed(entry, gone);
+                var settings = AppSettingsService.Load();
+                settings.OpenTabNames[entry] = "Mine";
+                AppSettingsService.Save(settings);
+
+                using (new FileStream(kept, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    var window = new MainWindow();
+                    Assert.DoesNotContain("Mine", Labels(window));
+
+                    // A file that is not there is not listed again.
+                    Assert.Equal(new[] { entry }, Listed());
+
+                    // A later write of the list, here with another tab on it, carries it too.
+                    window.PersistSessionForRestart();
+                    Assert.Contains(entry, Listed());
+                }
+
+                var next = new MainWindow();
+
+                Assert.Contains("Mine", Labels(next));
+                if (pastedPlan)
+                    Assert.Equal(Plan, Assert.Single(Plans(next)).RawXml);
+                else
+                    Assert.Contains(Sessions(next), s => s.QueryEditor.Text == "SELECT 1 AS only_copy;" && s.IsDirty);
+                Assert.Contains(entry, Listed());
+            }
+            finally
+            {
+                Reset();
+            }
+        });
+    }
+
+    /// <summary>The file's own tab opens, and the next start puts the edits back into it and not beside it.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ALockedBufferOfFileEditsGoesBackIntoTheFilesOneTab(bool originLocked) => WithFile((path, _) =>
+    {
+        Crash(path, "SELECT 2 AS edited;");
+        var entry = Assert.Single(Listed());
+        Assert.True(ScratchBufferStore.TryParseEntry(entry, out var id));
+        var locked = originLocked ? ScratchBufferStore.OriginPathFor(id) : ScratchBufferStore.BufferPathFor(id);
+
+        using (new FileStream(locked, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var window = new MainWindow();
+
+            if (originLocked)
+            {
+                // Which file these edits belong to is unknown, so nothing is built from them.
+                Assert.Empty(Sessions(window).Where(s => s.QueryEditor.Text.Length > 0));
+                Assert.Equal(new[] { entry }, Listed());
+            }
+            else
+            {
+                var session = Assert.Single(Sessions(window));
+                Assert.Equal("SELECT 1;", session.QueryEditor.Text);
+                Assert.Null(session.ScratchBufferId);
+                Assert.Equal(new[] { path, entry }, Listed());
+            }
+        }
+
+        var restored = Assert.Single(Sessions(new MainWindow()), s => s.QueryEditor.Text.Length > 0);
+
+        Assert.Equal(path, restored.SourceFilePath);
+        Assert.Equal("SELECT 2 AS edited;", restored.QueryEditor.Text);
+        Assert.True(restored.IsDirty);
+        Assert.Equal(new[] { entry }, Listed());
+    });
+
+    [Fact]
+    public void AFileTabEditedWhileItsBufferIsLockedKeepsBothSetsOfEdits() => WithFile((path, _) =>
+    {
+        Crash(path, "SELECT 2 AS edited;");
+        var entry = Assert.Single(Listed());
+        Assert.True(ScratchBufferStore.TryParseEntry(entry, out var id));
+
+        using (new FileStream(ScratchBufferStore.BufferPathFor(id), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var window = new MainWindow();
+            var session = Assert.Single(Sessions(window));
+            session.QueryEditor.Text = "SELECT 3 AS newer;";
+            window.FlushPendingScratchPersistForTests();
+
+            Assert.NotEqual(id, session.ScratchBufferId);
+            Assert.Equal(new[] { ScratchBufferStore.EntryFor(session.ScratchBufferId!.Value), entry }, Listed());
+        }
+
+        Assert.Equal("SELECT 2 AS edited;", File.ReadAllText(ScratchBufferStore.BufferPathFor(id)));
+
+        var sessions = Sessions(new MainWindow()).ToList();
+
+        Assert.Equal(2, sessions.Count);
+        Assert.Equal(path, sessions[0].SourceFilePath);
+        Assert.Equal("SELECT 3 AS newer;", sessions[0].QueryEditor.Text);
+        Assert.Null(sessions[1].SourceFilePath);
+        Assert.Equal("SELECT 2 AS edited;", sessions[1].QueryEditor.Text);
+    });
 
     [Fact]
     public void AnOriginWithNoHashCountsAsChanged() => WithFile((path, _) =>
@@ -580,9 +707,7 @@ public class KeepUnsavedWorkTests
 
         var window = new MainWindow();
 
-        Assert.Equal(labels, window.MainTabControl.Items.OfType<TabItem>()
-            .Where(t => t.Content is QuerySessionControl)
-            .Select(t => ((TextBlock)((StackPanel)t.Header!).Children[0]).Text));
+        Assert.Equal(labels, Labels(window));
     });
 
     /// <summary>Windows only: elsewhere an open file can be deleted, so the delete does not fail.</summary>
@@ -886,6 +1011,10 @@ public class KeepUnsavedWorkTests
         window.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.S, KeyModifiers = modifiers });
         Dispatcher.UIThread.RunJobs();
     }
+
+    private static IEnumerable<string?> Labels(MainWindow window) =>
+        window.MainTabControl.Items.OfType<TabItem>()
+            .Select(t => ((TextBlock)((StackPanel)t.Header!).Children[0]).Text);
 
     private static IEnumerable<QuerySessionControl> Sessions(MainWindow window) =>
         window.MainTabControl.Items.OfType<TabItem>().Select(t => t.Content).OfType<QuerySessionControl>();
