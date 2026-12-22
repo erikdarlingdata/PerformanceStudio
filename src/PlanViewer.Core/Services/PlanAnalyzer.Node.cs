@@ -281,7 +281,10 @@ public static partial class PlanAnalyzer
                         w.Severity = PlanWarningSeverity.Warning;
 
                     // Surface Parallelism operator time when available (actual plans)
-                    if (node.ActualElapsedMs > 0)
+                    // A bare SpillToTempDb beside an Exchange Spill is the same spill, and that line says it.
+                    var saidBeside = w.SpillDetails == null
+                        && node.Warnings.Any(x => x.SpillDetails?.SpillType == "Exchange");
+                    if (!saidBeside && node.ActualElapsedMs > 0)
                     {
                         var operatorMs = GetParallelismOperatorElapsedMs(node);
                         var stmtMs = stmt.QueryTimeStats?.ElapsedTimeMs ?? 0;

@@ -63,11 +63,11 @@ Wait: SOS_SCHEDULER_YIELD | Info | SOS_SCHEDULER_YIELD Observed 552 ms across 50
 Wait: MEMORY_ALLOCATION_EXT | Info | MEMORY_ALLOCATION_EXT Observed 871 ms across 1,148,085 waits.
 Wait: PAGEIOLATCH_EX | Info | PAGEIOLATCH_EX Observed 40,801 ms across 347,915 waits. Effective latency: 117 µs per wait.
 Wait: CXPACKET | Critical | CXPACKET Observed 2,238,553 ms across 14,203 waits.
-Spill to TempDb | Warning | Spill level 0, 1 thread Operator time: 95,717ms (42% of statement).
+Spill to TempDb | Warning | Spill level 0, 1 thread
 Exchange Spill | Warning | 4 writes to TempDB. The parallel exchange operator ran out of memory buffers and spilled rows to disk. This typically means the memory grant was too small for the data volume flowing through this exchange. Operator time: 95,717ms (42% of statement).
-Spill to TempDb | Warning | Spill level 0, 4 threads Operator time: 114,331ms (51% of statement).
+Spill to TempDb | Warning | Spill level 0, 4 threads
 Exchange Spill | Critical | 5,786,565 writes to TempDB. The parallel exchange operator ran out of memory buffers and spilled rows to disk. This typically means the memory grant was too small for the data volume flowing through this exchange. Operator time: 114,331ms (51% of statement).
-Spill to TempDb | Warning | Spill level 0, 1 thread Operator time: 12,939ms (6% of statement).
+Spill to TempDb | Warning | Spill level 0, 1 thread
 Exchange Spill | Warning | 8,890 writes to TempDB. The parallel exchange operator ran out of memory buffers and spilled rows to disk. This typically means the memory grant was too small for the data volume flowing through this exchange. Operator time: 12,939ms (6% of statement).
 
 ### exchange_spill_plan.sqlplan
