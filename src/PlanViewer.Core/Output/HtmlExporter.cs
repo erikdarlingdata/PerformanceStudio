@@ -62,10 +62,10 @@ public static class HtmlExporter
     --text-secondary: #666666;
     --text-muted: #999999;
     --border: #e0e0e0;
-    --critical: #d32f2f;
+    --critical: #c62828;
     --orange: #e67e22;
-    --warning-color: #f39c12;
-    --info: #2eaef1;
+    --warning-color: #8a5a00;
+    --info: #0b6a99;
     --missing: #8e44ad;
     --card-runtime: #f0f4f8;
     --card-indexes: #fef8f0;
@@ -109,7 +109,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 1rem 2rem; }
 }
 
 /* Insights grid */
-.insights { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 0.75rem; margin-bottom: 0.75rem; }
+.insights { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 0.75rem; margin-bottom: 0.75rem; }
 .card { border-radius: 6px; border: 1px solid var(--border); overflow: hidden; }
 .card h3, .card > summary {
     padding: 0.4rem 0.75rem; font-size: 0.8rem; font-weight: 500;
@@ -127,7 +127,7 @@ details.card[open] > summary::before { content: ""\25BE""; }
 .card.indexes h3 { color: #9c4221; }
 .card.params { background: var(--card-params); border-color: var(--card-params-border); }
 .card.params h3 { color: #276749; }
-.card.waits { background: var(--card-waits); border-color: var(--card-waits-border); }
+.card.waits { background: var(--card-waits); border-color: var(--card-waits-border); align-self: start; }
 .card.waits h3 { color: #2a4365; }
 .row { display: flex; justify-content: space-between; padding: 0.15rem 0; }
 .label { color: var(--text-secondary); font-size: 0.75rem; }
@@ -179,24 +179,22 @@ pre.mi-create {
 .warn-badge.warning { background: var(--warning-color); }
 .warn-badge.info { background: var(--info); }
 .warning-item {
-    padding: 0.3rem 0.5rem; margin-bottom: 0.25rem;
-    border-left: 3px solid var(--border); font-size: 0.8rem;
+    padding: 0.35rem 0.6rem; margin-bottom: 0.4rem;
+    border-radius: 4px; font-size: 0.8rem;
     display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: baseline;
 }
-.warning-item.critical { border-left-color: var(--critical); background: #fdecea; }
-.warning-item.warning { border-left-color: var(--warning-color); background: #fef8e8; }
-.warning-item.info { border-left-color: var(--info); background: #e8f4fd; }
+.warning-item.critical { background: #fdecea; }
+.warning-item.warning { background: #fef8e8; }
+.warning-item.info { background: #e8f4fd; }
 .sev { font-size: 0.7rem; font-weight: 600; padding: 0.05rem 0.3rem; border-radius: 3px; }
 .sev-critical { color: var(--critical); }
 .sev-warning { color: var(--warning-color); }
 .sev-info { color: var(--info); }
 .warn-op { font-size: 0.75rem; font-weight: 500; color: var(--text-secondary); }
 .warn-type { font-size: 0.75rem; font-weight: 600; }
-.warn-benefit { font-size: 0.7rem; font-weight: 600; color: var(--text-muted); padding: 0.05rem 0.3rem; border-radius: 3px; background: rgba(0,0,0,0.04); }
-.warn-msg { font-size: 0.8rem; color: var(--text); flex-basis: 100%; }
-.warn-suppressed { font-size: 0.65rem; font-weight: 600; color: var(--text-muted); padding: 0.05rem 0.3rem; border-radius: 3px; background: rgba(0,0,0,0.08); letter-spacing: 0.02em; }
-.warn-legacy { font-size: 0.65rem; font-weight: 600; color: var(--text-muted); padding: 0.05rem 0.3rem; border-radius: 3px; background: rgba(0,0,0,0.08); text-transform: uppercase; letter-spacing: 0.05em; }
-.warn-fix { font-size: 0.75rem; color: var(--text-secondary); font-style: italic; flex-basis: 100%; border-left: 2px solid var(--border); padding-left: 0.5rem; margin-top: 0.15rem; }
+.warn-benefit, .warn-suppressed, .warn-legacy { font-size: 0.7rem; font-weight: 600; color: var(--text-secondary); padding: 0.05rem 0.3rem; border-radius: 3px; background: rgba(0,0,0,0.05); }
+.warn-msg { font-size: 0.8rem; color: var(--text); flex-basis: 100%; white-space: pre-line; }
+.warn-fix { font-size: 0.75rem; color: var(--text-secondary); font-style: italic; flex-basis: 100%; padding-left: 0.75rem; margin-top: 0.15rem; white-space: pre-line; }
 .spill-tag { font-size: 0.75rem; font-weight: 600; color: var(--orange); margin-left: 0.4rem; }
 
 /* Query text */
@@ -216,12 +214,12 @@ pre.query-text, pre.text-output {
 /* Operator tree */
 .op-tree { margin-bottom: 0.75rem; }
 .op-tree h3 { font-size: 0.85rem; font-weight: 600; margin-bottom: 0.4rem; }
-.op-node {
-    padding: 0.25rem 0.4rem; margin: 0.15rem 0;
-    border-left: 2px solid var(--border); font-size: 0.8rem;
-}
-.op-node.expensive { border-left-color: var(--critical); background: #fef0f0; }
-.op-node.has-warnings { border-left-color: var(--warning-color); }
+/* The left line draws the tree's indentation. A node holds its whole subtree, so the
+   expensive tint goes on the node's own line. */
+.op-node { margin: 0.15rem 0; border-left: 2px solid var(--border); font-size: 0.8rem; }
+.op-line { padding: 0.2rem 0.4rem; }
+.op-node.expensive > .op-line { background: #fdecea; }
+.op-node.expensive > .op-line > .op-cost { color: var(--critical); }
 .op-name { font-weight: 500; }
 .op-cost { color: var(--text-muted); font-size: 0.75rem; }
 .op-rows { color: var(--text-secondary); font-size: 0.75rem; }
@@ -239,7 +237,9 @@ pre.query-text, pre.text-output {
 .export-footer a { color: var(--accent); text-decoration: none; }
 
 @media print {
-    .export-header { background: #333 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    /* The severity grounds and badges are backgrounds, which a browser leaves off paper unless told. */
+    body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .export-header { background: #333 !important; }
     details[open] > summary ~ * { display: block; }
     pre { max-height: none !important; overflow: visible !important; }
 }
@@ -257,7 +257,7 @@ pre.query-text, pre.text-output {
 
         sb.AppendLine("<div class=\"export-header\">");
         sb.AppendLine("<div class=\"export-header-content\">");
-        sb.AppendLine("<h1>Performance Studio &mdash; Plan Analysis</h1>");
+        sb.AppendLine("<h1>Performance Studio Plan Analysis</h1>");
         sb.AppendLine($"<span class=\"plan-type {planClass}\">{planType}</span>");
         if (result.SqlServerBuild != null)
             sb.AppendLine($"<span class=\"build-version\">{Encode(result.SqlServerBuild)}</span>");
@@ -277,7 +277,7 @@ pre.query-text, pre.text-output {
         WriteRuntimeCard(sb, stmt);
         WriteMissingIndexCard(sb, stmt);
         WriteParametersCard(sb, stmt);
-        WriteWaitStatsCard(sb, stmt, PlanStatements.HasActualStats(stmt));
+        WriteWaitStatsCard(sb, stmt, PlanStatements.HasActualStats(stmt), result.Summary.HasActualStats);
         sb.AppendLine("</div>");
 
         // Warnings
@@ -389,23 +389,18 @@ pre.query-text, pre.text-output {
 
     private static void WriteMissingIndexCard(StringBuilder sb, StatementResult stmt)
     {
+        if (stmt.MissingIndexes.Count == 0) return;
+
         sb.AppendLine($"<div class=\"card indexes\">");
         sb.AppendLine($"<h3>Missing Indexes <span class=\"card-count\">{stmt.MissingIndexes.Count}</span></h3>");
         sb.AppendLine("<div class=\"card-body\">");
-        if (stmt.MissingIndexes.Count > 0)
+        foreach (var mi in stmt.MissingIndexes)
         {
-            foreach (var mi in stmt.MissingIndexes)
-            {
-                sb.AppendLine("<div class=\"mi-item\">");
-                sb.AppendLine($"<div class=\"mi-table\">{Encode(mi.Table)}</div>");
-                sb.AppendLine($"<div class=\"mi-impact\">Impact: <span class=\"mi-impact-val\">{mi.Impact:F0}%</span></div>");
-                sb.AppendLine($"<pre class=\"mi-create\">{Encode(mi.CreateStatement)}</pre>");
-                sb.AppendLine("</div>");
-            }
-        }
-        else
-        {
-            sb.AppendLine("<div class=\"card-empty\">No missing index suggestions</div>");
+            sb.AppendLine("<div class=\"mi-item\">");
+            sb.AppendLine($"<div class=\"mi-table\">{Encode(mi.Table)}</div>");
+            sb.AppendLine($"<div class=\"mi-impact\">Impact: <span class=\"mi-impact-val\">{mi.Impact:F0}%</span></div>");
+            sb.AppendLine($"<pre class=\"mi-create\">{Encode(mi.CreateStatement)}</pre>");
+            sb.AppendLine("</div>");
         }
         sb.AppendLine("</div>");
         sb.AppendLine("</div>");
@@ -413,43 +408,42 @@ pre.query-text, pre.text-output {
 
     private static void WriteParametersCard(StringBuilder sb, StatementResult stmt)
     {
+        if (stmt.Parameters.Count == 0) return;
+
         sb.AppendLine($"<div class=\"card params\">");
         sb.AppendLine($"<h3>Parameters <span class=\"card-count\">{stmt.Parameters.Count}</span></h3>");
         sb.AppendLine("<div class=\"card-body\">");
-        if (stmt.Parameters.Count > 0)
+        var hasRuntime = stmt.Parameters.Any(p => p.RuntimeValue != null);
+        sb.AppendLine("<table class=\"params-table\">");
+        sb.AppendLine("<thead><tr><th>Name</th><th>Type</th><th>Compiled</th>");
+        if (hasRuntime) sb.AppendLine("<th>Runtime</th>");
+        sb.AppendLine("</tr></thead>");
+        sb.AppendLine("<tbody>");
+        foreach (var p in stmt.Parameters)
         {
-            var hasRuntime = stmt.Parameters.Any(p => p.RuntimeValue != null);
-            sb.AppendLine("<table class=\"params-table\">");
-            sb.AppendLine("<thead><tr><th>Name</th><th>Type</th><th>Compiled</th>");
-            if (hasRuntime) sb.AppendLine("<th>Runtime</th>");
-            sb.AppendLine("</tr></thead>");
-            sb.AppendLine("<tbody>");
-            foreach (var p in stmt.Parameters)
+            var rowClass = p.SniffingIssue ? " class=\"sniffing-row\"" : "";
+            sb.AppendLine($"<tr{rowClass}>");
+            sb.AppendLine($"<td>{Encode(p.Name)}</td>");
+            sb.AppendLine($"<td>{Encode(p.DataType)}</td>");
+            sb.AppendLine($"<td>{Encode(p.CompiledText)}</td>");
+            if (hasRuntime)
             {
-                var rowClass = p.SniffingIssue ? " class=\"sniffing-row\"" : "";
-                sb.AppendLine($"<tr{rowClass}>");
-                sb.AppendLine($"<td>{Encode(p.Name)}</td>");
-                sb.AppendLine($"<td>{Encode(p.DataType)}</td>");
-                sb.AppendLine($"<td>{Encode(p.CompiledText)}</td>");
-                if (hasRuntime)
-                {
-                    var valClass = p.SniffingIssue ? " class=\"sniffing-val\"" : "";
-                    sb.AppendLine($"<td{valClass}>{Encode(p.RuntimeValue ?? "")}</td>");
-                }
-                sb.AppendLine("</tr>");
+                var valClass = p.SniffingIssue ? " class=\"sniffing-val\"" : "";
+                sb.AppendLine($"<td{valClass}>{Encode(p.RuntimeValue ?? "")}</td>");
             }
-            sb.AppendLine("</tbody></table>");
+            sb.AppendLine("</tr>");
         }
-        else
-        {
-            sb.AppendLine("<div class=\"card-empty\">No parameters</div>");
-        }
+        sb.AppendLine("</tbody></table>");
         sb.AppendLine("</div>");
         sb.AppendLine("</div>");
     }
 
-    private static void WriteWaitStatsCard(StringBuilder sb, StatementResult stmt, bool hasActualStats)
+    private static void WriteWaitStatsCard(StringBuilder sb, StatementResult stmt, bool hasActualStats, bool reportHasActualStats)
     {
+        /* An estimated plan's header already says so, and no one expects waits from it. The card
+           stays for a statement that never ran inside an actual plan, where the gap needs saying. */
+        if (stmt.WaitStats.Count == 0 && !hasActualStats && !reportHasActualStats) return;
+
         // Collapsible (#215 E12): default-closed so improvement items aren't pushed below the fold.
         sb.AppendLine("<details class=\"card waits\">");
         sb.Append("<summary>Wait Stats");
@@ -569,6 +563,7 @@ pre.query-text, pre.text-output {
         if (marked) classes += " has-warnings";
 
         sb.AppendLine($"<div class=\"{classes}\">");
+        sb.AppendLine("<div class=\"op-line\">");
 
         // Operator name + cost
         var opLabel = node.PhysicalOp;
@@ -624,6 +619,7 @@ pre.query-text, pre.text-output {
             sb.Append($" <span class=\"op-object\">{Encode(node.ObjectName)}</span>");
 
         sb.AppendLine();
+        sb.AppendLine("</div>");
     }
 
     private static void WriteTextAnalysis(StringBuilder sb, string textOutput)
@@ -639,7 +635,7 @@ pre.query-text, pre.text-output {
         var year = DateTime.Now.Year;
         var date = DateTime.Now.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture);
         sb.AppendLine("<div class=\"export-footer\">");
-        sb.AppendLine($"<div>Exported {date} &mdash; <a href=\"https://github.com/erikdarlingdata/PerformanceStudio\">Performance Studio</a></div>");
+        sb.AppendLine($"<div>Exported {date} by <a href=\"https://github.com/erikdarlingdata/PerformanceStudio\">Performance Studio</a></div>");
         sb.AppendLine($"<div>Copyright &copy; 2019-{year} Darling Data</div>");
         sb.AppendLine("</div>");
     }
