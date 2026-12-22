@@ -399,7 +399,7 @@ public class ServerUtcOffsetTimeZoneTests
             slicer.LoadData(data, "cpu", first, first.AddHours(4));
 
             // Four hours, though the server's clock moved five.
-            Assert.Equal("2026-03-08 00:00 → 2026-03-08 05:00  (4h)",
+            Assert.Equal("2026-03-08 00:00 → 2026-03-08 05:00 (Server)  (4h)",
                 slicer.FindControl<TextBlock>("RangeLabel")!.Text);
         });
     }
