@@ -114,7 +114,7 @@ public partial class PlanViewerControl : UserControl
             var rect = new Avalonia.Controls.Shapes.Rectangle
             {
                 Width = (maxX - minX + PlanLayoutEngine.NodeWidth) * scale + 4,
-                Height = (maxY - minY + PlanLayoutEngine.GetNodeHeight(child)) * scale + 4,
+                Height = (maxY - minY) * scale + 4, // maxY is already the lowest operator's bottom
                 Fill = new SolidColorBrush(color),
                 RadiusX = 2,
                 RadiusY = 2

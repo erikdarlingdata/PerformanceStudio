@@ -528,7 +528,7 @@ public static class QueryStoreCommand
                 var moduleName = string.IsNullOrEmpty(qsPlan.ModuleName) ? "(ad hoc)" : qsPlan.ModuleName;
                 summaryLines.Add(string.Format(" {0,-4} {1,-10} {2,-10} {3,-20} {4,-20} {5,14} {6,12:N0} {7,8} {8,8} {9,8}",
                     i + 1, qsPlan.QueryId, qsPlan.PlanId, qsPlan.QueryHash,
-                    moduleName.Length > 18 ? moduleName[..18] + ".." : moduleName,
+                    moduleName.Length > 18 ? TextCut.Head(moduleName, 18) + ".." : moduleName,
                     metricValue, qsPlan.CountExecutions, warnings, critical, info));
 
                 log.WriteLine($"OK ({warnings} warnings, {critical} critical, {info} info)");

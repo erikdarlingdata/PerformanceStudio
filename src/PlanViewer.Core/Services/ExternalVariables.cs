@@ -45,12 +45,79 @@ internal static class ExternalVariables
     }
 
     /// <summary>
-    /// <paramref name="text"/> with every @name that stands directly in front of "=" in an EXECUTE statement blanked: an
-    /// argument's name, or the variable that takes the return code. The plan viewer's Parameters card reads the rest as
-    /// the statement's local variables.
+    /// <paramref name="text"/> with every @name blanked that the statement only puts a value into: in an EXECUTE an
+    /// argument's name or the variable that takes the return code, and the target of a SELECT, SET, UPDATE, DECLARE or
+    /// FETCH assignment. A name that is also read keeps the places that read it, and a compound assignment such as
+    /// "+=" reads its target. The plan viewer's Parameters card reads the rest as the statement's local variables.
     /// </summary>
-    public static string BlankExecAssignmentTargets(string text) =>
-        BlankExecNames(text, Tokenize(text), returnCodeToo: true);
+    public static string BlankAssignmentTargets(string text)
+    {
+        var blanked = new StringBuilder(BlankExecNames(text, Tokenize(text), returnCodeToo: true));
+        foreach (var target in AssignmentTargets(text))
+        {
+            for (var c = 0; c < target.FragmentLength; c++)
+                blanked[target.Offset + c] = ' ';
+        }
+
+        return blanked.ToString();
+    }
+
+    /// <summary>Where each assignment target of <paramref name="text"/> stands. None for text the parser cannot read,
+    /// and none past the first statement it cannot.</summary>
+    private static List<(int Offset, int FragmentLength)> AssignmentTargets(string text)
+    {
+        var none = new List<(int, int)>();
+        // The parser reads no sp_executesql declaration list, which a cached statement's text opens with.
+        var bodyStart = ParameterSubstitution.DeclarationListEnd(text);
+        if (bodyStart < 0 || !text.Contains('@'))
+            return none;
+
+        var body = text[bodyStart..];
+        var parsed = ScriptDomStack.TryRun(body, () =>
+        {
+            var fragment = new TSql170Parser(initialQuotedIdentifiers: true).Parse(new StringReader(body), out _);
+            var visitor = new TargetVisitor();
+            fragment?.Accept(visitor);
+            return visitor.Targets
+                .Select(t => (bodyStart + t.StartOffset, t.FragmentLength))
+                .ToList();
+        }, out var targets, ScriptDomStack.MaxNestingOnUiThread);
+
+        return parsed ? targets! : none;
+    }
+
+    private sealed class TargetVisitor : TSqlFragmentVisitor
+    {
+        public List<TSqlFragment> Targets { get; } = new();
+
+        public override void Visit(SelectSetVariable node)
+        {
+            if (node.AssignmentKind == AssignmentKind.Equals)
+                Targets.Add(node.Variable);
+        }
+
+        public override void Visit(SetVariableStatement node)
+        {
+            // "SET @x.modify(...)" and "SET @x.Property = 1" read @x, and each has a member name.
+            if (node.AssignmentKind == AssignmentKind.Equals && node.Identifier == null)
+                Targets.Add(node.Variable);
+        }
+
+        public override void Visit(AssignmentSetClause node)
+        {
+            // In "SET @v = column += 1" the compound operator reads the column, and @v only takes the result.
+            if (node.Variable != null && (node.Column != null || node.AssignmentKind == AssignmentKind.Equals))
+                Targets.Add(node.Variable);
+        }
+
+        public override void Visit(DeclareVariableElement node) => Targets.Add(node.VariableName);
+
+        public override void Visit(FetchCursorStatement node)
+        {
+            if (node.IntoVariables != null)
+                Targets.AddRange(node.IntoVariables);
+        }
+    }
 
     private static List<TSqlParserToken> Tokenize(string text) =>
         new TSql160Parser(initialQuotedIdentifiers: true)

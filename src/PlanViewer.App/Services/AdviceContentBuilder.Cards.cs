@@ -9,6 +9,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.VisualTree;
 using PlanViewer.Core.Output;
+using PlanViewer.Core.Services;
 
 namespace PlanViewer.App.Services;
 
@@ -456,7 +457,7 @@ internal static partial class AdviceContentBuilder
     {
         var line = text.Replace('\r', '\n').Split('\n').FirstOrDefault(l => l.Trim().Length > 0) ?? "";
         line = line.Trim();
-        return line.Length <= 120 ? line : line[..120] + "…";
+        return line.Length <= 120 ? line : TextCut.Head(line, 120) + "…";
     }
 
     // -----------------------------------------------------------------------------------

@@ -344,6 +344,11 @@ public partial class PlanViewerControl : UserControl
         PlanScrollViewer.AddHandler(PointerPressedEvent, PlanScrollViewer_PointerPressed, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         PlanScrollViewer.AddHandler(PointerMovedEvent, PlanScrollViewer_PointerMoved, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         PlanScrollViewer.AddHandler(PointerReleasedEvent, PlanScrollViewer_PointerReleased, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        // Capture can go away without a release (alt-tab mid-drag, a touch cancel), as for the minimap below.
+        PlanScrollViewer.PointerCaptureLost += (_, _) =>
+        {
+            if (_isPanning) EndPan();
+        };
         PlanScrollViewer.ScrollChanged += (_, _) => UpdateMinimapViewportBox();
 
         // Resolve ColumnDefinitions from the named 5-column layout Grid.

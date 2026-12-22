@@ -124,8 +124,9 @@ public partial class PlanViewerControl : UserControl
                 var sniffed = param.RuntimeValue != null
                     && param.CompiledValue != null
                     && param.RuntimeValue != param.CompiledValue;
+                // The tooltip is the only place a cut value can be read in the card, so it carries the value too.
                 var tooltip = sniffed
-                    ? "Runtime value differs from compiled: possible parameter sniffing"
+                    ? $"{runtimeText}\nRuntime value differs from compiled: possible parameter sniffing"
                     : null;
                 AddParamCell(grid, rowIndex, runtimeCol, runtimeText,
                     sniffed ? sniffedBrush : valueBrush, tooltip: tooltip);
@@ -146,7 +147,17 @@ public partial class PlanViewerControl : UserControl
         };
 
         // Annotations
-        if (allCompiledNull && parameters.Count > 0)
+        var optimizedForUnknown = ParameterSubstitution.OptimizeForUnknownNames(statement.StatementText);
+        if (optimizedForUnknown.Count > 0)
+        {
+            var sniffedValues = optimizedForUnknown.Count == 1 ? "a sniffed value" : "sniffed values";
+            AddParameterAnnotation(
+                $"OPTIMIZE FOR UNKNOWN on {string.Join(", ", optimizedForUnknown)}: optimizer used average density estimates instead of {sniffedValues}",
+                "AccentBrush");
+        }
+
+        // A parameter the hint names has no compiled value for that reason, so only the others are left to explain.
+        if (allCompiledNull && parameters.Any(p => !optimizedForUnknown.Contains(p.Name, StringComparer.OrdinalIgnoreCase)))
         {
             // #579: the phrase inside a string literal or a comment is not a hint.
             var maskedText = PlanAnalyzer.MaskCommentsAndLiterals(statement.StatementText);
@@ -347,10 +358,10 @@ public partial class PlanViewerControl : UserControl
             CollectTableVariableNames(rootNode, tableVarNames);
 
         /* Names the statement reads, minus system functions (@@ROWCOUNT), literals, quoted names
-           and comments, which the shared scan skips, and the names an EXECUTE puts in front of "=",
-           which are the procedure's parameters or take its return code */
-        var withoutExecNames = ExternalVariables.BlankExecAssignmentTargets(queryText);
-        foreach (var varName in ParameterSubstitution.FindVariableNames(withoutExecNames))
+           and comments, which the shared scan skips, and the names the statement only puts a value
+           into: an EXECUTE argument's name or return code, and an assignment's target */
+        var withoutTargets = ExternalVariables.BlankAssignmentTargets(queryText);
+        foreach (var varName in ParameterSubstitution.FindVariableNames(withoutTargets))
         {
             if (extractedNames.Contains(varName))
                 continue;

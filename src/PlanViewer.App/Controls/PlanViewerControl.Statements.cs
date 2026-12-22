@@ -171,7 +171,7 @@ public partial class PlanViewerControl : UserControl
                 previewText = $"{statements[i].ContainerPath} > {previewText}";
             }
 
-            var displayText = previewText.Length > 120 ? previewText[..120] + "..." : previewText;
+            var displayText = previewText.Length > 120 ? TextCut.Head(previewText, 120) + "..." : previewText;
 
             rows.Add(new StatementRow
             {

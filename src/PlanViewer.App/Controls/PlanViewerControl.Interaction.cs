@@ -305,7 +305,17 @@ public partial class PlanViewerControl : UserControl
     {
         if (!_isPanning) return;
 
-        var current = e.GetPosition(PlanScrollViewer);
+        /* The release can be missed, such as one outside the window, so a move with neither pan button down ends
+           the pan. */
+        var point = e.GetCurrentPoint(PlanScrollViewer);
+        if (!point.Properties.IsLeftButtonPressed && !point.Properties.IsMiddleButtonPressed)
+        {
+            EndPan();
+            e.Pointer.Capture(null);
+            return;
+        }
+
+        var current = point.Position;
         var dx = current.X - _panStart.X;
         var dy = current.Y - _panStart.Y;
 
@@ -325,10 +335,15 @@ public partial class PlanViewerControl : UserControl
     private void PlanScrollViewer_PointerReleased(object? sender, PointerReleasedEventArgs e)
     {
         if (!_isPanning) return;
-        _isPanning = false;
-        PlanScrollViewer.Cursor = Cursor.Default;
+        EndPan();
         e.Pointer.Capture(null);
         e.Handled = true;
+    }
+
+    private void EndPan()
+    {
+        _isPanning = false;
+        PlanScrollViewer.Cursor = Cursor.Default;
     }
 
     /// <summary>Check if the pointer event originated from a node Border.</summary>

@@ -1,6 +1,7 @@
 using System;
 using System.Text.Json;
 using PlanViewer.Core.Output;
+using PlanViewer.Core.Services;
 
 namespace PlanViewer.App.Mcp;
 
@@ -20,7 +21,7 @@ internal static class McpHelpers
     public static string? Truncate(string? value, int maxLength)
     {
         if (value == null || value.Length <= maxLength) return value;
-        return value[..maxLength] + "... (truncated)";
+        return TextCut.Head(value, maxLength) + "... (truncated)";
     }
 
     public static string? ValidateTop(int top, string paramName = "top")
