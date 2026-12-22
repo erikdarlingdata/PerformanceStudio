@@ -1325,6 +1325,8 @@ main:has(.properties-panel) {
     font-weight: 600;
 }
 
+.prop-warn-count.info { background: var(--accent); }
+
 .prop-warning {
     padding: 0.3rem 0;
     border-bottom: 1px solid var(--border);

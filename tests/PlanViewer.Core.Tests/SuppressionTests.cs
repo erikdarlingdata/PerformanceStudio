@@ -458,6 +458,13 @@ public class SuppressionTests
 
         var warnings = operations.GetWarnings(
             sessionId, null, TestContext.Current.CancellationToken);
+        // The two answers give the same counts, and the list still has the suppressed finding (#929).
+        Assert.Equal(summary.TotalWarnings, warnings.WarningCount);
+        Assert.Equal(summary.TotalWarnings, warnings.ReturnedWarningCount);
+        Assert.Equal(summary.InfoFindings, warnings.InfoCount);
+        Assert.Equal(summary.SuppressedWarnings, warnings.SuppressedCount);
+        Assert.Equal(summary.TotalWarnings + summary.InfoFindings + 1, warnings.Warnings.Count);
+        Assert.False(warnings.Truncated);
         var cursor = Assert.Single(warnings.Warnings, w => w.Type == "Dynamic Cursor");
         Assert.True(cursor.IsSuppressed);
         Assert.Equal("vendor cursor", cursor.SuppressionReason);

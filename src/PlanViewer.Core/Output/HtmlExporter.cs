@@ -565,7 +565,8 @@ pre.query-text, pre.text-output {
     {
         var classes = "op-node";
         if (node.CostPercent >= 25) classes += " expensive";
-        if (node.Warnings.Count > 0) classes += " has-warnings";
+        var marked = node.Warnings.Any(w => !w.IsSuppressed && w.Severity != "Info");
+        if (marked) classes += " has-warnings";
 
         sb.AppendLine($"<div class=\"{classes}\">");
 
@@ -580,7 +581,7 @@ pre.query-text, pre.text-output {
         else
             sb.Append($" <span class=\"op-cost\">Cost: {node.CostPercent}%</span>");
 
-        if (node.Warnings.Count > 0)
+        if (marked)
             sb.Append($" <span class=\"op-warn-icon\">&#x26A0;</span>");
 
         // Rows

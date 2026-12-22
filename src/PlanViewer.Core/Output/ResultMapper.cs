@@ -639,10 +639,14 @@ public static class ResultMapper
         // Suppressed findings (#651) stay in the output but do not count toward the totals.
         var activeWarnings = allWarnings.Where(w => !w.IsSuppressed).ToList();
 
+        /* Info findings are counted apart from critical and warning findings, as the plan viewer counts them (#929). */
+        var infoCount = activeWarnings.Count(w => w.Severity == "Info");
+
         return new AnalysisSummary
         {
             TotalStatements = result.Statements.Count,
-            TotalWarnings = activeWarnings.Count,
+            TotalWarnings = activeWarnings.Count - infoCount,
+            InfoFindings = infoCount,
             CriticalWarnings = activeWarnings.Count(w => w.Severity == "Critical"),
             SuppressedWarnings = allWarnings.Count - activeWarnings.Count,
             MissingIndexes = result.Statements.Sum(s => s.MissingIndexes.Count),
