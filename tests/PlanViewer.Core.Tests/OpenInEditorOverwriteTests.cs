@@ -43,7 +43,7 @@ public class OpenInEditorOverwriteTests
             try
             {
                 var window = new MainWindow();
-                window.LoadSqlFile(path);
+                window.NewQuery_Click(window, new RoutedEventArgs());
                 var session = LastSession(window);
 
                 /* The window is deliberately never shown: a prompt raised here would need a
@@ -76,7 +76,7 @@ public class OpenInEditorOverwriteTests
             {
                 window = new MainWindow();
                 window.Show(); // the prompt's ShowDialog needs a visible owner
-                window.LoadSqlFile(path);
+                window.NewQuery_Click(window, new RoutedEventArgs());
                 window.UpdateLayout(); // attach the tab's content so the session can find its window
 
                 session = LastSession(window);
@@ -117,7 +117,7 @@ public class OpenInEditorOverwriteTests
             {
                 window = new MainWindow();
                 window.Show();
-                window.LoadSqlFile(path);
+                window.NewQuery_Click(window, new RoutedEventArgs());
                 window.UpdateLayout();
 
                 session = LastSession(window);

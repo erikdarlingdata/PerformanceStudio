@@ -311,6 +311,10 @@ ORDER BY w.bucket_hour, w.wait_ratio DESC;";
         double othersRatio = 0;
         for (int i = 0; i < sorted.Count; i++)
         {
+            var category = sorted[i].WaitCategoryDesc;
+            profile.CategoryRatios[category] =
+                profile.CategoryRatios.GetValueOrDefault(category) + sorted[i].WaitRatio;
+
             if (i < 3)
             {
                 profile.Segments.Add(new WaitProfileSegment

@@ -91,6 +91,10 @@ public partial class QuerySessionControl : UserControl
         // The last server's facts are not this one's, and its own are not read yet.
         _serverMetadata = null;
 
+        /* Now, and not when the facts are in: the old server's Overview would otherwise stay live,
+           and its drill-down would open the picked database name on the new server. */
+        InvalidateOverviewView();
+
         ServerLabel.Text = _serverConnection.ApplicationIntentReadOnly
             ? $"{_serverConnection.ServerName} (Read-only)"
             : _serverConnection.ServerName;
@@ -116,20 +120,61 @@ public partial class QuerySessionControl : UserControl
            whose swallowed failure left a green toolbar over a dead database picker. */
         ShowDatabases(databases, database);
 
-        await FetchServerMetadataAsync(serverOffset);
-        await ServerUtcOffsetFetcher(offsetConnectionString, serverOffset);
+        // What asks the server's facts of this connection waits for this: see ShowOverviewCoreAsync.
+        // Asynchronously, or the waiters would run here, before the rest of the connect.
+        var factsRead = new TaskCompletionSource<ServerMetadata?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _connectRead = factsRead.Task;
+        ServerMetadata? facts = null;
+        try
+        {
+            facts = await FetchServerMetadataAsync(serverOffset);
+            await ServerUtcOffsetFetcher(offsetConnectionString, serverOffset);
+        }
+        finally
+        {
+            factsRead.SetResult(facts);
+        }
 
         await FetchDatabaseMetadataAsync();
 
         ExecuteButton.IsEnabled = true;
         ExecuteEstButton.IsEnabled = true;
-
-        /* Here, at the end, rather than beside the connection string at the top of this block:
-           _serverMetadata is not the new server's until FetchServerMetadataAsync above has
-           returned, and an Overview rebuilt inside that window would ask the OLD server what it
-           supports and hold that answer for the rest of the session. */
-        InvalidateOverviewView();
         return true;
+    }
+
+    /// <summary>
+    /// Completes when the latest connect has read the server's facts and offset. Its result is
+    /// those facts, also when a later connect has taken the session over, or null when unread.
+    /// </summary>
+    private Task<ServerMetadata?> _connectRead = Task.FromResult<ServerMetadata?>(null);
+
+    /// <summary>
+    /// Connects this session as <paramref name="other"/> is connected, if it is. It asks the server
+    /// again, as any connect does.
+    /// </summary>
+    internal void ConnectAs(QuerySessionControl other)
+    {
+        if (other._serverConnection == null || other._connectionString == null) return;
+
+        ServerMetadataFetcher = other.ServerMetadataFetcher;
+        ServerUtcOffsetFetcher = other.ServerUtcOffsetFetcher;
+        DatabaseMetadataFetcher = other.DatabaseMetadataFetcher;
+        _ = ConnectReportingAsync(other._serverConnection, other._selectedDatabase,
+            other.DatabaseBox.Items.OfType<string>().ToList(), other._sessionCredentials);
+    }
+
+    /// <summary><see cref="UseConnectionAsync"/> for a caller that does not await it.</summary>
+    private async Task ConnectReportingAsync(ServerConnection connection, string? database,
+        IReadOnlyList<string> databases, ICredentialService credentials)
+    {
+        try
+        {
+            await UseConnectionAsync(connection, database, databases, credentials);
+        }
+        catch (Exception ex)
+        {
+            SetStatusFromException(ex);
+        }
     }
 
     /// <summary>
@@ -216,9 +261,10 @@ public partial class QuerySessionControl : UserControl
     /// The offset holder of the connect that is asking. Every connect makes its own, so it also
     /// says whether a later connect has taken the session over while this fetch was out.
     /// </param>
-    private async Task FetchServerMetadataAsync(ServerUtcOffset connect)
+    /// <returns>The facts read, whether or not the session kept them.</returns>
+    private async Task<ServerMetadata?> FetchServerMetadataAsync(ServerUtcOffset connect)
     {
-        if (_connectionString == null) return;
+        if (_connectionString == null) return null;
         ServerMetadata? facts = null;
         try
         {
@@ -229,10 +275,11 @@ public partial class QuerySessionControl : UserControl
             // Non-fatal — advice will just lack server context
         }
 
-        if (!ReferenceEquals(connect, _serverOffset)) return;
+        if (!ReferenceEquals(connect, _serverOffset)) return facts;
 
         _serverMetadata = facts;
         GiveFactsToWaitingPlans();
+        return facts;
     }
 
     /// <summary>

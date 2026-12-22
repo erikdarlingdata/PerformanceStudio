@@ -360,6 +360,16 @@ public static partial class PlanAnalyzer
         !string.IsNullOrEmpty(stmt.StatementText) &&
         Regex.IsMatch(MaskCommentsAndLiterals(stmt.StatementText), @"OPTIMIZE\s+FOR\s+UNKNOWN", RegexOptions.IgnoreCase);
 
+    /// <summary>Whether an OPTIMIZE FOR hint of the statement gives a variable UNKNOWN: every one, or
+    /// those its list names.</summary>
+    internal static Func<string, bool> GivenUnknownByHint(PlanStatement stmt)
+    {
+        if (HasStatementWideOptimizeForUnknown(stmt))
+            return _ => true;
+
+        return OptimizeForUnknownVariables(stmt).Contains;
+    }
+
     private static HashSet<string> OptimizeForUnknownVariables(PlanStatement stmt)
     {
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

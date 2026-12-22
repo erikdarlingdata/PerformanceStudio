@@ -1,12 +1,16 @@
+using System.Runtime.ExceptionServices;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace PlanViewer.Core.Output;
 
 /// <summary>
-/// How deep a serializer must be willing to go to write an <see cref="AnalysisResult"/>, in ONE place
-/// because every writer of this object needs the same answer and none of them can tell when they got it
-/// wrong.
+/// Writes an <see cref="AnalysisResult"/> as JSON: call <see cref="Serialize{T}"/>, not
+/// JsonSerializer, so the writing gets a stack that holds it.
+///
+/// <para>It also holds how deep a serializer must be willing to go to write one. That is in ONE place
+/// because every writer needs the same answer and none of them can tell when they got it wrong.</para>
 ///
 /// <para><b>Why this exists (#430).</b> <see cref="System.Text.Json"/> defaults <c>MaxDepth</c> to 64 and
 /// throws when a graph exceeds it. <see cref="OperatorResult.Children"/> nests once per operator, and each
@@ -34,6 +38,64 @@ public static class AnalysisJson
 {
     /// <summary>Depth ceiling for every serializer that writes an <see cref="AnalysisResult"/>.</summary>
     public const int MaxDepth = 1024;
+
+    /* The serializer calls itself for each JSON level, up to MaxDepth of them, and a stack overflow
+       cannot be caught: it ends the process. Measured for a tree at MaxDepth on Windows x64, the
+       writing takes 400 KB of stack with the serializer's precompiled code, 464 KB once the runtime
+       has optimized it again, and up to 912 KB while it is compiled unoptimized. That is too close
+       to the 1 MB of the UI thread and the CLI's main thread, which also hold their own frames.
+       Only what is used of this is committed. */
+    private const int StackBytes = 16 * 1024 * 1024;
+
+    /// <summary>
+    /// <see cref="JsonSerializer.Serialize{TValue}(TValue, JsonSerializerOptions)"/> for anything
+    /// that holds an analysis, on a thread of its own. An exception, such as the
+    /// <see cref="JsonException"/> for a tree past <see cref="MaxDepth"/>, is thrown again here.
+    ///
+    /// <para>Blazor WebAssembly cannot start a thread, so the web viewer writes on the calling
+    /// thread, where MaxDepth is what bounds it. The browser runtime, run under Node, wrote and
+    /// read back a tree at that limit.</para>
+    /// </summary>
+    public static string Serialize<T>(T value, JsonSerializerOptions options, CancellationToken cancellationToken = default)
+    {
+        if (OperatingSystem.IsBrowser())
+            return Write(value, options, cancellationToken);
+
+        string? json = null;
+        ExceptionDispatchInfo? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                json = Write(value, options, cancellationToken);
+            }
+            catch (Exception exception)
+            {
+                // Unhandled on this thread, it would end the process
+                failure = ExceptionDispatchInfo.Capture(exception);
+            }
+        }, StackBytes)
+        {
+            IsBackground = true,
+            Name = "Analysis JSON"
+        };
+        thread.Start();
+        thread.Join();
+        failure?.Throw();
+        return json!;
+    }
+
+    private static string Write<T>(T value, JsonSerializerOptions options, CancellationToken cancellationToken)
+    {
+        if (!cancellationToken.CanBeCanceled)
+            return JsonSerializer.Serialize(value, options);
+
+        /* Only the stream overload looks at the token while it writes. A MemoryStream takes each
+           write at once, so all of it stays on this thread. */
+        using var output = new MemoryStream();
+        JsonSerializer.SerializeAsync(output, value, options, cancellationToken).GetAwaiter().GetResult();
+        return Encoding.UTF8.GetString(output.GetBuffer(), 0, checked((int)output.Length));
+    }
 
     /// <summary>
     /// What to tell the user when writing an analysis fails with a <see cref="JsonException"/>. The

@@ -93,8 +93,10 @@ public partial class PlanViewerControl : UserControl
         {
             var w = sorted[i];
             var barFraction = maxWait > 0 ? (double)w.WaitTimeMs / maxWait : 0;
-            var category = GetWaitCategory(w.WaitType);
-            var categoryBrush = FindBrushResource(GetWaitCategoryBrushKey(category));
+            /* The theme's wait palette is the one the Query Store charts use, and the category is Query Store's, so
+               a wait type has one name and one colour in both. */
+            var category = QueryStoreWaitCategory.Of(w.WaitType);
+            var categoryBrush = FindBrushResource(QueryStoreWaitCategory.BrushKey(category));
 
             // Wait type name, colored by category
             var nameText = new TextBlock
@@ -224,60 +226,5 @@ public partial class PlanViewerControl : UserControl
         var column = InsightsGrid.ColumnDefinitions[WaitStatsCardColumn];
         if (column.MinWidth != minWidth)
             column.MinWidth = minWidth;
-    }
-
-    private static string GetWaitCategory(string waitType)
-    {
-        if (waitType.StartsWith("SOS_SCHEDULER_YIELD") ||
-            waitType.StartsWith("CXPACKET") ||
-            waitType.StartsWith("CXCONSUMER") ||
-            waitType.StartsWith("CXSYNC_PORT") ||
-            waitType.StartsWith("CXSYNC_CONSUMER"))
-            return "CPU";
-
-        if (waitType.StartsWith("PAGEIOLATCH") ||
-            waitType.StartsWith("WRITELOG") ||
-            waitType.StartsWith("IO_COMPLETION") ||
-            waitType.StartsWith("ASYNC_IO_COMPLETION"))
-            return "I/O";
-
-        if (waitType.StartsWith("LCK_M_"))
-            return "Lock";
-
-        if (waitType == "RESOURCE_SEMAPHORE" || waitType == "CMEMTHREAD")
-            return "Memory";
-
-        if (waitType == "ASYNC_NETWORK_IO")
-            return "Network";
-
-        return "Other";
-    }
-
-    /// <summary>
-    /// The theme token each wait category is drawn in — the same identity palette the Query Store
-    /// charts use, so a wait type is one colour everywhere in the app.
-    /// </summary>
-    /// <remarks>
-    /// <para>These used to be the status triad: Lock drawn in the error brush, Network in the
-    /// success brush, I/O in the warning brush. Two things wrong with that. It judged — a lock wait
-    /// is not an error and a network wait is not a success, and the wait palette's own rule is that
-    /// these classify rather than judge. And it coupled a wait category to a token that means
-    /// something else entirely, so repainting "error" would have quietly repainted "Lock".</para>
-    ///
-    /// <para>It also put red and green on two categories in a tool for DBAs, which is the one pair
-    /// a red-green colour deficiency cannot separate. The identity palette spaces its categories by
-    /// lightness within each hue family for exactly that reason.</para>
-    /// </remarks>
-    private static string GetWaitCategoryBrushKey(string category)
-    {
-        return category switch
-        {
-            "CPU" => "WaitCategory.CPU",
-            "I/O" => "WaitCategory.Buffer IO",
-            "Lock" => "WaitCategory.Lock",
-            "Memory" => "WaitCategory.Memory",
-            "Network" => "WaitCategory.Network IO",
-            _ => "WaitCategory.Others"
-        };
     }
 }

@@ -13,14 +13,12 @@ namespace PlanViewer.App.Services;
 /// </summary>
 internal static class RunWarning
 {
-    /* The longest text that is read to judge it, because the confirmation waits for the parse:
-       about 0.1 seconds for this many characters of ordinary SQL, and about 4 seconds for the
-       most nesting that is read. A longer or deeper text gets the cautious wording. */
-    internal const int MaxParsedLength = 50_000;
+    /* The confirmation waits for the parse, so a text past ScriptDomStack.MaxParsedLengthOnUiThread
+       or this much nesting is not read, and gets the cautious wording. */
     internal const long MaxNesting = 500_000_000;
 
     public static string For(string queryText) =>
-        queryText.Length <= MaxParsedLength && IsPlainSelect(queryText)
+        queryText.Length <= ScriptDomStack.MaxParsedLengthOnUiThread && IsPlainSelect(queryText)
             ? "The rows it returns are not shown."
             : "The rows it returns are not shown. The statement runs for real and its changes stay.";
 

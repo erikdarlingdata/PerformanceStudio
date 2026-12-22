@@ -31,6 +31,13 @@ public partial class QueryStoreGridControl : UserControl
         if (newMode == _groupByMode) return;
         _groupByMode = newMode;
 
+        /* The rows belong to the old mode, and Fetch below can refuse the "Search by" entry and read
+           nothing. So they go now, along with a fetch of the old mode that is still running. */
+        DropFetch();
+        ClearRows();
+        _waitSortCategory = null;
+        GridEmptyMessage.IsVisible = false;
+
         // A column filter on a column the group rows have no value for would hide every group.
         foreach (var colId in _activeFilters.Keys.Where(IsBlankOnGroupRows).ToList())
             _activeFilters.Remove(colId);
@@ -192,13 +199,13 @@ public partial class QueryStoreGridControl : UserControl
         }
     }
 
-    private void AddExpandedChildren(QueryStoreRow parent)
+    private static void AddExpandedChildren(QueryStoreRow parent, List<QueryStoreRow> rows)
     {
         foreach (var child in parent.Children)
         {
-            _filteredRows.Add(child);
+            rows.Add(child);
             if (child.IsExpanded)
-                AddExpandedChildren(child);
+                AddExpandedChildren(child, rows);
         }
     }
 }

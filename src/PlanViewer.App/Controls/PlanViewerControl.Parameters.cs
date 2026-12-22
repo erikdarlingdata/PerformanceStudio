@@ -25,6 +25,12 @@ public partial class PlanViewerControl : UserControl
 
         var parameters = statement.Parameters;
 
+        /* A variable that OPTIMIZE FOR gives UNKNOWN has no compiled value for that reason. The list form names the
+           variables, and OPTIMIZE FOR UNKNOWN covers every one. */
+        var namedUnknown = ParameterSubstitution.OptimizeForUnknownNames(statement.StatementText);
+        var allUnknown = HasOptimizeForUnknownHint(statement.StatementText);
+        bool GivenUnknown(string name) => allUnknown || namedUnknown.Contains(name, StringComparer.OrdinalIgnoreCase);
+
         if (parameters.Count == 0)
         {
             ParametersHeader.Text = "Parameters";
@@ -32,9 +38,15 @@ public partial class PlanViewerControl : UserControl
             if (localVars.Count > 0)
             {
                 // Local variables are still something to say, so this card stays lit.
-                AddParameterAnnotation(
-                    $"Local variables detected ({string.Join(", ", localVars)}): values not captured in plan XML",
-                    "WarningBrush");
+                // A cached or an estimated plan writes no parameter list at all when every value is UNKNOWN.
+                AddOptimizeForUnknownNote(allUnknown, localVars.Where(GivenUnknown).ToList());
+                var unexplained = localVars.Where(n => !GivenUnknown(n)).ToList();
+                if (unexplained.Count > 0)
+                {
+                    AddParameterAnnotation(
+                        $"Local variables detected ({string.Join(", ", unexplained)}): values not captured in plan XML",
+                        "WarningBrush");
+                }
                 SetInsightQuiet(ParametersHeader, ParametersAccent, false);
             }
             else
@@ -49,7 +61,9 @@ public partial class PlanViewerControl : UserControl
         SetInsightQuiet(ParametersHeader, ParametersAccent, false);
 
         var allCompiledNull = parameters.All(p => p.CompiledValue == null);
-        var hasCompiled = parameters.Any(p => p.CompiledValue != null);
+        // The cell of a parameter the hint gives UNKNOWN says so, and keeps the Compiled column when no other has a value.
+        string? CompiledText(PlanParameter p) => p.CompiledValue ?? (GivenUnknown(p.Name) ? "UNKNOWN" : null);
+        var hasCompiled = parameters.Any(p => CompiledText(p) != null);
         var hasRuntime = parameters.Any(p => p.RuntimeValue != null);
 
         /* A 4-column grid: Name | Data Type | Compiled | Runtime, with Compiled and Runtime shown only when at least one
@@ -111,10 +125,10 @@ public partial class PlanViewerControl : UserControl
             // Compiled value
             if (compiledCol >= 0)
             {
-                var compiledText = param.CompiledValue ?? (allCompiledNull ? "" : "?");
-                var compiledBrush = param.CompiledValue != null || allCompiledNull
+                var compiledText = CompiledText(param);
+                var compiledBrush = compiledText != null || allCompiledNull
                     ? valueBrush : missingBrush;
-                AddParamCell(grid, rowIndex, compiledCol, compiledText, compiledBrush);
+                AddParamCell(grid, rowIndex, compiledCol, compiledText ?? (allCompiledNull ? "" : "?"), compiledBrush);
             }
 
             // Runtime value — amber if it differs from compiled
@@ -124,8 +138,9 @@ public partial class PlanViewerControl : UserControl
                 var sniffed = param.RuntimeValue != null
                     && param.CompiledValue != null
                     && param.RuntimeValue != param.CompiledValue;
+                // The tooltip is the only place a cut value can be read in the card, so it carries the value too.
                 var tooltip = sniffed
-                    ? "Runtime value differs from compiled: possible parameter sniffing"
+                    ? $"{runtimeText}\nRuntime value differs from compiled: possible parameter sniffing"
                     : null;
                 AddParamCell(grid, rowIndex, runtimeCol, runtimeText,
                     sniffed ? sniffedBrush : valueBrush, tooltip: tooltip);
@@ -146,24 +161,21 @@ public partial class PlanViewerControl : UserControl
         };
 
         // Annotations
-        if (allCompiledNull && parameters.Count > 0)
-        {
-            // #579: the phrase inside a string literal or a comment is not a hint.
-            var maskedText = PlanAnalyzer.MaskCommentsAndLiterals(statement.StatementText);
-            var hasOptimizeForUnknown = statement.StatementText
-                .Contains("OPTIMIZE", StringComparison.OrdinalIgnoreCase)
-                && Regex.IsMatch(maskedText, @"OPTIMIZE\s+FOR\s+UNKNOWN", RegexOptions.IgnoreCase);
+        if (namedUnknown.Count > 0)
+            AddOptimizeForUnknownNote(allUnknown, namedUnknown);
 
+        // A parameter the hint names has no compiled value for that reason, so only the others are left to explain.
+        if (allCompiledNull && parameters.Any(p => !namedUnknown.Contains(p.Name, StringComparer.OrdinalIgnoreCase)))
+        {
             // RECOMPILE is named only when the statement carries it. Compiled values are also absent
             // when the plan was captured without them, and the card says so rather than naming a
             // hint the statement does not have.
-            var hasRecompile = maskedText.Contains("RECOMPILE", StringComparison.OrdinalIgnoreCase);
+            var hasRecompile = PlanAnalyzer.MaskCommentsAndLiterals(statement.StatementText) // #579
+                .Contains("RECOMPILE", StringComparison.OrdinalIgnoreCase);
 
-            if (hasOptimizeForUnknown)
+            if (allUnknown)
             {
-                AddParameterAnnotation(
-                    "OPTIMIZE FOR UNKNOWN: optimizer used average density estimates instead of sniffed values",
-                    "AccentBrush");
+                AddOptimizeForUnknownNote(allUnknown, []);
             }
             else if (hasRecompile)
             {
@@ -186,6 +198,25 @@ public partial class PlanViewerControl : UserControl
                 $"Unresolved variables: {string.Join(", ", unresolved)}, not in parameter list",
                 "WarningBrush");
         }
+    }
+
+    // #579: the phrase inside a string literal or a comment is not a hint.
+    private static bool HasOptimizeForUnknownHint(string text) =>
+        text.Contains("OPTIMIZE", StringComparison.OrdinalIgnoreCase)
+        && Regex.IsMatch(PlanAnalyzer.MaskCommentsAndLiterals(text), @"OPTIMIZE\s+FOR\s+UNKNOWN", RegexOptions.IgnoreCase);
+
+    /// <summary>Says which variables OPTIMIZE FOR gives UNKNOWN: <paramref name="named"/>, or with none named every one,
+    /// when <paramref name="allUnknown"/> is set.</summary>
+    private void AddOptimizeForUnknownNote(bool allUnknown, IReadOnlyList<string> named)
+    {
+        if (named.Count == 0 && !allUnknown)
+            return;
+
+        var on = named.Count == 0 ? "" : $" on {string.Join(", ", named)}";
+        var sniffedValues = named.Count == 1 ? "a sniffed value" : "sniffed values";
+        AddParameterAnnotation(
+            $"OPTIMIZE FOR UNKNOWN{on}: optimizer used average density estimates instead of {sniffedValues}",
+            "AccentBrush");
     }
 
     /// <summary>The widest a Parameters card name cell gets, in px, its margin not included. A longer name is cut with an
@@ -347,10 +378,10 @@ public partial class PlanViewerControl : UserControl
             CollectTableVariableNames(rootNode, tableVarNames);
 
         /* Names the statement reads, minus system functions (@@ROWCOUNT), literals, quoted names
-           and comments, which the shared scan skips, and the names an EXECUTE puts in front of "=",
-           which are the procedure's parameters or take its return code */
-        var withoutExecNames = ExternalVariables.BlankExecAssignmentTargets(queryText);
-        foreach (var varName in ParameterSubstitution.FindVariableNames(withoutExecNames))
+           and comments, which the shared scan skips, and the names the statement only puts a value
+           into: an EXECUTE argument's name or return code, and an assignment's target */
+        var withoutTargets = ExternalVariables.BlankAssignmentTargets(queryText);
+        foreach (var varName in ParameterSubstitution.FindVariableNames(withoutTargets))
         {
             if (extractedNames.Contains(varName))
                 continue;

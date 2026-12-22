@@ -124,10 +124,37 @@ public partial class MainWindow : Window
         if (MainTabControl.SelectedItem is not TabItem { Content: QuerySessionControl session } tab)
             return;
 
+        await SaveQueryAsync(tab, session);
+    }
+
+    /// <summary>Save, for a tab or, with no <paramref name="tab"/>, a window of its own.</summary>
+    private async Task SaveQueryAsync(TabItem? tab, QuerySessionControl session, IStorageProvider? storage = null)
+    {
         if (session.SourceFilePath is { } path)
             await SaveQueryAskingAsync(tab, session, path);
         else
-            await SaveQueryAsAsync(tab, session);
+            await SaveQueryAsAsync(tab, session, storage);
+    }
+
+    /// <summary>
+    /// The keys this window handles for the selected query tab, for a query in a window of its own:
+    /// Save, Save As and Close. F5, Ctrl+E and the rest are the session's own and go with it.
+    /// </summary>
+    private void HandleDetachedQueryKeys(Window window, QuerySessionControl session)
+    {
+        window.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.KeyModifiers == KeyModifiers.Control && e.Key == Key.S)
+                _ = SaveQueryAsync(null, session, window.StorageProvider);
+            else if (e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift) && e.Key == Key.S)
+                _ = SaveQueryAsAsync(null, session, window.StorageProvider);
+            else if (e.KeyModifiers == KeyModifiers.Control && e.Key == Key.W)
+                window.Close(); // the close guard asks about unsaved text
+            else
+                return;
+
+            e.Handled = true;
+        }, RoutingStrategies.Tunnel);
     }
 
     /// <summary>Save As (Ctrl+Shift+S): asks where, whether or not the query has a file.</summary>
@@ -160,6 +187,21 @@ public partial class MainWindow : Window
     /// </summary>
     /// <returns>Whether the query reached disk. False also covers the user closing the picker.</returns>
     private async Task<bool> SaveQueryAsAsync(TabItem? tab, QuerySessionControl session, IStorageProvider? storage = null)
+    {
+        /* The keys and menu items drop this task, so what the folder lookup or the picker throws
+           is reported here or nowhere. */
+        try
+        {
+            return await PickAndSaveAsync(tab, session, storage);
+        }
+        catch (Exception ex)
+        {
+            ShowSaveError(session, session.SourceFilePath, ex);
+            return false;
+        }
+    }
+
+    private async Task<bool> PickAndSaveAsync(TabItem? tab, QuerySessionControl session, IStorageProvider? storage)
     {
         var picker = storage ?? StorageProvider;
         var existing = session.SourceFilePath;
@@ -200,22 +242,37 @@ public partial class MainWindow : Window
     /// <returns>Whether the query reached disk. False also covers answering Cancel.</returns>
     internal async Task<bool> SaveQueryAskingAsync(TabItem? tab, QuerySessionControl session, string path)
     {
-        if (ChangedOnDisk(session, path))
+        try
         {
-            // A detached session's own window, so the question is where the user is looking.
-            var owner = TopLevel.GetTopLevel(session) as Window ?? this;
-            var overwrite = await ConfirmationDialog.ShowAsync(
-                owner,
-                "File Changed on Disk",
-                $"{Path.GetFileName(path)} was changed outside Performance Studio after it was opened or last saved here.\n\nOverwrite it with the text in this tab? The changes made outside will be lost.",
-                confirmCaption: "Overwrite");
+            if (ChangedOnDisk(session, path))
+            {
+                // A detached session's own window, so the question is where the user is looking.
+                var owner = TopLevel.GetTopLevel(session) as Window ?? this;
+                var overwrite = await ConfirmationDialog.ShowAsync(
+                    owner,
+                    "File Changed on Disk",
+                    $"{Path.GetFileName(path)} was changed outside Performance Studio after it was opened or last saved here.\n\nOverwrite it with the text in this tab? The changes made outside will be lost.",
+                    confirmCaption: "Overwrite");
 
-            if (!overwrite)
-                return false;
+                if (!overwrite)
+                    return false;
+            }
+
+            return SaveQueryToPath(tab, session, path);
         }
-
-        return SaveQueryToPath(tab, session, path);
+        catch (Exception ex)
+        {
+            ShowSaveError(session, path, ex);
+            return false;
+        }
     }
+
+    /// <summary>A save that failed, over the window the query is in.</summary>
+    private void ShowSaveError(QuerySessionControl session, string? path, Exception ex) =>
+        ShowFileError("Error Saving File",
+            path == null ? "Failed to save the query." : $"Failed to save: {Path.GetFileName(path)}",
+            ex.Message,
+            TopLevel.GetTopLevel(session) as Window);
 
     /// <summary>
     /// Whether <paramref name="path"/> is the session's file and no longer holds what the session
@@ -297,7 +354,7 @@ public partial class MainWindow : Window
             if (previousPath == null || !SamePath(previousPath, path))
                 _userTabNames.Remove(session);
             session.SourceFilePath = path;
-            session.SourceFileStamp = FileStamp.Of(path);
+            ForgetUnreadFile(path);
             /* #496: a successful save is the user CHOOSING where this content lives — the
                real file just written — so the scratch buffer that was protecting it retires
                here, at the moment the choice lands. The same for a buffer of unsaved edits to
@@ -315,14 +372,18 @@ public partial class MainWindow : Window
             // deliberately leaves the session modified so the work is still guarded.
             session.MarkClean();
 
+            var label = _userTabNames.TryGetValue(session, out var name) ? name : Path.GetFileName(path);
             if (tab != null)
-                SetTabLabel(tab, _userTabNames.TryGetValue(session, out var name) ? name : Path.GetFileName(path));
+                SetTabLabel(tab, label);
+            // A window of its own has its label in its title.
+            else if (_detachedTabContents.Contains(session) && TopLevel.GetTopLevel(session) is Window window)
+                window.Title = label;
 
             return true;
         }
         catch (Exception ex)
         {
-            ShowFileError("Error Saving File", $"Failed to save: {Path.GetFileName(path)}", ex.Message);
+            ShowSaveError(session, path, ex);
             return false;
         }
     }
@@ -397,15 +458,18 @@ public partial class MainWindow : Window
     internal static string FullSourcePath(string filePath) =>
         string.IsNullOrWhiteSpace(filePath) ? filePath : Path.GetFullPath(filePath);
 
+    private static bool IsSqlPath(string path) => path.EndsWith(".sql", StringComparison.OrdinalIgnoreCase);
+
     internal void OpenFileByExtension(string filePath)
     {
-        if (filePath.EndsWith(".sql", StringComparison.OrdinalIgnoreCase))
+        if (IsSqlPath(filePath))
             LoadSqlFile(filePath);
         else
             LoadPlanFile(filePath);
     }
 
-    internal void LoadSqlFile(string filePath)
+    /// <returns>What the open failed with, or null. The user has been told either way.</returns>
+    internal Exception? LoadSqlFile(string filePath)
     {
         try
         {
@@ -421,22 +485,22 @@ public partial class MainWindow : Window
                 else
                     open.Window?.Activate();
                 RefreshFromDisk(open.Session);
-                return;
+                return null;
             }
 
             AddFileQueryTab(filePath);
+            return null;
         }
         catch (Exception ex)
         {
             ShowFileError("Error Opening File", $"Failed to open: {Path.GetFileName(filePath)}", ex.Message);
+            return ex;
         }
     }
 
     /// <summary>A new query tab on a .sql file. Throws when the file cannot be read.</summary>
     private QuerySessionControl AddFileQueryTab(string filePath)
     {
-        // Stamped before the read, so a write in between reads as a change and not as this version.
-        var stamp = FileStamp.Of(filePath);
         var bytes = File.ReadAllBytes(filePath);
         var text = DecodeSqlText(bytes, out var sourceEncoding);
         var fileName = Path.GetFileName(filePath);
@@ -448,7 +512,6 @@ public partial class MainWindow : Window
         // What the file declared is what a save must write back — see SourceFileEncoding.
         session.SourceFileEncoding = sourceEncoding;
         session.SourceFileHash = SHA256.HashData(bytes);
-        session.SourceFileStamp = stamp;
         // What was just loaded is what is on disk — the baseline every later edit is measured against.
         session.MarkClean();
 
@@ -456,6 +519,7 @@ public partial class MainWindow : Window
         MainTabControl.Items.Add(tab);
         MainTabControl.SelectedItem = tab;
         UpdateEmptyOverlay();
+        ForgetUnreadFile(session.SourceFilePath);
         return session;
     }
 
@@ -468,7 +532,6 @@ public partial class MainWindow : Window
     /// </summary>
     private static void RefreshFromDisk(QuerySessionControl session)
     {
-        var stamp = FileStamp.Of(session.SourceFilePath!);
         byte[] bytes;
         try
         {
@@ -484,10 +547,7 @@ public partial class MainWindow : Window
 
         var hash = SHA256.HashData(bytes);
         if (session.SourceFileHash is { } known && hash.AsSpan().SequenceEqual(known))
-        {
-            session.SourceFileStamp = stamp;
             return;
-        }
 
         var text = DecodeSqlText(bytes, out var encoding);
         var sameText = string.Equals(session.QueryEditor.Text, text, StringComparison.Ordinal);
@@ -502,7 +562,6 @@ public partial class MainWindow : Window
             session.QueryEditor.Text = text;
         session.SourceFileEncoding = encoding;
         session.SourceFileHash = hash;
-        session.SourceFileStamp = stamp;
         session.MarkClean();
     }
 
@@ -695,8 +754,11 @@ public partial class MainWindow : Window
     /// over, and ShowDialog against a window that has not been shown throws rather than
     /// reporting the problem it was called about.</para>
     /// </summary>
-    private void ShowFileError(string title, string headline, string detail)
+    /// <param name="owner">The window the question came from, when that is not this one. One that is
+    /// not visible cannot own a dialog, and this window does then.</param>
+    private void ShowFileError(string title, string headline, string detail, Window? owner = null)
     {
+        var over = owner is { IsVisible: true } ? owner : this;
         var dialog = new Window
         {
             Title = title,
@@ -705,7 +767,7 @@ public partial class MainWindow : Window
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
 
-        Helpers.DialogKeys.SetMessage(dialog, this, new StackPanel
+        Helpers.DialogKeys.SetMessage(dialog, over, new StackPanel
         {
             Children =
             {
@@ -724,13 +786,13 @@ public partial class MainWindow : Window
             }
         });
 
-        if (IsVisible)
-            dialog.ShowDialog(this);
+        if (over.IsVisible)
+            dialog.ShowDialog(over);
         else
             dialog.Show();
     }
 
-    internal void LoadPlanFile(string filePath)
+    internal Exception? LoadPlanFile(string filePath)
     {
         try
         {
@@ -751,7 +813,7 @@ public partial class MainWindow : Window
                     MainTabControl.SelectedItem = existing;
                     ReloadPlanIfChanged(open, filePath);
                     TrackRecentPlan(filePath);
-                    return;
+                    return null;
                 }
             }
 
@@ -768,7 +830,7 @@ public partial class MainWindow : Window
             var fileName = Path.GetFileName(filePath);
 
             if (!ValidatePlanXml(xml, fileName))
-                return;
+                return null;
 
             var viewer = new PlanViewerControl();
             viewer.SetConnectionServices(_credentialService, _connectionStore);
@@ -790,13 +852,17 @@ public partial class MainWindow : Window
             MainTabControl.SelectedItem = tab;
             UpdateEmptyOverlay();
 
+            ForgetUnreadFile(fullPath);
+
             // Track in recent plans list and persist
             if (!ssmsHandoff)
                 TrackRecentPlan(filePath);
+            return null;
         }
         catch (Exception ex)
         {
             ShowError($"Failed to open {Path.GetFileName(filePath)}:\n\n{ex.Message}");
+            return ex;
         }
     }
 
@@ -959,7 +1025,7 @@ public partial class MainWindow : Window
                 names[entry] = name;
         }
 
-        foreach (var (entry, name) in _unreadEntries)
+        foreach (var (entry, name, _) in _unreadEntries)
         {
             if (name != null)
                 names[entry] = name;
@@ -1139,7 +1205,9 @@ public partial class MainWindow : Window
     /// immediately rather than a debounce-interval later, so the common case (restore fine,
     /// crash any time afterwards) loses nothing.</para>
     ///
-    /// <para><b>Scratch entries (#496).</b> The list routes four ways now: a
+    /// <para><b>Scratch entries (#496).</b> The list routes five ways now: a
+    /// <c>query:&lt;path&gt;</c> entry opens a query whose file is not named .sql
+    /// (<see cref="QueryEntryPrefix"/>), a
     /// <c>scratch:&lt;guid&gt;</c> entry recreates a tab from its persisted buffer (a never-saved
     /// query, or unsaved edits to a file, #925), a <c>plan:&lt;guid&gt;</c> entry reopens a kept
     /// pasted plan (#925), a plain path opens by extension as always, and an old build reading a list
@@ -1217,9 +1285,13 @@ public partial class MainWindow : Window
                 if (restoredPlans.Add(planId) && TryRestorePastedPlan(planId, names: savedNames))
                     restored = true;
             }
-            else if (File.Exists(entry))
+            else if (entry.StartsWith(QueryEntryPrefix, StringComparison.Ordinal))
             {
-                OpenFileByExtension(entry);
+                if (RestoreFileTab(entry, entry[QueryEntryPrefix.Length..], query: true, savedNames))
+                    restored = true;
+            }
+            else if (RestoreFileTab(entry, entry, IsSqlPath(entry), savedNames))
+            {
                 restored = true;
             }
 
@@ -1258,6 +1330,24 @@ public partial class MainWindow : Window
             // Nothing to restore — open a fresh query editor like before
             NewQuery_Click(this, new RoutedEventArgs());
         }
+    }
+
+    /// <summary>
+    /// Reopens a file the list names. False when no tab came of it: the file is gone, and its entry
+    /// with it, or it cannot be read now (a lock, a refused read) and the entry is kept for the
+    /// next start (<see cref="_unreadEntries"/>).
+    /// </summary>
+    private bool RestoreFileTab(string entry, string path, bool query, IReadOnlyDictionary<string, string> names)
+    {
+        if (!File.Exists(path))
+            return false;
+
+        var failure = query ? LoadSqlFile(path) : LoadPlanFile(path);
+        if (failure is not (IOException or UnauthorizedAccessException))
+            return true;
+
+        KeepUnreadEntry(entry, names, path);
+        return false;
     }
 
     /// <summary>Puts the saved name on the tab that <paramref name="entry"/> reopened, if it did (#924).</summary>

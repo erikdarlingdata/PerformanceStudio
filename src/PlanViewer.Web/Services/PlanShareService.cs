@@ -77,7 +77,7 @@ public sealed class PlanShareService : IPlanShareService
         string payload;
         try
         {
-            payload = JsonSerializer.Serialize(new
+            payload = AnalysisJson.Serialize(new
             {
                 result = result,
                 text = text,

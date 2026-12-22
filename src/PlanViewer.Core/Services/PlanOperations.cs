@@ -856,7 +856,7 @@ public sealed class PlanOperations
         bool Truncated);
 
     private static string Truncate(string value, int maxLength) =>
-        value.Length <= maxLength ? value : value[..maxLength] + "... (truncated)";
+        value.Length <= maxLength ? value : TextCut.Head(value, maxLength) + "... (truncated)";
 
     private PlanSession GetRequiredSession(string sessionId) =>
         _catalog.GetSession(sessionId)

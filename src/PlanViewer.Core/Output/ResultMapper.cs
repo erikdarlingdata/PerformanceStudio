@@ -338,6 +338,7 @@ public static class ResultMapper
         }
 
         // Parameters — flag potential sniffing issues
+        var givenUnknown = PlanAnalyzer.GivenUnknownByHint(stmt);
         foreach (var p in stmt.Parameters)
         {
             var pr = new ParameterResult
@@ -345,7 +346,8 @@ public static class ResultMapper
                 Name = p.Name,
                 DataType = p.DataType,
                 CompiledValue = p.CompiledValue,
-                RuntimeValue = p.RuntimeValue
+                RuntimeValue = p.RuntimeValue,
+                OptimizeForUnknown = p.CompiledValue == null && givenUnknown(p.Name)
             };
 
             // Sniffing flag: compiled and runtime values both present but differ

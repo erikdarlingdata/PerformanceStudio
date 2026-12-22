@@ -102,7 +102,7 @@ public class AnalysisJsonDepthTests
     [InlineData(400)]
     public void TheSharedOptionsCarryADeepPlan(int operators)
     {
-        var json = JsonSerializer.Serialize(WithOperatorChain(operators), AnalysisJson.Indented);
+        var json = AnalysisJson.Serialize(WithOperatorChain(operators), AnalysisJson.Indented, System.Threading.CancellationToken.None);
 
         Assert.Contains("\"Leaf\"", json, System.StringComparison.Ordinal);
         /* Every level actually made it out, rather than the serializer stopping quietly partway. */
@@ -118,7 +118,7 @@ public class AnalysisJsonDepthTests
     public void PastTheCeilingItStillThrowsRatherThanTruncating()
     {
         Assert.Throws<JsonException>(() =>
-            JsonSerializer.Serialize(WithOperatorChain(AnalysisJson.MaxDepth + 10), AnalysisJson.Indented));
+            AnalysisJson.Serialize(WithOperatorChain(AnalysisJson.MaxDepth + 10), AnalysisJson.Indented, System.Threading.CancellationToken.None));
     }
 
     /// <summary>

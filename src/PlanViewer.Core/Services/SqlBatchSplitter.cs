@@ -42,7 +42,7 @@ public sealed record SqlBatch(
             {
                 var trimmed = line.Trim();
                 if (trimmed.Length == 0) continue;
-                return trimmed.Length <= 80 ? trimmed : trimmed[..80] + "...";
+                return trimmed.Length <= 80 ? trimmed : TextCut.Head(trimmed, 80) + "...";
             }
             return "";
         }
