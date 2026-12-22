@@ -92,6 +92,7 @@ public partial class MainWindow : Window
         var tab = new TabItem { Header = header, Content = content };
         closeBtn.Tag = tab;
         closeBtn.Click += CloseTab_Click;
+        var nameTab = TabNames.Follow(tab, headerText, () => HasUnsavedChanges(tab));
 
         /* #462: the modified marker. Only query sessions have a dirty state, and the button
            has to re-decide on pointer-over as well as on edits, because hovering is what turns
@@ -105,7 +106,11 @@ public partial class MainWindow : Window
                here, this is the one subscription that lands on an object that can outlive the
                tab, so it is the one detach has to be able to undo — see _tabDirtyGlyphUnhooks.
                The pointer handlers below live and die with the button itself. */
-            EventHandler refreshOnDirtyChange = (_, _) => RefreshCloseGlyph();
+            EventHandler refreshOnDirtyChange = (_, _) =>
+            {
+                RefreshCloseGlyph();
+                nameTab();
+            };
             querySession.DirtyStateChanged += refreshOnDirtyChange;
             _tabDirtyGlyphUnhooks.Add(tab, () => querySession.DirtyStateChanged -= refreshOnDirtyChange);
 
