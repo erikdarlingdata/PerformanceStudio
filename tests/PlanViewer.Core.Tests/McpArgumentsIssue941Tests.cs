@@ -3,6 +3,7 @@ using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using PlanViewer.App.Mcp;
 using PlanViewer.App.Services;
+using PlanViewer.Core.Models;
 using PlanViewer.Core.Services;
 using CorePlanSession = PlanViewer.Core.Models.PlanSession;
 
