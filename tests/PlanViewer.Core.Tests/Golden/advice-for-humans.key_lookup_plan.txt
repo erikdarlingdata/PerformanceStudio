@@ -1,7 +1,7 @@
 SQL Server: 16.0.4222.2
 === Summary ===
 Statements: 1
-Warnings: 1 (0 critical)
+Warnings: 0 (0 critical), 1 info
 Missing indexes: 0
 Actual stats: yes
 Warning types:
