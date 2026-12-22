@@ -64,6 +64,39 @@ public class QueryStoreGridGroupCountTests
         });
     }
 
+    /// <summary>
+    /// The same statement in two procedures has one query hash and one plan hash. Each child row
+    /// lists the plans of its own procedure.
+    /// </summary>
+    [Fact]
+    public void TwoModulesWithOnePlanHashEachListTheirOwnPlans()
+    {
+        QueryStoreGroupedPlanRow Row(string module, long id) => new()
+        {
+            ModuleName = module,
+            QueryHash = "0xAAAAAAAAAAAAAAAA",
+            QueryPlanHash = "0xBBBBBBBBBBBBBBBB",
+            QueryId = id,
+            PlanId = id,
+            CountExecutions = 1,
+            QueryText = "select 1;",
+            GroupChildCount = 2,
+            PlanCount = 1,
+        };
+        var grouped = new QueryStoreGroupedResult();
+        grouped.GroupRows.Add(Row("", 0));
+        grouped.IntermediateRows.AddRange([Row("dbo.one", 0), Row("dbo.two", 0)]);
+        grouped.LeafRows.AddRange([Row("dbo.one", 1), Row("dbo.two", 2)]);
+
+        WithShownGrid(QueryStoreGroupBy.QueryHash, grouped, (grid, _) =>
+        {
+            var children = Assert.Single(Visible(grid)).Children;
+            Assert.Equal(2, children.Count);
+            foreach (var child in children)
+                Assert.Equal(child.ModuleName, Assert.Single(child.Children).ModuleName);
+        });
+    }
+
     /// <summary>Five children of a group that has <paramref name="children"/>, the first with two leaves
     /// of its <paramref name="plans"/> plans.</summary>
     private static QueryStoreGroupedResult Group(QueryStoreGroupBy mode, int children, int plans)
