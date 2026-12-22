@@ -402,7 +402,6 @@ internal static partial class AdviceContentBuilder
         CollectNodeTimings(stmt.OperatorTree, timings);
 
         var top = timings
-            .Where(t => t.OwnCpuMs > 0 || t.OwnElapsedMs > 0)
             .OrderByDescending(t => Math.Max(t.OwnCpuMs, t.OwnElapsedMs))
             .Take(5)
             .ToList();
@@ -456,18 +455,10 @@ internal static partial class AdviceContentBuilder
             var ownCpu = node.OwnCpuMs ?? 0;
             var ownElapsed = node.OwnElapsedMs ?? 0;
 
-            /* With CPU data present, elapsed-without-CPU is a cumulative timing artifact rather
-               than work this operator did. Without it (an estimated plan) elapsed is all there
-               is. */
-            if (node.ActualCpuMs.HasValue)
-            {
-                if (ownCpu > 0)
-                    timings.Add((node, ownCpu, ownElapsed));
-            }
-            else if (ownElapsed > 0)
-            {
-                timings.Add((node, 0, ownElapsed));
-            }
+            /* Own elapsed with no own CPU is a wait (the children are already subtracted), so it
+               counts, as it does in the report. */
+            if (ownCpu > 0 || ownElapsed > 0)
+                timings.Add((node, ownCpu, ownElapsed));
         }
 
         foreach (var child in node.Children)

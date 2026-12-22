@@ -101,7 +101,7 @@ internal static class ExternalVariables
             or TSqlTokenType.Else or TSqlTokenType.While or TSqlTokenType.Begin or TSqlTokenType.End
             or TSqlTokenType.Exec or TSqlTokenType.Execute or TSqlTokenType.Print
             or TSqlTokenType.Raiserror or TSqlTokenType.Return or TSqlTokenType.Create
-            or TSqlTokenType.Alter or TSqlTokenType.Drop;
+            or TSqlTokenType.Alter or TSqlTokenType.Drop or TSqlTokenType.Fetch;
 
     private static bool IsModuleDefinition(List<TSqlParserToken> tokens)
     {

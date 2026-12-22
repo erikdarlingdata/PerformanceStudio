@@ -162,7 +162,10 @@ public partial class QuerySessionControl : UserControl
     /// check that comes before it in both callers.
     /// </summary>
     internal QueryStoreGridControl NewQueryStoreGrid(string database, List<string> databases, bool supportsWaitStats) =>
-        new(_serverConnection!, _sessionCredentials, _serverOffset, database, databases, supportsWaitStats);
+        new(_serverConnection!, _sessionCredentials, _serverOffset, database, databases, supportsWaitStats)
+        {
+            ServerFacts = _serverMetadata?.Clone()
+        };
 
     /// <summary>
     /// Puts a Query Store grid into the strip as a document and shows it.
@@ -265,7 +268,9 @@ public partial class QuerySessionControl : UserControl
         /* The grid has its own database picker, independent of the toolbar's (E1) — remembered
            here, off the sender, so Get Actual Plan can later run a plan from this batch back
            against the database it actually came from rather than whatever the toolbar shows. */
-        var sourceDatabase = (sender as QueryStoreGridControl)?.Database;
+        var grid = sender as QueryStoreGridControl;
+        var sourceDatabase = grid?.Database;
+        var origin = grid?.Origin;
 
         int loaded = 0;
         var failures = new List<string>();
@@ -273,7 +278,7 @@ public partial class QuerySessionControl : UserControl
         {
             var tabLabel = $"QS {qsPlan.QueryId} / {qsPlan.PlanId}";
             if (AddPlanTab(qsPlan.PlanXml, qsPlan.QueryText, estimated: true, labelOverride: tabLabel,
-                    sourceDatabase: sourceDatabase, out var failure))
+                    sourceDatabase: sourceDatabase, origin, out var failure))
                 loaded++;
             else if (failure != null)
                 failures.Add(failure);
@@ -344,9 +349,9 @@ public partial class QuerySessionControl : UserControl
     {
         var plan = e.Plan;
         var tabLabel = $"QS {plan.QueryId} / {plan.PlanId}";
-        var sourceDatabase = (sender as QueryStoreHistoryControl)?.Database;
+        var history = sender as QueryStoreHistoryControl;
         AddPlanTab(plan.PlanXml, plan.QueryText, estimated: true, labelOverride: tabLabel,
-            sourceDatabase: sourceDatabase, out _);
+            sourceDatabase: history?.Database, history?.Origin, out _);
     }
 
     /// <summary>

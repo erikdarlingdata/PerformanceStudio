@@ -49,9 +49,9 @@ public partial class QuerySessionControl : UserControl
         }
 
         /* The database the tab was opened against, else the one the plan's object references
-           name, else the toolbar's (#810). */
+           name, else the one the plan was made on (#810, #819). */
         var (planDatabase, databaseNote) = PlanDatabase.Find(planXml);
-        var database = viewer.SourceDatabase ?? planDatabase ?? _selectedDatabase;
+        var database = viewer.SourceDatabase ?? planDatabase ?? viewer.Origin?.Database ?? _selectedDatabase;
 
         var reproScript = ReproScriptBuilder.BuildReproScript(
             queryText,
@@ -59,7 +59,7 @@ public partial class QuerySessionControl : UserControl
             planXml,
             isolationLevel: null,
             source: "Performance Studio",
-            isAzureSqlDb: IsAzureConnection,
+            isAzureSqlDb: viewer.Origin is { } origin ? IsAzureServer(origin.Connection) : IsAzureConnection,
             databaseNote: databaseNote);
 
         if (await ClipboardHelper.TrySetTextAsync(this, reproScript))

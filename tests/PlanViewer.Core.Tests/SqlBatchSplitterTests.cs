@@ -281,7 +281,7 @@ public class SqlBatchSplitterTests
             /* A GO on the last line: the end of the text is on that line. */
             var closed = string.Join(nl, "SELECT 1", go, "SELECT 2", go);
             Assert.Equal("SELECT 2", QuerySessionControl.CurrentBatchAt(closed, closed.Length));
-            Assert.Equal("SELECT 2", QuerySessionControl.CurrentBatchAt(closed + nl, closed.Length + nl.Length));
+            Assert.Null(QuerySessionControl.CurrentBatchAt(closed + nl, closed.Length + nl.Length));
         });
     }
 

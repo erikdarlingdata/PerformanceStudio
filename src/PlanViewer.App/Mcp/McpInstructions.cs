@@ -48,7 +48,7 @@ internal static class McpInstructions
         | `get_expensive_operators` | Top N operators by cost (estimated plans) or own time (actual plans: self time with children subtracted, the larger of own CPU and own elapsed, exchanges excluded) |
         | `get_plan_xml` | Raw showplan XML |
         | `compare_plans` | Side-by-side comparison of two plans |
-        | `get_repro_script` | Generates paste-ready T-SQL reproduction script |
+        | `get_repro_script` | Generates a T-SQL reproduction script of several batches, separated by GO |
 
         ### Query Store (uses built-in read-only query only)
         | Tool | Purpose |
@@ -66,7 +66,7 @@ internal static class McpInstructions
         5. Review index suggestions: `get_missing_indexes`
         6. Find bottlenecks: `get_expensive_operators`
         7. For comparison: `compare_plans` with two session_ids
-        8. For reproduction: `get_repro_script` to generate runnable T-SQL
+        8. For reproduction: `get_repro_script` to generate a script to run in SSMS or sqlcmd
 
         ### Fetching from Query Store
         1. `get_connections`: see available saved connections

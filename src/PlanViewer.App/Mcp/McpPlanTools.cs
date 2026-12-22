@@ -326,8 +326,10 @@ public sealed class McpPlanTools
     }
 
     [McpServerTool(Name = "get_repro_script")]
-    [Description("Generates a paste-ready T-SQL reproduction script from a loaded plan. " +
-        "Extracts parameters, SET options, and database context into a runnable sp_executesql call. " +
+    [Description("Generates a T-SQL reproduction script from a loaded plan. " +
+        "The script is several batches separated by GO lines: the database context and SET options, then the query, " +
+        "as a sp_executesql call when the plan has its parameters. " +
+        "Run it in a client that splits at GO, such as SSMS or sqlcmd: the server rejects GO sent as text. " +
         "The script embeds the plan's query text, so running it runs whatever the plan says. " +
         "A plan with several statements returns a script for each, or for the one named by statement.")]
     public static string GetReproScript(

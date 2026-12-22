@@ -125,6 +125,7 @@ public partial class QueryStoreGridControl : UserControl
             slicerStartUtc: _slicerStartUtc,
             slicerEndUtc: _slicerEndUtc,
             slicerDaysBack: _slicerDaysBack);
+        control.Origin = Origin; // a plan loaded from it runs where this grid reads (#819)
 
         var shortHash = row.QueryHash.Length > 8 ? row.QueryHash[..8] + "…" : row.QueryHash;
 

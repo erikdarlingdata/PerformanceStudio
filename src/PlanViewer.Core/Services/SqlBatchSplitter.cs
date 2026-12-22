@@ -8,6 +8,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace PlanViewer.Core.Services;
 
@@ -232,5 +233,33 @@ public sealed class BatchExecutionException : Exception
         BatchNumber = batchNumber;
         BatchCount = batchCount;
         FirstLine = batch.FirstLine;
+    }
+}
+
+/// <summary>
+/// The statements sent ahead of a script's batches (USE, SET options) failed. The message names
+/// the statement, then carries the server's own message; the server's exception is the inner one.
+/// </summary>
+public sealed class SessionSetupException : Exception
+{
+    public string Statement { get; }
+
+    /// <param name="settings">What was sent, one statement to a line.</param>
+    /// <param name="lineNumber">The line the server blames, or 0 when it names none.</param>
+    /// <param name="inner">The server's exception.</param>
+    public SessionSetupException(string settings, int lineNumber, Exception inner)
+        : base($"Session setup failed ({StatementAt(settings, lineNumber)}): {inner.Message}", inner)
+    {
+        Statement = StatementAt(settings, lineNumber);
+    }
+
+    /* The blamed line. Without one, every statement that was sent. */
+    private static string StatementAt(string settings, int lineNumber)
+    {
+        var lines = settings.Split('\n');
+        if (lineNumber >= 1 && lineNumber <= lines.Length && !string.IsNullOrWhiteSpace(lines[lineNumber - 1]))
+            return lines[lineNumber - 1].Trim();
+
+        return string.Join(" ", lines.Select(l => l.Trim()).Where(l => l.Length > 0));
     }
 }

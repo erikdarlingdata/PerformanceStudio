@@ -354,9 +354,11 @@ public partial class QuerySessionControl : UserControl
 
 
     private bool IsAzureConnection =>
-        _serverConnection != null &&
-        (_serverConnection.ServerName.Contains(".database.windows.net", StringComparison.OrdinalIgnoreCase) ||
-         _serverConnection.ServerName.Contains(".database.azure.com", StringComparison.OrdinalIgnoreCase));
+        _serverConnection != null && IsAzureServer(_serverConnection);
+
+    private static bool IsAzureServer(ServerConnection connection) =>
+        connection.ServerName.Contains(".database.windows.net", StringComparison.OrdinalIgnoreCase) ||
+        connection.ServerName.Contains(".database.azure.com", StringComparison.OrdinalIgnoreCase);
 
 
     internal (AnalysisResult? Analysis, PlanViewerControl? Viewer) GetCurrentAnalysisWithViewer()
