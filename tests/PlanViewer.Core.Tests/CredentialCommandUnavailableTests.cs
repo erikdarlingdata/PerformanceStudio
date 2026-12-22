@@ -10,6 +10,7 @@ namespace PlanViewer.Core.Tests;
 /// and the next planview run had nothing. Dropping the command instead would turn every
 /// `credential ...` line into the parser's "Unrecognized command" error.
 /// </summary>
+[Collection("Credential command console")]
 public sealed class CredentialCommandUnavailableTests
 {
     [Theory]

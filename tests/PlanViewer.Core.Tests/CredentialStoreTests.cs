@@ -9,8 +9,8 @@ namespace PlanViewer.Core.Tests;
 
 /// <summary>
 /// One login per server in the macOS keychain (run here against a stand-in for
-/// <c>security</c>, so every platform runs it), one in-memory store per process where there is no
-/// system store, and a remove command that says when it could not remove.
+/// <c>security</c>, so every platform runs it) and one in-memory store per process where there is
+/// no system store.
 /// </summary>
 public sealed class CredentialStoreTests
 {
@@ -61,37 +61,6 @@ public sealed class CredentialStoreTests
         Assert.Null(CredentialServiceFactory.CreateForPlatform(isWindows: false, isMacOS: false).GetCredential("srv"));
     }
 
-    [Fact]
-    public async Task RemoveSaysWhenTheCredentialStayed()
-    {
-        var realError = Console.Error;
-        var realExitCode = Environment.ExitCode;
-        var captured = new StringWriter();
-        Console.SetError(captured);
-        try
-        {
-            await CliRoot.Create(new KeepingCredentialService()).Parse(["credential", "remove", "srv"])
-                .InvokeAsync(cancellationToken: TestContext.Current.CancellationToken);
-
-            Assert.Equal(1, Environment.ExitCode);
-            Assert.Contains("Failed to remove credential for srv", captured.ToString());
-        }
-        finally
-        {
-            Console.SetError(realError);
-            Environment.ExitCode = realExitCode;
-        }
-    }
-
-    private sealed class KeepingCredentialService : ICredentialService
-    {
-        public bool SaveCredential(string serverId, string username, string password) => true;
-        public (string Username, string Password)? GetCredential(string serverId) => ("sa", "password");
-        public bool DeleteCredential(string serverId) => false;
-        public bool CredentialExists(string serverId) => true;
-        public bool UpdateCredential(string serverId, string username, string password) => true;
-    }
-
     /// <summary>
     /// The three <c>security</c> commands the service runs, for one server: find and delete act on
     /// the first item of the service, and add updates only an item with the same account.
@@ -126,5 +95,44 @@ public sealed class CredentialStoreTests
                     return (44, "", "");
             }
         }
+    }
+}
+
+/// <summary>
+/// `planview credential remove` says when it could not remove. In the collection of the other
+/// test that redirects Console.Error, so the two never run at once.
+/// </summary>
+[Collection("Credential command console")]
+public sealed class CredentialRemoveTests
+{
+    [Fact]
+    public async Task RemoveSaysWhenTheCredentialStayed()
+    {
+        var realError = Console.Error;
+        var realExitCode = Environment.ExitCode;
+        var captured = new StringWriter();
+        Console.SetError(captured);
+        try
+        {
+            await CliRoot.Create(new KeepingCredentialService()).Parse(["credential", "remove", "srv"])
+                .InvokeAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.Equal(1, Environment.ExitCode);
+            Assert.Contains("Failed to remove credential for srv", captured.ToString());
+        }
+        finally
+        {
+            Console.SetError(realError);
+            Environment.ExitCode = realExitCode;
+        }
+    }
+
+    private sealed class KeepingCredentialService : ICredentialService
+    {
+        public bool SaveCredential(string serverId, string username, string password) => true;
+        public (string Username, string Password)? GetCredential(string serverId) => ("sa", "password");
+        public bool DeleteCredential(string serverId) => false;
+        public bool CredentialExists(string serverId) => true;
+        public bool UpdateCredential(string serverId, string username, string password) => true;
     }
 }
