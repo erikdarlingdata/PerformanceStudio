@@ -465,12 +465,12 @@ public class ToolbarOverflowTests
     }
 
     /// <summary>
-    /// The commands that make a query editor a query editor never leave the row at any width, and
-    /// never turn up in the menu either. A toolbar that can lose the button which runs the query is
-    /// not a toolbar with an overflow, it is a toolbar with a bug.
+    /// Actual Plan and Est Plan are the last to leave the row. At the window's minimum width one
+    /// that does not fit moves into the menu whole, with the enabled state of its button (#944).
+    /// Connect stays.
     /// </summary>
     [Fact]
-    public void ConnectingAndRunningNeverLeaveTheRow()
+    public void ARunButtonThatDoesNotFitIsInTheMenuAndNeverCut()
     {
         HeadlessUi.Run(() =>
         {
@@ -486,17 +486,34 @@ public class ToolbarOverflowTests
                 window.Width = 640; // the window's own MinWidth — as narrow as this gets
                 Settle(window, session.Overflow);
 
-                foreach (var name in new[] { "ConnectButton", "ServerLabel", "DatabaseBox",
-                    "ExecuteButton", "ExecuteEstButton" })
+                // Whole on the row, or whole in the menu. Never cut by the edge of the row (#944).
+                var scroll = session.FindControl<ScrollViewer>("ToolbarScroll")!;
+                var menu = MenuHeaders(session.Overflow);
+                var plans = new[] { ("ExecuteButton", "Actual Plan"), ("ExecuteEstButton", "Est Plan") };
+                foreach (var (name, label) in plans)
                 {
-                    var control = session.FindControl<Control>(name)!;
-                    Assert.True(control.IsVisible, $"{name} must stay on the row at any width");
+                    var button = session.FindControl<Button>(name)!;
+                    if (button.IsVisible)
+                    {
+                        var right = button.TranslatePoint(new Point(button.Bounds.Width, 0), scroll)!.Value.X;
+                        Assert.True(right <= scroll.Viewport.Width, $"{label} ends at {right} of {scroll.Viewport.Width}");
+                        Assert.DoesNotContain(label, menu);
+                    }
+                    else
+                    {
+                        Assert.Contains(label, menu);
+                    }
                 }
 
-                var menu = MenuHeaders(session.Overflow);
-                Assert.Equal(CollapseLabels, menu);
-                Assert.DoesNotContain("Actual Plan", menu);
-                Assert.DoesNotContain("Est Plan", menu);
+                // Headless text is wide enough that at least Est Plan does not fit here.
+                Assert.Contains("Est Plan", menu);
+                Assert.Equal(CollapseLabels, menu.Take(CollapseLabels.Length));
+                Assert.True(session.FindControl<Button>("ConnectButton")!.IsVisible);
+
+                var est = session.Overflow.Menu.Items.OfType<MenuItem>().Single(i => i.Header as string == "Est Plan");
+                Assert.False(est.IsEnabled);
+                session.FindControl<Button>("ExecuteEstButton")!.IsEnabled = true;
+                Assert.True(est.IsEnabled);
             }
             finally
             {
