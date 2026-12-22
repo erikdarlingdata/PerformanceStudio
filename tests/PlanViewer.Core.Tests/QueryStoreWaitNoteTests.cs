@@ -42,8 +42,10 @@ public class QueryStoreWaitNoteTests
         Assert.Equal(found, Status(grid));
     });
 
-    [Fact]
-    public void ALaterReadThatSucceedsTakesTheNoteOfTheGroupWaitsOut() => OnGrid(QueryStoreGroupBy.QueryHash, grid =>
+    [Theory]
+    [InlineData(QueryStoreGroupBy.QueryHash)]
+    [InlineData(QueryStoreGroupBy.Module)]
+    public void ALaterReadThatSucceedsTakesTheNoteOfTheGroupWaitsOut(QueryStoreGroupBy mode) => OnGrid(mode, grid =>
     {
         var calls = 0;
         grid.PlanWaitsFetcher = (_, _, _) =>
@@ -61,6 +63,7 @@ public class QueryStoreWaitNoteTests
     [Theory]
     [InlineData(QueryStoreGroupBy.None)]
     [InlineData(QueryStoreGroupBy.QueryHash)]
+    [InlineData(QueryStoreGroupBy.Module)]
     public void ALaterFailureTakesThePlaceOfTheEarlierNote(QueryStoreGroupBy mode) => OnGrid(mode, grid =>
     {
         grid.PlanWaitsFetcher = (_, _, _) => Failed<PlanWaitList>();
@@ -118,6 +121,8 @@ public class QueryStoreWaitNoteTests
     [InlineData(QueryStoreGroupBy.None, false)]
     [InlineData(QueryStoreGroupBy.QueryHash, true)]
     [InlineData(QueryStoreGroupBy.QueryHash, false)]
+    [InlineData(QueryStoreGroupBy.Module, true)]
+    [InlineData(QueryStoreGroupBy.Module, false)]
     public void AReadThatALaterOneReplacedSaysNothing(QueryStoreGroupBy mode, bool earlierFails) => OnGrid(mode, grid =>
     {
         var held = new TaskCompletionSource<PlanWaitList>();
@@ -161,6 +166,7 @@ public class QueryStoreWaitNoteTests
     [Theory]
     [InlineData(QueryStoreGroupBy.None)]
     [InlineData(QueryStoreGroupBy.QueryHash)]
+    [InlineData(QueryStoreGroupBy.Module)]
     public void AFailedChartReadIsSaidAfterWhatTheFetchFinds(QueryStoreGroupBy mode) => OnGrid(mode, grid =>
     {
         var plans = new TaskCompletionSource<List<QueryStorePlan>>();
@@ -204,6 +210,83 @@ public class QueryStoreWaitNoteTests
         grid.CancelFetch();
         held.SetException(new InvalidOperationException("A severe error occurred."));
         Pump();
+
+        Assert.Equal(found, Status(grid));
+    });
+
+    /// <summary>The chart's twin of <see cref="AReadThatALaterOneReplacedSaysNothing"/>.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AChartReadThatALaterOneReplacedSaysNothing(bool earlierFails) => OnGrid(QueryStoreGroupBy.None, grid =>
+    {
+        var held = new TaskCompletionSource<List<WaitCategoryTotal>>();
+        grid.GlobalWaitsFetcher = (_, _) => held.Task;
+        Fetch(grid);
+        var found = Status(grid);
+
+        grid.GlobalWaitsFetcher = (_, _) => earlierFails
+            ? Task.FromResult(new List<WaitCategoryTotal>())
+            : Failed<List<WaitCategoryTotal>>();
+        ReadWaitsAgain(grid);
+        var said = Status(grid);
+        Assert.Equal(earlierFails ? found : $"{found} | {ChartNote}", said);
+
+        if (earlierFails)
+            held.SetException(new InvalidOperationException("Connection lost."));
+        else
+            held.SetResult(new List<WaitCategoryTotal>());
+        Pump();
+
+        Assert.Equal(said, Status(grid));
+    });
+
+    /// <summary>A note leaves a strip that holds nothing else, and one that stands in front of another
+    /// note. The chart is read first, so its note is in front.</summary>
+    [Fact]
+    public void ANoteIsTakenOutOfTheFrontOfTheStripAndFromAloneInIt() => OnGrid(QueryStoreGroupBy.None, grid =>
+    {
+        Fetch(grid);
+        grid.FindControl<TextBlock>("StatusText")!.Text = "";
+        grid.GlobalWaitsFetcher = (_, _) => Failed<List<WaitCategoryTotal>>();
+        grid.PlanWaitsFetcher = (_, _, _) => Failed<PlanWaitList>();
+        ReadWaitsAgain(grid);
+        Assert.Equal($"{ChartNote} | {PlanNote}", Status(grid));
+
+        grid.GlobalWaitsFetcher = (_, _) => Task.FromResult(new List<WaitCategoryTotal>());
+        ReadWaitsAgain(grid);
+        Assert.Equal(PlanNote, Status(grid));
+
+        grid.PlanWaitsFetcher = (_, _, _) => Task.FromResult(new PlanWaitList());
+        ReadWaitsAgain(grid);
+        Assert.Equal("", Status(grid));
+    });
+
+    /// <summary>The waits were read and making the profiles out of them threw: the note says that, and a
+    /// later build that works takes it out.</summary>
+    [Theory]
+    [InlineData(QueryStoreGroupBy.None, 1)]
+    [InlineData(QueryStoreGroupBy.QueryHash, 2)]
+    [InlineData(QueryStoreGroupBy.Module, 2)]
+    public void AProfileThatCannotBeBuiltIsSaidAsThat(QueryStoreGroupBy mode, int badCall) => OnGrid(mode, grid =>
+    {
+        var calls = 0;
+        grid.PlanWaitsFetcher = (_, durations, _) =>
+        {
+            var waits = new PlanWaitList();
+            if (++calls == badCall)
+            {
+                // A wait that is not there, which no profile can be made of.
+                waits.Add((badCall, null!));
+                if (durations != null) durations[badCall] = 100;
+            }
+            return Task.FromResult(waits);
+        };
+        Fetch(grid);
+        Assert.Contains(" | The wait profiles could not be built: ", Status(grid));
+        var found = Status(grid)[..Status(grid).IndexOf(" | The wait profiles", StringComparison.Ordinal)];
+
+        ReadWaitsAgain(grid);
 
         Assert.Equal(found, Status(grid));
     });

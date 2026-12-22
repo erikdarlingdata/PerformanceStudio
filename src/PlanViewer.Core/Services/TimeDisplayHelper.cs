@@ -17,9 +17,9 @@ public enum TimeDisplayMode
 /// <para>Each connect makes a new one, and every document opened on that connection keeps it. That
 /// is the point of it being an object rather than a number: the offset is fetched a moment after
 /// the connect lands, and the documents that read it must be reading the connection they got their
-/// data from, not whichever connection the process touched last. It used to be a process-wide
-/// static, so two sessions on servers in different time zones — or one session that reconnected —
-/// shifted each other's Query Store times by the wrong server's offset.</para>
+/// data from, not whichever connection the process touched last. One holder for the whole process
+/// would let two sessions on servers in different time zones, or one session that reconnected,
+/// shift each other's Query Store times by the wrong server's offset.</para>
 ///
 /// <para>Zero until the fetch lands, and zero if it fails, which reads as UTC in Server mode.
 /// Readers take the value each time they format a time, so a document opened before the fetch

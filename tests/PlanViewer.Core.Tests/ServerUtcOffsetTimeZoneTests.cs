@@ -213,7 +213,7 @@ public class ServerUtcOffsetTimeZoneTests
         Assert.Equal(function, Collect<FunctionCall>(script)
             .Any(c => c.FunctionName.Value == "CURRENT_TIMEZONE_ID"));
         Assert.Equal(!function, Collect<ExecutableProcedureReference>(script)
-            .Any(p => p.ProcedureReference.ProcedureReference.Name.BaseIdentifier.Value == "xp_regread"));
+            .Any(p => p.ProcedureReference.ProcedureReference?.Name.BaseIdentifier.Value == "xp_regread"));
 
         // Both batches give the reader the columns it asks for by name.
         Assert.Equal(new[] { "time_zone_id", "dynamic_daylight_time_disabled" },
