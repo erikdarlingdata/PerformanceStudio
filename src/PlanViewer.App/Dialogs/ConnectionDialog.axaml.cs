@@ -32,12 +32,12 @@ public partial class ConnectionDialog : Window
     /// </summary>
     public IReadOnlyList<string> ResultDatabases { get; private set; } = Array.Empty<string>();
 
+    private string? _autoSelected;
+
     /// <param name="currentDatabase">
     /// The database the calling session is already on, when the dialog is opened to reconnect.
     /// It is pre-selected once the database list loads; it never connects on its own.
     /// </param>
-    private string? _autoSelected;
-
     public ConnectionDialog(ICredentialService credentialService, ConnectionStore connectionStore,
         string? currentDatabase = null)
     {
