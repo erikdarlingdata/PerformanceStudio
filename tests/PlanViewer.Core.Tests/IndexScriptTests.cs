@@ -226,6 +226,10 @@ public class IndexScriptTests
     [InlineData("XML", 1, true, "the catalog keeps none for this disabled index")]
     [InlineData("XML", 0, false, "it could not be read")]
     [InlineData("SPATIAL", null, false, "it could not be read")]
+    [InlineData("XML", 0, true, "it could not be read")]
+    [InlineData("SPATIAL", null, true, "it could not be read")]
+    [InlineData("CLUSTERED", null, true, "it could not be read")]
+    [InlineData("NONCLUSTERED COLUMNSTORE", null, true, "the catalog keeps none for this disabled index")]
     public void CompressionThatWasNotReadIsNamed(string type, int? xmlType, bool disabled, string why)
     {
         var script = Script(Index(type: type, xmlType: xmlType, disabled: disabled,

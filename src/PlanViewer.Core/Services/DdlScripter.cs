@@ -84,8 +84,9 @@ public static partial class DdlScripter
     /// <summary>
     /// A comment for an index whose compression is not known, so that a statement without it is not
     /// taken to mean there is none. The catalog keeps no partition row for a disabled nonclustered
-    /// or secondary XML index. An XML or spatial index gets its rows from an internal table, and has
-    /// none when that read found nothing. Null when the compression was read.
+    /// or secondary XML index. A disabled clustered, primary XML or spatial index keeps its row. An
+    /// XML or spatial index gets its rows from an internal table, and has none when that read found
+    /// nothing. Null when the compression was read.
     /// </summary>
     private static string? CompressionNotRead(IndexInfo ix)
     {
@@ -94,7 +95,9 @@ public static partial class DdlScripter
         if (ix.Partitions.Count > 0 || ix.MemoryOptimizedDurability != null || !(special || ix.IsDisabled))
             return null;
 
-        var why = ix.IsDisabled ? "the catalog keeps none for this disabled index" : "it could not be read";
+        var keepsNoRow = ix.IsDisabled
+            && (ix.XmlIndexType == 1 || ix.IndexType.StartsWith("NONCLUSTERED", StringComparison.OrdinalIgnoreCase));
+        var why = keepsNoRow ? "the catalog keeps none for this disabled index" : "it could not be read";
         return $"-- Not scripted: the compression of {CommentText(ix.IndexName)}, because {why}";
     }
 

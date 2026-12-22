@@ -178,6 +178,8 @@ public class PlanObjectNameTests
     [InlineData("dbo", "a#b")]
     [InlineData("dbo", "user@host")]
     [InlineData("s#1", "t")]
+    [InlineData("dbo", "@t")]
+    [InlineData("@s", "t")]
     public void AUserTableIsNotTakenForATemporaryOne(string schema, string table) =>
         Assert.True(OffersSchemaItems("Table Scan", schema, table));
 
@@ -260,17 +262,15 @@ public class PlanObjectNameTests
         Assert.False(OffersSchemaItems(node));
     }
 
-    [Fact]
-    public void ATableVariableWithADotKeepsItsWholeName()
+    /// <summary>A schema's name can start with @. A table variable has no schema.</summary>
+    [Theory]
+    [InlineData("<Object Table=\"[@t]\" />", true)]
+    [InlineData("<Object Schema=\"[@s]\" Table=\"[t]\" />", false)]
+    public void OnlyAnObjectWithNoSchemaIsATableVariable(string obj, bool expected)
     {
-        var root = Node(Parse(Scan("<Object Table=\"[@t.x]\" />")));
-        var names = new HashSet<string>();
+        var stmt = Parse(Scan(obj));
 
-        typeof(PlanViewerControl)
-            .GetMethod("CollectTableVariableNames", BindingFlags.Static | BindingFlags.NonPublic)!
-            .Invoke(null, [root, names]);
-
-        Assert.Equal(new[] { "@t.x" }, names);
+        Assert.Equal(expected, stmt.PlanWarnings.Any(w => w.WarningType == "Table Variable"));
     }
 
     /// <summary>
@@ -281,10 +281,12 @@ public class PlanObjectNameTests
     [InlineData("A", true)]
     [InlineData("a.b", true)]
     [InlineData("a.b", false)]
-    public void ABareOuterReferenceWithADotIsNotTheScansOwnColumn(string column, bool outer)
+    [InlineData("A", true, "Table=\"\" ")]
+    [InlineData("A", true, "Table=\"[]\" ")]
+    public void ABareOuterReferenceWithADotIsNotTheScansOwnColumn(string column, bool outer, string table = "")
     {
         var reference = outer
-            ? $"<OuterReferences><ColumnReference Column=\"{column}\" /></OuterReferences>"
+            ? $"<OuterReferences><ColumnReference {table}Column=\"{column}\" /></OuterReferences>"
             : "";
         var inner = Scan("<Object Table=\"[@b]\" />",
             extra: $"<Predicate><ScalarOperator ScalarString=\"[Y]=abs([{column}])\" /></Predicate>");
