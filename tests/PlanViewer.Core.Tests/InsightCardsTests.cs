@@ -11,6 +11,7 @@ using Avalonia.VisualTree;
 using PlanViewer.App;
 using PlanViewer.App.Controls;
 using PlanViewer.Core.Models;
+using PlanViewer.Core.Services;
 
 namespace PlanViewer.Core.Tests;
 
