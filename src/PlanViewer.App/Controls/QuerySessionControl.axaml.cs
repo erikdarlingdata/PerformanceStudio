@@ -242,6 +242,11 @@ public partial class QuerySessionControl : UserControl
         QueryEditor.TextArea.TextEntered += OnTextEntered;
         QueryEditor.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, OnEditorEnterPreview,
             Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        QueryEditor.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, OnEditorEscapePreview,
+            Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        RunCancelButton.Content = Helpers.AppIcons.MakeContent(Helpers.AppIcons.Stop, "Cancel");
+
+        QueryEditor.Document.Changed += OnEditorDocumentChanged;
 
         // #462: every edit is a chance for the tab's modified marker to change, in both
         // directions — an undo back to the saved text clears it again.

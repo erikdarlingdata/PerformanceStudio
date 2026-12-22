@@ -63,6 +63,60 @@ public class SqlFormattingTests
         Assert.False(body.Length == 0 || char.IsWhiteSpace(body[^1]));
     }
 
+    [Fact]
+    public void AGoWithACountIsKeptAndTheBatchesAroundItAreFormatted()
+    {
+        var (formatted, errors, commentCount) = SqlFormattingService.Format(
+            "-- c\nselect 1\ngo\nselect 2\ngo 3 -- three times\nselect 3\n");
+
+        Assert.Null(errors);
+        Assert.Equal(1, commentCount);
+        Assert.Equal(
+            ["SELECT 1;", "go", "", "SELECT 2;", "go 3 -- three times", "", "SELECT 3;", ""],
+            formatted.ReplaceLineEndings("\n").Split('\n'));
+    }
+
+    [Fact]
+    public void AParseErrorInALaterBatchIsReportedAtItsLineInTheWholeScript()
+    {
+        const string sql = "select 1\r\ngo 2\r\nselect 2\r\nselect from\r\n";
+
+        var (formatted, errors, _) = SqlFormattingService.Format(sql);
+
+        Assert.Equal(sql, formatted);
+        var error = Assert.Single(errors!);
+        Assert.Equal(4, error.Line);
+        Assert.Equal(sql.IndexOf("from", System.StringComparison.Ordinal), error.Offset);
+    }
+
+    [Fact]
+    public void ABlockThatGoZeroSkipsIsLeftAsWritten()
+    {
+        var (formatted, errors, _) = SqlFormattingService.Format("this is not sql\ngo 0\nselect 1");
+
+        Assert.Null(errors);
+        Assert.Equal(
+            ["this is not sql", "go 0", "", "SELECT 1;"],
+            formatted.ReplaceLineEndings("\n").Split('\n'));
+    }
+
+    [Theory]
+    // GO inside a string is text of its batch.
+    [InlineData("select '\ngo 5\n' as a\ngo\n", "SELECT '\ngo 5\n' AS a;\ngo\n")]
+    // GO lines with nothing between them, one of them first and one last.
+    [InlineData("GO\nGO 2\nselect 1\nGO", "GO\n\nGO 2\n\nSELECT 1;\nGO")]
+    // Indented, mixed case, the comment right against it.
+    [InlineData("select 1\n\t Go--done\nselect 2", "SELECT 1;\nGo--done\n\nSELECT 2;")]
+    // A lone carriage return ends a line.
+    [InlineData("select 1\rgo 2\rselect 2\r", "SELECT 1;\ngo 2\n\nSELECT 2;\n")]
+    public void GoLinesAreKeptWhereverTheyStand(string sql, string expected)
+    {
+        var (formatted, errors, _) = SqlFormattingService.Format(sql);
+
+        Assert.Null(errors);
+        Assert.Equal(expected, formatted.ReplaceLineEndings("\n"));
+    }
+
     private static QuerySessionControl NewSession()
     {
         var window = new MainWindow();

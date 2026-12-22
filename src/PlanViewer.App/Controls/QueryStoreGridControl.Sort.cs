@@ -44,6 +44,8 @@ public partial class QueryStoreGridControl : UserControl
 
         FetchButton.IsEnabled = false;
         StatusText.Text = "Refreshing metric...";
+        // The grid's own message is about the fetch before this one, or about none at all.
+        GridEmptyMessage.IsVisible = false;
 
         try
         {
