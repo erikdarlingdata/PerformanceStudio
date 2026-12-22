@@ -18,10 +18,6 @@
                     <div class="prop-grid">
                         <div class="prop-row"><span class="prop-label">Physical Op</span><span class="prop-value">@Node.PhysicalOp</span></div>
                         <div class="prop-row"><span class="prop-label">Logical Op</span><span class="prop-value">@Node.LogicalOp</span></div>
-                        @if (HasPlanNodeId(Node))
-                        {
-                            <div class="prop-row"><span class="prop-label">Node ID</span><span class="prop-value">@Node.NodeId</span></div>
-                        }
                         @if (!string.IsNullOrEmpty(Node.ExecutionMode))
                         {
                             <div class="prop-row"><span class="prop-label">Execution Mode</span><span class="prop-value">@Node.ExecutionMode</span></div>
@@ -46,10 +42,22 @@
                             {
                                 <div class="prop-row"><span class="prop-label">Scan Direction</span><span class="prop-value">@Node.ScanDirection</span></div>
                             }
-                            <div class="prop-row"><span class="prop-label">Forced Index</span><span class="prop-value">@(Node.ForcedIndex ? "True" : "False")</span></div>
-                            <div class="prop-row"><span class="prop-label">ForceScan</span><span class="prop-value">@(Node.ForceScan ? "True" : "False")</span></div>
-                            <div class="prop-row"><span class="prop-label">ForceSeek</span><span class="prop-value">@(Node.ForceSeek ? "True" : "False")</span></div>
-                            <div class="prop-row"><span class="prop-label">NoExpandHint</span><span class="prop-value">@(Node.NoExpandHint ? "True" : "False")</span></div>
+                            @if (Node.ForcedIndex)
+                            {
+                                <div class="prop-row"><span class="prop-label">Forced Index</span><span class="prop-value flag">Yes</span></div>
+                            }
+                            @if (Node.ForceScan)
+                            {
+                                <div class="prop-row"><span class="prop-label">ForceScan</span><span class="prop-value flag">Yes</span></div>
+                            }
+                            @if (Node.ForceSeek)
+                            {
+                                <div class="prop-row"><span class="prop-label">ForceSeek</span><span class="prop-value flag">Yes</span></div>
+                            }
+                            @if (Node.NoExpandHint)
+                            {
+                                <div class="prop-row"><span class="prop-label">NoExpandHint</span><span class="prop-value flag">Yes</span></div>
+                            }
                             @if (Node.Lookup)
                             {
                                 <div class="prop-row"><span class="prop-label">Lookup</span><span class="prop-value flag">Yes</span></div>
