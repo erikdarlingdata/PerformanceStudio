@@ -1,11 +1,15 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Media;
 using Avalonia.Threading;
 using PlanViewer.App;
 using PlanViewer.App.Services;
@@ -174,7 +178,7 @@ internal static class HeadlessUi
     /// </summary>
     private static void ClaimUiThread()
     {
-        var failure = Dispatch(static () => { });
+        var failure = Dispatch(CreateSharedObjects);
 
         if (failure is not null)
         {
@@ -184,6 +188,34 @@ internal static class HeadlessUi
                 failure);
         }
     }
+
+    /// <summary>
+    /// Creates the app's shared brushes and icons here, on the UI thread, before any test runs.
+    ///
+    /// <para>A class makes its static brushes when it is first used, and a brush belongs to the
+    /// thread that made it. A plain test that called a static method of <c>PlanViewerControl</c>
+    /// before any UI test had used that class made them on its own thread. Every later test that
+    /// drew a plan then failed with "a different thread owns it", or found a window that had
+    /// stopped laying out. It depended on the order the tests ran in. In the app, only the UI
+    /// thread uses these classes.</para>
+    /// </summary>
+    private static void CreateSharedObjects()
+    {
+        foreach (var type in SharedObjectFields().Select(field => field.DeclaringType!).Distinct())
+        {
+            RuntimeHelpers.RunClassConstructor(type.TypeHandle);
+        }
+    }
+
+    /// <summary>The app's static fields that hold something only its own thread may use.</summary>
+    internal static IEnumerable<FieldInfo> SharedObjectFields() =>
+        typeof(PlanViewer.App.App).Assembly.GetTypes()
+            .Where(type => !type.ContainsGenericParameters)
+            .SelectMany(type => type.GetFields(
+                BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+            .Where(field => typeof(AvaloniaObject).IsAssignableFrom(field.FieldType)
+                || typeof(IBrush).IsAssignableFrom(field.FieldType)
+                || typeof(IPen).IsAssignableFrom(field.FieldType));
 
     /// <summary>
     /// Runs <paramref name="body"/> on the Avalonia UI thread and rethrows anything it threw, so an
