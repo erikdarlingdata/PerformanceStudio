@@ -120,7 +120,7 @@
                   IsEnabled="False" PlaceholderText="Optional - Test Connection to browse databases"/>
 
         <!-- Spacer -->
-        <Panel Grid.Row="10"/>
+        <Panel Grid.Row="10" x:Name="Spacer"/>
 
         <!-- Buttons -->
         <StackPanel Grid.Row="11" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">

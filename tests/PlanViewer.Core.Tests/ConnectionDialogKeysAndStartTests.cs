@@ -340,11 +340,15 @@ public class ConnectionDialogKeysAndStartTests
             {
                 var button = dialog.FindControl<Button>(name)!;
                 var bottom = button.TranslatePoint(new Point(0, button.Bounds.Height), dialog)!.Value.Y;
-                // Headless lines are a little shorter than the app font's, so keep room to spare.
-                Assert.True(bottom <= dialog.ClientSize.Height - 40,
+                // The window's margin is 20: a button past it has been pushed out of place.
+                Assert.True(bottom <= dialog.ClientSize.Height - 20,
                     $"{name} ends at {bottom} of {dialog.ClientSize.Height}");
                 Assert.True(button.Bounds.Height >= 30, $"{name} is {button.Bounds.Height} high");
             }
+
+            // Headless lines are a little shorter than the app font's, so keep room to spare.
+            var spare = dialog.FindControl<Panel>("Spacer")!.Bounds.Height;
+            Assert.True(spare >= 20, $"only {spare} to spare");
 
             status.SelectAll();
             Assert.Equal(message, status.SelectedText);
