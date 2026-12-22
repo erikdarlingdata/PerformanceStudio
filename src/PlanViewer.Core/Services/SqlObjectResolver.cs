@@ -149,6 +149,8 @@ public static class SqlObjectResolver
             }
         }
 
+        /* Only a call with a schema: a scalar function of the user's own cannot be called without
+           one, so a bare name is a built-in and has no definition to show. */
         public override void Visit(FunctionCall node)
         {
             if (node.CallTarget is MultiPartIdentifierCallTarget target)
@@ -158,16 +160,6 @@ public static class SqlObjectResolver
                 {
                     Result = FromFunctionCall(target.MultiPartIdentifier, node.FunctionName.Value, SqlObjectKind.Function);
                 }
-            }
-            else if (CoversToken(node.FunctionName, _offset))
-            {
-                // Standalone function name — could be a scalar UDF or built-in
-                Result = new ResolvedSqlObject
-                {
-                    SchemaName = "",
-                    ObjectName = node.FunctionName.Value,
-                    Kind = SqlObjectKind.Function
-                };
             }
         }
 

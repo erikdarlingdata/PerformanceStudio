@@ -269,6 +269,14 @@ SELECT * FROM dbo.Posts";
         Assert.True(result.IsLinkedServerObject);
     }
 
+    [Theory]
+    [InlineData("SELECT COUNT(*) FROM dbo.Posts", "COUNT")]
+    [InlineData("SELECT p.Id FROM dbo.Posts AS p WHERE REGEXP_LIKE(p.Title, 'index')", "REGEXP_LIKE")]
+    public void Resolve_BuiltInFunction_IsNoObject(string sql, string function)
+    {
+        Assert.Null(SqlObjectResolver.Resolve(sql, sql.IndexOf(function)));
+    }
+
     [Fact]
     public void ResolveAll_SameNameOnTwoServers_ReturnsBoth()
     {

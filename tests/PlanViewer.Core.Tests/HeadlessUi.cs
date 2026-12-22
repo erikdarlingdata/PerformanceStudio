@@ -200,8 +200,9 @@ internal static class HeadlessUi
         if (failure is not null)
         {
             throw new InvalidOperationException(
-                "The headless Avalonia session could not build the test Application, so no UI test " +
-                "in this assembly can run. See #544.",
+                "The headless Avalonia session could not build the test Application or run the class " +
+                "constructor of one of the app's classes with a shared brush, so no UI test in this " +
+                "assembly can run. See #544 and the error inside.",
                 failure);
         }
     }
