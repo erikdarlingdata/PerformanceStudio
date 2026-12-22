@@ -146,8 +146,7 @@ public partial class QueryStoreGridControl : UserControl
         ServerFilterExpander.Expanded += ServerFilterExpander_StateChanged;
         ServerFilterExpander.Collapsed += ServerFilterExpander_StateChanged;
 
-        /* #452's pattern, carried to this surface: the status strip is one line, so a long
-           message — an error, usually — is readable on hover or not at all. QuerySessionControl
+        /* #452's pattern, carried to this surface: the status on hover. QuerySessionControl
            funnels every status through SetStatus, which mirrors the text into the tooltip; this
            control writes StatusText.Text from a dozen sites across five partials, so the mirror
            is one subscription rather than a funnel every future site would have to remember —
@@ -158,6 +157,9 @@ public partial class QueryStoreGridControl : UserControl
             if (e.Property == TextBlock.TextProperty)
                 ToolTip.SetTip(StatusText, string.IsNullOrEmpty(StatusText.Text) ? null : StatusText.Text);
         };
+
+        // A message too wide for the toolbar goes whole to the line at the bottom.
+        LongStatus.Follow(StatusText, ToolbarWrap, () => Helpers.FocusReturn.FocusWhole(this));
 
         ResultsGrid.ItemsSource = _filteredRows;
         WatchSelection();

@@ -2,6 +2,7 @@
 			 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
 			 xmlns:scottplot="clr-namespace:ScottPlot.Avalonia;assembly=ScottPlot.Avalonia"
 			 xmlns:helpers="using:PlanViewer.App.Helpers"
+			 xmlns:controls="using:PlanViewer.App.Controls"
 			 x:Class="PlanViewer.App.Controls.QueryStoreHistoryControl"
 			 AutomationProperties.Name="Query Store history"
 			 Background="{DynamicResource BackgroundBrush}">
@@ -19,6 +20,7 @@
 			<RowDefinition Height="Auto"/>
 			<RowDefinition Height="3*" MinHeight="180"/>
 			<RowDefinition Height="2*" MinHeight="190"/>
+			<RowDefinition Height="Auto"/>
 			<RowDefinition Height="Auto"/>
 		</Grid.RowDefinitions>
 
@@ -84,9 +86,11 @@
 								Theme="{StaticResource AppButton}"/>
 					</StackPanel>
 				</StackPanel>
-				<TextBlock Grid.Column="1" x:Name="StatusText" VerticalAlignment="Center"
+				<Panel Grid.Column="1" x:Name="StatusSlot">
+					<TextBlock x:Name="StatusText" VerticalAlignment="Center"
 						   HorizontalAlignment="Right"
 						   FontSize="12" Foreground="{DynamicResource ForegroundBrush}"/>
+				</Panel>
 				<StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
 							x:Name="LoadingPanel" IsVisible="False" Margin="8,0,0,0">
 					<ProgressBar IsIndeterminate="True" Width="80" Height="6" VerticalAlignment="Center"
@@ -178,5 +182,8 @@
 			<Button Content="Close" Click="Close_Click" Padding="20,6" FontSize="12"
 					Theme="{StaticResource AppButton}"/>
 		</StackPanel>
+
+		<!-- Row 6: a status too wide for the controls toolbar, whole. -->
+		<controls:StatusLine x:Name="LongStatus" Grid.Row="6" Margin="0,8,0,0"/>
 	</Grid>
 </UserControl>

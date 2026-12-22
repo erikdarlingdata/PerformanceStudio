@@ -16,7 +16,10 @@ public partial class QueryStoreGridControl : UserControl
     /// </summary>
     protected override Size MeasureOverride(Size availableSize)
     {
-        TopScroller.MaxHeight = Math.Max(0, availableSize.Height - MinResultsHeight);
+        // The line for a long status takes its height first, and the results keep theirs.
+        LongStatus.Measure(availableSize.WithHeight(double.PositiveInfinity));
+        TopScroller.MaxHeight = Math.Max(0,
+            availableSize.Height - MinResultsHeight - LongStatus.DesiredSize.Height);
         return base.MeasureOverride(availableSize);
     }
 }
