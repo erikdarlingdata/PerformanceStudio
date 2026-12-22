@@ -192,7 +192,7 @@ pre.mi-create {
 .sev-info { color: var(--info); }
 .warn-op { font-size: 0.75rem; font-weight: 500; color: var(--text-secondary); }
 .warn-type { font-size: 0.75rem; font-weight: 600; }
-.warn-benefit, .warn-suppressed, .warn-legacy { font-size: 0.7rem; font-weight: 600; color: var(--text-secondary); padding: 0.05rem 0.3rem; border-radius: 3px; background: rgba(0,0,0,0.05); }
+.warn-benefit, .warn-suppressed, .warn-legacy { font-size: 0.7rem; font-weight: 600; color: var(--text-secondary); padding: 0.05rem 0.3rem; border-radius: 3px; background: rgba(0,0,0,0.04); }
 .warn-msg { font-size: 0.8rem; color: var(--text); flex-basis: 100%; white-space: pre-line; }
 .warn-fix { font-size: 0.75rem; color: var(--text-secondary); font-style: italic; flex-basis: 100%; padding-left: 0.75rem; margin-top: 0.15rem; white-space: pre-line; }
 .spill-tag { font-size: 0.75rem; font-weight: 600; color: var(--orange); margin-left: 0.4rem; }
@@ -474,9 +474,11 @@ pre.query-text, pre.text-output {
         }
         else
         {
-            /* An actual plan with no QueryTimeStats may come from a server that records no waits,
-               so it does not say that none were recorded. */
-            var empty = !hasActualStats ? "Estimated plan: no wait stats"
+            /* Only an actual plan gets here without runtime figures: there, a statement that has
+               operators and no figures did not run. One with no query plan (DECLARE, SET) has only
+               the root that stands for it. An actual plan with no QueryTimeStats may come from a
+               server that records no waits, so it does not say that none were recorded. */
+            var empty = !hasActualStats && stmt.OperatorTree?.Children.Count > 0 ? "This statement did not run"
                 : stmt.QueryTime != null ? "No waits recorded"
                 : "No wait stats in this plan";
             sb.AppendLine($"<div class=\"card-empty\">{empty}</div>");
@@ -524,7 +526,7 @@ pre.query-text, pre.text-output {
             if (w.IsLegacy)
                 sb.AppendLine("<span class=\"warn-legacy\" title=\"Legacy rule: predates the benefit-scoring framework\">Legacy</span>");
             if (w.IsSuppressed)
-                sb.AppendLine($"<span class=\"warn-suppressed\" title=\"Suppressed in .planview.json\">suppressed{(string.IsNullOrWhiteSpace(w.SuppressionReason) ? "" : ": " + Encode(w.SuppressionReason))}</span>");
+                sb.AppendLine($"<span class=\"warn-suppressed\" title=\"Suppressed in .planview.json\">Suppressed{(string.IsNullOrWhiteSpace(w.SuppressionReason) ? "" : ": " + Encode(w.SuppressionReason))}</span>");
             if (MetricFormatter.ShowsBenefit(w.MaxBenefitPercent))
                 sb.AppendLine($"<span class=\"warn-benefit\">up to {(w.MaxBenefitPercent!.Value >= 100 ? w.MaxBenefitPercent.Value.ToString("N0") : w.MaxBenefitPercent.Value.ToString("N1"))}% benefit</span>");
             sb.AppendLine($"<span class=\"warn-msg\">{Encode(w.Message)}</span>");

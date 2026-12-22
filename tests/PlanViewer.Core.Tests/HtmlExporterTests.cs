@@ -161,6 +161,25 @@ public class HtmlExporterTests
         Assert.True(Contrast(colour, "#ffffff") >= 4.5, $"white on the {severity} badge is {Contrast(colour, "#ffffff"):N2}:1");
     }
 
+    /// <summary>The Legacy, Suppressed and benefit tags sit on their own ground on top of the row's.</summary>
+    [Fact]
+    public void Export_RowTags_ReadOnTheCriticalRow()
+    {
+        var css = Css(ExportWithSeverity("Warning"));
+
+        var colour = Regex.Match(css, "--text-secondary: (#[0-9a-f]{6});").Groups[1].Value;
+        var row = Regex.Match(Rule(css, ".warning-item.critical"), "background: (#[0-9a-f]{6})").Groups[1].Value;
+        var tag = Rule(css, ".warn-benefit, .warn-suppressed, .warn-legacy");
+        Assert.Contains("color: var(--text-secondary)", tag);
+        var alpha = double.Parse(
+            Regex.Match(tag, @"background: rgba\(0,0,0,([0-9.]+)\)").Groups[1].Value, CultureInfo.InvariantCulture);
+        var ground = "#" + string.Concat(Enumerable.Range(0, 3).Select(channel =>
+            ((int)Math.Round(int.Parse(row.AsSpan(1 + 2 * channel, 2), NumberStyles.HexNumber) * (1 - alpha)))
+                .ToString("x2")));
+
+        Assert.True(Contrast(colour, ground) >= 4.5, $"{colour} on {ground} is {Contrast(colour, ground):N2}:1");
+    }
+
     [Fact]
     public void Export_PrintsTheSeverityGrounds()
     {

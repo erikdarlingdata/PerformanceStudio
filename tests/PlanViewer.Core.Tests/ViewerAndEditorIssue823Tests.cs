@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Xml.Linq;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -99,7 +100,7 @@ public class ViewerAndEditorIssue823Tests
     }
 
     [Fact]
-    public void AStatementThatNeverRanInAnActualPlanSaysEstimatedInTheWaitStatsCard()
+    public void AStatementThatNeverRanInAnActualPlanSaysSoInTheWaitStatsCard()
     {
         var analysis = ResultMapper.Map(ShowPlanParser.Parse(Xml("forced_parameterization_plan.sqlplan")), "test");
         var neverRan = ResultMapper.Map(ShowPlanParser.Parse(Xml("rid_lookup_plan.sqlplan")), "test").Statements[0];
@@ -113,19 +114,81 @@ public class ViewerAndEditorIssue823Tests
         analysis.Statements.Add(neverRan);
         var both = HtmlExporter.Export(analysis, "");
         Assert.Contains("No wait stats in this plan", both);
-        Assert.Contains("Estimated plan: no wait stats", both);
+        Assert.Contains("This statement did not run", both);
+        Assert.DoesNotContain("Estimated plan: no wait stats", both);
+    }
+
+    /// <summary>A statement with no query plan has no runtime figures either, and may well have run.</summary>
+    [Fact]
+    public void AStatementWithNoQueryPlanIsNotSaidToHaveNotRun()
+    {
+        var analysis = ResultMapper.Map(ShowPlanParser.Parse(ActualPlanWith(Assign)), "test");
+        Assert.Contains(analysis.Statements, s => !PlanStatements.HasActualStats(s));
+
+        var html = HtmlExporter.Export(analysis, "");
+
+        Assert.DoesNotContain("This statement did not run", html);
+        Assert.DoesNotContain("Estimated plan: no wait stats", html);
     }
 
     [Theory]
-    [InlineData("rid_lookup_plan.sqlplan", "Estimated plan: no wait stats")]
-    [InlineData("convert_implicit_plan.sqlplan", "No waits recorded")]
-    public void TheViewerWordsAnEmptyWaitStatsCardAsTheExportDoes(string fixture, string expected)
+    [InlineData(false, "This statement did not run")]
+    [InlineData(true, "No wait stats in this plan")]
+    public void TheViewerWordsAStatementWithoutFiguresInAnActualPlan(bool noQueryPlan, string expected)
+    {
+        var added = noQueryPlan
+            ? Assign
+            : XDocument.Parse(Xml("rid_lookup_plan.sqlplan")).Descendants()
+                .First(e => e.Name.LocalName == "StmtSimple");
+
+        HeadlessUi.Run(() =>
+        {
+            var viewer = Show(Load(ActualPlanWith(added)), 1400);
+            var statement = PlanStatements.EnumerateAll(viewer.CurrentPlan!).Last();
+            Assert.False(PlanStatements.HasActualStats(statement));
+
+            Select(viewer, statement);
+
+            Assert.Equal(expected, Named<TextBlock>(viewer, "WaitStatsEmpty").Text);
+        });
+    }
+
+    private static XElement Assign => new(
+        XName.Get("StmtSimple", "http://schemas.microsoft.com/sqlserver/2004/07/showplan"),
+        new XAttribute("StatementText", "SET @x = 1"),
+        new XAttribute("StatementId", "99"),
+        new XAttribute("StatementType", "ASSIGN"));
+
+    /// <summary>An actual plan with one more statement, which has no runtime figures, at its end.</summary>
+    private static string ActualPlanWith(XElement statement)
+    {
+        var document = XDocument.Parse(Xml("forced_parameterization_plan.sqlplan"));
+        document.Descendants().Last(e => e.Name.LocalName == "Statements").Add(new XElement(statement));
+        return document.Declaration + document.ToString(SaveOptions.DisableFormatting);
+    }
+
+    [Fact]
+    public void TheViewerWordsAnEmptyWaitStatsCardAsTheExportDoes()
     {
         HeadlessUi.Run(() =>
         {
-            var viewer = Show(Load(Xml(fixture)), 1400);
+            var viewer = Show(Load(Xml("convert_implicit_plan.sqlplan")), 1400);
 
-            Assert.Equal(expected, Named<TextBlock>(viewer, "WaitStatsEmpty").Text);
+            Assert.Equal("No waits recorded", Named<TextBlock>(viewer, "WaitStatsEmpty").Text);
+            Assert.Contains("No waits recorded",
+                HtmlExporter.Export(ResultMapper.Map(viewer.CurrentPlan!, "test"), ""));
+        });
+    }
+
+    /* The export leaves the card out of an estimated plan; the app's card is always there. */
+    [Fact]
+    public void TheViewerSaysAnEstimatedPlanHasNoWaitStats()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var viewer = Show(Load(Xml("rid_lookup_plan.sqlplan")), 1400);
+
+            Assert.Equal("Estimated plan: no wait stats", Named<TextBlock>(viewer, "WaitStatsEmpty").Text);
         });
     }
 

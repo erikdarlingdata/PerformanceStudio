@@ -38,9 +38,15 @@ public partial class PlanViewerControl : UserControl
             // The populated branch hangs the previous statement's totals on this tooltip;
             // without clearing it, an empty statement still answers hover with stale numbers.
             ToolTip.SetTip(WaitStatsHeader, null);
-            /* An actual plan with no QueryTimeStats may come from a server that records no waits,
-               so it does not say that none were recorded. */
-            WaitStatsEmpty.Text = !PlanStatements.HasActualStats(statement) ? "Estimated plan: no wait stats"
+            /* In an actual plan, a statement that has operators and no runtime figures did not run.
+               One with no query plan (DECLARE, SET) has only the root that stands for it. An actual
+               plan with no QueryTimeStats may come from a server that records no waits, so it does
+               not say that none were recorded. */
+            var ran = PlanStatements.HasActualStats(statement);
+            var planIsActual = ran || (_currentPlan != null
+                && PlanStatements.HasActualStats(PlanStatements.EnumerateAll(_currentPlan)));
+            WaitStatsEmpty.Text = !planIsActual ? "Estimated plan: no wait stats"
+                : !ran && statement.RootNode?.Children.Count > 0 ? "This statement did not run"
                 : statement.QueryTimeStats != null ? "No waits recorded"
                 : "No wait stats in this plan";
             WaitStatsEmpty.IsVisible = true;
