@@ -442,9 +442,9 @@ public static partial class SchemaQueryService
         string connectionString, TableName scriptName, string lookupName, string? database = null,
         CancellationToken ct = default)
     {
-        // Another session's temp table is not there to be read, so no connection is made.
-        if (scriptName.Name.StartsWith('#'))
-            return DdlScripter.TempTableMessage(scriptName);
+        // No connection is made for a name that is answered without one.
+        if (TempTableAnswer(scriptName) is { } temp)
+            return temp;
 
         await using var conn = new SqlConnection(ConnectionStringFor(connectionString, database));
         await conn.OpenAsync(ct);
@@ -457,18 +457,77 @@ public static partial class SchemaQueryService
         }, scriptName, ct);
     }
 
+    /// <summary>
+    /// The Show Indexes script for an object, named as for <see cref="FetchDefinitionScriptAsync"/>.
+    /// A temp table, and a name that is not there, get the answer the definition script gives,
+    /// not "No indexes found" (#957).
+    /// </summary>
+    public static async Task<string> FetchIndexScriptAsync(
+        string connectionString, TableName scriptName, string lookupName, string? database = null,
+        CancellationToken ct = default)
+    {
+        if (TempTableAnswer(scriptName) is { } temp)
+            return temp;
+
+        await using var conn = new SqlConnection(ConnectionStringFor(connectionString, database));
+        await conn.OpenAsync(ct);
+
+        return await ReadIndexScriptAsync(query =>
+        {
+            var cmd = new SqlCommand(query, conn) { CommandTimeout = 10 };
+            cmd.Parameters.AddWithValue("@objectName", lookupName);
+            return cmd;
+        }, scriptName, ct);
+    }
+
+    /// <summary>
+    /// The reads of <see cref="FetchIndexScriptAsync"/>. Whether the object is there is read only
+    /// when no index came back.
+    /// </summary>
+    internal static async Task<string> ReadIndexScriptAsync(
+        Func<string, DbCommand> createCommand, TableName scriptName, CancellationToken ct)
+    {
+        if (TempTableAnswer(scriptName) is { } temp)
+            return temp;
+
+        var indexes = await ReadIndexesAsync(createCommand, ct);
+        if (indexes.Count == 0
+            && MissingObjectAnswer(scriptName, await ReadObjectAsync(createCommand, ct)) is { } missing)
+        {
+            return missing;
+        }
+
+        return DdlScripter.FormatIndexes(scriptName, indexes);
+    }
+
+    /// <summary>What a temp table gets in place of a lookup, or null for any other name.</summary>
+    private static string? TempTableAnswer(TableName name) =>
+        // Another session's temp table is not there to be read.
+        name.Name.StartsWith('#') ? DdlScripter.TempTableMessage(name) : null;
+
+    /// <summary>The row of <see cref="ObjectQuery"/>, which is there whether or not the object is.</summary>
+    private static async Task<CatalogRow> ReadObjectAsync(
+        Func<string, DbCommand> createCommand, CancellationToken ct) =>
+        (await ReadSetsAsync(createCommand, ObjectQuery, ct))[0][0];
+
+    /// <summary>What a name with no object behind it gets, or null when there is one.</summary>
+    private static string? MissingObjectAnswer(TableName name, CatalogRow found) =>
+        found.Text("object_type") == null
+            ? DdlScripter.MissingObjectMessage(name, found.Text("database_name") ?? "")
+            : null;
+
     /// <summary>The reads of <see cref="FetchDefinitionScriptAsync"/>.</summary>
     internal static async Task<string> ReadDefinitionScriptAsync(
         Func<string, DbCommand> createCommand, TableName scriptName, CancellationToken ct)
     {
-        if (scriptName.Name.StartsWith('#'))
-            return DdlScripter.TempTableMessage(scriptName);
+        if (TempTableAnswer(scriptName) is { } temp)
+            return temp;
 
-        var found = (await ReadSetsAsync(createCommand, ObjectQuery, ct))[0][0];
-        var type = found.Text("object_type");
+        var found = await ReadObjectAsync(createCommand, ct);
+        if (MissingObjectAnswer(scriptName, found) is { } missing)
+            return missing;
 
-        if (type == null)
-            return DdlScripter.MissingObjectMessage(scriptName, found.Text("database_name") ?? "");
+        var type = found.Text("object_type")!;
 
         if (type == "SN")
             return DdlScripter.SynonymMessage(scriptName, found.Text("synonym_base") ?? "");

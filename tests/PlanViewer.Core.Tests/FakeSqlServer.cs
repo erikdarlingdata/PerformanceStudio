@@ -59,6 +59,12 @@ internal sealed class FakeSqlServer(string version) : DbConnection
     /// </summary>
     public bool XmlIndexes { get; init; }
 
+    /// <summary>The object has no index: the three result sets of the index batch are empty.</summary>
+    public bool NoIndexes { get; init; }
+
+    /// <summary>The sys.all_objects type of the object the script names, null when there is none.</summary>
+    public string? ObjectType { get; init; } = "U";
+
     /// <summary>
     /// A query naming this is cancelled while it runs: the token is cancelled and the server
     /// answers with an error, which is what SqlClient does.
@@ -89,6 +95,10 @@ internal sealed class FakeSqlServer(string version) : DbConnection
         if (query.Contains("database_scoped_configurations") && RefusesScopedConfigs)
             throw SqlErrors.Create(229, "The SELECT permission was denied.");
 
+        /* The object's own row, which names the columns the feature query names too. */
+        if (query.Contains("object_type = RTRIM(o.type)"))
+            return new DataTableReader(Named(("database_name", "db"), ("object_type", ObjectType)));
+
         if (query.Contains("@@SERVERNAME"))
             results.Add(Table(["TESTSERVER", "16.0.4000.1", "RTM", "Developer Edition (64-bit)"]));
         if (query.Contains("dm_os_sys_info"))
@@ -110,7 +120,9 @@ internal sealed class FakeSqlServer(string version) : DbConnection
             results.Add(Named(("has_sequential_key", has), ("has_store_order", has), ("has_xml_compression", has), ("has_compression_delay", has),
                 ("has_graph", has)));
         }
-        if (query.Contains("FROM sys.indexes AS i") && XmlIndexes)
+        if (query.Contains("FROM sys.indexes AS i") && NoIndexes)
+            results.AddRange([Rows(["index_name"]), Rows(["index_id"]), Rows(["index_id"])]);
+        else if (query.Contains("FROM sys.indexes AS i") && XmlIndexes)
             results.AddRange(XmlIndexSets());
         else if (query.Contains("FROM sys.indexes AS i"))
         {

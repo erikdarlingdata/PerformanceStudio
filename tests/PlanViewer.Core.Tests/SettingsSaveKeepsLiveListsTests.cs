@@ -27,6 +27,9 @@ public class SettingsSaveKeepsLiveListsTests
         var before = Path.Combine(plans, "before.sqlplan");
         var handedOver = Path.Combine(plans, "handed-over.sqlplan");
 
+        // As the app does at its start. A recent plan another test left in the shared file is then
+        // one this process took out, not one that another instance added.
+        AppSettingsService.Load();
         var live = new AppSettings { RecentPlans = [before], OpenTabs = [before] };
         AppSettingsService.Save(live);
 

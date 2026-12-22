@@ -243,10 +243,12 @@ internal sealed class AppSettingsService
     /// <para>Only the top-level settings this process changed since its last <see cref="Load"/>
     /// or save are written, over what is on disk now. Two instances share the file, and the whole
     /// object would put back every value the other one has saved in the meantime. What this build
-    /// does not know about, a newer version's settings, stays too. A list, such as the recent
-    /// plans, and a nested object, such as format_options, each count as one setting: when both
+    /// does not know about, a newer version's settings, stays too. A list, such as the colours,
+    /// and a nested object, such as format_options, each count as one setting: when both
     /// instances edit one, the last writer's stays, also when they edited different format
     /// options. A running instance does not reload what the other one saved.</para>
+    ///
+    /// <para>The recent plans are merged entry by entry: see <see cref="MergeRecentPlans"/>.</para>
     ///
     /// <para>The open-tab list, and the tab names with it, follow their own rule: the owner
     /// always writes its own, and a secondary instance
@@ -270,7 +272,8 @@ internal sealed class AppSettingsService
                 return;
 
             Directory.CreateDirectory(SettingsDir);
-            AtomicFile.WriteAllText(SettingsPath, ContentToWrite(onDisk, current));
+            AtomicFile.WriteAllText(SettingsPath, ContentToWrite(onDisk, current, settings.RecentPlanChanges));
+            settings.RecentPlanChanges.Clear();
 
             // This process's own values, not the merged file: a value the other instance changed
             // would otherwise look like a change of this one at the next save, and be put back.
@@ -307,7 +310,7 @@ internal sealed class AppSettingsService
     /// What <see cref="Save"/> writes: <paramref name="onDisk"/> with this process's changes on
     /// it, or the whole of <paramref name="current"/> when there is nothing on disk to keep.
     /// </summary>
-    private static string ContentToWrite(JsonObject? onDisk, string current)
+    private static string ContentToWrite(JsonObject? onDisk, string current, RecentPlanChanges recent)
     {
         var mine = JsonNode.Parse(current)!.AsObject();
 
@@ -327,9 +330,14 @@ internal sealed class AppSettingsService
         var before = _baseline == null ? new JsonObject() : JsonNode.Parse(_baseline)!.AsObject();
         foreach (var name in mine.Select(p => p.Key).Union(before.Select(p => p.Key)).ToList())
         {
-            if (name is not ("open_tabs" or "open_tab_names") && !JsonNode.DeepEquals(mine[name], before[name]))
+            if (name is not ("open_tabs" or "open_tab_names" or "recent_plans")
+                && !JsonNode.DeepEquals(mine[name], before[name]))
+            {
                 Put(onDisk, name, mine[name]);
+            }
         }
+
+        MergeRecentPlans(onDisk, mine["recent_plans"], before["recent_plans"], recent);
 
         if (!SingleInstance.IsSecondaryInstance)
         {
@@ -347,6 +355,35 @@ internal sealed class AppSettingsService
             else
                 target[name] = value.DeepClone();
         }
+    }
+
+    /// <summary>
+    /// Writes this process's changes to the recent plans onto the list on disk, which the other
+    /// instance may have changed since (#957). What this one added or opened since its last load or
+    /// save goes first, in its own order; what it removed or cleared leaves; the rest of the list
+    /// on disk follows in its order. With no change of its own the list on disk is not touched.
+    /// </summary>
+    private static void MergeRecentPlans(
+        JsonObject onDisk, JsonNode? mine, JsonNode? before, RecentPlanChanges changes)
+    {
+        var ignoreCase = StringComparer.OrdinalIgnoreCase;
+        var kept = Paths(mine);
+        var was = Paths(before);
+
+        var first = kept.Where(p => changes.Opened.Contains(p) || !was.Contains(p, ignoreCase)).ToList();
+        // An entry that fell off the end of the full list was not removed by the user.
+        var removed = was.Where(p => !kept.Contains(p, ignoreCase) && !changes.Trimmed.Contains(p)).ToList();
+        if (first.Count == 0 && removed.Count == 0)
+            return;
+
+        var merged = first
+            .Concat(Paths(onDisk["recent_plans"]).Where(p => !removed.Contains(p, ignoreCase)))
+            .Distinct(ignoreCase)
+            .Take(MaxRecentPlans);
+        onDisk["recent_plans"] = new JsonArray(merged.Select(p => (JsonNode?)p).ToArray());
+
+        static List<string> Paths(JsonNode? list) =>
+            list is JsonArray array ? array.Select(n => (string?)n).OfType<string>().ToList() : new();
     }
 
     /// <summary>
@@ -444,9 +481,17 @@ internal sealed class AppSettingsService
         // Insert at the front
         settings.RecentPlans.Insert(0, fullPath);
 
+        // Also when it was at the front already, where the list shows no change.
+        settings.RecentPlanChanges.Opened.Add(fullPath);
+        settings.RecentPlanChanges.Trimmed.Remove(fullPath);
+
         // Trim to max size
         if (settings.RecentPlans.Count > MaxRecentPlans)
-            settings.RecentPlans.RemoveRange(MaxRecentPlans, settings.RecentPlans.Count - MaxRecentPlans);
+        {
+            var extra = settings.RecentPlans.Count - MaxRecentPlans;
+            settings.RecentPlanChanges.Trimmed.UnionWith(settings.RecentPlans.GetRange(MaxRecentPlans, extra));
+            settings.RecentPlans.RemoveRange(MaxRecentPlans, extra);
+        }
     }
 
     /// <summary>
@@ -510,6 +555,25 @@ internal sealed class AppSettingsService
 }
 
 /// <summary>
+/// What adding recent plans did that the list itself does not show, kept for the next save's
+/// merge: see <see cref="AppSettingsService.Save"/>.
+/// </summary>
+internal sealed class RecentPlanChanges
+{
+    /// <summary>Added or opened again, so they go to the top of the list on disk.</summary>
+    public HashSet<string> Opened { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Fell off the end of the full list, which is not a removal by the user.</summary>
+    public HashSet<string> Trimmed { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public void Clear()
+    {
+        Opened.Clear();
+        Trimmed.Clear();
+    }
+}
+
+/// <summary>
 /// Serializable settings model for the application.
 /// </summary>
 internal sealed class AppSettings
@@ -518,6 +582,10 @@ internal sealed class AppSettings
 
     [JsonPropertyName("recent_plans")]
     public List<string> RecentPlans { get; set; } = new();
+
+    /// <summary>What <see cref="AppSettingsService.AddRecentPlan"/> did since the last save.</summary>
+    [JsonIgnore]
+    internal RecentPlanChanges RecentPlanChanges { get; set; } = new();
 
     /// <summary>
     /// Paths of the tabs that were open when the app last closed, reopened on the next start.

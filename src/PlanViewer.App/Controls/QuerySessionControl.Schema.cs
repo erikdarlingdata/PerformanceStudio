@@ -51,8 +51,8 @@ public partial class QuerySessionControl : UserControl
             switch (kind)
             {
                 case SchemaInfoKind.Indexes:
-                    var indexes = await SchemaQueryService.FetchIndexesAsync(_connectionString, lookupName, database);
-                    content = DdlScripter.FormatIndexes(_contextMenuObject.ScriptName, indexes);
+                    content = await SchemaQueryService.FetchIndexScriptAsync(
+                        _connectionString, _contextMenuObject.ScriptName, lookupName, database);
                     tabLabel = $"Indexes — {objectName}";
                     break;
 
