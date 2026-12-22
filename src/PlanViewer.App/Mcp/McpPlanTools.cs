@@ -23,7 +23,8 @@ public sealed class McpPlanTools
 {
     [McpServerTool(Name = "list_plans")]
     [Description("Lists all execution plans currently loaded in the application. Returns session IDs, labels, " +
-        "statement counts, warning counts, and source type (file, pasted, estimated, executed or query-store). " +
+        "statement counts, warning counts (critical and warning findings, not info findings), and source type " +
+        "(file, pasted, estimated, executed or query-store). " +
         "Label is the name the app's Compare Plans picker shows. server is where the plan came from, null when unknown. " +
         "database is for the whole plan: a Query Store plan's own, else the one the object references of all its " +
         "statements name, which get_repro_script puts in its USE statement. When the plan names none it is the database the plan was run in. It is null " +
@@ -162,7 +163,7 @@ public sealed class McpPlanTools
                 severity,
                 includeOperatorWarnings: true,
                 validateSeverity: false);
-            if (result.WarningCount == 0)
+            if (result.Warnings.Count == 0)
             {
                 return severity != null
                     ? $"No {severity} warnings found in this plan."
@@ -174,6 +175,9 @@ public sealed class McpPlanTools
                 {
                     warning_count = result.WarningCount,
                     returned_warning_count = result.ReturnedWarningCount,
+                    info_count = result.InfoCount,
+                    returned_info_count = result.ReturnedInfoCount,
+                    suppressed_count = result.SuppressedCount,
                     truncated = result.Truncated,
                     warnings = result.Warnings
                 },

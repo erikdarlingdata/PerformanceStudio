@@ -383,6 +383,7 @@ public sealed class PlanOperations
             TotalStatements = analysis.Summary.TotalStatements,
             TotalWarnings = analysis.Summary.TotalWarnings,
             CriticalWarnings = analysis.Summary.CriticalWarnings,
+            InfoFindings = analysis.Summary.InfoFindings,
             SuppressedWarnings = analysis.Summary.SuppressedWarnings,
             MissingIndexes = analysis.Summary.MissingIndexes,
             HasActualStats = analysis.Summary.HasActualStats,
@@ -599,6 +600,10 @@ public sealed class PlanOperations
         var analysis = GetAnalysisCancellable(session, cancellationToken);
         var returnedWarnings = new List<PlanWarningItem>(DefaultMaxWarningResults);
         var totalWarningCount = 0;
+        var totalInfoCount = 0;
+        var totalSuppressedCount = 0;
+        var returnedWarningCount = 0;
+        var returnedInfoCount = 0;
         foreach (var statement in analysis.Statements)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -625,8 +630,11 @@ public sealed class PlanOperations
         {
             SessionId = session.SessionId,
             WarningCount = totalWarningCount,
-            ReturnedWarningCount = returnedWarnings.Count,
-            Truncated = returnedWarnings.Count < totalWarningCount,
+            ReturnedWarningCount = returnedWarningCount,
+            InfoCount = totalInfoCount,
+            ReturnedInfoCount = returnedInfoCount,
+            SuppressedCount = totalSuppressedCount,
+            Truncated = returnedWarnings.Count < totalWarningCount + totalInfoCount + totalSuppressedCount,
             Warnings = returnedWarnings
         };
 
@@ -638,9 +646,25 @@ public sealed class PlanOperations
                 return;
             }
 
-            totalWarningCount++;
-            if (returnedWarnings.Count < DefaultMaxWarningResults)
+            var returned = returnedWarnings.Count < DefaultMaxWarningResults;
+            if (returned)
                 returnedWarnings.Add(ToWarningItem(warning, statementText));
+
+            // Counted as the summary counts them: a suppressed finding is listed, and is neither a warning nor info.
+            if (warning.IsSuppressed)
+            {
+                totalSuppressedCount++;
+            }
+            else if (warning.Severity == "Info")
+            {
+                totalInfoCount++;
+                if (returned) returnedInfoCount++;
+            }
+            else
+            {
+                totalWarningCount++;
+                if (returned) returnedWarningCount++;
+            }
         }
     }
 

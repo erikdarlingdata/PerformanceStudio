@@ -117,6 +117,8 @@ public partial class PlanViewerControl : UserControl
     // The width the Statements panel asks for: 640 px as it opens, then the width its splitter left it at, from a drag or
     // from the arrow keys. The width it is given can be narrower (FitSidePanels).
     private double _statementsWidth = PlanPanelLayout.DefaultStatementsWidth;
+    // Whether that width was set with the splitter. One that was not narrows further beside the Properties panel.
+    private bool _statementsWidthChosen;
     // The width the last fit gave the Statements column. A column that is not that wide was moved by its splitter.
     private double _statementsFittedWidth = PlanPanelLayout.DefaultStatementsWidth;
     private bool _fittingSidePanels;
@@ -405,7 +407,8 @@ public partial class PlanViewerControl : UserControl
     /// from then on. A click on the splitter, a drag against the canvas minimum and a cancelled drag leave the column as
     /// it was, so they change nothing. A viewer too narrow for both panels at their minimums shows one, the one opened
     /// last, and closes the other; the panel closed that way comes back when the viewer is wide enough for both again, or
-    /// when the other panel closes. Before the first layout pass there is no width to fit to; the pass that gives one fits
+    /// when the other panel closes. A panel still at the width it opened with also narrows beside the Properties panel, to
+    /// leave the canvas <see cref="PlanPanelLayout.CanvasWidthBesideProperties"/> px. Before the first layout pass there is no width to fit to; the pass that gives one fits
     /// the panels.
     /// </summary>
     private void FitSidePanels()
@@ -419,7 +422,10 @@ public partial class PlanViewerControl : UserControl
 
         // Less than a pixel of difference is the layout's rounding of the fitted width, not a move of the splitter.
         if (statementsOpen && _statementsColumn.Width.IsAbsolute && Math.Abs(_statementsColumn.Width.Value - _statementsFittedWidth) >= 1)
+        {
             _statementsWidth = _statementsColumn.Width.Value;
+            _statementsWidthChosen = true;
+        }
 
         var propertiesWidth = Math.Clamp(_propertiesPanelWidth, MinPropertiesWidth, MaxPropertiesWidth);
         var holdsBoth = PlanPanelLayout.HoldsBoth(viewerWidth, _statementsWidth, propertiesWidth, MinPropertiesWidth, PropertiesSplitterWidth);
@@ -456,7 +462,8 @@ public partial class PlanViewerControl : UserControl
             statementsOpen ? _statementsWidth : null,
             propertiesOpen ? propertiesWidth : null,
             MinPropertiesWidth,
-            PropertiesSplitterWidth);
+            PropertiesSplitterWidth,
+            propertiesOpen && !_statementsWidthChosen ? PlanPanelLayout.CanvasWidthBesideProperties : PlanPanelLayout.MinCanvasWidth);
 
         _fittingSidePanels = true;
         try
@@ -909,8 +916,8 @@ public partial class PlanViewerControl : UserControl
         foreach (var entry in everyStatement)
         {
             var s = entry.Statement;
-            // Suppressed findings (#651) do not count, matching the analysis summary.
-            warningCount += s.PlanWarnings.Count(w => !w.IsSuppressed);
+            // Suppressed findings (#651) and info findings (#929) do not count, matching the analysis summary.
+            warningCount += s.PlanWarnings.Count(w => !w.IsSuppressed && w.Severity != PlanWarningSeverity.Info);
             criticalCount += s.PlanWarnings.Count(w => !w.IsSuppressed && w.Severity == PlanWarningSeverity.Critical);
             if (s.RootNode != null)
                 CountNodeWarnings(s.RootNode, ref warningCount, ref criticalCount);

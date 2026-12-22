@@ -38,7 +38,8 @@ public class CliWarningsOnlyTests
             .Concat(node.GetProperty("children").EnumerateArray().SelectMany(TreeFindings));
 
     private static int CountedWarnings(JsonElement summary) =>
-        summary.GetProperty("total_warnings").GetInt32() + summary.GetProperty("suppressed_warnings").GetInt32();
+        summary.GetProperty("total_warnings").GetInt32() + summary.GetProperty("info_findings").GetInt32()
+        + summary.GetProperty("suppressed_warnings").GetInt32();
 
     [Theory]
     [InlineData("excellent-parallel-spill.sqlplan")]
@@ -56,8 +57,9 @@ public class CliWarningsOnlyTests
         Assert.DoesNotContain("Expensive operators:", run.StandardOutput);
         // The findings themselves, not only how many: a lost one and a repeated one would cancel out.
         Assert.Equal(OperatorWarningSections(full.StandardOutput), OperatorWarningSections(run.StandardOutput));
-        var counted = Regex.Match(run.StandardOutput, @"^Warnings: (\d+) ", RegexOptions.Multiline);
-        Assert.Equal(int.Parse(counted.Groups[1].Value), ListedWarnings(run.StandardOutput));
+        var counted = Regex.Match(run.StandardOutput, @"^Warnings: (\d+) \(\d+ critical\)(?:, (\d+) info)?", RegexOptions.Multiline);
+        var info = counted.Groups[2].Success ? int.Parse(counted.Groups[2].Value) : 0;
+        Assert.Equal(int.Parse(counted.Groups[1].Value) + info, ListedWarnings(run.StandardOutput));
     }
 
     [Theory]

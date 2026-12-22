@@ -153,9 +153,9 @@ else
                     {
                         <span class="stmt-tab-cost">@s.EstimatedCost.ToString("N2")</span>
                     }
-                    @if (GetAllWarnings(s).Count > 0)
+                    @if (CountWarnings(s) is > 0 and var warns)
                     {
-                        <span class="stmt-tab-warns">@GetAllWarnings(s).Count</span>
+                        <span class="stmt-tab-warns">@warns</span>
                     }
                 </button>
             }
@@ -493,7 +493,8 @@ else
     {
         var height = PlanLayoutEngine.GetNodeHeight(node);
         var costClass = node.CostPercent >= 25 ? " expensive" : "";
-        var warningClass = node.HasWarnings ? " has-warnings" : "";
+        var marked = node.Warnings.Any(w => !w.IsSuppressed && w.Severity != PlanWarningSeverity.Info);
+        var warningClass = marked ? " has-warnings" : "";
         var parallelClass = node.Parallel ? " parallel" : "";
 
         builder.OpenElement(0, "div");
@@ -516,7 +517,7 @@ else
         builder.AddAttribute(9, "alt", node.PhysicalOp);
         builder.CloseElement();
 
-        if (node.HasWarnings)
+        if (marked)
         {
             builder.OpenElement(10, "span");
             builder.AddAttribute(11, "class", "badge-warn");

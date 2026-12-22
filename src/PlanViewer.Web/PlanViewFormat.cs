@@ -172,6 +172,13 @@ public static class PlanViewFormat
         return warnings;
     }
 
+    /// <summary>
+    /// The critical and warning findings of a statement. Info findings and suppressed ones do not
+    /// count, as in the analysis summary (#929).
+    /// </summary>
+    public static int CountWarnings(StatementResult stmt) =>
+        GetAllWarnings(stmt).Count(w => !w.IsSuppressed && w.Severity != "Info");
+
     public static List<WarningResult> CollectNodeWarnings(OperatorResult node)
     {
         var warnings = new List<WarningResult>();
