@@ -90,10 +90,7 @@ public static class QueryStoreCommand
             Description = "Path to .planview.json config file"
         };
 
-        var authOption = new Option<string?>("--auth")
-        {
-            Description = "Authentication: windows, sql, entra"
-        };
+        var authOption = CliConnectionResolver.CreateAuthOption("Authentication: windows, sql, entra");
 
         var trustCertOption = new Option<bool>("--trust-cert")
         {
@@ -250,14 +247,15 @@ public static class QueryStoreCommand
             }
 
             // --server and --database are required, so the file only fills the login. Its trust-cert setting is ignored, because the server came from the command line.
-            var settings = env.Fill(new ConnectionSettings(server, database, login, trustCert));
+            var settings = env.Fill(
+                new ConnectionSettings(server, database, login, trustCert), CliConnectionResolver.UsesLogin(auth));
             login = settings.Login;
             trustCert = settings.TrustCert;
 
             // Resolve password from --password-stdin, --password, or PLANVIEW_PASSWORD
             if (!PasswordResolver.TryResolve(
                     passwordInline, passwordStdin, stdinAlreadyClaimed: false,
-                    () => env.PasswordFor(settings),
+                    () => CliConnectionResolver.UsesPassword(auth) ? env.PasswordFor(settings) : null,
                     out var password))
             {
                 Environment.ExitCode = 1;
@@ -346,27 +344,14 @@ public static class QueryStoreCommand
 
             // Build connection string
             string connectionString;
-            if (!string.IsNullOrEmpty(login))
+            try
             {
-                connectionString = ConnectionHelper.BuildConnectionString(server, database, login, password ?? "", trustCert);
+                connectionString = CliConnectionResolver.BuildConnectionString(
+                    server, database, auth, login, password, trustCert, credentialService);
             }
-            else if (credentialService != null)
+            catch (Exception ex)
             {
-                try
-                {
-                    var conn = CliConnectionResolver.BuildServerConnection(server, auth, trustCert, credentialService);
-                    connectionString = conn.GetConnectionString(credentialService, database);
-                }
-                catch (Exception ex)
-                {
-                    Console.Error.WriteLine(TerminalText.Safe(ex.Message));
-                    Environment.ExitCode = 1;
-                    return;
-                }
-            }
-            else
-            {
-                Console.Error.WriteLine("No credentials provided. " + CredentialCommand.NoStoreMessage);
+                Console.Error.WriteLine(TerminalText.Safe(ex.Message));
                 Environment.ExitCode = 1;
                 return;
             }

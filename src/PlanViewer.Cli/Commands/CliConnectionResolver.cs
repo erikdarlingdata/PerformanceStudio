@@ -1,4 +1,6 @@
 using System;
+using System.CommandLine;
+using System.Linq;
 using System.Threading.Tasks;
 using PlanViewer.Core.Interfaces;
 using PlanViewer.Core.Models;
@@ -16,6 +18,73 @@ public static class CliConnectionResolver
         serverName.Contains(".database.windows.net", StringComparison.OrdinalIgnoreCase) ||
         serverName.Contains(".database.azure.com", StringComparison.OrdinalIgnoreCase);
 
+    private static readonly string[] AuthTypes = ["windows", "sql", "entra"];
+
+    /// <summary>The --auth option of both live commands. A value it does not know is a parse error.</summary>
+    public static Option<string?> CreateAuthOption(string description)
+    {
+        var option = new Option<string?>("--auth") { Description = description };
+        option.Validators.Add(result =>
+        {
+            var value = result.GetValueOrDefault<string?>();
+            if (value is not null && !AuthTypes.Contains(value.ToLowerInvariant()))
+                result.AddError(UnknownAuthMessage(value));
+        });
+        return option;
+    }
+
+    private static string UnknownAuthMessage(string auth) =>
+        $"Unknown auth type: {auth}. Use: {string.Join(", ", AuthTypes)}";
+
+    /// <summary>Whether a sign-in chosen with --auth takes a login from --login or a .env file.</summary>
+    public static bool UsesLogin(string? auth) =>
+        !string.Equals(auth, "windows", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Whether a sign-in chosen with --auth takes a password. With Entra the login is only the user hint.</summary>
+    public static bool UsesPassword(string? auth) =>
+        auth is null || string.Equals(auth, "sql", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The connection string for a live command. --auth decides the sign-in. Without it, a login
+    /// means a SQL login, then a stored credential, then Windows authentication. The credential
+    /// store is null on an operating system that has none, and only a sign-in that needs a stored
+    /// credential is refused for that. Throws with a message for stderr.
+    /// </summary>
+    public static string BuildConnectionString(
+        string server, string database, string? auth, string? login, string? password,
+        bool trustCert, ICredentialService? credentialService, bool multipleActiveResultSets = false)
+    {
+        var requested = ParseAuth(auth);
+        var hasLogin = !string.IsNullOrEmpty(login);
+
+        if (hasLogin && requested is null or AuthenticationTypes.SqlServer)
+        {
+            return ConnectionHelper.BuildConnectionString(
+                server, database, login!, password ?? "", trustCert, multipleActiveResultSets);
+        }
+
+        if (credentialService == null && requested is null or AuthenticationTypes.SqlServer)
+            throw new InvalidOperationException("No credentials provided. " + CredentialCommand.NoStoreMessage);
+
+        // Windows and Entra need no stored credential, so an empty store stands in where there is none.
+        var store = credentialService ?? new InMemoryCredentialService();
+        var connection = BuildServerConnection(server, auth, trustCert, store);
+
+        return requested == AuthenticationTypes.EntraMFA && hasLogin
+            ? connection.GetConnectionString(login, null, database)
+            : connection.GetConnectionString(store, database);
+    }
+
+    /// <summary>The authentication type that --auth names, or null when it was not given.</summary>
+    private static string? ParseAuth(string? auth) => auth?.ToLowerInvariant() switch
+    {
+        null => null,
+        "windows" => AuthenticationTypes.Windows,
+        "sql" => AuthenticationTypes.SqlServer,
+        "entra" => AuthenticationTypes.EntraMFA,
+        _ => throw new ArgumentException(UnknownAuthMessage(auth))
+    };
+
     /// <summary>
     /// Builds a ServerConnection from the --auth flag and trust-cert setting,
     /// resolving the auth type and validating that a stored credential exists for
@@ -25,16 +94,9 @@ public static class CliConnectionResolver
     public static ServerConnection BuildServerConnection(
         string server, string? auth, bool trustCert, ICredentialService credentialService)
     {
-        var authType = auth?.ToLowerInvariant() switch
-        {
-            "windows" => AuthenticationTypes.Windows,
-            "sql" => AuthenticationTypes.SqlServer,
-            "entra" => AuthenticationTypes.EntraMFA,
-            null => credentialService.CredentialExists(server)
-                ? AuthenticationTypes.SqlServer
-                : AuthenticationTypes.Windows,
-            _ => throw new ArgumentException($"Unknown auth type: {auth}. Use: windows, sql, entra")
-        };
+        var authType = ParseAuth(auth) ?? (credentialService.CredentialExists(server)
+            ? AuthenticationTypes.SqlServer
+            : AuthenticationTypes.Windows);
 
         if (authType == AuthenticationTypes.SqlServer && !credentialService.CredentialExists(server))
         {

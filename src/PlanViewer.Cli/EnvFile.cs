@@ -46,8 +46,10 @@ public sealed class EnvFile
     /// <summary>
     /// Fills the settings that the command line left out. With no server there is nothing to
     /// connect to, so the other settings would have no effect and the file is not asked for them.
+    /// When the chosen sign-in takes no login (<paramref name="useLogin"/> false), the result has
+    /// none, wherever one was given, and the file is not asked for it.
     /// </summary>
-    public ConnectionSettings Fill(ConnectionSettings commandLine)
+    public ConnectionSettings Fill(ConnectionSettings commandLine, bool useLogin = true)
     {
         var server = commandLine.Server ?? Use("PLANVIEW_SERVER");
         if (server is null)
@@ -56,7 +58,7 @@ public sealed class EnvFile
         return new ConnectionSettings(
             server,
             commandLine.Database ?? Use("PLANVIEW_DATABASE"),
-            commandLine.Login ?? Use("PLANVIEW_LOGIN"),
+            useLogin ? commandLine.Login ?? Use("PLANVIEW_LOGIN") : null,
             commandLine.TrustCert || TrustCertFromFile(commandLine.Server is null));
     }
 

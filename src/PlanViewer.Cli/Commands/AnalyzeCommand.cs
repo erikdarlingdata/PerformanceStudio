@@ -71,10 +71,8 @@ public static class AnalyzeCommand
             Description = "Use estimated plan (SET SHOWPLAN XML ON) instead of actual plan"
         };
 
-        var authOption = new Option<string?>("--auth")
-        {
-            Description = "Authentication type: windows, sql, entra (default: auto-detect)"
-        };
+        var authOption = CliConnectionResolver.CreateAuthOption(
+            "Authentication type: windows, sql, entra (default: auto-detect)");
 
         var trustCertOption = new Option<bool>("--trust-cert")
         {
@@ -174,14 +172,15 @@ public static class AnalyzeCommand
                 return;
             }
 
-            var settings = env.Fill(new ConnectionSettings(server, database, login, trustCert));
+            var settings = env.Fill(
+                new ConnectionSettings(server, database, login, trustCert), CliConnectionResolver.UsesLogin(auth));
             (server, database, login, trustCert) = settings;
 
             // Resolve password from --password-stdin, --password, or PLANVIEW_PASSWORD
             // (in that order). --stdin for plan XML conflicts with --password-stdin.
             if (!PasswordResolver.TryResolve(
                     passwordInline, passwordStdin, stdin,
-                    () => env.PasswordFor(settings),
+                    () => CliConnectionResolver.UsesPassword(auth) ? env.PasswordFor(settings) : null,
                     out var password))
             {
                 Environment.ExitCode = 1;
@@ -242,7 +241,10 @@ public static class AnalyzeCommand
         {
             if (stdin || (file == null && Console.IsInputRedirected))
             {
-                planXml = await PlanXml.ReadLimitedAsync(Console.In);
+                // Piped bytes get the same encoding detection as a file. Typed text stays with the console.
+                planXml = Console.IsInputRedirected
+                    ? await PlanXml.ReadStreamAsync(Console.OpenStandardInput())
+                    : await PlanXml.ReadLimitedAsync(Console.In);
                 source = "stdin";
             }
             else if (file != null)
@@ -337,6 +339,18 @@ public static class AnalyzeCommand
 
     #region Live Execution
 
+    /// <summary>
+    /// The text of one .sql file. A file that is not UTF-8 is read with the ANSI code page, and a
+    /// line on <paramref name="error"/> says which, because the code page is the machine's choice.
+    /// </summary>
+    internal static async Task<string> ReadSqlFileAsync(string path, TextWriter error)
+    {
+        var (text, ansi) = await SqlFileText.ReadAsync(path);
+        if (ansi != null)
+            error.WriteLine(TerminalText.Safe($"{path} is not UTF-8. It is read with code page {ansi.CodePage}."));
+        return text;
+    }
+
     private static async Task RunLiveAsync(
         FileInfo? fileOrDir, string server, string? database, string? query,
         DirectoryInfo? outputDir, bool estimated, string? auth, bool trustCert,
@@ -360,28 +374,14 @@ public static class AnalyzeCommand
 
         // Build connection string
         string connectionString;
-        if (!string.IsNullOrEmpty(login))
+        try
         {
-            // Direct login/password — bypass credential store entirely
-            connectionString = ConnectionHelper.BuildConnectionString(server, database, login, password ?? "", trustCert, multipleActiveResultSets: true);
+            connectionString = CliConnectionResolver.BuildConnectionString(
+                server, database, auth, login, password, trustCert, credentialService, multipleActiveResultSets: true);
         }
-        else if (credentialService != null)
+        catch (Exception ex)
         {
-            try
-            {
-                var connection = CliConnectionResolver.BuildServerConnection(server, auth, trustCert, credentialService);
-                connectionString = connection.GetConnectionString(credentialService, database);
-            }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine(TerminalText.Safe(ex.Message));
-                Environment.ExitCode = 1;
-                return;
-            }
-        }
-        else
-        {
-            Console.Error.WriteLine("No credentials provided. " + CredentialCommand.NoStoreMessage);
+            Console.Error.WriteLine(TerminalText.Safe(ex.Message));
             Environment.ExitCode = 1;
             return;
         }
@@ -427,7 +427,7 @@ public static class AnalyzeCommand
             {
                 try
                 {
-                    var sqlText = await File.ReadAllTextAsync(sqlFile);
+                    var sqlText = await ReadSqlFileAsync(sqlFile, Console.Error);
                     sqlInputs.Add((Path.GetFileNameWithoutExtension(sqlFile), sqlText));
                 }
                 catch (Exception ex) when (FileReadError.Is(ex))
@@ -456,7 +456,7 @@ public static class AnalyzeCommand
             string text;
             try
             {
-                text = await File.ReadAllTextAsync(fileOrDir.FullName);
+                text = await ReadSqlFileAsync(fileOrDir.FullName, Console.Error);
             }
             catch (Exception ex) when (FileReadError.Is(ex))
             {

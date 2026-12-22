@@ -85,12 +85,13 @@ public static class CredentialCommand
             {
                 Console.Error.WriteLine(
                     "Warning: --password is visible in process listings and shell history. " +
-                    "Prefer piping the password into stdin (e.g. `echo hunter2 | planview credential add ...`).");
+                    "Prefer leaving --password out and typing it at the prompt, or piping it with no space before the pipe " +
+                    "(e.g. `echo hunter2| planview credential add ...`).");
                 password = passwordArg;
             }
             else if (Console.IsInputRedirected)
             {
-                password = Console.In.ReadLine() ?? "";
+                password = PasswordResolver.ReadPiped(Console.In, Console.Error);
             }
             else
             {
