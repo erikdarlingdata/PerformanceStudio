@@ -191,7 +191,7 @@ public class ReopenChangedFileTests
                 window.Show(); // the advice window's owner has to be visible
                 try
                 {
-                    var toolbar = ((DockPanel)tab.Content!).Children.OfType<StackPanel>().Single();
+                    var toolbar = MainWindow.PlanToolbarRow((DockPanel)tab.Content!)!;
                     toolbar.Children.OfType<Button>().First() // Human Advice
                         .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     Dispatcher.UIThread.RunJobs();

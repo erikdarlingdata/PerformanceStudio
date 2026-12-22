@@ -183,9 +183,9 @@ public partial class QuerySessionControl : UserControl
 
            The order is the order they LEAVE: Format first, then backwards along the row. It is
            deliberately the reverse of the XAML's, because what the row gives up is always its tail.
-           Connect, the server label, the database picker, Actual Plan and Est Plan are not in this
-           list at all — a query editor whose toolbar can lose the button that runs the query is not
-           a query editor, and the two plan verbs carry no icon to put in a menu anyway. */
+           Est Plan and then Actual Plan leave last, so that neither is ever cut by the edge of a
+           row too narrow for it (#944). F5, Ctrl+E and Ctrl+L run them from the row or the
+           menu. Connect, the server label and the database picker are not in this list. */
         var collapsible = new List<Helpers.ToolbarOverflow.Item>();
 
         void Collapsible(Button button, StreamGeometry icon, string label, Border? groupSeparator = null)
@@ -202,6 +202,10 @@ public partial class QuerySessionControl : UserControl
         Collapsible(ComparePlansButton, Helpers.AppIcons.Compare, "Compare Plans");
         Collapsible(RobotAdviceButton, Helpers.AppIcons.RobotAdvice, "Robot Advice");
         Collapsible(HumanAdviceButton, Helpers.AppIcons.HumanAdvice, "Human Advice", AdviceGroupSeparator);
+
+        // Text only, on the row and in the menu.
+        collapsible.Add(new Helpers.ToolbarOverflow.Item(ExecuteEstButton, null, "Est Plan"));
+        collapsible.Add(new Helpers.ToolbarOverflow.Item(ExecuteButton, null, "Actual Plan", ExecuteGroupSeparator));
 
         Overflow = Helpers.ToolbarOverflow.Attach(
             ToolbarScroll, ToolbarOverflowButton, new MenuFlyout(), collapsible);
@@ -258,7 +262,7 @@ public partial class QuerySessionControl : UserControl
             RefreshEmptyState();
         };
 
-        // Focus the editor when the control is attached to the visual tree
+        // Focus the editor, or the plan or view in its place, when the control is attached to the visual tree
         // Re-install TextMate if it was disposed on detach (tab switching disposes it)
         AttachedToVisualTree += (_, _) =>
         {
@@ -271,7 +275,7 @@ public partial class QuerySessionControl : UserControl
                same in a real window on Avalonia 11 and 12, invisible headlessly because no
                arbitration runs there). One Loaded-priority hop later the layout pass is done and
                the editor's claim sticks. */
-            Dispatcher.UIThread.Post(FocusEditor, DispatcherPriority.Loaded);
+            Dispatcher.UIThread.Post(FocusShown, DispatcherPriority.Loaded);
 
             /* The empty state's recent plans come off the owning window, which a session built
                moments ago cannot see yet. Attaching is when it can. */

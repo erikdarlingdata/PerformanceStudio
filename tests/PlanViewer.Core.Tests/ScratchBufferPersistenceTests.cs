@@ -32,6 +32,12 @@ namespace PlanViewer.Core.Tests;
 [Collection("SettingsFileStore serial")]
 public class ScratchBufferPersistenceTests
 {
+    /// <summary>
+    /// Starts each test with no buffer files. A test elsewhere in the run that closes a window
+    /// with typed text leaves that text's buffer behind, as the app should.
+    /// </summary>
+    public ScratchBufferPersistenceTests() => HeadlessUi.Run(ResetScratchState);
+
     [Fact]
     public void TypedScratchContentIsPersistedWithoutClosingTheApp()
     {
