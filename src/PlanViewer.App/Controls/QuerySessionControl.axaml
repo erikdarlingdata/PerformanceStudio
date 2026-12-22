@@ -111,7 +111,7 @@
                         <ComboBox x:Name="DatabaseBox" Width="180" Height="28" FontSize="12"
                                   IsEnabled="False" PlaceholderText="Database"
                                   SelectionChanged="Database_SelectionChanged"/>
-                        <Border Classes="separator"/>
+                        <Border x:Name="ExecuteGroupSeparator" Classes="separator"/>
                         <Button x:Name="ExecuteButton" Content="Actual Plan" Click="Execute_Click"
                                 Height="28" Padding="7,0" FontSize="12" IsEnabled="False"
                                 Theme="{StaticResource AppButton}"

@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 
 namespace PlanViewer.App.Controls;
 
@@ -132,6 +133,10 @@ public partial class QuerySessionControl : UserControl
            below for a removal that changed nothing. */
         if (index < 0)
             return;
+
+        // The header (its close button) and the content both go.
+        RefocusAfter(tab.IsKeyboardFocusWithin
+            || (tab.Content as InputElement)?.IsKeyboardFocusWithin == true);
 
         SubTabControl.Items.Remove(tab);
 

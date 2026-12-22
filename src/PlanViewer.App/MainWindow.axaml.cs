@@ -94,7 +94,11 @@ public partial class MainWindow : Window
         AddHandler(DragDrop.DragOverEvent, OnDragOver);
 
         // Track tab changes to update empty overlay
-        MainTabControl.SelectionChanged += (_, _) => UpdateEmptyOverlay();
+        MainTabControl.SelectionChanged += (_, _) =>
+        {
+            UpdateEmptyOverlay();
+            UpdateSaveQueryState();
+        };
 
         /* #447: one subscription rather than a call at each of the sixteen places that add or
            remove a tab. Compare Plans depends on how many plans exist across the WHOLE window, so
@@ -118,6 +122,7 @@ public partial class MainWindow : Window
         TabContentWatcher.Watch(MainTabControl, () =>
         {
             RefreshComparePlanAvailability();
+            UpdateSaveQueryState();
             RequestSessionPersist();
         });
 
@@ -482,6 +487,10 @@ public partial class MainWindow : Window
 
         base.OnClosed(e);
     }
+
+    /* Only a query tab has text to save. Ctrl+S elsewhere finds none and does nothing. */
+    private void UpdateSaveQueryState() =>
+        SaveQueryMenuItem.IsEnabled = MainTabControl.SelectedItem is TabItem { Content: QuerySessionControl };
 
     private void UpdateEmptyOverlay()
     {
@@ -1047,15 +1056,12 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (content is not DockPanel dock) return;
+        if (content is not DockPanel dock || PlanToolbarRow(dock) is not { } toolbar) return;
 
-        foreach (var toolbar in dock.Children.OfType<StackPanel>())
+        foreach (var button in toolbar.Children.OfType<Button>())
         {
-            foreach (var button in toolbar.Children.OfType<Button>())
-            {
-                if (button.Name == ComparePlansButtonState.Name)
-                    ComparePlansButtonState.Apply(button, comparable);
-            }
+            if (button.Name == ComparePlansButtonState.Name)
+                ComparePlansButtonState.Apply(button, comparable);
         }
     }
 

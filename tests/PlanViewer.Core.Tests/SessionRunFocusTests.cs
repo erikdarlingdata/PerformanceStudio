@@ -148,7 +148,7 @@ public partial class SessionPlanOriginTests
         WithSession(session =>
         {
             var answer = StartRunFromTheEditor(session);
-            SessionHarness.EditorSegment(session).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            SessionHarness.EditorSegment(session).IsChecked = true;
             Dispatcher.UIThread.RunJobs();
             session.FindControl<TextEditor>("QueryEditor")!.TextArea.Focus();
 
@@ -164,7 +164,7 @@ public partial class SessionPlanOriginTests
         WithSession(session =>
         {
             var first = SessionHarness.OpenPlanDocuments(session).Single();
-            SessionHarness.EditorSegment(session).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            SessionHarness.EditorSegment(session).IsChecked = true;
             Dispatcher.UIThread.RunJobs();
             var answer = StartRunFromTheEditor(session);
             SessionHarness.Strip(session).SelectedItem = first;

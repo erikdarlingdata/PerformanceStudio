@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using AvaloniaEdit;
@@ -109,6 +110,8 @@ public partial class QuerySessionControl : UserControl
 
         AddDocument(loadingTab);
         SelectDocument(loadingTab);
+        // The panel is not in the tree until layout runs, and Focus does nothing before that.
+        UpdateLayout();
         progress.Root.Focus();
 
         try
@@ -128,8 +131,8 @@ public partial class QuerySessionControl : UserControl
 
             if (string.IsNullOrEmpty(planXml))
             {
-                progress.ShowOutcome($"No plan returned ({sw.Elapsed.TotalSeconds:F1}s)."
-                    + (_rolledBackRun == ct ? " " + ActualPlanExecutor.OpenTransactionRolledBack : ""));
+                EndInPanel(progress, () => progress.ShowOutcome($"No plan returned ({sw.Elapsed.TotalSeconds:F1}s)."
+                    + (_rolledBackRun == ct ? " " + ActualPlanExecutor.OpenTransactionRolledBack : "")));
                 return;
             }
 
@@ -155,7 +158,7 @@ public partial class QuerySessionControl : UserControl
         }
         catch (Exception ex)
         {
-            progress.ShowFailure(ex.Message);
+            EndInPanel(progress, () => progress.ShowFailure(ex.Message));
         }
     }
 
@@ -182,7 +185,9 @@ public partial class QuerySessionControl : UserControl
         AttachPlanMetadata(viewer);
         viewer.OpenInEditorRequested += OnOpenInEditorRequested;
         viewer.LoadPlan(planXml, tabLabel, queryText);
+        var held = (planTab.Content as InputElement)?.IsKeyboardFocusWithin == true;
         planTab.Content = viewer;
+        RefocusAfter(held);
 
         /* The content swap above changes no selection, so SelectionChanged never fires and the
            button row never hears that a plan arrived: Copy Repro and Run Repro stayed dead after
@@ -283,6 +288,8 @@ public partial class QuerySessionControl : UserControl
 
         AddDocument(loadingTab);
         SelectDocument(loadingTab);
+        // The panel is not in the tree until layout runs, and Focus does nothing before that.
+        UpdateLayout();
         progress.Root.Focus();
 
         try
@@ -298,8 +305,8 @@ public partial class QuerySessionControl : UserControl
 
             if (string.IsNullOrEmpty(actualPlanXml))
             {
-                progress.ShowOutcome($"No actual plan returned ({sw.Elapsed.TotalSeconds:F1}s)."
-                    + (_rolledBackRun == ct ? " " + ActualPlanExecutor.OpenTransactionRolledBack : ""));
+                EndInPanel(progress, () => progress.ShowOutcome($"No actual plan returned ({sw.Elapsed.TotalSeconds:F1}s)."
+                    + (_rolledBackRun == ct ? " " + ActualPlanExecutor.OpenTransactionRolledBack : "")));
                 return;
             }
 
@@ -317,7 +324,7 @@ public partial class QuerySessionControl : UserControl
         }
         catch (Exception ex)
         {
-            progress.ShowFailure(ex.Message);
+            EndInPanel(progress, () => progress.ShowFailure(ex.Message));
         }
         finally
         {

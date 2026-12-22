@@ -107,7 +107,9 @@
                     Theme="{StaticResource AppButton}"/>
             <ScrollViewer x:Name="StatusScroll" Grid.Column="1" MaxHeight="64" VerticalAlignment="Center"
                           HorizontalScrollBarVisibility="Disabled" AllowAutoHide="False">
+                <!-- Hidden while empty, so that Tab does not stop on nothing. -->
                 <SelectableTextBlock x:Name="StatusText" FontSize="12" TextWrapping="Wrap"
+                                     IsVisible="{Binding $self.Text, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                                      Foreground="{DynamicResource ForegroundBrush}"/>
             </ScrollViewer>
         </Grid>
