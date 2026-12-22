@@ -13,7 +13,7 @@ SELECT c = COUNT_BIG(*), r = MAX(u.Reputation)  FROM dbo.Badges AS b  JOIN dbo.U
   Logical reads:      60,169 -> 60,169  (0.0% more)
   Memory grant:       12.7 MB -> 12.7 MB  (0.0% more)
   DOP:                8 -> 8
-  Warnings:           2 -> 2  (no change)
+  Warnings:           1 -> 1  (no change)
   Missing indexes:    1 -> 1  (no change)
 
   Wait stats:
@@ -37,6 +37,7 @@ SELECT E.EmployeeID, O.OrderID, O.OrderDate, O.CustomerID FROM dbo.Employees AS 
   Estimated cost:     0.9988 -> 0.9988  (0.0% costlier)
   Estimated rows:     200 -> 200  (0.0% more)
   DOP:                1 -> 1
+  Warnings:           2 -> 2  (no change)
 
 
 ##### case_predicate_plan.sqlplan vs case_predicate_plan.sqlplan
@@ -54,7 +55,7 @@ SELECT [u].* FROM [dbo].[Users] [u] WHERE [u].[DisplayName]=case when getdate()<
   Logical reads:      89,696 -> 89,696  (0.0% more)
   Memory grant:       0.3 MB -> 0.3 MB  (0.0% more)
   DOP:                8 -> 8
-  Warnings:           3 -> 3  (no change)
+  Warnings:           1 -> 1  (no change)
   Missing indexes:    1 -> 1  (no change)
 
   Wait stats:
@@ -92,6 +93,7 @@ select * from dbo . Orders where @0 = year ( OrderDate )
 
   Estimated cost:     5 -> 5  (0.0% costlier)
   Estimated rows:     1,000 -> 1,000  (0.0% more)
+  Warnings:           1 -> 1  (no change)
 
 
 ##### convert_implicit_parameter_side_plan.sqlplan vs convert_implicit_parameter_side_plan.sqlplan
@@ -108,6 +110,7 @@ select * from dbo . IB03_GARANZ IB03 where UNIV_SEZIONI = 1
   CPU time:           2ms -> 2ms  (0.0% slower)
   Logical reads:      481 -> 481  (0.0% more)
   DOP:                1 -> 1
+  Warnings:           1 -> 1  (no change)
 
 
 ##### convert_implicit_plan.sqlplan vs convert_implicit_plan.sqlplan
@@ -124,7 +127,7 @@ SELECT      *  FROM dbo.UsersBad AS ub  WHERE ub.DisplayName = N'Jon Skeet'
   CPU time:           215ms -> 215ms  (0.0% slower)
   Logical reads:      7,224 -> 7,224  (0.0% more)
   DOP:                1 -> 1
-  Warnings:           3 -> 3  (no change)
+  Warnings:           7 -> 7  (no change)
 
 
 ##### cte_multi_ref_plan.sqlplan vs cte_multi_ref_plan.sqlplan
@@ -141,7 +144,7 @@ WITH TopUsers AS (     SELECT TOP (100) Id, DisplayName, Reputation     FROM dbo
   CPU time:           1.1s -> 1.1s  (0.0% slower)
   Logical reads:      178,055 -> 178,055  (0.0% more)
   Memory grant:       1.0 MB -> 1.0 MB  (0.0% more)
-  Warnings:           3 -> 3  (no change)
+  Warnings:           5 -> 5  (no change)
 
   Wait stats:
     Plan A:
@@ -168,7 +171,7 @@ SELECT --TOP (40)      u.Id,      u.DisplayName,      b.*  FROM dbo.Users AS u  
   Logical reads:      139,250 -> 139,250  (0.0% more)
   Memory grant:       5.4 MB -> 5.4 MB  (0.0% more)
   DOP:                8 -> 8
-  Warnings:           5 -> 5  (no change)
+  Warnings:           3 -> 3  (no change)
   Missing indexes:    1 -> 1  (no change)
 
   Wait stats:
@@ -201,12 +204,14 @@ BEGIN             SELECT TOP ( 5000 )                  @bmax = [Sequence]       
 
   Estimated cost:     0.0217 -> 0.0217  (0.0% costlier)
   Estimated rows:     5,000 -> 5,000  (0.0% more)
+  Warnings:           1 -> 1  (no change)
 
 --- Statement 3 ---
 ;             UPDATE  R          SET     ID = NEWID()          FROM    dbo.RealBigTest R          WHERE   R.[Sequence] > @hkey                  AND R.[Sequence] <= @bmax
 
   Estimated cost:     135,408 -> 135,408  (0.0% costlier)
   Estimated rows:     12,323,800 -> 12,323,800  (0.0% more)
+  Warnings:           2 -> 2  (no change)
 
 --- Statement 4 ---
 DECLARE @hkey BIGINT = -1 ,      @bmax BIGINT,   @cur VARCHAR(20)
@@ -282,6 +287,7 @@ SELECT * FROM dbo.Test ORDER BY Col1
   CPU time:           50.0s -> 50.0s  (0.0% slower)
   Memory grant:       4.0 MB -> 4.0 MB  (0.0% more)
   DOP:                8 -> 8
+  Warnings:           2 -> 2  (no change)
 
 
 ##### exec_stored_procedure_plan.sqlplan vs exec_stored_procedure_plan.sqlplan
@@ -294,26 +300,28 @@ SELECT COUNT_BIG(*) FROM dbo.Orders WHERE Code = N'123'
 
   Estimated cost:     0.2696 -> 0.2696  (0.0% costlier)
   Estimated rows:     1 -> 1  (0.0% more)
+  Warnings:           1 -> 1  (no change)
 
 --- Statement 2 ---
 ;      /* a scan with a residual predicate */     SELECT TOP (10) * FROM dbo.Orders WHERE Amount > 0.5 ORDER BY Amount DESC
 
   Estimated cost:     1.589 -> 1.589  (0.0% costlier)
   Estimated rows:     10 -> 10  (0.0% more)
+  Warnings:           1 -> 1  (no change)
 
 --- Statement 3 ---
 ;      /* a table variable, which the analyzer flags */     DECLARE @t table (Id int);     INSERT @t (Id) SELECT TOP (100) Id FROM dbo.Orders
 
   Estimated cost:     0.0147 -> 0.0147  (0.0% costlier)
   Estimated rows:     100 -> 100  (0.0% more)
-  Warnings:           1 -> 1  (no change)
+  Warnings:           3 -> 3  (no change)
 
 --- Statement 4 ---
 ;      SELECT o.Id FROM dbo.Orders o JOIN @t t ON t.Id = o.Id
 
   Estimated cost:     0.0066 -> 0.0066  (0.0% costlier)
   Estimated rows:     1 -> 1  (0.0% more)
-  Warnings:           1 -> 1  (no change)
+  Warnings:           2 -> 2  (no change)
 
 --- Statement 5 ---
 EXEC dbo.ReproProc @code = N'123'
@@ -347,6 +355,7 @@ SELECT * FROM dbo.Users WHERE DisplayName = @d
 
   Estimated cost:     5 -> 5  (0.0% costlier)
   Estimated rows:     1,000 -> 1,000  (0.0% more)
+  Warnings:           2 -> 2  (no change)
 
 
 ##### in_list_dynamic_seek_plan.sqlplan vs in_list_dynamic_seek_plan.sqlplan
@@ -379,7 +388,7 @@ SELECT COUNT(*) FROM dbo.Posts AS p WHERE ISNULL(p.LastEditorDisplayName, '') = 
   CPU time:           5.7s -> 5.7s  (0.0% slower)
   Logical reads:      4,181,158 -> 4,181,158  (0.0% more)
   Physical reads:     404 -> 404  (0.0% more)
-  Warnings:           4 -> 4  (no change)
+  Warnings:           2 -> 2  (no change)
 
   Wait stats:
     Plan A:
@@ -409,7 +418,7 @@ SELECT       u.Id,       MaxScore = MAX(p.Score)  FROM dbo.Users AS u  JOIN dbo.
   Physical reads:     107,624 -> 107,624  (0.0% more)
   Memory grant:       451.8 MB -> 451.8 MB  (0.0% more)
   DOP:                8 -> 8
-  Warnings:           8 -> 8  (no change)
+  Warnings:           6 -> 6  (no change)
 
   Wait stats:
     Plan A:
@@ -448,6 +457,7 @@ SELECT o.Id, t.Id FROM dbo.O AS o JOIN dbo.T AS t ON t.A = o.X + 1 OR t.A = o.Y 
   Logical reads:      804 -> 804  (0.0% more)
   Memory grant:       1.0 MB -> 1.0 MB  (0.0% more)
   DOP:                1 -> 1
+  Warnings:           1 -> 1  (no change)
 
 
 ##### join_or_mixed_parameter_plan.sqlplan vs join_or_mixed_parameter_plan.sqlplan
@@ -465,6 +475,7 @@ SELECT o.Id, t.Id FROM dbo.O AS o JOIN dbo.T AS t ON t.A = o.X OR t.A = 5
   Logical reads:      800 -> 800  (0.0% more)
   Memory grant:       1.0 MB -> 1.0 MB  (0.0% more)
   DOP:                1 -> 1
+  Warnings:           1 -> 1  (no change)
 
 
 ##### key_lookup_plan.sqlplan vs key_lookup_plan.sqlplan
@@ -479,6 +490,7 @@ SELECT [u].* FROM [dbo].[Users] [u] WHERE [u].[Reputation]=942 AND [u].[DisplayN
   Estimated rows:     1 -> 1  (0.0% more)
   Logical reads:      322 -> 322  (0.0% more)
   DOP:                1 -> 1
+  Warnings:           1 -> 1  (no change)
 
 
 ##### lazy_spool_plan.sqlplan vs lazy_spool_plan.sqlplan
@@ -496,7 +508,7 @@ SELECT p.Id, b.Id     FROM dbo.Posts AS p     CROSS APPLY (         SELECT TOP (
   Logical reads:      59,739,832 -> 59,739,832  (0.0% more)
   Physical reads:     1 -> 1  (0.0% more)
   Memory grant:       1.0 MB -> 1.0 MB  (0.0% more)
-  Warnings:           6 -> 6  (no change)
+  Warnings:           4 -> 4  (no change)
 
   Wait stats:
     Plan A:
@@ -556,7 +568,7 @@ SELECT COUNT(*) FROM dbo.Posts WHERE CreationDate >= '2013-01-01 00:00:00.000'
   Logical reads:      4,226,624 -> 4,226,624  (0.0% more)
   Memory grant:       24.2 MB -> 24.2 MB  (0.0% more)
   DOP:                8 -> 8
-  Warnings:           6 -> 6  (no change)
+  Warnings:           2 -> 2  (no change)
   Missing indexes:    1 -> 1  (no change)
 
   Wait stats:
@@ -618,7 +630,7 @@ SELECT      u.DisplayName,      p.Score      , p.Title      , p.Tags      , p.Bo
   Logical reads:      4,229,245 -> 4,229,245  (0.0% more)
   Memory grant:       10,597.0 MB -> 10,597.0 MB  (0.0% more)
   DOP:                8 -> 8
-  Warnings:           13 -> 13  (no change)
+  Warnings:           7 -> 7  (no change)
   Missing indexes:    1 -> 1  (no change)
 
   Wait stats:
@@ -662,7 +674,7 @@ SELECT      c = COUNT_BIG(*)  FROM dbo.Votes AS v  WHERE v.CreationDate >= @date
   Logical reads:      51,219 -> 51,219  (0.0% more)
   Memory grant:       3.0 MB -> 3.0 MB  (0.0% more)
   DOP:                1 -> 1
-  Warnings:           1 -> 1  (no change)
+  Warnings:           2 -> 2  (no change)
 
   Wait stats:
     Plan A:
@@ -686,7 +698,7 @@ SELECT TOP (1)      c.Id  FROM dbo.Posts AS p  JOIN dbo.Comments AS c    ON p.Ow
   CPU time:           2ms -> 2ms  (0.0% slower)
   Logical reads:      786 -> 786  (0.0% more)
   DOP:                1 -> 1
-  Warnings:           1 -> 1  (no change)
+  Warnings:           3 -> 3  (no change)
   Missing indexes:    2 -> 2  (no change)
 
 
@@ -764,7 +776,7 @@ SELECT COUNT(*) FROM dbo.Posts WHERE YEAR(CreationDate) = 2013
   Logical reads:      4,226,624 -> 4,226,624  (0.0% more)
   Memory grant:       24.2 MB -> 24.2 MB  (0.0% more)
   DOP:                8 -> 8
-  Warnings:           5 -> 5  (no change)
+  Warnings:           1 -> 1  (no change)
 
   Wait stats:
     Plan A:
@@ -792,7 +804,7 @@ SELECT * FROM dbo.Users WHERE Reputation > @rep OPTION (OPTIMIZE FOR UNKNOWN)
 
   Estimated cost:     1 -> 1  (0.0% costlier)
   Estimated rows:     1,000 -> 1,000  (0.0% more)
-  Warnings:           1 -> 1  (no change)
+  Warnings:           2 -> 2  (no change)
 
 
 ##### outer_reference_function_aliased_plan.sqlplan vs outer_reference_function_aliased_plan.sqlplan
@@ -807,6 +819,7 @@ SELECT o.a, i.X FROM dbo.O AS o CROSS APPLY (SELECT TOP (1) i.X FROM dbo.I AS i 
   Estimated rows:     3 -> 3  (0.0% more)
   Logical reads:      4 -> 4  (0.0% more)
   DOP:                1 -> 1
+  Warnings:           1 -> 1  (no change)
 
 
 ##### outer_reference_function_on_scanned_column_plan.sqlplan vs outer_reference_function_on_scanned_column_plan.sqlplan
@@ -821,6 +834,7 @@ SELECT o.a, i.X FROM dbo.O AS o CROSS APPLY (SELECT TOP (1) i.X FROM dbo.I AS i 
   Estimated rows:     3 -> 3  (0.0% more)
   Logical reads:      4 -> 4  (0.0% more)
   DOP:                1 -> 1
+  Warnings:           2 -> 2  (no change)
 
 
 ##### outer_reference_function_self_join_plan.sqlplan vs outer_reference_function_self_join_plan.sqlplan
@@ -835,6 +849,7 @@ SELECT i1.X, x.X FROM dbo.I AS i1 CROSS APPLY (SELECT TOP (1) i2.X FROM dbo.I AS
   Estimated rows:     2 -> 2  (0.0% more)
   Logical reads:      3 -> 3  (0.0% more)
   DOP:                1 -> 1
+  Warnings:           1 -> 1  (no change)
 
 
 ##### outer_reference_function_unaliased_plan.sqlplan vs outer_reference_function_unaliased_plan.sqlplan
@@ -849,6 +864,7 @@ SELECT O.a, x.X FROM dbo.O CROSS APPLY (SELECT TOP (1) I.X FROM dbo.I WHERE I.X 
   Estimated rows:     3 -> 3  (0.0% more)
   Logical reads:      4 -> 4  (0.0% more)
   DOP:                1 -> 1
+  Warnings:           1 -> 1  (no change)
 
 
 ##### outer_reference_implicit_conversion_plan.sqlplan vs outer_reference_implicit_conversion_plan.sqlplan
@@ -863,6 +879,7 @@ SELECT o.a, i.X FROM dbo.O AS o CROSS APPLY (SELECT TOP (1) i.X FROM dbo.I AS i 
   Estimated rows:     3 -> 3  (0.0% more)
   Logical reads:      4 -> 4  (0.0% more)
   DOP:                1 -> 1
+  Warnings:           1 -> 1  (no change)
 
 
 ##### outer_reference_isnull_plan.sqlplan vs outer_reference_isnull_plan.sqlplan
@@ -877,6 +894,7 @@ SELECT o.a, i.X FROM dbo.O AS o CROSS APPLY (SELECT TOP (1) i.X FROM dbo.I AS i 
   Estimated rows:     3 -> 3  (0.0% more)
   Logical reads:      4 -> 4  (0.0% more)
   DOP:                1 -> 1
+  Warnings:           1 -> 1  (no change)
 
 
 ##### outer_reference_outer_side_scan_plan.sqlplan vs outer_reference_outer_side_scan_plan.sqlplan
@@ -891,7 +909,7 @@ SELECT A, x.Y FROM @a CROSS APPLY (SELECT TOP (1) Y FROM @b WHERE Y = A) AS x WH
   Estimated rows:     2 -> 2  (0.0% more)
   Logical reads:      2 -> 2  (0.0% more)
   DOP:                1 -> 1
-  Warnings:           1 -> 1  (no change)
+  Warnings:           3 -> 3  (no change)
 
 
 ##### outer_reference_self_join_unaliased_inner_plan.sqlplan vs outer_reference_self_join_unaliased_inner_plan.sqlplan
@@ -906,6 +924,7 @@ SELECT i1.X, x.X FROM dbo.I AS i1 CROSS APPLY (SELECT TOP (1) I.X FROM dbo.I WHE
   Estimated rows:     3 -> 3  (0.0% more)
   Logical reads:      4 -> 4  (0.0% more)
   DOP:                1 -> 1
+  Warnings:           1 -> 1  (no change)
 
 
 ##### outer_reference_table_variable_aliased_plan.sqlplan vs outer_reference_table_variable_aliased_plan.sqlplan
@@ -920,7 +939,7 @@ SELECT a.A, x.Y FROM @a AS a CROSS APPLY (SELECT TOP (1) b.Y FROM @b AS b WHERE 
   Estimated rows:     3 -> 3  (0.0% more)
   Logical reads:      4 -> 4  (0.0% more)
   DOP:                1 -> 1
-  Warnings:           1 -> 1  (no change)
+  Warnings:           2 -> 2  (no change)
 
 
 ##### outer_reference_table_variable_unaliased_plan.sqlplan vs outer_reference_table_variable_unaliased_plan.sqlplan
@@ -935,7 +954,7 @@ SELECT A, x.Y FROM @a CROSS APPLY (SELECT TOP (1) Y FROM @b WHERE Y = ABS(A)) AS
   Estimated rows:     3 -> 3  (0.0% more)
   Logical reads:      4 -> 4  (0.0% more)
   DOP:                1 -> 1
-  Warnings:           1 -> 1  (no change)
+  Warnings:           2 -> 2  (no change)
 
 
 ##### outer_reference_temp_table_plan.sqlplan vs outer_reference_temp_table_plan.sqlplan
@@ -950,6 +969,7 @@ SELECT #t.a, x.X FROM #t CROSS APPLY (SELECT TOP (1) #u.X FROM #u WHERE #u.X = A
   Estimated rows:     3 -> 3  (0.0% more)
   Logical reads:      4 -> 4  (0.0% more)
   DOP:                1 -> 1
+  Warnings:           1 -> 1  (no change)
 
 
 ##### parallel-skew.sqlplan vs parallel-skew.sqlplan
@@ -967,7 +987,7 @@ SELECT   p.*      FROM     dbo.Posts AS p      JOIN     dbo.Votes AS v          
   Logical reads:      4,947,424 -> 4,947,424  (0.0% more)
   Memory grant:       360.2 MB -> 360.2 MB  (0.0% more)
   DOP:                4 -> 4
-  Warnings:           11 -> 11  (no change)
+  Warnings:           9 -> 9  (no change)
   Missing indexes:    1 -> 1  (no change)
 
   Wait stats:
@@ -1009,7 +1029,7 @@ SELECT 1;
   Runtime:            1.0s -> 1.0s  (0.0% slower)
   CPU time:           60ms -> 60ms  (0.0% slower)
   DOP:                2 -> 2
-  Warnings:           1 -> 1  (no change)
+  Warnings:           2 -> 2  (no change)
 
 
 ##### param-sniffing-posttypeid2.sqlplan vs param-sniffing-posttypeid2.sqlplan
@@ -1028,7 +1048,7 @@ SELECT          UserId =               ISNULL(v.UserId, 0),          Votes2013 =
   Physical reads:     113,689 -> 113,689  (0.0% more)
   Memory grant:       28.9 MB -> 28.9 MB  (0.0% more)
   DOP:                1 -> 1
-  Warnings:           2 -> 2  (no change)
+  Warnings:           7 -> 7  (no change)
 
   Wait stats:
     Plan A:
@@ -1056,7 +1076,7 @@ SELECT      p.*  FROM dbo.Posts AS p  WHERE p.OwnerUserId = 22656      ORDER BY 
   Physical reads:     181 -> 181  (0.0% more)
   Memory grant:       172.1 MB -> 172.1 MB  (0.0% more)
   DOP:                1 -> 1
-  Warnings:           4 -> 4  (no change)
+  Warnings:           1 -> 1  (no change)
 
   Wait stats:
     Plan A:
@@ -1082,6 +1102,7 @@ SELECT * FROM dbo.HeapTable WHERE col1 = 42
 
   Estimated cost:     5 -> 5  (0.0% costlier)
   Estimated rows:     100 -> 100  (0.0% more)
+  Warnings:           1 -> 1  (no change)
 
 
 ##### row-count-spool-slow.sqlplan vs row-count-spool-slow.sqlplan
@@ -1100,7 +1121,7 @@ SELECT COUNT(*)  FROM #NewUsers AS nu  WHERE nu.UserId NOT IN (SELECT ou.UserId 
   Physical reads:     18 -> 18  (0.0% more)
   Memory grant:       257.0 MB -> 257.0 MB  (0.0% more)
   DOP:                6 -> 6
-  Warnings:           7 -> 7  (no change)
+  Warnings:           5 -> 5  (no change)
   Missing indexes:    1 -> 1  (no change)
 
   Wait stats:
@@ -1133,6 +1154,7 @@ SELECT TOP (1) * FROM dbo.Users u JOIN dbo.Posts p ON p.OwnerUserId = u.Id
 
   Estimated cost:     10 -> 10  (0.0% costlier)
   Estimated rows:     1 -> 1  (0.0% more)
+  Warnings:           1 -> 1  (no change)
 
 
 ##### scan_gate_plan.sqlplan vs scan_gate_plan.sqlplan
@@ -1176,7 +1198,7 @@ SELECT      flat_date =          DATEFROMPARTS          (              DATEPART(
   Logical reads:      41,340,356 -> 41,340,356  (0.0% more)
   Memory grant:       929.4 MB -> 929.4 MB  (0.0% more)
   DOP:                8 -> 8
-  Warnings:           4 -> 4  (no change)
+  Warnings:           8 -> 8  (no change)
 
   Wait stats:
     Plan A:
@@ -1207,7 +1229,7 @@ SELECT       p.Id,      p.Score,      v.VoteTypeId  FROM dbo.Posts AS p  CROSS A
   Logical reads:      133,228,207 -> 133,228,207  (0.0% more)
   Memory grant:       0.1 MB -> 0.1 MB  (0.0% more)
   DOP:                8 -> 8
-  Warnings:           2 -> 2  (no change)
+  Warnings:           3 -> 3  (no change)
 
   Wait stats:
     Plan A:
@@ -1234,7 +1256,7 @@ SELECT      u.DisplayName,      p.Score      , p.Title      , p.Tags      , p.Bo
   Logical reads:      4,229,245 -> 4,229,245  (0.0% more)
   Memory grant:       10,597.0 MB -> 10,597.0 MB  (0.0% more)
   DOP:                8 -> 8
-  Warnings:           12 -> 12  (no change)
+  Warnings:           6 -> 6  (no change)
   Missing indexes:    1 -> 1  (no change)
 
   Wait stats:
@@ -1273,6 +1295,7 @@ SELECT o.OrderId FROM dbo.Orders AS o JOIN #orders AS t ON t.OrderId = o.OrderId
 
   Estimated cost:     0.5 -> 0.5  (0.0% costlier)
   Estimated rows:     10 -> 10  (0.0% more)
+  Warnings:           1 -> 1  (no change)
 
 --- Statement 2 ---
 SELECT COUNT(*) FROM dbo.Orders
@@ -1297,7 +1320,7 @@ SELECT v.X FROM @tv AS v WHERE ABS(v.X) = 1
   Estimated rows:     1 -> 1  (0.0% more)
   Logical reads:      1 -> 1  (0.0% more)
   DOP:                1 -> 1
-  Warnings:           1 -> 1  (no change)
+  Warnings:           2 -> 2  (no change)
 
 
 ##### table_variable_implicit_conversion_plan.sqlplan vs table_variable_implicit_conversion_plan.sqlplan
@@ -1312,7 +1335,7 @@ SELECT X FROM @tv WHERE S = N'a'
   Estimated rows:     1 -> 1  (0.0% more)
   Logical reads:      1 -> 1  (0.0% more)
   DOP:                1 -> 1
-  Warnings:           1 -> 1  (no change)
+  Warnings:           2 -> 2  (no change)
 
 
 ##### table_variable_plan.sqlplan vs table_variable_plan.sqlplan
@@ -1344,7 +1367,7 @@ SELECT X FROM @tv WHERE ABS(X) = 1
   CPU time:           21ms -> 21ms  (0.0% slower)
   Logical reads:      1 -> 1  (0.0% more)
   DOP:                1 -> 1
-  Warnings:           1 -> 1  (no change)
+  Warnings:           2 -> 2  (no change)
 
 
 ##### top_above_scan_plan.sqlplan vs top_above_scan_plan.sqlplan
@@ -1361,7 +1384,7 @@ SELECT TOP (1)      p.Id  FROM dbo.Posts AS p  WHERE NOT EXISTS  (      SELECT  
   CPU time:           5.1s -> 5.1s  (0.0% slower)
   Logical reads:      88,341 -> 88,341  (0.0% more)
   DOP:                1 -> 1
-  Warnings:           1 -> 1  (no change)
+  Warnings:           3 -> 3  (no change)
   Missing indexes:    1 -> 1  (no change)
 
   Wait stats:
@@ -1400,6 +1423,7 @@ SELECT * FROM dbo.GetTopPosts(10)
   CPU time:           1ms -> 1ms  (0.0% slower)
   Logical reads:      1 -> 1  (0.0% more)
   DOP:                1 -> 1
+  Warnings:           1 -> 1  (no change)
 
 
 ##### udf_plan.sqlplan vs udf_plan.sqlplan
@@ -1416,7 +1440,7 @@ SELECT      u.Id,      u.DisplayName,      u.Reputation,      LastBadge =       
   CPU time:           2.9s -> 2.9s  (0.0% slower)
   Logical reads:      125,537 -> 125,537  (0.0% more)
   Memory grant:       2.2 MB -> 2.2 MB  (0.0% more)
-  Warnings:           4 -> 4  (no change)
+  Warnings:           3 -> 3  (no change)
   Missing indexes:    1 -> 1  (no change)
 
   Wait stats:
@@ -1446,13 +1470,15 @@ SELECT c = COUNT_BIG(*), r = MAX(u.Reputation)  FROM dbo.Badges AS b  JOIN dbo.U
   Logical reads:      60,169 -> N/A
   Memory grant:       12.7 MB -> N/A
   DOP:                8 -> 1
-  Warnings:           2 -> 0  (2 resolved)
+  Warnings:           1 -> 2  (1 new)
   Missing indexes:    1 -> 0  (1 resolved)
 
   Wait stats:
     Plan A:
       - CXSYNC_PORT 114ms
       - HTREPARTITION 52ms
+
+    Plan B: not measured
 
 
 ##### capped-key-lookup-cost.sqlplan vs case_predicate_plan.sqlplan
@@ -1472,10 +1498,12 @@ SELECT E.EmployeeID, O.OrderID, O.OrderDate, O.CustomerID FROM dbo.Employees AS 
   Logical reads:      N/A -> 89,696
   Memory grant:       N/A -> 0.3 MB
   DOP:                1 -> 8
-  Warnings:           0 -> 3  (3 new)
+  Warnings:           2 -> 1  (1 resolved)
   Missing indexes:    0 -> 1  (1 new)
 
   Wait stats:
+    Plan A: not measured
+
     Plan B:
       - CXSYNC_PORT 2ms
       - SOS_SCHEDULER_YIELD 1ms
@@ -1499,7 +1527,7 @@ SELECT [u].* FROM [dbo].[Users] [u] WHERE [u].[DisplayName]=case when getdate()<
   Logical reads:      89,696 -> N/A
   Memory grant:       0.3 MB -> N/A
   DOP:                8 -> 0
-  Warnings:           3 -> 1  (2 resolved)
+  Warnings:           1 -> 1  (no change)
   Missing indexes:    1 -> 0  (1 resolved)
 
   Wait stats:
@@ -1507,6 +1535,8 @@ SELECT [u].* FROM [dbo].[Users] [u] WHERE [u].[DisplayName]=case when getdate()<
       - CXSYNC_PORT 2ms
       - SOS_SCHEDULER_YIELD 1ms
       - LATCH_EX 1ms
+
+    Plan B: not measured
 
 
 ##### compile_memory_exceeded_plan.sqlplan vs convert_implicit_masking_function_plan.sqlplan
@@ -1519,7 +1549,7 @@ SELECT @job_name = name,             @owner_sid = owner_sid      FROM msdb.dbo.s
 
   Estimated cost:     0.0066 -> 5  (9,999% costlier)
   Estimated rows:     2 -> 1,000  (9,999% more)
-  Warnings:           1 -> 0  (1 resolved)
+  Warnings:           1 -> 1  (no change)
 
 
 ##### convert_implicit_masking_function_plan.sqlplan vs convert_implicit_parameter_side_plan.sqlplan
@@ -1538,6 +1568,7 @@ select * from dbo . Orders where @0 = year ( OrderDate )
   CPU time:           N/A -> 2ms
   Logical reads:      N/A -> 481
   DOP:                0 -> 1
+  Warnings:           1 -> 1  (no change)
 
 
 ##### convert_implicit_parameter_side_plan.sqlplan vs convert_implicit_plan.sqlplan
@@ -1554,7 +1585,7 @@ select * from dbo . IB03_GARANZ IB03 where UNIV_SEZIONI = 1
   CPU time:           2ms -> 215ms  (9,999% slower)
   Logical reads:      481 -> 7,224  (1,402% more)
   DOP:                1 -> 1
-  Warnings:           0 -> 3  (3 new)
+  Warnings:           1 -> 7  (6 new)
 
 
 ##### convert_implicit_plan.sqlplan vs cte_multi_ref_plan.sqlplan
@@ -1572,7 +1603,7 @@ SELECT      *  FROM dbo.UsersBad AS ub  WHERE ub.DisplayName = N'Jon Skeet'
   Logical reads:      7,224 -> 178,055  (2,365% more)
   Memory grant:       0.0 MB -> 1.0 MB  (new)
   DOP:                1 -> 0
-  Warnings:           3 -> 3  (no change)
+  Warnings:           7 -> 5  (2 resolved)
 
   Wait stats:
     Plan B:
@@ -1595,7 +1626,7 @@ WITH TopUsers AS (     SELECT TOP (100) Id, DisplayName, Reputation     FROM dbo
   Logical reads:      178,055 -> 139,250  (21.8% fewer)
   Memory grant:       1.0 MB -> 5.4 MB  (438% more)
   DOP:                0 -> 8
-  Warnings:           3 -> 5  (2 new)
+  Warnings:           5 -> 3  (2 resolved)
   Missing indexes:    0 -> 1  (1 new)
 
   Wait stats:
@@ -1620,14 +1651,14 @@ Note: Plan B is an estimated plan. Runtime metrics only available for the actual
 --- Statement 1 ---
 SELECT --TOP (40)      u.Id,      u.DisplayName,      b.*  FROM dbo.Users AS u  CROSS APPLY  (      SELECT TOP (1)          b.Name      FROM dbo.Badges AS b      WHERE b.UserId = u.Id      ORDER BY          u.Id DESC  ) AS b  WHERE u.Reputation > 100000  ORDER BY      u.Reputation DESC,      u.Id DESC
 
-  Estimated cost:     549.213 -> 0  (eliminated)
-  Estimated rows:     2,983 -> 0  (eliminated)
+  Estimated cost:     549.213 -> 0.0217  (99.9% cheaper)
+  Estimated rows:     2,983 -> 5,000  (67.6% more)
   Runtime:            17.6s -> N/A
   CPU time:           17.1s -> N/A
   Logical reads:      139,250 -> N/A
   Memory grant:       5.4 MB -> N/A
   DOP:                8 -> 0
-  Warnings:           5 -> 0  (5 resolved)
+  Warnings:           3 -> 1  (2 resolved)
   Missing indexes:    1 -> 0  (1 resolved)
 
   Wait stats:
@@ -1637,16 +1668,18 @@ SELECT --TOP (40)      u.Id,      u.DisplayName,      b.*  FROM dbo.Users AS u  
       - CXSYNC_PORT 41ms
       - MEMORY_ALLOCATION_EXT 9ms
 
+    Plan B: not measured
+
 --- Statement 2 (only in Plan B) ---
-SET NOCOUNT ON
+DECLARE @hkey BIGINT = -1 ,      @bmax BIGINT,   @cur VARCHAR(20)
   (no comparison available)
 
 --- Statement 3 (only in Plan B) ---
-WHILE (  SELECT dm.[avg_fragmentation_in_percent]  FROM sys.indexes i  INNER JOIN sys.dm_db_index_physical_stats (DB_ID(), NULL, NULL, NULL, 'LIMITED') dm  ON i.[object_id] = dm.[object_id]  AND i.[index_id] = dm.[index_id]  WHERE OBJECT_NAME(dm.[object_id]) = 'RealBigTest'  AND dm.[alloc_unit_type_desc] = 'IN_ROW_DATA'  AND i.index_id = 1  ) < 99.0
+SET NOCOUNT ON
   (no comparison available)
 
 --- Statement 4 (only in Plan B) ---
-BEGIN             SELECT TOP ( 5000 )                  @bmax = [Sequence]          FROM    dbo.RealBigTest WITH ( NOLOCK )          WHERE [Sequence] > @hkey          ORDER BY Sequence
+WHILE (  SELECT dm.[avg_fragmentation_in_percent]  FROM sys.indexes i  INNER JOIN sys.dm_db_index_physical_stats (DB_ID(), NULL, NULL, NULL, 'LIMITED') dm  ON i.[object_id] = dm.[object_id]  AND i.[index_id] = dm.[index_id]  WHERE OBJECT_NAME(dm.[object_id]) = 'RealBigTest'  AND dm.[alloc_unit_type_desc] = 'IN_ROW_DATA'  AND i.index_id = 1  ) < 99.0
   (no comparison available)
 
 --- Statement 5 (only in Plan B) ---
@@ -1673,28 +1706,9 @@ Plan B: excellent-parallel-spill.sqlplan
 
 Note: Plan A is an estimated plan. Runtime metrics only available for the actual plan.
 
---- Statement 1 ---
+--- Statement 1 (only in Plan A) ---
 DECLARE @hkey BIGINT = -1 ,      @bmax BIGINT,   @cur VARCHAR(20)
-
-  Estimated cost:     0 -> 518.388  (new)
-  Estimated rows:     0 -> 1,881,930  (new)
-  Runtime:            N/A -> 3m 45s
-  CPU time:           N/A -> 2m 52s
-  Logical reads:      N/A -> 107,117
-  Memory grant:       N/A -> 7.2 MB
-  DOP:                0 -> 4
-  Warnings:           0 -> 8  (8 new)
-
-  Wait stats:
-    Plan B:
-      - CXPACKET 37m 18s
-      - PAGEIOLATCH_EX 40.8s
-      - MEMORY_ALLOCATION_EXT 871ms
-      - SOS_SCHEDULER_YIELD 552ms
-      - ASYNC_NETWORK_IO 50ms
-      - PAGEIOLATCH_SH 43ms
-      - PAGELATCH_EX 17ms
-      - PAGELATCH_UP 3ms
+  (no comparison available)
 
 --- Statement 2 (only in Plan A) ---
 SET NOCOUNT ON
@@ -1704,9 +1718,30 @@ SET NOCOUNT ON
 WHILE (  SELECT dm.[avg_fragmentation_in_percent]  FROM sys.indexes i  INNER JOIN sys.dm_db_index_physical_stats (DB_ID(), NULL, NULL, NULL, 'LIMITED') dm  ON i.[object_id] = dm.[object_id]  AND i.[index_id] = dm.[index_id]  WHERE OBJECT_NAME(dm.[object_id]) = 'RealBigTest'  AND dm.[alloc_unit_type_desc] = 'IN_ROW_DATA'  AND i.index_id = 1  ) < 99.0
   (no comparison available)
 
---- Statement 4 (only in Plan A) ---
+--- Statement 4 ---
 BEGIN             SELECT TOP ( 5000 )                  @bmax = [Sequence]          FROM    dbo.RealBigTest WITH ( NOLOCK )          WHERE [Sequence] > @hkey          ORDER BY Sequence
-  (no comparison available)
+
+  Estimated cost:     0.0217 -> 518.388  (9,999% costlier)
+  Estimated rows:     5,000 -> 1,881,930  (9,999% more)
+  Runtime:            N/A -> 3m 45s
+  CPU time:           N/A -> 2m 52s
+  Logical reads:      N/A -> 107,117
+  Memory grant:       N/A -> 7.2 MB
+  DOP:                0 -> 4
+  Warnings:           1 -> 8  (7 new)
+
+  Wait stats:
+    Plan A: not measured
+
+    Plan B:
+      - CXPACKET 37m 18s
+      - PAGEIOLATCH_EX 40.8s
+      - MEMORY_ALLOCATION_EXT 871ms
+      - SOS_SCHEDULER_YIELD 552ms
+      - ASYNC_NETWORK_IO 50ms
+      - PAGEIOLATCH_SH 43ms
+      - PAGELATCH_EX 17ms
+      - PAGELATCH_UP 3ms
 
 --- Statement 5 (only in Plan A) ---
 ;             UPDATE  R          SET     ID = NEWID()          FROM    dbo.RealBigTest R          WHERE   R.[Sequence] > @hkey                  AND R.[Sequence] <= @bmax
@@ -1740,7 +1775,7 @@ WITH precheck AS (   SELECT TOP (2147483647)              u.Id,           p.Id A
   Logical reads:      107,117 -> 0  (eliminated)
   Memory grant:       7.2 MB -> 4.0 MB  (44.8% less)
   DOP:                4 -> 8
-  Warnings:           8 -> 0  (8 resolved)
+  Warnings:           8 -> 2  (6 resolved)
 
   Wait stats:
     Plan A:
@@ -1764,19 +1799,20 @@ Note: Plan B is an estimated plan. Runtime metrics only available for the actual
 --- Statement 1 ---
 SELECT * FROM dbo.Test ORDER BY Col1
 
-  Estimated cost:     100 -> 0  (eliminated)
-  Estimated rows:     1,000,000 -> 0  (eliminated)
+  Estimated cost:     100 -> 0.2696  (99.7% cheaper)
+  Estimated rows:     1,000,000 -> 1  (99.9% fewer)
   Runtime:            1m 20s -> N/A
   CPU time:           50.0s -> N/A
   Memory grant:       4.0 MB -> N/A
   DOP:                8 -> 0
+  Warnings:           2 -> 1  (1 resolved)
 
 --- Statement 2 (only in Plan B) ---
-/* A procedure whose body carries several statements, including shapes the analyzer    would normally have plenty to say about. */ CREATE   PROCEDURE dbo.ReproProc     @code nvarchar(20) AS BEGIN     SET NOCOUNT ON;      /* nvarchar parameter against a varchar column: conversion lands on the COLUMN */
+EXEC dbo.ReproProc @code = N'123'
   (no comparison available)
 
 --- Statement 3 (only in Plan B) ---
-SELECT COUNT_BIG(*) FROM dbo.Orders WHERE Code = N'123'
+/* A procedure whose body carries several statements, including shapes the analyzer    would normally have plenty to say about. */ CREATE   PROCEDURE dbo.ReproProc     @code nvarchar(20) AS BEGIN     SET NOCOUNT ON;      /* nvarchar parameter against a varchar column: conversion lands on the COLUMN */
   (no comparison available)
 
 --- Statement 4 (only in Plan B) ---
@@ -1799,20 +1835,21 @@ Plan B: forced_parameterization_plan.sqlplan
 
 Note: Plan A is an estimated plan. Runtime metrics only available for the actual plan.
 
---- Statement 1 ---
+--- Statement 1 (only in Plan A) ---
 EXEC dbo.ReproProc @code = N'123'
-
-  Estimated cost:     0 -> 0.0135  (new)
-  Estimated rows:     0 -> 1  (new)
-  Logical reads:      N/A -> 9
+  (no comparison available)
 
 --- Statement 2 (only in Plan A) ---
 /* A procedure whose body carries several statements, including shapes the analyzer    would normally have plenty to say about. */ CREATE   PROCEDURE dbo.ReproProc     @code nvarchar(20) AS BEGIN     SET NOCOUNT ON;      /* nvarchar parameter against a varchar column: conversion lands on the COLUMN */
   (no comparison available)
 
---- Statement 3 (only in Plan A) ---
+--- Statement 3 ---
 SELECT COUNT_BIG(*) FROM dbo.Orders WHERE Code = N'123'
-  (no comparison available)
+
+  Estimated cost:     0.2696 -> 0.0135  (95.0% cheaper)
+  Estimated rows:     1 -> 1  (0.0% more)
+  Logical reads:      N/A -> 9
+  Warnings:           1 -> 0  (1 resolved)
 
 --- Statement 4 (only in Plan A) ---
 ;      /* a scan with a residual predicate */     SELECT TOP (10) * FROM dbo.Orders WHERE Amount > 0.5 ORDER BY Amount DESC
@@ -1840,6 +1877,7 @@ select COUNT(*) from [TimeCard].[Cards] as [t] where exists (select 1 from [Time
   Estimated cost:     0.0135 -> 5  (9,999% costlier)
   Estimated rows:     1 -> 1,000  (9,999% more)
   Logical reads:      9 -> N/A
+  Warnings:           0 -> 2  (2 new)
 
 
 ##### implicit_convert_seek_plan.sqlplan vs in_list_dynamic_seek_plan.sqlplan
@@ -1858,6 +1896,7 @@ SELECT * FROM dbo.Users WHERE DisplayName = @d
   CPU time:           N/A -> 6ms
   Memory grant:       N/A -> 1.0 MB
   DOP:                0 -> 1
+  Warnings:           2 -> 0  (2 resolved)
 
 
 ##### in_list_dynamic_seek_plan.sqlplan vs isnull_plan.sqlplan
@@ -1876,7 +1915,7 @@ SELECT t.Id, t.A FROM dbo.T AS t WHERE t.A IN (10, 20)
   Physical reads:     0 -> 404  (new)
   Memory grant:       1.0 MB -> 0.0 MB  (eliminated)
   DOP:                1 -> 0
-  Warnings:           0 -> 4  (4 new)
+  Warnings:           0 -> 2  (2 new)
 
   Wait stats:
     Plan B:
@@ -1901,7 +1940,7 @@ SELECT COUNT(*) FROM dbo.Posts AS p WHERE ISNULL(p.LastEditorDisplayName, '') = 
   Physical reads:     404 -> 107,624  (9,999% more)
   Memory grant:       0.0 MB -> 451.8 MB  (new)
   DOP:                0 -> 8
-  Warnings:           4 -> 8  (4 new)
+  Warnings:           2 -> 6  (4 new)
 
   Wait stats:
     Plan A:
@@ -1936,7 +1975,7 @@ SELECT       u.Id,       MaxScore = MAX(p.Score)  FROM dbo.Users AS u  JOIN dbo.
   Physical reads:     107,624 -> 0  (eliminated)
   Memory grant:       451.8 MB -> 1.0 MB  (99.8% less)
   DOP:                8 -> 1
-  Warnings:           8 -> 0  (8 resolved)
+  Warnings:           6 -> 1  (5 resolved)
 
   Wait stats:
     Plan A:
@@ -1965,6 +2004,7 @@ SELECT o.Id, t.Id FROM dbo.O AS o JOIN dbo.T AS t ON t.A = o.X + 1 OR t.A = o.Y 
   Logical reads:      804 -> 800  (0.5% fewer)
   Memory grant:       1.0 MB -> 1.0 MB  (0.0% more)
   DOP:                1 -> 1
+  Warnings:           1 -> 1  (no change)
 
 
 ##### join_or_mixed_parameter_plan.sqlplan vs key_lookup_plan.sqlplan
@@ -1982,6 +2022,7 @@ SELECT o.Id, t.Id FROM dbo.O AS o JOIN dbo.T AS t ON t.A = o.X OR t.A = 5
   Logical reads:      800 -> 322  (59.8% fewer)
   Memory grant:       1.0 MB -> 0.0 MB  (eliminated)
   DOP:                1 -> 1
+  Warnings:           1 -> 1  (no change)
 
 
 ##### key_lookup_plan.sqlplan vs lazy_spool_plan.sqlplan
@@ -2000,7 +2041,7 @@ SELECT [u].* FROM [dbo].[Users] [u] WHERE [u].[Reputation]=942 AND [u].[DisplayN
   Physical reads:     0 -> 1  (new)
   Memory grant:       0.0 MB -> 1.0 MB  (new)
   DOP:                1 -> 0
-  Warnings:           0 -> 6  (6 new)
+  Warnings:           1 -> 4  (3 new)
 
   Wait stats:
     Plan B:
@@ -2027,7 +2068,7 @@ SELECT p.Id, b.Id     FROM dbo.Posts AS p     CROSS APPLY (         SELECT TOP (
   Physical reads:     1 -> 0  (eliminated)
   Memory grant:       1.0 MB -> 0.3 MB  (73.4% less)
   DOP:                0 -> 8
-  Warnings:           6 -> 2  (4 resolved)
+  Warnings:           4 -> 2  (2 resolved)
 
   Wait stats:
     Plan A:
@@ -2057,7 +2098,7 @@ SELECT      u.*  FROM dbo.Users AS u  WHERE u.DisplayName LIKE N'%zzzzzzzzzzzzzz
   Logical reads:      89,696 -> 4,226,624  (4,612% more)
   Memory grant:       0.3 MB -> 24.2 MB  (9,009% more)
   DOP:                8 -> 8
-  Warnings:           2 -> 6  (4 new)
+  Warnings:           2 -> 2  (no change)
   Missing indexes:    0 -> 1  (1 new)
 
   Wait stats:
@@ -2088,7 +2129,7 @@ SELECT COUNT(*) FROM dbo.Posts WHERE CreationDate >= '2013-01-01 00:00:00.000'
   Logical reads:      4,226,624 -> 11,290,589  (167% more)
   Memory grant:       24.2 MB -> 5,160.8 MB  (9,999% more)
   DOP:                8 -> 0
-  Warnings:           6 -> 5  (1 resolved)
+  Warnings:           2 -> 5  (3 new)
   Missing indexes:    1 -> 0  (1 resolved)
 
   Wait stats:
@@ -2120,7 +2161,7 @@ SELECT TOP (100) p.Id, v.Id FROM dbo.Posts AS p INNER MERGE JOIN dbo.Votes AS v 
   Logical reads:      11,290,589 -> 4,229,245  (62.5% fewer)
   Memory grant:       5,160.8 MB -> 10,597.0 MB  (105% more)
   DOP:                0 -> 8
-  Warnings:           5 -> 13  (8 new)
+  Warnings:           5 -> 7  (2 new)
   Missing indexes:    0 -> 1  (1 new)
 
   Wait stats:
@@ -2157,7 +2198,7 @@ SELECT      u.DisplayName,      p.Score      , p.Title      , p.Tags      , p.Bo
   Logical reads:      4,229,245 -> 51,219  (98.8% fewer)
   Memory grant:       10,597.0 MB -> 3.0 MB  (99.9% less)
   DOP:                8 -> 1
-  Warnings:           13 -> 1  (12 resolved)
+  Warnings:           7 -> 2  (5 resolved)
   Missing indexes:    1 -> 0  (1 resolved)
 
   Wait stats:
@@ -2192,7 +2233,7 @@ SELECT      c = COUNT_BIG(*)  FROM dbo.Votes AS v  WHERE v.CreationDate >= @date
   Logical reads:      51,219 -> 786  (98.5% fewer)
   Memory grant:       3.0 MB -> 0.0 MB  (eliminated)
   DOP:                1 -> 1
-  Warnings:           1 -> 1  (no change)
+  Warnings:           2 -> 3  (1 new)
   Missing indexes:    0 -> 2  (2 new)
 
   Wait stats:
@@ -2205,17 +2246,13 @@ SELECT      c = COUNT_BIG(*)  FROM dbo.Votes AS v  WHERE v.CreationDate >= @date
 Plan A: missing-join-predicate.sqlplan
 Plan B: multi_index_delete_plan.sqlplan
 
---- Statement 1 ---
+--- Statement 1 (only in Plan A) ---
 SELECT TOP (1)      c.Id  FROM dbo.Posts AS p  JOIN dbo.Comments AS c    ON p.OwnerUserId = c.UserId  WHERE p.OwnerUserId = 22656
+  (no comparison available)
 
-  Estimated cost:     0.0238 -> 0.0633  (166% costlier)
-  Estimated rows:     1 -> 1  (0.0% more)
-  Runtime:            2ms -> 0ms  (eliminated)
-  CPU time:           2ms -> 0ms  (eliminated)
-  Logical reads:      786 -> 3  (99.6% fewer)
-  DOP:                1 -> 1
-  Warnings:           1 -> 0  (1 resolved)
-  Missing indexes:    2 -> 0  (2 resolved)
+--- Statement 2 (only in Plan B) ---
+DELETE [dbo].[Users]  WHERE [Id]=22656
+  (no comparison available)
 
 
 ##### multi_index_delete_plan.sqlplan vs multi_index_insert_plan.sqlplan
@@ -2223,13 +2260,13 @@ SELECT TOP (1)      c.Id  FROM dbo.Posts AS p  JOIN dbo.Comments AS c    ON p.Ow
 Plan A: multi_index_delete_plan.sqlplan
 Plan B: multi_index_insert_plan.sqlplan
 
---- Statement 1 ---
+--- Statement 1 (only in Plan A) ---
 DELETE [dbo].[Users]  WHERE [Id]=22656
+  (no comparison available)
 
-  Estimated cost:     0.0633 -> 0.06  (5.2% cheaper)
-  Estimated rows:     1 -> 1  (0.0% more)
-  Logical reads:      3 -> 3  (0.0% more)
-  DOP:                1 -> 1
+--- Statement 2 (only in Plan B) ---
+INSERT INTO [dbo].[Users]([AboutMe],[Age],[CreationDate],[DisplayName],[DownVotes],[EmailHash],[LastAccessDate],[Location],[Reputation],[UpVotes],[Views],[WebsiteUrl],[AccountId]) values(NULL,NULL,getdate(),N'',0,NULL,getdate(),NULL,0,0,0,NULL,NULL)
+  (no comparison available)
 
 
 ##### multi_index_insert_plan.sqlplan vs multi_index_update_plan.sqlplan
@@ -2237,15 +2274,13 @@ DELETE [dbo].[Users]  WHERE [Id]=22656
 Plan A: multi_index_insert_plan.sqlplan
 Plan B: multi_index_update_plan.sqlplan
 
---- Statement 1 ---
+--- Statement 1 (only in Plan A) ---
 INSERT INTO [dbo].[Users]([AboutMe],[Age],[CreationDate],[DisplayName],[DownVotes],[EmailHash],[LastAccessDate],[Location],[Reputation],[UpVotes],[Views],[WebsiteUrl],[AccountId]) values(NULL,NULL,getdate(),N'',0,NULL,getdate(),NULL,0,0,0,NULL,NULL)
+  (no comparison available)
 
-  Estimated cost:     0.06 -> 0.0633  (5.5% costlier)
-  Estimated rows:     1 -> 1  (0.0% more)
-  Runtime:            0ms -> 1ms  (new)
-  CPU time:           0ms -> 1ms  (new)
-  Logical reads:      3 -> 3  (0.0% more)
-  DOP:                1 -> 1
+--- Statement 2 (only in Plan B) ---
+UPDATE [dbo].[Users] set [Age] = 138  WHERE [Id]=22656
+  (no comparison available)
 
 
 ##### multi_index_update_plan.sqlplan vs non_sargable_compound_predicate_plan.sqlplan
@@ -2253,15 +2288,13 @@ INSERT INTO [dbo].[Users]([AboutMe],[Age],[CreationDate],[DisplayName],[DownVote
 Plan A: multi_index_update_plan.sqlplan
 Plan B: non_sargable_compound_predicate_plan.sqlplan
 
---- Statement 1 ---
+--- Statement 1 (only in Plan A) ---
 UPDATE [dbo].[Users] set [Age] = 138  WHERE [Id]=22656
+  (no comparison available)
 
-  Estimated cost:     0.0633 -> 0.0033  (94.8% cheaper)
-  Estimated rows:     1 -> 1  (0.0% more)
-  Runtime:            1ms -> 8ms  (700% slower)
-  CPU time:           1ms -> 7ms  (600% slower)
-  Logical reads:      3 -> 0  (eliminated)
-  DOP:                1 -> 1
+--- Statement 2 (only in Plan B) ---
+SELECT COUNT(*) FROM [dbo].[T] [t] WHERE [t].[A]=52 AND [t].[B]=CONVERT([tinyint],2)
+  (no comparison available)
 
 
 ##### non_sargable_compound_predicate_plan.sqlplan vs non_sargable_function_plan.sqlplan
@@ -2279,7 +2312,7 @@ SELECT COUNT(*) FROM [dbo].[T] [t] WHERE [t].[A]=52 AND [t].[B]=CONVERT([tinyint
   Logical reads:      0 -> 4,226,624  (new)
   Memory grant:       0.0 MB -> 24.2 MB  (new)
   DOP:                1 -> 8
-  Warnings:           0 -> 5  (5 new)
+  Warnings:           0 -> 1  (1 new)
 
   Wait stats:
     Plan B:
@@ -2307,7 +2340,7 @@ SELECT COUNT(*) FROM dbo.Posts WHERE YEAR(CreationDate) = 2013
   Logical reads:      4,226,624 -> N/A
   Memory grant:       24.2 MB -> N/A
   DOP:                8 -> 0
-  Warnings:           5 -> 1  (4 resolved)
+  Warnings:           1 -> 2  (1 new)
 
   Wait stats:
     Plan A:
@@ -2316,6 +2349,8 @@ SELECT COUNT(*) FROM dbo.Posts WHERE YEAR(CreationDate) = 2013
       - CXSYNC_PORT 2ms
       - HTBUILD 2ms
       - HTDELETE 1ms
+
+    Plan B: not measured
 
 
 ##### optimize_for_unknown_plan.sqlplan vs outer_reference_function_aliased_plan.sqlplan
@@ -2334,7 +2369,7 @@ SELECT * FROM dbo.Users WHERE Reputation > @rep OPTION (OPTIMIZE FOR UNKNOWN)
   CPU time:           N/A -> 0ms
   Logical reads:      N/A -> 4
   DOP:                0 -> 1
-  Warnings:           1 -> 0  (1 resolved)
+  Warnings:           2 -> 1  (1 resolved)
 
 
 ##### outer_reference_function_aliased_plan.sqlplan vs outer_reference_function_on_scanned_column_plan.sqlplan
@@ -2349,6 +2384,7 @@ SELECT o.a, i.X FROM dbo.O AS o CROSS APPLY (SELECT TOP (1) i.X FROM dbo.I AS i 
   Estimated rows:     3 -> 3  (0.0% more)
   Logical reads:      4 -> 4  (0.0% more)
   DOP:                1 -> 1
+  Warnings:           1 -> 2  (1 new)
 
 
 ##### outer_reference_function_on_scanned_column_plan.sqlplan vs outer_reference_function_self_join_plan.sqlplan
@@ -2363,6 +2399,7 @@ SELECT o.a, i.X FROM dbo.O AS o CROSS APPLY (SELECT TOP (1) i.X FROM dbo.I AS i 
   Estimated rows:     3 -> 2  (33.3% fewer)
   Logical reads:      4 -> 3  (25.0% fewer)
   DOP:                1 -> 1
+  Warnings:           2 -> 1  (1 resolved)
 
 
 ##### outer_reference_function_self_join_plan.sqlplan vs outer_reference_function_unaliased_plan.sqlplan
@@ -2377,6 +2414,7 @@ SELECT i1.X, x.X FROM dbo.I AS i1 CROSS APPLY (SELECT TOP (1) i2.X FROM dbo.I AS
   Estimated rows:     2 -> 3  (50.0% more)
   Logical reads:      3 -> 4  (33.3% more)
   DOP:                1 -> 1
+  Warnings:           1 -> 1  (no change)
 
 
 ##### outer_reference_function_unaliased_plan.sqlplan vs outer_reference_implicit_conversion_plan.sqlplan
@@ -2391,6 +2429,7 @@ SELECT O.a, x.X FROM dbo.O CROSS APPLY (SELECT TOP (1) I.X FROM dbo.I WHERE I.X 
   Estimated rows:     3 -> 3  (0.0% more)
   Logical reads:      4 -> 4  (0.0% more)
   DOP:                1 -> 1
+  Warnings:           1 -> 1  (no change)
 
 
 ##### outer_reference_implicit_conversion_plan.sqlplan vs outer_reference_isnull_plan.sqlplan
@@ -2405,6 +2444,7 @@ SELECT o.a, i.X FROM dbo.O AS o CROSS APPLY (SELECT TOP (1) i.X FROM dbo.I AS i 
   Estimated rows:     3 -> 3  (0.0% more)
   Logical reads:      4 -> 4  (0.0% more)
   DOP:                1 -> 1
+  Warnings:           1 -> 1  (no change)
 
 
 ##### outer_reference_isnull_plan.sqlplan vs outer_reference_outer_side_scan_plan.sqlplan
@@ -2419,7 +2459,7 @@ SELECT o.a, i.X FROM dbo.O AS o CROSS APPLY (SELECT TOP (1) i.X FROM dbo.I AS i 
   Estimated rows:     3 -> 2  (42.3% fewer)
   Logical reads:      4 -> 2  (50.0% fewer)
   DOP:                1 -> 1
-  Warnings:           0 -> 1  (1 new)
+  Warnings:           1 -> 3  (2 new)
 
 
 ##### outer_reference_outer_side_scan_plan.sqlplan vs outer_reference_self_join_unaliased_inner_plan.sqlplan
@@ -2434,7 +2474,7 @@ SELECT A, x.Y FROM @a CROSS APPLY (SELECT TOP (1) Y FROM @b WHERE Y = A) AS x WH
   Estimated rows:     2 -> 3  (73.2% more)
   Logical reads:      2 -> 4  (100% more)
   DOP:                1 -> 1
-  Warnings:           1 -> 0  (1 resolved)
+  Warnings:           3 -> 1  (2 resolved)
 
 
 ##### outer_reference_self_join_unaliased_inner_plan.sqlplan vs outer_reference_table_variable_aliased_plan.sqlplan
@@ -2449,7 +2489,7 @@ SELECT i1.X, x.X FROM dbo.I AS i1 CROSS APPLY (SELECT TOP (1) I.X FROM dbo.I WHE
   Estimated rows:     3 -> 3  (0.0% more)
   Logical reads:      4 -> 4  (0.0% more)
   DOP:                1 -> 1
-  Warnings:           0 -> 1  (1 new)
+  Warnings:           1 -> 2  (1 new)
 
 
 ##### outer_reference_table_variable_aliased_plan.sqlplan vs outer_reference_table_variable_unaliased_plan.sqlplan
@@ -2464,7 +2504,7 @@ SELECT a.A, x.Y FROM @a AS a CROSS APPLY (SELECT TOP (1) b.Y FROM @b AS b WHERE 
   Estimated rows:     3 -> 3  (0.0% more)
   Logical reads:      4 -> 4  (0.0% more)
   DOP:                1 -> 1
-  Warnings:           1 -> 1  (no change)
+  Warnings:           2 -> 2  (no change)
 
 
 ##### outer_reference_table_variable_unaliased_plan.sqlplan vs outer_reference_temp_table_plan.sqlplan
@@ -2479,7 +2519,7 @@ SELECT A, x.Y FROM @a CROSS APPLY (SELECT TOP (1) Y FROM @b WHERE Y = ABS(A)) AS
   Estimated rows:     3 -> 3  (0.0% more)
   Logical reads:      4 -> 4  (0.0% more)
   DOP:                1 -> 1
-  Warnings:           1 -> 0  (1 resolved)
+  Warnings:           2 -> 1  (1 resolved)
 
 
 ##### outer_reference_temp_table_plan.sqlplan vs parallel-skew.sqlplan
@@ -2497,7 +2537,7 @@ SELECT #t.a, x.X FROM #t CROSS APPLY (SELECT TOP (1) #u.X FROM #u WHERE #u.X = A
   Logical reads:      4 -> 4,947,424  (9,999% more)
   Memory grant:       0.0 MB -> 360.2 MB  (new)
   DOP:                1 -> 4
-  Warnings:           0 -> 11  (11 new)
+  Warnings:           1 -> 9  (8 new)
   Missing indexes:    0 -> 1  (1 new)
 
   Wait stats:
@@ -2529,7 +2569,7 @@ SELECT   p.*      FROM     dbo.Posts AS p      JOIN     dbo.Votes AS v          
   Logical reads:      4,947,424 -> 0  (eliminated)
   Memory grant:       360.2 MB -> 0.0 MB  (eliminated)
   DOP:                4 -> 2
-  Warnings:           11 -> 1  (10 resolved)
+  Warnings:           9 -> 2  (7 resolved)
   Missing indexes:    1 -> 0  (1 resolved)
 
   Wait stats:
@@ -2562,7 +2602,7 @@ SELECT 1;
   Physical reads:     0 -> 113,689  (new)
   Memory grant:       0.0 MB -> 28.9 MB  (new)
   DOP:                2 -> 1
-  Warnings:           1 -> 2  (1 new)
+  Warnings:           2 -> 7  (5 new)
 
   Wait stats:
     Plan B:
@@ -2586,7 +2626,7 @@ SELECT          UserId =               ISNULL(v.UserId, 0),          Votes2013 =
   Physical reads:     113,689 -> 181  (99.8% fewer)
   Memory grant:       28.9 MB -> 172.1 MB  (496% more)
   DOP:                1 -> 1
-  Warnings:           2 -> 4  (2 new)
+  Warnings:           7 -> 1  (6 resolved)
 
   Wait stats:
     Plan A:
@@ -2618,7 +2658,7 @@ SELECT      p.*  FROM dbo.Posts AS p  WHERE p.OwnerUserId = 22656      ORDER BY 
   Physical reads:     181 -> N/A
   Memory grant:       172.1 MB -> N/A
   DOP:                1 -> 0
-  Warnings:           4 -> 0  (4 resolved)
+  Warnings:           1 -> 1  (no change)
 
   Wait stats:
     Plan A:
@@ -2626,6 +2666,8 @@ SELECT      p.*  FROM dbo.Posts AS p  WHERE p.OwnerUserId = 22656      ORDER BY 
       - PAGEIOLATCH_SH 75ms
       - RESERVED_MEMORY_ALLOCATION_EXT 8ms
       - MEMORY_ALLOCATION_EXT 4ms
+
+    Plan B: not measured
 
 
 ##### rid_lookup_plan.sqlplan vs row-count-spool-slow.sqlplan
@@ -2646,10 +2688,12 @@ SELECT * FROM dbo.HeapTable WHERE col1 = 42
   Physical reads:     N/A -> 18
   Memory grant:       N/A -> 257.0 MB
   DOP:                0 -> 6
-  Warnings:           0 -> 7  (7 new)
+  Warnings:           1 -> 5  (4 new)
   Missing indexes:    0 -> 1  (1 new)
 
   Wait stats:
+    Plan A: not measured
+
     Plan B:
       - CXPACKET 26m 13s
       - SOS_SCHEDULER_YIELD 9.5s
@@ -2678,7 +2722,7 @@ SELECT COUNT(*)  FROM #NewUsers AS nu  WHERE nu.UserId NOT IN (SELECT ou.UserId 
   Physical reads:     18 -> N/A
   Memory grant:       257.0 MB -> N/A
   DOP:                6 -> 0
-  Warnings:           7 -> 0  (7 resolved)
+  Warnings:           5 -> 1  (4 resolved)
   Missing indexes:    1 -> 0  (1 resolved)
 
   Wait stats:
@@ -2690,6 +2734,8 @@ SELECT COUNT(*)  FROM #NewUsers AS nu  WHERE nu.UserId NOT IN (SELECT ou.UserId 
       - LATCH_EX 1ms
       - SOS_PHYS_PAGE_CACHE 1ms
       - MEMORY_ALLOCATION_EXT 1ms
+
+    Plan B: not measured
 
 
 ##### row_goal_plan.sqlplan vs scan_gate_plan.sqlplan
@@ -2708,6 +2754,7 @@ SELECT TOP (1) * FROM dbo.Users u JOIN dbo.Posts p ON p.OwnerUserId = u.Id
   CPU time:           N/A -> 498ms
   Logical reads:      N/A -> 4
   DOP:                0 -> 1
+  Warnings:           1 -> 0  (1 resolved)
 
 --- Statement 2 (only in Plan B) ---
 SELECT s.Id FROM dbo.Settings AS s WHERE s.IsActive = 1
@@ -2729,7 +2776,7 @@ SELECT l.Id, l.Name FROM dbo.Lookup AS l
   Logical reads:      4 -> 41,340,356  (9,999% more)
   Memory grant:       0.0 MB -> 929.4 MB  (new)
   DOP:                1 -> 8
-  Warnings:           0 -> 4  (4 new)
+  Warnings:           0 -> 8  (8 new)
 
   Wait stats:
     Plan B:
@@ -2758,7 +2805,7 @@ SELECT      flat_date =          DATEFROMPARTS          (              DATEPART(
   Logical reads:      41,340,356 -> 133,228,207  (222% more)
   Memory grant:       929.4 MB -> 0.1 MB  (99.9% less)
   DOP:                8 -> 8
-  Warnings:           4 -> 2  (2 resolved)
+  Warnings:           8 -> 3  (5 resolved)
 
   Wait stats:
     Plan A:
@@ -2787,7 +2834,7 @@ SELECT       p.Id,      p.Score,      v.VoteTypeId  FROM dbo.Posts AS p  CROSS A
   Logical reads:      133,228,207 -> 4,229,245  (96.8% fewer)
   Memory grant:       0.1 MB -> 10,597.0 MB  (9,999% more)
   DOP:                8 -> 8
-  Warnings:           2 -> 12  (10 new)
+  Warnings:           3 -> 6  (3 new)
   Missing indexes:    0 -> 1  (1 new)
 
   Wait stats:
@@ -2818,14 +2865,14 @@ Note: Plan B is an estimated plan. Runtime metrics only available for the actual
 --- Statement 1 ---
 SELECT      u.DisplayName,      p.Score      , p.Title      , p.Tags      , p.Body  FROM dbo.Users AS u  LEFT JOIN  (      SELECT          p.*,          n = ROW_NUMBER() OVER              (                  PARTITION BY                      p.OwnerUserId                  ORDER BY                      p.Score DESC              )      FROM dbo.Posts AS p      WHERE p.PostTypeId = 2      AND   p.Score > 0  ) AS p    ON  p.OwnerUserId = u.Id    AND p.n = 1  WHERE u.Reputation >= 20000  ORDER BY     ...
 
-  Estimated cost:     16,976.5 -> 0  (eliminated)
-  Estimated rows:     482,677 -> 0  (eliminated)
+  Estimated cost:     16,976.5 -> 0.5  (99.9% cheaper)
+  Estimated rows:     482,677 -> 10  (99.9% fewer)
   Runtime:            26.8s -> N/A
   CPU time:           1m 16s -> N/A
   Logical reads:      4,229,245 -> N/A
   Memory grant:       10,597.0 MB -> N/A
   DOP:                8 -> 0
-  Warnings:           12 -> 0  (12 resolved)
+  Warnings:           6 -> 1  (5 resolved)
   Missing indexes:    1 -> 0  (1 resolved)
 
   Wait stats:
@@ -2841,8 +2888,10 @@ SELECT      u.DisplayName,      p.Score      , p.Title      , p.Tags      , p.Bo
       - PAGEIOLATCH_SH 225ms
       - SOS_SCHEDULER_YIELD 83ms
 
+    Plan B: not measured
+
 --- Statement 2 (only in Plan B) ---
-SELECT o.OrderId FROM dbo.Orders AS o JOIN #orders AS t ON t.OrderId = o.OrderId
+DECLARE @i int
   (no comparison available)
 
 --- Statement 3 (only in Plan B) ---
@@ -2857,20 +2906,20 @@ Plan B: table_variable_aliased_function_plan.sqlplan
 
 Note: Plan A is an estimated plan. Runtime metrics only available for the actual plan.
 
---- Statement 1 ---
+--- Statement 1 (only in Plan A) ---
 DECLARE @i int
+  (no comparison available)
 
-  Estimated cost:     0 -> 0.0033  (new)
-  Estimated rows:     0 -> 1  (new)
+--- Statement 2 ---
+SELECT o.OrderId FROM dbo.Orders AS o JOIN #orders AS t ON t.OrderId = o.OrderId
+
+  Estimated cost:     0.5 -> 0.0033  (99.3% cheaper)
+  Estimated rows:     10 -> 1  (90.0% fewer)
   Runtime:            N/A -> 0ms
   CPU time:           N/A -> 0ms
   Logical reads:      N/A -> 1
   DOP:                0 -> 1
-  Warnings:           0 -> 1  (1 new)
-
---- Statement 2 (only in Plan A) ---
-SELECT o.OrderId FROM dbo.Orders AS o JOIN #orders AS t ON t.OrderId = o.OrderId
-  (no comparison available)
+  Warnings:           1 -> 2  (1 new)
 
 --- Statement 3 (only in Plan A) ---
 SELECT COUNT(*) FROM dbo.Orders
@@ -2889,7 +2938,7 @@ SELECT v.X FROM @tv AS v WHERE ABS(v.X) = 1
   Estimated rows:     1 -> 1  (0.0% more)
   Logical reads:      1 -> 1  (0.0% more)
   DOP:                1 -> 1
-  Warnings:           1 -> 1  (no change)
+  Warnings:           2 -> 2  (no change)
 
 
 ##### table_variable_implicit_conversion_plan.sqlplan vs table_variable_plan.sqlplan
@@ -2904,7 +2953,7 @@ SELECT X FROM @tv WHERE S = N'a'
   Estimated rows:     1 -> 3  (200% more)
   Logical reads:      1 -> 2  (100% more)
   DOP:                1 -> 1
-  Warnings:           1 -> 1  (no change)
+  Warnings:           2 -> 1  (1 resolved)
 
 
 ##### table_variable_plan.sqlplan vs table_variable_unaliased_function_plan.sqlplan
@@ -2921,7 +2970,7 @@ SELECT t.Id FROM @t AS t
   CPU time:           0ms -> 21ms  (new)
   Logical reads:      2 -> 1  (50.0% fewer)
   DOP:                1 -> 1
-  Warnings:           1 -> 1  (no change)
+  Warnings:           1 -> 2  (1 new)
 
 
 ##### table_variable_unaliased_function_plan.sqlplan vs top_above_scan_plan.sqlplan
@@ -2938,7 +2987,7 @@ SELECT X FROM @tv WHERE ABS(X) = 1
   CPU time:           21ms -> 5.1s  (9,999% slower)
   Logical reads:      1 -> 88,341  (9,999% more)
   DOP:                1 -> 1
-  Warnings:           1 -> 1  (no change)
+  Warnings:           2 -> 3  (1 new)
   Missing indexes:    0 -> 1  (1 new)
 
   Wait stats:
@@ -2960,7 +3009,7 @@ SELECT TOP (1)      p.Id  FROM dbo.Posts AS p  WHERE NOT EXISTS  (      SELECT  
   CPU time:           5.1s -> 0ms  (eliminated)
   Logical reads:      88,341 -> 4  (99.9% fewer)
   DOP:                1 -> 1
-  Warnings:           1 -> 0  (1 resolved)
+  Warnings:           3 -> 0  (3 resolved)
   Missing indexes:    1 -> 0  (1 resolved)
 
   Wait stats:
@@ -2982,6 +3031,7 @@ SELECT TOP (1) p.Id FROM dbo.Posts AS p ORDER BY p.Id DESC
   CPU time:           0ms -> 1ms  (new)
   Logical reads:      4 -> 1  (75.0% fewer)
   DOP:                1 -> 1
+  Warnings:           0 -> 1  (1 new)
 
 
 ##### tvf_plan.sqlplan vs udf_plan.sqlplan
@@ -2999,7 +3049,7 @@ SELECT * FROM dbo.GetTopPosts(10)
   Logical reads:      1 -> 125,537  (9,999% more)
   Memory grant:       0.0 MB -> 2.2 MB  (new)
   DOP:                1 -> 0
-  Warnings:           0 -> 4  (4 new)
+  Warnings:           1 -> 3  (2 new)
   Missing indexes:    0 -> 1  (1 new)
 
   Wait stats:
@@ -3023,7 +3073,7 @@ SELECT      u.Id,      u.DisplayName,      u.Reputation,      LastBadge =       
   Logical reads:      125,537 -> 60,169  (52.1% fewer)
   Memory grant:       2.2 MB -> 12.7 MB  (464% more)
   DOP:                0 -> 8
-  Warnings:           4 -> 2  (2 resolved)
+  Warnings:           3 -> 1  (2 resolved)
   Missing indexes:    1 -> 1  (no change)
 
   Wait stats:

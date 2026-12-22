@@ -89,7 +89,8 @@ public sealed class ComparisonMetric
 
 /// <summary>
 /// One wait type, paired across the two plans. Waits the plans do not share still get a row, with
-/// the absent side null.
+/// the absent side null. A side that measured no waits at all (an estimated plan) reads "not
+/// measured" and the row claims no change.
 /// </summary>
 public sealed class ComparisonWait
 {
