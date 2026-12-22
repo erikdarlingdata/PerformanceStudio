@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Shapes;
 using Avalonia.Input;
@@ -171,6 +172,9 @@ public partial class PlanViewerControl : UserControl
     private double _panStartOffsetX;
     private double _panStartOffsetY;
 
+    /// <summary>Whether a press on the empty part of the plan is dragging it about.</summary>
+    internal bool IsPanning => _isPanning;
+
     /* Minimap state. The default is a corner overlay, not a window: at the old 400x400 it
        covered roughly a quarter of the canvas on a laptop and read as something you had to
        dismiss to carry on working, which defeats a navigation aid. Resize still reaches 500
@@ -268,6 +272,9 @@ public partial class PlanViewerControl : UserControl
             InsightsGrid.Width = width;
     }
 
+    /// <summary>What a screen reader calls the plan.</summary>
+    internal const string ScreenReaderName = "Query plan";
+
     public PlanViewerControl()
     {
         InitializeComponent();
@@ -328,6 +335,7 @@ public partial class PlanViewerControl : UserControl
         /* A click anywhere on the plan leaves the focus in it, so the keys reach what holds it
            (#952). Tab does not stop on the plan itself. */
         Focusable = true;
+        AutomationProperties.SetName(this, ScreenReaderName);
         KeyboardNavigation.SetIsTabStop(this, false);
 
         // Use Tunnel routing so Ctrl+wheel zoom fires before ScrollViewer consumes the event

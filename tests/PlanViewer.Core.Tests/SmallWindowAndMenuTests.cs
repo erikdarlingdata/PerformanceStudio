@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Automation;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -168,11 +170,36 @@ public class SmallWindowAndMenuTests
                 var said = row.GetLogicalDescendants().OfType<Avalonia.Controls.Primitives.Popup>()
                     .Single(popup => popup.Child is Border { Child: TextBlock });
                 Assert.False(said.IsOpen);
+                // The word stays for as long as the test looks: no real timer to race.
+                var shown = new TaskCompletionSource();
+                window.CopiedShown = () => shown.Task;
+                var chevron = (Button)said.PlacementTarget!;
+                var heard = ScreenReaderTests.Heard(chevron);
                 MenuItems(row).Single(item => item.Header as string == "Copy Repro")
                     .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                Dispatcher.UIThread.RunJobs();
-                Assert.True(said.IsOpen);
+                HeadlessUi.WaitUntil(() => said.IsOpen, "the copy did not say so");
                 Assert.Equal("Copied!", ((TextBlock)((Border)said.Child!).Child!).Text);
+                Assert.Equal(["Copied!"], heard);
+
+                shown.SetResult();
+                Dispatcher.UIThread.RunJobs();
+                Assert.False(said.IsOpen);
+                Assert.Equal("More commands", ControlAutomationPeer.CreatePeerForElement(chevron).GetName());
+                Assert.Equal(AutomationLiveSetting.Off, AutomationProperties.GetLiveSetting(chevron));
+
+                // With the button on the row, it says the word itself.
+                window.Width = 1400;
+                Settle(window);
+                shown = new TaskCompletionSource();
+                var fromButton = ScreenReaderTests.Heard(buttons[3]);
+                buttons[3].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                HeadlessUi.WaitUntil(() => fromButton.Count > 0, "the button did not say so");
+                Assert.False(said.IsOpen);
+                shown.SetResult();
+                Dispatcher.UIThread.RunJobs();
+                Assert.Equal(["Copied!"], fromButton);
+                Assert.Null(AutomationProperties.GetName(buttons[3]));
+                Assert.Equal(AutomationLiveSetting.Off, AutomationProperties.GetLiveSetting(buttons[3]));
             }
             finally
             {

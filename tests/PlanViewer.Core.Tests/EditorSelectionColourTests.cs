@@ -4,7 +4,11 @@ using System.Linq;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Threading;
+using AvaloniaEdit;
 using AvaloniaEdit.Rendering;
+using PlanViewer.App.Controls;
+using TextMateSharp.Grammars;
+using TextMateSharp.Registry;
 
 namespace PlanViewer.Core.Tests;
 
@@ -62,24 +66,107 @@ public class EditorSelectionColourTests
     /// <summary>
     /// Runs the UI's work until every line of the sample has a colour other than
     /// <paramref name="plain"/>: each has a keyword or a comment in it, and the tokenizer works on
-    /// its own thread.
+    /// its own thread. Only the lines in view are painted, so the editor is first made tall enough
+    /// for all of them, whatever the window, the font and the screen's scale are (#993).
     /// </summary>
-    private static List<(string Text, Color Colour)> PaintedWhenColoured(Window window, TextView view, Color plain)
+    private static List<(string Text, Color Colour)> PaintedWhenColoured(TextEditor editor, Color plain)
     {
-        var waited = System.Diagnostics.Stopwatch.StartNew();
-        while (true)
+        var view = editor.TextArea.TextView;
+        editor.Height = editor.Document.LineCount * editor.FontSize * 4;
+
+        HeadlessUi.WaitUntil(() =>
         {
-            Dispatcher.UIThread.RunJobs();
-            window.UpdateLayout();
-            if (view.VisualLinesValid
+            (TopLevel.GetTopLevel(editor) as Window)?.UpdateLayout();
+            return view.VisualLinesValid
                 && view.VisualLines.Count == view.Document.LineCount
                 && view.VisualLines.All(line => line.Elements.Any(element =>
-                    ((ISolidColorBrush)element.TextRunProperties.ForegroundBrush!).Color != plain)))
-                return Painted(view);
+                    ((ISolidColorBrush)element.TextRunProperties.ForegroundBrush!).Color != plain));
+        }, "the sample did not get its colours");
 
-            Assert.True(waited.Elapsed < TimeSpan.FromSeconds(20), "the sample did not get its colours");
-            System.Threading.Thread.Yield();
+        return Painted(view);
+    }
+
+    /// <summary>
+    /// Every colour the theme can give SQL: each scope the grammar names, looked up in the theme
+    /// the editors use. A sample reaches only some of them. Each scope is looked up directly
+    /// under the grammar's root, so a theme rule that asks for another scope between the two is
+    /// not reached.
+    /// </summary>
+    private static Dictionary<string, Color> ColoursTheGrammarCanTake()
+    {
+        var options = new RegistryOptions(ThemeName.DarkPlus);
+        var sql = options.GetScopeByLanguageId("sql");
+        var theme = new Registry(options).GetTheme();
+
+        var scopes = new HashSet<string>();
+        AddScopes(options.GetGrammar(sql), scopes);
+        Assert.True(scopes.Contains("string.regexp.sql"),
+            "the walk over the grammar missed a scope known to be deep in it, so it is not reading all of it");
+
+        var colours = new Dictionary<string, Color>();
+        foreach (var scope in scopes)
+        {
+            var stack = new List<string> { sql };
+            stack.AddRange(scope.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+            // The first rule with a colour wins, as it does in the editor.
+            var id = theme.Match(stack).Select(rule => rule.foreground).FirstOrDefault(found => found > 0);
+            if (id > 0)
+                colours[scope] = Color.Parse(theme.GetColor(id));
         }
+
+        return colours;
+    }
+
+    private static void AddScopes(object? node, HashSet<string> scopes)
+    {
+        if (node is IDictionary<string, object> map)
+        {
+            foreach (var (key, value) in map)
+            {
+                if (key is "name" or "contentName" && value is string scope)
+                    scopes.Add(scope);
+                else
+                    AddScopes(value, scopes);
+            }
+        }
+        else if (node is IEnumerable<object> list)
+        {
+            foreach (var item in list)
+                AddScopes(item, scopes);
+        }
+    }
+
+    /// <summary>
+    /// The selection of an editor keeps the syntax colours, and what the editor paints can be read
+    /// on its fill, which shows on the editor's background.
+    /// </summary>
+    private static void AssertReadableWhenSelected(TextEditor editor)
+    {
+        var area = editor.TextArea;
+
+        Assert.Null(area.SelectionForeground);
+        var fill = Assert.IsAssignableFrom<ISolidColorBrush>(area.SelectionBrush);
+        Assert.Equal(1.0, fill.Opacity);
+        Assert.Equal(255, fill.Color.A);
+        var background = Assert.IsAssignableFrom<ISolidColorBrush>(editor.Background).Color;
+
+        Assert.True(Contrast(fill.Color, background) >= 1.5, "the selection is hard to see on the background");
+        Assert.NotNull(area.SelectionBorder);
+
+        var plain = Assert.IsAssignableFrom<ISolidColorBrush>(editor.Foreground).Color;
+        var painted = PaintedWhenColoured(editor, plain);
+
+        // The grammar colours these. A variable is painted as plain text.
+        foreach (var token in new[] { "select", "count", "int", "last" })
+            Assert.NotEqual(plain, ColourOf(painted, token));
+
+        var hard = painted
+            .Select(run => (What: run.Text.Trim(), run.Colour))
+            .Concat(ColoursTheGrammarCanTake().Select(scope => (What: scope.Key, Colour: scope.Value)))
+            .Where(run => Contrast(run.Colour, fill.Color) < 3.0)
+            .Select(run => $"{run.What} {run.Colour} {Contrast(run.Colour, fill.Color):F2}")
+            .ToList();
+        Assert.True(hard.Count == 0, "hard to read when selected: " + string.Join("; ", hard));
     }
 
     [Fact]
@@ -88,32 +175,50 @@ public class EditorSelectionColourTests
         HeadlessUi.Run(() =>
         {
             var (window, session) = SessionHarness.NewSession();
-            var editor = session.QueryEditor;
-            var area = editor.TextArea;
+            // Shorter than the sample: what is painted must not hang on the window's height.
+            window.MinHeight = 0;
+            window.Height = 150;
+            session.QueryEditor.Document.Text = Sample;
 
-            Assert.Null(area.SelectionForeground);
-            var fill = Assert.IsAssignableFrom<ISolidColorBrush>(area.SelectionBrush);
-            Assert.Equal(1.0, fill.Opacity);
-            Assert.Equal(255, fill.Color.A);
-            var background = Assert.IsAssignableFrom<ISolidColorBrush>(editor.Background).Color;
-
-            Assert.True(Contrast(fill.Color, background) >= 1.5, "the selection is hard to see on the background");
-            Assert.NotNull(area.SelectionBorder);
-
-            editor.Document.Text = Sample;
-            var plain = Assert.IsAssignableFrom<ISolidColorBrush>(editor.Foreground).Color;
-            var painted = PaintedWhenColoured(window, area.TextView, plain);
-
-            // The grammar colours these. A variable is painted as plain text.
-            foreach (var token in new[] { "select", "count", "int", "last" })
-                Assert.NotEqual(plain, ColourOf(painted, token));
-
-            var hard = painted
-                .Where(run => Contrast(run.Colour, fill.Color) < 3.0)
-                .Select(run => $"{run.Text.Trim()} {run.Colour} {Contrast(run.Colour, fill.Color):F2}")
-                .ToList();
-            Assert.Empty(hard);
+            AssertReadableWhenSelected(session.QueryEditor);
             window.Close();
+        });
+    }
+
+    [Fact]
+    public void ASessionsSchemaTabIsReadableWhenSelected()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var (window, session) = SessionHarness.NewSession();
+
+            session.AddSchemaTab("dbo.t", Sample, isSql: true);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var strip = SessionHarness.Strip(session);
+            AssertReadableWhenSelected((TextEditor)((TabItem)strip.SelectedItem!).Content!);
+            window.Close();
+        });
+    }
+
+    [Fact]
+    public void APlansSchemaWindowIsReadableWhenSelected()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var owner = new Window();
+            var viewer = new PlanViewerControl();
+            owner.Content = viewer;
+            owner.Show();
+
+            viewer.ShowSchemaResult("dbo.t", Sample);
+            Dispatcher.UIThread.RunJobs();
+
+            var schema = owner.OwnedWindows.Single();
+            AssertReadableWhenSelected((TextEditor)schema.Content!);
+            schema.Close();
+            owner.Close();
         });
     }
 }

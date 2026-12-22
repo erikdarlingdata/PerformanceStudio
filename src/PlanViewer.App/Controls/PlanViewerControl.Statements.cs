@@ -289,8 +289,11 @@ public partial class PlanViewerControl : UserControl
         var text = RunnableStatement(row.Statement).Text;
         if (string.IsNullOrEmpty(text)) return;
 
-        OpenInEditorRequested?.Invoke(this, text);
+        RequestOpenInEditor(text);
     }
+
+    /// <summary>Asks whoever shows this plan to open <paramref name="text"/> in a query tab.</summary>
+    internal void RequestOpenInEditor(string text) => OpenInEditorRequested?.Invoke(this, text);
 
     /// <summary>
     /// What Copy Query Text and Open in Query Editor hand over for a statement, whether it holds parameter

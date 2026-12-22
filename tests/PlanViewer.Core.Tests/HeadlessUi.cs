@@ -210,17 +210,27 @@ internal static class HeadlessUi
     /// </summary>
     internal static void WaitFor(Task task, TimeSpan? deadline = null)
     {
+        WaitUntil(() => task.IsCompleted, "the task the test waits for did not finish", deadline);
+        task.GetAwaiter().GetResult();
+    }
+
+    /// <summary>
+    /// Runs the UI's work until <paramref name="condition"/> holds, and fails the test with
+    /// <paramref name="because"/> when it does not in time. It sleeps between the rounds: what is
+    /// waited for is often another thread's work, and a UI thread that spins takes its time away
+    /// on a loaded machine (#993).
+    /// </summary>
+    internal static void WaitUntil(Func<bool> condition, string because, TimeSpan? deadline = null)
+    {
         var limit = deadline ?? TimeSpan.FromSeconds(30);
         var waited = System.Diagnostics.Stopwatch.StartNew();
-        while (!task.IsCompleted)
+        while (!condition())
         {
             if (waited.Elapsed > limit)
-                Assert.Fail($"The task the test waits for did not finish within {limit.TotalSeconds} seconds.");
+                Assert.Fail($"After {limit.TotalSeconds} seconds, {because}.");
             Dispatcher.UIThread.RunJobs();
-            System.Threading.Thread.Yield();
+            System.Threading.Thread.Sleep(1);
         }
-
-        task.GetAwaiter().GetResult();
     }
 
     /// <summary>

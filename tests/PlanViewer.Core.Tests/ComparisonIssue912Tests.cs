@@ -7,6 +7,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
@@ -404,13 +405,21 @@ public class ComparisonIssue912Tests
                         captions.Add(e.NewValue);
                 };
 
+                var said = ScreenReaderTests.Heard(copy);
+
                 copy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Dispatcher.UIThread.RunJobs();
 
                 Assert.Contains("Copied!", captions);
+                Assert.Contains("Copied!", said);
                 Assert.Contains(
                     "Plan B is 50.0% slower overall",
                     Pump(ClipboardHelper.TryGetTextAsync(comparison)));
+
+                // Waited for, so that no timer of this test is left to run in another.
+                HeadlessUi.WaitUntil(() => copy.Content as string == "Copy report", "the caption did not come back");
+                Assert.Null(AutomationProperties.GetName(copy));
+                Assert.Equal(AutomationLiveSetting.Off, AutomationProperties.GetLiveSetting(copy));
             });
     }
 

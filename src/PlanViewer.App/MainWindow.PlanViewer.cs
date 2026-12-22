@@ -30,6 +30,13 @@ namespace PlanViewer.App;
 
 public partial class MainWindow : Window
 {
+    /// <summary>The name and the tooltip of the chevron on a plan file's toolbar.</summary>
+    private const string MoreCommands = "More commands";
+
+    /// <summary>How long "Copied!" stays on Copy Repro. A test holds it for as long as it
+    /// looks.</summary>
+    internal Func<Task> CopiedShown { get; set; } = () => Task.Delay(1500);
+
     /// <summary>The row of commands in a plan tab's content, inside the scroller its overflow
     /// needs.</summary>
     internal static StackPanel? PlanToolbarRow(DockPanel content) =>
@@ -180,7 +187,23 @@ public partial class MainWindow : Window
         };
         var copies = 0;
 
-        Func<System.Threading.Tasks.Task> copyRepro = async () =>
+        /* The same overflow as the session's and the viewer's rows: what does not fit moves into
+           the chevron menu (#944). The chevron is docked outside the scroller. */
+        var chevron = new Button
+        {
+            Content = AppIcons.MakeIcon(AppIcons.More),
+            IsVisible = false,
+            Width = 28,
+            Height = 28,
+            Padding = new Avalonia.Thickness(0),
+            Margin = new Avalonia.Thickness(4, 0, 0, 0),
+            Theme = (Avalonia.Styling.ControlTheme)this.FindResource("AppButton")!
+        };
+        AutomationProperties.SetName(chevron, MoreCommands);
+        ToolTip.SetTip(chevron, MoreCommands);
+        DockPanel.SetDock(chevron, Dock.Right);
+
+        Func<Control, System.Threading.Tasks.Task> copyRepro = async saidOn =>
         {
             if (viewer.CurrentPlan == null) return;
             var queryText = GetQueryTextFromPlan(viewer);
@@ -198,20 +221,27 @@ public partial class MainWindow : Window
             var copy = ++copies;
             copyReproLabel.Text = copyReproNote.Text = said;
             copyReproPopup.IsOpen = !copyReproBtn.IsVisible;
-            await Task.Delay(1500);
+            ScreenReader.Say(saidOn, said);
+            await CopiedShown();
             if (copy != copies)
                 return;
 
             copyReproLabel.Text = "Copy Repro";
             copyReproPopup.IsOpen = false;
+            // All three: a copy made another way while the word was up cut its timer short.
+            ScreenReader.Restore(copyReproBtn);
+            ScreenReader.Restore(chevron, MoreCommands);
+            ScreenReader.Restore(viewer, PlanViewerControl.ScreenReaderName);
         };
 
-        copyReproBtn.Click += async (_, _) => await copyRepro();
+        // In the overflow menu the button cannot be heard, so the chevron says it.
+        copyReproBtn.Click += async (_, _) => await copyRepro(copyReproBtn.IsVisible ? copyReproBtn : chevron);
 
         // Wire up context menu events from PlanViewerControl
         viewer.HumanAdviceRequested += (_, _) => showHumanAdvice();
         viewer.RobotAdviceRequested += (_, _) => showRobotAdvice();
-        viewer.CopyReproRequested += async (_, _) => await copyRepro();
+        // The plan's own menu closes as it is used, and the keyboard goes back to the plan.
+        viewer.CopyReproRequested += async (_, _) => await copyRepro(viewer);
         viewer.OpenInEditorRequested += (_, queryText) =>
         {
             _queryCounter++;
@@ -267,22 +297,6 @@ public partial class MainWindow : Window
             Orientation = Orientation.Horizontal,
             Children = { humanBtn, robotBtn, compareBtn, separator1, copyReproBtn, getActualPlanBtn, separator2, queryStoreBtn }
         };
-
-        /* The same overflow as the session's and the viewer's rows: what does not fit moves into
-           the chevron menu (#944). The chevron is docked outside the scroller. */
-        var chevron = new Button
-        {
-            Content = AppIcons.MakeIcon(AppIcons.More),
-            IsVisible = false,
-            Width = 28,
-            Height = 28,
-            Padding = new Avalonia.Thickness(0),
-            Margin = new Avalonia.Thickness(4, 0, 0, 0),
-            Theme = (Avalonia.Styling.ControlTheme)this.FindResource("AppButton")!
-        };
-        AutomationProperties.SetName(chevron, "More commands");
-        ToolTip.SetTip(chevron, "More commands");
-        DockPanel.SetDock(chevron, Dock.Right);
 
         var scroll = new ScrollViewer
         {

@@ -18,6 +18,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using PlanViewer.App.Helpers;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Services;
 
@@ -542,16 +543,32 @@ internal partial class SettingsWindow : Window
 		grid.Children.Add(input);
 	}
 
+	/// <summary>How the MCP command reaches the clipboard. A test makes it fail.</summary>
+	internal Func<Visual, string, Task<bool>> CopyText { get; set; } = ClipboardHelper.TrySetTextAsync;
+
+	private int _mcpCopies;
+
+	/// <summary>Says the status on the button that was pressed, then gives it its name back.</summary>
+	private async Task SayCopyStatusAsync(Control button)
+	{
+		var copy = ++_mcpCopies;
+		ScreenReader.Say(button, _mcpCopyStatus!.Text!);
+		await Task.Delay(1500);
+		if (copy == _mcpCopies)
+			ScreenReader.Restore(button);
+	}
+
 	private async void CopyMcpCommand_Click(object? sender, RoutedEventArgs e)
 	{
 		var command = $"claude mcp add --transport streamable-http --scope user performance-studio http://localhost:{_mcpPort}/";
-		var copied = await ClipboardHelper.TrySetTextAsync(this, command);
+		var copied = await CopyText(this, command);
 		if (_mcpCopyStatus == null)
 			return;
 
 		if (!copied)
 		{
 			_mcpCopyStatus.Text = "Clipboard busy — try again.";
+			await SayCopyStatusAsync((Control)sender!);
 			return;
 		}
 
@@ -563,6 +580,7 @@ internal partial class SettingsWindow : Window
 		_mcpCopyStatus.Text = portIsUnsaved
 			? $"Copied — save and restart for port {_mcpPort} to answer."
 			: "Copied to clipboard.";
+		await SayCopyStatusAsync((Control)sender!);
 	}
 
 	/// <summary>

@@ -276,6 +276,8 @@ public partial class QuerySessionControl : UserControl
         ToolbarScroll.AddHandler(Avalonia.Input.InputElement.PointerWheelChangedEvent, OnToolbarWheel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
 
         // Code completion
+        // The text area takes the focus, not the editor around it.
+        Avalonia.Automation.AutomationProperties.SetName(QueryEditor.TextArea, "Query editor");
         QueryEditor.TextArea.TextEntering += OnTextEntering;
         QueryEditor.TextArea.TextEntered += OnTextEntered;
         QueryEditor.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, OnEditorEnterPreview,
@@ -285,6 +287,7 @@ public partial class QuerySessionControl : UserControl
         RunCancelButton.Content = Helpers.AppIcons.MakeContent(Helpers.AppIcons.Stop, "Cancel");
 
         QueryEditor.Document.Changed += OnEditorDocumentChanged;
+        SqlColours.KeepOnResize(QueryEditor, () => _textMateInstallation);
 
         // #462: every edit is a chance for the tab's modified marker to change, in both
         // directions — an undo back to the saved text clears it again.

@@ -10,6 +10,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using AvaloniaEdit.TextMate;
 using Microsoft.Data.SqlClient;
+using PlanViewer.App.Helpers;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Interfaces;
 using PlanViewer.Core.Models;
@@ -114,7 +115,7 @@ public partial class PlanViewerControl : UserControl
         }
     }
 
-    private void ShowSchemaResult(string title, string content)
+    internal void ShowSchemaResult(string title, string content)
     {
         var editor = new AvaloniaEdit.TextEditor
         {
@@ -148,6 +149,10 @@ public partial class PlanViewerControl : UserControl
             tm?.Dispose();
             tm = null;
         };
+        SqlColours.KeepOnResize(editor, () => tm);
+
+        // The text area takes the focus, not the editor around it.
+        Avalonia.Automation.AutomationProperties.SetName(editor.TextArea, title);
 
         // Context menu
         var copyItem = new MenuItem { Header = "Copy" };

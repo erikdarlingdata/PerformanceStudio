@@ -397,7 +397,7 @@ public partial class MainWindow : Window
     internal static string FullSourcePath(string filePath) =>
         string.IsNullOrWhiteSpace(filePath) ? filePath : Path.GetFullPath(filePath);
 
-    private void OpenFileByExtension(string filePath)
+    internal void OpenFileByExtension(string filePath)
     {
         if (filePath.EndsWith(".sql", StringComparison.OrdinalIgnoreCase))
             LoadSqlFile(filePath);

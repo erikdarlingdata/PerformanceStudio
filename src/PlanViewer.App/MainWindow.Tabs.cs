@@ -16,6 +16,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using PlanViewer.App.Controls;
 using PlanViewer.App.Helpers;
 using PlanViewer.App.Mcp;
@@ -197,8 +198,15 @@ public partial class MainWindow : Window
         // The click that selects a tab, or clicks the one in front, leaves the focus on its header.
         MainTabControl.AddHandler(PointerReleasedEvent, (_, e) =>
         {
-            if (e.InitialPressMouseButton == MouseButton.Left)
-                Dispatcher.UIThread.Post(() => FocusFrontTab(clicked: true), DispatcherPriority.Loaded);
+            if (e.InitialPressMouseButton != MouseButton.Left)
+                return;
+
+            /* Only a header counts as that click. The empty part of the strip, its scroll bar and
+               the content come through here too, and a user walking the headers with the keys is
+               left there by those. */
+            var onAHeader = (e.Source as Visual)?.GetSelfAndVisualAncestors()
+                .OfType<TabItem>().Any(tab => MainTabControl.Items.Contains(tab)) == true;
+            Dispatcher.UIThread.Post(() => FocusFrontTab(clicked: onAHeader), DispatcherPriority.Loaded);
         }, RoutingStrategies.Bubble, handledEventsToo: true);
 
         // Ctrl+Tab, and a closed tab: what had the focus has left the screen.
@@ -211,7 +219,8 @@ public partial class MainWindow : Window
 
     private void FocusFrontTab(bool clicked)
     {
-        if (!IsActive || MainTabControl.SelectedItem is not TabItem { Content: Control content })
+        if (!IsActive || FocusReturn.DialogUp(this)
+            || MainTabControl.SelectedItem is not TabItem { Content: Control content })
             return;
 
         // A click inside the content lands on something else, and is left there.
@@ -222,8 +231,27 @@ public partial class MainWindow : Window
 
     private void CloseTab_Click(object? sender, RoutedEventArgs e)
     {
-        if (sender is Button btn && btn.Tag is TabItem tab)
-            _ = TryCloseTabAsync(tab);
+        if (sender is not Button { Tag: TabItem tab })
+            return;
+
+        /* A question comes first, and the dialog that asks it gives the focus back to what had it,
+           which after a click is this button: typing goes nowhere there, and Space asks again. So
+           the tab being asked about gets the focus before the question does (#991). */
+        if (HasUnsavedChanges(tab))
+        {
+            MainTabControl.SelectedItem = tab;
+            MainTabControl.UpdateLayout();
+            FocusFrontContent();
+        }
+
+        _ = TryCloseTabAsync(tab);
+    }
+
+    /// <summary>Gives the focus to what the front tab holds.</summary>
+    private void FocusFrontContent()
+    {
+        if (MainTabControl.SelectedItem is TabItem { Content: Control content })
+            FocusReturn.FocusContent(content);
     }
 
     /// <summary>
@@ -487,6 +515,8 @@ public partial class MainWindow : Window
                     textBox.Text = headerText.Text; // revert
                 CommitRename();
                 ke.Handled = true;
+                // The box took the focus with it (#991).
+                FocusFrontContent();
             }
         };
 
