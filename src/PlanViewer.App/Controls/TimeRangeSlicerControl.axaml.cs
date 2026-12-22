@@ -135,6 +135,7 @@ public partial class TimeRangeSlicerControl : UserControl
     {
         _activeFilterTag = AppSettingsService.Load().QueryStoreDefaultTimeRange;
         InitializeComponent();
+        HeaderPanel.RequireChildren();
         SlicerBorder.SizeChanged += (_, _) => Redraw();
         /* The control keeps its height when the header takes a second line, so nothing below it
            moves, and the plot's time labels stay in view in a short window. */
