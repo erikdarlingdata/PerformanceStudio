@@ -554,6 +554,22 @@ public class PlanViewerIssue918Tests
         });
     }
 
+    /// <summary>The minimap waited for its first size by posting itself again, which never ended when no layout came between.</summary>
+    [Fact]
+    public void AMinimapOpenedBeforeALayoutPass_IsDrawnByIt()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var (viewer, window) = Load("key_lookup_plan.sqlplan");
+            Invoke(viewer, "OpenMinimapPanel");
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            Assert.NotEmpty(Named<Canvas>(viewer, "MinimapCanvas").Children);
+            window.Close();
+        });
+    }
+
     // ---- item 8: the Wait Stats card ------------------------------------------------------
 
     [Theory]

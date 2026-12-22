@@ -110,6 +110,7 @@ public class AccessibleNamesTests
                 Assert.True(viewer.LoadPlan(SessionHarness.SamplePlanXml(), "plan"));
                 Settle(window);
                 Invoke(viewer, "ToggleStatements_Click", null, new RoutedEventArgs());
+                Invoke(viewer, "OpenMinimapPanel");
                 var nodes = (Dictionary<Border, PlanNode>)viewer.GetType()
                     .GetField("_nodeBorderMap", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(viewer)!;
                 var node = nodes.First();
