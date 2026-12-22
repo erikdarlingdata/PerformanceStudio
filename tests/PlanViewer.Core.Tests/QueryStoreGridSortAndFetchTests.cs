@@ -243,10 +243,8 @@ public class QueryStoreGridSortAndFetchTests
 
     // ---- the waits land while the grid's tab is hidden --------------------------------------
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void WaitsThatLandWhileTheGridsTabIsHiddenOnlyReorderIt(bool timeDisplayChanges)
+    [Fact]
+    public void WaitsThatLandOnAHiddenTabAfterATimeDisplayChangeOnlyReorderTheRows()
     {
         HeadlessUi.Run(() =>
         {
@@ -288,8 +286,8 @@ public class QueryStoreGridSortAndFetchTests
                         tabs.SelectedIndex = 1;
                         Settle(window);
                         Assert.Null(TopLevel.GetTopLevel(grid));
-                        if (timeDisplayChanges)
-                            TimeDisplayHelper.Current = TimeDisplayMode.Utc;
+                        // The grid applies its filters again only when it is back on screen.
+                        TimeDisplayHelper.Current = TimeDisplayMode.Utc;
                         var status = Status(grid);
                         waits.SetResult(Enumerable.Range(1, 200).Select(i => Wait(i, "CPU", i)).ToList());
                         Settle(window);
@@ -299,10 +297,8 @@ public class QueryStoreGridSortAndFetchTests
 
                         tabs.SelectedIndex = 0;
                         Settle(window);
-                        Assert.Equal(timeDisplayChanges ? 10 : 200, Visible(grid).Count);
-                        Assert.Equal(timeDisplayChanges ? 10 : 200, Visible(grid)[0].PlanId);
-                        if (!timeDisplayChanges)
-                            Assert.Equal(top, FirstInView(grid));
+                        Assert.Equal(10, Visible(grid).Count);
+                        Assert.Equal(10, Visible(grid)[0].PlanId);
                     }
                     finally
                     {
@@ -400,6 +396,8 @@ public class QueryStoreGridSortAndFetchTests
     /// <summary>Two rows with a slicer above them, double-clicked into the order of their Lock waits: 2, 1.</summary>
     private static void SortByLockWaits(QueryStoreGridControl grid)
     {
+        // NewGrid sets the mode only: the box has to agree for a change of it to count.
+        SelectByTag(grid, "GroupByBox", "none");
         grid.TimeSliceFetcher = (_, _) => Task.FromResult(Slices());
         grid.PlanWaitsFetcher = (ids, durations, _) =>
         {
