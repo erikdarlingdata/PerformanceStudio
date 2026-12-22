@@ -306,6 +306,20 @@ public class ComparisonModelTests
         Assert.Equal("no change", metric.DeltaLabel);
     }
 
+    [Fact]
+    public void InfoFindingsHaveTheirOwnRow_AndAreNotCountedAsWarnings()
+    {
+        var informed = Statement(warnings: 1);
+        informed.Warnings.Add(new() { Type = "Note", Severity = "Info", Message = "x" });
+
+        var result = Compare(Plan(Statement(warnings: 1)), Plan(informed));
+
+        Assert.Equal("1", Metric(result, "Warnings").DisplayB);
+        Assert.Equal("no change", Metric(result, "Warnings").DeltaLabel);
+        Assert.Equal("0", Metric(result, "Info findings").DisplayA);
+        Assert.Equal("1", Metric(result, "Info findings").DisplayB);
+    }
+
     [Theory]
     [InlineData(1, 2)]
     [InlineData(2, 2)]

@@ -158,7 +158,12 @@ public sealed class PlanOperationsTests
         var warnings = operations.GetWarnings(opened.SessionId, "info", TestContext.Current.CancellationToken);
 
         var warning = Assert.Single(warnings.Warnings);
-        Assert.Equal(1, warnings.WarningCount);
+        // An info finding is counted apart from critical and warning findings (#929).
+        Assert.Equal(0, warnings.WarningCount);
+        Assert.Equal(0, warnings.ReturnedWarningCount);
+        Assert.Equal(1, warnings.InfoCount);
+        Assert.Equal(1, warnings.ReturnedInfoCount);
+        Assert.False(warnings.Truncated);
         Assert.Equal("Info", warning.Severity);
         Assert.Equal("Row Goal", warning.Type);
         Assert.NotNull(warning.NodeId);

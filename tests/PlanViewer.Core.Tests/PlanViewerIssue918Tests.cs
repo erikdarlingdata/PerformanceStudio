@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -13,6 +14,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using PlanViewer.App.Controls;
+using PlanViewer.App.Mcp;
 using PlanViewer.Core.Models;
 using PlanViewer.Core.Output;
 using PlanViewer.Core.Services;
@@ -106,10 +108,10 @@ public class PlanViewerIssue918Tests
     // ---- item 2 and item 9: the row line on a node ----------------------------------------
 
     [Theory]
-    [InlineData(7_385_957, 8_820_150, "7.39M of 8.82M (84%)")]
+    [InlineData(7_385_957, 8_820_150, "7.39M of 8.82M")]
     [InlineData(2_150_000_000, 1_000_000_000, "2.15B of 1B (215%)")]
     [InlineData(999_999, 999_999, "1M of 1M (100%)")]
-    [InlineData(37_332_131, 680.98, "37.3M of 681 (5,482,119%)")]
+    [InlineData(37_332_131, 680.98, "37.3M of 681")]
     public void NodeRowLine_WritesShorterCountsWhenTheFullTextDoesNotFit(double actual, double estimate, string label)
     {
         HeadlessUi.Run(() =>
@@ -196,6 +198,124 @@ public class PlanViewerIssue918Tests
             Assert.Contains(listed, t => t.Contains("Statement rule"));
             Assert.DoesNotContain(listed, t => t.Contains("Suppressed rule"));
         });
+    }
+
+    // ---- #929: one count on every surface ------------------------------------------------
+
+    [Theory]
+    [InlineData("key_lookup_plan.sqlplan")]
+    [InlineData("row_goal_plan.sqlplan")]
+    [InlineData("param-sniffing-posttypeid2.sqlplan")]
+    public void TheListTheReportAndTheMcpSession_CountTheSameWarnings_AndInfoFindingsApart(string plan)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var (viewer, _) = Load(plan);
+            var rows = StatementRows(viewer);
+            var onScreen = rows.Sum(r => r.Critical + r.Warnings);
+            var critical = rows.Sum(r => r.Critical);
+            var id = (string)Field(viewer, "_mcpSessionId");
+            var session = PlanSessionManager.Instance.GetSession(id)!;
+            var result = ResultMapper.Map(viewer.CurrentPlan!, plan);
+            var info = result.Summary.InfoFindings;
+
+            Assert.Equal(onScreen, session.WarningCount);
+            Assert.Equal(onScreen, result.Summary.TotalWarnings);
+            Assert.Equal(critical, session.CriticalWarningCount);
+            var summaryLine = TextFormatter.Format(result).Split('\n')
+                .Single(l => l.StartsWith("Warnings: ", StringComparison.Ordinal)).TrimEnd('\r');
+            Assert.Equal($"Warnings: {onScreen} ({critical} critical)" + (info > 0 ? $", {info} info" : ""), summaryLine);
+
+            var operations = new PlanOperations(PlanSessionManager.Instance);
+            using var listed = JsonDocument.Parse(McpPlanTools.GetPlanWarnings(PlanSessionManager.Instance, operations, id));
+            Assert.Equal(onScreen, listed.RootElement.GetProperty("warning_count").GetInt32());
+            Assert.Equal(info, listed.RootElement.GetProperty("info_count").GetInt32());
+            Assert.Equal(onScreen + info, listed.RootElement.GetProperty("warnings").GetArrayLength());
+        });
+    }
+
+    [Fact]
+    public void ANodeWithOnlyInfoFindings_HasNoWarningTriangle()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var root = Node("Nested Loops", actual: 1, estimate: 1);
+            root.Warnings.Add(Warning("Info rule", PlanWarningSeverity.Info));
+            var child = Child(root, Node("Table Scan", actual: 1, estimate: 1));
+            child.Warnings.Add(Warning("Real rule", PlanWarningSeverity.Warning));
+
+            var viewer = Render(Statement(root));
+
+            var marked = NodeBoxes(viewer)
+                .Where(b => b.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "!"))
+                .ToList();
+            var box = Assert.Single(marked);
+            Assert.Contains("Table Scan", box.GetLogicalDescendants().OfType<TextBlock>().Select(t => t.Text));
+        });
+    }
+
+    [Theory]
+    [InlineData("Info", false)]
+    [InlineData("Warning", true)]
+    public void TheHtmlExport_MarksAnOperatorForAWarningAndNotForAnInfoFinding(string severity, bool marked)
+    {
+        var node = new OperatorResult
+        {
+            PhysicalOp = "Table Scan",
+            Warnings = { new WarningResult { Type = "rule", Severity = severity, Message = "rule" } }
+        };
+        var result = new AnalysisResult
+        {
+            Statements = { new StatementResult { StatementText = "SELECT 1", OperatorTree = node } }
+        };
+
+        var html = HtmlExporter.Export(result, "report");
+
+        Assert.Equal(marked, html.Contains("class=\"op-warn-icon\"", StringComparison.Ordinal));
+        Assert.Equal(marked, html.Contains("op-node has-warnings", StringComparison.Ordinal));
+    }
+
+    // ---- #929: the row line's smallest type, and the counts beside its percentage ----------
+
+    [Theory]
+    [InlineData(37_000_000, 1, "37M of 1")]
+    [InlineData(12_340, 12_350, "12.3K of 12.4K")]
+    [InlineData(150, 10_045, "150 of 10,045 (1%)")]
+    [InlineData(10_040, 99, "10K of 99 (10,141%)")]
+    public void NodeRowLine_IsNeverUnderSevenPoints_NorShortCountsBesideAPercentageTheyDoNotGive(
+        double actual, double estimate, string label)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var saved = CultureInfo.CurrentCulture;
+            CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+            try
+            {
+                var line = RowLine(Render(Statement(Node("Table Scan", actual, estimate))));
+
+                Assert.Equal(label, line.Text);
+                Assert.True(line.FontSize >= 7, $"\"{line.Text}\" is set at {line.FontSize}");
+                Assert.True(line.Text!.Length * line.FontSize <= NodeTextRoom + 0.5,
+                    $"\"{line.Text}\" at {line.FontSize} is wider than the box's {NodeTextRoom}");
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = saved;
+            }
+        });
+    }
+
+    [Fact]
+    public void AStatementsVariables_AreReadOnce()
+    {
+        var statement = new PlanStatement { StatementText = "SELECT @a" };
+        var read = typeof(PlanViewerControl).GetMethod("UnresolvedVariables", Members)!;
+
+        var first = (List<string>)read.Invoke(null, new object[] { statement })!;
+        var second = (List<string>)read.Invoke(null, new object[] { statement })!;
+
+        Assert.Equal("@a", Assert.Single(first));
+        Assert.Same(first, second);
     }
 
     // ---- item 4: EXEC arguments -----------------------------------------------------------

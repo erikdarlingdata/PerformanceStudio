@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using Avalonia;
 using Avalonia.Controls;
@@ -27,7 +28,7 @@ public partial class PlanViewerControl : UserControl
         if (parameters.Count == 0)
         {
             ParametersHeader.Text = "Parameters";
-            var localVars = FindUnresolvedVariables(statement.StatementText, parameters, statement.RootNode);
+            var localVars = UnresolvedVariables(statement);
             if (localVars.Count > 0)
             {
                 // Local variables are still something to say, so this card stays lit.
@@ -178,7 +179,7 @@ public partial class PlanViewerControl : UserControl
             }
         }
 
-        var unresolved = FindUnresolvedVariables(statement.StatementText, parameters, statement.RootNode);
+        var unresolved = UnresolvedVariables(statement);
         if (unresolved.Count > 0)
         {
             AddParameterAnnotation(
@@ -321,6 +322,14 @@ public partial class PlanViewerControl : UserControl
             Margin = new Thickness(0, 6, 0, 0)
         });
     }
+
+    /* The scan below reads the whole statement on the UI thread, so a statement is scanned once and not on every time it
+       is drawn (#929). Its text, parameters and operators do not change once the plan has loaded. */
+    private static readonly ConditionalWeakTable<PlanStatement, List<string>> UnresolvedByStatement = new();
+
+    private static List<string> UnresolvedVariables(PlanStatement statement) =>
+        UnresolvedByStatement.GetValue(statement,
+            s => FindUnresolvedVariables(s.StatementText, s.Parameters, s.RootNode));
 
     private static List<string> FindUnresolvedVariables(string queryText, List<PlanParameter> parameters,
         PlanNode? rootNode = null)

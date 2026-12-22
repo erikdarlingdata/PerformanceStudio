@@ -383,6 +383,7 @@ public sealed class PlanOperations
             TotalStatements = analysis.Summary.TotalStatements,
             TotalWarnings = analysis.Summary.TotalWarnings,
             CriticalWarnings = analysis.Summary.CriticalWarnings,
+            InfoFindings = analysis.Summary.InfoFindings,
             SuppressedWarnings = analysis.Summary.SuppressedWarnings,
             MissingIndexes = analysis.Summary.MissingIndexes,
             HasActualStats = analysis.Summary.HasActualStats,
@@ -599,6 +600,8 @@ public sealed class PlanOperations
         var analysis = GetAnalysisCancellable(session, cancellationToken);
         var returnedWarnings = new List<PlanWarningItem>(DefaultMaxWarningResults);
         var totalWarningCount = 0;
+        var totalInfoCount = 0;
+        var returnedInfoCount = 0;
         foreach (var statement in analysis.Statements)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -625,8 +628,10 @@ public sealed class PlanOperations
         {
             SessionId = session.SessionId,
             WarningCount = totalWarningCount,
-            ReturnedWarningCount = returnedWarnings.Count,
-            Truncated = returnedWarnings.Count < totalWarningCount,
+            ReturnedWarningCount = returnedWarnings.Count - returnedInfoCount,
+            InfoCount = totalInfoCount,
+            ReturnedInfoCount = returnedInfoCount,
+            Truncated = returnedWarnings.Count < totalWarningCount + totalInfoCount,
             Warnings = returnedWarnings
         };
 
@@ -638,9 +643,18 @@ public sealed class PlanOperations
                 return;
             }
 
-            totalWarningCount++;
+            var isInfo = warning.Severity == "Info";
+            if (isInfo)
+                totalInfoCount++;
+            else
+                totalWarningCount++;
+
             if (returnedWarnings.Count < DefaultMaxWarningResults)
+            {
                 returnedWarnings.Add(ToWarningItem(warning, statementText));
+                if (isInfo)
+                    returnedInfoCount++;
+            }
         }
     }
 

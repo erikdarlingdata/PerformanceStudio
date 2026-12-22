@@ -19,7 +19,8 @@ public class CliWarningsOnlyTests
         Regex.Matches(text, @"^  \[(Critical|Warning|Info)\]", RegexOptions.Multiline).Count;
 
     private static int CountedWarnings(JsonElement summary) =>
-        summary.GetProperty("total_warnings").GetInt32() + summary.GetProperty("suppressed_warnings").GetInt32();
+        summary.GetProperty("total_warnings").GetInt32() + summary.GetProperty("info_findings").GetInt32()
+        + summary.GetProperty("suppressed_warnings").GetInt32();
 
     [Theory]
     [InlineData("excellent-parallel-spill.sqlplan")]
@@ -36,8 +37,9 @@ public class CliWarningsOnlyTests
         Assert.Contains("Operator warnings:", run.StandardOutput);
         Assert.DoesNotContain("Expensive operators:", run.StandardOutput);
         Assert.Equal(ListedWarnings(full.StandardOutput), ListedWarnings(run.StandardOutput));
-        var counted = Regex.Match(run.StandardOutput, @"^Warnings: (\d+) ", RegexOptions.Multiline);
-        Assert.Equal(int.Parse(counted.Groups[1].Value), ListedWarnings(run.StandardOutput));
+        var counted = Regex.Match(run.StandardOutput, @"^Warnings: (\d+) \(\d+ critical\)(?:, (\d+) info)?", RegexOptions.Multiline);
+        var info = counted.Groups[2].Success ? int.Parse(counted.Groups[2].Value) : 0;
+        Assert.Equal(int.Parse(counted.Groups[1].Value) + info, ListedWarnings(run.StandardOutput));
     }
 
     [Theory]

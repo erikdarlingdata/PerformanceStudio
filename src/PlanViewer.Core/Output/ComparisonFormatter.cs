@@ -308,7 +308,9 @@ public static class ComparisonFormatter
            statement a difference in the warning count is not a change to claim. The findings need
            operator figures, so those are the test here, and not the query times that the waits
            below and the page note go by. */
-        AddCount(metrics, "Warnings", CountWarnings(a), CountWarnings(b), provider,
+        AddCount(metrics, "Warnings", CountFindings(a, info: false), CountFindings(b, info: false), provider,
+            comparable: aHasRuntime == bHasRuntime);
+        AddCount(metrics, "Info findings", CountFindings(a, info: true), CountFindings(b, info: true), provider,
             comparable: aHasRuntime == bHasRuntime);
         AddCount(metrics, "Missing indexes", a.MissingIndexes.Count, b.MissingIndexes.Count, provider);
 
@@ -895,10 +897,11 @@ public static class ComparisonFormatter
     /// (#651). The analysis summary also counts the "Wait: X" findings. They are left out here,
     /// because each wait has a row of its own, so the two counts differ for a plan with waits.
     /// </summary>
-    private static int CountWarnings(StatementResult statement) =>
+    private static int CountFindings(StatementResult statement, bool info) =>
         statement.Warnings
             .Concat(Operators(statement.OperatorTree).SelectMany(node => node.Warnings))
-            .Count(w => !w.IsSuppressed && !w.Type.StartsWith("Wait: ", StringComparison.Ordinal));
+            .Count(w => !w.IsSuppressed && w.Severity == "Info" == info
+                && !w.Type.StartsWith("Wait: ", StringComparison.Ordinal));
 
     /// <summary>
     /// Whether a server of this build writes wait stats into an actual plan. SQL Server 2016 SP1

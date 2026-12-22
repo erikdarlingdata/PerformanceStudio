@@ -352,6 +352,7 @@ public partial class PlanViewerControl : UserControl
            scrolls sideways on first open, which is the thing the column widths were widened to
            avoid. The splitter is still there for anyone who wants the space back. */
         _statementsWidth = PlanPanelLayout.DefaultStatementsWidth;
+        _statementsWidthChosen = false;
         _statementsOpenedLast = true;
         if (_closedByFit == SidePanel.Statements)
             _closedByFit = SidePanel.None;
