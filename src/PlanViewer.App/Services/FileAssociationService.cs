@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Microsoft.Win32;
@@ -99,18 +101,45 @@ public static class FileAssociationService
         }
 
         using (var ext = classes.CreateSubKey(Extension))
+        using (var progIds = ext.CreateSubKey("OpenWithProgids"))
+        using (var machine = Registry.LocalMachine.OpenSubKey($@"Software\Classes\{Extension}"))
+        using (var machineProgIds = machine?.OpenSubKey("OpenWithProgids"))
         {
-            // Become the default only when nothing else owns it. We never overwrite an
-            // existing default (e.g. SSMS) — we just add ourselves to "Open with" so the
-            // user can choose us. (Windows' UserChoice hash blocks silently forcing it.)
-            if (ext.GetValue(null) is not string current || string.IsNullOrEmpty(current))
+            // Become the default only when no other program is registered for the extension.
+            // Otherwise we just add ourselves to "Open with" so the user can choose us.
+            // (Windows' UserChoice hash blocks silently forcing it.)
+            if (ShouldBecomeDefault(
+                    ext.GetValue(null) as string,
+                    machine?.GetValue(null) as string,
+                    progIds.GetValueNames(),
+                    machineProgIds?.GetValueNames() ?? []))
+            {
                 ext.SetValue(null, ProgId);
-            using var progIds = ext.CreateSubKey("OpenWithProgids");
+            }
+
             progIds.SetValue(ProgId, string.Empty);
         }
 
         NotifyShellAssociationsChanged();
     }
+
+    /// <summary>
+    /// Whether Performance Studio may make itself the default for the extension: only when no
+    /// other program is registered for it, in either hive. SSMS registers machine-wide with no
+    /// default value at all, only a name under <c>OpenWithProgids</c>, so looking at the
+    /// defaults alone would still take the extension from it.
+    /// </summary>
+    /// <param name="userDefault">The default value of the extension's key under HKCU.</param>
+    /// <param name="machineDefault">The same under HKLM.</param>
+    /// <param name="userOpenWith">The value names of its OpenWithProgids subkey under HKCU.</param>
+    /// <param name="machineOpenWith">The same under HKLM.</param>
+    internal static bool ShouldBecomeDefault(
+        string? userDefault,
+        string? machineDefault,
+        IEnumerable<string> userOpenWith,
+        IEnumerable<string> machineOpenWith) =>
+        !userOpenWith.Concat(machineOpenWith).Append(userDefault).Append(machineDefault)
+            .Any(id => !string.IsNullOrEmpty(id) && !string.Equals(id, ProgId, StringComparison.OrdinalIgnoreCase));
 
     [SupportedOSPlatform("windows")]
     private static void UnregisterWindows()

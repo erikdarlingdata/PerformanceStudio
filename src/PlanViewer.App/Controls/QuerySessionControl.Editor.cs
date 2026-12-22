@@ -530,7 +530,7 @@ public partial class QuerySessionControl : UserControl
     private void SetStatus(string text, bool autoClear = true) =>
         ShowStatus(text, isError: false, autoClear ? StatusClearDelay : null);
 
-    /// <summary>A note about a save that did something the user should know about (an encoding change). Stays up as long as an error would.</summary>
+    /// <summary>A note about the session's file that the user should know about (an encoding change on save, a change on disk). Stays up as long as an error would.</summary>
     internal void ShowSaveNotice(string text) =>
         ShowStatus(text, isError: false, ErrorStatusClearDelay);
 

@@ -406,6 +406,11 @@ public class SecondaryInstanceTests
         File.SetLastWriteTimeUtc(
             ScratchBufferStore.BufferPathFor(orphanId),
             DateTime.UtcNow - ScratchBufferStore.OrphanGracePeriod - TimeSpan.FromDays(1));
+        // And an earlier start saw it unreferenced long enough ago: the grace period is over.
+        File.WriteAllText(ScratchBufferStore.OrphanMarkerPathFor(orphanId), "");
+        File.SetLastWriteTimeUtc(
+            ScratchBufferStore.OrphanMarkerPathFor(orphanId),
+            DateTime.UtcNow - ScratchBufferStore.OrphanGracePeriod - TimeSpan.FromHours(1));
 
         var settings = AppSettingsService.Load();
         settings.OpenTabs.Clear();

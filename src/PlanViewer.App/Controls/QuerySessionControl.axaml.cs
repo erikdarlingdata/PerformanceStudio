@@ -73,6 +73,13 @@ public partial class QuerySessionControl : UserControl
     public Encoding? SourceFileEncoding { get; set; }
 
     /// <summary>
+    /// SHA-256 of the bytes of <see cref="SourceFilePath"/> as this session last read or wrote
+    /// them, or null with no file behind it. Compared with the disk to see a change made outside
+    /// the app: the bytes and not the time, so a file that was only touched does not count.
+    /// </summary>
+    internal byte[]? SourceFileHash { get; set; }
+
+    /// <summary>
     /// The editor text as of the last load or save. A new session starts empty, so a
     /// never-saved scratch tab with anything typed into it is dirty too (#462).
     /// </summary>

@@ -329,6 +329,16 @@ public partial class PlanViewerControl : UserControl
         return false;
     }
 
+    /// <summary>
+    /// A note about the plan's file, in the toolbar where a failed save reports. It stays until
+    /// a statement is drawn again.
+    /// </summary>
+    internal void ShowFileNotice(string text, string detail)
+    {
+        CostText.Text = text;
+        ToolTip.SetTip(CostText, detail);
+    }
+
     private async void SavePlan_Click(object? sender, RoutedEventArgs e)
     {
         if (_currentPlan == null || string.IsNullOrEmpty(_currentPlan.RawXml)) return;

@@ -1,4 +1,6 @@
+using System;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using PlanViewer.App.Services;
 
@@ -118,6 +120,26 @@ public class AtomicFileTests
         }
     }
 
+    /// <summary>The returned hash is of the file as written, byte order mark and all.</summary>
+    [Fact]
+    public void TheReturnedHashIsTheHashOfTheBytesOnDisk()
+    {
+        var path = TempPath();
+        try
+        {
+            foreach (var encoding in new[] { null, Encoding.UTF8, Encoding.Unicode, Encoding.Latin1 })
+            {
+                var hash = AtomicFile.WriteAllText(path, Contents, encoding);
+
+                Assert.Equal(SHA256.HashData(File.ReadAllBytes(path)), hash);
+            }
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public void OverwritingAnExistingFileStillRoundTrips()
     {
@@ -160,14 +182,14 @@ public class AtomicFileTests
     }
 
     /// <summary>
-    /// A read-only target (a source-control file that is not checked out) fails the move on
-    /// Windows. The original bytes stay and no .tmp is left in the folder.
+    /// A read-only target (a source-control file that is not checked out) is refused: by the move
+    /// on Windows, and on Unix by the write access asked for first, because rename(2) alone would
+    /// replace the file (#813). The original bytes stay and no .tmp is left in the folder.
     /// </summary>
     [Fact]
     public void AReadOnlyTargetKeepsItsBytesAndLeavesNoTemp()
     {
-        if (!OperatingSystem.IsWindows())
-            return; // rename(2) replaces a read-only file on Unix, so there is no failure to test
+        Assert.SkipWhen(!OperatingSystem.IsWindows() && Environment.UserName == "root", "root can write any file");
 
         var path = TempPath();
         File.WriteAllText(path, "original");
@@ -230,6 +252,123 @@ public class AtomicFileTests
         {
             File.Delete(path + ".tmp");
             File.Delete(path);
+        }
+    }
+
+    /// <summary>
+    /// #813: renaming the temp over a link replaced the link and left the real file unchanged.
+    /// The write lands on the file the link points at, and the link stays.
+    /// </summary>
+    [Fact]
+    public void WritingThroughALinkChangesTheFileItPointsAtAndKeepsTheLink()
+    {
+        InTempFolder(root =>
+        {
+            var real = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "real")).FullName, "query.sql");
+            File.WriteAllText(real, "original");
+            var link = Path.Combine(root, "link.sql");
+            var target = Path.Combine("real", "query.sql");
+            CreateLink(link, target);
+
+            AtomicFile.WriteAllText(link, Contents);
+
+            Assert.Equal(target, new FileInfo(link).LinkTarget);
+            Assert.Equal(Contents, File.ReadAllText(real));
+            Assert.Empty(Directory.GetFiles(root, "*.tmp", SearchOption.AllDirectories));
+        });
+    }
+
+    [Fact]
+    public void WritingThroughADanglingLinkCreatesTheTargetOrFails()
+    {
+        InTempFolder(root =>
+        {
+            var missing = Path.Combine(root, "not-yet.sql");
+            var link = Path.Combine(root, "link.sql");
+            CreateLink(link, missing);
+
+            AtomicFile.WriteAllText(link, Contents);
+
+            Assert.NotNull(new FileInfo(link).LinkTarget);
+            Assert.Equal(Contents, File.ReadAllText(missing));
+
+            // With no folder for the target there is nowhere to write, and the caller has to hear it.
+            var lost = Path.Combine(root, "lost.sql");
+            CreateLink(lost, Path.Combine(root, "no-such-folder", "file.sql"));
+
+            Assert.ThrowsAny<IOException>(() => AtomicFile.WriteAllText(lost, Contents));
+            Assert.NotNull(new FileInfo(lost).LinkTarget);
+        });
+    }
+
+    /// <summary>
+    /// A relative target counts from the link's real folder. Reached through a linked folder, the
+    /// path as written would put <c>..</c> somewhere else and write the wrong file.
+    /// </summary>
+    [Fact]
+    public void ARelativeLinkInsideALinkedFolderResolvesFromTheRealFolder()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows resolves the final path of an existing file itself.");
+
+        InTempFolder(root =>
+        {
+            var inner = Directory.CreateDirectory(Path.Combine(root, "real", "inner")).FullName;
+            var real = Path.Combine(root, "real", "query.sql");
+            var decoy = Path.Combine(root, "query.sql");
+            File.WriteAllText(real, "original");
+            File.WriteAllText(decoy, "not this one");
+            CreateLink(Path.Combine(inner, "link.sql"), Path.Combine("..", "query.sql"));
+            Directory.CreateSymbolicLink(Path.Combine(root, "shortcut"), inner);
+
+            AtomicFile.WriteAllText(Path.Combine(root, "shortcut", "link.sql"), Contents);
+
+            Assert.Equal(Contents, File.ReadAllText(real));
+            Assert.Equal("not this one", File.ReadAllText(decoy));
+        });
+    }
+
+    [Fact]
+    public void TheFileKeepsItsUnixPermissionBits()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows files have no Unix mode bits.");
+
+        InTempFolder(root =>
+        {
+            var path = Path.Combine(root, "private.sql");
+            File.WriteAllText(path, "original");
+            var bits = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupExecute;
+#pragma warning disable CA1416 // skipped above on Windows
+            File.SetUnixFileMode(path, bits);
+
+            AtomicFile.WriteAllText(path, Contents);
+
+            Assert.Equal(bits, File.GetUnixFileMode(path));
+#pragma warning restore CA1416
+        });
+    }
+
+    private static void InTempFolder(Action<string> body)
+    {
+        var root = Directory.CreateTempSubdirectory("atomicfiletest-").FullName;
+        try
+        {
+            body(root);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static void CreateLink(string link, string target)
+    {
+        try
+        {
+            File.CreateSymbolicLink(link, target);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Assert.Skip("This user cannot create symbolic links.");
         }
     }
 
