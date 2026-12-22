@@ -323,7 +323,7 @@
                                                Classes="insightHeader waits"/>
                                     <StackPanel x:Name="WaitStatsContent"/>
                                     <TextBlock x:Name="WaitStatsEmpty"
-                                               Text="No wait stats (estimated plan)"
+                                               Text="Estimated plan: no wait stats"
                                                Classes="insightEmpty" IsVisible="False"/>
                                 </StackPanel>
                             </ScrollViewer>

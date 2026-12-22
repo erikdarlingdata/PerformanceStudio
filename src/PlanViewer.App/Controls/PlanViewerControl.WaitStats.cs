@@ -39,8 +39,8 @@ public partial class PlanViewerControl : UserControl
             ToolTip.SetTip(WaitStatsHeader, null);
             /* An actual plan with no QueryTimeStats may come from a server that records no waits,
                so it does not say that none were recorded. */
-            WaitStatsEmpty.Text = !PlanStatements.HasActualStats(statement) ? "No wait stats (estimated plan)"
-                : statement.QueryTimeStats != null ? "No wait stats recorded"
+            WaitStatsEmpty.Text = !PlanStatements.HasActualStats(statement) ? "Estimated plan: no wait stats"
+                : statement.QueryTimeStats != null ? "No waits recorded"
                 : "No wait stats in this plan";
             WaitStatsEmpty.IsVisible = true;
             SetInsightQuiet(WaitStatsHeader, WaitStatsAccent, true);
