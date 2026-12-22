@@ -18,6 +18,7 @@ public static partial class ShowPlanParser
     // StackOverflowException that takes the whole process down.
     // Internal so tests can pin behavior just past each limit without hardcoding the values.
     internal const int MaxParseDepth = 1000;
+    internal const string StatementNestingError = "Plan statement nesting exceeds the supported depth limit.";
     internal const int MaxParseCharacters = PlanXml.MaxCharacters;
 
     /* The XML limits bound the text, not the objects built from it: the same element can be read
@@ -42,6 +43,7 @@ public static partial class ShowPlanParser
     [ThreadStatic] private static int _statementsParsed;
     [ThreadStatic] private static int _operatorsParsed;
     [ThreadStatic] private static long _statementTextParsed;
+    [ThreadStatic] private static int _maxStatementDepth;
 
     private static void CountStatement()
     {
@@ -72,7 +74,13 @@ public static partial class ShowPlanParser
        times over, and the guard is what stops a deep plan. Same fix as PerformanceMonitor#4551. */
     private const int ParseThreadStackBytes = 32 * 1024 * 1024;
 
-    public static ParsedPlan Parse(string xml)
+    public static ParsedPlan Parse(string xml) => Parse(xml, MaxParseDepth);
+
+    /// <summary>
+    /// <see cref="Parse(string)"/> with its own limit on how deep statements can nest, for the web
+    /// viewer, whose stack holds fewer levels than <see cref="MaxParseDepth"/>.
+    /// </summary>
+    internal static ParsedPlan Parse(string xml, int maxStatementDepth)
     {
         var plan = new ParsedPlan { RawXml = xml };
         XDocument document;
@@ -91,11 +99,12 @@ public static partial class ShowPlanParser
         /* Blazor WebAssembly cannot start a thread, so the web viewer walks the tree on the
            calling thread, as before. */
         if (OperatingSystem.IsBrowser())
-            return ParseDocument(document, plan, CancellationToken.None);
+            return ParseDocument(document, plan, CancellationToken.None, maxStatementDepth: maxStatementDepth);
 
         try
         {
-            return RunOnParseThread(() => ParseDocument(document, plan, CancellationToken.None));
+            return RunOnParseThread(
+                () => ParseDocument(document, plan, CancellationToken.None, maxStatementDepth: maxStatementDepth));
         }
         catch (Exception exception)
         {
@@ -171,11 +180,13 @@ public static partial class ShowPlanParser
         XDocument document,
         ParsedPlan plan,
         CancellationToken cancellationToken,
-        Action? beforeCostComputation = null)
+        Action? beforeCostComputation = null,
+        int maxStatementDepth = MaxParseDepth)
     {
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
+            _maxStatementDepth = maxStatementDepth;
             _statementsParsed = 0;
             _operatorsParsed = 0;
             _statementTextParsed = 0;
@@ -289,8 +300,8 @@ public static partial class ShowPlanParser
     {
         cancellationToken.ThrowIfCancellationRequested();
         var results = new List<PlanStatement>();
-        if (depth > MaxParseDepth)
-            throw new InvalidOperationException("Plan statement nesting exceeds the supported depth limit.");
+        if (depth > _maxStatementDepth)
+            throw new InvalidOperationException(StatementNestingError);
         var localName = stmtEl.Name.LocalName;
 
         if (localName == "StmtCond")
