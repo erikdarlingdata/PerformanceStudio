@@ -156,6 +156,41 @@ public class QueryStoreHistoryMenuAndLabelTests
         });
     }
 
+    [Fact]
+    public void ARightDragOnTheChartZoomsAndOpensNoMenu()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var history = NewHistory();
+            Seed(history, Row("0xAAAA", 0), Row("0xBBBB", 1));
+            var window = Show(history);
+            try
+            {
+                Invoke(history, "UpdateChart");
+                var chart = history.FindControl<AvaPlot>("HistoryChart")!;
+                DrawOnce(chart);
+                var before = chart.Plot.Axes.GetLimits();
+                var from = chart.TranslatePoint(
+                    new Point(chart.Bounds.Width / 2, chart.Bounds.Height / 2), window)!.Value;
+                var to = from + new Point(60, -30);
+
+                window.MouseDown(from, MouseButton.Right);
+                window.MouseMove(to, RawInputModifiers.RightMouseButton);
+                window.MouseUp(to, MouseButton.Right);
+                Dispatcher.UIThread.RunJobs();
+
+                Assert.False(chart.ContextMenu!.IsOpen);
+                var after = chart.Plot.Axes.GetLimits();
+                Assert.NotEqual(before.Right - before.Left, after.Right - after.Left);
+            }
+            finally
+            {
+                window.Close();
+                Dispatcher.UIThread.RunJobs();
+            }
+        });
+    }
+
     // ---- View History on a row with no query hash ---------------------------------------
 
     [Fact]
@@ -216,17 +251,7 @@ public class QueryStoreHistoryMenuAndLabelTests
                 Assert.Same(history, ((DockPanel)detached.Content!).Children[1]);
 
                 // There is no tab left to open a plan in.
-                var grid = history.FindControl<DataGrid>("HistoryDataGrid")!;
-                grid.SelectedIndex = 0;
-                var fetched = 0;
-                history.PlanFetcher = (_, _) =>
-                {
-                    fetched++;
-                    return Task.FromResult<QueryStorePlan?>(null);
-                };
-                grid.ContextMenu!.Items.OfType<MenuItem>().First()
-                    .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                Assert.Equal(0, fetched);
+                Assert.False(LoadPlanFetches(history));
                 Assert.Empty(SessionHarness.Documents(session));
             }
             finally
@@ -272,7 +297,7 @@ public class QueryStoreHistoryMenuAndLabelTests
     }
 
     [Fact]
-    public void AClosedHistoryWindowIsNotHeldByItsSession()
+    public void AClosedHistoryWindowHearsNothingFromItsSession()
     {
         HeadlessUi.Run(() =>
         {
@@ -280,14 +305,48 @@ public class QueryStoreHistoryMenuAndLabelTests
             Window? detached = null;
             try
             {
-                detached = PopOut(session, SessionHarness.NewHistory());
-                Assert.NotNull(GetField(session, "ClosedForGood"));
+                var history = SessionHarness.NewHistory();
+                Seed(history, Row("0xAAAA", 0));
+                detached = PopOut(session, history);
 
                 detached.Close();
                 Dispatcher.UIThread.RunJobs();
                 detached = null;
+                session.ReleaseOnClose();
 
-                Assert.Null(GetField(session, "ClosedForGood"));
+                // The session turns Load Plan off in every History window it still knows.
+                Assert.True(LoadPlanFetches(history));
+            }
+            finally
+            {
+                detached?.Close();
+                ChromeTestCleanup.PutAway(window);
+            }
+        });
+    }
+
+    [Fact]
+    public void ARedockedHistoryStillLoadsPlans()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var (window, session) = SessionHarness.NewSession();
+            Window? detached = null;
+            try
+            {
+                var history = SessionHarness.NewHistory();
+                Seed(history, Row("0xAAAA", 0));
+                detached = PopOut(session, history);
+
+                Redock(detached).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+                Assert.False(detached.IsVisible);
+                detached = null;
+                Assert.Same(history, SessionHarness.Documents(session).Last().Content);
+                Assert.True(LoadPlanFetches(history));
+
+                session.ReleaseOnClose();
+                Assert.True(LoadPlanFetches(history));
             }
             finally
             {
@@ -395,6 +454,22 @@ public class QueryStoreHistoryMenuAndLabelTests
         var detached = session.DetachHistorySubTabToWindow(SessionHarness.Documents(session).Last());
         Dispatcher.UIThread.RunJobs();
         return detached!;
+    }
+
+    /// <summary>Clicks Load Oldest Plan on the grid's first row. True when it asks for a plan.</summary>
+    private static bool LoadPlanFetches(QueryStoreHistoryControl history)
+    {
+        var asked = false;
+        history.PlanFetcher = (_, _) =>
+        {
+            asked = true;
+            return Task.FromResult<QueryStorePlan?>(null);
+        };
+        var grid = history.FindControl<DataGrid>("HistoryDataGrid")!;
+        grid.SelectedIndex = 0;
+        grid.ContextMenu!.Items.OfType<MenuItem>().First()
+            .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        return asked;
     }
 
     private static Button Redock(Window detached) =>

@@ -94,6 +94,7 @@ public partial class QueryStoreHistoryControl : UserControl
 		{
 			// Open() raises no Opening event, so the items are set here.
 			beforeOpen();
+			// The library passes the pointer's position in the chart's own units, whatever the display's scale.
 			menu.PlacementRect = new Rect(pixel.X, pixel.Y, 1, 1);
 			menu.Open(HistoryChart);
 		});
