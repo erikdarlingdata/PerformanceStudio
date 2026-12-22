@@ -42,12 +42,16 @@ public class WaitCategoryTotal
 }
 
 /// <summary>
-/// One hourly bucket of wait stats for the ribbon chart.
-/// WaitRatio = SUM(total_query_wait_time_ms) / 3_600_000.
+/// One bucket of wait stats for the ribbon chart: an hour, or the interval when that is longer.
+/// WaitRatio = SUM(total_query_wait_time_ms) / the bucket's length in ms.
 /// </summary>
 public class WaitCategoryTimeSlice
 {
     public DateTime IntervalStartUtc { get; set; }
+
+    /// <summary>The length of the Query Store interval, in minutes. Null when it was not read.</summary>
+    public int? IntervalMinutes { get; set; }
+
     public int WaitCategory { get; set; }
     public string WaitCategoryDesc { get; set; } = "";
     public double WaitRatio { get; set; }

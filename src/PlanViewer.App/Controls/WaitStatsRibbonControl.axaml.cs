@@ -11,7 +11,7 @@ using PlanViewer.Core.Services;
 namespace PlanViewer.App.Controls;
 
 /// <summary>
-/// Stacked ribbon chart showing wait stats over time (X = hours, Y = stacked ms).
+/// Stacked ribbon chart showing wait stats over time (X = buckets, an hour or a day each, Y = wait seconds per second).
 /// Top 3 categories get distinct colors; the rest go into "Others".
 /// </summary>
 public partial class WaitStatsRibbonControl : UserControl
@@ -71,21 +71,18 @@ public partial class WaitStatsRibbonControl : UserControl
 
         var top3 = new HashSet<string>(globalTotals.Take(3).Select(x => x.Cat));
 
-        // Group by hour into a lookup
+        // Group by bucket into a lookup
         var bucketLookup = _data
             .GroupBy(d => d.IntervalStartUtc)
             .ToDictionary(g => g.Key, g => g.ToList());
 
         if (bucketLookup.Count == 0) return;
 
-        // Build a complete hourly timeline from min to max
-        var minHour = bucketLookup.Keys.Min();
-        var maxHour = bucketLookup.Keys.Max();
-        var allHours = new List<DateTime>();
-        for (var hr = minHour; hr <= maxHour; hr = hr.AddHours(1))
-            allHours.Add(hr);
+        // The complete timeline: the quiet buckets between two with data are on it too
+        var stepAt = QueryStoreTimeline.StepAt([_data.Select(d => (d.IntervalStartUtc, d.IntervalMinutes))]);
+        var allStarts = QueryStoreTimeline.FillGaps(bucketLookup.Keys, t => t, t => t, stepAt);
 
-        var n = allHours.Count;
+        var n = allStarts.Count;
         if (n == 0) return;
         var barGap = Math.Min(2.0, Math.Max(0.5, w / n * 0.1));
         var stepX = w / n;
@@ -103,7 +100,7 @@ public partial class WaitStatsRibbonControl : UserControl
 
         // ── Vertical dashed lines at day boundaries (midnight in the display mode) ──
         // Collected once and shared with the labels below, so a line and its date cannot disagree.
-        var dayIndices = DayBoundaries.Indices(allHours, ServerOffset);
+        var dayIndices = DayBoundaries.Indices(allStarts, ServerOffset);
         var dashBrush = TryFindBrush("SlicerLabelBrush", new SolidColorBrush(Color.Parse("#E4E6EB")));
         foreach (var i in dayIndices)
         {
@@ -126,12 +123,15 @@ public partial class WaitStatsRibbonControl : UserControl
 
         for (int i = 0; i < n; i++)
         {
-            var hour = allHours[i];
+            var start = allStarts[i];
             var x = i * stepX;
 
-            // Skip drawing if no data for this hour (gap in timeline)
-            if (!bucketLookup.TryGetValue(hour, out var bucketItems))
+            // Skip drawing if no data for this bucket (gap in timeline)
+            if (!bucketLookup.TryGetValue(start, out var bucketItems))
                 continue;
+
+            var length = QueryStoreTimeline.BucketLength(
+                start, i + 1 < n ? allStarts[i + 1] : null, stepAt, bucketItems.Min(s => s.IntervalMinutes));
 
             double y = PaddingTop + chartH; // bottom
 
@@ -175,15 +175,9 @@ public partial class WaitStatsRibbonControl : UserControl
                 Canvas.SetTop(rect, y);
                 RibbonCanvas.Children.Add(rect);
 
-                var intervalStart = hour;
-                var intervalEnd = intervalStart.AddHours(1);
-                var startDisplay = TimeDisplayHelper.FormatForDisplay(intervalStart, ServerOffset, "yyyy-MM-dd HH:mm");
-                var endDisplay = intervalStart.Date == intervalEnd.Date
-                    ? TimeDisplayHelper.FormatForDisplay(intervalEnd, ServerOffset, "HH:mm")
-                    : TimeDisplayHelper.FormatForDisplay(intervalEnd, ServerOffset, "yyyy-MM-dd HH:mm");
                 var tipBlock = new TextBlock
                 {
-                    Text = $"{cat}: {WaitRatioFormatter.Format(ratio)}\n{startDisplay} \u2013 {endDisplay}",
+                    Text = $"{cat}: {WaitRatioFormatter.Format(ratio)}\n{TimeRangeSlicerControl.BucketRangeText(start, length, ServerOffset)}",
                     FontSize = 13,
                     Padding = new Thickness(6, 4),
                 };
@@ -257,7 +251,7 @@ public partial class WaitStatsRibbonControl : UserControl
             for (int li = 0; li < dayIndices.Count; li += labelSkip)
             {
                 var i = dayIndices[li];
-                var dt = allHours[i];
+                var dt = allStarts[i];
                 var tb = new TextBlock
                 {
                     Text = TimeDisplayHelper.FormatForDisplay(dt, ServerOffset, "MM/dd"),
@@ -275,7 +269,7 @@ public partial class WaitStatsRibbonControl : UserControl
             var labelsEnd = double.NegativeInfinity;
             for (int i = 0; i < n; i += labelInterval)
             {
-                var dt = allHours[i];
+                var dt = allStarts[i];
                 var tb = new TextBlock
                 {
                     Text = TimeDisplayHelper.FormatForDisplay(dt, ServerOffset, "MM/dd HH:mm"),

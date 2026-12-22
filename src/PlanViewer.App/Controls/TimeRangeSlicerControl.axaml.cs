@@ -39,15 +39,8 @@ public partial class TimeRangeSlicerControl : UserControl
     private TimeSpan LengthAt(int index)
     {
         var bucket = _data[index];
-        var length = QueryStoreTimeline.BucketLength(bucket.IntervalStartUtc,
-            index + 1 < _data.Count ? _data[index + 1].IntervalStartUtc : null, _stepAt);
-
-        /* A change of interval cuts the open day short, and until a later bucket has data only this
-           one's own length says so. A length of an hour or less is not read: a bucket is then an
-           hour, which can hold several intervals. */
-        return bucket.IntervalMinutes is int minutes && minutes > 60 && minutes < length.TotalMinutes
-            ? TimeSpan.FromMinutes(minutes)
-            : length;
+        return QueryStoreTimeline.BucketLength(bucket.IntervalStartUtc,
+            index + 1 < _data.Count ? _data[index + 1].IntervalStartUtc : null, _stepAt, bucket.IntervalMinutes);
     }
 
     private DateTime EndOf(int index) => _data[index].IntervalStartUtc + LengthAt(index);

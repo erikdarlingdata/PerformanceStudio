@@ -62,10 +62,20 @@ public static class QueryStoreTimeline
     /// The time one bucket on the axis stands for: the step there, or less where the next bucket
     /// starts sooner, as it does after an interval that a change of length cut short.
     /// </summary>
-    public static TimeSpan BucketLength(DateTime start, DateTime? next, Func<DateTime, TimeSpan> stepAt)
+    /// <param name="intervalMinutes">
+    /// The bucket's own interval length. Until a later bucket has data, only this says that a
+    /// change of interval cut the open day short. A length of an hour or less is not read: a
+    /// bucket is then an hour, which can hold several intervals.
+    /// </param>
+    public static TimeSpan BucketLength(
+        DateTime start, DateTime? next, Func<DateTime, TimeSpan> stepAt, int? intervalMinutes = null)
     {
-        var step = stepAt(start);
-        return next - start is { } distance && distance < step ? distance : step;
+        var length = stepAt(start);
+        if (next - start is { } distance && distance < length)
+            length = distance;
+        return intervalMinutes is int minutes && minutes > OneHour.TotalMinutes && minutes < length.TotalMinutes
+            ? TimeSpan.FromMinutes(minutes)
+            : length;
     }
 
     /// <summary>
