@@ -227,6 +227,7 @@ public class ServerMetadataServiceTests
     }
 
     [Theory]
+    [InlineData("sys.configurations")]
     [InlineData("dm_os_sys_info")]
     [InlineData("database_scoped_configurations")]
     public async Task ACancelledReadIsNotTakenForARefusedOne(string cancelled)
@@ -234,7 +235,7 @@ public class ServerMetadataServiceTests
         using var cts = new CancellationTokenSource();
         var server = new FakeSqlServer("16.00.4000") { CancelOn = (cancelled, cts, 0) };
 
-        // SqlClient reports the cancel as a SqlException, the type the two reads catch.
+        // SqlClient reports the cancel as a SqlException, the type the three reads catch.
         await Assert.ThrowsAsync<SqlException>(async () =>
         {
             await ServerMetadataService.ReadServerMetadataAsync(server, cts.Token);
@@ -435,6 +436,94 @@ public class ServerMetadataServiceTests
             Assert.Equal(hardware, AdviceLines(result).Contains("Hardware"));
             Assert.Equal(hardware, ServerContextLines(metadata).Contains("Hardware"));
         });
+    }
+
+    /* The edition decides what is Azure and whether a script may USE, so a refused settings read
+       must not take it along. */
+    [Theory]
+    [InlineData(3, "fake")]
+    [InlineData(5, "sql.contoso.example")]
+    [InlineData(8, "sql.contoso.example")]
+    public async Task ARefusedSettingsReadKeepsWhatTheServerIs(int edition, string host)
+    {
+        var server = new FakeSqlServer("16.00.4000")
+        {
+            EngineEdition = edition,
+            Host = host,
+            RefusesConfigurations = true
+        };
+
+        var metadata = await ServerMetadataService.ReadServerMetadataAsync(
+            server, TestContext.Current.CancellationToken);
+
+        Assert.Equal((edition, "Developer Edition (64-bit)", edition != 3),
+            (metadata.EngineEdition, metadata.Edition, metadata.IsAzure));
+        Assert.True(metadata.SettingsUnavailable);
+        // The hardware is still read, on a server of one's own.
+        Assert.Equal(edition == 3 ? 16 : 0, metadata.CpuCount);
+    }
+
+    [Fact]
+    public async Task SettingsThatCouldNotBeReadAreNotReportedAsZero()
+    {
+        var metadata = await ServerMetadataService.ReadServerMetadataAsync(
+            new FakeSqlServer("16.00.4000") { RefusesConfigurations = true },
+            TestContext.Current.CancellationToken);
+        var result = Analyze(metadata);
+
+        var text = TextFormatter.Format(result, CultureInfo.InvariantCulture);
+        Assert.Contains("  Instance settings: could not be read", text);
+        Assert.DoesNotContain("MAXDOP:", text);
+        Assert.DoesNotContain("Max memory", text);
+
+        var context = Json(result);
+        Assert.Equal("could not be read", context.GetProperty("settings_note").GetString());
+        Assert.False(context.TryGetProperty("max_dop", out _));
+        Assert.False(context.TryGetProperty("cost_threshold_for_parallelism", out _));
+        Assert.False(context.TryGetProperty("max_server_memory_mb", out _));
+
+        HeadlessUi.Run(() =>
+        {
+            var lines = AdviceLines(result);
+            Assert.Equal("could not be read", lines[lines.IndexOf("Instance") + 1]);
+
+            var card = ServerContextLines(metadata);
+            Assert.Equal("could not be read", card[card.IndexOf("Instance settings") + 1]);
+            Assert.DoesNotContain("MAXDOP", card);
+            Assert.DoesNotContain("Max memory", card);
+        });
+    }
+
+    /* A MAXDOP of 0 is a setting, "no limit", and is printed and written as one. */
+    [Fact]
+    public void AMaxDopOfZeroThatWasReadIsStillReported()
+    {
+        var result = Analyze(new ServerMetadata { MaxDop = 0 });
+
+        Assert.Contains("MAXDOP: 0", TextFormatter.Format(result, CultureInfo.InvariantCulture));
+        Assert.Equal(0, Json(result).GetProperty("max_dop").GetInt32());
+        Assert.False(Json(result).TryGetProperty("settings_note", out _));
+    }
+
+    [Theory]
+    [InlineData(3, "made-up", "Developer Edition")]
+    [InlineData(5, "made-up.database.windows.net", "Azure SQL")]
+    [InlineData(8, "made-up.a1b2c3.database.windows.net", "Azure SQL")]
+    [InlineData(12, "made-up.database.fabric.microsoft.com", "Azure SQL")]
+    [InlineData(null, "made-up.database.windows.net", "Azure SQL")]
+    // Synapse and the Fabric warehouse read as their own edition string.
+    [InlineData(6, "made-up.sql.azuresynapse.net", "Developer Edition")]
+    [InlineData(11, "made-up-ondemand.sql.azuresynapse.net", "Developer Edition")]
+    public async Task TheReportsNameTheEdition(int? edition, string host, string label)
+    {
+        var metadata = await ServerMetadataService.ReadServerMetadataAsync(
+            AzureServer(edition, host), TestContext.Current.CancellationToken);
+        var result = Analyze(metadata);
+        var version = metadata.ProductVersion;
+
+        var text = TextFormatter.Format(result, CultureInfo.InvariantCulture);
+        Assert.Contains($"  Server: TESTSERVER ({label}, {version})", text);
+        HeadlessUi.Run(() => Assert.Contains(AdviceLines(result), line => line.Contains($"{label} {version}")));
     }
 
     private static FakeSqlServer AzureServer(int? edition, string host) =>

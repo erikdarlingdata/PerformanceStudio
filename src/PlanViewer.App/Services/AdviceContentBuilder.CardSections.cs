@@ -143,7 +143,7 @@ internal static partial class AdviceContentBuilder
             var usedPct = (double)grant.MaxUsedKB / grant.GrantedKB * 100;
             var share = analysis.ServerContext is { } server
                 ? MetricFormatter.FormatGrantShare(
-                    grant.GrantedKB, server.MaxServerMemoryMB, server.PhysicalMemoryMB, server.IsAzure)
+                    grant.GrantedKB, server.MaxServerMemoryMB ?? 0, server.PhysicalMemoryMB, server.IsAzure)
                 : null;
             var context = share == null ? "" : $", {share}";
             /* The grant in full, coloured by the same utilisation verdict the triage band gives

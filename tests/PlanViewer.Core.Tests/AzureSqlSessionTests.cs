@@ -4,6 +4,7 @@ using Avalonia.Threading;
 using PlanViewer.App.Controls;
 using PlanViewer.App.Mcp;
 using PlanViewer.App.Services;
+using PlanViewer.Cli.Commands;
 using PlanViewer.Core.Models;
 using PlanViewer.Core.Services;
 
@@ -50,30 +51,34 @@ public partial class SessionPlanOriginTests
             SessionHarness.Strip(session).SelectedItem = planTab;
             Dispatcher.UIThread.RunJobs();
 
-            var window = (Window)TopLevel.GetTopLevel(session)!;
-            HeadlessUi.WaitFor(window.Clipboard!.ClearAsync());
-            Click(session, "CopyReproButton");
-            string? copied = null;
-            HeadlessUi.WaitUntil(() =>
-            {
-                var read = ClipboardHelper.TryGetTextAsync(window);
-                HeadlessUi.WaitFor(read);
-                return (copied = read.Result) != null;
-            }, "no repro script was copied");
+            var copied = CopyRepro(session);
 
-            var mcpId = (string)typeof(PlanViewerControl)
-                .GetField("_mcpSessionId", System.Reflection.BindingFlags.Instance
-                    | System.Reflection.BindingFlags.NonPublic)!.GetValue(viewer)!;
-            var fromMcp = McpPlanTools.GetReproScript(PlanSessionManager.Instance, mcpId);
+            var fromMcp = McpPlanTools.GetReproScript(PlanSessionManager.Instance, viewer.McpSessionId);
 
             Click(session, "GetActualPlanButton");
 
-            Assert.Equal(canUse, copied!.Contains("USE [TestDB]"));
+            Assert.Equal(canUse, copied.Contains("USE [TestDB]"));
             Assert.Equal(canUse, fromMcp.Contains("USE [TestDB]"));
             Assert.Equal([!canUse, !canUse], captured);
             // One read of the edition serves the server's facts and the time zone.
             Assert.Equal(edition, forTheTimeZone);
         });
+    }
+
+    /// <summary>Clicks Copy Repro and gives what reached the clipboard.</summary>
+    private static string CopyRepro(QuerySessionControl session)
+    {
+        var window = (Window)TopLevel.GetTopLevel(session)!;
+        HeadlessUi.WaitFor(window.Clipboard!.ClearAsync());
+        Click(session, "CopyReproButton");
+        string? copied = null;
+        HeadlessUi.WaitUntil(() =>
+        {
+            var read = ClipboardHelper.TryGetTextAsync(window);
+            HeadlessUi.WaitFor(read);
+            return (copied = read.Result) != null;
+        }, "no repro script was copied");
+        return copied!;
     }
 
     /// <summary>A plan that get_query_store_top opened follows its server in the same way.</summary>
@@ -96,6 +101,100 @@ public partial class SessionPlanOriginTests
 
         Assert.Contains("SELECT 1", script);
         Assert.Equal(canUse, script.Contains("USE [TestDB]"));
+    }
+
+    /// <summary>
+    /// A plan tab made while the session had no connection is from no server: Copy Repro and the
+    /// MCP script read the same, whatever the toolbar is on later.
+    /// </summary>
+    [Fact]
+    public void APlanFromNoServerGetsOneAnswerFromCopyReproAndMcp()
+    {
+        WithSession(session =>
+        {
+            session.AddPlanTab(SessionHarness.SamplePlanXml(), "SELECT 1;", estimated: true, "no server",
+                sourceDatabase: null, origin: null, out var failure);
+            Assert.Null(failure);
+            var planTab = SessionHarness.Strip(session).SelectedItem;
+            var viewer = SelectedViewer(session);
+            Assert.Null(viewer.Origin);
+
+            ConnectTo(session, "made-up.database.windows.net", 5);
+            SessionHarness.Strip(session).SelectedItem = planTab;
+            Dispatcher.UIThread.RunJobs();
+
+            var copied = CopyRepro(session);
+            var fromMcp = McpPlanTools.GetReproScript(PlanSessionManager.Instance, viewer.McpSessionId);
+
+            Assert.Equal(fromMcp.Contains("USE [TestDB]"), copied.Contains("USE [TestDB]"));
+        });
+    }
+
+    /// <summary>Run Repro hands the executor the server's answer, not the reading of its name.</summary>
+    [Theory]
+    [InlineData("sql.contoso.example", 5, true)]
+    [InlineData("made-up.database.windows.net", 8, false)]
+    [InlineData("made-up.database.windows.net", null, true)]
+    public void RunReproFollowsTheServersAnswer(string server, int? edition, bool leavesUseOut)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var (window, _) = SessionHarness.NewSession();
+            try
+            {
+                Dispatcher.UIThread.RunJobs();
+                window.OpenFileByExtension(Path.Combine(AppContext.BaseDirectory, "Plans", "row_goal_plan.sqlplan"));
+                Dispatcher.UIThread.RunJobs();
+                var tabs = window.FindControl<TabControl>("MainTabControl")!;
+                var viewer = ((DockPanel)((TabItem)tabs.SelectedItem!).Content!)
+                    .Children.OfType<PlanViewerControl>().Single();
+
+                var asked = new List<bool>();
+                window.ReproFactsFetcher = _ => Task.FromResult<ServerMetadata?>(
+                    edition == null ? null : new ServerMetadata { EngineEdition = edition });
+                window.CaptureRepro = (_, _, _, _, isAzureSqlDb, _, _, _) =>
+                {
+                    asked.Add(isAzureSqlDb);
+                    return Task.FromResult<string?>(SessionHarness.SamplePlanXml());
+                };
+
+                HeadlessUi.WaitFor(window.RunReproAsync(viewer, "SELECT 1;", new ServerConnection { ServerName = server },
+                    credentials: null, "TestDB", ["TestDB"], "Server=unused"));
+
+                Assert.Equal([leavesUseOut], asked);
+                var ran = ((DockPanel)((TabItem)tabs.SelectedItem!).Content!)
+                    .Children.OfType<PlanViewerControl>().Single();
+                Assert.Equal(leavesUseOut, ran.CapturedOnAzureSqlDatabase);
+            }
+            finally
+            {
+                ChromeTestCleanup.PutAway(window);
+            }
+        });
+    }
+
+    /// <summary>"analyze --server" runs each input with the server's answer.</summary>
+    [Theory]
+    [InlineData("sql.contoso.example", 5, true)]
+    [InlineData("made-up.database.windows.net", 8, false)]
+    [InlineData("made-up.database.windows.net", null, true)]
+    public async Task TheCliCaptureFollowsTheServersAnswer(string server, int? edition, bool leavesUseOut)
+    {
+        var facts = edition == null ? null : new ServerMetadata { EngineEdition = edition };
+        var asked = new List<bool>();
+
+        var (read, capture) = await AnalyzeCommand.ReadFactsForCaptureAsync(
+            server,
+            () => Task.FromResult(facts),
+            (_, isAzureSqlDb, _) =>
+            {
+                asked.Add(isAzureSqlDb);
+                return Task.FromResult<string?>(null);
+            });
+        await capture("SELECT 1;", () => { });
+
+        Assert.Same(facts, read);
+        Assert.Equal([leavesUseOut], asked);
     }
 
     /// <summary>Connects to a server that answers with <paramref name="edition"/>, or whose facts

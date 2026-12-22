@@ -79,9 +79,11 @@ public static class ResultMapper
                 CpuCount = metadata.CpuCount,
                 PhysicalMemoryMB = metadata.PhysicalMemoryMB,
                 HardwareNote = metadata.HardwareUnavailable ? ServerMetadata.NotReadNote : null,
-                MaxDop = metadata.MaxDop,
-                CostThresholdForParallelism = metadata.CostThresholdForParallelism,
-                MaxServerMemoryMB = metadata.MaxServerMemoryMB
+                MaxDop = metadata.SettingsUnavailable ? null : metadata.MaxDop,
+                CostThresholdForParallelism =
+                    metadata.SettingsUnavailable ? null : metadata.CostThresholdForParallelism,
+                MaxServerMemoryMB = metadata.SettingsUnavailable ? null : metadata.MaxServerMemoryMB,
+                SettingsNote = metadata.SettingsUnavailable ? ServerMetadata.NotReadNote : null
             };
 
             if (metadata.Database is { Unavailable: true } unread)

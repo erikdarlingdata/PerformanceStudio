@@ -570,6 +570,45 @@ public partial class MainWindow : Window
             return;
         }
 
+        await RunReproAsync(viewer, queryText, dialog.ResultConnection, dialog.ResultCredentials,
+            database, dialog.ResultDatabases, connectionString);
+    }
+
+    /// <summary>How Run Repro reads the server's facts. A seam for tests, which have no server.</summary>
+    internal Func<string, Task<ServerMetadata?>> ReproFactsFetcher { get; set; } = FetchReproFactsAsync;
+
+    /// <summary>How Run Repro runs the query for its actual plan. A seam for tests.</summary>
+    internal ReproCapture CaptureRepro { get; set; } =
+        (connectionString, database, queryText, planXml, isAzureSqlDb, leftOpen, connected, ct) =>
+            ActualPlanExecutor.ExecuteForActualPlanAsync(
+                connectionString, database, queryText, planXml, isolationLevel: null,
+                isAzureSqlDb: isAzureSqlDb, timeoutSeconds: 0, ct,
+                transactionLeftOpen: leftOpen, connected: connected);
+
+    internal delegate Task<string?> ReproCapture(string connectionString, string? database, string queryText,
+        string? planXml, bool isAzureSqlDb, Action leftOpen, Action connected,
+        System.Threading.CancellationToken cancellationToken);
+
+    /* The server's facts, for advice and Plan Insights and to say whether it can USE another
+       database. Non-fatal: advice will just lack server context. */
+    private static async Task<ServerMetadata?> FetchReproFactsAsync(string connectionString)
+    {
+        ServerMetadata? metadata = null;
+        try
+        {
+            metadata = await ServerMetadataService.FetchServerMetadataAsync(connectionString);
+            metadata.Database = await ServerMetadataService.FetchDatabaseMetadataAsync(
+                connectionString, metadata);
+        }
+        catch { }
+
+        return metadata;
+    }
+
+    /// <summary>Run Repro, from the point where the connection is chosen and the run confirmed.</summary>
+    internal async Task RunReproAsync(PlanViewerControl viewer, string queryText, ServerConnection connection,
+        ICredentialService? credentials, string? database, IReadOnlyList<string> databases, string connectionString)
+    {
         var cts = new System.Threading.CancellationTokenSource();
 
         // Create a loading placeholder tab immediately
@@ -580,20 +619,11 @@ public partial class MainWindow : Window
         var ran = false;
         try
         {
-            // Fetch server metadata for advice and Plan Insights
-            ServerMetadata? metadata = null;
-            try
-            {
-                metadata = await ServerMetadataService.FetchServerMetadataAsync(connectionString);
-                metadata.Database = await ServerMetadataService.FetchDatabaseMetadataAsync(
-                    connectionString, metadata);
-            }
-            catch { /* Non-fatal — advice will just lack server context */ }
+            var metadata = await ReproFactsFetcher(connectionString);
 
             progress.StatusLabel.Text = "Capturing actual plan...";
 
-            var isAzureSqlDb = AzureSql.IsAzureSqlDatabase(
-                metadata?.EngineEdition, dialog.ResultConnection.ServerName);
+            var isAzureSqlDb = AzureSql.IsAzureSqlDatabase(metadata?.EngineEdition, connection.ServerName);
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
 
@@ -601,12 +631,8 @@ public partial class MainWindow : Window
             string? actualPlanXml, failure = null;
             try
             {
-                actualPlanXml = await ActualPlanExecutor.ExecuteForActualPlanAsync(
-                    connectionString, database, queryText,
-                    viewer.RawXml, isolationLevel: null,
-                    isAzureSqlDb: isAzureSqlDb, timeoutSeconds: 0, cts.Token,
-                    transactionLeftOpen: () => leftOpen = true,
-                    connected: () => ran = true);
+                actualPlanXml = await CaptureRepro(connectionString, database, queryText, viewer.RawXml,
+                    isAzureSqlDb, () => leftOpen = true, () => ran = true, cts.Token);
             }
             catch (CaptureFailedException ex) when (ex.PlanXml != null && !cts.IsCancellationRequested)
             {
@@ -634,14 +660,14 @@ public partial class MainWindow : Window
             // (Show Indexes, Show Table Definition) remain available on the
             // new plan tab.
             actualViewer.ConnectionString = connectionString;
-            actualViewer.SetConnectionServices(dialog.ResultCredentials, _connectionStore);
+            actualViewer.SetConnectionServices(credentials, _connectionStore);
             /* Adopt, not just paint: this tab's toolbar is visible, and status alone left the
                database picker disabled and empty under a green server label. The dialog already
                enumerated the databases this login can see. */
-            actualViewer.AdoptConnection(dialog.ResultConnection, database, dialog.ResultDatabases);
+            actualViewer.AdoptConnection(connection, database, databases);
             actualViewer.PlanSource = "executed";
             actualViewer.RunDatabase = database;
-            actualViewer.RunServer = dialog.ResultConnection.ServerName;
+            actualViewer.RunServer = connection.ServerName;
             actualViewer.LoadPlan(actualPlanXml, "Actual Plan", queryText);
             if (failure != null)
                 actualViewer.ShowRunMessage(failure, isError: true);

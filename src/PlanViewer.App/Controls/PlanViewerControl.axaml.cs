@@ -581,6 +581,9 @@ public partial class PlanViewerControl : UserControl
     /// </summary>
     internal string? RunServer { get; set; }
 
+    /// <summary>The id this tab's plan has for the MCP tools.</summary>
+    internal string McpSessionId => _mcpSessionId;
+
     /// <summary>
     /// Whether the server this plan was captured on cannot <c>USE</c> another database. False for
     /// a plan from no server.

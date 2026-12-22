@@ -287,9 +287,14 @@ public partial class PlanViewerControl : UserControl
             AddRow("Hardware", ServerMetadata.NotReadNote);
 
         // Instance settings
-        AddRow("MAXDOP", m.MaxDop.ToString());
-        AddRow("Cost threshold", m.CostThresholdForParallelism.ToString());
-        AddRow("Max memory", $"{m.MaxServerMemoryMB:N0} MB");
+        if (m.SettingsUnavailable)
+            AddRow("Instance settings", ServerMetadata.NotReadNote);
+        else
+        {
+            AddRow("MAXDOP", m.MaxDop.ToString());
+            AddRow("Cost threshold", m.CostThresholdForParallelism.ToString());
+            AddRow("Max memory", $"{m.MaxServerMemoryMB:N0} MB");
+        }
 
         // Database
         if (m.Database is { Unavailable: true })

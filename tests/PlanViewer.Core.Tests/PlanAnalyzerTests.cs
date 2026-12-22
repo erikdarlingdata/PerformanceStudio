@@ -2083,6 +2083,31 @@ public class PlanAnalyzerTests
         Assert.Contains("If this server runs Standard Edition", warning.Message);
     }
 
+    /* The settings were not read, so the 0 in MaxDop is not "no limit". With more than 2 CPUs, or a
+       CPU count not known either, the cap is only suspected. With 2 it cannot bite. */
+    [Theory]
+    [InlineData(8, true)]
+    [InlineData(0, true)]
+    [InlineData(2, false)]
+    public void Rule38_StandardEdition_Dop2_BatchMode_UnreadSettings_ClaimsNoMaxDop(int cpuCount, bool suspects)
+    {
+        var stmt = BuildBatchModeDop2Statement();
+        var plan = BuildSyntheticPlan(stmt);
+        var metadata = new ServerMetadata
+        {
+            Edition = "Standard Edition (64-bit)",
+            SettingsUnavailable = true,
+            CpuCount = cpuCount
+        };
+        PlanAnalyzer.Analyze(plan, serverMetadata: metadata);
+
+        var warnings = stmt.PlanWarnings
+            .Where(w => w.WarningType == "Standard Edition DOP Limitation").ToList();
+        Assert.Equal(suspects ? 1 : 0, warnings.Count);
+        Assert.All(warnings, w => Assert.Equal(PlanWarningSeverity.Info, w.Severity));
+        Assert.All(warnings, w => Assert.DoesNotContain("MAXDOP", w.Message));
+    }
+
     [Theory]
     [InlineData("Enterprise Edition (64-bit)")]
     [InlineData("Developer Edition (64-bit)")]

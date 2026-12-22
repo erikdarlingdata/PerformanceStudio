@@ -30,6 +30,8 @@ public class ServerMetadata
     public bool HardwareUnavailable { get; set; }
 
     // Instance settings
+    /// <summary>The settings read was tried and failed, so the three values below are not known.</summary>
+    public bool SettingsUnavailable { get; set; }
     public int MaxDop { get; set; }
     public int CostThresholdForParallelism { get; set; }
     public long MaxServerMemoryMB { get; set; }

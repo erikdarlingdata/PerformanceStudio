@@ -35,6 +35,21 @@ public class CaptureRunTests
         Assert.Equal(catalog, builder.InitialCatalog);
     }
 
+    /* Managed Instance can open the database it is asked for, unlike Azure SQL Database, though
+       the host names of the two end alike. */
+    [Theory]
+    [InlineData(8, "made-up.a1b2c3.database.windows.net", "Sales")]
+    [InlineData(null, "made-up.a1b2c3.database.windows.net", "Sales")]
+    [InlineData(5, "made-up.database.windows.net", "master")]
+    public void AManagedInstanceCaptureOpensTheChosenDatabase(int? edition, string host, string catalog)
+    {
+        var builder = new SqlConnectionStringBuilder(ActualPlanExecutor.CaptureConnectionString(
+            "Server=x;Initial Catalog=master;Integrated Security=true",
+            "Sales", AzureSql.IsAzureSqlDatabase(edition, host)));
+
+        Assert.Equal(catalog, builder.InitialCatalog);
+    }
+
     [Theory]
     [InlineData(0, 0)]
     [InlineData(1, 1)]

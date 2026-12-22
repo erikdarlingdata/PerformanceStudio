@@ -46,6 +46,7 @@ internal sealed class FakeSqlServer(string version) : DbConnection
 {
     public bool DeniesServerState { get; init; }
     public bool RefusesScopedConfigs { get; init; }
+    public bool RefusesConfigurations { get; init; }
 
     /// <summary>SERVERPROPERTY('EngineEdition'): 3 is Enterprise and Developer.</summary>
     public int? EngineEdition { get; init; } = 3;
@@ -108,6 +109,8 @@ internal sealed class FakeSqlServer(string version) : DbConnection
 
         if (query.Contains("dm_os_sys_info") && DeniesServerState)
             throw SqlErrors.Create(300, "VIEW SERVER STATE permission was denied.");
+        if (query.Contains("sys.configurations") && RefusesConfigurations)
+            throw SqlErrors.Create(229, "The SELECT permission was denied.");
         if (query.Contains("dm_db_index_usage_stats") && UsageError is { } usageError)
             throw SqlErrors.Create(usageError, "permission was denied");
         if (query.Contains("is_value_default") && version.StartsWith("13."))

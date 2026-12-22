@@ -92,7 +92,7 @@ public static class TextFormatter
                     ? (double)stmt.MemoryGrant.MaxUsedKB / stmt.MemoryGrant.GrantedKB * 100 : 0;
                 var share = result.ServerContext is { } server
                     ? MetricFormatter.FormatGrantShare(
-                        stmt.MemoryGrant.GrantedKB, server.MaxServerMemoryMB, server.PhysicalMemoryMB,
+                        stmt.MemoryGrant.GrantedKB, server.MaxServerMemoryMB ?? 0, server.PhysicalMemoryMB,
                         server.IsAzure, provider)
                     : null;
                 var pctContext = share == null ? "" : $", {share}";
@@ -271,23 +271,15 @@ public static class TextFormatter
         writer.WriteLine("=== Server Context ===");
 
         // Server line: name + edition + version
-        var editionShort = ctx.Edition;
-        if (editionShort != null)
-        {
-            // Trim " (64-bit)" suffix if present
-            var parenIdx = editionShort.IndexOf(" (64-bit)");
-            if (parenIdx > 0) editionShort = editionShort[..parenIdx];
-        }
+        var edition = ctx.EditionLabel();
 
         var versionParts = new List<string>();
         if (ctx.ProductVersion != null) versionParts.Add(ctx.ProductVersion);
         if (ctx.ProductLevel != null && ctx.ProductLevel != "RTM") versionParts.Add(ctx.ProductLevel);
         var versionStr = versionParts.Count > 0 ? $", {string.Join(" ", versionParts)}" : "";
 
-        if (ctx.IsAzure)
-            writer.WriteLine($"  Server: {ctx.ServerName} (Azure SQL{versionStr})");
-        else if (editionShort != null)
-            writer.WriteLine($"  Server: {ctx.ServerName} ({editionShort}{versionStr})");
+        if (edition != null)
+            writer.WriteLine($"  Server: {ctx.ServerName} ({edition}{versionStr})");
         else
             writer.WriteLine($"  Server: {ctx.ServerName}");
 
@@ -298,7 +290,10 @@ public static class TextFormatter
             writer.WriteLine($"  Hardware: {ctx.HardwareNote}");
 
         // Instance settings
-        writer.WriteLine(string.Create(provider, $"  MAXDOP: {ctx.MaxDop}  |  Cost threshold: {ctx.CostThresholdForParallelism}  |  Max memory: {ctx.MaxServerMemoryMB:N0} MB"));
+        if (ctx.SettingsNote != null)
+            writer.WriteLine($"  Instance settings: {ctx.SettingsNote}");
+        else
+            writer.WriteLine(string.Create(provider, $"  MAXDOP: {ctx.MaxDop}  |  Cost threshold: {ctx.CostThresholdForParallelism}  |  Max memory: {ctx.MaxServerMemoryMB:N0} MB"));
 
         // Database
         if (ctx.DatabaseNote != null)

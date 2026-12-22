@@ -674,6 +674,20 @@ public class ServerContextResult
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? EngineEdition { get; set; }
 
+    /// <summary>
+    /// What the reports call the edition. Azure SQL Database, Managed Instance and SQL database in
+    /// Fabric are "Azure SQL". Synapse and the Fabric warehouse (6 and 11) are not, so they read as
+    /// the server's own edition string, as a server of one's own does.
+    /// </summary>
+    public string? EditionLabel()
+    {
+        if (IsAzure && EngineEdition is not (6 or 11))
+            return "Azure SQL";
+
+        var bitness = Edition?.IndexOf(" (64-bit)", StringComparison.Ordinal) ?? -1;
+        return bitness > 0 ? Edition![..bitness] : Edition;
+    }
+
     /* 0 means unknown (sys.dm_os_sys_info needs VIEW SERVER STATE), so the key is left out. */
     [JsonPropertyName("cpu_count")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
@@ -688,14 +702,23 @@ public class ServerContextResult
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? HardwareNote { get; set; }
 
+    /* Null when the settings could not be read, so the keys are left out: 0 is a real MAXDOP. */
     [JsonPropertyName("max_dop")]
-    public int MaxDop { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? MaxDop { get; set; }
 
     [JsonPropertyName("cost_threshold_for_parallelism")]
-    public int CostThresholdForParallelism { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? CostThresholdForParallelism { get; set; }
 
     [JsonPropertyName("max_server_memory_mb")]
-    public long MaxServerMemoryMB { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? MaxServerMemoryMB { get; set; }
+
+    /* Present only when the settings read failed. */
+    [JsonPropertyName("settings_note")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SettingsNote { get; set; }
 
     [JsonPropertyName("database")]
     public DatabaseContextResult? Database { get; set; }

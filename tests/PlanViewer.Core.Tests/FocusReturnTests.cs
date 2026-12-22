@@ -749,12 +749,17 @@ public class FocusReturnTests
     [InlineData(null, true)]
     [InlineData("sql2022", true)]
     [InlineData("made-up.database.usgovcloudapi.net", false)]
-    public void CopyReproOnAPlanTabFollowsTheServerItRanOn(string? runServer, bool writesUse)
+    // The server's answer beats its name, both ways.
+    [InlineData("sql.contoso.example", false, 5)]
+    [InlineData("made-up.database.windows.net", true, 8)]
+    public void CopyReproOnAPlanTabFollowsTheServerItRanOn(string? runServer, bool writesUse, int? edition = null)
     {
         WithSession((window, _) =>
         {
             var viewer = OpenPlanTab(window);
             viewer.RunServer = runServer;
+            if (edition != null)
+                viewer.Metadata = new ServerMetadata { EngineEdition = edition };
             var tab = (TabItem)window.FindControl<TabControl>("MainTabControl")!.SelectedItem!;
             var button = MainWindow.PlanToolbarRow((DockPanel)tab.Content!)!.Children.OfType<Button>()
                 .Single(candidate => candidate.Content is StackPanel content
