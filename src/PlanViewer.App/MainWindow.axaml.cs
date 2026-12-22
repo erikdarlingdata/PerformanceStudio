@@ -182,7 +182,7 @@ public partial class MainWindow : Window
         }, RoutingStrategies.Tunnel);
 
         // Accept command-line argument or restore previously open plans
-        OpenFromStartupArgs(SingleInstance.StartupArguments ?? Environment.GetCommandLineArgs());
+        OpenFromStartupArgs(SingleInstance.StartupArguments ?? []);
 
         // Start MCP server if enabled in settings.
         // Not in the test host (#451): this reads the user's real ~/.planview settings and,

@@ -54,6 +54,7 @@ class Program
            exits. --new-instance asks for a window of its own, and runs as a secondary when
            another instance holds the slot, see ClaimSlotForNewInstance. */
         var newInstanceRequested = SingleInstance.NewInstanceRequested(args);
+        SingleInstance.StartupArguments = Environment.GetCommandLineArgs();
 
         // The flag is a launcher directive, not a file: strip it so nothing downstream can
         // mistake it for a path ("PerformanceStudio.exe --new-instance file.sqlplan" must

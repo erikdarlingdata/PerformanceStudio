@@ -97,8 +97,9 @@ internal static class SingleInstance
     internal static bool IsSecondaryInstance { get; set; }
 
     /// <summary>
-    /// The argv the window opens instead of the process's own, set by <see cref="Program"/> when
-    /// the running instance took only some of the files. Null otherwise.
+    /// The argv the window opens files from, set by <see cref="Program"/>: the process's own, less
+    /// the files a running instance took. Null in a test host, whose argv is the test runner's and
+    /// can name files that exist, such as its pipe off Windows.
     /// </summary>
     internal static string[]? StartupArguments { get; set; }
 
