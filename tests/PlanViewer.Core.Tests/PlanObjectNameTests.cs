@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.Reflection;
@@ -10,9 +11,9 @@ using PlanViewer.Core.Services;
 namespace PlanViewer.Core.Tests;
 
 /// <summary>
-/// #937: a name part from a plan is unquoted, not stripped of every bracket. The schema menus are
-/// offered by what an operator reads and not by a word in the table's name, keep their underscores,
-/// cover the Merge operators, and find a double-quoted name in the editor.
+/// #937: a name part from a plan loses its quoting brackets and keeps every bracket that is part of
+/// the name. The schema menus are offered by what an operator reads, keep the name's underscores and
+/// cover the Merge operators, and the editor finds a double-quoted name.
 /// </summary>
 public class PlanObjectNameTests
 {
@@ -146,12 +147,16 @@ public class PlanObjectNameTests
 
     private static string[] MenuHeaders(string physicalOp, string? schema, string table)
     {
-        var node = new PlanNode
+        return MenuHeaders(new PlanNode
         {
             PhysicalOp = physicalOp,
             SchemaName = schema,
             ObjectName = schema == null ? table : $"{schema}.{table}"
-        };
+        });
+    }
+
+    private static string[] MenuHeaders(PlanNode node)
+    {
         string[] headers = [];
         HeadlessUi.Run(() =>
         {
@@ -201,6 +206,136 @@ public class PlanObjectNameTests
         // A header takes one underscore as an access key and shows two as one
         Assert.Contains("Show Indexes — dbo.all__types", headers);
         Assert.Contains("Show Table Definition — dbo.all__types", headers);
+    }
+
+    // ---------------------------------------------------------------
+    // Operators read from showplan XML, through to their menu
+    // ---------------------------------------------------------------
+
+    private static PlanNode Operator(string physicalOp, string element, string obj) =>
+        Node(Parse($"<RelOp NodeId=\"1\" PhysicalOp=\"{physicalOp}\" LogicalOp=\"{physicalOp}\" EstimateRows=\"1\">" +
+            $"<OutputList /><{element}>{obj}</{element}></RelOp>"));
+
+    private static bool OffersSchemaItems(PlanNode node) =>
+        MenuHeaders(node).Any(h => h.StartsWith("Show Indexes"));
+
+    /// <summary>The objects of the two Merge operators, as SQL Server 2022 writes them.</summary>
+    [Theory]
+    [InlineData("Table Merge", "Table=\"[m_heap]\" Alias=\"[t]\" IndexKind=\"Heap\"", "dbo.m_heap")]
+    [InlineData("Clustered Index Merge",
+        "Table=\"[m_cl]\" Index=\"[PK_m_cl]\" Alias=\"[t]\" IndexKind=\"Clustered\"", "dbo.m_cl")]
+    public void AParsedMergeOperatorHasItsObjectAndTheSchemaItems(string physicalOp, string names, string expected)
+    {
+        var node = Operator(physicalOp, "Update",
+            $"<Object Database=\"[db]\" Schema=\"[dbo]\" {names} Storage=\"RowStore\" />");
+
+        Assert.Equal(expected, node.ObjectName);
+        Assert.True(OffersSchemaItems(node));
+    }
+
+    [Fact]
+    public void AParsedTempTableLosesItsPaddingAndGetsNoSchemaItems()
+    {
+        var node = Operator("Table Scan", "TableScan",
+            "<Object Database=\"[tempdb]\" Schema=\"[dbo]\" Table=\"[#t" + new string('_', 100) +
+            "000000000A86]\" />");
+
+        Assert.Equal("dbo.#t", node.ObjectName);
+        Assert.False(OffersSchemaItems(node));
+    }
+
+    /// <summary>
+    /// A cursor's worktable on SQL Server 2022 is an index with no table. A spool's has no Object
+    /// element at all.
+    /// </summary>
+    [Theory]
+    [InlineData("Clustered Index Seek", "IndexScan",
+        "<Object Database=\"[tempdb]\" Index=\"[CWT_PrimaryKey]\" Storage=\"RowStore\" />")]
+    [InlineData("Table Spool", "Spool", "")]
+    public void AParsedWorktableGetsNoSchemaItems(string physicalOp, string element, string obj)
+    {
+        var node = Operator(physicalOp, element, obj);
+
+        Assert.Null(node.ObjectName);
+        Assert.False(OffersSchemaItems(node));
+    }
+
+    [Fact]
+    public void ATableVariableWithADotKeepsItsWholeName()
+    {
+        var root = Node(Parse(Scan("<Object Table=\"[@t.x]\" />")));
+        var names = new HashSet<string>();
+
+        typeof(PlanViewerControl)
+            .GetMethod("CollectTableVariableNames", BindingFlags.Static | BindingFlags.NonPublic)!
+            .Invoke(null, [root, names]);
+
+        Assert.Equal(new[] { "@t.x" }, names);
+    }
+
+    /// <summary>
+    /// The inner table variable's predicate wraps a column of the outer one, which the plan writes
+    /// bare. It is not the inner one's own column, whether or not its name has a dot in it.
+    /// </summary>
+    [Theory]
+    [InlineData("A", true)]
+    [InlineData("a.b", true)]
+    [InlineData("a.b", false)]
+    public void ABareOuterReferenceWithADotIsNotTheScansOwnColumn(string column, bool outer)
+    {
+        var reference = outer
+            ? $"<OuterReferences><ColumnReference Column=\"{column}\" /></OuterReferences>"
+            : "";
+        var inner = Scan("<Object Table=\"[@b]\" />",
+            extra: $"<Predicate><ScalarOperator ScalarString=\"[Y]=abs([{column}])\" /></Predicate>");
+        var join = "<RelOp NodeId=\"0\" PhysicalOp=\"Nested Loops\" LogicalOp=\"Inner Join\" EstimateRows=\"1000\">" +
+            $"<OutputList /><NestedLoops>{reference}" +
+            Scan("<Object Table=\"[@a]\" />").Replace("NodeId=\"1\"", "NodeId=\"2\"") +
+            inner + "</NestedLoops></RelOp>";
+
+        var node = Node(Parse(join));
+
+        Assert.Equal(!outer, node.Warnings.Any(w => w.WarningType == "Non-SARGable Predicate"));
+    }
+
+    // ---------------------------------------------------------------
+    // The length of the missing index's name
+    // ---------------------------------------------------------------
+
+    private static string MissingIndexName(string table, string column)
+    {
+        var missing =
+            "<MissingIndexes><MissingIndexGroup Impact=\"90\">" +
+            $"<MissingIndex Database=\"[db]\" Schema=\"[dbo]\" Table=\"[{table}]\">" +
+            $"<ColumnGroup Usage=\"EQUALITY\"><Column Name=\"[{column}]\" ColumnId=\"1\" /></ColumnGroup>" +
+            "</MissingIndex></MissingIndexGroup></MissingIndexes>";
+        var statement = Parse(Scan("<Object Table=\"[t]\" />"), missing).MissingIndexes.Single().CreateStatement;
+        return statement.Split('[', ']')[1];
+    }
+
+    [Fact]
+    public void ALongIndexNameIsCutToWhatAnIdentifierMayBeAndStaysItsOwn()
+    {
+        var table = new string('t', 120);
+
+        var first = MissingIndexName(table, "column_number_one");
+        var second = MissingIndexName(table, "column_number_two");
+
+        Assert.Equal(128, first.Length);
+        Assert.Equal(128, second.Length);
+        Assert.NotEqual(first, second);
+        Assert.StartsWith(table, first);
+        Assert.Equal(new string('t', 126) + "_a", MissingIndexName(new string('t', 126), "a"));
+    }
+
+    [Fact]
+    public void ALongIndexNameIsNotCutInsideASurrogatePair()
+    {
+        // The pair sits across the place where the name is cut
+        var name = MissingIndexName(new string('t', 118) + "\U0001F600" + new string('t', 6), "a_long_column");
+
+        Assert.Equal(127, name.Length);
+        Assert.DoesNotContain(name, char.IsSurrogate);
     }
 
     // ---------------------------------------------------------------
