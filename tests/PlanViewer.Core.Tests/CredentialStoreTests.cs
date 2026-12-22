@@ -100,9 +100,9 @@ public sealed class CredentialStoreTests
 
 /// <summary>
 /// `planview credential remove` says when it could not remove. In the collection of the other
-/// test that redirects Console.Error, so the two never run at once.
+/// tests that redirect Console.Error, so they never run at once.
 /// </summary>
-[Collection("Credential command console")]
+[Collection("EntraInteractiveAuth process-wide state")]
 public sealed class CredentialRemoveTests
 {
     [Fact]

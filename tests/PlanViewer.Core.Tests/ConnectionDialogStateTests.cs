@@ -271,6 +271,8 @@ public class ConnectionDialogStateTests
         HeadlessUi.Run(() =>
         {
             var store = new ConnectionStore();
+            // A read that succeeds lifts the block an earlier test's unreadable file left.
+            store.Load();
             for (var i = 0; i < saved.Length; i++)
                 saved[i].LastConnected = DateTime.Now.AddMinutes(-i);
             store.Save(saved.ToList());
