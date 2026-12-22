@@ -160,6 +160,7 @@ public partial class QueryStoreGridControl : UserControl
         };
 
         ResultsGrid.ItemsSource = _filteredRows;
+        WatchSelection();
         ResultsGrid.Columns[0].IsVisible = _groupByMode != QueryStoreGroupBy.None;
         Helpers.DataGridBehaviors.Attach(ResultsGrid);
         Helpers.DataGridBehaviors.AttachCopyGuard(ResultsGrid,
@@ -327,7 +328,6 @@ public partial class QueryStoreGridControl : UserControl
         _activeFilters.Remove("PlanId");
         UpdateFilterButtonStyles();
         LoadButton.IsEnabled = false;
-        SelectToggleButton.Content = "Select All";
 
         // Empty until the next fetch: a slicer with no buckets fires no range change.
         if (TimeRangeSlicer.SelectionStart != null)
@@ -352,7 +352,9 @@ public partial class QueryStoreGridControl : UserControl
             ResetPanelInputForKind(kind);
         RebuildChips();
         StatusText.Text = "";
-        GridEmptyMessage.IsVisible = false;
+        // The grid stays empty until a fetch, and a blank one reads as a database with no data.
+        GridEmptyMessageText.Text = $"Press Fetch to load Query Store data from {db}.";
+        GridEmptyMessage.IsVisible = true;
         DatabaseChanged?.Invoke(this, db);
     }
 

@@ -235,7 +235,6 @@ public partial class QueryStoreGridControl : UserControl
         ApplyFilters();
         ReapplyTopNSelection();
         LoadButton.IsEnabled = true;
-        SelectToggleButton.Content = "Select All";
 
         // Fetch per-plan wait stats after grid is populated (needs plan IDs)
         if (_waitStatsSupported && _waitStatsEnabled && _slicerStartUtc.HasValue && _slicerEndUtc.HasValue)
@@ -324,7 +323,6 @@ public partial class QueryStoreGridControl : UserControl
             ApplySortAndFiltersGrouped();
 
         LoadButton.IsEnabled = true;
-        SelectToggleButton.Content = "Select All";
 
         UpdateStatusText();
         UpdateBarRatios();

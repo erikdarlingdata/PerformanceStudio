@@ -7,7 +7,7 @@ internal static class QueryStoreRefusalText
     /// <param name="state">Null or empty when the server sent no state, and then none is named.</param>
     internal static string For(string? database, string? state, bool readOnlyReplica)
     {
-        var found = $" ({state ?? "unknown"})";
+        var found = string.IsNullOrEmpty(state) ? "" : $" ({state})";
         if (readOnlyReplica)
             return (database is null ? "Read-only replica" : $"{database} is a read-only replica")
                 + $" with no Query Store data{found}";

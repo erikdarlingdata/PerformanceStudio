@@ -386,10 +386,13 @@ public sealed class McpQueryStoreTools
     }
 
     /// <summary>The answer for a database whose Query Store cannot be read.</summary>
-    internal static string NotEnabledMessage(string database, string? state, bool readOnlyReplica) =>
-        readOnlyReplica
-            ? $"[{database}] is a read-only replica with no Query Store data to read (state: {state ?? "unknown"}). Enable Query Store on the primary replica."
-            : $"Query Store is not enabled on [{database}]. State: {state ?? "unknown"}.";
+    internal static string NotEnabledMessage(string database, string? state, bool readOnlyReplica)
+    {
+        var named = !string.IsNullOrEmpty(state);
+        return readOnlyReplica
+            ? $"[{database}] is a read-only replica with no Query Store data to read{(named ? $" (state: {state})" : "")}. Enable Query Store on the primary replica."
+            : $"Query Store is not enabled on [{database}].{(named ? $" State: {state}." : "")}";
+    }
 
     /// <summary>
     /// The answer for a fetch that returned no plans. With a filter in play the window may well hold
