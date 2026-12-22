@@ -45,6 +45,21 @@ public enum StatementPresence
     OnlyInB
 }
 
+/// <summary>What made two statements a pair.</summary>
+public enum StatementMatchBasis
+{
+    /// <summary>One QueryHash. The texts can still differ, by their literals for one.</summary>
+    QueryHash,
+
+    /// <summary>Equal statement text, white space apart.</summary>
+    StatementText,
+
+    /// <summary>Neither: the two are what was left of one statement type, paired in order. That
+    /// is what makes a rewritten query comparable, and it can as well pair two unrelated
+    /// queries, so a reader is told.</summary>
+    Position
+}
+
 /// <summary>
 /// One metric line of a statement comparison: the label, both sides, and what changed.
 ///
@@ -70,15 +85,15 @@ public sealed class ComparisonMetric
 
     /// <summary>
     /// The change, without the parentheses the text report wraps it in: "99.3% cheaper", "new",
-    /// "eliminated", "no change", "3 resolved". Null when no change is printed at all, which is
-    /// the case for DOP, for any metric present on only one side, and for the warning count when
-    /// only one side has runtime data.
+    /// "eliminated", "no change", "3 resolved", "more than 9,999% slower". Null when no change is
+    /// printed at all, which is the case for DOP, for any metric present on only one side, and for
+    /// the warning count when only one side has runtime data.
     /// </summary>
     public string? DeltaLabel { get; init; }
 
     /// <summary>
-    /// Size of the change as a percentage of Plan A, always positive, capped at 9999 the way the
-    /// report caps it. Null when a percentage would be meaningless or misleading: a side is
+    /// Size of the change as a percentage of Plan A, always positive, held at 9999: a larger change
+    /// is written "more than 9,999%" in <see cref="DeltaLabel"/>. Null when a percentage would be meaningless or misleading: a side is
     /// missing, a side is zero, or the metric is a count where "1 -&gt; 3" is not usefully 200%.
     /// </summary>
     public double? DeltaPercent { get; init; }
@@ -123,10 +138,21 @@ public sealed class ComparisonStatement
     /// <summary>1-based, exactly as the report numbers it.</summary>
     public required int Index { get; init; }
 
-    /// <summary>Flattened to one line and truncated, as printed.</summary>
+    /// <summary>Flattened to one line and truncated, as printed. Plan A's text for a pair.</summary>
     public required string StatementText { get; init; }
 
+    /// <summary>Plan B's text, only when the pair's two texts differ. Null otherwise, and for a
+    /// statement present in one plan only.</summary>
+    public string? StatementTextB { get; init; }
+
     public required StatementPresence Presence { get; init; }
+
+    /// <summary>Null for a statement present in one plan only.</summary>
+    public StatementMatchBasis? MatchedBy { get; init; }
+
+    /// <summary>The line that says two different statements were paired by their position, or null
+    /// when that is not what happened.</summary>
+    public string? PairingNote { get; init; }
 
     public IReadOnlyList<ComparisonMetric> Metrics { get; init; } = [];
 

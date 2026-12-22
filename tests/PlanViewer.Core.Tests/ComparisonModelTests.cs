@@ -63,7 +63,7 @@ public class ComparisonModelTests
             "Runtime");
 
         Assert.Equal(9999d, metric.DeltaPercent);
-        Assert.Equal("9,999% slower", metric.DeltaLabel);
+        Assert.Equal("more than 9,999% slower", metric.DeltaLabel);
     }
 
     [Fact]
@@ -111,7 +111,8 @@ public class ComparisonModelTests
     [Fact]
     public void DopIsShownRawWithNoDeltaAndNoVerdict()
     {
-        var metric = Metric(Compare(Plan(Statement(dop: 1)), Plan(Statement(dop: 8))), "DOP");
+        var metric = Metric(
+            Compare(Plan(Statement(dop: 1, runtime: true)), Plan(Statement(dop: 8, runtime: true))), "DOP");
 
         Assert.Equal("1", metric.DisplayA);
         Assert.Equal("8", metric.DisplayB);
@@ -621,6 +622,28 @@ public class ComparisonModelTests
         Assert.Empty(statement.OrderedWaitsB);
     }
 
+    [Fact]
+    public void APairSaysWhatMadeItAPair()
+    {
+        var statements = Compare(
+            Plan(
+                Statement(hash: "0xAA", text: "select 1;"),
+                Statement(hash: "", text: "set nocount on;", kind: "SET ON/OFF"),
+                Statement(hash: "0xCC", text: "select 3;"),
+                Statement(hash: "0xEE", text: "delete from t;", kind: "DELETE")),
+            Plan(
+                Statement(hash: "0xAA", text: "select 1;"),
+                Statement(hash: "", text: "set nocount on;", kind: "SET ON/OFF"),
+                Statement(hash: "0xDD", text: "select 4;")))
+            .Statements;
+
+        Assert.Equal(
+            [StatementMatchBasis.QueryHash, StatementMatchBasis.StatementText, StatementMatchBasis.Position, null],
+            statements.Select(statement => statement.MatchedBy));
+        Assert.Equal([null, null, "select 4;", null], statements.Select(statement => statement.StatementTextB));
+        Assert.Equal([false, false, true, false], statements.Select(statement => statement.PairingNote != null));
+    }
+
     // --- Statement-level verdict ---------------------------------------------------------------
 
     [Fact]
@@ -721,7 +744,7 @@ public class ComparisonModelTests
             .Verdict;
 
         Assert.NotNull(verdict);
-        Assert.Equal("Plan B is 50.0% faster across the 1 statement both plans share", verdict.Text);
+        Assert.Equal("Plan B is 50.0% faster across the 1 paired statement", verdict.Text);
     }
 
     [Fact]
@@ -794,8 +817,8 @@ public class ComparisonModelTests
            Neutral, for three different reasons. Sorting them against each other by size would
            shuffle three rows for no reason a reader could name, so they keep report order. */
         var statement = Compare(
-            Plan(Statement(rows: 10, dop: 1)),
-            Plan(Statement(rows: 5000, dop: 8)))
+            Plan(Statement(rows: 10, dop: 1, runtime: true)),
+            Plan(Statement(rows: 5000, dop: 8, runtime: true)))
             .Statements.Single();
 
         var neutral = ComparisonOrdering.WorstFirst(statement.Metrics)

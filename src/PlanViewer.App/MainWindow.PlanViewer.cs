@@ -299,20 +299,16 @@ public partial class MainWindow : Window
         {
             ItemsSource = items,
             SelectedIndex = 0,
-            Width = 250,
             Height = 28,
-            FontSize = 12,
-            Margin = new Avalonia.Thickness(8, 0, 0, 0)
+            FontSize = 12
         };
 
         var comboB = new ComboBox
         {
             ItemsSource = items,
             SelectedIndex = items.Count > 1 ? 1 : 0,
-            Width = 250,
             Height = 28,
-            FontSize = 12,
-            Margin = new Avalonia.Thickness(8, 0, 0, 0)
+            FontSize = 12
         };
 
         var compareBtn = new Button
@@ -348,26 +344,9 @@ public partial class MainWindow : Window
         comboB.SelectionChanged += (_, _) => UpdateCompareEnabled();
         UpdateCompareEnabled();
 
-        var rowA = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Margin = new Avalonia.Thickness(0, 0, 0, 8),
-            Children =
-            {
-                new TextBlock { Text = "Plan A:", VerticalAlignment = VerticalAlignment.Center, FontSize = 13, Width = 55 },
-                comboA
-            }
-        };
-
-        var rowB = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Children =
-            {
-                new TextBlock { Text = "Plan B:", VerticalAlignment = VerticalAlignment.Center, FontSize = 13, Width = 55 },
-                comboB
-            }
-        };
+        var rowA = Dialogs.PlanPickerRow.Create("Plan A:", comboA);
+        rowA.Margin = new Avalonia.Thickness(0, 0, 0, 8);
+        var rowB = Dialogs.PlanPickerRow.Create("Plan B:", comboB);
 
         var buttonPanel = new StackPanel
         {
@@ -392,7 +371,7 @@ public partial class MainWindow : Window
         var dialog = new Window
         {
             Title = "Compare Plans",
-            Width = 420,
+            Width = 520,
             Height = 220,
             MinWidth = 420,
             MinHeight = 220,
