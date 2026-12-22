@@ -16,7 +16,7 @@ public class IndexQueryTests
     [Fact]
     public void TheKeyListLeavesOutAnAddedPartitioningColumnAndNothingElse()
     {
-        var query = SchemaQueryService.IndexQuery;
+        var query = SchemaQueryService.IndexBatch(true, true, true, true);
         var start = query.IndexOf("STUFF((", StringComparison.Ordinal);
         var end = query.IndexOf("AS key_columns", StringComparison.Ordinal);
         var keyList = query.Substring(start, end - start);
@@ -31,13 +31,43 @@ public class IndexQueryTests
     [InlineData(false)]
     public void BothFormsOfTheQueryParseOnSqlServer2016(bool withUsage)
     {
-        var query = withUsage ? SchemaQueryService.IndexQuery : SchemaQueryService.IndexQueryWithoutUsage;
+        var query = SchemaQueryService.IndexBatch(withUsage, false, false, false);
 
         using var reader = new StringReader(query);
         new TSql130Parser(initialQuotedIdentifiers: true).Parse(reader, out var errors);
 
         Assert.Empty(errors.Select(e => $"{e.Line}:{e.Column} {e.Message}"));
         Assert.Equal(withUsage, query.Contains("sys.dm_db_index_usage_stats"));
+    }
+
+    /// <summary>A column that a newer version added fails the whole batch on an older one.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheBatchReadsOnlyTheColumnsTheServerHas(bool newer)
+    {
+        var server = new FakeSqlServer("16.00.4000") { NewerIndexColumns = newer };
+
+        await Read(server);
+
+        foreach (var column in new[] { "i.optimize_for_sequential_key", "p.xml_compression", "ic2.column_store_order_ordinal" })
+            Assert.Equal(newer, server.LastQuery.Contains(column));
+        Assert.DoesNotContain("{", server.LastQuery);
+    }
+
+    [Fact]
+    public async Task WhatTheCatalogSaysReachesTheScript()
+    {
+        var index = Assert.Single(await Read(new FakeSqlServer("16.00.4000")));
+
+        Assert.Contains(
+            "WITH (IGNORE_DUP_KEY = ON, STATISTICS_NORECOMPUTE = ON, STATISTICS_INCREMENTAL = ON, " +
+            "OPTIMIZE_FOR_SEQUENTIAL_KEY = ON, DATA_COMPRESSION = PAGE ON PARTITIONS (2))" +
+            Environment.NewLine + "ON [fg2];",
+            Script(index));
+        Assert.Contains("-- Not scripted: extended properties of IX_T_A", Script(index));
+        Assert.Equal(30, index.CompressionDelay);
+        Assert.Equal("[A]", index.OrderColumns);
     }
 
     [Fact]
@@ -73,19 +103,20 @@ public class IndexQueryTests
         var error = await Assert.ThrowsAsync<SqlException>(() => Read(server));
 
         Assert.Equal(262, error.Number);
-        Assert.Single(server.Queries);
+        // The one that says which columns there are, and the one that failed.
+        Assert.Equal(2, server.Queries.Count);
     }
 
     [Fact]
     public async Task ACancelledIndexReadIsNotRunAgain()
     {
         using var cts = new CancellationTokenSource();
-        var server = new FakeSqlServer("16.00.4000") { CancelOn = ("sys.indexes", cts, 300) };
+        var server = new FakeSqlServer("16.00.4000") { CancelOn = ("FROM sys.indexes AS i", cts, 300) };
 
         await Assert.ThrowsAsync<SqlException>(
             () => SchemaQueryService.ReadIndexesAsync(Command(server), cts.Token));
 
-        Assert.Single(server.Queries);
+        Assert.Equal(2, server.Queries.Count);
     }
 
     private static Task<IReadOnlyList<IndexInfo>> Read(FakeSqlServer server) =>

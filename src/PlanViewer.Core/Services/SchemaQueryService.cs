@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Linq;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient;
@@ -35,7 +37,6 @@ public sealed class IndexInfo
     public bool AllowRowLocks { get; init; } = true;
     public bool AllowPageLocks { get; init; } = true;
     public bool IsDisabled { get; init; }
-    public string DataCompression { get; init; } = "NONE";
     /// <summary>The compression of each partition. An XML or spatial index reports its internal table's.</summary>
     public IReadOnlyList<PartitionCompression> Partitions { get; init; } = [];
     public bool IgnoreDupKey { get; init; }
@@ -72,34 +73,66 @@ public sealed class IndexInfo
     public string? MemoryOptimizedDurability { get; init; }
 }
 
-public sealed class ColumnInfo
-{
-    public required int OrdinalPosition { get; init; }
-    public required string ColumnName { get; init; }
-    public required string DataType { get; init; }
-    public required bool IsNullable { get; init; }
-    public required bool IsIdentity { get; init; }
-    public required bool IsComputed { get; init; }
-    public required string? DefaultValue { get; init; }
-    public required string? ComputedDefinition { get; init; }
-    public required long IdentitySeed { get; init; }
-    public required long IdentityIncrement { get; init; }
-    public bool IsPersisted { get; init; }
-}
-
 /// <summary>
-/// Fetches schema information (indexes, columns, object definitions) from a connected SQL Server.
+/// Fetches schema information (indexes and object definitions) from a connected SQL Server.
 /// </summary>
 public static partial class SchemaQueryService
 {
     /* sys.dm_db_index_usage_stats needs VIEW SERVER STATE and nothing else here does, so the
        query has a second form that leaves it out and returns NULL for the four usage columns.
-       Both forms read sys.dm_db_partition_stats, which still needs VIEW DATABASE STATE. */
-    internal const string IndexQuery =
-        IndexQueryStart + UsageColumns + IndexQueryColumns + UsageJoin + IndexQueryEnd;
+       Both forms read sys.dm_db_partition_stats, which still needs VIEW DATABASE STATE.
+       The {tokens} stand for columns that a newer version added (#936). */
 
-    internal const string IndexQueryWithoutUsage =
-        IndexQueryStart + NoUsageColumns + IndexQueryColumns + IndexQueryEnd;
+    /// <summary>Which of those columns the server has.</summary>
+    private const string IndexFeatureQuery = @"
+SELECT
+    has_sequential_key = COL_LENGTH(N'sys.indexes', N'optimize_for_sequential_key'),
+    has_store_order = COL_LENGTH(N'sys.index_columns', N'column_store_order_ordinal'),
+    has_xml_compression = COL_LENGTH(N'sys.partitions', N'xml_compression');";
+
+    /// <summary>
+    /// The indexes of an object, then the compression of each partition of each, then that of the
+    /// internal tables which hold an XML or spatial index.
+    /// </summary>
+    internal static string IndexBatch(
+        bool withUsage, bool hasSequentialKey, bool hasStoreOrder, bool hasXmlCompression)
+    {
+        var query = IndexQueryStart
+            + (withUsage ? UsageColumns : NoUsageColumns)
+            + IndexQueryColumns
+            + (withUsage ? UsageJoin : "")
+            + IndexQueryEnd;
+
+        return string.Join(Environment.NewLine, query, PartitionQuery, InternalPartitionQuery)
+            .Replace("{sequential_key}", hasSequentialKey ? "i.optimize_for_sequential_key" : "CAST(0 AS bit)")
+            .Replace("{order_columns}", hasStoreOrder ? OrderColumnList : "CAST(NULL AS nvarchar(max))")
+            .Replace("{xml_compression}", hasXmlCompression ? "p.xml_compression" : "0");
+    }
+
+    private const string OrderColumnList = @"STUFF((
+        SELECT ', ' + QUOTENAME(c.name)
+        FROM sys.index_columns AS ic2
+        JOIN sys.columns AS c ON c.object_id = ic2.object_id AND c.column_id = ic2.column_id
+        WHERE ic2.object_id = i.object_id AND ic2.index_id = i.index_id AND ic2.column_store_order_ordinal > 0
+        ORDER BY ic2.column_store_order_ordinal
+        FOR XML PATH(''), TYPE
+    ).value('.', 'nvarchar(max)'), 1, 2, '')";
+
+    private const string InternalPartitionQuery = @"
+SELECT
+    index_id = it.parent_minor_id,
+    partition_number = p.partition_number,
+    data_compression = p.data_compression_desc,
+    xml_compression = {xml_compression}
+FROM sys.internal_tables AS it
+JOIN sys.partitions AS p
+  ON  p.object_id = it.object_id
+  AND p.index_id = 1
+WHERE it.parent_object_id = OBJECT_ID(@objectName)
+AND   it.internal_type_desc IN (N'XML_INDEX_NODES', N'EXTENDED_INDEXES')
+ORDER BY
+    it.parent_minor_id,
+    p.partition_number;";
 
     private const string UsageColumns = @"
     ISNULL(us.user_seeks, 0) AS user_seeks,
@@ -153,7 +186,24 @@ SELECT
     i.allow_row_locks,
     i.allow_page_locks,
     i.is_disabled,
-    ISNULL(p.data_compression_desc, 'NONE') AS data_compression,
+    i.index_id,
+    i.ignore_dup_key,
+    st2.no_recompute,
+    st2.is_incremental,
+    {sequential_key} AS sequential_key,
+    i.compression_delay,
+    {order_columns} AS order_columns,
+    CASE WHEN ds.type = N'FG' THEN ds.name END AS file_group,
+    ds.is_default AS is_default_file_group,
+    tds.name AS table_data_space,
+    CASE WHEN EXISTS (
+        SELECT 1/0
+        FROM sys.extended_properties AS ep
+        LEFT JOIN sys.key_constraints AS kc
+            ON kc.parent_object_id = i.object_id AND kc.unique_index_id = i.index_id
+        WHERE (ep.class = 7 AND ep.major_id = i.object_id AND ep.minor_id = i.index_id)
+        OR (ep.class = 1 AND ep.major_id = kc.object_id AND ep.minor_id = 0)
+    ) THEN 1 ELSE 0 END AS has_extended_properties,
     psch.name AS partition_scheme,
     pc.name AS partition_column,
     CAST(xi.xml_index_type AS int) AS xml_index_type,
@@ -177,10 +227,8 @@ LEFT JOIN sys.tables AS tb
     ON tb.object_id = i.object_id
 CROSS APPLY (
     SELECT ISNULL(SUM(ps.row_count), 0) AS row_count,
-           ISNULL(SUM(ps.reserved_page_count), 0) AS reserved_page_count,
-           MAX(pt.data_compression_desc) AS data_compression_desc
+           ISNULL(SUM(ps.reserved_page_count), 0) AS reserved_page_count
     FROM sys.dm_db_partition_stats AS ps
-    JOIN sys.partitions AS pt ON pt.partition_id = ps.partition_id
     WHERE ps.object_id = i.object_id AND ps.index_id = i.index_id
 ) AS p";
 
@@ -201,47 +249,18 @@ LEFT JOIN sys.spatial_index_tessellations AS st
     ON st.object_id = i.object_id AND st.index_id = i.index_id
 LEFT JOIN sys.hash_indexes AS hi
     ON hi.object_id = i.object_id AND hi.index_id = i.index_id
+LEFT JOIN sys.stats AS st2
+    ON st2.object_id = i.object_id AND st2.stats_id = i.index_id
+LEFT JOIN sys.data_spaces AS ds
+    ON ds.data_space_id = i.data_space_id
+LEFT JOIN sys.indexes AS base
+    ON base.object_id = i.object_id AND base.index_id < 2
+LEFT JOIN sys.data_spaces AS tds
+    ON tds.data_space_id = base.data_space_id
 WHERE i.object_id = OBJECT_ID(@objectName)
     AND i.type > 0
     AND i.is_hypothetical = 0
 ORDER BY i.index_id;";
-
-    private const string ColumnQuery = @"
-SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
-SELECT
-    c.column_id AS ordinal_position,
-    c.name AS column_name,
-    CASE
-        WHEN tp.is_user_defined = 1
-            THEN QUOTENAME(SCHEMA_NAME(tp.schema_id)) + '.' + QUOTENAME(tp.name)
-        ELSE tp.name +
-        CASE
-            WHEN tp.name IN ('varchar','nvarchar','char','nchar','binary','varbinary')
-                THEN '(' + CASE WHEN c.max_length = -1 THEN 'max' ELSE CAST(
-                    CASE WHEN tp.name IN ('nvarchar','nchar') THEN c.max_length / 2 ELSE c.max_length END
-                AS varchar) END + ')'
-            WHEN tp.name IN ('decimal','numeric')
-                THEN '(' + CAST(c.precision AS varchar) + ',' + CAST(c.scale AS varchar) + ')'
-            WHEN tp.name IN ('datetime2','datetimeoffset','time')
-                THEN '(' + CAST(c.scale AS varchar) + ')'
-            ELSE ''
-        END
-    END AS data_type,
-    c.is_nullable,
-    c.is_identity,
-    c.is_computed,
-    dc.definition AS default_value,
-    cc.definition AS computed_definition,
-    CAST(ISNULL(ic.seed_value, 0) AS bigint) AS identity_seed,
-    CAST(ISNULL(ic.increment_value, 0) AS bigint) AS identity_increment,
-    ISNULL(cc.is_persisted, 0) AS is_persisted
-FROM sys.columns AS c
-JOIN sys.types AS tp ON tp.user_type_id = c.user_type_id
-LEFT JOIN sys.default_constraints AS dc ON dc.parent_object_id = c.object_id AND dc.parent_column_id = c.column_id
-LEFT JOIN sys.computed_columns AS cc ON cc.object_id = c.object_id AND cc.column_id = c.column_id
-LEFT JOIN sys.identity_columns AS ic ON ic.object_id = c.object_id AND ic.column_id = c.column_id
-WHERE c.object_id = OBJECT_ID(@objectName)
-ORDER BY c.column_id;";
 
     public static async Task<IReadOnlyList<IndexInfo>> FetchIndexesAsync(
         string connectionString, string objectName, string? database = null, CancellationToken ct = default)
@@ -267,104 +286,96 @@ ORDER BY c.column_id;";
     internal static async Task<IReadOnlyList<IndexInfo>> ReadIndexesAsync(
         Func<string, DbCommand> createCommand, CancellationToken ct)
     {
+        var features = (await ReadSetsAsync(createCommand, IndexFeatureQuery, ct))[0][0];
+        string Batch(bool withUsage) => IndexBatch(
+            withUsage,
+            features.Value("has_sequential_key") != null,
+            features.Value("has_store_order") != null,
+            features.Value("has_xml_compression") != null);
+
         try
         {
-            return await ReadIndexRowsAsync(createCommand, IndexQuery, ct);
+            return await ReadIndexRowsAsync(createCommand, Batch(withUsage: true), ct);
         }
         catch (SqlException ex) when (ex.Number == ServerStateDenied
             && !CancellationHelper.IsCancellation(ex, ct))
         {
-            return await ReadIndexRowsAsync(createCommand, IndexQueryWithoutUsage, ct);
+            return await ReadIndexRowsAsync(createCommand, Batch(withUsage: false), ct);
         }
     }
 
     private static async Task<List<IndexInfo>> ReadIndexRowsAsync(
-        Func<string, DbCommand> createCommand, string query, CancellationToken ct)
+        Func<string, DbCommand> createCommand, string batch, CancellationToken ct)
     {
-        var results = new List<IndexInfo>();
+        var sets = await ReadSetsAsync(createCommand, batch, ct);
 
-        await using var cmd = createCommand(query);
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        var partitions = sets.Skip(1).SelectMany(set => set).ToLookup(
+            r => r.Number("index_id"),
+            r => new PartitionCompression(
+                r.Number("partition_number"), r.Text("data_compression") ?? "NONE", r.Flag("xml_compression")));
 
-        while (await reader.ReadAsync(ct))
+        static long Long(CatalogRow row, string name) =>
+            row.Value(name) is { } v ? Convert.ToInt64(v, CultureInfo.InvariantCulture) : 0;
+        static double? Real(CatalogRow row, string name) =>
+            row.Value(name) is { } v ? Convert.ToDouble(v, CultureInfo.InvariantCulture) : null;
+
+        /* All four, or nothing: a login that sees only some of a spatial index's details gets none. */
+        static IReadOnlyList<T>? All<T>(params T?[] values) =>
+            values.Any(v => v == null) ? null : values.Select(v => v!).ToArray();
+
+        return sets[0].Select(r =>
         {
-            results.Add(new IndexInfo
+            double? xMin = Real(r, "bounding_box_xmin"), yMin = Real(r, "bounding_box_ymin"),
+                xMax = Real(r, "bounding_box_xmax"), yMax = Real(r, "bounding_box_ymax");
+
+            return new IndexInfo
             {
-                IndexName = reader.GetString(0),
-                IndexType = reader.GetString(1),
-                IsUnique = reader.GetBoolean(2),
-                IsPrimaryKey = reader.GetBoolean(3),
-                KeyColumns = reader.IsDBNull(4) ? "" : reader.GetString(4),
-                IncludeColumns = reader.IsDBNull(5) ? "" : reader.GetString(5),
-                FilterDefinition = reader.IsDBNull(6) ? null : reader.GetString(6),
-                RowCount = reader.GetInt64(7),
-                SizeMB = reader.GetDouble(8),
-                UsageNotRead = reader.IsDBNull(9),
-                UserSeeks = reader.IsDBNull(9) ? 0 : reader.GetInt64(9),
-                UserScans = reader.IsDBNull(10) ? 0 : reader.GetInt64(10),
-                UserLookups = reader.IsDBNull(11) ? 0 : reader.GetInt64(11),
-                UserUpdates = reader.IsDBNull(12) ? 0 : reader.GetInt64(12),
-                FillFactor = reader.GetInt32(13),
-                IsPadded = reader.GetBoolean(14),
-                AllowRowLocks = reader.GetBoolean(15),
-                AllowPageLocks = reader.GetBoolean(16),
-                IsDisabled = reader.GetBoolean(17),
-                DataCompression = reader.GetString(18),
-                PartitionScheme = reader.IsDBNull(19) ? null : reader.GetString(19),
-                PartitionColumn = reader.IsDBNull(20) ? null : reader.GetString(20),
-                XmlIndexType = reader.IsDBNull(21) ? null : reader.GetInt32(21),
-                XmlSecondaryType = reader.IsDBNull(22) ? null : reader.GetString(22),
-                XmlPrimaryIndexName = reader.IsDBNull(23) ? null : reader.GetString(23),
-                SpatialTessellation = reader.IsDBNull(24) ? null : reader.GetString(24),
-                BoundingBox = reader.IsDBNull(25) || reader.IsDBNull(26) || reader.IsDBNull(27) || reader.IsDBNull(28)
-                    ? null
-                    : new[] { reader.GetDouble(25), reader.GetDouble(26), reader.GetDouble(27), reader.GetDouble(28) },
-                GridLevels = reader.IsDBNull(29) || reader.IsDBNull(30) || reader.IsDBNull(31) || reader.IsDBNull(32)
-                    ? null
-                    : new[] { reader.GetString(29), reader.GetString(30), reader.GetString(31), reader.GetString(32) },
-                CellsPerObject = reader.IsDBNull(33) ? null : reader.GetInt32(33),
-                BucketCount = reader.IsDBNull(34) ? null : reader.GetInt32(34),
-                IsUniqueConstraint = reader.GetBoolean(35),
-                MemoryOptimizedDurability = reader.IsDBNull(36) ? null : reader.GetString(36)
-            });
-        }
-
-        return results;
-    }
-
-    public static async Task<IReadOnlyList<ColumnInfo>> FetchColumnsAsync(
-        string connectionString, string objectName, string? database = null, CancellationToken ct = default)
-    {
-        var results = new List<ColumnInfo>();
-
-        await using var conn = new SqlConnection(ConnectionStringFor(connectionString, database));
-        await conn.OpenAsync(ct);
-
-        await using var cmd = new SqlCommand(ColumnQuery, conn);
-        cmd.CommandTimeout = 10;
-        cmd.Parameters.AddWithValue("@objectName", objectName);
-
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-
-        while (await reader.ReadAsync(ct))
-        {
-            results.Add(new ColumnInfo
-            {
-                OrdinalPosition = reader.GetInt32(0),
-                ColumnName = reader.GetString(1),
-                DataType = reader.GetString(2),
-                IsNullable = reader.GetBoolean(3),
-                IsIdentity = reader.GetBoolean(4),
-                IsComputed = reader.GetBoolean(5),
-                DefaultValue = reader.IsDBNull(6) ? null : reader.GetString(6),
-                ComputedDefinition = reader.IsDBNull(7) ? null : reader.GetString(7),
-                IdentitySeed = reader.GetInt64(8),
-                IdentityIncrement = reader.GetInt64(9),
-                IsPersisted = reader.GetBoolean(10)
-            });
-        }
-
-        return results;
+                IndexName = r.Name("index_name"),
+                IndexType = r.Name("index_type"),
+                IsUnique = r.Flag("is_unique"),
+                IsPrimaryKey = r.Flag("is_primary_key"),
+                KeyColumns = r.Name("key_columns"),
+                IncludeColumns = r.Name("include_columns"),
+                FilterDefinition = r.Text("filter_definition"),
+                RowCount = Long(r, "row_count"),
+                SizeMB = Real(r, "size_mb") ?? 0,
+                UsageNotRead = r.Value("user_seeks") == null,
+                UserSeeks = Long(r, "user_seeks"),
+                UserScans = Long(r, "user_scans"),
+                UserLookups = Long(r, "user_lookups"),
+                UserUpdates = Long(r, "user_updates"),
+                FillFactor = r.Number("fill_factor"),
+                IsPadded = r.Flag("is_padded"),
+                AllowRowLocks = r.Flag("allow_row_locks"),
+                AllowPageLocks = r.Flag("allow_page_locks"),
+                IsDisabled = r.Flag("is_disabled"),
+                Partitions = partitions[r.Number("index_id")].ToList(),
+                IgnoreDupKey = r.Flag("ignore_dup_key"),
+                NoRecompute = r.Flag("no_recompute"),
+                IsIncremental = r.Flag("is_incremental"),
+                OptimizeForSequentialKey = r.Flag("sequential_key"),
+                CompressionDelay = r.Number("compression_delay"),
+                OrderColumns = r.Name("order_columns"),
+                FileGroup = r.Text("file_group"),
+                IsDefaultFileGroup = r.Flag("is_default_file_group"),
+                TableDataSpace = r.Text("table_data_space"),
+                HasExtendedProperties = r.Flag("has_extended_properties"),
+                PartitionScheme = r.Text("partition_scheme"),
+                PartitionColumn = r.Text("partition_column"),
+                XmlIndexType = r.NumberOrNull("xml_index_type"),
+                XmlSecondaryType = r.Text("xml_secondary_type"),
+                XmlPrimaryIndexName = r.Text("xml_primary_index"),
+                SpatialTessellation = r.Text("tessellation_scheme"),
+                BoundingBox = xMin == null || yMin == null || xMax == null || yMax == null
+                    ? null : new[] { xMin.Value, yMin.Value, xMax.Value, yMax.Value },
+                GridLevels = All(r.Text("level_1_grid_desc"), r.Text("level_2_grid_desc"),
+                    r.Text("level_3_grid_desc"), r.Text("level_4_grid_desc")),
+                CellsPerObject = r.NumberOrNull("cells_per_object"),
+                BucketCount = r.NumberOrNull("bucket_count"),
+                IsUniqueConstraint = r.Flag("is_unique_constraint"),
+                MemoryOptimizedDurability = r.Text("memory_optimized_durability")
+            };
+        }).ToList();
     }
 
     /// <summary>
