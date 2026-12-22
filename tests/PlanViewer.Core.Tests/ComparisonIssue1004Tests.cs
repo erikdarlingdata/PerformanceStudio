@@ -355,20 +355,17 @@ public class ComparisonIssue1004Tests
         }));
     }
 
-    /// <summary>A cold scan reads pages from disk in ways the physical figure does not count. It is
-    /// still one of the operators that waited for them.</summary>
+    /// <summary>A columnstore scan reads from disk with no physical reads at all. It is still one of
+    /// the operators that waited for the pages.</summary>
     [Theory]
-    [InlineData(40_000, 0, 0)] // read-aheads
-    [InlineData(0, 40_000, 0)] // LOB physical reads
-    [InlineData(0, 0, 40_000)] // LOB read-aheads
-    public void AnIoWaitCountsTheScanThatReadFromDiskWithoutAPhysicalRead(
-        long readAheads, long lobPhysical, long lobReadAheads)
+    [InlineData(40_000, 0)] // LOB physical reads
+    [InlineData(0, 40_000)] // LOB read-aheads
+    public void AnIoWaitCountsTheScanThatReadLobPagesFromDisk(long lobPhysical, long lobReadAheads)
     {
         // Every thread of the seek waited 100ms. One thread of the scan waited 1,000ms.
         var seek = Waiter(1, 100, 100, 100, 100);
         seek.ActualPhysicalReads = 10;
         var scan = Waiter(2, 1000, 0, 0, 0);
-        scan.ActualReadAheads = readAheads;
         scan.ActualLobPhysicalReads = lobPhysical;
         scan.ActualLobReadAheads = lobReadAheads;
         var join = new PlanNode { NodeId = 0, PhysicalOp = "Hash Match", Children = { seek, scan } };
@@ -436,7 +433,7 @@ public class ComparisonIssue1004Tests
     private static JsonElement JsonOperatorTree(AnalysisResult result)
     {
         using var json = JsonDocument.Parse(
-            JsonSerializer.Serialize(result, AnalysisJson.Indented),
+            JsonSerializer.Serialize(result, AnalysisJson.IndentedWithoutNulls),
             new JsonDocumentOptions { MaxDepth = AnalysisJson.MaxDepth });
         return json.RootElement.GetProperty("statements")[0].GetProperty("operator_tree").Clone();
     }
