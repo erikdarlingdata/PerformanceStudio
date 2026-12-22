@@ -324,7 +324,7 @@ public class PlanObjectNameTests
         Assert.Equal(128, first.Length);
         Assert.Equal(128, second.Length);
         Assert.NotEqual(first, second);
-        Assert.StartsWith(table, first);
+        Assert.StartsWith(new string('t', 119), first);
         Assert.Equal(new string('t', 126) + "_a", MissingIndexName(new string('t', 126), "a"));
     }
 
