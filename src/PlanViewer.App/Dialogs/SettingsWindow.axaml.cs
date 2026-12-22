@@ -75,6 +75,9 @@ internal partial class SettingsWindow : Window
 	private string _proxyTypedPassword = "";
 	private bool _hasStoredProxyPassword;
 
+	/// <summary>The stored password as last read, so Save can tell that another copy changed it. Never shown.</summary>
+	private string _storedProxyPasswordRead = "";
+
 	/// <summary>Set by Reset, the one gesture that means "remove the saved proxy password".</summary>
 	private bool _clearStoredProxyPassword;
 
@@ -384,6 +387,7 @@ internal partial class SettingsWindow : Window
 		_proxyAddress = proxy.Address;
 		_proxyUsername = proxy.Username;
 		_proxyTypedPassword = "";
+		_storedProxyPasswordRead = proxy.Password;
 
 		_integrationsOriginal = (_mcpEnabled, _mcpPort, _proxyMode, _proxyAddress, _proxyUsername);
 		_integrationsLoaded = true;
@@ -638,10 +642,19 @@ internal partial class SettingsWindow : Window
 				   empty, and the difference was a password nobody asked to delete. */
 				TouchCredential = passwordChanged
 			};
-			proxy.Save();
+			// Only what changed here, as for MCP. ProxySettings.Save says when a password changes that.
+			proxy.Save(new ProxySettings
+			{
+				Mode = _integrationsOriginal.Mode,
+				Address = _integrationsOriginal.Address,
+				Username = _integrationsOriginal.Username,
+				Password = _storedProxyPasswordRead
+			});
 
 			if (_proxyTypedPassword.Length > 0)
 				_hasStoredProxyPassword = true;
+			if (passwordChanged)
+				_storedProxyPasswordRead = _proxyTypedPassword;
 		}
 
 		_integrationsOriginal = (_mcpEnabled, _mcpPort, _proxyMode, _proxyAddress, _proxyUsername);

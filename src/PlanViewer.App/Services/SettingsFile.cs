@@ -58,9 +58,10 @@ internal static class SettingsFile
     /// (Settings &gt; Integrations) must catch it and tell the user, not let it crash the app.
     /// Only this call's own read decides, so a read elsewhere can't let it write over the file,
     /// and every Update is itself a retry. The read and the write are done under the save lock,
-    /// so another copy's save cannot land between them and be lost.
+    /// so another copy's save cannot land between them and be lost. <paramref name="afterWrite"/>
+    /// runs once the file is written, still under the lock.
     /// </summary>
-    public static void Update(Action<JsonObject> mutate)
+    public static void Update(Action<JsonObject> mutate, Action? afterWrite = null)
     {
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
         using var held = SettingsFileStore.TryLockForSave(SaveLockPath, nameof(SettingsFile));
@@ -71,5 +72,6 @@ internal static class SettingsFile
         mutate(obj);
         var json = obj.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
         AtomicFile.WriteAllText(Path, json);
+        afterWrite?.Invoke();
     }
 }

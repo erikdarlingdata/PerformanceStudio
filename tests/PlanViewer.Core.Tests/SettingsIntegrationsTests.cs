@@ -507,6 +507,105 @@ public class SettingsIntegrationsTests
     }
 
     [Fact]
+    public void SavingOneProxySettingKeepsTheOtherThatAnotherCopySaved()
+    {
+        var credentials = CredentialServiceFactory.Create();
+        credentials.SaveCredential("__proxy__", "u1", "kept-secret");
+
+        SaveFromAWindowOpenedBefore(
+            anotherCopy: () => SettingsFile.Update(o => o["proxy_username"] = "u2"),
+            type: boxes => boxes[0].Text = "http://p2.internal:3128");
+
+        var saved = SettingsFile.Read();
+        Assert.Equal("http://p2.internal:3128", (string?)saved["proxy_address"]);
+        Assert.Equal("u2", (string?)saved["proxy_username"]);
+        Assert.Equal("kept-secret", credentials.GetCredential("__proxy__")!.Value.Password);
+    }
+
+    [Fact]
+    public void ATypedProxyPasswordIsSavedWithTheAddressItWasTypedBeside()
+    {
+        var credentials = CredentialServiceFactory.Create();
+        credentials.DeleteCredential("__proxy__");
+
+        SaveFromAWindowOpenedBefore(
+            anotherCopy: () => SettingsFile.Update(o => o["proxy_address"] = "http://p3.internal:3128"),
+            type: boxes => boxes[2].Text = "typed-for-p1");
+
+        var saved = SettingsFile.Read();
+        Assert.Equal("http://p1.internal:3128", (string?)saved["proxy_address"]);
+        Assert.Equal("typed-for-p1", credentials.GetCredential("__proxy__")!.Value.Password);
+    }
+
+    [Theory]
+    [InlineData("old-secret")]
+    [InlineData(null)]
+    public void AProxyAddressIsNotChangedUnderAPasswordAnotherCopySaved(string? atOpen)
+    {
+        var credentials = CredentialServiceFactory.Create();
+        credentials.DeleteCredential("__proxy__");
+        if (atOpen != null)
+            credentials.SaveCredential("__proxy__", "u1", atOpen);
+
+        var error = SaveFromAWindowOpenedBefore(
+            anotherCopy: () => new ProxySettings
+            {
+                Mode = ProxyMode.Manual,
+                Address = "http://p3.internal:3128",
+                Username = "u1",
+                Password = "secret-for-p3"
+            }.Save(),
+            type: boxes => boxes[0].Text = "http://p2.internal:3128");
+
+        Assert.Contains("another copy of Performance Studio saved a new proxy password", error);
+        Assert.Equal("http://p3.internal:3128", (string?)SettingsFile.Read()["proxy_address"]);
+        Assert.Equal("secret-for-p3", credentials.GetCredential("__proxy__")!.Value.Password);
+    }
+
+    /// <summary>
+    /// Opens Integrations on a manual proxy at p1 with username u1, lets another copy save, types
+    /// into the address, username and password boxes, and presses Save. Returns the error the
+    /// window shows, or "" when it shows none.
+    /// </summary>
+    private static string SaveFromAWindowOpenedBefore(Action anotherCopy, Action<List<TextBox>> type)
+    {
+        SettingsFile.Update(o =>
+        {
+            o["proxy_mode"] = "manual";
+            o["proxy_address"] = "http://p1.internal:3128";
+            o["proxy_username"] = "u1";
+        });
+
+        var error = "";
+        HeadlessUi.Run(() =>
+        {
+            var window = new SettingsWindow(new AppSettings());
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            window.FindControl<ListBox>("SectionList")!.SelectedIndex = 3;
+            Dispatcher.UIThread.RunJobs();
+
+            anotherCopy();
+
+            var detail = (Control)window.FindControl<ContentControl>("DetailPanel")!.Content!;
+            type(detail.GetLogicalDescendants().OfType<TextBox>().ToList());
+            Dispatcher.UIThread.RunJobs();
+            window.FindControl<Button>("SaveButton")!
+                  .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+
+            var shown = window.FindControl<TextBlock>("SaveErrorText")!;
+            if (shown.IsVisible)
+            {
+                error = shown.Text ?? "";
+                CloseWithoutPrompting(window);
+            }
+        });
+
+        return error;
+    }
+
+    [Fact]
     public void ResetAllLeavesTheSavedProxyPasswordAlone()
     {
         /* Reset All is one unconfirmed button reachable from every section, and deleting an OS
