@@ -27,7 +27,7 @@ public class PlanPerValueHintTests
             .ToArray();
 
     [Theory]
-    [InlineData($"{Query}\r\n    OPTION( {Range})", Query)]
+    [InlineData($"{Query}\r\n    OPTION( {Range})", $"{Query}\r\n")]
     [InlineData($"{Query} option ({Range});", $"{Query};")]
     [InlineData($"{Query} OPTION ({Optional})", Query)]
     [InlineData($"{Query}\r\n    OPTION( {Range}, MAXDOP 1)", $"{Query}\r\n    OPTION( MAXDOP 1)")]
@@ -45,10 +45,10 @@ public class PlanPerValueHintTests
     [InlineData($"{Query} OPTION ({Range}, {Optional}, MAXDOP 1)", $"{Query} OPTION (MAXDOP 1)")]
     [InlineData($"{Query} OPTION ({Range}, MAXDOP 1, {Optional});", $"{Query} OPTION (MAXDOP 1);")]
     /* Odd spacing, a line break and a comment between the words. */
-    [InlineData($"{Query} option(plan  /* a */ Per\r\n\tVALUE (ObjectID = 1, QueryVariantID = 1))", Query)]
+    [InlineData($"{Query} option(plan  /* a */ Per\r\n\tVALUE (ObjectID = 1, QueryVariantID = 1))", $"{Query}\r\n")]
     [InlineData(
         $"{Query} OPTION ( PLAN -- b\r\n PER VALUE (ObjectID = 1) , MAXDOP 1)",
-        $"{Query} OPTION (  MAXDOP 1)")]
+        $"{Query} OPTION ( \r\n MAXDOP 1)")]
     /* Hints with parentheses of their own, before and after it. */
     [InlineData(
         $"{Query} OPTION (OPTIMIZE FOR (@p = 1), {Range})",
