@@ -4,10 +4,12 @@ using System.IO;
 using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using PlanViewer.App.Controls;
 using PlanViewer.Core.Models;
 
@@ -107,6 +109,31 @@ public class InsightsStripLayoutTests
                 problems.Add($"the edition row needs {oneLine.DesiredSize.Width:F0} px on one line in a {cardWidth:F0} px card and does not wrap (text {editionRow.Bounds.Width:F0}x{editionRow.Bounds.Height:F0} px): its tail is cut off");
 
             Assert.True(problems.Count == 0, $"At {width}x{height}:" + Environment.NewLine + string.Join(Environment.NewLine, problems));
+        });
+    }
+
+    /// <summary>The bar of a strip that scrolls sits under the cards, not on their last line of text.</summary>
+    [Fact]
+    public void TheStripsScrollBar_SitsUnderTheCards()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var viewer = LoadPlan();
+            var window = new Window { Content = viewer, Width = 700, Height = 600 };
+            window.Show();
+            Named<Expander>(viewer, "InsightsExpander").IsExpanded = true;
+            SettleLayout(window);
+
+            var strip = Named<ScrollViewer>(viewer, "InsightsStrip");
+            Assert.True(strip.Extent.Width > strip.Viewport.Width, "the strip has nothing to scroll, so it shows no bar");
+            var bar = strip.GetVisualDescendants().OfType<ScrollBar>()
+                .Single(b => b.TemplatedParent == strip && b.Orientation == Orientation.Horizontal);
+            Assert.True(bar.IsVisible && bar.Bounds.Height > 0, "the strip's horizontal bar does not show");
+
+            var grid = Named<Grid>(viewer, "InsightsGrid");
+            var barTop = bar.TranslatePoint(default, strip)!.Value.Y;
+            var cardsBottom = grid.TranslatePoint(new Point(0, grid.Bounds.Height), strip)!.Value.Y;
+            Assert.True(barTop >= cardsBottom - 0.5, $"the bar starts at {barTop:F1} px and the cards end at {cardsBottom:F1} px");
         });
     }
 
