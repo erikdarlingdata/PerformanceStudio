@@ -410,6 +410,34 @@ public class QueryStoreGridIssue947Tests
             Dispatcher.UIThread.RunJobs();
     }
 
+    // ── A module name longer than its column ───────────────────────────────
+
+    [Fact]
+    public void ALongModuleNameEndsInAnEllipsisAndItsTooltipHasTheWholeName()
+    {
+        const string module = "dbo.a_module_name_that_is_far_too_long_for_its_column";
+
+        WithShownGrid(1800, 700, (grid, window) =>
+        {
+            var named = Plan(1);
+            named.ModuleName = module;
+            Fetch(grid, named, Plan(2));
+            Settle(window);
+
+            var table = grid.FindControl<DataGrid>("ResultsGrid")!;
+            var column = table.Columns.Single(c => c.SortMemberPath == "ModuleName");
+            var rows = Visible(grid).ToDictionary(r => r.QueryId);
+
+            var cell = (TextBlock)column.GetCellContent(rows[1])!;
+            Assert.Equal(module, cell.Text);
+            Assert.True(cell.TextLayout.TextLines[0].HasCollapsed, "the name is cut without an ellipsis");
+            Assert.Equal(module, ToolTip.GetTip(cell));
+
+            // A row that is in no module has no empty tooltip.
+            Assert.Null(ToolTip.GetTip((TextBlock)column.GetCellContent(rows[2])!));
+        });
+    }
+
     private static QueryStorePlan Plan(long id) => new()
     {
         QueryId = id,

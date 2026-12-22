@@ -1,3 +1,8 @@
+using Avalonia;
+using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Primitives;
+using Avalonia.Layout;
+using Avalonia.VisualTree;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -51,6 +56,72 @@ public class QueryStoreHistoryLayoutTests
         ("Total Phys Reads", 15, 8),
         ("Total Memory (MB)", 14, 8),
     };
+
+    // ---- the query text --------------------------------------------------------------------
+
+    [Theory]
+    [InlineData(0)]   // one long line: the box is at its own height
+    [InlineData(12)]  // more lines than the box holds: the box scrolls
+    public void TheHorizontalScrollBarStaysBelowTheLastLineOfTheQueryText(int linesAbove)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var query = string.Concat(Enumerable.Repeat("select 1;\n", linesAbove)) + "select " + new string('x', 400);
+
+            WithQueryText(query, (window, box, scroller, bar) =>
+            {
+                Assert.True(bar.IsVisible, "a 400 character line has to need the horizontal scroll bar");
+                scroller.Offset = new Vector(0, scroller.Extent.Height);
+                window.UpdateLayout();
+
+                var text = box.GetVisualDescendants().OfType<TextPresenter>().Single();
+                var textBottom = text.TranslatePoint(new Point(0, text.Bounds.Height), window)!.Value.Y;
+                var barTop = bar.TranslatePoint(default, window)!.Value.Y;
+
+                Assert.True(textBottom <= barTop + 0.5,
+                    $"the last line ends at {textBottom} and the scroll bar starts at {barTop}");
+            });
+        });
+    }
+
+    [Fact]
+    public void AShortQueryKeepsNoRoomForAScrollBarItDoesNotHave()
+    {
+        HeadlessUi.Run(() =>
+        {
+            WithQueryText("select 1;", (_, _, scroller, bar) =>
+            {
+                Assert.False(bar.IsVisible);
+                var presenter = scroller.GetVisualDescendants().OfType<ScrollContentPresenter>()
+                    .Single(p => ReferenceEquals(p.TemplatedParent, scroller));
+                Assert.Equal(scroller.Bounds.Height, presenter.Bounds.Height);
+            });
+        });
+    }
+
+    private static void WithQueryText(string query, Action<Window, TextBox, ScrollViewer, ScrollBar> body)
+    {
+        var history = new QueryStoreHistoryControl(connectionString: "", queryHash: "0xABC", queryText: query,
+            database: "master", serverOffset: new ServerUtcOffset());
+        var window = new Window { Width = 1200, Height = 900, Content = history };
+        window.Show();
+        try
+        {
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var box = history.FindControl<TextBox>("QueryTextBox")!;
+            var scroller = box.FindAncestorOfType<ScrollViewer>()!;
+            var bar = scroller.GetVisualDescendants().OfType<ScrollBar>()
+                .Single(b => ReferenceEquals(b.TemplatedParent, scroller) && b.Orientation == Orientation.Horizontal);
+            body(window, box, scroller, bar);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
 
     // ---- 1. columns ------------------------------------------------------------------------
 

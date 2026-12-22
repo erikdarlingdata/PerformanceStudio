@@ -5,9 +5,13 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.LogicalTree;
 using Avalonia.Media;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using PlanViewer.App.Controls;
 using PlanViewer.Core.Models;
 using PlanViewer.Core.Output;
@@ -252,6 +256,66 @@ public class PlanViewerIssue918Tests
                 .Where(c => c.Header is TextBlock { Text: "CPU" or "Elapsed" }).ToList();
             Assert.Equal(2, timeColumns.Count);
             Assert.All(timeColumns, c => Assert.True(c.CustomSortComparer!.Compare(rows[1], rows[2]) < 0));
+        });
+    }
+
+    /// <summary>Measured in the app's own font, not in headless one-em text.</summary>
+    [Fact]
+    public void TheTimeColumns_HoldAValueSuchAs59m59s_WithNoSidewaysScroll()
+    {
+        HeadlessUi.Run(() =>
+        {
+            const long longTime = 59 * 60_000 + 59_000;
+            // Enough statements for the grid to need its vertical scroll bar too.
+            var statements = Enumerable.Range(0, 60).Select(_ =>
+            {
+                var statement = Statement(Node("SELECT", 1, 1));
+                statement.QueryTimeStats = new QueryTimeInfo { CpuTimeMs = longTime, ElapsedTimeMs = longTime };
+                statement.QueryUdfElapsedTimeMs = longTime;
+                return new StatementWithContainer(statement, null);
+            }).ToList();
+
+            var (viewer, window) = Load("key_lookup_plan.sqlplan");
+            try
+            {
+                window.FontFamily = new FontFamily("avares://Avalonia.Fonts.Inter/Assets#Inter");
+                Invoke(viewer, "PopulateStatementsGrid", statements);
+                Invoke(viewer, "ShowStatementsPanel");
+                for (var i = 0; i < 3; i++)
+                {
+                    window.UpdateLayout();
+                    Dispatcher.UIThread.RunJobs();
+                }
+
+                var grid = Named<DataGrid>(viewer, "StatementsGrid");
+                var first = StatementRows(viewer)[0];
+                var columns = grid.Columns.Where(c => c.Header is TextBlock { Text: "CPU" or "Elapsed" or "UDF" }).ToList();
+                Assert.Equal(3, columns.Count);
+
+                var cut = new List<string>();
+                foreach (var column in columns)
+                {
+                    var cell = (TextBlock)column.GetCellContent(first)!;
+                    Assert.Equal("59m 59s", cell.Text);
+                    var whole = new TextBlock
+                    {
+                        Text = cell.Text, FontFamily = cell.FontFamily, FontSize = cell.FontSize, FontWeight = cell.FontWeight
+                    };
+                    whole.Measure(Size.Infinity);
+                    if (cell.Bounds.Width < whole.DesiredSize.Width - 0.5)
+                        cut.Add($"{((TextBlock)column.Header).Text}: {cell.Bounds.Width} px of {whole.DesiredSize.Width} px");
+                }
+                Assert.True(cut.Count == 0, string.Join("; ", cut));
+
+                var bars = grid.GetVisualDescendants().OfType<ScrollBar>().ToList();
+                Assert.True(bars.Single(b => b.Name == "PART_VerticalScrollbar").IsVisible);
+                Assert.False(bars.Single(b => b.Name == "PART_HorizontalScrollbar").IsVisible,
+                    "the widest set of columns has to fit the width the panel opens at");
+            }
+            finally
+            {
+                window.Close();
+            }
         });
     }
 

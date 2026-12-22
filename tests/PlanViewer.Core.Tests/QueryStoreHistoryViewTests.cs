@@ -399,6 +399,33 @@ public class QueryStoreHistoryViewTests
         });
     }
 
+    // ---- the status strip --------------------------------------------------------------------
+
+    [Fact]
+    public void TheStatusStripCountsEachIntervalOnceHoweverManyPlansRanInIt()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var history = NewHistory();
+            var status = history.FindControl<TextBlock>("StatusText")!;
+
+            // There is one row for each plan and interval: three plans in one interval are three rows.
+            SetField(history, "_historyData", new List<QueryStoreHistoryRow>
+            {
+                Row("0xAAAA", 0, 3), Row("0xBBBB", 0, 3), Row("0xCCCC", 0, 3),
+            });
+            Invoke(history, "ShowLoadedHistory");
+            Assert.StartsWith("1 interval, 3 plans, 9 total executions |", status.Text);
+
+            SetField(history, "_historyData", new List<QueryStoreHistoryRow>
+            {
+                Row("0xAAAA", 0, 3), Row("0xBBBB", 0, 3), Row("0xAAAA", 1, 3),
+            });
+            Invoke(history, "ShowLoadedHistory");
+            Assert.StartsWith("2 intervals, 2 plans, 9 total executions |", status.Text);
+        });
+    }
+
     // ---- plumbing ----------------------------------------------------------------------------
 
     private static QueryStoreHistoryControl NewHistory(string connectionString = "") =>
