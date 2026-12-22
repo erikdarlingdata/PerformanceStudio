@@ -1,7 +1,6 @@
 using System;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Input;
 using Avalonia.Threading;
 using PlanViewer.App.Helpers;
 
@@ -35,7 +34,7 @@ public partial class QuerySessionControl : UserControl
 
     /// <summary>Gives the focus to what the session shows: the editor, or the whole of a tab or
     /// a view.</summary>
-    private void FocusShown()
+    internal void FocusShown()
     {
         var shown = _surface switch
         {
@@ -50,15 +49,7 @@ public partial class QuerySessionControl : UserControl
             return;
         }
 
-        /* The whole of it, not a control inside: nothing is selected or scrolled. Code focus draws
-           no focus ring, and Tab does not stop here. */
-        if (!shown.Focusable)
-        {
-            shown.Focusable = true;
-            KeyboardNavigation.SetIsTabStop(shown, false);
-        }
-
-        shown.Focus();
+        FocusReturn.FocusWhole(shown);
     }
 
     private static bool FocusIsNowhere(Window window)

@@ -289,6 +289,8 @@ public partial class PlanViewerControl : UserControl
         // Middle mouse always pans; left-click pans only on empty canvas (not on nodes)
         if (isMiddle || (isLeft && !IsNodeAtPoint(e)))
         {
+            // Handling the press keeps Avalonia from moving the focus itself. No focus ring for a pointer.
+            Focus(NavigationMethod.Pointer);
             _isPanning = true;
             _panStart = point.Position;
             _panStartOffsetX = PlanScrollViewer.Offset.X;

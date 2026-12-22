@@ -283,6 +283,11 @@ public class AdviceWindowIssue932Tests
         HeadlessUi.Run(() => WithWindow(window =>
         {
             window.LoadPlanFile(PlanPath(WidePlan));
+
+            /* The main window is done with its own activation before the advice opens. Headless
+               does not deactivate it then, as a real platform does. */
+            Dispatcher.UIThread.RunJobs();
+
             var advice = OpenFileAdvice(window, ViewerIn(SelectedTab(window)));
 
             advice.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
