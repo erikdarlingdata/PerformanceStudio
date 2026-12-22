@@ -1,5 +1,6 @@
 using System.Threading;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
@@ -128,6 +129,8 @@ internal sealed class CaptureProgressPanel
             Children = { Panel },
             Tag = this // see From
         };
+        // A screen reader says the name of what takes the focus, and a panel has none of its own.
+        AutomationProperties.SetName(Root, "Plan capture");
         /* This run's own source, not whatever run its host thinks is current. The handler outlives
            the run: a failed capture leaves this panel on screen, still focusable, and Escape pressed
            on it later must not reach past it and cancel a newer run. */

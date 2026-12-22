@@ -177,6 +177,7 @@ public class SmallWindowAndMenuTests
                 Dispatcher.UIThread.RunJobs();
                 Assert.False(said.IsOpen);
                 Assert.Equal("More commands", ControlAutomationPeer.CreatePeerForElement(chevron).GetName());
+                Assert.Equal(AutomationLiveSetting.Off, AutomationProperties.GetLiveSetting(chevron));
 
                 // With the button on the row, it says the word itself.
                 window.Width = 1400;
@@ -190,6 +191,7 @@ public class SmallWindowAndMenuTests
                 Dispatcher.UIThread.RunJobs();
                 Assert.Equal(["Copied!"], fromButton);
                 Assert.Null(AutomationProperties.GetName(buttons[3]));
+                Assert.Equal(AutomationLiveSetting.Off, AutomationProperties.GetLiveSetting(buttons[3]));
             }
             finally
             {

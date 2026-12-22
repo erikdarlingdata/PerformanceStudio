@@ -1,7 +1,6 @@
 using System;
 using System.Linq;
 using Avalonia;
-using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -139,18 +138,6 @@ internal static class FocusReturn
         {
             shown.Focusable = true;
             KeyboardNavigation.SetIsTabStop(shown, false);
-        }
-
-        // A screen reader says the name of what takes the focus, and these have none of their own.
-        if (string.IsNullOrEmpty(AutomationProperties.GetName(shown)))
-        {
-            AutomationProperties.SetName(shown, shown switch
-            {
-                QueryStoreGridControl => "Query Store",
-                QueryStoreHistoryControl => "Query Store history",
-                QueryStoreOverviewControl => "Query Store overview",
-                _ => CaptureProgressPanel.From(shown) != null ? "Plan capture" : "Tab content",
-            });
         }
 
         shown.Focus();

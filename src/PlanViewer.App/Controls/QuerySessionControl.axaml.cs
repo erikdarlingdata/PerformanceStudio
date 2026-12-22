@@ -248,6 +248,8 @@ public partial class QuerySessionControl : UserControl
         ToolbarScroll.AddHandler(Avalonia.Input.InputElement.PointerWheelChangedEvent, OnToolbarWheel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
 
         // Code completion
+        // The text area takes the focus, not the editor around it.
+        Avalonia.Automation.AutomationProperties.SetName(QueryEditor.TextArea, "Query editor");
         QueryEditor.TextArea.TextEntering += OnTextEntering;
         QueryEditor.TextArea.TextEntered += OnTextEntered;
         QueryEditor.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, OnEditorEnterPreview,

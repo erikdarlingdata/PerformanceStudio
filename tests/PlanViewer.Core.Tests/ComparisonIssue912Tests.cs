@@ -7,6 +7,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
@@ -414,6 +415,11 @@ public class ComparisonIssue912Tests
                 Assert.Contains(
                     "Plan B is 50.0% slower overall",
                     Pump(ClipboardHelper.TryGetTextAsync(comparison)));
+
+                // Waited for, so that no timer of this test is left to run in another.
+                HeadlessUi.WaitUntil(() => copy.Content as string == "Copy report", "the caption did not come back");
+                Assert.Null(AutomationProperties.GetName(copy));
+                Assert.Equal(AutomationLiveSetting.Off, AutomationProperties.GetLiveSetting(copy));
             });
     }
 

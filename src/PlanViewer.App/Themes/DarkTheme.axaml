@@ -47,7 +47,7 @@
          shout. A full-strength accent background is reserved for nothing at all right now. -->
     <SolidColorBrush x:Key="AccentSoftBrush" Color="#1F2EAEF1"/>
     <!-- Selected text in the SQL editors keeps its syntax colours (App.axaml). This fill leaves
-         keywords, strings and comments at 3:1 or better and still stands off the background
+         every colour the SQL grammar gives at 3:1 or better and still stands off the background
          (1.6:1); the accent line around it marks the edges. -->
     <SolidColorBrush x:Key="EditorSelectionBrush" Color="#22405E"/>
     <Pen x:Key="EditorSelectionPen" Brush="{StaticResource AccentBrush}" Thickness="1"/>

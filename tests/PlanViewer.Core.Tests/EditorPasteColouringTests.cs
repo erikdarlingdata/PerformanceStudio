@@ -100,7 +100,8 @@ public class EditorPasteColouringTests
             window.UpdateLayout();
             if (done()) return true;
             if (waited.Elapsed > Deadline) return false;
-            Thread.Yield();
+            // Asleep, not spinning: the colours are another thread's work (#993).
+            Thread.Sleep(1);
         }
     }
 

@@ -181,6 +181,21 @@ public partial class SessionPlanOriginTests
         });
     }
 
+    [Fact]
+    public void ACapturePanelHasANameWhenItTakesTheFocus()
+    {
+        WithSession(session =>
+        {
+            var answer = StartRunFromTheEditor(session);
+
+            var panel = LoadingPanel(session);
+            Assert.Same(panel, Focused(session));
+            Assert.Equal("Plan capture", ControlAutomationPeer.CreatePeerForElement(panel).GetName());
+
+            Land(answer);
+        });
+    }
+
     /// <summary>Headless keeps the first window active with a dialog up, as a file sent to a
     /// running app can on a desktop.</summary>
     [Fact]

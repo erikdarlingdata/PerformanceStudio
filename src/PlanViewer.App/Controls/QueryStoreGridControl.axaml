@@ -4,6 +4,7 @@
              xmlns:helpers="using:PlanViewer.App.Helpers"
              xmlns:models="using:PlanViewer.Core.Models"
              x:Class="PlanViewer.App.Controls.QueryStoreGridControl"
+             AutomationProperties.Name="Query Store"
              Background="{DynamicResource BackgroundBrush}">
     <Grid RowDefinitions="Auto,*">
         <!-- Everything above the results. It takes its own height until that would leave the

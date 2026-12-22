@@ -30,6 +30,15 @@ namespace PlanViewer.App.Controls;
 
 public partial class QuerySessionControl : UserControl
 {
+    /// <summary>The commands on a plan's own right-click menu, which run what the session's toolbar
+    /// runs. The menu is on the plan in front, so that is the plan they act on.</summary>
+    private void HearPlanMenu(PlanViewerControl viewer)
+    {
+        viewer.HumanAdviceRequested += (_, _) => HumanAdvice_Click(viewer, new RoutedEventArgs());
+        viewer.RobotAdviceRequested += (_, _) => RobotAdvice_Click(viewer, new RoutedEventArgs());
+        viewer.CopyReproRequested += (_, _) => CopyRepro_Click(viewer, new RoutedEventArgs());
+    }
+
     private AnalysisResult? GetCurrentAnalysis()
     {
         return GetCurrentAnalysisWithViewer().Analysis;

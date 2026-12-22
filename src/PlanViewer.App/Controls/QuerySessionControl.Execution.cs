@@ -183,6 +183,7 @@ public partial class QuerySessionControl : UserControl
         ConnectViewer(viewer, sourceDatabase, origin ?? CurrentOrigin(sourceDatabase ?? _selectedDatabase));
         AttachPlanMetadata(viewer);
         viewer.OpenInEditorRequested += OnOpenInEditorRequested;
+        HearPlanMenu(viewer);
         viewer.PlanSource = estimated ? "estimated" : "executed";
         viewer.LoadPlan(planXml, tabLabel, queryText);
         var held = (planTab.Content as InputElement)?.IsKeyboardFocusWithin == true;

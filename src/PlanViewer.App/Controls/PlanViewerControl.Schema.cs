@@ -149,6 +149,9 @@ public partial class PlanViewerControl : UserControl
             tm = null;
         };
 
+        // The text area takes the focus, not the editor around it.
+        Avalonia.Automation.AutomationProperties.SetName(editor.TextArea, title);
+
         // Context menu
         var copyItem = new MenuItem { Header = "Copy" };
         copyItem.Click += async (_, _) =>

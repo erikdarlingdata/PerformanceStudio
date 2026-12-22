@@ -164,6 +164,7 @@ public partial class QuerySessionControl : UserControl
         // Only the Query Store grid and History add a tab this way.
         viewer.PlanSource = "query-store";
         viewer.OpenInEditorRequested += OnOpenInEditorRequested;
+        HearPlanMenu(viewer);
 
         if (!viewer.LoadPlan(planXml, label, queryText))
         {

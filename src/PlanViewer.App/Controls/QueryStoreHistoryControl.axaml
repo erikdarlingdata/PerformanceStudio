@@ -3,6 +3,7 @@
 			 xmlns:scottplot="clr-namespace:ScottPlot.Avalonia;assembly=ScottPlot.Avalonia"
 			 xmlns:helpers="using:PlanViewer.App.Helpers"
 			 x:Class="PlanViewer.App.Controls.QueryStoreHistoryControl"
+			 AutomationProperties.Name="Query Store history"
 			 Background="{DynamicResource BackgroundBrush}">
 
 	<!-- The chart and the table share what the fixed rows leave, 3:2, and each keeps a floor: the

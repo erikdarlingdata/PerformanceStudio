@@ -88,7 +88,9 @@ public class EditorSelectionColourTests
 
     /// <summary>
     /// Every colour the theme can give SQL: each scope the grammar names, looked up in the theme
-    /// the editors use. A sample reaches only some of them.
+    /// the editors use. A sample reaches only some of them. Each scope is looked up directly
+    /// under the grammar's root, so a theme rule that asks for another scope between the two is
+    /// not reached.
     /// </summary>
     private static Dictionary<string, Color> ColoursTheGrammarCanTake()
     {
@@ -98,7 +100,8 @@ public class EditorSelectionColourTests
 
         var scopes = new HashSet<string>();
         AddScopes(options.GetGrammar(sql), scopes);
-        Assert.Contains("string.regexp.sql", scopes);
+        Assert.True(scopes.Contains("string.regexp.sql"),
+            "the walk over the grammar missed a scope known to be deep in it, so it is not reading all of it");
 
         var colours = new Dictionary<string, Color>();
         foreach (var scope in scopes)

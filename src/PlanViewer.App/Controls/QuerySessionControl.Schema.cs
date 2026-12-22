@@ -118,6 +118,9 @@ public partial class QuerySessionControl : UserControl
             };
         }
 
+        // The text area takes the focus, not the editor around it, so it has the tab's label.
+        Avalonia.Automation.AutomationProperties.SetName(editor.TextArea, label);
+
         // Context menu for read-only schema tabs
         var schemaCopy = new MenuItem { Header = "Copy" };
         schemaCopy.Click += async (_, _) =>
