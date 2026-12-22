@@ -8,6 +8,7 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
+using Avalonia.Media;
 using Avalonia.Threading;
 using PlanViewer.App;
 using PlanViewer.App.Controls;
@@ -20,7 +21,8 @@ namespace PlanViewer.Core.Tests;
 /// <summary>
 /// #823: the estimated memory grant, actual plans with no QueryTimeStats, jumps to an operator,
 /// the keys that accept a suggestion, and the text Copy Query Text hands over. #862: the index
-/// script under a comma culture.
+/// script under a comma culture. #869: the empty wait text of a statement that never ran, the menu labels
+/// for recovered text, and the guards the first tests did not reach.
 /// </summary>
 public class ViewerAndEditorIssue823Tests
 {
@@ -97,6 +99,18 @@ public class ViewerAndEditorIssue823Tests
     }
 
     [Fact]
+    public void AStatementThatNeverRanInAnActualPlanSaysEstimatedInTheWaitStatsCard()
+    {
+        var analysis = ResultMapper.Map(ShowPlanParser.Parse(Xml("forced_parameterization_plan.sqlplan")), "test");
+        var neverRan = ResultMapper.Map(ShowPlanParser.Parse(Xml("rid_lookup_plan.sqlplan")), "test").Statements[0];
+        Assert.True(analysis.Summary.HasActualStats);
+        Assert.False(PlanStatements.HasActualStats(neverRan));
+        analysis.Statements.Add(neverRan);
+
+        Assert.Contains("Estimated plan: no wait stats", HtmlExporter.Export(analysis, ""));
+    }
+
+    [Fact]
     public void AJumpCentresOnTheViewThatIsLeftOnceThePropertiesPanelOpens()
     {
         HeadlessUi.Run(() =>
@@ -116,23 +130,42 @@ public class ViewerAndEditorIssue823Tests
     }
 
     [Fact]
-    public void TheNewestJumpWinsAndAClearedViewerDoesNotThrow()
+    public void TheNewestJumpWinsAndAClearedViewerDoesNotMove()
     {
         HeadlessUi.Run(() =>
         {
             var viewer = Show(Load(Xml("serially-parallel.sqlplan")), 1400);
             var scroll = Named<ScrollViewer>(viewer, "PlanScrollViewer");
+            var zoomText = Named<TextBlock>(viewer, "ZoomLevelText");
             var (statement, node) = MiddleNode(viewer);
+            var root = statement.RootNode!.NodeId;
             Select(viewer, statement);
 
-            viewer.NavigateToNode(statement.RootNode!.NodeId);
+            viewer.NavigateToNode(root);
             viewer.NavigateToNode(node.NodeId);
             Dispatcher.UIThread.RunJobs();
             AssertCentred(viewer, scroll, node);
 
-            viewer.NavigateToNode(statement.RootNode.NodeId);
-            viewer.Clear();
+            // From far out, a jump by operator id zooms in. The jumps below depend on that.
+            Invoke(viewer, "SetZoom", 0.4);
+            viewer.NavigateToNode(root);
             Dispatcher.UIThread.RunJobs();
+            Assert.NotEqual("40%", zoomText.Text);
+
+            // A plain centre asked for after it wins, so the zoom stays.
+            Invoke(viewer, "SetZoom", 0.4);
+            viewer.NavigateToNode(root);
+            Invoke(viewer, "TryNavigateToNode", node.NodeId);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("40%", zoomText.Text);
+
+            // A pending jump does nothing once the plan it points into is gone.
+            viewer.NavigateToNode(root);
+            viewer.Clear();
+            var offset = scroll.Offset;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("40%", zoomText.Text);
+            Assert.Equal(offset, scroll.Offset);
         });
     }
 
@@ -143,7 +176,9 @@ public class ViewerAndEditorIssue823Tests
     [InlineData(")")]
     [InlineData("=")]
     [InlineData(".")]
-    public void ACharacterThatIsNotPartOfAWordIsTypedAsItIs(string typed)
+    [InlineData("_", true)]
+    [InlineData("1", true)]
+    public void OnlyACharacterThatIsNotPartOfAWordClosesTheList(string typed, bool staysOpen = false)
     {
         HeadlessUi.Run(() =>
         {
@@ -154,7 +189,7 @@ public class ViewerAndEditorIssue823Tests
             Dispatcher.UIThread.RunJobs();
 
             Assert.Equal("ord" + typed, session.QueryEditor.Text);
-            Assert.False(session.IsCompletionOpen);
+            Assert.Equal(staysOpen, session.IsCompletionOpen);
         });
     }
 
@@ -171,6 +206,22 @@ public class ViewerAndEditorIssue823Tests
             Dispatcher.UIThread.RunJobs();
 
             Assert.Equal("ORDER", session.QueryEditor.Text);
+        });
+    }
+
+    [Fact]
+    public void TabAfterTheListHasHiddenItselfIsTypedAsATab()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var (window, session) = TypeInEditor("ordx");
+            Assert.True(session.IsCompletionOpen, "the list that matches nothing should still be there, hidden");
+
+            window.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal("ordx\t", session.QueryEditor.Text);
+            Assert.False(session.IsCompletionOpen);
         });
     }
 
@@ -199,6 +250,97 @@ public class ViewerAndEditorIssue823Tests
 
             Assert.StartsWith("DECLARE " + parameter + " int = 1;", OpenInEditor(viewer));
         });
+    }
+
+    [Fact]
+    public void ACapturedBatchThatDeclaresEveryNameIsNotLabelledWithValues()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var xml = Truncated(Xml("forced_parameterization_plan.sqlplan"));
+            var statement = PlanStatements.EnumerateAll(ShowPlanParser.Parse(xml)).Single();
+            var captured = "DECLARE " + string.Join(", ", statement.Parameters.Select(p => p.Name + " int = 1"))
+                + "; " + statement.StatementText;
+            var viewer = Show(Load(xml, captured), 1400);
+
+            Assert.Equal(captured, OpenInEditor(viewer));
+            Assert.Equal("Copy Query Text", MenuItemNamed(viewer, "CopyStatementTextItem").Header);
+            Assert.Equal("Open in Query Editor", MenuItemNamed(viewer, "OpenStatementInEditorItem").Header);
+            Assert.False(MenuItemNamed(viewer, "CopyParameterizedStatementTextItem").IsVisible);
+        });
+    }
+
+    [Fact]
+    public void ACapturedQueryWrittenWithLiteralsIsLabelledWithValues()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var xml = Truncated(Xml("forced_parameterization_plan.sqlplan"));
+            var statement = PlanStatements.EnumerateAll(ShowPlanParser.Parse(xml)).Single();
+            Assert.True(ResultMapper.IsForcedParameterization(statement.Parameters));
+            // Forced parameterization rewrote the plan's text, so the captured query does not hold it.
+            var captured = "SELECT 1 /* " + new string('y', statement.StatementText.Length) + " */;";
+            var viewer = Show(Load(xml, captured), 1400);
+
+            Assert.Equal(captured, OpenInEditor(viewer));
+            Assert.Equal("Copy Query Text (with values)", MenuItemNamed(viewer, "CopyStatementTextItem").Header);
+            Assert.True(MenuItemNamed(viewer, "CopyParameterizedStatementTextItem").IsVisible);
+        });
+    }
+
+    [Fact]
+    public void TheIndexAndTableScriptsWriteTheirOwnMinusSign()
+    {
+        /* A culture of its own, so the test needs no ICU data. The bucket count and cells per object are never
+           negative on a server: a negative one is the only way to see which culture wrote the number. */
+        var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        culture.NumberFormat.NegativeSign = "~";
+        IndexInfo Index(string name, string type) => new()
+        {
+            IndexName = name,
+            IndexType = type,
+            IsUnique = false,
+            IsPrimaryKey = false,
+            KeyColumns = "[a]",
+            IncludeColumns = "",
+            FilterDefinition = null,
+            DataCompression = "NONE",
+            RowCount = 1,
+            SizeMB = 1,
+            BucketCount = -8,
+            SpatialTessellation = "GEOGRAPHY_AUTO_GRID",
+            CellsPerObject = -16
+        };
+        var column = new ColumnInfo
+        {
+            OrdinalPosition = 1,
+            ColumnName = "a",
+            DataType = "int",
+            IsNullable = false,
+            IsIdentity = true,
+            IsComputed = false,
+            DefaultValue = null,
+            ComputedDefinition = null,
+            IdentitySeed = 1,
+            IdentityIncrement = -1
+        };
+        var table = new TableName(null, "dbo", "T");
+        var previous = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = culture;
+            var indexes = DdlScripter.FormatIndexes(
+                table, new[] { Index("IX_H", "NONCLUSTERED HASH"), Index("IX_S", "SPATIAL") });
+            var columns = DdlScripter.FormatColumns(table, new[] { column }, System.Array.Empty<IndexInfo>());
+
+            Assert.Contains("BUCKET_COUNT = -8", indexes);
+            Assert.Contains("CELLS_PER_OBJECT = -16", indexes);
+            Assert.Contains("IDENTITY(1, -1)", columns);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
+        }
     }
 
     [Fact]
@@ -297,7 +439,8 @@ public class ViewerAndEditorIssue823Tests
 
     private static void AssertCentred(PlanViewerControl viewer, ScrollViewer scroll, PlanNode node)
     {
-        var zoom = double.Parse(Named<TextBlock>(viewer, "ZoomLevelText").Text!.TrimEnd('%'), CultureInfo.InvariantCulture) / 100;
+        // The transform, not the percent text: rounding there misses by several pixels for a node far to the right.
+        var zoom = ((ScaleTransform)Named<LayoutTransformControl>(viewer, "PlanLayoutTransform").LayoutTransform!).ScaleX;
         var centre = (node.X + PlanLayoutEngine.NodeWidth / 2) * zoom - scroll.Viewport.Width / 2;
         var max = scroll.Extent.Width - scroll.Viewport.Width;
         Assert.True(centre > 0 && centre < max, $"the fixture must leave room to centre: {centre} of {max}");
@@ -329,13 +472,20 @@ public class ViewerAndEditorIssue823Tests
         return (window, session);
     }
 
+    private static void Invoke(PlanViewerControl viewer, string method, object argument) =>
+        typeof(PlanViewerControl).GetMethod(method, BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(viewer, new[] { argument });
+
+    private static MenuItem MenuItemNamed(PlanViewerControl viewer, string name) =>
+        Named<DataGrid>(viewer, "StatementsGrid").ContextMenu!.Items.OfType<MenuItem>().First(i => i.Name == name);
+
     private static string OpenInEditor(PlanViewerControl viewer)
     {
         string? opened = null;
         viewer.OpenInEditorRequested += (_, text) => opened = text;
         var grid = Named<DataGrid>(viewer, "StatementsGrid");
         grid.RaiseEvent(new ContextRequestedEventArgs());
-        grid.ContextMenu!.Items.OfType<MenuItem>().First(i => i.Name == "OpenStatementInEditorItem")
+        MenuItemNamed(viewer, "OpenStatementInEditorItem")
             .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         return opened!;
     }

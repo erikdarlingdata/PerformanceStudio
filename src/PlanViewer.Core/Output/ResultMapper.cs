@@ -166,10 +166,13 @@ public static class ResultMapper
             return true;
 
         return captured.Length >= statement.StatementText.Length
-            && statement.Parameters.Count > 0
-            && statement.Parameters.All(p => ForcedParameterName.IsMatch(p.Name))
+            && IsForcedParameterization(statement.Parameters)
             && !ExecKeyword.IsMatch(PlanAnalyzer.MaskCommentsAndLiterals(captured));
     }
+
+    /// <summary>Whether the parameters are the @0, @1 names that forced parameterization gives literals.</summary>
+    public static bool IsForcedParameterization(IReadOnlyList<PlanParameter> parameters) =>
+        parameters.Count > 0 && parameters.All(p => ForcedParameterName.IsMatch(p.Name));
 
     private static readonly Regex ForcedParameterName = new(@"^@\d+$");
     private static readonly Regex ExecKeyword = new(@"\bEXEC(UTE)?\b", RegexOptions.IgnoreCase);

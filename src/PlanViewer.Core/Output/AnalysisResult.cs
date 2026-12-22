@@ -280,6 +280,7 @@ public class MemoryGrantResult
     /// Optimizer's pre-execution "desired" grant (parallel-adjusted).
     /// Non-zero on estimated plans; pairs with DesiredKB serial-required as fallback
     /// when no runtime-granted memory exists (#215 E6).
+    /// When the plan records only the serial desired figure, this is that figure.
     /// </summary>
     [JsonPropertyName("desired_kb")]
     public long DesiredKB { get; set; }

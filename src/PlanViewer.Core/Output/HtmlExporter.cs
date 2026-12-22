@@ -277,7 +277,7 @@ pre.query-text, pre.text-output {
         WriteRuntimeCard(sb, stmt);
         WriteMissingIndexCard(sb, stmt);
         WriteParametersCard(sb, stmt);
-        WriteWaitStatsCard(sb, stmt, result.Summary.HasActualStats);
+        WriteWaitStatsCard(sb, stmt, PlanStatements.HasActualStats(stmt));
         sb.AppendLine("</div>");
 
         // Warnings

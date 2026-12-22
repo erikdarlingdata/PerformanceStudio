@@ -410,19 +410,20 @@ public partial class QuerySessionControl : UserControl
     }
 
     /// <summary>
-    /// Enter with the keyword list open. The list takes Enter as "accept the highlighted item",
+    /// Enter or Tab with the keyword list open. The list takes Enter as "accept the highlighted item",
     /// which for a word that is already complete (GO, with GO on top of the list) replaces it with
     /// itself and swallows the key: "GO", Enter, "SELECT" came out as "GOSELECT" on one line. When
     /// nothing is highlighted, or the highlighted item is what is typed (any letter case), the
     /// list has nothing to add, so this closes it and leaves the key unhandled for the editor to
     /// break the line. An item that differs from the typed prefix is still accepted by Enter.
+    /// Tab is the same: a list that matches nothing has hidden itself and would swallow the key.
     ///
     /// Tunnelled on the editor: the list's own key handling hangs off the text area's preview
     /// key, and the editor is the text area's ancestor, so this runs first.
     /// </summary>
     internal void OnEditorEnterPreview(object? sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Enter || _completionWindow is not { } window) return;
+        if (e.Key is not (Key.Enter or Key.Tab) || _completionWindow is not { } window) return;
 
         var start = window.StartOffset;
         var length = Math.Max(0, Math.Min(QueryEditor.CaretOffset, QueryEditor.Document.TextLength) - start);
