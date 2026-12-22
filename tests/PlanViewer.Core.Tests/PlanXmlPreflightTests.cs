@@ -249,6 +249,32 @@ public sealed class PlanXmlPreflightTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpenAsync_ReadsAUtf8PlanThatDeclaresUtf16(bool byteOrderMark)
+    {
+        var source = await File.ReadAllTextAsync(
+            Path.Combine("Plans", "row_goal_plan.sqlplan"),
+            TestContext.Current.CancellationToken);
+        var xml = source.Replace("encoding=\"utf-8\"", "encoding=\"utf-16\"", StringComparison.Ordinal);
+        Assert.Contains("encoding=\"utf-16\"", xml, StringComparison.Ordinal);
+        var path = Path.Combine(Path.GetTempPath(), $"preflight-declared-utf16-{Guid.NewGuid():N}.sqlplan");
+        try
+        {
+            await File.WriteAllTextAsync(path, xml, new UTF8Encoding(byteOrderMark), TestContext.Current.CancellationToken);
+            var operations = new PlanOperations(new InMemoryPlanCatalog());
+
+            var opened = await operations.OpenAsync(path, TestContext.Current.CancellationToken);
+
+            Assert.True(opened.StatementCount > 0);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     private static FileStream OpenPlan(string path) => new(
         path,
         FileMode.Open,
