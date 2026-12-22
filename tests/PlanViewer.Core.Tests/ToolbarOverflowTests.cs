@@ -107,6 +107,9 @@ public class ToolbarOverflowTests
 
     private static string[] CollapseLabels => CollapseOrder.Select(c => c.Label).ToArray();
 
+    /// <summary>With the two plan verbs, which leave last and only when they do not fit.</summary>
+    private static string[] AllLabels => [.. CollapseLabels, "Est Plan", "Actual Plan"];
+
     /// <summary>
     /// The width Erik actually runs at. At a 1520px row the four trailing commands move into the
     /// menu, in the order they left it, and every button in front of them is exactly where it was
@@ -256,12 +259,14 @@ public class ToolbarOverflowTests
                 // All the way in: everything that may leave has left.
                 window.Width = 700;
                 Settle(window, session.Overflow);
-                Assert.Equal(CollapseLabels, MenuHeaders(session.Overflow));
+                var allIn = MenuHeaders(session.Overflow);
+                Assert.True(allIn.Count >= CollapseLabels.Length);
+                Assert.Equal(AllLabels.Take(allIn.Count), allIn);
 
                 /* Back out again. The menu must only ever shrink from its end, which is what says
                    the restore order is the reverse of the collapse order — walk the widths up and
                    the headers that remain are always a prefix of the order they went in. */
-                var seen = CollapseOrder.Length;
+                var seen = allIn.Count;
                 for (var width = 720.0; width <= 2200; width += 20)
                 {
                     window.Width = width;
@@ -269,7 +274,7 @@ public class ToolbarOverflowTests
 
                     var menu = MenuHeaders(session.Overflow);
                     Assert.True(menu.Count <= seen, $"widening to {width} put a command BACK in the menu");
-                    Assert.Equal(CollapseLabels.Take(menu.Count), menu);
+                    Assert.Equal(AllLabels.Take(menu.Count), menu);
                     Assert.Equal(menu.Count > 0, chevron.IsVisible);
                     seen = menu.Count;
                 }
@@ -465,12 +470,12 @@ public class ToolbarOverflowTests
     }
 
     /// <summary>
-    /// The commands that make a query editor a query editor never leave the row at any width, and
-    /// never turn up in the menu either. A toolbar that can lose the button which runs the query is
-    /// not a toolbar with an overflow, it is a toolbar with a bug.
+    /// Actual Plan and Est Plan are the last to leave the row. At the window's minimum width one
+    /// that does not fit moves into the menu whole, with the enabled state of its button (#944).
+    /// Connect stays.
     /// </summary>
     [Fact]
-    public void ConnectingAndRunningNeverLeaveTheRow()
+    public void ARunButtonThatDoesNotFitIsInTheMenuAndNeverCut()
     {
         HeadlessUi.Run(() =>
         {
@@ -486,17 +491,34 @@ public class ToolbarOverflowTests
                 window.Width = 640; // the window's own MinWidth — as narrow as this gets
                 Settle(window, session.Overflow);
 
-                foreach (var name in new[] { "ConnectButton", "ServerLabel", "DatabaseBox",
-                    "ExecuteButton", "ExecuteEstButton" })
+                // Whole on the row, or whole in the menu. Never cut by the edge of the row (#944).
+                var scroll = session.FindControl<ScrollViewer>("ToolbarScroll")!;
+                var menu = MenuHeaders(session.Overflow);
+                var plans = new[] { ("ExecuteButton", "Actual Plan"), ("ExecuteEstButton", "Est Plan") };
+                foreach (var (name, label) in plans)
                 {
-                    var control = session.FindControl<Control>(name)!;
-                    Assert.True(control.IsVisible, $"{name} must stay on the row at any width");
+                    var button = session.FindControl<Button>(name)!;
+                    if (button.IsVisible)
+                    {
+                        var right = button.TranslatePoint(new Point(button.Bounds.Width, 0), scroll)!.Value.X;
+                        Assert.True(right <= scroll.Viewport.Width, $"{label} ends at {right} of {scroll.Viewport.Width}");
+                        Assert.DoesNotContain(label, menu);
+                    }
+                    else
+                    {
+                        Assert.Contains(label, menu);
+                    }
                 }
 
-                var menu = MenuHeaders(session.Overflow);
-                Assert.Equal(CollapseLabels, menu);
-                Assert.DoesNotContain("Actual Plan", menu);
-                Assert.DoesNotContain("Est Plan", menu);
+                // Headless text is wide enough that at least Est Plan does not fit here.
+                Assert.Contains("Est Plan", menu);
+                Assert.Equal(CollapseLabels, menu.Take(CollapseLabels.Length));
+                Assert.True(session.FindControl<Button>("ConnectButton")!.IsVisible);
+
+                var est = session.Overflow.Menu.Items.OfType<MenuItem>().Single(i => i.Header as string == "Est Plan");
+                Assert.False(est.IsEnabled);
+                session.FindControl<Button>("ExecuteEstButton")!.IsEnabled = true;
+                Assert.True(est.IsEnabled);
             }
             finally
             {
@@ -529,12 +551,13 @@ public class ToolbarOverflowTests
                 var subTabs = session.FindControl<TabControl>("SubTabControl")!;
                 var subTabsY = subTabs.Bounds.Y;
 
-                /* Connect, the server label, the database picker and the two plan verbs want 746px
-                   between them and cannot be collapsed, so under that the row has to scroll. */
+                /* Connect, the server label and the database picker cannot be collapsed, and a long
+                   status message takes enough of a narrow window that they do not fit either. */
+                session.FindControl<TextBlock>("StatusText")!.Text = new string('x', 80);
                 window.Width = 640;
                 Settle(window, session.Overflow);
 
-                Assert.Equal(CollapseLabels, MenuHeaders(session.Overflow));
+                Assert.Equal(AllLabels, MenuHeaders(session.Overflow));
                 Assert.True(scroll.Extent.Width > scroll.Viewport.Width,
                     $"below the floor the row must still scroll: extent {scroll.Extent.Width} viewport {scroll.Viewport.Width}");
 

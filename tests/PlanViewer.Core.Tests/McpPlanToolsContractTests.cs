@@ -164,9 +164,8 @@ public sealed class McpPlanToolsContractTests
 
         using var document = JsonDocument.Parse(json);
         var item = document.RootElement.GetProperty("operators")[0];
-        Assert.Equal(JsonValueKind.Number, item.GetProperty("actual_rows").ValueKind);
-        Assert.Equal(0, item.GetProperty("actual_rows").GetInt64());
-        Assert.Equal(0, item.GetProperty("actual_elapsed_ms").GetInt64());
+        Assert.Equal(JsonValueKind.Null, item.GetProperty("actual_rows").ValueKind);
+        Assert.Equal(JsonValueKind.Null, item.GetProperty("actual_elapsed_ms").ValueKind);
     }
 
     /// <summary>
@@ -213,7 +212,7 @@ public sealed class McpPlanToolsContractTests
     /// which an actual plan omits on some operators (a Compute Scalar here), so expected_rows and
     /// actual_executions are null for any operator without runtime statistics, not only on an
     /// estimated plan. In in_list_dynamic_seek_plan.sqlplan the Compute Scalars at nodes 3, 5 and 7
-    /// carry no runtime statistics and give both as null beside actual_rows 0, while the inner-side
+    /// carry no runtime statistics and give both as null beside a null actual_rows, while the inner-side
     /// Index Seek at node 9 (estimate 2 over 2 executions) gives expected_rows 4 and
     /// actual_executions 2 in the same response.
     /// </summary>
@@ -243,7 +242,7 @@ public sealed class McpPlanToolsContractTests
         Assert.All(runtimeLess, item =>
         {
             Assert.Equal("Compute Scalar", item.GetProperty("physical_op").GetString());
-            Assert.Equal(0L, item.GetProperty("actual_rows").GetInt64());
+            Assert.Equal(JsonValueKind.Null, item.GetProperty("actual_rows").ValueKind);
             Assert.Equal(JsonValueKind.Null, item.GetProperty("expected_rows").ValueKind);
             Assert.Equal(JsonValueKind.Null, item.GetProperty("actual_executions").ValueKind);
         });

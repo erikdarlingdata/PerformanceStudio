@@ -313,8 +313,8 @@ public sealed class McpSessionEvictionTests
         var exB = Assert.Throws<InvalidOperationException>(() => McpQueryStoreTools.AdmitMcpSession(
             manager, operations, Detached("b-more", "query-store"), 0, ceilingB, evictedB, Token));
 
-        Assert.Equal(McpQueryStoreTools.NoRoomMessage, exA.Message);
-        Assert.Equal(McpQueryStoreTools.NoRoomMessage, exB.Message);
+        Assert.Equal(McpQueryStoreTools.HeldByAnotherLoadMessage, exA.Message);
+        Assert.Equal(McpQueryStoreTools.HeldByAnotherLoadMessage, exB.Message);
         Assert.Equal(["old-0"], evictedA);
         Assert.Equal(["old-1"], evictedB);
         for (var index = 0; index < fill; index++)

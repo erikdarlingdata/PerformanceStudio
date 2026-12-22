@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
+using Avalonia.LogicalTree;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
@@ -94,7 +95,11 @@ public partial class MainWindow : Window
         AddHandler(DragDrop.DragOverEvent, OnDragOver);
 
         // Track tab changes to update empty overlay
-        MainTabControl.SelectionChanged += (_, _) => UpdateEmptyOverlay();
+        MainTabControl.SelectionChanged += (_, _) =>
+        {
+            UpdateEmptyOverlay();
+            UpdateSaveQueryState();
+        };
 
         /* #447: one subscription rather than a call at each of the sixteen places that add or
            remove a tab. Compare Plans depends on how many plans exist across the WHOLE window, so
@@ -118,6 +123,7 @@ public partial class MainWindow : Window
         TabContentWatcher.Watch(MainTabControl, () =>
         {
             RefreshComparePlanAvailability();
+            UpdateSaveQueryState();
             RequestSessionPersist();
         });
 
@@ -482,6 +488,10 @@ public partial class MainWindow : Window
 
         base.OnClosed(e);
     }
+
+    /* Only a query tab has text to save. Ctrl+S elsewhere finds none and does nothing. */
+    private void UpdateSaveQueryState() =>
+        SaveQueryMenuItem.IsEnabled = MainTabControl.SelectedItem is TabItem { Content: QuerySessionControl };
 
     private void UpdateEmptyOverlay()
     {
@@ -1047,16 +1057,44 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (content is not DockPanel dock) return;
+        if (content is not DockPanel dock || PlanToolbarRow(dock) is not { } toolbar) return;
 
-        foreach (var toolbar in dock.Children.OfType<StackPanel>())
+        foreach (var button in toolbar.Children.OfType<Button>())
         {
-            foreach (var button in toolbar.Children.OfType<Button>())
-            {
-                if (button.Name == ComparePlansButtonState.Name)
-                    ComparePlansButtonState.Apply(button, comparable);
-            }
+            if (button.Name == ComparePlansButtonState.Name)
+                ComparePlansButtonState.Apply(button, comparable);
         }
+    }
+
+    /// <summary>The Compare Plans picker's name for a plan in a query tab.</summary>
+    private static string SessionPlanLabel(string sessionLabel, string planLabel) => $"{sessionLabel} > {planLabel}";
+
+    /// <summary>
+    /// The picker's name for <paramref name="viewer"/>'s plan, also for one in a detached window,
+    /// which the picker does not list and whose window title stands for the tab. Null while the
+    /// viewer is in no tab and no window.
+    /// </summary>
+    internal static string? PickerLabelFor(PlanViewerControl viewer)
+    {
+        if (viewer.FindLogicalAncestorOfType<QuerySessionControl>() is { } session)
+        {
+            var planLabel = HomeLabel(viewer);
+            var sessionLabel = HomeLabel(session);
+            return planLabel == null || sessionLabel == null ? null : SessionPlanLabel(sessionLabel, planLabel);
+        }
+
+        return HomeLabel(viewer);
+    }
+
+    /// <summary>The header of the nearest tab around <paramref name="content"/>, or its window's title.</summary>
+    private static string? HomeLabel(Control content)
+    {
+        for (var parent = content.GetLogicalParent(); parent != null; parent = parent.GetLogicalParent())
+        {
+            if (parent is TabItem tab) return GetTabLabel(tab);
+            if (parent is Window window) return window is MainWindow ? null : window.Title;
+        }
+        return null;
     }
 
     internal List<(string label, PlanViewerControl viewer)> CollectAllPlanTabs()
@@ -1084,7 +1122,7 @@ public partial class MainWindow : Window
                 var sessionLabel = GetTabLabel(tab);
                 foreach (var (planLabel, viewer) in session.GetPlanTabs())
                 {
-                    entries.Add(($"{sessionLabel} > {planLabel}", viewer));
+                    entries.Add((SessionPlanLabel(sessionLabel, planLabel), viewer));
                 }
             }
         }

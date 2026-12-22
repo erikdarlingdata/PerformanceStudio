@@ -174,9 +174,9 @@ public sealed class ExpensiveOperatorItem
     [JsonPropertyName("expected_rows")]
     public double? ExpectedRows { get; init; }
 
-    /// <summary>The total rows across every execution. 0 without runtime statistics.</summary>
+    /// <summary>The total rows across every execution. Null without runtime statistics, as are the times and reads below.</summary>
     [JsonPropertyName("actual_rows")]
-    public long ActualRows { get; init; }
+    public long? ActualRows { get; init; }
 
     /// <summary>How many times the operator ran, summed across threads. Null without runtime statistics.</summary>
     [JsonPropertyName("actual_executions")]
@@ -187,28 +187,28 @@ public sealed class ExpensiveOperatorItem
     /// operator below it), so it is not the operator's own work; see <see cref="OwnElapsedMs"/>.
     /// </summary>
     [JsonPropertyName("actual_elapsed_ms")]
-    public long ActualElapsedMs { get; init; }
+    public long? ActualElapsedMs { get; init; }
 
     /// <summary>
     /// CPU time reported for the operator. In row mode this is cumulative (it includes every
     /// operator below it), so it is not the operator's own work; see <see cref="OwnCpuMs"/>.
     /// </summary>
     [JsonPropertyName("actual_cpu_ms")]
-    public long ActualCpuMs { get; init; }
+    public long? ActualCpuMs { get; init; }
 
-    /// <summary>The operator's own elapsed time, children subtracted. 0 when unavailable (estimated plans).</summary>
+    /// <summary>The operator's own elapsed time, children subtracted. Null without runtime statistics.</summary>
     [JsonPropertyName("own_elapsed_ms")]
-    public long OwnElapsedMs { get; init; }
+    public long? OwnElapsedMs { get; init; }
 
-    /// <summary>The operator's own CPU time, children subtracted. 0 when unavailable (estimated plans).</summary>
+    /// <summary>The operator's own CPU time, children subtracted. Null without runtime statistics.</summary>
     [JsonPropertyName("own_cpu_ms")]
-    public long OwnCpuMs { get; init; }
+    public long? OwnCpuMs { get; init; }
 
     [JsonPropertyName("logical_reads")]
-    public long LogicalReads { get; init; }
+    public long? LogicalReads { get; init; }
 
     [JsonPropertyName("physical_reads")]
-    public long PhysicalReads { get; init; }
+    public long? PhysicalReads { get; init; }
 
     [JsonPropertyName("object_name")]
     public string? ObjectName { get; init; }

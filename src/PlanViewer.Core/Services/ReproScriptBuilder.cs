@@ -8,10 +8,12 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Microsoft.SqlServer.TransactSql.ScriptDom;
 namespace PlanViewer.Core.Services;
 
 /// <summary>
@@ -70,6 +72,14 @@ public static class ReproScriptBuilder
         var (cleanedQuery, externalNames, validParameters, safeParameters, conflictingNames, differingValueNames) =
             SelectParameters(queryText, parameters);
 
+        /* A local variable has no parameter in the plan, but the list in front of a Query Store
+           statement holds its type, so it is declared like a parameter with no value (#941). Only
+           here: the script a capture run sends declares nothing it cannot give a value. */
+        var inPlan = new HashSet<string>(parameters.Select(p => p.Name), StringComparer.OrdinalIgnoreCase);
+        var wantedNames = new HashSet<string>(externalNames, StringComparer.OrdinalIgnoreCase);
+        safeParameters.AddRange(PrefixDeclarations(queryText)
+            .Where(p => wantedNames.Contains(p.Name) && !inPlan.Contains(p.Name)));
+
         /* Check for temp tables and table variables in query text */
         var tempTableWarnings = DetectTempTablesAndTableVariables(queryText);
         warnings.AddRange(tempTableWarnings);
@@ -118,6 +128,7 @@ public static class ReproScriptBuilder
 
         /* Check for @variables in query text that aren't in the extracted parameters */
         var extractedNames = new HashSet<string>(parameters.Select(p => p.Name), StringComparer.OrdinalIgnoreCase);
+        extractedNames.UnionWith(safeParameters.Select(p => p.Name));
         var unresolvedVars = externalNames.Where(n => !extractedNames.Contains(n)).ToList();
         if (unresolvedVars.Count > 0)
         {
@@ -233,7 +244,7 @@ public static class ReproScriptBuilder
         /* A parameter is declared by the wrapper only when the text uses its name and does not
            declare it (#829). The plan also lists a batch's own local variables, and the @0 and
            @1 that simple parameterization made up for literal text. */
-        var cleanedQuery = StripParameterPrefix(queryText.Trim());
+        var cleanedQuery = PlanPerValueHint.Remove(StripParameterPrefix(queryText.Trim()));
         var externalNames = ExternalVariables.Find(cleanedQuery);
         var wanted = new HashSet<string>(externalNames, StringComparer.OrdinalIgnoreCase);
 
@@ -267,6 +278,66 @@ public static class ReproScriptBuilder
 
         return new ParameterSelection(
             cleanedQuery, externalNames, validParameters, safeParameters, conflictingNames, differingValueNames);
+    }
+
+    /// <summary>
+    /// The names and types of the list in front of a statement, such as
+    /// "(@a int,@b decimal(10,2))SELECT ...". The text comes off a server, so a name or type is taken
+    /// only when it passes the same checks as one from plan XML. A list that never closes gives nothing.
+    /// </summary>
+    private static List<QueryParameter> PrefixDeclarations(string queryText)
+    {
+        var result = new List<QueryParameter>();
+        var text = queryText.Trim();
+        if (!text.StartsWith("(@", StringComparison.Ordinal))
+            return result;
+
+        /* The tokenizer keeps the commas and parentheses inside a bracketed or quoted name, a string
+           or a comment from being read as the list's own. */
+        var tokens = new TSql160Parser(initialQuotedIdentifiers: true)
+            .GetTokenStream(new StringReader(text), out _);
+        var depth = 0;
+        string? name = null;
+        var typeStart = -1;
+        var typeEnd = -1;
+        foreach (var token in tokens)
+        {
+            if (token.TokenType is TSqlTokenType.WhiteSpace or TSqlTokenType.SingleLineComment
+                or TSqlTokenType.MultilineComment or TSqlTokenType.EndOfFile)
+                continue;
+
+            if (token.TokenType == TSqlTokenType.LeftParenthesis && depth++ == 0)
+                continue;
+
+            var closes = token.TokenType == TSqlTokenType.RightParenthesis && --depth == 0;
+            if (closes || (depth == 1 && token.TokenType == TSqlTokenType.Comma))
+            {
+                if (name != null && typeStart >= 0)
+                {
+                    var type = text[typeStart..typeEnd];
+                    if (IsValidParameterName(name) && IsValidDataType(type)
+                        && !result.Any(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+                        result.Add(new QueryParameter { Name = name, DataType = type });
+                }
+
+                if (closes)
+                    return result;
+                name = null;
+                typeStart = -1;
+            }
+            else if (name == null)
+            {
+                name = token.Text;
+            }
+            else
+            {
+                if (typeStart < 0)
+                    typeStart = token.Offset;
+                typeEnd = token.Offset + token.Text.Length;
+            }
+        }
+
+        return new List<QueryParameter>();
     }
 
     /// <summary>USE, the plan's SET options, the isolation level and NOCOUNT, one per line.</summary>

@@ -12,4 +12,7 @@ public interface IPlanCatalog
     bool Unregister(string sessionId);
     PlanSession? GetSession(string sessionId);
     IReadOnlyList<PlanSessionSummary> GetAllSessions();
+
+    /// <summary>How many sessions there are, for a caller that needs no summary of them.</summary>
+    int SessionCount => GetAllSessions().Count;
 }

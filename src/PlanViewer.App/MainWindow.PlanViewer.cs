@@ -7,7 +7,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
@@ -28,6 +30,15 @@ namespace PlanViewer.App;
 
 public partial class MainWindow : Window
 {
+    /// <summary>The row of commands in a plan tab's content, inside the scroller its overflow
+    /// needs.</summary>
+    internal static StackPanel? PlanToolbarRow(DockPanel content) =>
+        content.Children.OfType<DockPanel>()
+            .SelectMany(bar => bar.Children.OfType<ScrollViewer>())
+            .Select(scroll => scroll.Content)
+            .OfType<StackPanel>()
+            .FirstOrDefault();
+
     /// <summary>
     /// Wraps a loaded plan in the toolbar a window-level plan tab shows above it.
     ///
@@ -229,13 +240,52 @@ public partial class MainWindow : Window
         var toolbar = new StackPanel
         {
             Orientation = Orientation.Horizontal,
-            Margin = new Avalonia.Thickness(8, 6),
             Children = { humanBtn, robotBtn, compareBtn, separator1, copyReproBtn, getActualPlanBtn, separator2, queryStoreBtn }
         };
 
+        /* The same overflow as the session's and the viewer's rows: what does not fit moves into
+           the chevron menu (#944). The chevron is docked outside the scroller. */
+        var chevron = new Button
+        {
+            Content = AppIcons.MakeIcon(AppIcons.More),
+            IsVisible = false,
+            Width = 28,
+            Height = 28,
+            Padding = new Avalonia.Thickness(0),
+            Margin = new Avalonia.Thickness(4, 0, 0, 0),
+            Theme = (Avalonia.Styling.ControlTheme)this.FindResource("AppButton")!
+        };
+        AutomationProperties.SetName(chevron, "More commands");
+        ToolTip.SetTip(chevron, "More commands");
+        DockPanel.SetDock(chevron, Dock.Right);
+
+        var scroll = new ScrollViewer
+        {
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = toolbar
+        };
+
+        var bar = new DockPanel
+        {
+            Margin = new Avalonia.Thickness(8, 6),
+            Children = { chevron, scroll }
+        };
+
+        // In the order they leave the row: the end of it first.
+        ToolbarOverflow.Attach(scroll, chevron, new MenuFlyout(),
+        [
+            new(queryStoreBtn, AppIcons.QueryStore, "Query Store", separator2),
+            new(getActualPlanBtn, AppIcons.RunRepro, "Run Repro"),
+            new(copyReproBtn, AppIcons.CopyRepro, "Copy Repro", separator1),
+            new(compareBtn, AppIcons.Compare, "Compare Plans"),
+            new(robotBtn, AppIcons.RobotAdvice, "Robot Advice"),
+            new(humanBtn, AppIcons.HumanAdvice, "Human Advice")
+        ]);
+
         var panel = new DockPanel();
-        DockPanel.SetDock(toolbar, Dock.Top);
-        panel.Children.Add(toolbar);
+        DockPanel.SetDock(bar, Dock.Top);
+        panel.Children.Add(bar);
         panel.Children.Add(viewer);
 
         return panel;
@@ -545,6 +595,8 @@ public partial class MainWindow : Window
                database picker disabled and empty under a green server label. The dialog already
                enumerated the databases this login can see. */
             actualViewer.AdoptConnection(dialog.ResultConnection, database, dialog.ResultDatabases);
+            actualViewer.PlanSource = "executed";
+            actualViewer.RunDatabase = database;
             actualViewer.LoadPlan(actualPlanXml, "Actual Plan", queryText);
             if (failure != null)
                 actualViewer.ShowRunMessage(failure, isError: true);

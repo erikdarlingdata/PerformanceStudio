@@ -24,8 +24,9 @@ internal static class RunWarning
         var batches = SqlBatchSplitter.Split(ReproScriptBuilder.StripParameterPrefix(queryText));
         return batches.All(batch =>
         {
+            /* Judged without a PLAN PER VALUE hint, as it runs: the parser rejects the hint. */
             var parsed = new TSql170Parser(initialQuotedIdentifiers: true)
-                .Parse(new StringReader(batch.Text), out var errors);
+                .Parse(new StringReader(PlanPerValueHint.Remove(batch.Text)), out var errors);
             return errors.Count == 0
                 && parsed is TSqlScript script
                 && script.Batches.SelectMany(b => b.Statements).All(OnlyReads);

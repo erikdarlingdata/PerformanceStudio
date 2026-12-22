@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using AvaloniaEdit;
@@ -109,6 +110,8 @@ public partial class QuerySessionControl : UserControl
 
         AddDocument(loadingTab);
         SelectDocument(loadingTab);
+        // The panel is not in the tree until layout runs, and Focus does nothing before that.
+        UpdateLayout();
         progress.Root.Focus();
 
         try
@@ -128,13 +131,13 @@ public partial class QuerySessionControl : UserControl
 
             if (string.IsNullOrEmpty(planXml))
             {
-                progress.ShowOutcome($"No plan returned ({sw.Elapsed.TotalSeconds:F1}s)."
-                    + (_rolledBackRun == ct ? " " + ActualPlanExecutor.OpenTransactionRolledBack : ""));
+                EndInPanel(progress, () => progress.ShowOutcome($"No plan returned ({sw.Elapsed.TotalSeconds:F1}s)."
+                    + (_rolledBackRun == ct ? " " + ActualPlanExecutor.OpenTransactionRolledBack : "")));
                 return;
             }
 
             // Replace loading content with the plan viewer
-            var shown = ShowCapturedPlan(loadingTab, planXml, tabLabel, queryText, origin: origin);
+            var shown = ShowCapturedPlan(loadingTab, planXml, tabLabel, queryText, origin: origin, estimated: estimated);
             ReportRun(shown, planType, sw.Elapsed, failure, ct);
         }
         catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct))
@@ -155,7 +158,7 @@ public partial class QuerySessionControl : UserControl
         }
         catch (Exception ex)
         {
-            progress.ShowFailure(ex.Message);
+            EndInPanel(progress, () => progress.ShowFailure(ex.Message));
         }
     }
 
@@ -173,7 +176,7 @@ public partial class QuerySessionControl : UserControl
     /// is above this; everything that decides what the user ends up looking at is here.</para>
     /// </summary>
     internal PlanViewerControl ShowCapturedPlan(TabItem planTab, string planXml, string tabLabel, string queryText,
-        string? sourceDatabase = null, PlanOrigin? origin = null)
+        string? sourceDatabase = null, PlanOrigin? origin = null, bool estimated = false)
     {
         var viewer = new PlanViewerControl();
         // Sub-tab of this session: the session's toolbar above it owns the connection (#U5).
@@ -181,8 +184,11 @@ public partial class QuerySessionControl : UserControl
         ConnectViewer(viewer, sourceDatabase, origin ?? CurrentOrigin(sourceDatabase ?? _selectedDatabase));
         AttachPlanMetadata(viewer);
         viewer.OpenInEditorRequested += OnOpenInEditorRequested;
+        viewer.PlanSource = estimated ? "estimated" : "executed";
         viewer.LoadPlan(planXml, tabLabel, queryText);
+        var held = (planTab.Content as InputElement)?.IsKeyboardFocusWithin == true;
         planTab.Content = viewer;
+        RefocusAfter(held);
 
         /* The content swap above changes no selection, so SelectionChanged never fires and the
            button row never hears that a plan arrived: Copy Repro and Run Repro stayed dead after
@@ -283,6 +289,8 @@ public partial class QuerySessionControl : UserControl
 
         AddDocument(loadingTab);
         SelectDocument(loadingTab);
+        // The panel is not in the tree until layout runs, and Focus does nothing before that.
+        UpdateLayout();
         progress.Root.Focus();
 
         try
@@ -298,8 +306,8 @@ public partial class QuerySessionControl : UserControl
 
             if (string.IsNullOrEmpty(actualPlanXml))
             {
-                progress.ShowOutcome($"No actual plan returned ({sw.Elapsed.TotalSeconds:F1}s)."
-                    + (_rolledBackRun == ct ? " " + ActualPlanExecutor.OpenTransactionRolledBack : ""));
+                EndInPanel(progress, () => progress.ShowOutcome($"No actual plan returned ({sw.Elapsed.TotalSeconds:F1}s)."
+                    + (_rolledBackRun == ct ? " " + ActualPlanExecutor.OpenTransactionRolledBack : "")));
                 return;
             }
 
@@ -317,7 +325,7 @@ public partial class QuerySessionControl : UserControl
         }
         catch (Exception ex)
         {
-            progress.ShowFailure(ex.Message);
+            EndInPanel(progress, () => progress.ShowFailure(ex.Message));
         }
         finally
         {

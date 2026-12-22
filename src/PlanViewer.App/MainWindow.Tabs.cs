@@ -31,7 +31,7 @@ public partial class MainWindow : Window
 {
     private static string GetTabLabel(TabItem tab)
     {
-        if (tab.Header is StackPanel sp && sp.Children.Count > 0 && sp.Children[0] is TextBlock tb)
+        if (tab.Header is StackPanel sp && sp.Children.OfType<TextBlock>().FirstOrDefault() is { } tb)
             return tb.Text ?? "Tab";
         if (tab.Header is string s)
             return s;
