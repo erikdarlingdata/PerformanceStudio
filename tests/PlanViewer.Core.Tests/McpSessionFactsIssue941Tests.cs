@@ -291,7 +291,7 @@ public class McpSessionFactsIssue941Tests
                 {
                     reads++;
                     readAfterAJob |= jobRan;
-                    Dispatcher.UIThread.Post(() => jobRan = true);
+                    Dispatcher.UIThread.Post(() => jobRan = true, DispatcherPriority.Send);
                     return reader(v);
                 };
             }
