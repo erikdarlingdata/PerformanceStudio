@@ -165,7 +165,7 @@ public sealed class CappedCostTests
         var session = CreateSession();
         var result = new PlanOperations(new InMemoryPlanCatalog()).GetExpensiveOperators(session, 10, TestContext.Current.CancellationToken);
 
-        Assert.Equal("cost_percent", result.RankedBy);
+        Assert.Equal("estimated_cost", result.RankedBy);
         Assert.DoesNotContain(result.Operators, o => o.NodeId is 7 or 3);
         Assert.Contains(result.Operators, o => o.NodeId == 5);
 

@@ -10,8 +10,17 @@ namespace PlanViewer.Cli.ReplSurface;
 
 public sealed class PlanReplModule(IPlanCatalog catalog, PlanOperations operations) : IReplModule
 {
+    private const string OpenUsage = "Usage: plan open <file.sqlplan>";
+
+    private const string PlanUsage =
+        "Usage: plan list, plan open <file.sqlplan>, "
+        + "plan <id> summary|warnings|expensive-operators|operators|missing-indexes|close";
+
     public void Map(IReplMap map)
     {
+        map.Map("open", () => Results.Error("usage", "Give the file to open. Usage: open <file.sqlplan>"))
+            .Hidden();
+
         map.Map(
                 "open {path}",
                 [Description("Open a .sqlplan file and enter its plan context")]
@@ -24,6 +33,9 @@ public sealed class PlanReplModule(IPlanCatalog catalog, PlanOperations operatio
             plan.Map("list", () => catalog.GetAllSessions())
                 .WithDescription("List plans loaded in this process")
                 .ReadOnly();
+
+            plan.Map("open", () => Results.Error("usage", "Give the file to open. " + OpenUsage))
+                .Hidden();
 
             plan.Map(
                     "open {path}",
@@ -74,7 +86,11 @@ public sealed class PlanReplModule(IPlanCatalog catalog, PlanOperations operatio
                     scope.Map("close", (string id) => Close(id))
                         .WithDescription("Close this in-memory plan session");
                 },
-                validation: (string id) => catalog.GetSession(id) is not null);
+                // An empty string passes. Any other text is the message the caller sees, and
+                // an unknown subcommand lands here too, read as a plan id.
+                validation: (string id) => catalog.GetSession(id) is not null
+                    ? ""
+                    : $"'{id}' is not a plan command or the id of an open plan. {PlanUsage}");
         });
     }
 
@@ -104,9 +120,12 @@ public sealed class PlanReplModule(IPlanCatalog catalog, PlanOperations operatio
             }
             return Results.NavigateTo($"plan {opened.SessionId}", opened);
         }
-        catch (UnauthorizedAccessException)
+        catch (UnauthorizedAccessException ex)
         {
-            return Results.Error("path_not_allowed", "Plan path is outside the allowed roots.");
+            // With client roots, never say whether a file outside them exists.
+            return roots is null
+                ? Results.Error("file_error", ex.Message)
+                : Results.Error("path_not_allowed", McpPlanPathPolicy.RefusedMessage);
         }
         catch (FileNotFoundException ex)
         {

@@ -515,13 +515,14 @@ public sealed class PlanOperations
         return new ExpensiveOperatorsResult
         {
             SessionId = session.SessionId,
-            RankedBy = hasActuals ? "own_time_ms" : "cost_percent",
+            RankedBy = hasActuals ? "own_time_ms" : "estimated_cost",
             Operators = ranked.Select(item => new ExpensiveOperatorItem
             {
                 NodeId = item.Node.NodeId,
                 PhysicalOp = item.Node.PhysicalOp,
                 LogicalOp = item.Node.LogicalOp,
                 CostPercent = item.Node.CostPercent,
+                EstimatedCost = item.Node.EstimatedCost,
                 EstimatedRows = item.Node.EstimatedRows,
                 ExpectedRows = item.Node.ExpectedRows,
                 ActualRows = item.Node.ActualRows ?? 0,
@@ -765,14 +766,16 @@ public sealed class PlanOperations
         int maximum,
         bool rankByActuals)
     {
+        // Estimated plans rank by the operator's own cost, which compares across statements.
+        // CostPercent is a share of its own statement and does not.
         var candidateScore = rankByActuals
             ? OwnTimeScore(candidate.Node)
-            : candidate.Node.CostPercent;
+            : candidate.Node.EstimatedCost;
         var insertAt = 0;
         while (insertAt < ranked.Count)
         {
             var item = ranked[insertAt];
-            var score = rankByActuals ? OwnTimeScore(item.Node) : item.Node.CostPercent;
+            var score = rankByActuals ? OwnTimeScore(item.Node) : item.Node.EstimatedCost;
             if (candidateScore > score)
             {
                 break;
