@@ -533,6 +533,11 @@ public class MemoryGrantInfo
     public long GrantedMemoryKB { get; set; }
     public long MaxUsedMemoryKB { get; set; }
     /// <summary>
+    /// The grant the optimizer wants before the query runs: DesiredMemory, or SerialDesiredMemory when
+    /// the plan records only the serial pair, as many estimated plans do. 0 when the query needs none.
+    /// </summary>
+    public long EstimatedDesiredMemoryKB => DesiredMemoryKB > 0 ? DesiredMemoryKB : SerialDesiredMemoryKB;
+    /// <summary>
     /// True when the plan XML carried a MaxUsedMemory attribute. An actual plan does, and there 0
     /// means the query used none of its grant. An estimated plan, or a plan with no runtime grant
     /// info, does not, and there <see cref="MaxUsedMemoryKB"/> is 0 only because nothing was

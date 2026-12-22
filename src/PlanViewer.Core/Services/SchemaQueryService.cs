@@ -76,7 +76,8 @@ public sealed class ColumnInfo
 public static class SchemaQueryService
 {
     /* sys.dm_db_index_usage_stats needs VIEW SERVER STATE and nothing else here does, so the
-       query has a second form that leaves it out and returns NULL for the four usage columns. */
+       query has a second form that leaves it out and returns NULL for the four usage columns.
+       Both forms read sys.dm_db_partition_stats, which still needs VIEW DATABASE STATE. */
     internal const string IndexQuery =
         IndexQueryStart + UsageColumns + IndexQueryColumns + UsageJoin + IndexQueryEnd;
 

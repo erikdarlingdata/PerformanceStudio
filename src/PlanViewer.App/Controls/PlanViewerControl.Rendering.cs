@@ -61,7 +61,7 @@ public partial class PlanViewerControl : UserControl
         // Update banners
         ShowMissingIndexes(statement.MissingIndexes);
         ShowParameters(statement);
-        ShowWaitStats(statement.WaitStats, statement.WaitBenefits, statement.QueryTimeStats != null);
+        ShowWaitStats(statement);
         ShowRuntimeSummary(statement);
         UpdateInsightsHeader();
 

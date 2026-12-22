@@ -280,8 +280,9 @@ public partial class QuerySessionControl : UserControl
     /// The query for the server's Windows time zone id. SQL Server 2022 and later, Azure SQL
     /// Database (engine edition 5), Managed Instance (8) and SQL database in Fabric (12) have
     /// CURRENT_TIMEZONE_ID(). Naming it on an older version is a compile error, so the version
-    /// chooses. Those read the Windows registry, which fails on Linux and for a login that may not
-    /// run xp_regread.
+    /// chooses. Those read the Windows registry, which fails on Linux. A login that may not run
+    /// xp_regread gets NULL without a call, so nothing is denied and logged. A server with automatic
+    /// clock changes turned off gets NULL too: it keeps one offset all year.
     /// </summary>
     internal static string ServerTimeZoneSql(int engineEdition, string serverVersion)
     {
@@ -294,16 +295,39 @@ SELECT
     time_zone_id = CURRENT_TIMEZONE_ID();"
             : @"
 DECLARE
-    @time_zone_id nvarchar(256);
+    @time_zone_id nvarchar(256),
+    @dynamic_daylight_time_disabled integer;
 
-EXECUTE master.dbo.xp_regread
-    N'HKEY_LOCAL_MACHINE',
-    N'SYSTEM\CurrentControlSet\Control\TimeZoneInformation',
-    N'TimeZoneKeyName',
-    @time_zone_id OUTPUT;
+IF HAS_PERMS_BY_NAME(N'master.dbo.xp_regread', N'OBJECT', N'EXECUTE') = 1
+BEGIN
+    EXECUTE master.dbo.xp_regread
+        N'HKEY_LOCAL_MACHINE',
+        N'SYSTEM\CurrentControlSet\Control\TimeZoneInformation',
+        N'TimeZoneKeyName',
+        @time_zone_id OUTPUT;
+
+    /*
+    The value is missing on some machines, and a failed read keeps the zone.
+    */
+    BEGIN TRY
+        EXECUTE master.dbo.xp_regread
+            N'HKEY_LOCAL_MACHINE',
+            N'SYSTEM\CurrentControlSet\Control\TimeZoneInformation',
+            N'DynamicDaylightTimeDisabled',
+            @dynamic_daylight_time_disabled OUTPUT;
+    END TRY
+    BEGIN CATCH
+        SET @dynamic_daylight_time_disabled = NULL;
+    END CATCH;
+END;
 
 SELECT
-    time_zone_id = @time_zone_id;";
+    time_zone_id =
+        CASE
+            WHEN @dynamic_daylight_time_disabled = 1
+            THEN NULL
+            ELSE @time_zone_id
+        END;";
     }
 
     private async Task FetchDatabaseMetadataAsync()

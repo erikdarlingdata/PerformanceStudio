@@ -73,9 +73,12 @@ public class TruncatedStatementTextTests
     {
         HeadlessUi.Run(() =>
         {
-            var viewer = LoadPlan("isnull_plan.sqlplan", Truncated, CapturedQuery);
+            var shortCopy = LoadPlan("isnull_plan.sqlplan", Truncated, queryText: null)
+                .CurrentPlan!.Batches[0].Statements[0].StatementText;
+            var captured = shortCopy + " -- the rest of the query";
+            var viewer = LoadPlan("isnull_plan.sqlplan", Truncated, captured);
 
-            Assert.Equal(CapturedQuery, OpenInEditorText(viewer));
+            Assert.Equal(captured, OpenInEditorText(viewer));
         });
     }
 

@@ -658,28 +658,13 @@ public partial class PlanViewerControl : UserControl
         // Select the node (highlights it and shows properties)
         SelectNode(targetBorder, targetNode);
 
-        // Ensure zoom level makes the node comfortably visible
-        var viewWidth = PlanScrollViewer.Bounds.Width;
-        var viewHeight = PlanScrollViewer.Bounds.Height;
-        if (viewWidth <= 0 || viewHeight <= 0)
-            return;
-
-        // If the node is too small at the current zoom, zoom in so it's ~1/3 of the viewport
+        // If the node is too small at the current zoom, zoom in so it's ~1/4 of the viewport
         var nodeW = PlanLayoutEngine.NodeWidth;
         var nodeH = PlanLayoutEngine.GetNodeHeight(targetNode);
-        var minVisibleZoom = Math.Min(viewWidth / (nodeW * 4), viewHeight / (nodeH * 4));
-        if (_zoomLevel < minVisibleZoom)
-            SetZoom(Math.Min(minVisibleZoom, 1.0));
-
-        // Scroll to center the node in the viewport
-        var centerX = (targetNode.X + nodeW / 2) * _zoomLevel - viewWidth / 2;
-        var centerY = (targetNode.Y + nodeH / 2) * _zoomLevel - viewHeight / 2;
-        centerX = Math.Max(0, centerX);
-        centerY = Math.Max(0, centerY);
-
-        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        ScrollToNodeAfterLayout(targetNode, (viewWidth, viewHeight) =>
         {
-            PlanScrollViewer.Offset = new Vector(centerX, centerY);
+            var minVisibleZoom = Math.Min(viewWidth / (nodeW * 4), viewHeight / (nodeH * 4));
+            return _zoomLevel < minVisibleZoom ? Math.Min(minVisibleZoom, 1.0) : _zoomLevel;
         });
     }
 
