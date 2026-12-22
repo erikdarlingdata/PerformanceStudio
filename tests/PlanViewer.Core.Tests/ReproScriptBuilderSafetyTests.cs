@@ -365,7 +365,7 @@ public class ReproScriptBuilderSafetyTests
     // The header comment shows the plan's database name. A crafted name must stay inside it:
     // "*/" would close the comment, "/*" would open a nested one that swallows the script,
     // and a line break could put GO on a line of its own. ScriptDom parses each script, so a
-    // statement the name smuggled out would show up as a PRINT or an extra batch.
+    // statement the name smuggled out would show up as a PRINT or a third batch.
     //
     // The USE line keeps the name as it is, line breaks included, on purpose. It doubles "]",
     // and go-sqlcmd and ODBC sqlcmd do not split a batch inside a bracketed name. A client that
@@ -383,8 +383,9 @@ public class ReproScriptBuilderSafetyTests
         var sql = ReproScriptBuilder.BuildReproScript("SELECT 1", databaseName, null, null);
 
         var script = ParseScript(sql);
-        Assert.Single(script.Batches);
-        Assert.DoesNotContain(script.Batches[0].Statements, s => s is PrintStatement);
+        /* The session settings and the query, and nothing the name added. */
+        Assert.Equal(2, script.Batches.Count);
+        Assert.DoesNotContain(script.Batches.SelectMany(b => b.Statements), s => s is PrintStatement);
 
         var header = HeaderComment(sql);
         var databaseLine = Assert.Single(header.Split('\n'), line => line.StartsWith("Database: [", StringComparison.Ordinal));
