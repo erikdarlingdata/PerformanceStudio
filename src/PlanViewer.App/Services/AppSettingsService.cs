@@ -48,11 +48,22 @@ internal sealed class AppSettingsService
     /// </summary>
     private static bool _savedTabsUnknown;
 
+    /// <summary>
+    /// Where the app keeps its settings when nothing has moved them. DoNotVerify: without it
+    /// .NET answers an empty string on Linux while <c>~/.local/share</c> does not exist yet, which
+    /// would make this a folder under the working directory.
+    /// </summary>
+    internal static string DefaultSettingsDirectory => Path.Combine(
+        Environment.GetFolderPath(
+            Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify),
+        "PerformanceStudio");
+
+    /// <summary>The settings folder in use now. Off Windows the single-instance slot is kept in it.</summary>
+    internal static string SettingsDirectory => SettingsDir;
+
     static AppSettingsService()
     {
-        SettingsDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "PerformanceStudio");
+        SettingsDir = DefaultSettingsDirectory;
         SettingsPath = Path.Combine(SettingsDir, "appsettings.json");
         OldFormatSettingsPath = Path.Combine(SettingsDir, "perfstudio_format_settings.json");
         ScratchDir = Path.Combine(SettingsDir, "scratch");

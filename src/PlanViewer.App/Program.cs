@@ -1,6 +1,7 @@
 using Avalonia;
 using System;
 using System.IO;
+using System.IO.Pipes;
 using System.Threading;
 using System.Threading.Tasks;
 using PlanViewer.App.Services;
@@ -94,7 +95,7 @@ class Program
                    which on a cold start is seconds after its Main). Retry for ~2s before
                    giving up on delivery. */
                 var message = fileArgument ?? SingleInstance.ActivateSentinel;
-                if (TrySendToRunningInstance(message, maxAttempts: 4))
+                if (TrySendToRunningInstance(message, maxAttempts: 4, slotIsHeld: true))
                     return;
 
                 /* Delivery failed after retries: the owner is wedged, exiting, or still
@@ -150,31 +151,32 @@ class Program
     /// <c>--new-instance</c> launch behaved before, and it only happens where the slot
     /// itself fails.</para>
     /// </summary>
-    internal static void ClaimSlotForNewInstance(string mutexName = SingleInstance.MutexName) =>
-        SingleInstance.IsSecondaryInstance = !TryBecomeSingleInstanceOwner(mutexName);
+    internal static void ClaimSlotForNewInstance(
+        string mutexName = SingleInstance.MutexName, string? folder = null) =>
+        SingleInstance.IsSecondaryInstance = !TryBecomeSingleInstanceOwner(mutexName, folder);
 
     /// <summary>
     /// Tries to claim the single-instance slot (#489). True means this process is the
     /// owner and should run; false means another instance holds the slot and this launch
     /// should hand its work over instead (or, for <c>--new-instance</c>, run as a secondary).
     /// </summary>
-    private static bool TryBecomeSingleInstanceOwner(string mutexName = SingleInstance.MutexName)
+    private static bool TryBecomeSingleInstanceOwner(
+        string mutexName = SingleInstance.MutexName, string? folder = null)
     {
+        bool owner;
         try
         {
-            var slot = SingleInstance.TryClaimSlot(mutexName);
-            if (slot == null)
-                return false;
-
-            _singleInstanceSlot = slot;
-            return true;
+            var slot = SingleInstance.TryClaimSlot(mutexName, folder);
+            if (slot != null)
+                _singleInstanceSlot = slot;
+            owner = slot != null;
         }
         catch (Exception ex)
         {
             /* The slot cannot be used — on Windows an ACL mismatch on the mutex name or a
-               restrictive sandbox, elsewhere a folder under /tmp that is not this user's own
-               (see SingleInstance.UserFolder) or a lock file that cannot be opened. Claiming
-               ownership is the conservative answer: this instance runs
+               restrictive sandbox, elsewhere a run folder that is not this user's own (see
+               SingleInstance.UserFolder), a lock file that cannot be opened, or file locking
+               turned off. Claiming ownership is the conservative answer: this instance runs
                fully, which is exactly the pre-#489 behavior for every launch.
 
                Said out loud rather than swallowed, because the degradation is otherwise
@@ -189,14 +191,36 @@ class Program
                 $"PerformanceStudio: single-instance detection unavailable ({ex.GetType().Name}); running as a full instance. {ex.Message}");
             return true;
         }
+
+        /* The slot can work where the pipe cannot: a socket path has far less room than a file
+           path. A second launch then cannot hand its work over and runs fully, so say why. */
+        try
+        {
+            SingleInstance.PipeAddress(SingleInstance.PipeName, folder);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(
+                $"PerformanceStudio: cannot hand work between instances ({ex.GetType().Name}). {ex.Message}");
+        }
+
+        return owner;
     }
 
     /// <summary>
     /// Tries to hand one line — a file path, or the activation sentinel — to an
     /// already-running instance over its named pipe. Returns true only if the line was
     /// actually delivered; the caller decides what a failed delivery costs.
+    ///
+    /// <para>When <paramref name="slotIsHeld"/>, each attempt off Windows tries this build's
+    /// address and then the one of v1.34.0 and older, since one of those may be the holder.</para>
     /// </summary>
-    private static bool TrySendToRunningInstance(string message, int maxAttempts)
+    internal static bool TrySendToRunningInstance(
+        string message,
+        int maxAttempts,
+        bool slotIsHeld = false,
+        string pipeName = SingleInstance.PipeName,
+        string? folder = null)
     {
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
@@ -207,28 +231,41 @@ class Program
                 Thread.Sleep(100);
             }
 
-            try
-            {
-                using var client = SingleInstance.CreatePipeClient();
-                // 500ms per attempt: a running instance's listener is idle and connects
-                // immediately, while Connect burns the full timeout when nothing is
-                // listening — so the single-attempt probe on a with-file launch adds at
-                // most the same half second it always has, and the 4-attempt retry path
-                // totals roughly the ~2s boot grace it exists for.
-                client.Connect(500);
-                using var writer = new StreamWriter(client);
-                writer.WriteLine(message);
-                writer.Flush();
+            if (TrySend(() => SingleInstance.CreatePipeClient(pipeName, folder), message))
                 return true;
-            }
-            catch
-            {
-                // Not listening yet, the single server slot was mid-conversation with
-                // another client, or the pipe belongs to another user — retry if the budget
-                // allows, otherwise report undelivered.
-            }
+
+            // Windows has one address for both.
+            if (slotIsHeld && !OperatingSystem.IsWindows() &&
+                TrySend(() => SingleInstance.CreateReleasedBuildClient(pipeName), message))
+                return true;
         }
 
         return false;
+    }
+
+    private static bool TrySend(Func<NamedPipeClientStream> createClient, string message)
+    {
+        try
+        {
+            using var client = createClient();
+            // 500ms per address: a running instance's listener is idle and connects
+            // immediately, while Connect burns the full timeout when nothing is
+            // listening — so the single-attempt probe on a with-file launch adds at
+            // most the same half second it always has, and the 4-attempt retry path
+            // totals roughly the ~2s boot grace it exists for (about twice that off
+            // Windows, where it tries two addresses).
+            client.Connect(500);
+            using var writer = new StreamWriter(client);
+            writer.WriteLine(message);
+            writer.Flush();
+            return true;
+        }
+        catch
+        {
+            // Not listening yet, the single server slot was mid-conversation with
+            // another client, or the pipe belongs to another user — the caller retries
+            // if its budget allows, otherwise reports undelivered.
+            return false;
+        }
     }
 }
