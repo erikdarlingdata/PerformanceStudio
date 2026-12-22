@@ -5,8 +5,8 @@ using Avalonia.Controls;
 namespace PlanViewer.App.Controls;
 
 /// <summary>
-/// The labels along the time axis of a chart drawn on a Canvas: measured, kept whole inside the
-/// chart, and left out when they would touch the one before (#906, #911).
+/// The labels along the time axis of a chart drawn on a Canvas: measured, and left out when they
+/// would leave the chart at the right or touch the one before (#906, #911).
 /// </summary>
 internal static class AxisLabels
 {
@@ -21,16 +21,17 @@ internal static class AxisLabels
     }
 
     /// <summary>
-    /// Places a measured label at least <paramref name="inset"/> inside both edges of the chart, or
-    /// takes it out of the canvas again when it would touch the one before it in its row.
+    /// Places a measured label at <paramref name="left"/>, at least <paramref name="inset"/> from the
+    /// left edge, or takes it out of the canvas again when it would leave the chart at the right or
+    /// touch the one before it in its row. It never moves a label left: that is for the caller, where
+    /// the label does not belong to one line.
     /// </summary>
     internal static void Place(Canvas canvas, TextBlock label, double left, double top,
         double chartWidth, double inset, ref double rowEnd)
     {
         var width = label.DesiredSize.Width;
-        var last = chartWidth - inset - width;
-        left = Math.Max(inset, Math.Min(left, last));
-        if (last < inset || left < rowEnd + Gap)
+        left = Math.Max(inset, left);
+        if (left + width > chartWidth - inset || left < rowEnd + Gap)
         {
             canvas.Children.Remove(label);
             return;

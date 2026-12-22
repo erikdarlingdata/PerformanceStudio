@@ -90,6 +90,7 @@ public class TimeRangeSlicerLabelTests
 
             Assert.False(bounds.Intersects(plot), $"the name at {bounds} is in the plot at {plot}");
             Assert.True(IsWhole(label), $"the name is cut: {bounds}");
+            Assert.Equal(name, ToolTip.GetTip(label));
             Assert.True(bounds.Left >= 0 && bounds.Right <= width, $"the name is outside the control: {bounds}");
 
             var buttons = In(slicer.FindControl<StackPanel>("QuickFilterPanel")!, slicer);
@@ -132,6 +133,20 @@ public class TimeRangeSlicerLabelTests
                             $"{hours}h at {width}: '{label.Text}' at {label.Bounds} is past a handle of a {plotWidth} plot");
                     }
 
+                    // Each day's name is at its own line: no other line is between the two.
+                    var lines = canvas.Children.OfType<Avalonia.Controls.Shapes.Line>()
+                        .Where(l => l.StartPoint.X == l.EndPoint.X && l.StrokeDashArray is { Count: > 0 })
+                        .Select(l => l.StartPoint.X).ToList();
+                    var perDay = 24 * plotWidth / hours;
+                    foreach (var day in days)
+                    {
+                        var line = lines.Where(x => x <= day.Bounds.Left).DefaultIfEmpty(double.NegativeInfinity).Max();
+                        // The first label may be moved right, clear of the handle at the edge.
+                        if (day.Bounds.Left > 9.5)
+                            Assert.True(day.Bounds.Left - line < Math.Min(perDay, 3),
+                                $"{hours}h at {width}: '{day.Text}' at {day.Bounds} is not at its line {line}");
+                    }
+
                     foreach (var row in new[] { times, days })
                     {
                         for (var i = 1; i < row.Count; i++)
@@ -145,34 +160,39 @@ public class TimeRangeSlicerLabelTests
         });
     }
 
-    [Theory]
-    [InlineData(TimeDisplayMode.Local, "")]
-    [InlineData(TimeDisplayMode.Utc, " (UTC)")]
-    [InlineData(TimeDisplayMode.Server, " (Server)")]
-    public void TheOverviewSizedBarShowsTheWholeRangeWithItsZone(TimeDisplayMode mode, string zone)
+    [Fact]
+    public void TheOverviewSizedBarShowsTheWholeRangeWithItsZone()
     {
         HeadlessUi.Run(() =>
         {
             var before = TimeDisplayHelper.Current;
             try
             {
-                TimeDisplayHelper.Current = mode;
-                WithSlicer(OverviewWidth, OverviewHeight, 720, "cpu", (slicer, _) =>
+                TimeDisplayHelper.Current = TimeDisplayMode.Local;
+                WithSlicer(OverviewWidth, OverviewHeight, 720, "cpu", (slicer, window) =>
                 {
                     var label = slicer.FindControl<TextBlock>("RangeLabel")!;
-                    var start = TimeDisplayHelper.ConvertForDisplay(Epoch.AddHours(720 - 24), slicer.ServerOffset);
-                    var end = TimeDisplayHelper.ConvertForDisplay(Epoch.AddHours(720), slicer.ServerOffset);
-                    var expected = $"{start:yyyy-MM-dd HH:mm} → {end:yyyy-MM-dd HH:mm}{zone}  (24h)";
+                    foreach (var (mode, zone) in new[]
+                    {
+                        (TimeDisplayMode.Local, ""), (TimeDisplayMode.Utc, " (UTC)"),
+                        (TimeDisplayMode.Server, " (Server)"), (TimeDisplayMode.Local, ""),
+                    })
+                    {
+                        // A change of Time display on a loaded bar is a redraw.
+                        TimeDisplayHelper.Current = mode;
+                        slicer.Redraw();
+                        Settle(window);
 
-                    Assert.Equal(expected, label.Text);
-                    Assert.Equal(expected, ToolTip.GetTip(label));
-                    Assert.True(IsWhole(label), $"the range label is cut at {label.Bounds}");
-                    var bounds = In(label, slicer);
-                    Assert.True(bounds.Left >= 0 && bounds.Right <= OverviewWidth, $"outside the control: {bounds}");
+                        var start = TimeDisplayHelper.ConvertForDisplay(Epoch.AddHours(720 - 24), slicer.ServerOffset);
+                        var end = TimeDisplayHelper.ConvertForDisplay(Epoch.AddHours(720), slicer.ServerOffset);
+                        var expected = $"{start:yyyy-MM-dd HH:mm} → {end:yyyy-MM-dd HH:mm}{zone}  (24h)";
 
-                    // The taller header still leaves the plot whole.
-                    var plot = In(slicer.FindControl<Border>("SlicerBorder")!, slicer);
-                    Assert.True(plot.Bottom <= OverviewHeight, $"the plot ends at {plot.Bottom}");
+                        Assert.Equal(expected, label.Text);
+                        Assert.Equal(expected, ToolTip.GetTip(label));
+                        Assert.True(IsWhole(label), $"the range label is cut at {label.Bounds}");
+                        var bounds = In(label, slicer);
+                        Assert.True(bounds.Left >= 0 && bounds.Right <= OverviewWidth, $"outside the control: {bounds}");
+                    }
                 });
             }
             finally
@@ -194,6 +214,54 @@ public class TimeRangeSlicerLabelTests
             Assert.True(IsWhole(label), $"the range label is cut at {bounds}");
             Assert.True(bounds.Center.Y > buttons.Top && bounds.Center.Y < buttons.Bottom,
                 $"the range label at {bounds} is not on the buttons' line {buttons}");
+        }));
+    }
+
+    /// <summary>The Overview gives the bar about this height in a window 720 or 768 high.</summary>
+    [Fact]
+    public void AShortOverviewStillShowsTheTimeLabels()
+    {
+        const double height = 150;
+        HeadlessUi.Run(() => WithSlicer(OverviewWidth, height, 720, "cpu", (slicer, _) =>
+        {
+            var canvas = slicer.FindControl<Canvas>("SlicerCanvas")!;
+            var time = canvas.Children.OfType<TextBlock>().First(t => t.FontSize == 9);
+
+            Assert.True(In(time, slicer).Bottom <= height, $"the time labels end at {In(time, slicer).Bottom}");
+        }));
+    }
+
+    [Fact]
+    public void TheHeaderTakesASecondLineOutOfThePlotAndDoesNotFlipBack()
+    {
+        HeadlessUi.Run(() => WithSlicer(GridWidth, OverviewHeight, 720, "cpu", (slicer, window) =>
+        {
+            var range = slicer.FindControl<TextBlock>("RangeLabel")!;
+            var plot = slicer.FindControl<Border>("SlicerBorder")!;
+            bool TwoLines() => In(range, slicer).Top > In(slicer.FindControl<StackPanel>("QuickFilterPanel")!, slicer).Bottom - 1;
+            void SetWidth(double width)
+            {
+                window.Width = width;
+                Settle(window);
+            }
+
+            Assert.False(TwoLines());
+            var bottom = In(plot, slicer).Bottom;
+
+            var narrow = GridWidth;
+            while (!TwoLines() && narrow > 300)
+                SetWidth(--narrow);
+            Assert.True(TwoLines(), "the header never took a second line");
+            Assert.Equal(bottom, In(plot, slicer).Bottom, 0.5);
+
+            // A range label a few characters shorter leaves it there, as a drag of the selection does.
+            SetWidth(narrow + 18);
+            Assert.True(TwoLines(), "the header went back to one line for 18 px");
+
+            SetWidth(narrow + 30);
+            Assert.False(TwoLines());
+            Assert.Equal(bottom, In(plot, slicer).Bottom, 0.5);
+            Assert.Equal(120, plot.Bounds.Height, 0.5);
         }));
     }
 

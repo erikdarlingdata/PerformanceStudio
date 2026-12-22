@@ -9,7 +9,7 @@
             <!-- Header with range label button that opens date/time picker popup -->
             <Panel Grid.Row="0">
                 <!-- The panel places these five by position -->
-                <local:SlicerHeaderPanel Margin="8,4">
+                <local:SlicerHeaderPanel x:Name="HeaderPanel" Margin="8,4">
                     <TextBlock Text="📅" FontSize="12"
                                VerticalAlignment="Center"/>
                     <TextBlock x:Name="ToggleLabel" Text="Time Range"
@@ -104,7 +104,7 @@
                     </Border>
                 </Popup>
             </Panel>
-            <!-- Slicer canvas area -->
+            <!-- Slicer canvas area. The code takes the header's second line out of this height -->
             <Border x:Name="SlicerBorder" Grid.Row="1" Height="120" Margin="8,0,8,6"
                     Background="{DynamicResource SlicerBackgroundBrush}"
                     CornerRadius="4" ClipToBounds="True">

@@ -132,16 +132,20 @@ public class QueryStoreOverviewIssue911Tests
     }
 
     [Fact]
-    public void TheWaitChartDayLabelsAreApartAndWhole()
+    public void TheWaitChartDayLabelsAreApartWholeAndAtTheirLines()
     {
         WithOverview(Range(0, 720), Range(0, 720).Select(h => Wait("alpha", h)).ToList(), overview =>
         {
             var canvas = overview.FindControl<Canvas>("WaitStatsCanvas")!;
             var labels = canvas.Children.OfType<TextBlock>().Where(t => t.FontSize == 8).ToList();
+            var lines = canvas.Children.OfType<Line>()
+                .Where(l => l.StartPoint.X == l.EndPoint.X).Select(l => l.StartPoint.X).ToList();
 
             Assert.True(labels.Count > 2, $"only {labels.Count} day labels");
             Assert.All(labels, l => Assert.True(l.Bounds.Left >= 0 && l.Bounds.Right <= canvas.Bounds.Width,
                 $"'{l.Text}' at {l.Bounds} is cut by a chart {canvas.Bounds.Width} wide"));
+            // Right of its own line or left out: moved left it would name the day at another line.
+            Assert.All(labels, l => Assert.Contains(lines, x => Math.Abs(x + 2 - Canvas.GetLeft(l)) < 0.01));
             for (var i = 1; i < labels.Count; i++)
                 Assert.True(labels[i].Bounds.Left > labels[i - 1].Bounds.Right,
                     $"'{labels[i - 1].Text}' and '{labels[i].Text}' touch");

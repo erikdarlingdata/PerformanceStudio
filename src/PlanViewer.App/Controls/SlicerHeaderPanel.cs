@@ -18,10 +18,20 @@ public class SlicerHeaderPanel : Panel
     private const int Metric = 3;
     private const int Buttons = 4;
 
+    /// <summary>
+    /// What must be free on one line before the range label goes back to it. The label's length
+    /// changes during a drag, from "(9h)" to "(29.0d)" at most, and without this the header went
+    /// from one line to two and back under the pointer.
+    /// </summary>
+    private const double RoomToReturn = 24;
+
     private bool _twoLines;
     private double _titleWidth;
     private double _metricWidth;
     private double _firstLineHeight;
+
+    /// <summary>The height of the range label's own line. 0 while everything is on one line.</summary>
+    public double SecondLineHeight { get; private set; }
 
     protected override Size MeasureOverride(Size availableSize)
     {
@@ -34,7 +44,8 @@ public class SlicerHeaderPanel : Panel
             height = Math.Max(height, child.DesiredSize.Height);
         }
 
-        _twoLines = oneLine > width;
+        _twoLines = oneLine + (_twoLines ? RoomToReturn : 0) > width;
+        SecondLineHeight = 0;
         _titleWidth = Children[Title].DesiredSize.Width;
         _metricWidth = Children[Metric].DesiredSize.Width;
         _firstLineHeight = height;
@@ -48,7 +59,8 @@ public class SlicerHeaderPanel : Panel
         Children[Metric].Measure(new Size(_metricWidth, double.PositiveInfinity));
         Children[Range].Measure(new Size(width, double.PositiveInfinity));
 
-        return new Size(width, height + Children[Range].DesiredSize.Height);
+        SecondLineHeight = Children[Range].DesiredSize.Height;
+        return new Size(width, height + SecondLineHeight);
     }
 
     protected override Size ArrangeOverride(Size finalSize)

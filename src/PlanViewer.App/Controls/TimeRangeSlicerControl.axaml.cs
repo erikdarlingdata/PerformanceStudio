@@ -101,6 +101,10 @@ public partial class TimeRangeSlicerControl : UserControl
         _activeFilterTag = AppSettingsService.Load().QueryStoreDefaultTimeRange;
         InitializeComponent();
         SlicerBorder.SizeChanged += (_, _) => Redraw();
+        /* The control keeps its height when the header takes a second line, so nothing below it
+           moves, and the plot's time labels stay in view in a short window. */
+        var plotHeight = SlicerBorder.Height;
+        HeaderPanel.SizeChanged += (_, _) => SlicerBorder.Height = plotHeight - HeaderPanel.SecondLineHeight;
         SlicerCanvas.Focusable = true;
         SlicerCanvas.KeyDown += Canvas_KeyDown;
         HighlightActiveFilter();
@@ -538,8 +542,9 @@ public partial class TimeRangeSlicerControl : UserControl
            reaches this control. */
         UpdateRangeLabel();
         SlicerCanvas.Children.Clear();
-        // In the header, not the plot, where the selection covered it (#906).
+        // The metric's name is in the header, outside the plot. The tooltip is for a bar too narrow for it.
         MetricLabel.Text = _data.Count < 2 ? "" : GetMetricLabel();
+        ToolTip.SetTip(MetricLabel, _data.Count < 2 ? null : MetricLabel.Text);
         if (_data.Count < 2) return;
 
         // Use the parent Border bounds — Canvas has no intrinsic size
@@ -617,7 +622,9 @@ public partial class TimeRangeSlicerControl : UserControl
                 Foreground = labelBrush,
             };
             var labelWidth = AxisLabels.Measure(SlicerCanvas, tb);
-            AxisLabels.Place(SlicerCanvas, tb, x - labelWidth / 2, chartBottom + 2, w, AxisLabelInset, ref timeLabelsEnd);
+            // The last label moves left as far as it must to stay in the plot.
+            var left = Math.Min(x - labelWidth / 2, w - AxisLabelInset - labelWidth);
+            AxisLabels.Place(SlicerCanvas, tb, left, chartBottom + 2, w, AxisLabelInset, ref timeLabelsEnd);
         }
 
         // ── Day-boundary vertical dashed lines ─────────────────────────────
@@ -648,6 +655,7 @@ public partial class TimeRangeSlicerControl : UserControl
                     Opacity = 0.8,
                 };
                 AxisLabels.Measure(SlicerCanvas, dayLabel);
+                // Right of its line or not at all: moved left it would name the day at another line.
                 AxisLabels.Place(SlicerCanvas, dayLabel, xDay + 2, chartTop, w, AxisLabelInset, ref dayLabelsEnd);
             }
         }
@@ -864,10 +872,6 @@ public partial class TimeRangeSlicerControl : UserControl
         SlicerCanvas.Children.Add(rightHitZone);
     }
 
-    /// <summary>
-    /// The width a label takes. It goes into the plot first, so that it measures in the font it will
-    /// be drawn in.
-    /// </summary>
     /// <summary>
     /// The hour a bucket covers, in the display mode: the second line of this bar's tooltip and of
     /// the Overview wait chart's (#911).
