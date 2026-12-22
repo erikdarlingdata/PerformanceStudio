@@ -138,7 +138,7 @@ internal static class ExternalVariables
     }
 
     private static List<TSqlParserToken> Tokenize(string text) =>
-        new TSql160Parser(initialQuotedIdentifiers: true)
+        new TSql170Parser(initialQuotedIdentifiers: true)
             .GetTokenStream(new StringReader(text), out _)
             .Where(t => t.TokenType is not (TSqlTokenType.WhiteSpace or TSqlTokenType.SingleLineComment
                 or TSqlTokenType.MultilineComment or TSqlTokenType.EndOfFile))

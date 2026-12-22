@@ -5,6 +5,15 @@ namespace PlanViewer.Core.Tests;
 public class SqlObjectResolverTests
 {
     [Fact]
+    public void Resolve_InAStatementOnlySqlServer2025Accepts_FindsTheTable()
+    {
+        const string sql = "SELECT p.Id FROM dbo.Posts AS p WHERE REGEXP_LIKE(p.Title, 'index') AND p.Score > 1;";
+
+        Assert.Equal("Posts", SqlObjectResolver.Resolve(sql, sql.IndexOf("dbo.Posts"))?.ObjectName);
+        Assert.Contains(SqlObjectResolver.ResolveAll(sql), found => found.ObjectName == "Posts");
+    }
+
+    [Fact]
     public void Resolve_TableInSelect_ReturnsTable()
     {
         var sql = "SELECT * FROM dbo.Posts";
@@ -258,6 +267,34 @@ SELECT * FROM dbo.Posts";
         Assert.Equal("RemoteSrv", result.ServerName);
         Assert.Equal(SqlObjectKind.Function, result.Kind);
         Assert.True(result.IsLinkedServerObject);
+    }
+
+    [Theory]
+    [InlineData("SELECT COUNT(*) FROM dbo.Posts", "COUNT")]
+    [InlineData("SELECT p.Id FROM dbo.Posts AS p WHERE REGEXP_LIKE(p.Title, 'index')", "REGEXP_LIKE")]
+    public void Resolve_BuiltInFunction_IsNoObject(string sql, string function)
+    {
+        Assert.Null(SqlObjectResolver.Resolve(sql, sql.IndexOf(function)));
+    }
+
+    [Theory]
+    [InlineData("SELECT x.value('(/a)[1]', 'int') FROM dbo.Posts", "value")]
+    [InlineData("SELECT p.Id FROM dbo.Posts AS p WHERE p.x.exist('/a') = 1", "exist")]
+    [InlineData("SELECT p.x.query('/a') FROM dbo.Posts AS p", "query")]
+    [InlineData("UPDATE dbo.Posts SET x.modify('delete /a')", "modify")]
+    [InlineData("SELECT p.Id FROM dbo.Posts AS p CROSS APPLY p.x.nodes('/a') AS n(c)", "nodes")]
+    public void Resolve_XmlMethodOnAColumn_IsNoObject(string sql, string method)
+    {
+        Assert.Null(SqlObjectResolver.Resolve(sql, sql.IndexOf(method)));
+        Assert.Equal("Posts", Assert.Single(SqlObjectResolver.ResolveAll(sql)).ObjectName);
+    }
+
+    [Theory]
+    [InlineData("SELECT dbo.Value(1)", "Value")]
+    [InlineData("SELECT n.c FROM dbo.Nodes(1) AS n", "Nodes")]
+    public void Resolve_OwnFunctionWithAnotherCase_IsStillFound(string sql, string function)
+    {
+        Assert.Equal(function, SqlObjectResolver.Resolve(sql, sql.IndexOf(function))?.ObjectName);
     }
 
     [Fact]

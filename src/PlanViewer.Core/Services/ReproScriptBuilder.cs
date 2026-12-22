@@ -301,7 +301,7 @@ public static class ReproScriptBuilder
 
         /* The tokenizer keeps the commas and parentheses inside a bracketed or quoted name, a string
            or a comment from being read as the list's own. */
-        var tokens = new TSql160Parser(initialQuotedIdentifiers: true)
+        var tokens = new TSql170Parser(initialQuotedIdentifiers: true)
             .GetTokenStream(new StringReader(text), out _);
         var depth = 0;
         string? name = null;

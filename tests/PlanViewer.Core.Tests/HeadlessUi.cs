@@ -1,11 +1,15 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Media;
 using Avalonia.Threading;
 using PlanViewer.App;
 using PlanViewer.App.Services;
@@ -171,19 +175,47 @@ internal static class HeadlessUi
     /// <c>Application.Current</c> are the real App's and stay put, and a window a test leaves open
     /// stays in memory until the process exits. Nothing in this suite swaps App-level state between
     /// tests, which is what full-suite runs at this isolation level confirm.</para>
+    ///
+    /// <para><b>The app's shared brushes and icons are made here too.</b> A class makes its static
+    /// brushes when it is first used, and a brush belongs to the thread that made it. A plain test
+    /// that called a static method of <c>PlanViewerControl</c> before any UI test had used that
+    /// class made them on its own thread. Every later test that drew a plan then failed with "a
+    /// different thread owns it", or found a window that had stopped laying out, depending on the
+    /// order the tests ran in. In the app, only the UI thread uses these classes.</para>
     /// </summary>
     private static void ClaimUiThread()
     {
-        var failure = Dispatch(static () => { });
+        /* The list is built on this thread. The module initializer is still running, so code on the
+           session thread that reads a static of this assembly would wait for it for good. */
+        var owners = SharedObjectFields().Select(field => field.DeclaringType!.TypeHandle).Distinct().ToArray();
+
+        var failure = Dispatch(() =>
+        {
+            foreach (var owner in owners)
+            {
+                RuntimeHelpers.RunClassConstructor(owner);
+            }
+        });
 
         if (failure is not null)
         {
             throw new InvalidOperationException(
-                "The headless Avalonia session could not build the test Application, so no UI test " +
-                "in this assembly can run. See #544.",
+                "The headless Avalonia session could not build the test Application or run the class " +
+                "constructor of one of the app's classes with a shared brush, so no UI test in this " +
+                "assembly can run. See #544 and the error inside.",
                 failure);
         }
     }
+
+    /// <summary>The app's static fields that hold something only its own thread may use.</summary>
+    internal static IEnumerable<FieldInfo> SharedObjectFields() =>
+        typeof(PlanViewer.App.App).Assembly.GetTypes()
+            .Where(type => !type.ContainsGenericParameters)
+            .SelectMany(type => type.GetFields(
+                BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+            .Where(field => typeof(AvaloniaObject).IsAssignableFrom(field.FieldType)
+                || typeof(IBrush).IsAssignableFrom(field.FieldType)
+                || typeof(IPen).IsAssignableFrom(field.FieldType));
 
     /// <summary>
     /// Runs <paramref name="body"/> on the Avalonia UI thread and rethrows anything it threw, so an
