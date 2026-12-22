@@ -97,6 +97,10 @@ public partial class TimeRangeSlicerControl : UserControl
         _activeFilterTag = AppSettingsService.Load().QueryStoreDefaultTimeRange;
         InitializeComponent();
         SlicerBorder.SizeChanged += (_, _) => Redraw();
+        /* The control keeps its height when the header takes a second line, so nothing below it
+           moves, and the plot's time labels stay in view in a short window. */
+        var plotHeight = SlicerBorder.Height;
+        HeaderPanel.SizeChanged += (_, _) => SlicerBorder.Height = plotHeight - HeaderPanel.SecondLineHeight;
         SlicerCanvas.Focusable = true;
         SlicerCanvas.KeyDown += Canvas_KeyDown;
         HighlightActiveFilter();
@@ -531,8 +535,9 @@ public partial class TimeRangeSlicerControl : UserControl
            reaches this control. */
         UpdateRangeLabel();
         SlicerCanvas.Children.Clear();
-        // In the header, not the plot, where the selection covered it (#906).
+        // The metric's name is in the header, outside the plot. The tooltip is for a bar too narrow for it.
         MetricLabel.Text = _data.Count < 2 ? "" : GetMetricLabel();
+        ToolTip.SetTip(MetricLabel, _data.Count < 2 ? null : MetricLabel.Text);
         if (_data.Count < 2) return;
 
         // Use the parent Border bounds — Canvas has no intrinsic size
@@ -610,7 +615,9 @@ public partial class TimeRangeSlicerControl : UserControl
                 Foreground = labelBrush,
             };
             var labelWidth = MeasureInPlot(tb);
-            AddAxisLabel(tb, x - labelWidth / 2, chartBottom + 2, w, ref timeLabelsEnd);
+            // The last label moves left as far as it must to stay in the plot.
+            var left = Math.Min(x - labelWidth / 2, w - AxisLabelInset - labelWidth);
+            AddAxisLabel(tb, left, chartBottom + 2, w, ref timeLabelsEnd);
         }
 
         // ── Day-boundary vertical dashed lines ─────────────────────────────
@@ -641,6 +648,7 @@ public partial class TimeRangeSlicerControl : UserControl
                     Opacity = 0.8,
                 };
                 MeasureInPlot(dayLabel);
+                // Right of its line or not at all: moved left it would name the day at another line.
                 AddAxisLabel(dayLabel, xDay + 2, chartTop, w, ref dayLabelsEnd);
             }
         }
@@ -872,15 +880,14 @@ public partial class TimeRangeSlicerControl : UserControl
     }
 
     /// <summary>
-    /// Places a measured label whole inside the plot, or takes it out again when it would touch the
-    /// one before it in its row (#906).
+    /// Places a measured label, or takes it out again when it would leave the plot at the right or
+    /// touch the one before it in its row.
     /// </summary>
     private void AddAxisLabel(TextBlock label, double left, double top, double plotWidth, ref double rowEnd)
     {
         var width = label.DesiredSize.Width;
-        var last = plotWidth - AxisLabelInset - width;
-        left = Math.Max(AxisLabelInset, Math.Min(left, last));
-        if (last < AxisLabelInset || left < rowEnd + AxisLabelGap)
+        left = Math.Max(AxisLabelInset, left);
+        if (left + width > plotWidth - AxisLabelInset || left < rowEnd + AxisLabelGap)
         {
             SlicerCanvas.Children.Remove(label);
             return;
