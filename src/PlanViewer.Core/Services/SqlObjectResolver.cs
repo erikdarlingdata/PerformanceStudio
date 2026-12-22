@@ -75,7 +75,7 @@ public static class SqlObjectResolver
         if (string.IsNullOrWhiteSpace(sqlText) || offset < 0 || offset >= sqlText.Length)
             return null;
 
-        var parser = new TSql160Parser(initialQuotedIdentifiers: false);
+        var parser = new TSql160Parser(initialQuotedIdentifiers: true);
 
         using var reader = new StringReader(sqlText);
         var fragment = parser.Parse(reader, out var errors);
@@ -97,7 +97,7 @@ public static class SqlObjectResolver
         if (string.IsNullOrWhiteSpace(sqlText))
             return Array.Empty<ResolvedSqlObject>();
 
-        var parser = new TSql160Parser(initialQuotedIdentifiers: false);
+        var parser = new TSql160Parser(initialQuotedIdentifiers: true);
 
         using var reader = new StringReader(sqlText);
         var fragment = parser.Parse(reader, out var errors);

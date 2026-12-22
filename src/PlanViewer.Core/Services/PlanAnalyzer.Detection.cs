@@ -210,8 +210,11 @@ public static partial class PlanAnalyzer
 
         // ObjectName is "schema.table" (a table variable's has no schema, so it's just "@tv");
         // the owner a predicate names is always the bare table, never schema-qualified (#564).
-        var dot = node.ObjectName.LastIndexOf('.');
-        var table = dot >= 0 ? node.ObjectName[(dot + 1)..] : node.ObjectName;
+        // Either part can have a dot in it, so the schema is cut off by its length.
+        var table = !string.IsNullOrEmpty(node.SchemaName)
+            && node.ObjectName.StartsWith(node.SchemaName + ".", StringComparison.Ordinal)
+                ? node.ObjectName[(node.SchemaName.Length + 1)..]
+                : node.ObjectName;
 
         return new ScanIdentity(node.ObjectAlias, table, IsTableVariable(node), CollectBareOuterReferences(node));
     }
@@ -477,7 +480,7 @@ public static partial class PlanAnalyzer
             var parts = NamePartRegex.Matches(name);
             if (parts.Count >= 2)
             {
-                var owner = StripBrackets(parts[^2].Value);
+                var owner = ShowPlanParser.UnbracketName(parts[^2].Value);
 
                 if (PrecededByAs(text, match.Index))
                 {
@@ -509,7 +512,7 @@ public static partial class PlanAnalyzer
                 continue; // an optimizer-generated expression, not an actual column: [Expr1003]
 
             if (scan.IsTableVariable && string.IsNullOrEmpty(scan.Alias) &&
-                !scan.BareOuterReferences.Contains(StripBrackets(name)))
+                !scan.BareOuterReferences.Contains(ShowPlanParser.UnbracketName(name)))
                 return true; // a bare name — this unaliased table variable's own column (#561)
         }
 
@@ -532,14 +535,6 @@ public static partial class PlanAnalyzer
     /// </summary>
     private static bool PrecededByAs(string text, int index) =>
         index >= 4 && text.AsSpan(index - 4, 4).Equals(" as ", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// Strips the brackets off one bracket part matched by <see cref="NamePartRegex"/> — never a
-    /// whole dotted chain, so a plain Replace is enough; a "]]"-escaped literal bracket (which
-    /// FormatColumnRef, elsewhere, does not unescape either) passes through unchanged.
-    /// </summary>
-    private static string StripBrackets(string bracketPart) =>
-        bracketPart.Replace("[", "").Replace("]", "");
 
     /// <summary>
     /// Returns the text between the parenthesis at <paramref name="openParenIndex"/> and its match,
