@@ -71,7 +71,7 @@ public partial class PlanViewerControl : UserControl
             Header = GridHeader("Query", "Statement text: hover a row for the full text"),
             CellTemplate = queryTemplate,
             Width = new DataGridLength(1, DataGridLengthUnitType.Star),
-            MinWidth = 150,
+            MinWidth = 120,
             IsReadOnly = true
         });
 
@@ -81,8 +81,8 @@ public partial class PlanViewerControl : UserControl
             {
                 Header = GridHeader("CPU", "CPU time (ms)"),
                 Binding = new Avalonia.Data.Binding("CpuDisplay"),
-                Width = new DataGridLength(76),
-                MinWidth = 76,
+                Width = new DataGridLength(90),
+                MinWidth = 90,
                 IsReadOnly = true,
                 // A statement with no times has an empty cell, which sorts below 0ms.
                 CustomSortComparer = new LongComparer(r => r.HasTimes ? r.CpuMs : -1)
@@ -104,8 +104,8 @@ public partial class PlanViewerControl : UserControl
             {
                 Header = GridHeader("UDF", "Scalar UDF elapsed time (ms)"),
                 Binding = new Avalonia.Data.Binding("UdfDisplay"),
-                Width = new DataGridLength(76),
-                MinWidth = 76,
+                Width = new DataGridLength(90),
+                MinWidth = 90,
                 IsReadOnly = true,
                 CustomSortComparer = new LongComparer(r => r.UdfMs)
             });
@@ -320,8 +320,8 @@ public partial class PlanViewerControl : UserControl
 
     private void ShowStatementsPanel()
     {
-        /* Sized for the widest column set this grid builds: 40 + CPU 76 + Elapsed 92 + UDF 76 +
-           Critical 90 + Warnings 100 = 474, plus the Query column's 150 MinWidth, plus the always-
+        /* Sized for the widest column set this grid builds: 40 + CPU 90 + Elapsed 92 + UDF 90 +
+           Critical 90 + Warnings 100 = 502, plus the Query column's 120 MinWidth, plus the always-
            visible vertical scrollbar and the panel's right border. Anything narrower and the grid
            scrolls sideways on first open, which is the thing the column widths were widened to
            avoid. The splitter is still there for anyone who wants the space back. */

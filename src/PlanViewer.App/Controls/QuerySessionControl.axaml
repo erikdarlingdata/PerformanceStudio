@@ -227,8 +227,10 @@
                 <TextBlock Text="Aa" FontSize="11" VerticalAlignment="Center"
                            Foreground="{DynamicResource ForegroundMutedBrush}"
                            ToolTip.Tip="Editor font size (Ctrl+mousewheel)"/>
+                <!-- A size that is no preset is shown as the placeholder, in the colour of a selected value. -->
                 <ComboBox x:Name="ZoomBox" Width="72" Height="22" FontSize="11"
                           VerticalAlignment="Center"
+                          PlaceholderForeground="{Binding $self.Foreground}"
                           SelectionChanged="Zoom_SelectionChanged"
                           ToolTip.Tip="Editor font size (Ctrl+mousewheel)">
                     <ComboBoxItem Content="50%" Tag="7"/>

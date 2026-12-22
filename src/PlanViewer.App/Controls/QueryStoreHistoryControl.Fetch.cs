@@ -140,12 +140,14 @@ public partial class QueryStoreHistoryControl : UserControl
 	/// <summary>The status strip's summary of the rows on screen, in the current display mode.</summary>
 	private string SummarizeHistory()
 	{
+		// There is one row for each plan and interval, so the rows are not the intervals.
+		var intervalCount = _historyData.Select(r => r.IntervalStartUtc).Distinct().Count();
 		var planCount = _historyData.Select(r => r.QueryPlanHash).Distinct().Count();
 		var totalExec = _historyData.Sum(r => r.CountExecutions);
 		var first = TimeDisplayHelper.ConvertForDisplay(_historyData.Min(r => r.IntervalStartUtc), _serverOffset);
 		var last = TimeDisplayHelper.ConvertForDisplay(_historyData.Max(r => r.IntervalStartUtc), _serverOffset);
 		// The zone is named for UTC and Server, as the time slicer names it. Local carries none.
-		return FormatHistoryStatus(_historyData.Count, planCount, totalExec, first, last) + TimeDisplayHelper.Suffix;
+		return FormatHistoryStatus(intervalCount, planCount, totalExec, first, last) + TimeDisplayHelper.Suffix;
 	}
 
 	/// <summary>
