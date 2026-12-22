@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 
@@ -14,10 +15,10 @@ namespace PlanViewer.Core.Services;
 /// </summary>
 public static class DdlScripter
 {
-    public static string FormatIndexes(string objectName, IReadOnlyList<IndexInfo> indexes)
+    public static string FormatIndexes(TableName table, IReadOnlyList<IndexInfo> indexes)
     {
-        var commentName = CommentText(objectName);
-        var tableName = QuoteObjectName(objectName);
+        var commentName = CommentText(DisplayName(table));
+        var tableName = QuoteTableName(table);
 
         if (indexes.Count == 0)
             return $"-- No indexes found on {commentName}";
@@ -27,7 +28,9 @@ public static class DdlScripter
         sb.AppendLine($"-- {indexes.Count} {(indexes.Count == 1 ? "index" : "indexes")}, {indexes[0].RowCount:N0} {(indexes[0].RowCount == 1 ? "row" : "rows")}");
         sb.AppendLine();
 
-        foreach (var ix in indexes)
+        /* A secondary XML index names its primary one, and can have the lower index_id when it
+           took the id of a dropped index, so the secondary ones go last. */
+        foreach (var ix in indexes.OrderBy(ix => ix.XmlIndexType == 1))
         {
             if (ix.IsDisabled)
                 sb.AppendLine("-- ** DISABLED **");
@@ -41,7 +44,11 @@ public static class DdlScripter
                 ? $"ON {BracketName(ix.PartitionScheme)}({BracketName(ix.PartitionColumn)})"
                 : null;
 
-            if (ix.IsPrimaryKey)
+            if (!HasRowstoreSyntax(ix))
+            {
+                AppendSpecialIndex(sb, ix, tableName, withOptions);
+            }
+            else if (ix.IsPrimaryKey)
             {
                 var clustered = ix.IndexType.Contains("CLUSTERED", System.StringComparison.OrdinalIgnoreCase)
                     && !ix.IndexType.Contains("NONCLUSTERED", System.StringComparison.OrdinalIgnoreCase)
@@ -134,6 +141,85 @@ public static class DdlScripter
         return sb.ToString().TrimEnd();
     }
 
+    /// <summary>
+    /// Whether CREATE INDEX or a PRIMARY KEY constraint as written for disk rowstore and
+    /// columnstore indexes fits this one. XML, spatial, hash and any other type do not (#812).
+    /// </summary>
+    private static bool HasRowstoreSyntax(IndexInfo ix) =>
+        IsColumnstore(ix)
+        || ix.IndexType.Equals("CLUSTERED", StringComparison.OrdinalIgnoreCase)
+        || ix.IndexType.Equals("NONCLUSTERED", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// An XML, spatial or hash index in its own syntax. Any other type, a selective XML index, or
+    /// one whose details were not read gets a comment that names it and no statement.
+    /// </summary>
+    private static void AppendSpecialIndex(
+        StringBuilder sb, IndexInfo ix, string tableName, List<string> withOptions)
+    {
+        var name = BracketName(ix.IndexName);
+        var type = ix.IndexType.ToUpperInvariant();
+
+        if (type == "XML" && ix.XmlIndexType == 0)
+        {
+            sb.AppendLine($"CREATE PRIMARY XML INDEX {name} ON {tableName}");
+            sb.Append($"({ix.KeyColumns})");
+        }
+        else if (type == "XML" && ix.XmlIndexType == 1
+            && ix.XmlPrimaryIndexName != null && ix.XmlSecondaryType != null)
+        {
+            sb.AppendLine($"CREATE XML INDEX {name} ON {tableName}");
+            sb.AppendLine($"({ix.KeyColumns})");
+            sb.Append($"USING XML INDEX {BracketName(ix.XmlPrimaryIndexName)} FOR {ix.XmlSecondaryType}");
+        }
+        else if (type == "SPATIAL" && ix.SpatialTessellation != null)
+        {
+            sb.AppendLine($"CREATE SPATIAL INDEX {name} ON {tableName}");
+            sb.AppendLine($"({ix.KeyColumns})");
+            sb.Append($"USING {ix.SpatialTessellation}");
+            withOptions = BuildSpatialOptions(ix).Concat(withOptions).ToList();
+        }
+        else if (type == "NONCLUSTERED HASH" && ix.BucketCount != null)
+        {
+            /* Only memory-optimized tables have hash indexes, and they take them through ALTER
+               TABLE. The rowstore options do not apply to them. */
+            var unique = ix.IsUnique ? "UNIQUE " : "";
+            sb.AppendLine($"ALTER TABLE {tableName}");
+            sb.AppendLine(ix.IsPrimaryKey
+                ? $"ADD CONSTRAINT {name} PRIMARY KEY NONCLUSTERED HASH ({ix.KeyColumns})"
+                : $"ADD INDEX {name} {unique}NONCLUSTERED HASH ({ix.KeyColumns})");
+            sb.Append($"WITH (BUCKET_COUNT = {ix.BucketCount})");
+            withOptions = new List<string>();
+        }
+        else
+        {
+            var kind = ix.XmlIndexType >= 2 ? "selective XML" : ix.IndexType;
+            sb.AppendLine($"-- {CommentText(ix.IndexName)} is a {CommentText(kind)} index. This script does not create it.");
+            return;
+        }
+
+        if (withOptions.Count > 0)
+        {
+            sb.AppendLine();
+            sb.Append($"WITH ({string.Join(", ", withOptions)})");
+        }
+
+        sb.AppendLine(";");
+    }
+
+    private static IEnumerable<string> BuildSpatialOptions(IndexInfo ix)
+    {
+        if (ix.BoundingBox != null)
+            yield return $"BOUNDING_BOX = ({string.Join(", ", ix.BoundingBox.Select(v => v.ToString("R", CultureInfo.InvariantCulture)))})";
+
+        // The automatic grids choose their own levels and refuse GRIDS.
+        if (ix.GridLevels != null && !ix.SpatialTessellation!.Contains("AUTO", StringComparison.OrdinalIgnoreCase))
+            yield return $"GRIDS = ({string.Join(", ", ix.GridLevels.Select((level, i) => $"LEVEL_{i + 1} = {level}"))})";
+
+        if (ix.CellsPerObject != null)
+            yield return $"CELLS_PER_OBJECT = {ix.CellsPerObject}";
+    }
+
     private static bool IsColumnstore(IndexInfo ix) =>
         ix.IndexType.Contains("COLUMNSTORE", System.StringComparison.OrdinalIgnoreCase);
 
@@ -174,13 +260,13 @@ public static class DdlScripter
         return options;
     }
 
-    public static string FormatColumns(string objectName, IReadOnlyList<ColumnInfo> columns, IReadOnlyList<IndexInfo> indexes)
+    public static string FormatColumns(TableName table, IReadOnlyList<ColumnInfo> columns, IReadOnlyList<IndexInfo> indexes)
     {
         if (columns.Count == 0)
-            return $"-- No columns found for {CommentText(objectName)}";
+            return $"-- No columns found for {CommentText(DisplayName(table))}";
 
         var sb = new System.Text.StringBuilder();
-        sb.AppendLine($"CREATE TABLE {QuoteObjectName(objectName)}");
+        sb.AppendLine($"CREATE TABLE {QuoteTableName(table)}");
         sb.AppendLine("(");
 
         for (int i = 0; i < columns.Count; i++)
@@ -193,6 +279,10 @@ public static class DdlScripter
             if (col.IsComputed && col.ComputedDefinition != null)
             {
                 sb.Append($"AS {col.ComputedDefinition}");
+
+                // NOT NULL is only allowed on a computed column that is stored.
+                if (col.IsPersisted)
+                    sb.Append(col.IsNullable ? " PERSISTED" : " PERSISTED NOT NULL");
             }
             else
             {
@@ -250,16 +340,26 @@ public static class DdlScripter
     }
 
     /// <summary>
-    /// Brackets each dot-separated part of an object name (schema.table, db.schema.table).
-    /// Callers pass raw, bracket-stripped parts joined by dots; a name that itself
-    /// contains a dot cannot be resolved by OBJECT_ID, so it never reaches the script.
+    /// The name with each part bracketed once. A database with no schema keeps the empty part
+    /// (<c>[db]..[t]</c>): dropped, the database would be read as the schema.
     /// </summary>
-    private static string QuoteObjectName(string objectName)
+    private static string QuoteTableName(TableName table)
     {
-        var parts = objectName.Split('.', System.StringSplitOptions.RemoveEmptyEntries);
-        return parts.Length == 0
-            ? BracketName(objectName)
-            : string.Join(".", parts.Select(BracketName));
+        var schema = string.IsNullOrEmpty(table.Schema) ? "" : BracketName(table.Schema);
+
+        if (!string.IsNullOrEmpty(table.Database))
+            return $"{BracketName(table.Database)}.{schema}.{BracketName(table.Name)}";
+
+        return schema.Length == 0 ? BracketName(table.Name) : $"{schema}.{BracketName(table.Name)}";
+    }
+
+    /// <summary>The name as plain text, for a comment.</summary>
+    private static string DisplayName(TableName table)
+    {
+        if (!string.IsNullOrEmpty(table.Database))
+            return $"{table.Database}.{table.Schema}.{table.Name}";
+
+        return string.IsNullOrEmpty(table.Schema) ? table.Name : $"{table.Schema}.{table.Name}";
     }
 
     /// <summary>
