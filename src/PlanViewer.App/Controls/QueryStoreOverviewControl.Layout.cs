@@ -43,6 +43,12 @@ public sealed class OverviewRowsPanel : Panel
            own height cannot ask for more, and cards that grew would scroll with room to spare. */
         cards.Measure(new Size(width, room));
         var (top, below) = Split(room, cards.DesiredSize.Height);
+
+        /* Cards with more than their share are measured again in it. A scroller arranged lower
+           than it was measured does not scroll: its grid keeps the measured height. */
+        if (below < cards.DesiredSize.Height)
+            cards.Measure(new Size(width, below));
+
         topRow.Measure(new Size(width, top));
 
         var widest = 0.0;

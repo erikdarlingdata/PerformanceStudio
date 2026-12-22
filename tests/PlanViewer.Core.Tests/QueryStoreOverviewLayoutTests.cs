@@ -70,7 +70,7 @@ public class QueryStoreOverviewLayoutTests
 
     [Theory]
     [InlineData(1000, 700, 21)]
-    [InlineData(1280, 450, 9)]
+    [InlineData(1280, 450, 12)]
     public void CardsHigherThanTheRoomScrollInsideIt(double width, double height, int databases)
     {
         With(width, height, (overview, window) =>
@@ -87,6 +87,16 @@ public class QueryStoreOverviewLayoutTests
 
             var room = height - parts.Bar.Bounds.Height - parts.Legend.DesiredSize.Height;
             Assert.Equal(room / 3, parts.TopRow.Bounds.Height + TopRowMargin, 1.5);
+
+            // And once there is little to show again, the row above takes the height back.
+            var scrolledTopRow = parts.TopRow.Bounds.Height;
+            Fill(overview, 1);
+            Settle(window);
+
+            AssertCardsFitTheirContent(overview);
+            Assert.Equal(parts.Scroller.Extent.Height, parts.Scroller.Viewport.Height, 0.5);
+            Assert.True(parts.TopRow.Bounds.Height > scrolledTopRow + 20,
+                $"{scrolledTopRow} -> {parts.TopRow.Bounds.Height}");
         });
     }
 
