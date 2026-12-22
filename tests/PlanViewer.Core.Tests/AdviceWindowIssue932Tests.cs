@@ -188,6 +188,93 @@ public class AdviceWindowIssue932Tests
         }));
     }
 
+    [Fact]
+    public void ALinkRestoresTheMinimizedWindowThatHoldsThePlan()
+    {
+        HeadlessUi.Run(() => WithWindow(window =>
+        {
+            window.LoadPlanFile(PlanPath(WidePlan));
+            var planTab = SelectedTab(window);
+            var viewer = ViewerIn(planTab);
+            var advice = OpenFileAdvice(window, viewer);
+            var detached = window.DetachTabToWindow(planTab)!;
+            try
+            {
+                Dispatcher.UIThread.RunJobs();
+                detached.WindowState = WindowState.Minimized;
+                Dispatcher.UIThread.RunJobs();
+
+                var nodeId = FollowFirstLink(advice);
+
+                Assert.NotEqual(WindowState.Minimized, detached.WindowState);
+                AssertSelectedAndOnScreen(detached, viewer, nodeId);
+            }
+            finally
+            {
+                detached.Close();
+            }
+        }));
+    }
+
+    [Fact]
+    public void ALinkBringsForwardTheNewTabOfAPlanThatWasRedocked()
+    {
+        HeadlessUi.Run(() => WithWindow(window =>
+        {
+            window.LoadPlanFile(PlanPath(WidePlan));
+            var oldTab = SelectedTab(window);
+            var viewer = ViewerIn(oldTab);
+            var advice = OpenFileAdvice(window, viewer);
+            var detached = window.DetachTabToWindow(oldTab)!;
+            Dispatcher.UIThread.RunJobs();
+
+            Redock(detached);
+            var newTab = SelectedTab(window);
+            Assert.NotSame(oldTab, newTab);
+            Assert.Same(viewer, ViewerIn(newTab));
+            window.LoadPlanFile(PlanPath(OtherPlan));
+            Dispatcher.UIThread.RunJobs();
+            Assert.NotSame(newTab, window.MainTabControl.SelectedItem);
+
+            var nodeId = FollowFirstLink(advice);
+
+            Assert.Same(newTab, window.MainTabControl.SelectedItem);
+            AssertSelectedAndOnScreen(window, viewer, nodeId);
+            Assert.False(SaysClosed(advice));
+        }));
+    }
+
+    [Fact]
+    public void ALinkSelectsThePlanTabInsideADetachedSession()
+    {
+        HeadlessUi.Run(() => WithWindow(window =>
+        {
+            var session = NewSession(window);
+            var sessionTab = SelectedTab(window);
+            var planTab = AddSessionPlan(session, WidePlan);
+            var viewer = (PlanViewerControl)planTab.Content!;
+            var advice = OpenSessionAdvice(window, session);
+            var strip = session.FindControl<TabControl>("SubTabControl")!;
+            AddSessionPlan(session, OtherPlan);
+            var detached = window.DetachTabToWindow(sessionTab)!;
+            try
+            {
+                Dispatcher.UIThread.RunJobs();
+                Assert.NotSame(planTab, strip.SelectedItem);
+
+                var nodeId = FollowFirstLink(advice);
+
+                Assert.Same(planTab, strip.SelectedItem);
+                AssertSelectedAndOnScreen(detached, viewer, nodeId);
+                Assert.False(SaysClosed(advice));
+            }
+            finally
+            {
+                detached.Close();
+            }
+        }));
+    }
+
     // ── Escape ────────────────────────────────────────────────────────────
 
     [Fact]
@@ -364,6 +451,13 @@ public class AdviceWindowIssue932Tests
     private static void Close(TabItem tab)
     {
         ((StackPanel)tab.Header!).Children.OfType<Button>().First()
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static void Redock(Window detached)
+    {
+        detached.GetLogicalDescendants().OfType<Button>().Single(b => b.Content as string == "Re-dock")
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Dispatcher.UIThread.RunJobs();
     }
