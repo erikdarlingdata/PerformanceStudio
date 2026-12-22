@@ -252,8 +252,8 @@ internal partial class SettingsWindow : Window
 			Commit(token, () => _settings.QueryStoreDefaultGroupBy = GetComboTag(groupBy));
 		panel.Children.Add(CreateRow("Default group by", groupBy));
 
-		// Chapter 2: Multi QS Overview
-		panel.Children.Add(CreateChapterHeader("Multi QS Overview"));
+		// Chapter 2: Query Store Overview
+		panel.Children.Add(CreateChapterHeader("Query Store Overview"));
 
 		var topDbCount = CreateNumericUpDown(_settings.MultiQsTopDbCount, 2, 20);
 		_topDbCountBox = topDbCount;

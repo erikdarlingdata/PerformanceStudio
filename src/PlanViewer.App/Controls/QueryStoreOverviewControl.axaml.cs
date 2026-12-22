@@ -179,9 +179,10 @@ public partial class QueryStoreOverviewControl : UserControl
         OverviewTimeSlicer.ServerOffset = serverOffset;
 
         /* Only the wait stats chart is drawn into a Canvas at absolute coordinates, so it is the
-           only thing left that has to be redrawn when the control resizes. The state card and the
+           only thing left that has to be redrawn when its cell resizes. The cell, not the control:
+           its row also gets higher or lower as the cards and the legend do. The state card and the
            metric cards are laid out by the panels they live in and reflow on their own. */
-        this.SizeChanged += (_, _) => DrawWaitStatsChart();
+        WaitStatsBorder.SizeChanged += (_, _) => DrawWaitStatsChart();
 
         OverviewTimeSlicer.RangeChanged += OnSlicerRangeChanged;
 

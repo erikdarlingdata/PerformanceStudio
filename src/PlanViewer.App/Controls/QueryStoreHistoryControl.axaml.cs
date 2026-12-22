@@ -111,7 +111,7 @@ public partial class QueryStoreHistoryControl : UserControl
 	private static readonly SolidColorBrush InactiveButtonFg = new(Avalonia.Media.Color.FromRgb(0x9D, 0xA5, 0xB4));
 
 	// Validated colorblind-safe categorical ramp (dark surface), in fixed CVD
-	// order — shared with the Multi QS Overview database palette so the two
+	// order — shared with the Query Store Overview database palette so the two
 	// Query Store views read as one system.
 	private static readonly ScottPlot.Color[] PlanColors =
 	{
