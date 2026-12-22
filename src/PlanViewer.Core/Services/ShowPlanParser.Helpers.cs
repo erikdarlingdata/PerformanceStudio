@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using PlanViewer.Core.Models;
 
@@ -79,20 +80,31 @@ public static partial class ShowPlanParser
 
     private static string FormatColumnRef(XElement colRef)
     {
-        var col = colRef.Attribute("Column")?.Value ?? "";
-        var tbl = colRef.Attribute("Table")?.Value ?? "";
-        var result = string.IsNullOrEmpty(tbl) ? col : $"{tbl}.{col}";
-        return result.Replace("[", "").Replace("]", "");
+        var col = UnbracketName(colRef.Attribute("Column")?.Value);
+        var tbl = UnbracketName(colRef.Attribute("Table")?.Value);
+        return string.IsNullOrEmpty(tbl) ? col : $"{tbl}.{col}";
     }
 
     /// <summary>A showplan name part without its brackets: "[a]]b]" is the name a]b.</summary>
-    private static string UnbracketName(string? value)
+    internal static string UnbracketName(string? value)
     {
         if (value == null) return "";
         return value.Length >= 2 && value[0] == '[' && value[^1] == ']'
             ? value[1..^1].Replace("]]", "]")
             : value;
     }
+
+    /// <summary><see cref="UnbracketName"/> for an optional attribute: null when the plan leaves it out.</summary>
+    private static string? UnbracketOptional(string? value) =>
+        value == null ? null : UnbracketName(value);
+
+    private static readonly Regex BracketedPartRegex = new(
+        @"\[(?:[^\]]|\]\])*\]",
+        RegexOptions.NonBacktracking);
+
+    /// <summary>Unquotes each part of a several-part name on its own: "[db].[dbo].[f]" is db.dbo.f.</summary>
+    private static string UnbracketMultiPart(string value) =>
+        BracketedPartRegex.Replace(value, part => UnbracketName(part.Value));
 
     private static string BracketName(string name) => "[" + name.Replace("]", "]]") + "]";
 

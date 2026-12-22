@@ -23,10 +23,27 @@ internal static class AdviceWindowHelper
         AnalysisResult? analysis = null,
         PlanViewerControl? sourceViewer = null)
     {
+        var closedNote = new TextBlock
+        {
+            Text = "The plan for this advice is closed.",
+            FontSize = 12,
+            Margin = new Avalonia.Thickness(0, 0, 8, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+            IsVisible = false
+        };
+
         /* A link needs the analysis to name its statement: without it (the robot JSON) a "Node N"
            would be a bare number, and operator ids restart in every statement. */
         Action<AdviceNodeLink>? onNodeClick = sourceViewer != null && analysis != null
-            ? link => sourceViewer.NavigateToNode(link.StatementIndex, link.NodeId)
+            ? link =>
+            {
+                // The text stays worth reading after the plan is closed, so the window says why nothing moves.
+                if (sourceViewer.IsInOpenWindow)
+                    sourceViewer.NavigateToNode(link.StatementIndex, link.NodeId);
+                else
+                    closedNote.IsVisible = true;
+            }
             : null;
         var styledContent = AdviceContentBuilder.Build(content, analysis, onNodeClick);
 
@@ -57,6 +74,7 @@ internal static class AdviceWindowHelper
             Padding = new Avalonia.Thickness(16, 0),
             FontSize = 12,
             Margin = new Avalonia.Thickness(8, 0, 0, 0),
+            IsCancel = true,
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
             Theme = buttonTheme
@@ -64,12 +82,19 @@ internal static class AdviceWindowHelper
 
         var buttonPanel = new StackPanel
         {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Avalonia.Thickness(0, 8, 0, 0)
+            Orientation = Orientation.Horizontal
         };
         buttonPanel.Children.Add(copyBtn);
         buttonPanel.Children.Add(closeBtn);
+
+        var buttonRow = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            Margin = new Avalonia.Thickness(0, 8, 0, 0)
+        };
+        Grid.SetColumn(buttonPanel, 1);
+        buttonRow.Children.Add(closedNote);
+        buttonRow.Children.Add(buttonPanel);
 
         // Wrap in LayoutTransformControl for Ctrl+Wheel font scaling
         var scaleTransform = new ScaleTransform(1, 1);
@@ -80,8 +105,8 @@ internal static class AdviceWindowHelper
         };
 
         var panel = new DockPanel { Margin = new Avalonia.Thickness(12) };
-        DockPanel.SetDock(buttonPanel, Dock.Bottom);
-        panel.Children.Add(buttonPanel);
+        DockPanel.SetDock(buttonRow, Dock.Bottom);
+        panel.Children.Add(buttonRow);
         panel.Children.Add(layoutTransform);
 
         var window = new Window

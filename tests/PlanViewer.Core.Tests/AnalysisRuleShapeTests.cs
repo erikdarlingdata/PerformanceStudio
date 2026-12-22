@@ -33,6 +33,8 @@ public class AnalysisRuleShapeTests
     private static PlanNode Scan(string? predicate, string storage = "RowStore")
     {
         var scan = Node("Clustered Index Scan");
+        // The parser gives an object in a schema both of these
+        scan.SchemaName = "dbo";
         scan.ObjectName = "dbo.t";
         scan.Predicate = predicate;
         scan.StorageType = storage;

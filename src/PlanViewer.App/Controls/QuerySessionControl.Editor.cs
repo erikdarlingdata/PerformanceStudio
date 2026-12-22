@@ -211,7 +211,8 @@ public partial class QuerySessionControl : UserControl
         // Update headers to show the object name
         if (hasObject)
         {
-            var name = _contextMenuObject!.FullName;
+            // A header takes an underscore as an access key, so each one is doubled
+            var name = _contextMenuObject!.FullName.Replace("_", "__");
             _showIndexesItem.Header = $"Show Indexes — {name}";
             _showTableDefItem.Header = $"Show Table Definition — {name}";
             _showObjectDefItem.Header = $"Show Object Definition — {name}";
