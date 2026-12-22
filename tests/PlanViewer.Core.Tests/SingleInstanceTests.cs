@@ -269,11 +269,50 @@ public class SingleInstanceTests
         // (or a parallel test run) would turn this into a flake about unrelated state.
         var name = $"{SingleInstance.MutexName}_selftest_{Guid.NewGuid():N}";
 
-        using var first = new Mutex(initiallyOwned: true, name, out var createdFirst);
+        using var first = SingleInstance.CreateSlotMutex(name, out var createdFirst);
         Assert.True(createdFirst, "a fresh name must be created, not found");
 
-        using var second = new Mutex(initiallyOwned: true, name, out var createdSecond);
+        using var second = SingleInstance.CreateSlotMutex(name, out var createdSecond);
         Assert.False(createdSecond, "a second open of the same name must see the existing mutex");
+    }
+
+    /* ---- Scope (#836): Windows as released, one per user everywhere else ----------- */
+
+    [Fact]
+    public void OnWindowsTheSlotAndThePipeAreTheOnesTheReleasedBuildUses()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "only Windows keeps the plain names");
+        var name = $"{SingleInstance.MutexName}_released_{Guid.NewGuid():N}";
+
+        // The released build's own call, in both orders.
+        using (new Mutex(initiallyOwned: true, name, out _))
+        {
+            using var mine = SingleInstance.CreateSlotMutex(name, out var createdNew);
+            Assert.False(createdNew);
+        }
+
+        using (SingleInstance.CreateSlotMutex(name, out _))
+        {
+            using var released = new Mutex(initiallyOwned: true, name, out var createdNew);
+            Assert.False(createdNew);
+        }
+
+        Assert.Equal(SingleInstance.PipeName, SingleInstance.PipeAddress(SingleInstance.PipeName));
+    }
+
+    [Fact]
+    public void OffWindowsThePipePathNamesTheUser()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "reads the user id from /proc");
+
+        // "Uid:  real  effective  saved  filesystem"
+        var userId = File.ReadLines("/proc/self/status")
+            .First(l => l.StartsWith("Uid:", StringComparison.Ordinal))
+            .Split('\t')[2];
+
+        Assert.Equal(
+            $"/tmp/{SingleInstance.PipeName}-{userId}",
+            SingleInstance.PipeAddress(SingleInstance.PipeName));
     }
 
     /* ---- The pipe: both ends open it for the current user only --------------------- */
@@ -283,8 +322,7 @@ public class SingleInstanceTests
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         // A unique name, for the same reason as the mutex self-test above. Kept short: off
-        // Windows the pipe is a socket file under the temp folder, and macOS allows 104 bytes for
-        // its whole path. A full GUID suffix made it 131 there; the app's own name makes it 89.
+        // Windows the pipe is a socket file, and macOS allows 104 bytes for its whole path.
         var name = $"{SingleInstance.PipeName}_{Guid.NewGuid().ToString("N")[..8]}";
 
         using var server = SingleInstance.CreatePipeServer(name);
