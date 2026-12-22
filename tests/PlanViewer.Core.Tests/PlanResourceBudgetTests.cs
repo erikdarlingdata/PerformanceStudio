@@ -120,7 +120,7 @@ public sealed class PlanResourceBudgetTests
             await File.WriteAllTextAsync(path, PlanXmlOverTheWholeBudget(), TestContext.Current.CancellationToken);
             var operations = new PlanOperations(new InMemoryPlanCatalog());
 
-            var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            var error = await Assert.ThrowsAsync<PlanTooLargeException>(
                 () => operations.OpenAsync(path, TestContext.Current.CancellationToken));
 
             Assert.Contains("too large", error.Message, StringComparison.Ordinal);
