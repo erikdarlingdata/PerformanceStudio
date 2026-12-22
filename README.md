@@ -267,7 +267,8 @@ The CLI takes a setting from the file only when the setting has an effect:
 
 - With no server from either place, `analyze` reads the plan file offline and takes nothing from the `.env` file.
 - A `.sqlplan` file, or plan XML on stdin, never needs a server. For these inputs `analyze` does not read the `.env` file. Give `--server` on the command line if you want a connection.
-- `PLANVIEW_PASSWORD` is used only with a login.
+- `PLANVIEW_PASSWORD` is used only with a SQL login, so not with `--auth windows` or `--auth entra`.
+- `PLANVIEW_LOGIN` and `PLANVIEW_PASSWORD` are used only for the server that the file names. If you give a different server with `--server`, the CLI ignores them and prints a line to stderr. Pass `--login` and `--password-stdin` for that server. If the file names no server, they are used for the server you give.
 - `PLANVIEW_TRUST_CERT` in the file turns off certificate validation only for a server that the file names. For a server that you give with `--server`, the CLI ignores it and prints a line to stderr. Pass `--trust-cert` to turn validation off for that server.
 
 A `.env` file that holds a password stays out of git. On Linux and macOS, only you can read it (`chmod 600 .env`), and the CLI prints a warning if other users can read it.
@@ -308,6 +309,8 @@ planview credential add my-server --user sa -p pwd  # non-interactive
 planview credential list                            # show stored credentials
 planview credential remove my-server                # delete credential
 ```
+
+To pipe the password in, put no space before the pipe: `echo hunter2| planview credential add my-server --user sa`. In cmd.exe, `echo` keeps a space that comes before the pipe, and the space becomes part of the password. The same applies to `--password-stdin`. A piped password is used as it is, and the CLI prints a warning if it ends with a space. A password typed in an `echo` command stays in your shell history. The prompt leaves no copy.
 
 Credentials are stored in the OS credential store: Windows Credential Manager on Windows, Apple Keychain on macOS. Nothing is written to disk in plaintext. Linux has no credential store, so `planview credential` exits with an error there. Pass `--login` and `--password-stdin`, or put `PLANVIEW_LOGIN` and `PLANVIEW_PASSWORD` in a `.env` file.
 
@@ -510,7 +513,8 @@ PerformanceStudio/
 Usage: planview analyze [<file>] [options]
 
 Arguments:
-  <file>    .sqlplan file, .sql file, or directory of .sql files
+  <file>    .sqlplan file, .sql file, or directory of .sql files.
+            A .sql file that is not UTF-8 is read with the ANSI code page
 
 Options:
   --stdin                    Read plan XML from stdin
@@ -605,7 +609,13 @@ There are three ways to authenticate, in order of precedence:
 2. **Credential store** — stored in Windows Credential Manager or Apple Keychain via `planview credential add`. Best for repeated use.
 3. **Windows Authentication** — used automatically when no SQL credentials are found. Requires a valid Kerberos ticket.
 
-Override the auto-detection with `--auth windows`, `--auth sql`, or `--auth entra`.
+Override the auto-detection with `--auth windows`, `--auth sql`, or `--auth entra`:
+
+- `--auth windows` uses no login or password, from the command line or from a `.env` file.
+- `--auth sql` needs a login: `--login`, `PLANVIEW_LOGIN`, or a stored credential.
+- `--auth entra` uses a login only as the user hint for the sign-in, and no password.
+
+`--auth windows` and `--auth entra` need no credential store, so they also work on Linux.
 
 **macOS note:** Windows Authentication does not work on macOS (no Kerberos ticket by default). Use `--login`/`--password`, the credential store, or `--auth entra` instead.
 
@@ -615,7 +625,7 @@ Override the auto-detection with `--auth windows`, `--auth sql`, or `--auth entr
 |----------|-----|-----|-----------------|
 | Windows  | Yes | Yes | Windows Credential Manager |
 | macOS    | Yes | Yes | Apple Keychain |
-| Linux    | Yes | Yes | None. Use `--login` with `--password-stdin`, or a `.env` file |
+| Linux    | Yes | Yes | None. For a SQL login use `--login` with `--password-stdin`, or a `.env` file |
 
 ### macOS: SQL Server via Docker
 

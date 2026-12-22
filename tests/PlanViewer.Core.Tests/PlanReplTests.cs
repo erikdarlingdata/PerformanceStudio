@@ -67,4 +67,45 @@ public sealed class PlanReplTests
         Assert.Equal(0, closed.ExitCode);
         Assert.Empty(catalog.GetAllSessions());
     }
+
+    [Fact]
+    public async Task Open_APlanOverTheWholeBudgetByItself_AnswersPlanTooLarge()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var path = Path.Combine(Path.GetTempPath(), $"repl-too-large-{Guid.NewGuid():N}.sqlplan");
+        try
+        {
+            await File.WriteAllTextAsync(path, PlanResourceBudgetTests.PlanXmlOverTheWholeBudget(), cancellationToken);
+            await using var host = ReplTestHost.Create(PlanReplApp.Create);
+            await using var session = await host.OpenSessionAsync(cancellationToken: cancellationToken);
+
+            var execution = await session.RunCommandAsync($"plan open \"{path}\" --json --no-logo", cancellationToken);
+
+            Assert.NotEqual(0, execution.ExitCode);
+            Assert.Contains("plan_too_large", execution.OutputText, StringComparison.Ordinal);
+            Assert.DoesNotContain("session_limit", execution.OutputText, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task Open_WhenOtherPlansFillTheBudget_AnswersSessionLimit()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var catalog = new InMemoryPlanCatalog();
+        using var others = PlanResourceBudget.ForCatalog(catalog)
+            .ReserveRetainedEstimate(PlanResourceBudget.DefaultMaxEstimatedRetainedBytes);
+        await using var host = ReplTestHost.Create(() => PlanReplApp.Create(catalog));
+        await using var session = await host.OpenSessionAsync(cancellationToken: cancellationToken);
+        var path = Path.GetFullPath(Path.Combine("Plans", "row_goal_plan.sqlplan"));
+
+        var execution = await session.RunCommandAsync($"plan open \"{path}\" --json --no-logo", cancellationToken);
+
+        Assert.NotEqual(0, execution.ExitCode);
+        Assert.Contains("session_limit", execution.OutputText, StringComparison.Ordinal);
+        Assert.DoesNotContain("plan_too_large", execution.OutputText, StringComparison.Ordinal);
+    }
 }
