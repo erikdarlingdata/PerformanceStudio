@@ -556,7 +556,7 @@ public partial class PlanViewerControl : UserControl
     /// (or a History control opened from one) rather than the session's toolbar — null for every
     /// other plan tab, whose database is in <see cref="Origin"/>. A grid's picker is
     /// independent of the toolbar's, so a plan pulled from one can be sitting on a different
-    /// database than DatabaseBox shows (E1). Copy Repro names this database first; Get Actual Plan
+    /// database than DatabaseBox shows (E1). Copy Repro names this database first; Run Repro
     /// runs on <see cref="Origin"/>, and reads this only for a tab without one. Set once, in
     /// QuerySessionControl.AddPlanTab, from the grid's <c>Database</c> at the moment the plan was
     /// opened — not kept in sync with the grid afterward, the same way <see cref="ConnectionString"/>

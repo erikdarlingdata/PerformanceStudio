@@ -165,7 +165,7 @@ public class TruncatedStatementTextTests
 
         Assert.Equal(CapturedLongQuery, Assert.Single(result.Statements).StatementText);
 
-        // The reported symptom, end to end: the Advice for Humans text carries the whole query.
+        // The reported symptom, end to end: the Human Advice text carries the whole query.
         Assert.Contains(CapturedLongQuery, TextFormatter.Format(result));
     }
 

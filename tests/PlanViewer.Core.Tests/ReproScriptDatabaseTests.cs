@@ -12,7 +12,7 @@ using CorePlanSession = PlanViewer.Core.Models.PlanSession;
 namespace PlanViewer.Core.Tests;
 
 /// <summary>
-/// #810: repro scripts and Get Actual Plan use the database the plan came from, and get_repro_script
+/// #810: repro scripts and Run Repro use the database the plan came from, and get_repro_script
 /// covers every statement of a plan.
 /// </summary>
 public class ReproScriptDatabaseTests

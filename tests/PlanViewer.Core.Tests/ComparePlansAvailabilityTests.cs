@@ -110,7 +110,7 @@ public class ComparePlansAvailabilityTests
     }
 
     /// <summary>
-    /// Get Actual Plan on a window-level plan tab, which produces its plan the same way an executed
+    /// Run Repro on a window-level plan tab, which produces its plan the same way an executed
     /// query does — into a tab that has been showing a spinner since the query was sent, and so is
     /// not an addition to anything.
     /// </summary>

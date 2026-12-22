@@ -12,7 +12,7 @@ namespace PlanViewer.Core.Tests;
 
 /// <summary>
 /// A query session asks the plan's own server whether it can <c>USE</c> another database (#1019):
-/// for a capture, for Get Actual Plan, for Copy Repro and for the MCP repro script, also after
+/// for a capture, for Run Repro, for Copy Repro and for the MCP repro script, also after
 /// the toolbar has moved to another server.
 /// </summary>
 public partial class SessionPlanOriginTests

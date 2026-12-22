@@ -197,7 +197,7 @@ public class SqlBatchSplitterTests
 
     /// <summary>
     /// The capture executors are the one place every path goes through: the app's Execute and
-    /// estimated plan, a selection, Execute from Cursor, Get Actual Plan, and the CLI. What they
+    /// estimated plan, a selection, Execute from Cursor, Run Repro, and the CLI. What they
     /// would send is pinned here without a server.
     /// </summary>
     [Fact]

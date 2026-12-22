@@ -44,7 +44,7 @@ public class PlanDatabaseContextTests
 
     /// <summary>
     /// A plan picked in a History control opens against the History control's database, the way a
-    /// plan picked in the grid does: Get Actual Plan and the schema lookups follow it, not the toolbar.
+    /// plan picked in the grid does: Run Repro and the schema lookups follow it, not the toolbar.
     /// </summary>
     [Fact]
     public void AHistoryPlanOpensAgainstTheHistoryControlsDatabase()

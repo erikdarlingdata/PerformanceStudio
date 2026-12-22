@@ -318,7 +318,7 @@ public partial class QuerySessionControl : UserControl
     internal void OnQueryStorePlansSelected(object? sender, List<QueryStorePlan> plans)
     {
         /* The grid has its own database picker, independent of the toolbar's (E1) — remembered
-           here, off the sender, so Get Actual Plan can later run a plan from this batch back
+           here, off the sender, so Run Repro can later run a plan from this batch back
            against the database it actually came from rather than whatever the toolbar shows. */
         var grid = sender as QueryStoreGridControl;
         var sourceDatabase = grid?.Database;

@@ -53,7 +53,7 @@ public static class ResultMapper
         }
 
         /* #502 follow-up: the plan's own copy of the statement stops at SQL Server's 4,000-character
-           showplan cap, and every advice surface — Advice for Humans, Advice for Robots, the MCP
+           showplan cap, and every advice surface — Human Advice, Robot Advice, the MCP
            tools — reads its statement text from this mapping, so this is where the query the session
            actually ran goes back in. */
         var recoveredFullText = RecoveredStatementText(statements, capturedQueryText);

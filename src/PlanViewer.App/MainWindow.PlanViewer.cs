@@ -49,7 +49,7 @@ public partial class MainWindow : Window
     /// <summary>
     /// Wraps a loaded plan in the toolbar a window-level plan tab shows above it.
     ///
-    /// <para>Internal so a test can reproduce what Get Actual Plan does to a file tab — build this
+    /// <para>Internal so a test can reproduce what Run Repro does to a file tab — build this
     /// and assign it over a tab that was holding a spinner — without executing anything (#447).</para>
     /// </summary>
     internal DockPanel CreatePlanTabContent(PlanViewerControl viewer)
@@ -345,7 +345,7 @@ public partial class MainWindow : Window
     /// </summary>
     private async Task OpenQueryStoreForPlanAsync(PlanViewerControl viewer)
     {
-        // The plan's own database is the default, as it is for Get Actual Plan.
+        // The plan's own database is the default, as it is for Run Repro.
         var planDatabase = viewer.SourceDatabase ?? PlanDatabase.Find(viewer.RawXml).Name;
         var dialog = new Dialogs.ConnectionDialog(
             viewer.PlanCredentials ?? _credentialService, _connectionStore, planDatabase,
@@ -500,7 +500,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// What the Get Actual Plan confirmation says the query will run against: always the database,
+    /// What the Run Repro confirmation says the query will run against: always the database,
     /// and the plan's own when that is a different one.
     /// </summary>
     internal static string GetActualPlanTarget(string server, string? database, string? planDatabase)
