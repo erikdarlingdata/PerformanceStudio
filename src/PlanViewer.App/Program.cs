@@ -175,8 +175,8 @@ class Program
         {
             /* The slot cannot be used — on Windows an ACL mismatch on the mutex name or a
                restrictive sandbox, elsewhere a run folder that is not this user's own (see
-               SingleInstance.UserFolder), a lock file that cannot be opened, or file locking
-               turned off. Claiming ownership is the conservative answer: this instance runs
+               SingleInstance.UserFolder), a lock file that cannot be opened, a file system that
+               refuses the lock, or file locking turned off. Claiming ownership is the conservative answer: this instance runs
                fully, which is exactly the pre-#489 behavior for every launch.
 
                Said out loud rather than swallowed, because the degradation is otherwise
@@ -192,8 +192,9 @@ class Program
             return true;
         }
 
-        /* The slot can work where the pipe cannot: a socket path has far less room than a file
-           path. A second launch then cannot hand its work over and runs fully, so say why. */
+        /* The slot can work where the pipe cannot: a long settings path puts the socket under /tmp
+           (see SingleInstance.PipeAddress), and that folder may not be usable. A second launch then
+           cannot hand its work over and runs fully, so say why. */
         try
         {
             SingleInstance.PipeAddress(SingleInstance.PipeName, folder);

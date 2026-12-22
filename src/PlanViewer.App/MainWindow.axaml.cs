@@ -271,7 +271,9 @@ public partial class MainWindow : Window
                 }
             },
             SingleInstance.PipeReadLimit,
-            token), token);
+            token,
+            // Off Windows the pipe is a socket file, which can be removed under a running window.
+            socketFile: () => SingleInstance.PipeAddress(SingleInstance.PipeName)), token);
     }
 
     /// <summary>

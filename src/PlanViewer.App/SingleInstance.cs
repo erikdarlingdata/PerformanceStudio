@@ -46,7 +46,10 @@ internal static class SingleInstance
     /// SSMS extension's AppLauncher, which is why the name can never change casually. It is
     /// the whole address on Windows. Elsewhere the pipe is a socket file, see
     /// <see cref="PipeAddress"/>, and this name alone is the address of v1.34.0 and older,
-    /// see <see cref="CreateReleasedBuildClient"/>.
+    /// see <see cref="CreateReleasedBuildClient"/>. That means the released builds: nightly builds
+    /// from dev between #836 and #851 used another address there and are not covered. Off Windows,
+    /// a released one started while a newer owner runs, which takes a downgrade, hands over to a
+    /// name that nobody serves and runs as a second owner.
     /// </summary>
     internal const string PipeName = "SQLPerformanceStudio_OpenFile";
 
@@ -108,7 +111,14 @@ internal static class SingleInstance
     private static readonly TimeSpan FirstRetryDelay = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan LongestRetryDelay = TimeSpan.FromMinutes(1);
 
-    // The file names off Windows, in UserFolder(). Short, because a socket path has little room.
+    /// <summary>How often the receiver looks, off Windows, whether its socket file is still there.</summary>
+    private static readonly TimeSpan SocketCheckInterval = TimeSpan.FromMinutes(1);
+
+    // How long a server whose socket file has gone still takes a sender that had connected.
+    private static readonly TimeSpan GoneSocketGrace = TimeSpan.FromSeconds(1);
+
+    // The file names off Windows: the lock in UserFolder(), the socket there too unless its path is
+    // too long, see PipeAddress. Short, because a socket path has little room.
     private const string SocketFileName = "pipe";
     private const string LockFileName = "lock";
 
@@ -126,6 +136,9 @@ internal static class SingleInstance
     /// mutex cannot be the slot there: .NET 10 builds the folder for it from <c>XDG_RUNTIME_DIR</c>
     /// or <c>HOME</c> on Linux and from <c>TMPDIR</c> on macOS, so two sessions of one user can get
     /// two slots. A killed owner does not keep the lock, because the kernel drops it.</para>
+    ///
+    /// <para>A file system can refuse locks, and then this throws, see the second lock call below.
+    /// One that accepts the call without enforcing it cannot be told apart.</para>
     ///
     /// <para>v1.34.0 and older hold only the named mutex there, so it is claimed as well, and the
     /// caller is the owner only when both are free. That second claim is needed only while one of
@@ -160,16 +173,30 @@ internal static class SingleInstance
         folder ??= UserFolder();
         RequirePrivateFolder(folder);
 
+        var path = Path.Combine(folder, LockFileName);
         FileStream lockFile;
         try
         {
             // FileShare.None is an exclusive flock here. The file stays when the owner exits.
-            lockFile = new FileStream(
-                Path.Combine(folder, LockFileName), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            lockFile = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         }
         catch (IOException ex) when (ex.HResult == LockHeldError)
         {
             return null;
+        }
+
+        /* .NET ignores every failure of its own flock except "would block", so where a file system
+           refuses locks, each launch would hold an open, unlocked file. Ask again on the same
+           descriptor: it changes nothing when the lock is held already, and a second opening of the
+           file would prove nothing, since on NFS the locks of one process never conflict. */
+        var error = (takeLock ?? TakeLock)(lockFile.SafeFileHandle);
+        if (error != 0)
+        {
+            lockFile.Dispose();
+            if (error == LockHeldError)
+                return null;
+
+            throw new IOException($"the file system refused the lock on {path} (error {error})");
         }
 
         Mutex? releasedBuildMutex = null;
@@ -253,10 +280,11 @@ internal static class SingleInstance
     }
 
     /// <summary>
-    /// The folder, off Windows, for the pipe's socket and the slot's lock file: <c>run</c> in the
+    /// The folder, off Windows, for the slot's lock file and the pipe's socket: <c>run</c> in the
     /// app's settings folder. Two instances conflict over the settings files, so the slot is beside
     /// them. Every session of one user with those settings gets the same one, whatever its
-    /// <c>TMPDIR</c> or <c>XDG_RUNTIME_DIR</c> says, and no age cleaner empties it.
+    /// <c>TMPDIR</c> or <c>XDG_RUNTIME_DIR</c> says, and no age cleaner empties it. Only a socket
+    /// whose path would be too long here goes elsewhere, see <see cref="PipeAddress"/>.
     /// </summary>
     internal static string UserFolder()
     {
@@ -301,9 +329,10 @@ internal static class SingleInstance
     ///
     /// <para>Windows takes <paramref name="pipeName"/> as it is. Elsewhere the pipe is a socket
     /// file in <paramref name="folder"/> (<see cref="UserFolder"/> when null), so there the folder
-    /// and not the name tells two pipes apart. This throws <see cref="IOException"/> when the
-    /// folder cannot be used, or when the socket's path is too long for the system. The folder is
-    /// checked on every call, so for every server and client.</para>
+    /// and not the name tells two pipes apart. A socket path has little room, so when it does not
+    /// fit there, both ends use <see cref="ShortSocketFolder"/> instead. This is the one place
+    /// that chooses. It throws <see cref="IOException"/> when a folder cannot be used. The folders
+    /// are checked on every call, so for every server and client.</para>
     /// </summary>
     internal static string PipeAddress(string pipeName, string? folder = null)
     {
@@ -316,15 +345,21 @@ internal static class SingleInstance
         // The size of sun_path, which also holds the terminating zero.
         var room = OperatingSystem.IsLinux() ? 108 : 104;
         var address = Path.Combine(folder, SocketFileName);
-        if (Encoding.UTF8.GetByteCount(address) >= room)
-            throw new IOException($"{address} is too long for a socket path, which can have {room - 1} bytes");
+        if (Encoding.UTF8.GetByteCount(address) < room)
+            return address;
 
-        return address;
+        var shortFolder = ShortSocketFolder(folder);
+        // The per-user folder first: /tmp is shared, so it has to be this user's own before anything goes in.
+        RequirePrivateFolder(Path.GetDirectoryName(shortFolder)!);
+        RequirePrivateFolder(shortFolder);
+        return Path.Combine(shortFolder, SocketFileName);
     }
 
     /// <summary>
     /// The folder for the socket when its path beside the lock file in <paramref name="folder"/>
-    /// is too long: <c>/tmp/SQLPerformanceStudio-uid/hash</c>.
+    /// is too long: <c>/tmp/SQLPerformanceStudio-uid/hash</c>. It comes from the user id and that
+    /// folder alone, never from <c>TMPDIR</c> or <c>XDG_RUNTIME_DIR</c>, so every session of one
+    /// user finds the same socket. It only names the folder.
     /// </summary>
     internal static string ShortSocketFolder(string folder)
     {
@@ -373,6 +408,12 @@ internal static class SingleInstance
     /// does not mend by itself. On Windows it stays at a second, so that a second window takes the
     /// pipe soon after its owner exits. It waits with <paramref name="delay"/>, which is
     /// <see cref="Task.Delay(TimeSpan, CancellationToken)"/> when null.</para>
+    ///
+    /// <para>Off Windows, <paramref name="socketFile"/> names the server's socket. A cleaner can
+    /// remove that file, and so can another full instance when it exits, while the server goes on
+    /// listening where nobody can reach it. So while it waits for a sender, the loop looks every
+    /// <paramref name="socketCheck"/> (<see cref="SocketCheckInterval"/> when null) whether the file
+    /// is there, and makes a new server when it is not.</para>
     /// </summary>
     internal static async Task ListenAsync(
         Func<NamedPipeServerStream> createServer,
@@ -392,7 +433,9 @@ internal static class SingleInstance
             {
                 using var server = createServer();
 
-                await server.WaitForConnectionAsync(cancellationToken);
+                var watched = OperatingSystem.IsWindows() ? null : socketFile?.Invoke();
+                if (!await WaitForSenderAsync(server, watched, socketCheck ?? SocketCheckInterval, cancellationToken))
+                    continue;
                 retryDelay = FirstRetryDelay;
 
                 using var reader = new StreamReader(server);
@@ -416,6 +459,52 @@ internal static class SingleInstance
                 if (!OperatingSystem.IsWindows())
                     retryDelay = TimeSpan.FromTicks(Math.Min(retryDelay.Ticks * 2, LongestRetryDelay.Ticks));
             }
+        }
+    }
+
+    /// <summary>
+    /// Waits for a sender to connect. With a <paramref name="socketFile"/> it looks every
+    /// <paramref name="every"/> whether that file is still there, and answers false when it is not,
+    /// since no new sender can then reach this server.
+    /// </summary>
+    private static async Task<bool> WaitForSenderAsync(
+        NamedPipeServerStream server, string? socketFile, TimeSpan every, CancellationToken cancellationToken)
+    {
+        if (socketFile == null)
+        {
+            await server.WaitForConnectionAsync(cancellationToken);
+            return true;
+        }
+
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var connection = server.WaitForConnectionAsync(stop.Token);
+        try
+        {
+            while (await Task.WhenAny(connection, Task.Delay(every, stop.Token)) != connection
+                && !cancellationToken.IsCancellationRequested)
+            {
+                if (File.Exists(socketFile))
+                    continue;
+
+                /* A sender that connected before the file went may still be waiting to be taken,
+                   and closing the server now would lose its line. No other can connect. */
+                if (await Task.WhenAny(connection, Task.Delay(GoneSocketGrace, stop.Token)) != connection)
+                    await stop.CancelAsync();
+                break;
+            }
+
+            // Takes a connection that arrived in spite of the cancel.
+            await connection;
+            return true;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+        finally
+        {
+            // Ends the pause that is still running.
+            await stop.CancelAsync();
         }
     }
 
