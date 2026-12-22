@@ -563,7 +563,14 @@ public static partial class SchemaQueryService
         Func<string?, string, Task<Func<string, DbCommand>>> openBase, CancellationToken ct)
     {
         var header = DdlScripter.SynonymMessage(synonym, baseObject);
-        var parts = (await ReadSetsAsync(createCommand, SynonymBaseQuery, ct))[0][0];
+        var rows = (await ReadSetsAsync(createCommand, SynonymBaseQuery, ct))[0];
+        if (rows.Count == 0)
+        {
+            return header + Environment.NewLine
+                + "-- The synonym was dropped while it was being read, so no indexes are shown.";
+        }
+
+        var parts = rows[0];
         if (parts.Text("server_name") != null || parts.Text("object_name") is not { } name)
             return header + Environment.NewLine + "-- Its indexes are on another server, which is not read.";
 
@@ -572,9 +579,24 @@ public static partial class SchemaQueryService
         var baseName = new TableName(database, schema, name);
         var lookupName = schema == null ? QuoteName(name) : LookupName(schema, name);
 
-        // A base object is never a synonym, so there is no base to open from there.
-        var script = TempTableAnswer(baseName)
-            ?? await ReadIndexScriptAsync(await openBase(database, lookupName), baseName, ct);
+        var script = TempTableAnswer(baseName);
+        if (script == null)
+        {
+            Func<string, DbCommand> baseCommands;
+            try
+            {
+                baseCommands = await openBase(database, lookupName);
+            }
+            catch (DbException ex) when (!ct.IsCancellationRequested)
+            {
+                // No access to that database, or no such database: a synonym may name either.
+                return header + Environment.NewLine + "-- Its indexes are in a database that could not be opened: "
+                    + ex.Message.ReplaceLineEndings(" ");
+            }
+
+            // A base object is never a synonym, so there is no base to open from there.
+            script = await ReadIndexScriptAsync(baseCommands, baseName, ct);
+        }
 
         return header + Environment.NewLine + Environment.NewLine + script;
     }

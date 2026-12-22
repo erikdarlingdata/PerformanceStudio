@@ -80,6 +80,38 @@ public class SchemaIndexScriptTests
         Assert.Contains("CREATE NONCLUSTERED INDEX [IX_T_A]", script);
     }
 
+    [Fact]
+    public async Task ASynonymDroppedBetweenTheReadsSaysSo()
+    {
+        var synonym = new FakeSqlServer("16.00.4000") { NoIndexes = true, ObjectType = "SN", SynonymDropped = true };
+
+        var script = await SchemaQueryService.ReadIndexScriptAsync(
+            Commands(synonym), Table, TestContext.Current.CancellationToken,
+            (_, _) => throw new InvalidOperationException("there is no base to open"));
+
+        Assert.Contains("was dropped while it was being read", script);
+    }
+
+    [Fact]
+    public async Task ABaseDatabaseThatCannotBeOpenedKeepsTheSynonymLine()
+    {
+        var synonym = new FakeSqlServer("16.00.4000")
+        {
+            NoIndexes = true,
+            ObjectType = "SN",
+            SynonymBase = ("other", "dbo", "u"),
+        };
+
+        var script = await SchemaQueryService.ReadIndexScriptAsync(
+            Commands(synonym), Table, TestContext.Current.CancellationToken,
+            (_, _) => Task.FromException<Func<string, DbCommand>>(new Refused("Cannot open database.\r\nLogin failed.")));
+
+        Assert.StartsWith("-- dbo.t is a synonym for [base].", script);
+        Assert.Contains("could not be opened: Cannot open database. Login failed.", script);
+    }
+
+    private sealed class Refused(string message) : DbException(message);
+
     /// <summary>Whether the object is there is asked only when no index came back.</summary>
     [Fact]
     public async Task IndexesThatAreFoundCostNoExtraRead()
