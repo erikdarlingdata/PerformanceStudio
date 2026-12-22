@@ -192,17 +192,29 @@ public partial class QueryStoreGridControl : UserControl
         if (waitProfileCol != null)
             waitProfileCol.IsVisible = !collapsed;
 
-        if (!collapsed && _waitStatsSupported && _slicerStartUtc.HasValue && _slicerEndUtc.HasValue)
+        /* Only with a slicer on screen: after a database switch it is empty until the next fetch,
+           and the range kept for that fetch is not yet this database's. */
+        if (!collapsed && _waitStatsSupported && TimeRangeSlicer.SelectionStart != null
+            && _slicerStartUtc.HasValue && _slicerEndUtc.HasValue)
         {
             // Re-fetch wait stats when expanding — reuse the shared CTS
-            var ct = _fetchCts?.Token ?? CancellationToken.None;
+            var ct = _fetchCts.Token;
             _ = FetchWaitStatsAsync(_slicerStartUtc.Value, _slicerEndUtc.Value, ct);
         }
     }
 
     private void WaitStatsChevron_Click(object? sender, RoutedEventArgs e)
     {
-        if (WaitStatsProfile.IsCollapsed)
+        _waitPanelClosedByUser = !WaitStatsProfile.IsCollapsed;
+        SetWaitPanelOpen(!_waitPanelClosedByUser);
+    }
+
+    /// <summary>The user closed the panel, which a switch to another database must not undo.</summary>
+    private bool _waitPanelClosedByUser;
+
+    private void SetWaitPanelOpen(bool open)
+    {
+        if (open)
         {
             WaitStatsProfile.Expand();
             WaitStatsChevronButton.Content = "»";
@@ -216,6 +228,20 @@ public partial class QueryStoreGridControl : UserControl
             SlicerRow.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
             SlicerRow.ColumnDefinitions[2].Width = new GridLength(0);
         }
+    }
+
+    /// <summary>
+    /// Shows or hides the wait panel, its chevron and the wait column for the database shown:
+    /// all of them hidden where wait stats are not captured.
+    /// </summary>
+    private void ShowWaitStatsSupport()
+    {
+        WaitStatsChevronButton.IsVisible = _waitStatsSupported;
+        WaitStatsSplitter.IsVisible = _waitStatsSupported;
+        // Opening or closing the panel sets the column through OnWaitStatsCollapsedChanged.
+        SetWaitPanelOpen(_waitStatsSupported && !_waitPanelClosedByUser);
+        if (!_waitStatsSupported)
+            SlicerRow.ColumnDefinitions[0].Width = new GridLength(2, GridUnitType.Star);
     }
 
     private void WaitModeToggle_Click(object? sender, RoutedEventArgs e)
