@@ -584,6 +584,9 @@ public static partial class DdlScripter
             if (index.IsDisabled)
             {
                 _notes.Add($"{(index.IsPrimaryKey ? "Primary key" : "Unique constraint")} {name} is disabled");
+                // The catalog keeps no partition row for a disabled nonclustered index.
+                if (index.Partitions.Count == 0)
+                    _notScripted.Add($"the compression of {name}, because the catalog keeps none for a disabled index");
                 _disables.Add($"ALTER INDEX {BracketName(name)} ON {_tableName} DISABLE;");
             }
         }

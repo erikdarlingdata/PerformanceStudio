@@ -217,6 +217,45 @@ public class IndexScriptTests
         Assert.Contains("-- Not scripted: extended properties of a DROP TABLE x\n", script);
     }
 
+    /// <summary>
+    /// A statement with no compression option must not be read as "not compressed" when the
+    /// catalog gave no row to say so.
+    /// </summary>
+    [Theory]
+    [InlineData("NONCLUSTERED", null, true, "the catalog keeps none for this disabled index")]
+    [InlineData("XML", 1, true, "the catalog keeps none for this disabled index")]
+    [InlineData("XML", 0, false, "it could not be read")]
+    [InlineData("SPATIAL", null, false, "it could not be read")]
+    public void CompressionThatWasNotReadIsNamed(string type, int? xmlType, bool disabled, string why)
+    {
+        var script = Script(Index(type: type, xmlType: xmlType, disabled: disabled,
+            xmlSecondary: "PATH", xmlPrimary: "px", tessellation: "GEOMETRY_GRID"));
+
+        Assert.Contains($"-- Not scripted: the compression of ix, because {why}\nCREATE ", script);
+    }
+
+    [Theory]
+    [InlineData("NONCLUSTERED", false)]
+    [InlineData("XML", true)]
+    [InlineData("SPATIAL", true)]
+    public void CompressionThatWasReadOrCannotBeSetGetsNoComment(string type, bool read)
+    {
+        var script = Script(Index(type: type, xmlType: 0, tessellation: "GEOMETRY_GRID",
+            partitions: read ? [new(1, "NONE", false)] : null));
+
+        Assert.DoesNotContain("the compression of", script);
+    }
+
+    /// <summary>A spatial index takes its partitioning from the table, and reports no column.</summary>
+    [Fact]
+    public void ASpatialIndexOnAPartitionedTableGetsNoOnClause()
+    {
+        var statements = Statements(Index(type: "SPATIAL", keys: "[g]", tessellation: "GEOMETRY_GRID", scheme: "ps"));
+
+        Assert.StartsWith("CREATE SPATIAL INDEX [ix]", statements);
+        Assert.DoesNotContain(" ON [ps]", statements);
+    }
+
     [Fact]
     public void AGraphTablesOwnIndexIsNamedAndNotCreated()
     {
