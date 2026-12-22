@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
@@ -171,6 +172,7 @@ public partial class QuerySessionControl : UserControl
 
         var tab = new TabItem { Header = header, Content = editor };
         closeBtn.Tag = tab;
+        AutomationProperties.SetName(closeBtn, "Close tab");
         closeBtn.Click += (s, _) =>
         {
             if (s is Button btn && btn.Tag is TabItem t)

@@ -38,7 +38,9 @@ public class TabNameTests
             try
             {
                 var path = Path.Combine(directory.FullName, "saved.sql");
-                Assert.True(window.SaveQueryAskingAsync(tab, session, path).GetAwaiter().GetResult());
+                var save = window.SaveQueryAskingAsync(tab, session, path);
+                Assert.True(save.IsCompleted, "a question is open");
+                Assert.True(save.GetAwaiter().GetResult());
                 Dispatcher.UIThread.RunJobs();
 
                 Assert.Equal(Label(tab).Text, NameOf(tab));
@@ -92,6 +94,29 @@ public class TabNameTests
         });
     }
 
+    [Fact]
+    public void TheCloseButtonAndTheRenameBoxOfATabSayWhatTheyAre()
+    {
+        WithSession((window, session) =>
+        {
+            SessionHarness.OpenPlanDocuments(session);
+            session.AddSchemaTab("Indexes on dbo.t", "select 1;", isSql: true);
+            session.AddHistorySubTab("History: 0xABC", SessionHarness.NewHistory());
+            Dispatcher.UIThread.RunJobs();
+            var windowTab = (TabItem)window.FindControl<TabControl>("MainTabControl")!.SelectedItem!;
+            var documents = SessionHarness.Documents(session);
+
+            foreach (var tab in documents.Prepend(windowTab))
+            {
+                var close = ((StackPanel)tab.Header!).Children.OfType<Button>().Last();
+                Assert.Equal("Close tab", ControlAutomationPeer.CreatePeerForElement(close).GetName());
+            }
+
+            foreach (var tab in new[] { windowTab, documents[0] })
+                Assert.Equal("Tab name", ControlAutomationPeer.CreatePeerForElement(OpenRename(tab)).GetName());
+        });
+    }
+
     private static TextBlock Label(TabItem tab) =>
         ((StackPanel)tab.Header!).Children.OfType<TextBlock>().First();
 
@@ -100,11 +125,7 @@ public class TabNameTests
     /// <summary>Renames a tab the way its menu does: the box takes the text, and Enter keeps it.</summary>
     private static void Rename(TabItem tab, string name)
     {
-        var header = (StackPanel)tab.Header!;
-        header.ContextMenu!.Items.OfType<MenuItem>().Single(item => item.Header as string == "Rename Tab")
-            .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-        Dispatcher.UIThread.RunJobs();
-        var box = header.Children.OfType<TextBox>().Single();
+        var box = OpenRename(tab);
         box.Text = name;
         box.RaiseEvent(new Avalonia.Input.KeyEventArgs
         {
@@ -112,6 +133,15 @@ public class TabNameTests
             Key = Avalonia.Input.Key.Enter,
         });
         Dispatcher.UIThread.RunJobs();
+    }
+
+    private static TextBox OpenRename(TabItem tab)
+    {
+        var header = (StackPanel)tab.Header!;
+        header.ContextMenu!.Items.OfType<MenuItem>().Single(item => item.Header as string == "Rename Tab")
+            .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+        return header.Children.OfType<TextBox>().Single();
     }
 
     private static void WithSession(Action<MainWindow, QuerySessionControl> body) =>

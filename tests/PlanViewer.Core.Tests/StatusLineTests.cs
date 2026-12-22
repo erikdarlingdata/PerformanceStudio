@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -152,10 +151,6 @@ public class StatusLineTests
                 new ServerUtcOffset(),
                 initialDatabase: "A",
                 databases: new List<string> { "A" });
-            typeof(QueryStoreGridControl)
-                .GetField("_connectionString", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(grid, "this is not a connection string");
-            Dispatcher.UIThread.RunJobs();
             var window = new Window { Content = grid, Width = 1280, Height = 700 };
             window.Show();
             try
@@ -173,12 +168,14 @@ public class StatusLineTests
                 Assert.Equal(message, text.Text);
                 var at = line.TranslatePoint(default, grid)!.Value;
                 Assert.Equal(grid.Bounds.Height, at.Y + line.Bounds.Height, 1.0);
+                Assert.True(text.Focus(), "the text cannot be selected");
 
                 status.Text = "Cancelled.";
                 Settle(window);
 
                 Assert.True(status.IsVisible);
                 Assert.False(line.IsVisible);
+                Assert.Same(grid, window.FocusManager!.GetFocusedElement());
             }
             finally
             {
@@ -221,11 +218,13 @@ public class StatusLineTests
                 Settle(window);
                 Assert.True(line.IsVisible);
 
+                Assert.True(text.Focus(), "the text cannot be selected");
                 window.Width = 2400;
                 Settle(window);
 
                 Assert.True(status.IsVisible);
                 Assert.False(line.IsVisible);
+                Assert.Same(history, window.FocusManager!.GetFocusedElement());
             }
             finally
             {

@@ -182,7 +182,7 @@ public partial class QuerySessionControl : UserControl
         _sessionCredentials = credentialService;
         _connectionStore = connectionStore;
         InitializeComponent();
-        LongStatus.Follow(StatusText, slot: null, () => RefocusAfter(held: true));
+        LongStatus.Follow(StatusText, slot: null, FocusShown);
 
         /* Icon adoption for the XAML-declared toolbar. Set here rather than in the XAML
            because a bare PathIcon's stock theme overrides the inherited foreground;

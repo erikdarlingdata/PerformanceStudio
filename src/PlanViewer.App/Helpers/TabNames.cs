@@ -14,18 +14,20 @@ internal static class TabNames
     /// <param name="header">The header's label. A rename or a save writes it, and the name follows.</param>
     /// <param name="unsaved">Whether the header marks the tab as unsaved, which it does with a dot
     /// that says nothing. The name says it in words.</param>
-    /// <returns>Names the tab again, for when the answer to <paramref name="unsaved"/> changes.</returns>
-    public static Action Follow(TabItem tab, TextBlock header, Func<bool>? unsaved = null)
+    /// <returns>Names the tab again, given whether it is unsaved, for when that changes.</returns>
+    public static Action<bool> Follow(TabItem tab, TextBlock header, Func<bool>? unsaved = null)
     {
-        void Name() => AutomationProperties.SetName(tab,
-            unsaved?.Invoke() == true ? $"{header.Text}, unsaved" : header.Text);
+        void Name(bool marked) => AutomationProperties.SetName(tab,
+            marked ? $"{header.Text}, unsaved" : header.Text);
+
+        void Ask() => Name(unsaved?.Invoke() == true);
 
         header.PropertyChanged += (_, e) =>
         {
             if (e.Property == TextBlock.TextProperty)
-                Name();
+                Ask();
         };
-        Name();
+        Ask();
         return Name;
     }
 }

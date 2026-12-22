@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
@@ -91,6 +92,7 @@ public partial class MainWindow : Window
 
         var tab = new TabItem { Header = header, Content = content };
         closeBtn.Tag = tab;
+        AutomationProperties.SetName(closeBtn, "Close tab");
         closeBtn.Click += CloseTab_Click;
         var nameTab = TabNames.Follow(tab, headerText, () => HasUnsavedChanges(tab));
 
@@ -108,8 +110,10 @@ public partial class MainWindow : Window
                The pointer handlers below live and die with the button itself. */
             EventHandler refreshOnDirtyChange = (_, _) =>
             {
-                RefreshCloseGlyph();
-                nameTab();
+                // Read once: it compares the whole text, and this runs on every key press.
+                var dirty = querySession.IsDirty;
+                closeBtn.Content = CloseButtonGlyph(dirty, closeBtn.IsPointerOver);
+                nameTab(dirty);
             };
             querySession.DirtyStateChanged += refreshOnDirtyChange;
             _tabDirtyGlyphUnhooks.Add(tab, () => querySession.DirtyStateChanged -= refreshOnDirtyChange);
@@ -490,6 +494,7 @@ public partial class MainWindow : Window
 
         // Hide the text, show the textbox
         headerText.IsVisible = false;
+        AutomationProperties.SetName(textBox, "Tab name");
         header.Children.Insert(0, textBox);
         textBox.Focus();
         textBox.SelectAll();

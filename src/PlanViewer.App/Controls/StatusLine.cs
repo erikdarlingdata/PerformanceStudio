@@ -1,10 +1,13 @@
 using System;
 using System.Globalization;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
+using Avalonia.Threading;
+using PlanViewer.App.Helpers;
 
 namespace PlanViewer.App.Controls;
 
@@ -32,6 +35,8 @@ public sealed class StatusLine : Border
     public StatusLine()
     {
         IsVisible = false;
+        // The status it takes over from is hidden, so a screen reader is told of the message here.
+        AutomationProperties.SetLiveSetting(_text, AutomationLiveSetting.Polite);
         Padding = new Thickness(8, 4);
         BorderThickness = new Thickness(0, 1, 0, 0);
         this[!BackgroundProperty] = new DynamicResourceExtension("BackgroundDarkBrush");
@@ -91,7 +96,16 @@ public sealed class StatusLine : Border
         IsVisible = below;
         _status.IsVisible = !below;
 
+        // Posted: this can run inside a layout pass, and what caused it may move the focus itself.
         if (held)
+            Dispatcher.UIThread.Post(GiveFocusBack, DispatcherPriority.Loaded);
+    }
+
+    private void GiveFocusBack()
+    {
+        if (TopLevel.GetTopLevel(this) is Window window
+            && !FocusReturn.DialogUp(window)
+            && FocusReturn.IsNowhere(window))
             _leftWithFocus!();
     }
 
