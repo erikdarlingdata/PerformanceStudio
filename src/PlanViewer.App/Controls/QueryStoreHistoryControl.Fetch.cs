@@ -144,7 +144,8 @@ public partial class QueryStoreHistoryControl : UserControl
 		var totalExec = _historyData.Sum(r => r.CountExecutions);
 		var first = TimeDisplayHelper.ConvertForDisplay(_historyData.Min(r => r.IntervalStartUtc), _serverOffset);
 		var last = TimeDisplayHelper.ConvertForDisplay(_historyData.Max(r => r.IntervalStartUtc), _serverOffset);
-		return FormatHistoryStatus(_historyData.Count, planCount, totalExec, first, last);
+		// The zone is named for UTC and Server, as the time slicer names it. Local carries none.
+		return FormatHistoryStatus(_historyData.Count, planCount, totalExec, first, last) + TimeDisplayHelper.Suffix;
 	}
 
 	/// <summary>
