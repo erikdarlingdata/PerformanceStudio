@@ -11,7 +11,7 @@ public class ServerMetadata
     public string? Edition { get; set; }
     public bool IsAzure { get; set; }
 
-    // Hardware
+    // Hardware. 0 means unknown: reading it needs VIEW SERVER STATE.
     public int CpuCount { get; set; }
     public long PhysicalMemoryMB { get; set; }
 

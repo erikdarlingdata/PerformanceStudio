@@ -627,10 +627,13 @@ public class ServerContextResult
     [JsonPropertyName("is_azure")]
     public bool IsAzure { get; set; }
 
+    /* 0 means unknown (sys.dm_os_sys_info needs VIEW SERVER STATE), so the key is left out. */
     [JsonPropertyName("cpu_count")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int CpuCount { get; set; }
 
     [JsonPropertyName("physical_memory_mb")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public long PhysicalMemoryMB { get; set; }
 
     [JsonPropertyName("max_dop")]

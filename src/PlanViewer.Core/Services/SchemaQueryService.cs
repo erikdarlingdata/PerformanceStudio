@@ -72,7 +72,7 @@ public sealed class ColumnInfo
 /// </summary>
 public static class SchemaQueryService
 {
-    private const string IndexQuery = @"
+    internal const string IndexQuery = @"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 SELECT
     i.name AS index_name,
@@ -84,6 +84,9 @@ SELECT
         FROM sys.index_columns AS ic2
         JOIN sys.columns AS c ON c.object_id = ic2.object_id AND c.column_id = ic2.column_id
         WHERE ic2.object_id = i.object_id AND ic2.index_id = i.index_id AND ic2.is_included_column = 0
+        /* A partitioning column that SQL Server added to the index has key_ordinal 0 and is not
+           a key. XML and spatial index columns have key_ordinal 0 too, and stay. */
+        AND (ic2.key_ordinal > 0 OR ic2.partition_ordinal = 0)
         ORDER BY ic2.key_ordinal
         FOR XML PATH(''), TYPE
     ).value('.', 'nvarchar(max)'), 1, 2, '') AS key_columns,
