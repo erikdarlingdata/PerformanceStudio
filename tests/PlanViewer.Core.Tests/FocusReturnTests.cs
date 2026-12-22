@@ -152,6 +152,33 @@ public class FocusReturnTests
         });
     }
 
+    /// <summary>
+    /// Another window has the keyboard by then. The focus is the app's, so taking it back here
+    /// would send that window's keys to the editor.
+    /// </summary>
+    [Fact]
+    public void AWindowThatIsNotActiveTakesTheFocusBackOnlyWhenItIsAgain()
+    {
+        WithSession((window, session) =>
+        {
+            session.QueryEditor.TextArea.Focus();
+            Click(window, MenuBarItem(window, "_File"));
+            Assert.True(MainMenu(window).IsOpen);
+
+            // It closes its open menu too. Headless never raises it for a window that stays open.
+            Raise(window, "Deactivated");
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.False(MainMenu(window).IsOpen);
+            Assert.NotSame(session.QueryEditor.TextArea, Focused(window));
+
+            Raise(window, "Activated");
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Same(session.QueryEditor.TextArea, Focused(window));
+        });
+    }
+
     [Fact]
     public void AltThenEscapeGoesBackToTheEditor()
     {
@@ -310,6 +337,15 @@ public class FocusReturnTests
         {
             activated.SetValue(platform, handler);
         }
+    }
+
+    /// <summary>Raises what the platform tells a window: Activated or Deactivated.</summary>
+    private static void Raise(Window window, string platformEvent)
+    {
+        var platform = typeof(TopLevel)
+            .GetProperty("PlatformImpl", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!
+            .GetValue(window)!;
+        ((Action)platform.GetType().GetProperty(platformEvent)!.GetValue(platform)!)();
     }
 
     private static Menu MainMenu(Window window) =>
