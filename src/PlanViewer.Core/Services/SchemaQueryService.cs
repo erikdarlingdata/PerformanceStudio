@@ -73,7 +73,7 @@ public sealed class ColumnInfo
 /// <summary>
 /// Fetches schema information (indexes, columns, object definitions) from a connected SQL Server.
 /// </summary>
-public static class SchemaQueryService
+public static partial class SchemaQueryService
 {
     /* sys.dm_db_index_usage_stats needs VIEW SERVER STATE and nothing else here does, so the
        query has a second form that leaves it out and returns NULL for the four usage columns.
@@ -226,10 +226,6 @@ LEFT JOIN sys.identity_columns AS ic ON ic.object_id = c.object_id AND ic.column
 WHERE c.object_id = OBJECT_ID(@objectName)
 ORDER BY c.column_id;";
 
-    private const string ObjectDefinitionQuery = @"
-SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
-SELECT OBJECT_DEFINITION(OBJECT_ID(@objectName));";
-
     public static async Task<IReadOnlyList<IndexInfo>> FetchIndexesAsync(
         string connectionString, string objectName, string? database = null, CancellationToken ct = default)
     {
@@ -352,21 +348,6 @@ SELECT OBJECT_DEFINITION(OBJECT_ID(@objectName));";
         }
 
         return results;
-    }
-
-    public static async Task<string?> FetchObjectDefinitionAsync(
-        string connectionString, string objectName, string? database = null, CancellationToken ct = default)
-    {
-        await using var conn = new SqlConnection(ConnectionStringFor(connectionString, database));
-        await conn.OpenAsync(ct);
-
-        await using var cmd = new SqlCommand(ObjectDefinitionQuery, conn);
-        cmd.CommandTimeout = 10;
-        cmd.Parameters.AddWithValue("@objectName", objectName);
-
-        var result = await cmd.ExecuteScalarAsync(ct);
-
-        return result as string;
     }
 
     /// <summary>

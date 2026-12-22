@@ -57,15 +57,14 @@ public partial class QuerySessionControl : UserControl
                     break;
 
                 case SchemaInfoKind.TableDefinition:
-                    var columns = await SchemaQueryService.FetchColumnsAsync(_connectionString, lookupName, database);
-                    var tableIndexes = await SchemaQueryService.FetchIndexesAsync(_connectionString, lookupName, database);
-                    content = DdlScripter.FormatColumns(_contextMenuObject.ScriptName, columns, tableIndexes);
+                    content = await SchemaQueryService.FetchDefinitionScriptAsync(
+                        _connectionString, _contextMenuObject.ScriptName, lookupName, database);
                     tabLabel = $"Table — {objectName}";
                     break;
 
                 case SchemaInfoKind.ObjectDefinition:
-                    var definition = await SchemaQueryService.FetchObjectDefinitionAsync(_connectionString, lookupName, database);
-                    content = definition ?? $"-- No definition found for {objectName}";
+                    content = await SchemaQueryService.FetchDefinitionScriptAsync(
+                        _connectionString, _contextMenuObject.ScriptName, lookupName, database);
                     tabLabel = $"Definition — {objectName}";
                     break;
 
