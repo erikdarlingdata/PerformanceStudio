@@ -81,7 +81,7 @@ public class SingleInstanceSessionTests
             using var server = SingleInstance.CreatePipeServer(pipeName);
             var received = ReceiveOneLineAsync(server, cancellationToken);
 
-            using var other = SecondProcess.Start(SendRole, pipeName, otherTemp.FullName);
+            using var other = SecondProcess.Start(SendRole, pipeName, ("TMPDIR", otherTemp.FullName));
             var report = other.ReadReport();
 
             Assert.True(report.Contains("sent=True"), report);
@@ -95,6 +95,55 @@ public class SingleInstanceSessionTests
         }
     }
 
+    /// <summary>
+    /// A desktop login sets <c>XDG_RUNTIME_DIR</c>, a cron job does not, and <c>TMPDIR</c> can differ
+    /// too. The slot has to be the same one for all of them.
+    /// </summary>
+    [Fact]
+    public void ASlotHeldByAProcessWithItsOwnRuntimeAndTempFoldersIsSeen()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "needs setsid");
+        var name = UniqueMutexName();
+        var own = Directory.CreateTempSubdirectory("ps-own-");
+
+        try
+        {
+            using var other = SecondProcess.Start(
+                HoldRole, name, ("XDG_RUNTIME_DIR", own.FullName), ("TMPDIR", own.FullName));
+            var report = other.ReadReport();
+            Assert.Contains("secondary=False", report);
+
+            PlanViewer.App.Program.ClaimSlotForNewInstance(name);
+            Assert.True(
+                SingleInstance.IsSecondaryInstance,
+                $"session {CurrentSession()} did not see the slot. Other process: {report}");
+        }
+        finally
+        {
+            SingleInstance.IsSecondaryInstance = false;
+            own.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ProbeWhatTheMutexConstructorDoesWithAFolderItCannotUse()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "needs setsid");
+        var asFile = Directory.CreateTempSubdirectory("ps-probe-");
+        var noAccess = Directory.CreateTempSubdirectory("ps-probe-");
+        File.WriteAllText(Path.Combine(asFile.FullName, ".dotnet"), "");
+        Directory.CreateDirectory(Path.Combine(noAccess.FullName, ".dotnet"), UnixFileMode.None);
+        var reports = new StringBuilder();
+
+        foreach (var folder in new[] { asFile, noAccess })
+        {
+            using var other = SecondProcess.Start("probe", UniqueMutexName(), ("XDG_RUNTIME_DIR", folder.FullName));
+            reports.AppendLine(other.ReadReport());
+        }
+
+        Assert.Fail(reports.ToString());
+    }
+
     /// <summary>The other end of the tests above. Skipped unless one of them started this process.</summary>
     [Fact]
     public void RunsAsTheSecondProcess()
@@ -104,6 +153,26 @@ public class SingleInstanceSessionTests
 
         var name = Environment.GetEnvironmentVariable(NameVariable)!;
         var reportPath = Environment.GetEnvironmentVariable(ReportVariable)!;
+
+        if (role == "probe")
+        {
+            var results = new StringBuilder($"runtime={Environment.Version}");
+            for (var launch = 1; launch <= 2; launch++)
+            {
+                try
+                {
+                    var mutex = SingleInstance.CreateSlotMutex(name, out var createdNew);
+                    results.Append($" launch{launch}: createdNew={createdNew}");
+                }
+                catch (Exception ex)
+                {
+                    results.Append($" launch{launch}: {ex.GetType().Name}: {ex.Message}");
+                }
+            }
+
+            Report(reportPath, results.ToString());
+            return;
+        }
 
         if (role == HoldRole)
         {
@@ -172,7 +241,7 @@ public class SingleInstanceSessionTests
             _process.BeginErrorReadLine();
         }
 
-        public static SecondProcess Start(string role, string name, string? tempFolder = null)
+        public static SecondProcess Start(string role, string name, params (string Name, string Value)[] environment)
         {
             var reportPath = Path.Combine(Path.GetTempPath(), $"ps-second-{Guid.NewGuid():N}");
             var dotnet = Path.GetFullPath(
@@ -194,8 +263,8 @@ public class SingleInstanceSessionTests
             start.Environment[RoleVariable] = role;
             start.Environment[NameVariable] = name;
             start.Environment[ReportVariable] = reportPath;
-            if (tempFolder != null)
-                start.Environment["TMPDIR"] = tempFolder;
+            foreach (var (variable, value) in environment)
+                start.Environment[variable] = value;
 
             return new SecondProcess(start, reportPath);
         }
