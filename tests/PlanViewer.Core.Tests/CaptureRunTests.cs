@@ -1,9 +1,14 @@
+using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Data.Common;
+using System.Diagnostics.CodeAnalysis;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient;
 using PlanViewer.App.Services;
+using PlanViewer.Cli.Commands;
 using PlanViewer.Core.Services;
 
 namespace PlanViewer.Core.Tests;
@@ -113,6 +118,15 @@ public class CaptureRunTests
     [InlineData("select 1\nGO\ndelete dbo.t;", true)]
     [InlineData("exec dbo.p;", true)]
     [InlineData("select from where", true)]
+    /* A rollback does not give a sequence number back. */
+    [InlineData("select next value for dbo.s;", true)]
+    [InlineData("declare @i int = next /* a */ value\nfor dbo.s; select @i;", true)]
+    [InlineData("declare @i int; set @i = next value for dbo.s;", true)]
+    [InlineData("select 'next value for' as a from dbo.t; -- next value for", false)]
+    /* What these pass on can be anything. */
+    [InlineData("select * from openquery(s, 'exec dbo.p');", true)]
+    [InlineData("select * from openrowset('MSOLEDBSQL', 'c', 'exec dbo.p') as a;", true)]
+    [InlineData("select * from openrowset(bulk 'f', single_clob) as a;", false)]
     public void TheConfirmationSaysChangesStayUnlessTheScriptOnlyReads(string script, bool warns)
     {
         var text = RunWarning.For(script);
@@ -122,11 +136,120 @@ public class CaptureRunTests
         Assert.Contains(text, PlanViewer.App.MainWindow.GetActualPlanConfirmation("a server", script));
     }
 
+    [Fact]
+    public void ATextPastTheLengthThatIsParsedGetsTheCautiousWording()
+    {
+        var longest = "select 1;".PadRight(RunWarning.MaxParsedLength);
+
+        Assert.DoesNotContain("runs for real", RunWarning.For(longest));
+        Assert.Contains("runs for real", RunWarning.For(longest + " "));
+    }
+
+    /* ScriptDom calls itself for each level, so these need more stack than a thread has. Without
+       it the test process ends here. */
+    [Theory]
+    [InlineData("1+", "", "1")]
+    [InlineData("(", ")", "1")]
+    public void ADeepExpressionIsJudgedWithoutEndingTheApp(string open, string close, string middle)
+    {
+        var levels = 20_000;
+        var text = "select " + string.Concat(Enumerable.Repeat(open, levels)) + middle
+            + string.Concat(Enumerable.Repeat(close, levels)) + ";";
+
+        Assert.DoesNotContain("runs for real", RunWarning.For(text));
+    }
+
+    [Theory]
+    [InlineData(false, "Sales")]
+    [InlineData(true, "master")]
+    public async Task TheRunOpensItsOwnConnectionAndCountsTheOpenTransactionsOnIt(bool azure, string catalog)
+    {
+        var server = new RecordingConnection();
+        var told = 0;
+
+        var plan = await RunOn(server, azure, () => told++);
+
+        Assert.Equal(Plan, plan);
+        Assert.Equal(1, told);
+        var opened = new SqlConnectionStringBuilder(server.ConnectionString);
+        Assert.False(opened.MultipleActiveResultSets);
+        Assert.False(opened.Pooling);
+        Assert.Equal(catalog, opened.InitialCatalog);
+        Assert.Equal(
+            new[]
+            {
+                "SET STATISTICS XML ON;", "BEGIN TRAN", "SET SHOWPLAN_XML OFF;", "SET SHOWPLAN_TEXT OFF;",
+                "SET SHOWPLAN_ALL OFF;",
+                "SET PARSEONLY OFF; SET NOEXEC OFF; SET FMTONLY OFF; SET STATISTICS XML OFF;",
+                "SELECT @@TRANCOUNT;",
+            },
+            server.Sent.Skip(1));
+    }
+
+    [Theory]
+    [InlineData("SET STATISTICS XML OFF;")]
+    [InlineData("SET SHOWPLAN_XML OFF;")]
+    public async Task ASettingThatFailsDoesNotCostTheCount(string fails)
+    {
+        var told = 0;
+
+        await RunOn(new RecordingConnection(fails), azure: false, () => told++);
+
+        Assert.Equal(1, told);
+    }
+
+    [Theory]
+    [InlineData("SELECT 1\nGO\nSELECT 2\nGO\nSELECT 3", "Batch 2 of 3 failed (line 3: SELECT 2): closed. 1 batch ran before it.")]
+    [InlineData("SELECT 1\nGO\nSELECT 2", "Batch 2 of 2 failed (line 3: SELECT 2): closed. 1 batch ran before it.")]
+    public async Task AConnectionThatClosesUnderTheReaderKeepsThePlans(string script, string start)
+    {
+        var error = await Assert.ThrowsAsync<CaptureFailedException>(
+            () => Run(script, () => throw new InvalidOperationException("closed"), failOn: "SELECT 2",
+                failure: new InvalidOperationException("closed")));
+
+        Assert.Equal(Plan, error.PlanXml);
+        Assert.Equal(start + " Only changes that were already committed stay.", error.Message);
+    }
+
+    [Fact]
+    public void TheCliSaysSqlErrorForWhatTheServerSaid()
+    {
+        var sql = SqlErrors.Create(208, "Invalid object name.");
+        var batch = new BatchExecutionException(2, 2, SqlBatchSplitter.Split("SELECT 1")[0], sql);
+        Exception[] fromTheServer =
+        [
+            sql,
+            batch,
+            new CaptureFailedException("x", null, sql),
+            new CaptureFailedException("x", null, batch),
+            new SessionSetupException("USE [db];", 1, sql),
+        ];
+        Exception[] others =
+        [
+            new InvalidOperationException("closed"),
+            new CaptureFailedException("x", null, new InvalidOperationException()),
+        ];
+
+        Assert.All(fromTheServer, e => Assert.Equal($"SQL ERROR: {e.Message}", AnalyzeCommand.DescribeFailure(e)));
+        Assert.All(others, e => Assert.Equal($"ERROR: {e.Message}", AnalyzeCommand.DescribeFailure(e)));
+    }
+
+    private static Task<string?> RunOn(RecordingConnection server, bool azure, Action rolledBack) =>
+        ActualPlanExecutor.ExecuteOnAsync(
+            text =>
+            {
+                server.ConnectionString = text;
+                return server;
+            },
+            "Server=x;Initial Catalog=master;Integrated Security=true;MultipleActiveResultSets=true",
+            "Sales", "BEGIN TRAN", planXml: null, isolationLevel: null, azure, timeoutSeconds: 0,
+            TestContext.Current.CancellationToken, rolledBack);
+
     /* The server is the delegates: every batch that runs hands back one plan, and the run of the
        batch holding failOn that is number failAt throws instead. */
     private static Task<string?> Run(string script, System.Func<Task<int?>> open,
         System.Action? rolledBack = null, string? failOn = null, int failAt = 1,
-        CancellationTokenSource? cancel = null)
+        CancellationTokenSource? cancel = null, Exception? failure = null)
     {
         var batches = ActualPlanExecutor.BuildBatchScripts(script, "db", null, null, false, out var settings);
         var seen = 0;
@@ -139,7 +262,7 @@ public class CaptureRunTests
                 if (failOn != null && text.Contains(failOn, System.StringComparison.Ordinal) && ++seen == failAt)
                 {
                     cancel?.Cancel();
-                    throw new ServerError();
+                    throw failure ?? new ServerError();
                 }
 
                 if (plans is { Count: 0 }) plans.Add(Plan);
@@ -151,4 +274,68 @@ public class CaptureRunTests
     }
 
     private sealed class ServerError() : DbException("the server said no");
+
+    /* Records what a run sends. A batch answers with one plan, the count with one transaction,
+       and the statement that is <paramref name="fails"/> with an error. */
+    private sealed class RecordingConnection(string? fails = null) : DbConnection
+    {
+        public List<string> Sent { get; } = new();
+
+        [AllowNull]
+        public override string ConnectionString { get; set; } = "";
+        public override string Database => "db";
+        public override string DataSource => "fake";
+        public override string ServerVersion => "16.0";
+        public override ConnectionState State => ConnectionState.Open;
+        public override void ChangeDatabase(string databaseName) => throw new NotSupportedException();
+        public override void Close() { }
+        public override void Open() { }
+        protected override DbTransaction BeginDbTransaction(IsolationLevel isolationLevel) =>
+            throw new NotSupportedException();
+        protected override DbCommand CreateDbCommand() => new Command(this);
+
+        private void Send(string text)
+        {
+            Sent.Add(text);
+            if (fails != null && text.Contains(fails, StringComparison.Ordinal))
+                throw new ServerError();
+        }
+
+        private sealed class Command(RecordingConnection server) : DbCommand
+        {
+            [AllowNull]
+            public override string CommandText { get; set; } = "";
+            public override int CommandTimeout { get; set; }
+            public override CommandType CommandType { get; set; }
+            public override bool DesignTimeVisible { get; set; }
+            public override UpdateRowSource UpdatedRowSource { get; set; }
+            protected override DbConnection? DbConnection { get; set; } = server;
+            protected override DbParameterCollection DbParameterCollection => throw new NotSupportedException();
+            protected override DbTransaction? DbTransaction { get; set; }
+            public override void Cancel() { }
+            public override void Prepare() { }
+            protected override DbParameter CreateDbParameter() => throw new NotSupportedException();
+
+            public override int ExecuteNonQuery()
+            {
+                server.Send(CommandText);
+                return -1;
+            }
+
+            public override object? ExecuteScalar()
+            {
+                server.Send(CommandText);
+                return 1;
+            }
+
+            protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)
+            {
+                server.Send(CommandText);
+                var plans = new DataTable();
+                plans.Columns.Add("plan", typeof(string));
+                plans.Rows.Add(Plan);
+                return plans.CreateDataReader();
+            }
+        }
+    }
 }

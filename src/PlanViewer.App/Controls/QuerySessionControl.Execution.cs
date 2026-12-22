@@ -132,7 +132,7 @@ public partial class QuerySessionControl : UserControl
             if (string.IsNullOrEmpty(planXml))
             {
                 EndInPanel(progress, () => progress.ShowOutcome($"No plan returned ({sw.Elapsed.TotalSeconds:F1}s)."
-                    + (_rolledBackRun == ct ? " " + ActualPlanExecutor.OpenTransactionRolledBack : "")));
+                    + (_rolledBackRuns.Contains(ct) ? " " + ActualPlanExecutor.OpenTransactionRolledBack : "")));
                 return;
             }
 
@@ -142,19 +142,18 @@ public partial class QuerySessionControl : UserControl
         }
         catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct))
         {
-            /* Nothing in the strip. The user cancelled this themselves — Escape, the Cancel
-               button, or by starting the next query — and the spinner tab vanishing is the
-               answer to that. Saying so as well used to be harmless and is no longer even
-               visible: removing the selected tab clears the selection, and a selection change
-               empties the strip. (It used to MOVE the selection to a neighbour. A deselectable
-               strip clears it instead and RemoveDocument picks the neighbour afterwards — a
-               different mechanism, and the same thing this relies on either way.)
+            /* The user cancelled this themselves — Escape, the Cancel button, or by starting the
+               next query — so the spinner tab goes, and it is not an error. An actual run may have
+               changed data before it stopped, so that one also says what stays. It says it after
+               the removal, because removing the selected tab empties the strip.
 
                The token decides, not the exception type. A cancel that lands while the query is
                running comes back from SqlClient as a SqlException ("Operation cancelled by
                user."), not an OperationCanceledException, so it used to fall through to the
                failure below and leave the cancelled run on screen as a red error (#625). */
             RemoveDocument(loadingTab);
+            if (!estimated)
+                ReportCancelled(runCts);
         }
         catch (Exception ex)
         {
@@ -307,7 +306,7 @@ public partial class QuerySessionControl : UserControl
             if (string.IsNullOrEmpty(actualPlanXml))
             {
                 EndInPanel(progress, () => progress.ShowOutcome($"No actual plan returned ({sw.Elapsed.TotalSeconds:F1}s)."
-                    + (_rolledBackRun == ct ? " " + ActualPlanExecutor.OpenTransactionRolledBack : "")));
+                    + (_rolledBackRuns.Contains(ct) ? " " + ActualPlanExecutor.OpenTransactionRolledBack : "")));
                 return;
             }
 
@@ -318,10 +317,11 @@ public partial class QuerySessionControl : UserControl
         }
         catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct))
         {
-            // Same as the capture path above: the cancel was the user's own, and the tab going
-            // away says so. See that catch for why the message is gone, and why the token
-            // decides rather than the exception type.
+            // Same as the capture path above: the cancel was the user's own, the tab goes, and the
+            // strip says what stays. See that catch for why the token decides rather than the
+            // exception type.
             RemoveDocument(loadingTab);
+            ReportCancelled(runCts);
         }
         catch (Exception ex)
         {
@@ -372,11 +372,21 @@ public partial class QuerySessionControl : UserControl
         }
     }
 
-    /* The run whose script left a transaction open. Kept by its token, so that only that run
-       reports it. */
-    private CancellationToken? _rolledBackRun;
+    /* The runs whose script left a transaction open, by their tokens, so that only such a run
+       reports it, and a run that ends late does not take the note from a newer one. */
+    private readonly HashSet<CancellationToken> _rolledBackRuns = new();
 
-    internal void NoteRolledBack(CancellationToken run) => _rolledBackRun = run;
+    internal void NoteRolledBack(CancellationToken run) => _rolledBackRuns.Add(run);
+
+    /* A run that a newer one replaced can end after the newer one has reported. What the strip
+       says by then stays. */
+    private void ReportCancelled(CancellationTokenSource run)
+    {
+        if (!ReferenceEquals(_executionCts, run) && !string.IsNullOrEmpty(StatusText.Text))
+            return;
+
+        ShowStatus(ActualPlanExecutor.CancelledRun, isError: false, ErrorStatusClearDelay);
+    }
 
     /* What became of the user's changes goes over the plan, where it stays. The strip clears. */
     private void ReportRun(PlanViewerControl shown, string planType, TimeSpan elapsed, string? failure,
@@ -390,7 +400,7 @@ public partial class QuerySessionControl : UserControl
         }
 
         SetStatus($"{planType} plan captured ({elapsed.TotalSeconds:F1}s)");
-        if (_rolledBackRun == run)
+        if (_rolledBackRuns.Contains(run))
             shown.ShowRunMessage(ActualPlanExecutor.OpenTransactionRolledBack, isError: false);
     }
 
