@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Formats.Tar;
 using System.IO;
 using System.IO.Pipes;
@@ -603,6 +604,9 @@ internal static class SingleInstance
             return argument;
         }
     }
+
+    internal static IReadOnlyList<string> FileArguments(IEnumerable<string> arguments) =>
+        arguments.Take(1).Select(ResolveFileArgument).Where(File.Exists).ToList();
 
     /// <summary>
     /// Case-insensitive, because Windows users type flags in whatever case survived their

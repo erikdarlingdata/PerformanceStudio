@@ -1,5 +1,6 @@
 using Avalonia;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Pipes;
 using System.Threading;
@@ -129,6 +130,26 @@ class Program
             .UsePlatformDetect()
             .WithInterFont()
             .LogToTrace();
+
+    /// <summary>How a launch that found the slot held ended.</summary>
+    internal enum HandOver { Delivered, Owner, Secondary }
+
+    internal static HandOver HandOverOrClaim(
+        Queue<string> messages,
+        Func<string, bool> send,
+        Func<bool> claim,
+        Func<TimeSpan> clock,
+        Action<TimeSpan> sleep)
+    {
+        for (var attempt = 1; attempt <= 4; attempt++)
+        {
+            if (send(messages.Peek()))
+                return HandOver.Delivered;
+            sleep(TimeSpan.FromMilliseconds(100));
+        }
+
+        return HandOver.Owner;
+    }
 
     /// <summary>
     /// What <c>--new-instance</c> does about the slot. It never hands its launch to the

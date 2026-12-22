@@ -258,22 +258,24 @@ public partial class MainWindow : Window
         var token = _pipeCts.Token;
         Task.Run(() => SingleInstance.ListenAsync(
             () => SingleInstance.CreatePipeServer(),
-            async line =>
-            {
-                /* Classified out here rather than inside the UI dispatch on purpose:
-                   Classify calls File.Exists, and a dead UNC path can block for
-                   seconds — that wait belongs on this pipe task, not the dispatcher. */
-                var kind = SingleInstance.Classify(line);
-                if (kind != SingleInstance.PipeMessage.Ignore)
-                {
-                    await Dispatcher.UIThread.InvokeAsync(() =>
-                        DispatchPipeMessage(kind, line!));
-                }
-            },
+            ReceivePipeLine,
             SingleInstance.PipeReadLimit,
             token,
             // Off Windows the pipe is a socket file, which can be removed under a running window.
             socketFile: () => SingleInstance.PipeAddress(SingleInstance.PipeName)), token);
+    }
+
+    internal async Task ReceivePipeLine(string? line)
+    {
+        /* Classified out here rather than inside the UI dispatch on purpose:
+           Classify calls File.Exists, and a dead UNC path can block for
+           seconds — that wait belongs on this pipe task, not the dispatcher. */
+        var kind = SingleInstance.Classify(line);
+        if (kind != SingleInstance.PipeMessage.Ignore)
+        {
+            await Dispatcher.UIThread.InvokeAsync(() =>
+                DispatchPipeMessage(kind, line!));
+        }
     }
 
     /// <summary>
