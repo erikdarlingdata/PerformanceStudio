@@ -320,7 +320,9 @@ public class McpSessionFactsIssue941Tests
             var reads = 0;
             var reader = viewer.PickerLabelReader;
             viewer.PickerLabelReader = v => { reads++; return reader(v); };
-            var manager = PlanSessionManager.Instance;
+            /* A catalog of its own: the app's holds what other tests left, up to the session limit. */
+            var manager = new PlanSessionManager();
+            manager.Register(PlanSessionManager.Instance.GetSession(Id(viewer))!);
             var operations = new PlanOperations(manager);
             var id = System.Guid.NewGuid().ToString("N");
 
