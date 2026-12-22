@@ -137,7 +137,8 @@ internal sealed record ForeignKey(
     TableName? Referenced, IReadOnlyList<string> ReferencedColumns,
     string DeleteAction = "NO_ACTION", string UpdateAction = "NO_ACTION",
     bool IsDisabled = false, bool IsNotTrusted = false, bool IsNotForReplication = false,
-    bool IsKeyDisabled = false, bool IsSelfReference = false, bool ReferencesAnIndex = false);
+    bool IsKeyDisabled = false, bool IsSelfReference = false, bool ReferencesAnIndex = false,
+    string? ReferencedIndexName = null);
 
 /// <summary><see cref="Connections"/> is null when the login cannot see a connected table.</summary>
 internal sealed record EdgeConstraint(

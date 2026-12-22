@@ -123,6 +123,8 @@ public class SchemaDefinitionNeedsTests
             ForeignKeys =
             [
                 new ForeignKey("fk_p", false, ["id"], new TableName(null, "app", "p"), ["id"]),
+                new ForeignKey("fk_ix", false, ["id"], new TableName(null, "app", "q"), ["code"],
+                    ReferencesAnIndex: true, ReferencedIndexName: "ux_code"),
                 new ForeignKey("fk_self", false, ["id"], new TableName(null, "app", "t"), ["id"], IsSelfReference: true)
             ],
             LobFileGroup = "fg_large",
@@ -143,10 +145,42 @@ public class SchemaDefinitionNeedsTests
             "function app.is_ok",
             "function dbo.is_ok",
             "table app.p",
+            "table app.q",
+            "unique index ux_code on table app.q, which the script of that table does not create: see Show Indexes",
             "partition scheme ps and its partition function pf",
             "schema past",
             "the history table name past.t_history: versioning makes that table, and fails when it is already the history of another table"
         ], needs);
+    }
+
+    /// <summary>A left-out column named like a function's schema does not take what calls the function (#990).</summary>
+    [Fact]
+    public void ACallOfAFunctionIsNotAUseOfTheColumnNamedLikeItsSchema()
+    {
+        var script = Script(new TableDefinition
+        {
+            Columns = [Col("id"), new TableColumn { Name = "app", TypeName = "bigint", GeneratedAlwaysType = 5 }],
+            Checks = [new CheckConstraint("ck", false, "([app].[is_ok]([id])=(1))")]
+        });
+
+        Assert.Contains("CONSTRAINT [ck] CHECK ([app].[is_ok]([id])=(1))", script);
+        Assert.Contains("-- Needs: function app.is_ok\n", script);
+        Assert.Contains("-- Not scripted: ledger column app\n", script);
+    }
+
+    /// <summary>A method of a column whose type could not be read still uses the column.</summary>
+    [Fact]
+    public void AMethodOfAColumnThatIsLeftOutGoesWithIt()
+    {
+        var script = Script(new TableDefinition
+        {
+            Columns = [Col("id"), new TableColumn { Name = "h", TypeName = "", IsTypeHidden = true }],
+            Checks = [new CheckConstraint("ck", false, "([h].[GetLevel]()>(0))")]
+        });
+
+        Assert.DoesNotContain("CONSTRAINT [ck]", script);
+        Assert.DoesNotContain("-- Needs: function", script);
+        Assert.Contains("check constraint ck", script);
     }
 
     [Fact]
@@ -154,7 +188,11 @@ public class SchemaDefinitionNeedsTests
     {
         var script = Script(new TableDefinition
         {
-            Columns = [Col("id"), Computed("c", "([id]+len('[dbo].[f](')+[id].[g]())")],
+            Columns =
+            [
+                Col("id"), new TableColumn { Name = "h", TypeName = "hierarchyid" },
+                Computed("c", "([id]+len('[dbo].[f](')+[h].[GetLevel]())")
+            ],
             Indexes = [Unique("uq", "id")]
         });
 
@@ -253,6 +291,8 @@ public class SchemaDefinitionNeedsTests
     [InlineData(2, 0, "h", "ledger settings of this updatable ledger table, its ledger view and its history table dbo.h")]
     [InlineData(2, 2, "h", "ledger settings of this updatable ledger table, and its ledger view")]
     [InlineData(3, 0, null, "ledger settings of this append-only ledger table, and its ledger view")]
+    // A type that is not one of these is not called an updatable ledger table.
+    [InlineData(4, 0, "h", "ledger settings of this table, of ledger_type 4")]
     public async Task ALedgerTableSaysWhatItLoses(int ledgerType, int temporalType, string? history, string expected)
     {
         var sets = Sets();
