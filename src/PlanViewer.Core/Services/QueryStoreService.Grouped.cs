@@ -232,7 +232,8 @@ END;";
 
     /// <summary>
     /// Builds the filter predicates shared by both grouped fetches. The aliases are the ones every
-    /// ranking step uses: ps (#plan_stats), p (sys.query_store_plan), q (sys.query_store_query).
+    /// ranking step uses: ps (#plan_stats), p (sys.query_store_plan), q (sys.query_store_query) and,
+    /// for the module, vm (#variant_modules).
     /// The same text goes in the WHERE of every step (rank, children, leaves), so a filtered-out
     /// plan is neither ranked nor shown nor counted in a group total. The execution-type clause is
     /// separate: it applies when #plan_stats is filled, so it already covers every step.

@@ -94,10 +94,31 @@ public class TimeRangeSlicerInteractionTests
             Assert.NotEqual("", rig.Slicer.FindControl<TextBlock>("MetricLabel")!.Text);
             Assert.DoesNotContain(canvas.Children.OfType<Control>(), c => c.Cursor != null);
 
+            /* With one bucket a drag, a zoom or an arrow key ends where it started, so the range alone
+               does not show that the bar ignored it. A bar that took the input also changes the pointer
+               or keeps the event from the window. */
+            var pressesPassedOn = 0;
+            var wheelsPassedOn = 0;
+            var keysPassedOn = 0;
+            rig.Window.PointerPressed += (_, _) => pressesPassedOn++;
+            rig.Window.PointerWheelChanged += (_, _) => wheelsPassedOn++;
+            rig.Window.KeyDown += (_, _) => keysPassedOn++;
+
+            rig.Window.MouseMove(rig.At(2));
+            Assert.Null(canvas.Cursor);
+            var drawn = canvas.Children.ToArray();
             rig.Window.MouseDown(rig.At(2), MouseButton.Left);
             rig.Window.MouseMove(rig.At(0.5 * rig.Width));
+            Assert.Equal(drawn, canvas.Children.ToArray());
+            Assert.Equal(1, pressesPassedOn);
             rig.Window.MouseUp(rig.At(0.5 * rig.Width), MouseButton.Left);
-            rig.Window.MouseWheel(rig.At(0.5 * rig.Width), new Vector(0, 1));
+
+            rig.Window.MouseWheel(rig.At(0.5 * rig.Width), new Vector(0, 1), RawInputModifiers.Control);
+            Assert.Equal(1, wheelsPassedOn);
+
+            Assert.True(canvas.Focus());
+            rig.Window.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
+            Assert.Equal(1, keysPassedOn);
 
             Assert.Equal(0, rig.Fired);
             AssertNear(Epoch, rig.Slicer.SelectionStart);

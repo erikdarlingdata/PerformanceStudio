@@ -215,7 +215,8 @@ FROM sys.database_query_store_options;";
         // Filters are applied in Phase 3 (BEFORE TOP N) so the user's target
         // query isn't excluded just because it's not in the top N by CPU.
         // Aliases here reference Phase 3's CTE: ps (#plan_stats),
-        // p (sys.query_store_plan), q (sys.query_store_query).
+        // p (sys.query_store_plan), q (sys.query_store_query) and, for the module,
+        // vm (#variant_modules).
         var filterClauses = new List<string>();
         var parameters = new List<SqlParameter>();
         var needsQueryJoin = false;
