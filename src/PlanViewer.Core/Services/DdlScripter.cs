@@ -44,7 +44,13 @@ public static class DdlScripter
                 ? $"ON {BracketName(ix.PartitionScheme)}({BracketName(ix.PartitionColumn)})"
                 : null;
 
-            if (!HasRowstoreSyntax(ix))
+            // A hash index whose bucket count was not read falls through to the comment.
+            if (IsHash(ix) ? ix.BucketCount != null : ix.MemoryOptimizedDurability != null)
+            {
+                sb.AppendLine($"ALTER TABLE {tableName}");
+                sb.AppendLine($"ADD {MemoryOptimizedIndex(ix)};");
+            }
+            else if (!HasRowstoreSyntax(ix))
             {
                 AppendSpecialIndex(sb, ix, tableName, withOptions);
             }
@@ -150,9 +156,31 @@ public static class DdlScripter
         || ix.IndexType.Equals("CLUSTERED", StringComparison.OrdinalIgnoreCase)
         || ix.IndexType.Equals("NONCLUSTERED", StringComparison.OrdinalIgnoreCase);
 
+    private static bool IsHash(IndexInfo ix) =>
+        ix.IndexType.Equals("NONCLUSTERED HASH", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
-    /// An XML, spatial or hash index in its own syntax. Any other type, a selective XML index, or
-    /// one whose details were not read gets a comment that names it and no statement.
+    /// A memory-optimized table's index or constraint, for ALTER TABLE ... ADD or inside CREATE
+    /// TABLE. Such a table refuses CREATE INDEX (error 10794) and the disk options (#817).
+    /// </summary>
+    private static string MemoryOptimizedIndex(IndexInfo ix)
+    {
+        var name = BracketName(ix.IndexName);
+        var head = ix.IsPrimaryKey ? $"CONSTRAINT {name} PRIMARY KEY "
+            : ix.IsUniqueConstraint ? $"CONSTRAINT {name} UNIQUE "
+            : $"INDEX {name} {(ix.IsUnique ? "UNIQUE " : "")}";
+
+        if (IsHash(ix))
+            return $"{head}NONCLUSTERED HASH ({ix.KeyColumns}){Environment.NewLine}WITH (BUCKET_COUNT = {ix.BucketCount})";
+
+        return IsColumnstore(ix)
+            ? $"{head}CLUSTERED COLUMNSTORE"
+            : $"{head}NONCLUSTERED ({ix.KeyColumns})";
+    }
+
+    /// <summary>
+    /// An XML or spatial index in its own syntax. Any other type, a selective XML index, or one
+    /// whose details were not read gets a comment that names it and no statement.
     /// </summary>
     private static void AppendSpecialIndex(
         StringBuilder sb, IndexInfo ix, string tableName, List<string> withOptions)
@@ -178,18 +206,6 @@ public static class DdlScripter
             sb.AppendLine($"({ix.KeyColumns})");
             sb.Append($"USING {ix.SpatialTessellation}");
             withOptions = BuildSpatialOptions(ix).Concat(withOptions).ToList();
-        }
-        else if (type == "NONCLUSTERED HASH" && ix.BucketCount != null)
-        {
-            /* Only memory-optimized tables have hash indexes, and they take them through ALTER
-               TABLE. The rowstore options do not apply to them. */
-            var unique = ix.IsUnique ? "UNIQUE " : "";
-            sb.AppendLine($"ALTER TABLE {tableName}");
-            sb.AppendLine(ix.IsPrimaryKey
-                ? $"ADD CONSTRAINT {name} PRIMARY KEY NONCLUSTERED HASH ({ix.KeyColumns})"
-                : $"ADD INDEX {name} {unique}NONCLUSTERED HASH ({ix.KeyColumns})");
-            sb.Append($"WITH (BUCKET_COUNT = {ix.BucketCount})");
-            withOptions = new List<string>();
         }
         else
         {
@@ -265,6 +281,15 @@ public static class DdlScripter
         if (columns.Count == 0)
             return $"-- No columns found for {CommentText(DisplayName(table))}";
 
+        var pkIndex = indexes.FirstOrDefault(ix => ix.IsPrimaryKey);
+        var durability = indexes.Select(ix => ix.MemoryOptimizedDurability).FirstOrDefault(d => d != null);
+
+        /* A memory-optimized table cannot be created with no index. One with no primary key
+           (SCHEMA_ONLY) declares its indexes here (#817). */
+        var inlineIndexes = durability != null && pkIndex == null
+            ? indexes.Where(ix => !IsHash(ix) || ix.BucketCount != null).ToList()
+            : new List<IndexInfo>();
+
         var sb = new System.Text.StringBuilder();
         sb.AppendLine($"CREATE TABLE {QuoteTableName(table)}");
         sb.AppendLine("(");
@@ -297,16 +322,18 @@ public static class DdlScripter
                     sb.Append($" DEFAULT {col.DefaultValue}");
             }
 
-            // Check if we need a PK constraint after all columns
-            var pk = indexes.FirstOrDefault(ix => ix.IsPrimaryKey);
-            var needsTrailingComma = !isLast || pk != null;
+            // Check if a PK constraint or an index follows the columns
+            var needsTrailingComma = !isLast || pkIndex != null || inlineIndexes.Count > 0;
 
             sb.AppendLine(needsTrailingComma ? "," : "");
         }
 
         // Add PK constraint
-        var pkIndex = indexes.FirstOrDefault(ix => ix.IsPrimaryKey);
-        if (pkIndex != null)
+        if (pkIndex != null && durability != null)
+        {
+            sb.AppendLine($"    {MemoryOptimizedIndex(pkIndex)}");
+        }
+        else if (pkIndex != null)
         {
             var clustered = pkIndex.IndexType.Contains("CLUSTERED", System.StringComparison.OrdinalIgnoreCase)
                 && !pkIndex.IndexType.Contains("NONCLUSTERED", System.StringComparison.OrdinalIgnoreCase)
@@ -322,7 +349,16 @@ public static class DdlScripter
             sb.AppendLine();
         }
 
+        if (inlineIndexes.Count > 0)
+            sb.AppendLine(string.Join("," + Environment.NewLine, inlineIndexes.Select(ix => "    " + MemoryOptimizedIndex(ix))));
+
         sb.Append(")");
+
+        if (durability != null)
+        {
+            sb.AppendLine();
+            sb.Append($"WITH (MEMORY_OPTIMIZED = ON, DURABILITY = {durability})");
+        }
 
         // Add partition scheme from the clustered index (determines table storage)
         var clusteredIx = indexes.FirstOrDefault(ix =>

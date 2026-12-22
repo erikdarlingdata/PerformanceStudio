@@ -310,13 +310,14 @@ public class DdlScripterTests
         string name, string type, string key, int? xmlType = null, string? xmlSecondary = null,
         string? xmlPrimary = null, string? tessellation = null, double[]? box = null,
         string[]? grids = null, int? cells = null, int? buckets = null,
-        bool primaryKey = false, bool unique = false) => new()
+        bool primaryKey = false, bool unique = false, bool constraint = false, string? durability = null) => new()
         {
             IndexName = name, IndexType = type, IsUnique = unique, IsPrimaryKey = primaryKey,
             KeyColumns = key, IncludeColumns = "", FilterDefinition = null, RowCount = 1, SizeMB = 0,
             DataCompression = "NONE", XmlIndexType = xmlType, XmlSecondaryType = xmlSecondary,
             XmlPrimaryIndexName = xmlPrimary, SpatialTessellation = tessellation, BoundingBox = box,
-            GridLevels = grids, CellsPerObject = cells, BucketCount = buckets
+            GridLevels = grids, CellsPerObject = cells, BucketCount = buckets,
+            IsUniqueConstraint = constraint, MemoryOptimizedDurability = durability
         };
 
     /// <summary>The script without its comment lines and line breaks.</summary>
@@ -362,19 +363,73 @@ public class DdlScripterTests
         {
             Special("pk", "NONCLUSTERED HASH", "[id]", buckets: 1024, primaryKey: true, unique: true),
             Special("hx", "NONCLUSTERED HASH", "[a]", buckets: 128),
-            Special("ux", "NONCLUSTERED HASH", "[b]", buckets: 64, unique: true)
+            Special("ux", "NONCLUSTERED HASH", "[b]", buckets: 64, unique: true),
+            Special("uq", "NONCLUSTERED HASH", "[c]", buckets: 64, unique: true, constraint: true)
         });
 
         Assert.Equal(
             "ALTER TABLE [dbo].[T] ADD CONSTRAINT [pk] PRIMARY KEY NONCLUSTERED HASH ([id]) WITH (BUCKET_COUNT = 1024); " +
             "ALTER TABLE [dbo].[T] ADD INDEX [hx] NONCLUSTERED HASH ([a]) WITH (BUCKET_COUNT = 128); " +
-            "ALTER TABLE [dbo].[T] ADD INDEX [ux] UNIQUE NONCLUSTERED HASH ([b]) WITH (BUCKET_COUNT = 64);",
+            "ALTER TABLE [dbo].[T] ADD INDEX [ux] UNIQUE NONCLUSTERED HASH ([b]) WITH (BUCKET_COUNT = 64); " +
+            "ALTER TABLE [dbo].[T] ADD CONSTRAINT [uq] UNIQUE NONCLUSTERED HASH ([c]) WITH (BUCKET_COUNT = 64);",
             Statements(sql));
+    }
+
+    [Fact]
+    public void FormatIndexes_MemoryOptimizedTable_AddsEveryIndexThroughAlterTable()
+    {
+        const string durable = "SCHEMA_AND_DATA";
+        var sql = DdlScripter.FormatIndexes(T, new[]
+        {
+            Special("pk", "NONCLUSTERED", "[id]", primaryKey: true, unique: true, durability: durable),
+            Special("ix", "NONCLUSTERED", "[a], [b] DESC", durability: durable),
+            Special("ux", "NONCLUSTERED", "[c]", unique: true, durability: durable),
+            Special("uq", "NONCLUSTERED", "[d]", unique: true, constraint: true, durability: durable),
+            Special("cc", "CLUSTERED COLUMNSTORE", "", durability: durable)
+        });
+
+        Assert.Equal(
+            "ALTER TABLE [dbo].[T] ADD CONSTRAINT [pk] PRIMARY KEY NONCLUSTERED ([id]); " +
+            "ALTER TABLE [dbo].[T] ADD INDEX [ix] NONCLUSTERED ([a], [b] DESC); " +
+            "ALTER TABLE [dbo].[T] ADD INDEX [ux] UNIQUE NONCLUSTERED ([c]); " +
+            "ALTER TABLE [dbo].[T] ADD CONSTRAINT [uq] UNIQUE NONCLUSTERED ([d]); " +
+            "ALTER TABLE [dbo].[T] ADD INDEX [cc] CLUSTERED COLUMNSTORE;",
+            Statements(sql));
+    }
+
+    [Theory]
+    [InlineData("SCHEMA_AND_DATA", true,
+        "CREATE TABLE [dbo].[T] ( [A] int NOT NULL, CONSTRAINT [pk] PRIMARY KEY NONCLUSTERED HASH ([A]) " +
+        "WITH (BUCKET_COUNT = 1024) ) WITH (MEMORY_OPTIMIZED = ON, DURABILITY = SCHEMA_AND_DATA);")]
+    [InlineData("SCHEMA_ONLY", false,
+        "CREATE TABLE [dbo].[T] ( [A] int NOT NULL, INDEX [hx] NONCLUSTERED HASH ([A]) WITH (BUCKET_COUNT = 64), " +
+        "INDEX [ix] NONCLUSTERED ([A]) ) WITH (MEMORY_OPTIMIZED = ON, DURABILITY = SCHEMA_ONLY);")]
+    public void FormatColumns_MemoryOptimizedTable(string durability, bool hasPrimaryKey, string expected)
+    {
+        var indexes = hasPrimaryKey
+            ? new[]
+            {
+                Special("pk", "NONCLUSTERED HASH", "[A]", buckets: 1024, primaryKey: true, unique: true, durability: durability),
+                Special("ix", "NONCLUSTERED", "[A]", durability: durability)
+            }
+            : new[]
+            {
+                Special("hx", "NONCLUSTERED HASH", "[A]", buckets: 64, durability: durability),
+                Special("ix", "NONCLUSTERED", "[A]", durability: durability)
+            };
+
+        var sql = DdlScripter.FormatColumns(T, new[] { Column("A", "int") }, indexes);
+
+        Assert.Equal(expected, Statements(sql));
     }
 
     [Theory]
     [InlineData("XML", 2, "-- ix is a selective XML index. This script does not create it.")]
     [InlineData("VECTOR", null, "-- ix is a VECTOR index. This script does not create it.")]
+    // Details not read: a secondary XML index with no primary name or type, a spatial and a hash index.
+    [InlineData("XML", 1, "-- ix is a XML index. This script does not create it.")]
+    [InlineData("SPATIAL", null, "-- ix is a SPATIAL index. This script does not create it.")]
+    [InlineData("NONCLUSTERED HASH", null, "-- ix is a NONCLUSTERED HASH index. This script does not create it.")]
     public void FormatIndexes_IndexItCannotScript_IsNamedAndNotCreated(string type, int? xmlType, string expected)
     {
         var sql = DdlScripter.FormatIndexes(T, new[] { Special("ix", type, "[x]", xmlType: xmlType) });
