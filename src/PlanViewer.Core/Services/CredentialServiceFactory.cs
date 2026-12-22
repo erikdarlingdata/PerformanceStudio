@@ -30,9 +30,6 @@ public static class CredentialServiceFactory
         return _testHostService ?? CreateForPlatform(OperatingSystem.IsWindows(), OperatingSystem.IsMacOS());
     }
 
-    /// <summary>Empties the in-memory store, for a test that expects an empty one.</summary>
-    internal static void ForgetProcessStore() => ProcessStore.Clear();
-
     /// <summary><see cref="Create"/> with the platform named, so any platform can test each choice.</summary>
     internal static ICredentialService CreateForPlatform(bool isWindows, bool isMacOS)
     {

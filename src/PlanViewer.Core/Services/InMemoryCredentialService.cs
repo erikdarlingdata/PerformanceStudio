@@ -11,8 +11,6 @@ public class InMemoryCredentialService : ICredentialService
 {
     private readonly ConcurrentDictionary<string, (string Username, string Password)> _store = new();
 
-    internal void Clear() => _store.Clear();
-
     public bool SaveCredential(string serverId, string username, string password)
     {
         _store[serverId] = (username, password);

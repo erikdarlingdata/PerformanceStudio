@@ -61,15 +61,16 @@ public sealed class CredentialStoreTests
     [Fact]
     public void TheInMemoryStoreIsOneForTheProcess()
     {
-        CredentialServiceFactory.ForgetProcessStore();
+        // Other tests can use the same store at the same time, so this one touches only its own key.
+        var server = Guid.NewGuid().ToString("N");
         CredentialServiceFactory.CreateForPlatform(isWindows: false, isMacOS: false)
-            .SaveCredential("srv", "user", "password");
+            .SaveCredential(server, "user", "password");
 
         Assert.Equal(("user", "password"),
-            CredentialServiceFactory.CreateForPlatform(isWindows: false, isMacOS: false).GetCredential("srv"));
+            CredentialServiceFactory.CreateForPlatform(isWindows: false, isMacOS: false).GetCredential(server));
 
-        CredentialServiceFactory.ForgetProcessStore();
-        Assert.Null(CredentialServiceFactory.CreateForPlatform(isWindows: false, isMacOS: false).GetCredential("srv"));
+        Assert.True(CredentialServiceFactory.CreateForPlatform(isWindows: false, isMacOS: false).DeleteCredential(server));
+        Assert.Null(CredentialServiceFactory.CreateForPlatform(isWindows: false, isMacOS: false).GetCredential(server));
     }
 
     /// <summary>
