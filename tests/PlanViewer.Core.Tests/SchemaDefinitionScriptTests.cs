@@ -420,6 +420,20 @@ public class SchemaDefinitionScriptTests
         Assert.DoesNotContain("[dbo].[t]", script);
     }
 
+    [Theory]
+    [InlineData(null, "[sales].[dbo].[u]")]
+    [InlineData("other", "[other].[dbo].[u]")]
+    public async Task ASynonymInAnotherDatabaseGetsABaseObjectNamedWithItsDatabase(string? baseDatabase, string expected)
+    {
+        var baseObject = new FakeCatalog(FoundBase("U"), TableSets(CatalogColumn("id")));
+        var synonym = new FakeCatalog(Found("SN"), BaseName(baseDatabase)) { Base = baseObject };
+
+        var script = await synonym.ScriptAsync(T with { Database = "sales" });
+
+        Assert.Equal((baseDatabase, "[dbo].[u]"), synonym.Opened);
+        Assert.Contains("CREATE TABLE " + expected, script);
+    }
+
     [Fact]
     public async Task ASynonymForAnObjectThatIsNotThereSaysSo()
     {

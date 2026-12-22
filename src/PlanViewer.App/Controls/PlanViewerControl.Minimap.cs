@@ -64,12 +64,8 @@ public partial class PlanViewerControl : UserControl
 
         var canvasW = MinimapCanvas.Bounds.Width;
         var canvasH = MinimapCanvas.Bounds.Height;
-        if (canvasW <= 0 || canvasH <= 0)
-        {
-            // Defer until layout is ready
-            Avalonia.Threading.Dispatcher.UIThread.Post(RenderMinimap, Avalonia.Threading.DispatcherPriority.Loaded);
-            return;
-        }
+        // Not laid out yet: MinimapCanvas.SizeChanged draws it when it is.
+        if (canvasW <= 0 || canvasH <= 0) return;
 
         var scaleX = canvasW / PlanCanvas.Width;
         var scaleY = canvasH / PlanCanvas.Height;
@@ -482,9 +478,6 @@ public partial class PlanViewerControl : UserControl
         _minimapWidth = newW;
         _minimapHeight = newH;
         e.Handled = true;
-
-        // Re-render after resize
-        Avalonia.Threading.Dispatcher.UIThread.Post(RenderMinimap, Avalonia.Threading.DispatcherPriority.Background);
     }
 
     private void MinimapResizeGrip_PointerReleased(object? sender, PointerReleasedEventArgs e)

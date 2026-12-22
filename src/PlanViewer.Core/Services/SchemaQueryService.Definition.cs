@@ -615,7 +615,8 @@ public static partial class SchemaQueryService
 
         var database = parts.Text("database_name");
         var schema = parts.Text("schema_name");
-        var baseName = new TableName(database, schema, name);
+        // A base with no database part is in the synonym's own, which the script has to name too.
+        var baseName = new TableName(database ?? synonym.Database, schema, name);
         var lookupName = schema == null ? QuoteName(name) : LookupName(schema, name);
 
         var script = TempTableAnswer(baseName);

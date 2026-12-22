@@ -934,9 +934,12 @@ internal partial class SettingsWindow : Window
 		box.Margin = new Thickness(4, 0);
 		AutomationProperties.SetName(box, row.Name);
 		var note = OnNumberChanged(box, value => row.CurrentValue = value.ToString());
-		// Under the box: beside it, the note took the room that the number needs.
 		note.HorizontalAlignment = HorizontalAlignment.Left;
-		DockPanel.SetDock(note, Dock.Bottom);
+		// Under the box: beside it, the note took the room that the number needs. The line is there
+		// without the note too: a row that grew as the box was left moved the rows below it away
+		// from under the click that left it.
+		var noteLine = new Panel { MinHeight = 16, Children = { note } };
+		DockPanel.SetDock(noteLine, Dock.Bottom);
 
 		// Revert Format to Defaults sets the row, so the box follows it.
 		void Follow(object? sender, PropertyChangedEventArgs e)
@@ -947,7 +950,7 @@ internal partial class SettingsWindow : Window
 
 		box.AttachedToVisualTree += (_, _) => row.PropertyChanged += Follow;
 		box.DetachedFromVisualTree += (_, _) => row.PropertyChanged -= Follow;
-		return new DockPanel { Children = { note, box } };
+		return new DockPanel { Children = { noteLine, box } };
 	}
 
 	private static string SplitPascalCase(string name)

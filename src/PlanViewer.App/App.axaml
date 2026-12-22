@@ -16,8 +16,6 @@
         <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml"/>
         <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml"/>
 
-        <!-- Every SQL editor. Selected text keeps its syntax colours, so the fill is dark enough
-             to read them on, and the accent border marks the selection's edge. -->
         <!-- The parts of a number box, a date box and a spinner that take the focus get a name for a
              screen reader: the text box that of the box around it. -->
         <Style Selector="NumericUpDown /template/ TextBox#PART_TextBox">
@@ -33,6 +31,8 @@
             <Setter Property="AutomationProperties.Name" Value="Decrease"/>
         </Style>
 
+        <!-- Every SQL editor. Selected text keeps its syntax colours, so the fill is dark enough
+             to read them on, and the accent border marks the selection's edge. -->
         <Style Selector="ae|TextArea">
             <Setter Property="SelectionBrush" Value="{DynamicResource EditorSelectionBrush}"/>
             <Setter Property="SelectionBorder" Value="{DynamicResource EditorSelectionPen}"/>

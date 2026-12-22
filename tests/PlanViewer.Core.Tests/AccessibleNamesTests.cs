@@ -12,12 +12,15 @@ using Avalonia.LogicalTree;
 using Avalonia.Threading; // Dispatcher.UIThread.RunJobs, see HeadlessUi's class doc for why
 using Avalonia.VisualTree;
 using AvaloniaEdit.Editing;
+using Microsoft.SqlServer.TransactSql.ScriptDom;
 using PlanViewer.App;
 using PlanViewer.App.Controls;
 using PlanViewer.App.Dialogs;
+using PlanViewer.App.Helpers;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Interfaces;
 using PlanViewer.Core.Models;
+using PlanViewer.Core.Output;
 using PlanViewer.Core.Services;
 
 namespace PlanViewer.Core.Tests;
@@ -96,6 +99,60 @@ public class AccessibleNamesTests
                 window.Close();
             }
         });
+    }
+
+    /// <summary>
+    /// The windows built in code, which have no type of their own for
+    /// <see cref="EveryWindowAndControlOfTheAppIsWalked"/> to find. The Compare Plans pickers are above.
+    /// </summary>
+    [Fact]
+    public void TheWindowsBuiltInCode()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var (window, session) = SessionHarness.NewSession();
+            var viewer = new PlanViewerControl();
+            var viewerWindow = Show(viewer);
+            var settings = new SettingsWindow(AppSettingsService.Load());
+            settings.Show();
+            try
+            {
+                var empty = new AnalysisResult();
+                Check(viewerWindow, "a schema script", () => viewer.ShowSchemaResult("Table", "select 1;"));
+                Check(window, "SQL Format Error", () =>
+                    _ = session.FormatErrorBox([new ParseError(0, 0, 1, 8, "bad")]).ShowDialog(window));
+                Check(window, "Plan Comparison", () => ComparisonWindow.Show(window, empty, empty, "a", "b"));
+                Check(window, "a confirmation", () => _ = ConfirmationDialog.ShowAsync(window, "Title", "Message"));
+                Check(window, "Unsaved Changes", () => _ = UnsavedChangesDialog.ShowAsync(window, "a tab"));
+                Check(settings, "Unsaved Changes in Settings", () => Invoke(settings, "ShowDiscardDialog"));
+                Check(window, "an error", () => Invoke(window, "ShowError", "Message"));
+                Check(window, "a file error", () => Invoke(window, "ShowFileError", "Title", "Headline", "Detail"));
+                Check(window, "Advice", () => AdviceWindowHelper.Show(window, "Advice for Humans", "text"));
+
+                var detached = DetachedWindowHelper.ShowDetached(new TextBlock(), "Detached", null, null, _ => { });
+                Settle(detached);
+                AssertNamed(detached, "a detached window");
+                detached.Close();
+            }
+            finally
+            {
+                settings.Close();
+                viewerWindow.Close();
+                window.Close();
+            }
+        });
+
+        static void Check(Window owner, string where, Action open)
+        {
+            var before = owner.OwnedWindows.ToList();
+            open();
+            Dispatcher.UIThread.RunJobs();
+            var opened = Assert.Single(owner.OwnedWindows.Except(before));
+            Settle(opened);
+            AssertNamed(opened, where);
+            opened.Close();
+            Dispatcher.UIThread.RunJobs();
+        }
     }
 
     [Fact]
@@ -225,7 +282,8 @@ public class AccessibleNamesTests
                         Settle(window);
                     }
 
-                    AssertNamed(window, control.GetType().Name);
+                    // The two bars are only drawn.
+                    AssertNamed(window, control.GetType().Name, control is not (WaitProfileBarControl or BarChartCell));
                 }
                 finally
                 {
@@ -340,9 +398,9 @@ public class AccessibleNamesTests
 
     /// <summary>
     /// What a screen reader is told is checked on each field and button under <paramref name="root"/>,
-    /// by its automation peer.
+    /// by its automation peer. There has to be one, unless <paramref name="hasFields"/> is false.
     /// </summary>
-    private static void AssertNamed(Control root, string where)
+    private static void AssertNamed(Control root, string where, bool hasFields = true)
     {
         var unnamed = new List<string>();
         var seen = new HashSet<object>();
@@ -375,6 +433,7 @@ public class AccessibleNamesTests
                 unnamed.Add(Describe(control));
         }
 
+        Assert.True(checkedCount > 0 == hasFields, $"{where}: {checkedCount} fields and buttons");
         Assert.True(unnamed.Count == 0,
             $"{where}: no name on {unnamed.Count} of {checkedCount}:\n" + string.Join("\n", unnamed.Distinct()));
     }
