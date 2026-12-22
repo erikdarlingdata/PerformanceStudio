@@ -862,7 +862,7 @@ public partial class MainWindow : Window
                 return await SaveQueryAskingAsync(tab, session, session.SourceFilePath!);
 
             default: // SaveAs — DecideClose sends a scratch session's Save here, since it has no path yet.
-                return await SaveQueryAsync(tab, session, storage);
+                return await SaveQueryAsAsync(tab, session, storage);
         }
     }
 
