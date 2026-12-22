@@ -30,8 +30,7 @@ public partial class QueryStoreGridControl : UserControl
     {
         try
         {
-            var sliceData = await QueryStoreService.FetchTimeSliceDataAsync(
-                _connectionString, metric, _slicerDaysBack, ct);
+            var sliceData = await FetchTimeSlicesAsync(metric, ct);
             if (ct.IsCancellationRequested) return;
             if (sliceData.Count > 0)
                 TimeRangeSlicer.LoadData(sliceData, metric, preserveStart, preserveEnd);
@@ -54,6 +53,18 @@ public partial class QueryStoreGridControl : UserControl
         }
     }
 
+    private System.Threading.Tasks.Task<List<QueryStoreTimeSlice>> FetchTimeSlicesAsync(
+        string metric, CancellationToken ct) =>
+        TimeSliceFetcher?.Invoke(_connectionString, ct)
+            ?? QueryStoreService.FetchTimeSliceDataAsync(_connectionString, metric, _slicerDaysBack, ct);
+
+    private System.Threading.Tasks.Task<List<(long PlanId, WaitCategoryTotal Wait)>> FetchPlanWaitsAsync(
+        DateTime startUtc, DateTime endUtc, IReadOnlyList<long> planIds,
+        IDictionary<long, double>? planDurationsMs, CancellationToken ct) =>
+        PlanWaitsFetcher?.Invoke(planIds, planDurationsMs, ct)
+            ?? QueryStoreService.FetchPlanWaitStatsAsync(
+                _connectionString, startUtc, endUtc, planIds, ct, planDurationsMs);
+
     /// <summary>
     /// Fetches global bar + ribbon wait stats (independent of grid plan IDs).
     /// Shows loading indicator on the wait stats panel.
@@ -65,8 +76,8 @@ public partial class QueryStoreGridControl : UserControl
         try
         {
             // Global (bar)
-            var globalWaits = await QueryStoreService.FetchGlobalWaitStatsAsync(
-                _connectionString, startUtc, endUtc, ct);
+            var globalWaits = await (GlobalWaitsFetcher?.Invoke(_connectionString, ct)
+                ?? QueryStoreService.FetchGlobalWaitStatsAsync(_connectionString, startUtc, endUtc, ct));
             if (ct.IsCancellationRequested) { return; }
             var globalProfile = QueryStoreService.BuildWaitProfile(globalWaits);
             WaitStatsProfile.SetBarProfile(globalProfile);
@@ -96,8 +107,7 @@ public partial class QueryStoreGridControl : UserControl
         try
         {
             var visiblePlanIds = _rows.Select(r => r.PlanId).ToList();
-            var planWaits = await QueryStoreService.FetchPlanWaitStatsAsync(
-                _connectionString, startUtc, endUtc, visiblePlanIds, ct);
+            var planWaits = await FetchPlanWaitsAsync(startUtc, endUtc, visiblePlanIds, null, ct);
             if (ct.IsCancellationRequested) { return; }
 
             var byPlan = planWaits

@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Net;
-using System.Net.Sockets;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -235,6 +233,34 @@ public class QueryStoreGridDatabaseSwitchTests
         });
     }
 
+    /// <summary>A cancel that the pick did not ask for is a failed capture check like any other: the
+    /// database is shown, without wait stats.</summary>
+    [Fact]
+    public void ACaptureCheckThatEndsInACancelItWasNotAskedForOnlyHidesTheWaitStats()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = NewGrid(supportsWaitStats: true);
+            try
+            {
+                var checks = HoldChecks(grid);
+                grid.WaitCaptureCheck = (_, _) =>
+                    Task.FromException<bool>(new OperationCanceledException("the driver gave up"));
+
+                Box(grid).SelectedItem = "B";
+                Answer(checks[0], enabled: true);
+
+                Assert.Equal("B", grid.Database);
+                AssertWaitStats(grid, shown: false);
+                Assert.StartsWith("Wait stats are hidden", grid.FindControl<TextBlock>("StatusText")!.Text);
+            }
+            finally
+            {
+                grid.CancelFetch();
+            }
+        });
+    }
+
     /// <summary>SqlClient reports a cancelled command as a SqlException, so the token says whether a
     /// failure is one.</summary>
     [Fact]
@@ -266,6 +292,14 @@ public class QueryStoreGridDatabaseSwitchTests
             }
         });
     }
+
+    [Theory]
+    [InlineData(207, true)]   // invalid column name: SQL Server 2016
+    [InlineData(208, false)]  // invalid object name
+    [InlineData(229, false)]  // permission denied
+    [InlineData(-2, false)]   // timeout
+    public void OnlyAMissingColumnMeansThereIsNoWaitStatsCapture(int errorNumber, bool expected) =>
+        Assert.Equal(expected, QueryStoreService.IsMissingColumn(errorNumber));
 
     [Fact]
     public async Task AWaitCaptureCheckThatCannotAskThrows()
@@ -331,33 +365,233 @@ public class QueryStoreGridDatabaseSwitchTests
     {
         HeadlessUi.Run(() =>
         {
-            // Takes the connection and never answers, so the metric query stays out until cancelled.
-            var silent = new TcpListener(IPAddress.Loopback, 0);
-            silent.Start();
             var grid = NewGrid();
             try
             {
-                var port = ((IPEndPoint)silent.LocalEndpoint).Port;
-                SetField(grid, "_connectionString",
-                    $"Server=tcp:127.0.0.1,{port};Integrated Security=true;Encrypt=false;Connect Timeout=5");
+                var slices = new TaskCompletionSource<List<QueryStoreTimeSlice>>();
+                grid.TimeSliceFetcher = (_, _) => slices.Task;
                 grid.TopPlansFetcher = (_, _) => new TaskCompletionSource<List<QueryStorePlan>>().Task;
                 var button = grid.FindControl<Button>("FetchButton")!;
 
                 ChangeMetric(grid);
                 Assert.False(button.IsEnabled);
                 _ = Invoke(grid, "FetchPlansForRangeAsync");
-                for (var i = 0; i < 100 && !button.IsEnabled; i++)
-                {
-                    Thread.Sleep(10);
-                    Pump();
-                }
+                // The replaced metric query answers after the newer fetch has started.
+                slices.SetResult(Slices());
+                Pump();
 
                 Assert.False(button.IsEnabled);
             }
             finally
             {
                 grid.CancelFetch();
-                silent.Stop();
+            }
+        });
+    }
+
+    /// <summary>A refused pick's reason belongs to the fetch that was running when it was refused. A
+    /// fetch the user starts afterwards, whichever way, does not carry it.</summary>
+    [Theory]
+    [InlineData("fetch button")]
+    [InlineData("metric")]
+    [InlineData("time range")]
+    [InlineData("apply filters")]
+    [InlineData("clear filters")]
+    [InlineData("chip")]
+    [InlineData("clear search")]
+    [InlineData("search server")]
+    public void AFetchTheUserStartsAfterARefusedPickDropsItsReason(string how)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = NewGrid();
+            try
+            {
+                var checks = HoldChecks(grid);
+                var answer = new TaskCompletionSource<List<QueryStorePlan>>().Task;
+                grid.TopPlansFetcher = (_, _) => answer;
+                _ = Invoke(grid, "FetchPlansForRangeAsync");
+                Box(grid).SelectedItem = "B";
+                Answer(checks[0], enabled: false);
+                var status = grid.FindControl<TextBlock>("StatusText")!;
+                Assert.StartsWith("Query Store not enabled on B", status.Text);
+
+                answer = Task.FromResult(new List<QueryStorePlan> { Plan(1) });
+                grid.TimeSliceFetcher = (_, _) => Task.FromResult(new List<QueryStoreTimeSlice>());
+                var click = new RoutedEventArgs();
+                switch (how)
+                {
+                    case "fetch button": Invoke(grid, "Fetch_Click", null, click); break;
+                    case "metric": ChangeMetric(grid); break;
+                    case "time range":
+                        Invoke(grid, "OnTimeRangeChanged", null,
+                            new TimeRangeChangedEventArgs(Hour, Hour.AddHours(1)));
+                        break;
+                    case "apply filters": Invoke(grid, "ApplyServerFilters_Click", null, click); break;
+                    case "clear filters": Invoke(grid, "ClearServerFilters_Click", null, click); break;
+                    case "chip":
+                        Invoke(grid, "ChipRemove_Click", new Button { Tag = ServerFilterKind.QueryId }, click);
+                        break;
+                    case "clear search": Invoke(grid, "ClearSearch_Click", null, click); break;
+                    case "search server": SearchServer(grid, "QueryId", "5"); break;
+                }
+                Pump();
+
+                Assert.DoesNotContain("Query Store not enabled", status.Text);
+            }
+            finally
+            {
+                grid.CancelFetch();
+            }
+        });
+    }
+
+    /// <summary>The plans a Fetch asks for once its slicer has loaded are the same fetch, so a pick
+    /// refused during the slicer load keeps its reason.</summary>
+    [Fact]
+    public void APickRefusedWhileTheSlicerLoadsKeepsItsReasonInFrontOfThePlans()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = NewGrid();
+            try
+            {
+                var checks = HoldChecks(grid);
+                var slices = new TaskCompletionSource<List<QueryStoreTimeSlice>>();
+                grid.TimeSliceFetcher = (_, _) => slices.Task;
+                grid.TopPlansFetcher = (_, _) => Task.FromResult(new List<QueryStorePlan> { Plan(1) });
+                Invoke(grid, "Fetch_Click", null, new RoutedEventArgs());
+                Box(grid).SelectedItem = "B";
+                Answer(checks[0], enabled: false);
+
+                slices.SetResult(Slices());
+                Pump();
+
+                Assert.Single(Rows(grid));
+                Assert.StartsWith("Query Store not enabled on B",
+                    grid.FindControl<TextBlock>("StatusText")!.Text);
+            }
+            finally
+            {
+                grid.CancelFetch();
+            }
+        });
+    }
+
+    /// <summary>A fetch that replaces one still loading wait stats, and then starts no wait fetch of
+    /// its own, leaves no spinner on the wait panel.</summary>
+    [Theory]
+    [InlineData("fetch button")]
+    [InlineData("metric")]
+    public void AFetchThatEndsWithNoWaitFetchLeavesNoSpinnerOfTheOneItReplaced(string how)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = NewGrid(supportsWaitStats: true);
+            try
+            {
+                var waits = new TaskCompletionSource<List<WaitCategoryTotal>>();
+                StartRangeFetchWithWaits(grid, () => waits.Task);
+                Assert.True(Spinner(grid));
+
+                grid.TimeSliceFetcher = (_, _) => Task.FromResult(new List<QueryStoreTimeSlice>());
+                if (how == "metric") ChangeMetric(grid);
+                else Invoke(grid, "Fetch_Click", null, new RoutedEventArgs());
+                Pump();
+
+                Assert.False(Spinner(grid));
+                waits.SetResult(new List<WaitCategoryTotal>());
+                Pump();
+                Assert.False(Spinner(grid));
+            }
+            finally
+            {
+                grid.CancelFetch();
+            }
+        });
+    }
+
+    [Fact]
+    public void AReplacedWaitFetchLeavesTheSpinnerOfTheFetchThatReplacedIt()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = NewGrid(supportsWaitStats: true);
+            try
+            {
+                var first = new TaskCompletionSource<List<WaitCategoryTotal>>();
+                StartRangeFetchWithWaits(grid, () => first.Task);
+                StartRangeFetchWithWaits(grid, () => new TaskCompletionSource<List<WaitCategoryTotal>>().Task);
+
+                first.SetResult(new List<WaitCategoryTotal>());
+                Pump();
+
+                Assert.True(Spinner(grid));
+            }
+            finally
+            {
+                grid.CancelFetch();
+            }
+        });
+    }
+
+    /// <summary>A Query ID sent to the server with "Search server" names a query of one database, so a
+    /// switch drops it.</summary>
+    [Fact]
+    public void ASwitchDropsAQueryIdPromotedFromSearchServer()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = NewGrid();
+            try
+            {
+                var checks = HoldChecks(grid);
+                grid.TopPlansFetcher = (_, _) => Task.FromResult(new List<QueryStorePlan> { Plan(1) });
+                SearchServer(grid, "QueryId", "5");
+                Assert.Equal(5, ServerFilters(grid).BuildFilter()?.QueryId);
+
+                Box(grid).SelectedItem = "B";
+                Answer(checks[0], enabled: true);
+
+                Assert.Null(ServerFilters(grid).BuildFilter()?.QueryId);
+                Assert.Empty(ServerFilters(grid).GetActiveChips());
+            }
+            finally
+            {
+                grid.CancelFetch();
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(true)]  // the check says no
+    [InlineData(false)] // the pick is taken back
+    public void APickThatComesToNothingKeepsTheFilters(bool refused)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = NewGrid();
+            try
+            {
+                var checks = HoldChecks(grid);
+                grid.TopPlansFetcher = (_, _) => Task.FromResult(new List<QueryStorePlan> { Plan(1) });
+                SearchServer(grid, "QueryId", "5");
+                foreach (var column in new[] { "QueryId", "PlanId", "QueryText" })
+                    ApplyColumnFilter(grid, column, "1");
+
+                Box(grid).SelectedItem = "B";
+                if (refused) Answer(checks[0], enabled: false);
+                else Box(grid).SelectedItem = "A";
+                Pump();
+
+                Assert.Equal("A", grid.Database);
+                Assert.Equal(5, ServerFilters(grid).BuildFilter()?.QueryId);
+                var filters = (Dictionary<string, ColumnFilterState>)GetField(grid, "_activeFilters")!;
+                Assert.Equal(new[] { "PlanId", "QueryId", "QueryText" }, filters.Keys.Order().ToArray());
+            }
+            finally
+            {
+                grid.CancelFetch();
             }
         });
     }
@@ -494,6 +728,42 @@ public class QueryStoreGridDatabaseSwitchTests
             }
         });
     }
+
+    private static readonly DateTime Hour = new(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+
+    private static List<QueryStoreTimeSlice> Slices() => Enumerable.Range(0, 48)
+        .Select(i => new QueryStoreTimeSlice { IntervalStartUtc = Hour.AddHours(i) }).ToList();
+
+    /// <summary>A range fetch that stays out, with its wait stats fetch held by the test.</summary>
+    private static void StartRangeFetchWithWaits(
+        QueryStoreGridControl grid, Func<Task<List<WaitCategoryTotal>>> waits)
+    {
+        SetField(grid, "_slicerStartUtc", Hour);
+        SetField(grid, "_slicerEndUtc", Hour.AddHours(1));
+        grid.TopPlansFetcher = (_, _) => new TaskCompletionSource<List<QueryStorePlan>>().Task;
+        grid.GlobalWaitsFetcher = (_, _) => waits();
+        _ = Invoke(grid, "FetchPlansForRangeAsync");
+    }
+
+    private static bool Spinner(QueryStoreGridControl grid) =>
+        Panel(grid).FindControl<Control>("WaitLoadingOverlay")!.IsVisible;
+
+    private static QueryStoreServerFilterState ServerFilters(QueryStoreGridControl grid) =>
+        (QueryStoreServerFilterState)GetField(grid, "_serverFilterState")!;
+
+    private static FilterAppliedEventArgs ColumnEquals(string column, string value) => new()
+    {
+        FilterState = new ColumnFilterState
+        {
+            ColumnName = column, Operator = FilterOperator.Equals, Value = value,
+        },
+    };
+
+    private static void ApplyColumnFilter(QueryStoreGridControl grid, string column, string value) =>
+        Invoke(grid, "OnFilterApplied", null, ColumnEquals(column, value));
+
+    private static void SearchServer(QueryStoreGridControl grid, string column, string value) =>
+        Invoke(grid, "OnSearchServerRequested", null, ColumnEquals(column, value));
 
     private static void ChangeMetric(QueryStoreGridControl grid)
     {

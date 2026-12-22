@@ -346,8 +346,7 @@ public partial class QueryStoreGridControl : UserControl
             if (allPlanIds.Count == 0) return;
 
             var planDurationsMs = new Dictionary<long, double>();
-            var planWaits = await QueryStoreService.FetchPlanWaitStatsAsync(
-                _connectionString, startUtc, endUtc, allPlanIds, ct, planDurationsMs);
+            var planWaits = await FetchPlanWaitsAsync(startUtc, endUtc, allPlanIds, planDurationsMs, ct);
             if (ct.IsCancellationRequested) return;
 
             // Build lookup: plan_id → list of WaitCategoryTotal

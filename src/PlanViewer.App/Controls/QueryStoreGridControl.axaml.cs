@@ -84,14 +84,18 @@ public partial class QueryStoreGridControl : UserControl
 
     public string Database => _database;
 
-    /* What a database pick and a flat fetch ask the server, so a test can hold each answer and
-       choose the order they land in. */
+    /* What a database pick, a fetch and its wait stats ask the server, so a test can hold each
+       answer and choose the order they land in. */
     internal Func<string, CancellationToken, System.Threading.Tasks.Task<(bool Enabled, string? State, bool ReadOnlyReplica)>> QueryStoreCheck { get; set; }
         = QueryStoreService.CheckEnabledAsync;
     internal Func<string, CancellationToken, System.Threading.Tasks.Task<bool>> WaitCaptureCheck { get; set; }
         = QueryStoreService.IsWaitStatsCaptureEnabledAsync;
     internal Func<string, CancellationToken, System.Threading.Tasks.Task<List<QueryStorePlan>>>? TopPlansFetcher { get; set; }
     internal Func<string, CancellationToken, System.Threading.Tasks.Task<QueryStoreGroupedResult>>? GroupedFetcher { get; set; }
+    internal Func<string, CancellationToken, System.Threading.Tasks.Task<List<QueryStoreTimeSlice>>>? TimeSliceFetcher { get; set; }
+    internal Func<string, CancellationToken, System.Threading.Tasks.Task<List<WaitCategoryTotal>>>? GlobalWaitsFetcher { get; set; }
+    internal Func<IReadOnlyList<long>, IDictionary<long, double>?, CancellationToken,
+        System.Threading.Tasks.Task<List<(long PlanId, WaitCategoryTotal Wait)>>>? PlanWaitsFetcher { get; set; }
 
     public QueryStoreGridControl(ServerConnection serverConnection, ICredentialService credentialService,
         ServerUtcOffset serverOffset, string initialDatabase, List<string> databases, bool supportsWaitStats = false)

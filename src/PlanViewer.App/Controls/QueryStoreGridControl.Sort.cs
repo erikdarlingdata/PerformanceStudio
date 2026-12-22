@@ -49,8 +49,7 @@ public partial class QueryStoreGridControl : UserControl
 
         try
         {
-            var sliceData = await QueryStoreService.FetchTimeSliceDataAsync(
-                _connectionString, newOrderBy, _slicerDaysBack, ct);
+            var sliceData = await FetchTimeSlicesAsync(newOrderBy, ct);
             if (ct.IsCancellationRequested) return;
 
             if (sliceData.Count > 0)

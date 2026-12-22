@@ -34,11 +34,17 @@ SELECT CASE
             var result = await cmd.ExecuteScalarAsync(ct);
             return result is int i && i == 1;
         }
-        catch (SqlException ex) when (ex.Number == 207)
+        catch (SqlException ex) when (IsMissingColumn(ex.Number))
         {
             return false;
         }
     }
+
+    /// <summary>
+    /// Error 207, invalid column name: what the capture check gets on SQL Server 2016, which has no
+    /// wait stats capture option.
+    /// </summary>
+    internal static bool IsMissingColumn(int errorNumber) => errorNumber == 207;
 
     /// <summary>The query of <see cref="FetchGlobalWaitStatsAsync"/>.</summary>
     internal const string GlobalWaitStatsSql = @"
@@ -161,7 +167,7 @@ CREATE TABLE #plan_ids (plan_id bigint NOT NULL PRIMARY KEY);";
     /// derived table filters runtime stats the same way, so aborted rows are neither joined to
     /// the wait rows (no double count) nor added to the denominator.
     /// </summary>
-    internal static string BuildPlanWaitStatsSql(bool filterByPlanIds)
+    internal static string BuildPlanWaitStatsSql(bool filterByPlanIds, bool includeDurations = false)
     {
         var wsPlanFilter = filterByPlanIds
             ? "\nAND   EXISTS (SELECT 1 FROM #plan_ids pid WHERE pid.plan_id = ws.plan_id)"
