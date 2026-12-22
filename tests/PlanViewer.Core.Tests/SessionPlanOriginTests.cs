@@ -230,6 +230,58 @@ public class SessionPlanOriginTests
         });
     }
 
+    /// <summary>Execute stays enabled during a reconnect, so a plan can land before the new
+    /// server's facts do. It gets them when they arrive.</summary>
+    [Fact]
+    public void APlanThatLandsBeforeItsServersFactsGetsThemWhenTheyArrive()
+    {
+        WithSession(session =>
+        {
+            Connect(session, ServerA, "loginA");
+            var older = HoldCapture(session, out _);
+            Capture(session);
+            Land(older);
+            var planOfA = SelectedViewer(session);
+
+            var facts = new TaskCompletionSource<ServerMetadata>();
+            session.ServerMetadataFetcher = (_, _) => facts.Task;
+            var connect = StartConnect(session, ServerB, "loginB");
+            var answer = HoldCapture(session, out _);
+            Capture(session);
+            Land(answer);
+            var planOfB = SelectedViewer(session);
+            Assert.Null(session.MetadataFor(planOfB));
+
+            facts.SetResult(ServerFacts(ServerB));
+            Pump(connect);
+
+            Assert.Equal(ServerB, session.MetadataFor(planOfB)!.ServerName);
+            Assert.Equal("master", session.MetadataFor(planOfB)!.Database!.Name);
+            Assert.Equal(ServerA, session.MetadataFor(planOfA)!.ServerName);
+        });
+    }
+
+    /// <summary>The plan's own connection decides, not the picker's: a pick whose login cannot be
+    /// read leaves the session without a connection string.</summary>
+    [Fact]
+    public void RunReproStaysEnabledOnAPlanThatHasItsOwnConnection()
+    {
+        WithSession(session =>
+        {
+            Connect(session, ServerA, "loginA");
+            var grid = session.NewQueryStoreGrid("Sales", ["master", "Sales"], supportsWaitStats: false);
+            var store = new InMemoryCredentialService();
+            store.SaveCredential(ServerB, "loginB", "password");
+            Connect(session, ServerB, "loginB", store);
+            store.DeleteCredential(ServerB);
+            session.FindControl<ComboBox>("DatabaseBox")!.SelectedItem = "Other";
+
+            session.OnQueryStorePlansSelected(grid, [SamplePlan()]);
+
+            Assert.True(session.FindControl<Button>("GetActualPlanButton")!.IsEnabled);
+        });
+    }
+
     [Fact]
     public void ASupersededConnectDoesNotStoreItsServerFacts()
     {
@@ -362,7 +414,8 @@ public class SessionPlanOriginTests
     {
         for (var i = 0; i < 100 && !connect.IsCompleted; i++)
             Dispatcher.UIThread.RunJobs();
-        Assert.True(connect.IsCompleted && connect.Result);
+        Assert.True(connect.IsCompleted, "the connect did not finish: a server fact, offset or database fetch is still out");
+        Assert.True(connect.Result, "the connect was refused: its login could not be read");
     }
 
     /// <summary>Holds the next capture until <see cref="Land"/>, noting the connection strings asked for.</summary>
@@ -393,7 +446,10 @@ public class SessionPlanOriginTests
 
     private static void Click(QuerySessionControl session, string button)
     {
-        session.FindControl<Button>(button)!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var target = session.FindControl<Button>(button)!;
+        // A raised event reaches a disabled button too, which a user's click does not.
+        Assert.True(target.IsEnabled, $"{button} is disabled");
+        target.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Dispatcher.UIThread.RunJobs();
     }
 

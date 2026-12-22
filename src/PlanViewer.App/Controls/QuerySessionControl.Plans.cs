@@ -32,12 +32,6 @@ namespace PlanViewer.App.Controls;
 
 public partial class QuerySessionControl : UserControl
 {
-    private bool AddPlanTab(string planXml, string queryText, bool estimated, string? labelOverride = null)
-        => AddPlanTab(planXml, queryText, estimated, labelOverride, sourceDatabase: null, origin: null, out _);
-
-    private bool AddPlanTab(string planXml, string queryText, bool estimated, string? labelOverride, out string? failure)
-        => AddPlanTab(planXml, queryText, estimated, labelOverride, sourceDatabase: null, origin: null, out failure);
-
     /// <summary>
     /// The origin of a plan made on the session's connection as it is now, or null without one.
     /// </summary>
@@ -101,6 +95,22 @@ public partial class QuerySessionControl : UserControl
 
         if (needsDatabaseFacts && viewer.ConnectionString != null)
             _ = LoadPlanDatabaseMetadataAsync(viewer, snapshot!, viewer.ConnectionString);
+    }
+
+    /// <summary>
+    /// Gives the session's server facts, just read, to the plan tabs of that connection that opened
+    /// before them. Execute stays enabled during a reconnect, so a plan can land first.
+    /// </summary>
+    private void GiveFactsToWaitingPlans()
+    {
+        if (_serverMetadata == null) return;
+
+        foreach (var tab in DocumentTabs)
+        {
+            if (tab.Content is PlanViewerControl { Metadata: null, Origin: { } origin } viewer
+                && ReferenceEquals(origin.Connection, _serverConnection))
+                AttachPlanMetadata(viewer);
+        }
     }
 
     private async Task LoadPlanDatabaseMetadataAsync(PlanViewerControl viewer, ServerMetadata snapshot,
@@ -655,8 +665,12 @@ public partial class QuerySessionControl : UserControl
     /// </summary>
     private void UpdatePlanTabButtonState()
     {
-        var hasPlanTab = GetSelectedPlanViewer() != null;
-        var hasConnection = _connectionString != null && _selectedDatabase != null;
+        var viewer = GetSelectedPlanViewer();
+        var hasPlanTab = viewer != null;
+        // The plan runs where it came from, so it is that connection that has to be there (#819).
+        var hasConnection = viewer?.Origin is { } origin
+            ? origin.Database != null
+            : _connectionString != null && _selectedDatabase != null;
 
         CopyReproButton.IsEnabled = hasPlanTab;
         GetActualPlanButton.IsEnabled = hasPlanTab && hasConnection;

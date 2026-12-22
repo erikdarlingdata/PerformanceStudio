@@ -36,7 +36,8 @@ public partial class QueryStoreHistoryControl
 public partial class PlanViewerControl
 {
     /// <summary>
-    /// Where this tab's plan came from. Null for a tab that no session connection produced.
+    /// Where this tab's plan came from. Null for a standalone tab, and in a session only for a
+    /// plan opened while the session had no connection.
     /// </summary>
     internal PlanOrigin? Origin { get; set; }
 }

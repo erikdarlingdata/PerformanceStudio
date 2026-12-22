@@ -217,8 +217,10 @@ public partial class QuerySessionControl : UserControl
             // Non-fatal — advice will just lack server context
         }
 
-        if (ReferenceEquals(connect, _serverOffset))
-            _serverMetadata = facts;
+        if (!ReferenceEquals(connect, _serverOffset)) return;
+
+        _serverMetadata = facts;
+        GiveFactsToWaitingPlans();
     }
 
     /// <summary>
