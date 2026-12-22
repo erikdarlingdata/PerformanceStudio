@@ -446,10 +446,10 @@ public class FocusReturnTests
                 File.WriteAllText(path, "select 1;");
             }
 
+            var button = new Button();
+            var dialog = new Window { Content = button };
             try
             {
-                var button = new Button();
-                var dialog = new Window { Content = button };
                 _ = dialog.ShowDialog(window);
                 Dispatcher.UIThread.RunJobs();
                 button.Focus();
@@ -465,6 +465,7 @@ public class FocusReturnTests
             }
             finally
             {
+                dialog.Close();
                 if (kind == ".sql")
                     File.Delete(path);
             }
