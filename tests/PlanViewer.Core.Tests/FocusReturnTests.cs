@@ -18,6 +18,10 @@ namespace PlanViewer.Core.Tests;
 /// The keys are heard where the focus is, so a menu or a dialog that goes away has to leave the
 /// focus where it found it (#952). Every key and click here goes through the window, the way a
 /// real one does.
+///
+/// <para>Raising what the platform raises reads private Avalonia members by name: PlatformImpl and
+/// its Activated and Deactivated. Written against Avalonia 12.2.2. An upgrade can rename them with
+/// no compile error, and these tests then fail on a null.</para>
 /// </summary>
 public class FocusReturnTests
 {
@@ -267,12 +271,173 @@ public class FocusReturnTests
 
             /* Clear of the nodes, which start at the top left, and of the minimap toggle and the
                scroll bars at the far edges. */
-            ClickAt(window, canvas, new Point(canvas.Bounds.Width * 0.75, canvas.Bounds.Height * 0.75));
+            var at = canvas.TranslatePoint(
+                new Point(canvas.Bounds.Width * 0.75, canvas.Bounds.Height * 0.75), window)!.Value;
+            window.MouseDown(at, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
 
+            // The press reached the branch that pans.
+            Assert.True(Panning(viewer));
+            window.MouseUp(at, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.False(Panning(viewer));
             Assert.Same(viewer, Focused(window));
             Assert.DoesNotContain(":focus-visible", viewer.Classes);
         });
     }
+
+    /// <summary>A plan in its own window can open a query tab in the main one (#954).</summary>
+    [Fact]
+    public void ATabThatOpensBehindAnotherWindowDoesNotTakeTheKeyboard()
+    {
+        WithSession((window, _) =>
+        {
+            var viewer = OpenPlanTab(window);
+            var tabs = window.FindControl<TabControl>("MainTabControl")!;
+            var detached = window.DetachTabToWindow((TabItem)tabs.SelectedItem!)!;
+            try
+            {
+                Dispatcher.UIThread.RunJobs();
+                // Headless never tells the first window that the second took over.
+                Raise(window, "Deactivated");
+                viewer.Focus();
+                Dispatcher.UIThread.RunJobs();
+
+                // What the statement list's "Open in Query Editor" raises.
+                var open = (EventHandler<string>)typeof(PlanViewerControl)
+                    .GetField("OpenInEditorRequested", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .GetValue(viewer)!;
+                open(viewer, "select 1;");
+                Dispatcher.UIThread.RunJobs();
+
+                var opened = SessionToolbarLayoutTests.Session(window);
+                Assert.Equal("select 1;", opened.QueryEditor.Text);
+                Assert.Same(viewer, Focused(detached));
+
+                Raise(window, "Activated");
+                Dispatcher.UIThread.RunJobs();
+
+                Assert.Same(opened.QueryEditor.TextArea, Focused(window));
+            }
+            finally
+            {
+                detached.Close();
+                Dispatcher.UIThread.RunJobs();
+            }
+        });
+    }
+
+    [Fact]
+    public void AClickOnAWindowTabHeaderPutsTheFocusInTheTab()
+    {
+        WithSession((window, session) =>
+        {
+            var tabs = window.FindControl<TabControl>("MainTabControl")!;
+            var query = (TabItem)tabs.SelectedItem!;
+            var viewer = OpenPlanTab(window);
+            var plan = (TabItem)tabs.SelectedItem!;
+
+            Click(window, HeaderLabel(query));
+            AssertFocusWithin(window, session.QueryEditor);
+
+            Click(window, HeaderLabel(plan));
+            AssertFocusWithin(window, viewer);
+
+            // The tab already in front.
+            Click(window, HeaderLabel(plan));
+            AssertFocusWithin(window, viewer);
+        });
+    }
+
+    [Fact]
+    public void CtrlTabAndClosingATabPutTheFocusInTheFrontTab()
+    {
+        WithSession((window, session) =>
+        {
+            var tabs = window.FindControl<TabControl>("MainTabControl")!;
+            var viewer = OpenPlanTab(window);
+            var plan = (TabItem)tabs.SelectedItem!;
+
+            Press(window, PhysicalKey.Tab, RawInputModifiers.Control | RawInputModifiers.Shift);
+            AssertFocusWithin(window, session.QueryEditor);
+
+            Press(window, PhysicalKey.Tab, RawInputModifiers.Control);
+            AssertFocusWithin(window, viewer);
+
+            Press(window, PhysicalKey.W, RawInputModifiers.Control);
+            Assert.DoesNotContain(plan, tabs.Items.OfType<TabItem>());
+            AssertFocusWithin(window, ((QuerySessionControl)((TabItem)tabs.SelectedItem!).Content!).QueryEditor);
+        });
+    }
+
+    [Fact]
+    public void ArrowKeysStillWalkTheWindowTabHeaders()
+    {
+        WithSession((window, _) =>
+        {
+            var tabs = window.FindControl<TabControl>("MainTabControl")!;
+            var query = (TabItem)tabs.SelectedItem!;
+            OpenPlanTab(window);
+            var plan = (TabItem)tabs.SelectedItem!;
+
+            plan.Focus(NavigationMethod.Tab);
+            Press(window, PhysicalKey.ArrowLeft);
+            Assert.Same(query, tabs.SelectedItem);
+            Assert.Same(query, Focused(window));
+
+            Press(window, PhysicalKey.ArrowRight);
+            Assert.Same(plan, tabs.SelectedItem);
+            Assert.Same(plan, Focused(window));
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EscapeOutOfAContextMenuGivesTheFocusBack(bool overAPlan)
+    {
+        WithSession((window, session) =>
+        {
+            Control under, at;
+            if (overAPlan)
+            {
+                var viewer = OpenPlanTab(window);
+                viewer.Focus();
+                under = viewer;
+                at = viewer.FindControl<ScrollViewer>("PlanScrollViewer")!;
+            }
+            else
+            {
+                under = at = session.QueryEditor.TextArea;
+                session.QueryEditor.Text = "select 1;";
+                under.Focus();
+            }
+
+            Dispatcher.UIThread.RunJobs();
+            var before = Focused(window);
+            window.CaptureRenderedFrame();
+            var point = at.TranslatePoint(new Point(at.Bounds.Width * 0.75, at.Bounds.Height * 0.75), window)!.Value;
+            var menu = at.ContextMenu!;
+
+            window.MouseDown(point, MouseButton.Right);
+            window.MouseUp(point, MouseButton.Right);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(menu.IsOpen);
+            Assert.NotSame(before, Focused(window));
+
+            Press(window, PhysicalKey.Escape);
+
+            Assert.False(menu.IsOpen);
+            Assert.Same(before, Focused(window));
+        });
+    }
+
+    private static bool Panning(PlanViewerControl viewer) =>
+        (bool)typeof(PlanViewerControl)
+            .GetField("_isPanning", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(viewer)!;
+
+    private static Control HeaderLabel(TabItem tab) => (Control)((Panel)tab.Header!).Children[0];
 
     private static void WithSession(Action<MainWindow, QuerySessionControl> body) =>
         HeadlessUi.Run(() =>

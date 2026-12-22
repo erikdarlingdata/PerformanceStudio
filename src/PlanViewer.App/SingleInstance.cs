@@ -102,6 +102,12 @@ internal static class SingleInstance
     internal static string[]? StartupArguments { get; set; }
 
     /// <summary>
+    /// What the window tells the user at its start about the pipe, null when there is nothing to
+    /// say. Set by <c>Program.NoteUnusablePipe</c>.
+    /// </summary>
+    internal static string? PipeNotice { get; set; }
+
+    /// <summary>
     /// The line a bare second launch sends to mean "surface your main window". The
     /// double-colons make it unrepresentable as a Windows file name on purpose — see the
     /// class comment for why that property is the entire backward-compatibility story.
@@ -156,7 +162,19 @@ internal static class SingleInstance
     {
         if (OperatingSystem.IsWindows())
         {
-            var mutex = new Mutex(initiallyOwned: true, name, out var createdNew);
+            Mutex mutex;
+            bool createdNew;
+            try
+            {
+                mutex = new Mutex(initiallyOwned: true, name, out createdNew);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                /* The mutex is there and this process may not open it, so another copy holds the
+                   slot: one that runs elevated, beside this launch that does not (#930). */
+                return null;
+            }
+
             if (createdNew)
                 return mutex;
 
@@ -330,6 +348,9 @@ internal static class SingleInstance
         using var reader = new TarReader(archive);
         var entry = reader.GetNextEntry()!;
 
+        /* Uid is an int, so a user id of 2^31 or more comes back negative, and the cast puts it
+           back. If .NET cannot carry such an id at all, this method throws, and the launch says so
+           and runs fully. */
         if (entry.EntryType != TarEntryType.Directory || unchecked((uint)entry.Uid) != GetEffectiveUserId())
             throw new IOException($"{folder} is not a directory owned by this user");
 
@@ -344,8 +365,11 @@ internal static class SingleInstance
     /// file in <paramref name="folder"/> (<see cref="UserFolder"/> when null), so there the folder
     /// and not the name tells two pipes apart. A socket path has little room, so when it does not
     /// fit there, both ends use <see cref="ShortSocketFolder"/> instead. This is the one place
-    /// that chooses. It throws <see cref="IOException"/> when a folder cannot be used. The folders
-    /// are checked on every call, so for every server and client.</para>
+    /// that chooses. The folders are checked on every call, so for every server and client.</para>
+    ///
+    /// <para>It throws when a folder cannot be used: <see cref="IOException"/> from the checks here,
+    /// or whatever creating, reading or setting a folder throws, such as
+    /// <see cref="UnauthorizedAccessException"/>.</para>
     /// </summary>
     internal static string PipeAddress(string pipeName, string? folder = null)
     {
@@ -369,6 +393,32 @@ internal static class SingleInstance
     }
 
     /// <summary>
+    /// Why <see cref="PipeAddress"/> fails, null when it does not. Asked twice: an owner that is
+    /// exiting removes its folder under /tmp, which can land between the steps of one check.
+    /// </summary>
+    internal static Exception? PipeAddressError(string pipeName, string? folder = null)
+    {
+        Exception? error = null;
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            try
+            {
+                PipeAddress(pipeName, folder);
+                return null;
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+        }
+
+        return error;
+    }
+
+    /// <summary>This process cannot make the pipe's address, so no later try can hand anything over.</summary>
+    internal sealed class NoPipeAddressException(Exception cause) : IOException(cause.Message, cause);
+
+    /// <summary>
     /// The folder for the socket when its path beside the lock file in <paramref name="folder"/>
     /// is too long: <c>/tmp/SQLPerformanceStudio-uid/hash</c>. It comes from the user id and that
     /// folder alone, never from <c>TMPDIR</c> or <c>XDG_RUNTIME_DIR</c>, so every session of one
@@ -379,6 +429,34 @@ internal static class SingleInstance
         // The hash is of the full path, so two settings folders of one user get two sockets.
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(folder)));
         return $"/tmp/SQLPerformanceStudio-{GetEffectiveUserId()}/{Convert.ToHexString(hash, 0, 8)}";
+    }
+
+    /// <summary>
+    /// Off Windows, for the owner of the slot as it exits: removes its socket and the folder under
+    /// /tmp that a long settings path gave it (see <see cref="PipeAddress"/>), unless something else
+    /// is in that folder. The per-user folder above it stays. Nothing happens where the socket is
+    /// beside the lock file, or where the folder cannot be used. A full instance that runs without
+    /// the slot and serves the same socket makes it again, see <see cref="ListenAsync"/>.
+    /// </summary>
+    internal static void RemoveShortSocketFolder(string? folder = null)
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        try
+        {
+            folder ??= UserFolder();
+            var address = PipeAddress(PipeName, folder);
+            if (address == Path.Combine(folder, SocketFileName))
+                return;
+
+            File.Delete(address);
+            Directory.Delete(Path.GetDirectoryName(address)!);
+        }
+        catch (Exception)
+        {
+            // The app is closing. An empty folder left under /tmp costs nothing.
+        }
     }
 
     [DllImport("libc", EntryPoint = "geteuid")]
@@ -431,6 +509,10 @@ internal static class SingleInstance
     /// is there, and makes a new server when it is not. First a sender that had already connected
     /// has <paramref name="socketGrace"/> (<see cref="GoneSocketGrace"/> when null) to be taken,
     /// which <paramref name="delay"/> waits for too.</para>
+    ///
+    /// <para>Off Windows <paramref name="disconnect"/> lets go of a sender,
+    /// <see cref="NamedPipeServerStream.Disconnect"/> when null. A server that cannot is closed, and
+    /// a new one is made.</para>
     /// </summary>
     internal static async Task ListenAsync(
         Func<NamedPipeServerStream> createServer,
@@ -440,7 +522,8 @@ internal static class SingleInstance
         Func<TimeSpan, CancellationToken, Task>? delay = null,
         Func<string>? socketFile = null,
         TimeSpan? socketCheck = null,
-        TimeSpan? socketGrace = null)
+        TimeSpan? socketGrace = null,
+        Action<NamedPipeServerStream>? disconnect = null)
     {
         delay ??= Task.Delay;
         var retryDelay = FirstRetryDelay;
@@ -477,17 +560,30 @@ internal static class SingleInstance
                     line = await reader.ReadLineAsync(limit.Token);
                 }
 
+                // Before the server lets go of the sender, so that a failure there does not lose the line.
+                await receive(line);
+
+                if (OperatingSystem.IsWindows())
+                {
+                    Close();
+                    continue;
+                }
+
                 /* Off Windows a sender that connects before the next wait is queued on this
                    server's listening socket and told its line was delivered, and closing the
                    server would drop it. Several files arrive back to back, so it is kept. On
                    Windows such a sender cannot connect until there is a server for it. */
-                if (!OperatingSystem.IsWindows())
-                    server.Disconnect();
-
-                await receive(line);
-
-                if (OperatingSystem.IsWindows())
+                try
+                {
+                    if (disconnect != null)
+                        disconnect(server);
+                    else
+                        server.Disconnect();
+                }
+                catch (Exception)
+                {
                     Close();
+                }
             }
             catch (OperationCanceledException)
             {

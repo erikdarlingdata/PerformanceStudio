@@ -337,6 +337,13 @@ public partial class SessionPlanOriginTests
         {
             Connect(session, ServerA, "loginA");
             var answer = HoldCapture(session, out var ran);
+            var held = session.CapturePlan;
+            var estimates = new System.Collections.Generic.List<bool>();
+            session.CapturePlan = (connection, database, query, plan, estimated, azure, token) =>
+            {
+                estimates.Add(estimated);
+                return held(connection, database, query, plan, estimated, azure, token);
+            };
             session.FindControl<TextEditor>("QueryEditor")!.Text = "select 1;";
             var window = (Window)TopLevel.GetTopLevel(session)!;
             window.Width = 640; // the window's own MinWidth
@@ -358,6 +365,7 @@ public partial class SessionPlanOriginTests
 
             Assert.False(menu.IsOpen);
             Assert.Single(ran);
+            Assert.True(Assert.Single(estimates), "the run was not the estimated one");
             AssertFocusWithin(session, LoadingPanel(session));
 
             Land(answer);

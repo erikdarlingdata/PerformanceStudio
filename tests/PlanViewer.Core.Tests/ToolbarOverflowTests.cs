@@ -152,9 +152,8 @@ public class ToolbarOverflowTests
                    appears on cue, holds the right commands, and opens nothing when you press it. */
                 Assert.Same(session.Overflow.Menu, chevron.Flyout);
 
-                /* Four commands, in the order the row gives them up: the end of the row first.
-                   Format being the first entry is the contract — the menu grows and shrinks at its
-                   end, so an entry never changes position under the pointer as the window moves.
+                /* Four commands, listed in the order the row had them (#954). The row gives them up
+                   from its end, so the menu grows and shrinks at its top.
 
                    How many end up here is a function of the harness's text metrics and is allowed
                    to move with them; it was three until Avalonia 12 made text wider, and QS
@@ -167,7 +166,7 @@ public class ToolbarOverflowTests
                    why it stays an exact collection and never becomes a count or a containment
                    check. (The X comparison below skips invisible buttons, so it would not catch
                    a stayer leaving — it pins that the survivors did not shift.) */
-                Assert.Equal(new[] { "Format", "Run Repro", "Copy Repro", "QS Overview" },
+                Assert.Equal(new[] { "QS Overview", "Copy Repro", "Run Repro", "Format" },
                     MenuHeaders(session.Overflow));
                 Assert.False(format.IsVisible);
 
@@ -261,7 +260,7 @@ public class ToolbarOverflowTests
                 Settle(window, session.Overflow);
                 var allIn = MenuHeaders(session.Overflow);
                 Assert.True(allIn.Count >= CollapseLabels.Length);
-                Assert.Equal(AllLabels.Take(allIn.Count), allIn);
+                Assert.Equal(AllLabels.Take(allIn.Count).Reverse(), allIn);
 
                 /* Back out again. The menu must only ever shrink from its end, which is what says
                    the restore order is the reverse of the collapse order — walk the widths up and
@@ -274,7 +273,7 @@ public class ToolbarOverflowTests
 
                     var menu = MenuHeaders(session.Overflow);
                     Assert.True(menu.Count <= seen, $"widening to {width} put a command BACK in the menu");
-                    Assert.Equal(AllLabels.Take(menu.Count), menu);
+                    Assert.Equal(AllLabels.Take(menu.Count).Reverse(), menu);
                     Assert.Equal(menu.Count > 0, chevron.IsVisible);
                     seen = menu.Count;
                 }
@@ -512,7 +511,7 @@ public class ToolbarOverflowTests
 
                 // Headless text is wide enough that at least Est Plan does not fit here.
                 Assert.Contains("Est Plan", menu);
-                Assert.Equal(CollapseLabels, menu.Take(CollapseLabels.Length));
+                Assert.Equal(CollapseLabels.Reverse(), menu.TakeLast(CollapseLabels.Length));
                 Assert.True(session.FindControl<Button>("ConnectButton")!.IsVisible);
 
                 var est = session.Overflow.Menu.Items.OfType<MenuItem>().Single(i => i.Header as string == "Est Plan");
@@ -557,7 +556,7 @@ public class ToolbarOverflowTests
                 window.Width = 640;
                 Settle(window, session.Overflow);
 
-                Assert.Equal(AllLabels, MenuHeaders(session.Overflow));
+                Assert.Equal(AllLabels.Reverse(), MenuHeaders(session.Overflow));
                 Assert.True(scroll.Extent.Width > scroll.Viewport.Width,
                     $"below the floor the row must still scroll: extent {scroll.Extent.Width} viewport {scroll.Viewport.Width}");
 
@@ -785,7 +784,7 @@ public class ToolbarOverflowTests
                 Settle(window, session.Overflow, viewer.Overflow);
 
                 Assert.Equal(planRevisions, viewer.Overflow.Revisions);
-                Assert.Equal(new[] { "Format", "Run Repro", "Copy Repro", "QS Overview" },
+                Assert.Equal(new[] { "QS Overview", "Copy Repro", "Run Repro", "Format" },
                     MenuHeaders(session.Overflow));
             }
             finally

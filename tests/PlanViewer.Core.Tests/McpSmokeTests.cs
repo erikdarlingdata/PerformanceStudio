@@ -1,5 +1,6 @@
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
+using PlanViewer.Cli.ReplSurface;
 
 // The MCP spec deprecated the Roots feature (SEP-2577, spec version 2026-07-28), so the SDK's
 // Roots types are marked obsolete (MCP9005). The deprecation is advisory: it changes nothing on
@@ -18,12 +19,15 @@ namespace PlanViewer.Core.Tests;
 
 public sealed class McpSmokeTests
 {
+    // For a hang only. A loaded runner has taken 46 seconds for the whole of one of these tests.
+    private static readonly TimeSpan HangLimit = TimeSpan.FromMinutes(3);
+
     [Fact]
     public async Task GeneratedMcpServer_ExposesOnlyBoundedPlanToolsOverStdio()
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
             TestContext.Current.CancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        timeout.CancelAfter(HangLimit);
         var cancellationToken = timeout.Token;
         var assemblyPath = GetCliAssemblyPath();
         var fixture = Path.Combine(AppContext.BaseDirectory, "Plans", "top_above_scan_plan.sqlplan");
@@ -98,6 +102,20 @@ public sealed class McpSmokeTests
                 "\n",
                 denied.Content.OfType<TextContentBlock>().Select(block => block.Text));
             Assert.DoesNotContain(outsidePath, deniedText, StringComparison.Ordinal);
+            Assert.Contains(McpPlanPathPolicy.RefusedMessage, deniedText, StringComparison.Ordinal);
+
+            // An MCP client cannot type a command, so an unknown id is answered with tool names.
+            var unknown = await client.CallToolAsync(
+                "plan_summary",
+                new Dictionary<string, object?> { ["id"] = "no-such-plan" },
+                cancellationToken: cancellationToken);
+            Assert.True(unknown.IsError);
+            var unknownText = string.Join(
+                "\n",
+                unknown.Content.OfType<TextContentBlock>().Select(block => block.Text));
+            Assert.Contains("plan_list", unknownText, StringComparison.Ordinal);
+            Assert.Contains("plan_open", unknownText, StringComparison.Ordinal);
+            Assert.DoesNotContain("Usage:", unknownText, StringComparison.Ordinal);
 
             var linkPath = Path.Combine(plansRoot, $"outside-link-{Guid.NewGuid():N}.sqlplan");
             try
@@ -173,7 +191,7 @@ public sealed class McpSmokeTests
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
             TestContext.Current.CancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        timeout.CancelAfter(HangLimit);
         var cancellationToken = timeout.Token;
         var assemblyPath = GetCliAssemblyPath();
         var workingDirectory = Path.GetDirectoryName(assemblyPath)!;
@@ -216,6 +234,55 @@ public sealed class McpSmokeTests
         {
             File.Delete(probePath);
         }
+    }
+
+    [Fact]
+    public async Task GeneratedMcpServer_WithRootsThatNeverAnswer_DoesNotSayThePathWasRefused()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
+            TestContext.Current.CancellationToken);
+        timeout.CancelAfter(HangLimit);
+        var cancellationToken = timeout.Token;
+        var assemblyPath = GetCliAssemblyPath();
+        var transport = new StdioClientTransport(new StdioClientTransportOptions
+        {
+            Name = "PerformanceStudio silent-roots test",
+            Command = "dotnet",
+            Arguments = [assemblyPath, "mcp", "serve"],
+            WorkingDirectory = Path.GetDirectoryName(assemblyPath)
+        });
+        var clientOptions = new McpClientOptions
+        {
+            // In this revision the server asks for the roots and waits for them. Later revisions leave
+            // the waiting to the client.
+            ProtocolVersion = "2025-11-25",
+            Capabilities = new ClientCapabilities
+            {
+                Roots = new RootsCapability { ListChanged = true }
+            },
+            Handlers = new McpClientHandlers
+            {
+                RootsHandler = async (_, token) =>
+                {
+                    await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                    return new ListRootsResult { Roots = [] };
+                }
+            }
+        };
+
+        await using var client = await McpClient.CreateAsync(
+            transport,
+            clientOptions,
+            cancellationToken: cancellationToken);
+        var answer = await client.CallToolAsync(
+            "plan_open",
+            new Dictionary<string, object?> { ["path"] = "any.sqlplan" },
+            cancellationToken: cancellationToken);
+
+        // The library gives up on the request before the command runs, with its own general error.
+        Assert.True(answer.IsError);
+        var text = string.Join("\n", answer.Content.OfType<TextContentBlock>().Select(block => block.Text));
+        Assert.DoesNotContain(McpPlanPathPolicy.RefusedMessage, text, StringComparison.Ordinal);
     }
 
     private static string GetCliAssemblyPath()
