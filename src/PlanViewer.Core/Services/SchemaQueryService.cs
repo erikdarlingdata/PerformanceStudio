@@ -47,6 +47,9 @@ public sealed class IndexInfo
     public IReadOnlyList<string>? GridLevels { get; init; }
     public int? CellsPerObject { get; init; }
     public int? BucketCount { get; init; }
+    public bool IsUniqueConstraint { get; init; }
+    /// <summary>sys.tables.durability_desc of a memory-optimized table, null for any other table.</summary>
+    public string? MemoryOptimizedDurability { get; init; }
 }
 
 public sealed class ColumnInfo
@@ -99,7 +102,7 @@ SELECT
     ISNULL(us.user_scans, 0) AS user_scans,
     ISNULL(us.user_lookups, 0) AS user_lookups,
     ISNULL(us.user_updates, 0) AS user_updates,
-    CAST(i.fill_factor AS int),
+    CAST(i.fill_factor AS int) AS fill_factor,
     i.is_padded,
     i.allow_row_locks,
     i.allow_page_locks,
@@ -120,8 +123,12 @@ SELECT
     st.level_3_grid_desc,
     st.level_4_grid_desc,
     st.cells_per_object,
-    hi.bucket_count
+    hi.bucket_count,
+    i.is_unique_constraint,
+    CASE WHEN tb.is_memory_optimized = 1 THEN tb.durability_desc END AS memory_optimized_durability
 FROM sys.indexes AS i
+LEFT JOIN sys.tables AS tb
+    ON tb.object_id = i.object_id
 CROSS APPLY (
     SELECT ISNULL(SUM(ps.row_count), 0) AS row_count,
            ISNULL(SUM(ps.reserved_page_count), 0) AS reserved_page_count,
@@ -244,7 +251,9 @@ SELECT OBJECT_DEFINITION(OBJECT_ID(@objectName));";
                     ? null
                     : new[] { reader.GetString(29), reader.GetString(30), reader.GetString(31), reader.GetString(32) },
                 CellsPerObject = reader.IsDBNull(33) ? null : reader.GetInt32(33),
-                BucketCount = reader.IsDBNull(34) ? null : reader.GetInt32(34)
+                BucketCount = reader.IsDBNull(34) ? null : reader.GetInt32(34),
+                IsUniqueConstraint = reader.GetBoolean(35),
+                MemoryOptimizedDurability = reader.IsDBNull(36) ? null : reader.GetString(36)
             });
         }
 
