@@ -5,9 +5,11 @@ using System.IO.Pipes;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Win32.SafeHandles;
 using PlanViewer.App.Services;
 
 namespace PlanViewer.App;
@@ -132,7 +134,9 @@ internal static class SingleInstance
     /// </summary>
     /// <param name="name">The mutex's name.</param>
     /// <param name="folder">Where the lock file goes off Windows, <see cref="UserFolder"/> when null.</param>
-    internal static IDisposable? TryClaimSlot(string name, string? folder = null)
+    /// <param name="takeLock">The lock call off Windows, <see cref="TakeLock"/> when null.</param>
+    internal static IDisposable? TryClaimSlot(
+        string name, string? folder = null, Func<SafeFileHandle, int>? takeLock = null)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -189,6 +193,31 @@ internal static class SingleInstance
         slot.Dispose();
         return null;
     }
+
+    /// <summary>
+    /// Asks for an exclusive <c>flock</c> on an open file without waiting for it. Zero when the
+    /// descriptor then holds it, the system's error number when not.
+    /// </summary>
+    internal static int TakeLock(SafeFileHandle file)
+    {
+        // LOCK_EX | LOCK_NB. .NET's pal_io.c asserts its one set of these against the header on
+        // every Unix it builds for, so Linux and macOS have the same values.
+        const int exclusiveWithoutWaiting = 2 | 4;
+        // EINTR, also the same on both.
+        const int interrupted = 4;
+
+        int error;
+        do
+        {
+            error = Flock(file, exclusiveWithoutWaiting) == 0 ? 0 : Marshal.GetLastPInvokeError();
+        }
+        while (error == interrupted);
+
+        return error;
+    }
+
+    [DllImport("libc", EntryPoint = "flock", SetLastError = true)]
+    private static extern int Flock(SafeFileHandle file, int operation);
 
     /// <summary>Both claims off Windows. The mutex goes first, so it is gone once the lock is free.</summary>
     private sealed class LockAndMutex(FileStream lockFile, Mutex? mutex) : IDisposable
@@ -293,6 +322,17 @@ internal static class SingleInstance
         return address;
     }
 
+    /// <summary>
+    /// The folder for the socket when its path beside the lock file in <paramref name="folder"/>
+    /// is too long: <c>/tmp/SQLPerformanceStudio-uid/hash</c>.
+    /// </summary>
+    internal static string ShortSocketFolder(string folder)
+    {
+        // The hash is of the full path, so two settings folders of one user get two sockets.
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(folder)));
+        return $"/tmp/SQLPerformanceStudio-{GetEffectiveUserId()}/{Convert.ToHexString(hash, 0, 8)}";
+    }
+
     [DllImport("libc", EntryPoint = "geteuid")]
     private static extern uint GetEffectiveUserId();
 
@@ -339,7 +379,9 @@ internal static class SingleInstance
         Func<string?, Task> receive,
         TimeSpan readLimit,
         CancellationToken cancellationToken,
-        Func<TimeSpan, CancellationToken, Task>? delay = null)
+        Func<TimeSpan, CancellationToken, Task>? delay = null,
+        Func<string>? socketFile = null,
+        TimeSpan? socketCheck = null)
     {
         delay ??= Task.Delay;
         var retryDelay = FirstRetryDelay;

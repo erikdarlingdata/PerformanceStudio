@@ -64,19 +64,27 @@ public class SingleInstanceSessionTests
     }
 
     [Theory]
-    [InlineData("TMPDIR")]
-    [InlineData("XDG_RUNTIME_DIR")]
-    public async Task ALineSentFromAnotherSessionWithItsOwnFolderVariableArrives(string variable)
+    [InlineData("TMPDIR", false)]
+    [InlineData("XDG_RUNTIME_DIR", false)]
+    [InlineData("TMPDIR", true)]
+    [InlineData("XDG_RUNTIME_DIR", true)]
+    public async Task ALineSentFromAnotherSessionWithItsOwnFolderVariableArrives(string variable, bool longPath)
     {
         Assert.SkipUnless(OperatingSystem.IsLinux(), "needs setsid");
         var cancellationToken = TestContext.Current.CancellationToken;
         using var own = new OwnFolder();
         using var others = new OwnFolder();
 
-        using var server = SingleInstance.CreatePipeServer(folder: DefaultFolderOf(own));
+        // A settings path too long for a socket puts the socket under /tmp, by the same rule at both ends.
+        var dataHome = longPath ? Path.Combine(own.Path, new string('x', 100)) : DataHomeOf(own);
+        var folder = Path.Combine(dataHome, "PerformanceStudio", "run");
+        using var cleanup = longPath ? new ShortFolderCleanup(folder) : null;
+
+        using var server = SingleInstance.CreatePipeServer(folder: folder);
         var received = ReceiveOneLineAsync(server, cancellationToken);
 
-        using var other = SecondProcess.Start(SendRole, "unused", own, environment: [(variable, others.Path)]);
+        using var other = SecondProcess.Start(
+            SendRole, "unused", own, environment: [(variable, others.Path), ("XDG_DATA_HOME", dataHome)]);
         var report = other.ReadReport();
 
         Assert.True(report.Contains("sent=True"), report);
@@ -176,29 +184,6 @@ public class SingleInstanceSessionTests
     }
 
     /* ---- Where a part cannot be used ------------------------------------------------ */
-
-    [Fact]
-    public void OffWindowsASocketPathThatIsTooLongIsSaidAtTheLaunch()
-    {
-        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no socket path");
-        var name = UniqueMutexName();
-        using var own = new OwnFolder();
-        var folder = Path.Combine(own.Path, new string('x', 100));
-        using var runningOwner = SingleInstance.TryClaimSlot(name, folder);
-        Assert.NotNull(runningOwner);
-
-        try
-        {
-            var said = StderrOf(() => PlanViewer.App.Program.ClaimSlotForNewInstance(name, folder));
-
-            Assert.True(SingleInstance.IsSecondaryInstance, "the lock does not depend on the socket");
-            Assert.Contains("too long for a socket path", said);
-        }
-        finally
-        {
-            SingleInstance.IsSecondaryInstance = false;
-        }
-    }
 
     [Theory]
     [InlineData("1", null, true)]
