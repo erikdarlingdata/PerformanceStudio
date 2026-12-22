@@ -86,7 +86,8 @@ class Program
                 var outcome = HandOverOrClaim(
                     pending,
                     message => TrySendToRunningInstance(
-                        message, maxAttempts: 1, slotIsHeld: true, connectMilliseconds: HandOverConnectMilliseconds),
+                        message, maxAttempts: 1, slotIsHeld: true,
+                        connectMilliseconds: HandOverConnectMilliseconds, throwWhenRefused: true),
                     () => TryBecomeSingleInstanceOwner(),
                     () => clock.Elapsed,
                     Thread.Sleep);
@@ -152,6 +153,9 @@ class Program
     /// to claim the slot between tries, until they are all sent, the slot is this process's, or
     /// <see cref="HandOverLimit"/> passes with nothing sent. A message that was sent is removed,
     /// so what is left is for this process to open.
+    ///
+    /// <para>A send that throws <see cref="UnauthorizedAccessException"/> ends the wait: the pipe
+    /// is another user's or runs with other rights, and later tries would get the same answer.</para>
     /// </summary>
     internal static HandOver HandOverOrClaim(
         Queue<string> messages,
@@ -163,10 +167,18 @@ class Program
         var lastProgress = clock();
         while (true)
         {
-            while (messages.Count > 0 && send(messages.Peek()))
+            var refused = false;
+            try
             {
-                messages.Dequeue();
-                lastProgress = clock();
+                while (messages.Count > 0 && send(messages.Peek()))
+                {
+                    messages.Dequeue();
+                    lastProgress = clock();
+                }
+            }
+            catch (UnauthorizedAccessException)
+            {
+                refused = true;
             }
 
             if (messages.Count == 0)
@@ -175,7 +187,7 @@ class Program
             if (claim())
                 return HandOver.Owner;
 
-            if (clock() - lastProgress >= HandOverLimit)
+            if (refused || clock() - lastProgress >= HandOverLimit)
                 return HandOver.Secondary;
 
             sleep(HandOverPause);
@@ -273,6 +285,10 @@ class Program
     ///
     /// <para>When <paramref name="slotIsHeld"/>, each attempt off Windows tries this build's
     /// address and then the one of v1.34.0 and older, since one of those may be the holder.</para>
+    ///
+    /// <para><paramref name="throwWhenRefused"/> lets the <see cref="UnauthorizedAccessException"/>
+    /// of a pipe with another owner through, on Windows, where an elevated launch meets it beside a
+    /// Studio that is not elevated.</para>
     /// </summary>
     internal static bool TrySendToRunningInstance(
         string message,
@@ -280,7 +296,8 @@ class Program
         bool slotIsHeld = false,
         string pipeName = SingleInstance.PipeName,
         string? folder = null,
-        int connectMilliseconds = 500)
+        int connectMilliseconds = 500,
+        bool throwWhenRefused = false)
     {
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
@@ -291,7 +308,8 @@ class Program
                 Thread.Sleep(100);
             }
 
-            if (TrySend(() => SingleInstance.CreatePipeClient(pipeName, folder), message, connectMilliseconds))
+            if (TrySend(() => SingleInstance.CreatePipeClient(pipeName, folder), message, connectMilliseconds,
+                    throwWhenRefused && OperatingSystem.IsWindows()))
                 return true;
 
             // Windows has one address for both.
@@ -304,7 +322,8 @@ class Program
     }
 
     private static bool TrySend(
-        Func<NamedPipeClientStream> createClient, string message, int connectMilliseconds)
+        Func<NamedPipeClientStream> createClient, string message, int connectMilliseconds,
+        bool throwWhenRefused = false)
     {
         try
         {
@@ -316,7 +335,7 @@ class Program
             writer.Flush();
             return true;
         }
-        catch
+        catch (Exception ex) when (!throwWhenRefused || ex is not UnauthorizedAccessException)
         {
             // Not listening yet, the single server slot was mid-conversation with
             // another client, or the pipe belongs to another user — the caller retries

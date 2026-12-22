@@ -300,6 +300,21 @@ public class SingleInstanceTests
         Assert.InRange(time.Now.TotalSeconds, 20, 21);
     }
 
+    /// <summary>An elevated launch beside a Studio that is not elevated: waiting changes nothing.</summary>
+    [Fact]
+    public void APipeThatRefusesThisUserMakesTheLaunchASecondaryAtOnce()
+    {
+        var time = new FakeTime();
+        var messages = new Queue<string>(["a.sql"]);
+
+        var outcome = PlanViewer.App.Program.HandOverOrClaim(
+            messages, _ => throw new UnauthorizedAccessException(), () => false, time.Clock, time.Sleep);
+
+        Assert.Equal(PlanViewer.App.Program.HandOver.Secondary, outcome);
+        Assert.Equal(["a.sql"], messages);
+        Assert.Equal(TimeSpan.Zero, time.Now);
+    }
+
     [Fact]
     public void SeveralFilesAreHandedOverInOrderAndEachOnce()
     {
