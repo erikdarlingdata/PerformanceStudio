@@ -31,7 +31,7 @@ public static class ActualPlanExecutor
     /// say that the rollback is done: after a large change the server may still be rolling back,
     /// and holding locks, for a while after the connection closes.
     /// </summary>
-    public const string OpenTransactionRolledBack = "The script left a transaction open. Closing the connection rolls it back.";
+    public const string OpenTransactionRollsBack = "The script left a transaction open. Closing the connection rolls it back.";
 
     /// <summary>What the app says when an actual plan run is cancelled.</summary>
     public const string CancelledRun =
@@ -48,7 +48,7 @@ public static class ActualPlanExecutor
     /// <param name="isAzureSqlDb">If true, skips USE [database] in the repro script.</param>
     /// <param name="timeoutSeconds">Command timeout in seconds.</param>
     /// <param name="cancellationToken">Cancellation token for user abort.</param>
-    /// <param name="transactionRolledBack">Called when the script ran to its end with a transaction
+    /// <param name="transactionLeftOpen">Called when the script ran to its end with a transaction
     /// still open. The connection closes on return, which rolls it back.</param>
     /// <param name="connected">Called when the connection is open, before anything is sent on it. A
     /// run cancelled before that has changed nothing.</param>
@@ -64,10 +64,10 @@ public static class ActualPlanExecutor
         bool isAzureSqlDb,
         int timeoutSeconds,
         CancellationToken cancellationToken,
-        Action? transactionRolledBack = null,
+        Action? transactionLeftOpen = null,
         Action? connected = null) =>
         ExecuteOnAsync(text => new SqlConnection(text), connectionString, databaseName, queryText, planXml,
-            isolationLevel, isAzureSqlDb, timeoutSeconds, cancellationToken, transactionRolledBack, connected);
+            isolationLevel, isAzureSqlDb, timeoutSeconds, cancellationToken, transactionLeftOpen, connected);
 
     /// <summary>
     /// <see cref="ExecuteForActualPlanAsync"/> on the connection that <paramref name="connect"/>
@@ -83,7 +83,7 @@ public static class ActualPlanExecutor
         bool isAzureSqlDb,
         int timeoutSeconds,
         CancellationToken cancellationToken,
-        Action? transactionRolledBack,
+        Action? transactionLeftOpen,
         Action? connected = null)
     {
         /* The text is cut into batches at GO lines, because the server does not know GO. */
@@ -106,7 +106,7 @@ public static class ActualPlanExecutor
             },
             (script, plans) => RunBatchAsync(connection, script, timeoutSeconds, plans, cancellationToken),
             () => CountOpenTransactionsAsync(connection, cancellationToken),
-            transactionRolledBack,
+            transactionLeftOpen,
             cancellationToken);
     }
 
@@ -184,7 +184,7 @@ public static class ActualPlanExecutor
         Func<string, Task> execute,
         Func<string, List<string>?, Task> run,
         Func<Task<int?>> countOpenTransactions,
-        Action? transactionRolledBack,
+        Action? transactionLeftOpen,
         CancellationToken cancellationToken)
     {
         var plans = new List<string>();
@@ -227,7 +227,7 @@ public static class ActualPlanExecutor
         }
 
         if (await LeftATransactionOpenAsync())
-            transactionRolledBack?.Invoke();
+            transactionLeftOpen?.Invoke();
 
         return Merged();
     }
@@ -254,7 +254,7 @@ public static class ActualPlanExecutor
         /* "Committed": XACT_ABORT and a deadlock roll back by themselves. Nothing is said when no
            statement is known to have run, as with a misspelled name in a one-statement script. */
         if (leftOpen)
-            message.Append($" {OpenTransactionRolledBack} Changes committed outside it stay.");
+            message.Append($" {OpenTransactionRollsBack} Changes committed outside it stay.");
         else if (runs > 0 || hasPlans)
             message.Append(" Only changes that were already committed stay.");
 

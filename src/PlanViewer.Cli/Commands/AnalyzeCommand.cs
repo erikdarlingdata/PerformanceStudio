@@ -552,7 +552,7 @@ public static class AnalyzeCommand
 
                 // Capture plan
                 string? planXml;
-                var rolledBack = false;
+                var leftOpen = false;
                 if (estimated)
                 {
                     planXml = await EstimatedPlanExecutor.GetEstimatedPlanAsync(
@@ -565,7 +565,7 @@ public static class AnalyzeCommand
                         planXml: null, isolationLevel: null,
                         isAzureSqlDb: isAzure, timeoutSeconds: timeout,
                         CancellationToken.None,
-                        transactionRolledBack: () => rolledBack = true);
+                        transactionLeftOpen: () => leftOpen = true);
                 }
 
                 sw.Stop();
@@ -573,7 +573,7 @@ public static class AnalyzeCommand
                 if (string.IsNullOrEmpty(planXml))
                 {
                     Console.Error.WriteLine($"NO PLAN ({sw.Elapsed.TotalSeconds:F1}s)");
-                    if (rolledBack) Console.Error.WriteLine(ActualPlanExecutor.OpenTransactionRolledBack);
+                    if (leftOpen) Console.Error.WriteLine(ActualPlanExecutor.OpenTransactionRollsBack);
                     errors++;
                     continue;
                 }
@@ -594,7 +594,7 @@ public static class AnalyzeCommand
                     result, outDir, name, outputFormat, compact ? CompactJsonOptions : JsonOptions, warningsOnly);
 
                 Console.Error.WriteLine($"OK ({sw.Elapsed.TotalSeconds:F1}s)");
-                if (rolledBack) Console.Error.WriteLine(ActualPlanExecutor.OpenTransactionRolledBack);
+                if (leftOpen) Console.Error.WriteLine(ActualPlanExecutor.OpenTransactionRollsBack);
             }
             catch (Exception ex)
             {

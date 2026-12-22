@@ -56,14 +56,14 @@ public partial class SessionPlanOriginTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void ARolledBackTransactionIsSaidInTheTabOfTheRun(bool hasPlan)
+    public void AnOpenTransactionIsSaidInTheTabOfTheRun(bool hasPlan)
     {
         WithSession(session =>
         {
             Connect(session, ServerA, "loginA");
-            session.CapturePlan = (_, _, _, _, _, _, run) =>
+            session.CapturePlan = (_, _, _, _, _, _, _, run) =>
             {
-                session.NoteRolledBack(run);
+                session.NoteOpenTransaction(run);
                 return Task.FromResult(hasPlan ? SessionHarness.SamplePlanXml() : null);
             };
             session.FindControl<TextEditor>("QueryEditor")!.Text = "begin tran;";
@@ -74,26 +74,27 @@ public partial class SessionPlanOriginTests
             {
                 var viewer = SelectedViewer(session);
                 Assert.True(viewer.FindControl<Border>("RunMessageBanner")!.IsVisible);
-                Assert.Equal(ActualPlanExecutor.OpenTransactionRolledBack,
+                Assert.Equal(ActualPlanExecutor.OpenTransactionRollsBack,
                     viewer.FindControl<SelectableTextBlock>("RunMessageText")!.Text);
             }
             else
             {
                 Assert.Contains(session.GetVisualDescendants().OfType<TextBlock>(),
-                    t => t.Text?.EndsWith(ActualPlanExecutor.OpenTransactionRolledBack) == true);
+                    t => t.Text?.EndsWith(ActualPlanExecutor.OpenTransactionRollsBack) == true);
             }
         });
     }
 
     [Theory]
-    [InlineData("ExecuteButton", true)]
-    [InlineData("ExecuteEstButton", false)]
-    public void ACancelledActualRunSaysWhatStays(string button, bool says)
+    [InlineData("ExecuteButton", true, true)]
+    [InlineData("ExecuteButton", false, false)]
+    [InlineData("ExecuteEstButton", true, false)]
+    public void ACancelledActualRunSaysWhatStaysOnceItIsConnected(string button, bool connects, bool says)
     {
         WithSession(session =>
         {
             Connect(session, ServerA, "loginA");
-            var held = HoldRuns(session);
+            var held = HoldRuns(session, connects);
             session.FindControl<TextEditor>("QueryEditor")!.Text = "delete dbo.t;";
             Click(session, button);
 
@@ -106,15 +107,17 @@ public partial class SessionPlanOriginTests
         });
     }
 
-    [Fact]
-    public void ACancelledGetActualPlanSaysWhatStays()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ACancelledGetActualPlanSaysWhatStaysOnceItIsConnected(bool connects)
     {
         WithSession(session =>
         {
             Connect(session, ServerA, "loginA");
             var grid = session.NewQueryStoreGrid("Sales", ["master", "Sales"], supportsWaitStats: false);
             session.OnQueryStorePlansSelected(grid, [SamplePlan()]);
-            var held = HoldRuns(session);
+            var held = HoldRuns(session, connects);
             session.ConfirmRun = (_, _) => Task.FromResult(true);
             Click(session, "GetActualPlanButton");
 
@@ -122,7 +125,8 @@ public partial class SessionPlanOriginTests
             held.Single().TrySetCanceled();
             Dispatcher.UIThread.RunJobs();
 
-            Assert.Equal(ActualPlanExecutor.CancelledRun, session.FindControl<TextBlock>("StatusText")!.Text);
+            Assert.Equal(connects ? ActualPlanExecutor.CancelledRun : "",
+                session.FindControl<TextBlock>("StatusText")!.Text ?? "");
         });
     }
 
@@ -155,17 +159,17 @@ public partial class SessionPlanOriginTests
         {
             Connect(session, ServerA, "loginA");
             using var older = new CancellationTokenSource();
-            session.CapturePlan = (_, _, _, _, _, _, run) =>
+            session.CapturePlan = (_, _, _, _, _, _, _, run) =>
             {
-                session.NoteRolledBack(run);
-                session.NoteRolledBack(older.Token);
+                session.NoteOpenTransaction(run);
+                session.NoteOpenTransaction(older.Token);
                 return Task.FromResult<string?>(SessionHarness.SamplePlanXml());
             };
             session.FindControl<TextEditor>("QueryEditor")!.Text = "begin tran;";
 
             Click(session, "ExecuteButton");
 
-            Assert.Equal(ActualPlanExecutor.OpenTransactionRolledBack,
+            Assert.Equal(ActualPlanExecutor.OpenTransactionRollsBack,
                 SelectedViewer(session).FindControl<SelectableTextBlock>("RunMessageText")!.Text);
         });
     }
@@ -203,12 +207,48 @@ public partial class SessionPlanOriginTests
         });
     }
 
+    [Theory]
+    [InlineData("ExecuteButton", true)]
+    [InlineData("ExecuteButton", false)]
+    [InlineData("GetActualPlanButton", true)]
+    [InlineData("GetActualPlanButton", false)]
+    public void ARunThatEndsWithNoPlanLeavesNoNoteBehind(string button, bool fails)
+    {
+        WithSession(session =>
+        {
+            Connect(session, ServerA, "loginA");
+            var grid = session.NewQueryStoreGrid("Sales", ["master", "Sales"], supportsWaitStats: false);
+            session.OnQueryStorePlansSelected(grid, [SamplePlan()]);
+            session.ConfirmRun = (_, _) => Task.FromResult(true);
+            session.FindControl<TextEditor>("QueryEditor")!.Text = "select 1;";
+            /* A login that fails never connects, and neither does a script with nothing to run.
+               The open transaction is one that a failure with no plan leaves untaken. */
+            var ran = 0;
+            session.CapturePlan = (_, _, _, _, _, _, _, run) =>
+            {
+                ran++;
+                if (!fails)
+                    return Task.FromResult<string?>(null);
+
+                session.NoteOpenTransaction(run);
+                return Task.FromException<string?>(new System.InvalidOperationException("Login failed."));
+            };
+
+            Click(session, button);
+
+            Assert.Equal(1, ran);
+            Assert.Equal(0, session.HeldRunNotes);
+        });
+    }
+
     /* Each run waits on its own source, which the test ends. */
-    private static List<TaskCompletionSource<string?>> HoldRuns(QuerySessionControl session)
+    private static List<TaskCompletionSource<string?>> HoldRuns(QuerySessionControl session, bool connects = true)
     {
         var held = new List<TaskCompletionSource<string?>>();
-        session.CapturePlan = (_, _, _, _, _, _, _) =>
+        session.CapturePlan = (_, _, _, _, _, _, connected, _) =>
         {
+            if (connects)
+                connected();
             held.Add(new TaskCompletionSource<string?>());
             return held[^1].Task;
         };
@@ -269,7 +309,7 @@ public partial class SessionPlanOriginTests
     }
 
     private static void FailAfterPlans(QuerySessionControl session) =>
-        session.CapturePlan = (_, _, _, _, _, _, _) => Task.FromException<string?>(new CaptureFailedException(
+        session.CapturePlan = (_, _, _, _, _, _, _, _) => Task.FromException<string?>(new CaptureFailedException(
             Failure, SessionHarness.SamplePlanXml(), new System.InvalidOperationException()));
 
     private static void AssertShowsTheFailure(QuerySessionControl session)

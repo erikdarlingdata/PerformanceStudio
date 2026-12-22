@@ -339,10 +339,10 @@ public partial class SessionPlanOriginTests
             var answer = HoldCapture(session, out var ran);
             var held = session.CapturePlan;
             var estimates = new System.Collections.Generic.List<bool>();
-            session.CapturePlan = (connection, database, query, plan, estimated, azure, token) =>
+            session.CapturePlan = (connection, database, query, plan, estimated, azure, connected, token) =>
             {
                 estimates.Add(estimated);
-                return held(connection, database, query, plan, estimated, azure, token);
+                return held(connection, database, query, plan, estimated, azure, connected, token);
             };
             session.FindControl<TextEditor>("QueryEditor")!.Text = "select 1;";
             var window = (Window)TopLevel.GetTopLevel(session)!;

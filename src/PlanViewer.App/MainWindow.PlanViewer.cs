@@ -583,7 +583,7 @@ public partial class MainWindow : Window
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
 
-            var rolledBack = false;
+            var leftOpen = false;
             string? actualPlanXml, failure = null;
             try
             {
@@ -591,7 +591,7 @@ public partial class MainWindow : Window
                     connectionString, database, queryText,
                     viewer.RawXml, isolationLevel: null,
                     isAzureSqlDb: isAzure, timeoutSeconds: 0, cts.Token,
-                    transactionRolledBack: () => rolledBack = true,
+                    transactionLeftOpen: () => leftOpen = true,
                     connected: () => ran = true);
             }
             catch (CaptureFailedException ex) when (ex.PlanXml != null && !cts.IsCancellationRequested)
@@ -609,7 +609,7 @@ public partial class MainWindow : Window
             if (string.IsNullOrEmpty(actualPlanXml))
             {
                 progress.ShowOutcome($"No actual plan returned ({sw.Elapsed.TotalSeconds:F1}s)."
-                    + (rolledBack ? " " + ActualPlanExecutor.OpenTransactionRolledBack : ""));
+                    + (leftOpen ? " " + ActualPlanExecutor.OpenTransactionRollsBack : ""));
                 return;
             }
 
@@ -630,8 +630,8 @@ public partial class MainWindow : Window
             actualViewer.LoadPlan(actualPlanXml, "Actual Plan", queryText);
             if (failure != null)
                 actualViewer.ShowRunMessage(failure, isError: true);
-            else if (rolledBack)
-                actualViewer.ShowRunMessage(ActualPlanExecutor.OpenTransactionRolledBack, isError: false);
+            else if (leftOpen)
+                actualViewer.ShowRunMessage(ActualPlanExecutor.OpenTransactionRollsBack, isError: false);
 
             tab.Content = CreatePlanTabContent(actualViewer);
         }

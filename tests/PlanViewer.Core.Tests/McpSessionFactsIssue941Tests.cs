@@ -429,7 +429,7 @@ public class McpSessionFactsIssue941Tests
         var xml = System.IO.File.ReadAllText(PlanPath(fixture))
             .Replace("encoding=\"utf-16\"", "encoding=\"utf-8\"");
         xml = edit?.Invoke(xml) ?? xml;
-        session.CapturePlan = (_, _, _, _, _, _, _) => Task.FromResult<string?>(xml);
+        session.CapturePlan = (_, _, _, _, _, _, _, _) => Task.FromResult<string?>(xml);
         session.FindControl<TextEditor>("QueryEditor")!.Text = "select 1;";
         session.FindControl<Button>(button)!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Dispatcher.UIThread.RunJobs();

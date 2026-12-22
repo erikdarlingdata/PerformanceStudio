@@ -132,7 +132,7 @@ public partial class QuerySessionControl : UserControl
             if (string.IsNullOrEmpty(planXml))
             {
                 EndInPanel(progress, () => progress.ShowOutcome($"No plan returned ({sw.Elapsed.TotalSeconds:F1}s)."
-                    + (_rolledBackRuns.Remove(ct) ? " " + ActualPlanExecutor.OpenTransactionRolledBack : "")));
+                    + (_openTransactionRuns.Remove(ct) ? " " + ActualPlanExecutor.OpenTransactionRollsBack : "")));
                 return;
             }
 
@@ -158,6 +158,10 @@ public partial class QuerySessionControl : UserControl
         catch (Exception ex)
         {
             EndInPanel(progress, () => progress.ShowFailure(ex.Message));
+        }
+        finally
+        {
+            ForgetRun(ct);
         }
     }
 
@@ -306,7 +310,7 @@ public partial class QuerySessionControl : UserControl
             if (string.IsNullOrEmpty(actualPlanXml))
             {
                 EndInPanel(progress, () => progress.ShowOutcome($"No actual plan returned ({sw.Elapsed.TotalSeconds:F1}s)."
-                    + (_rolledBackRuns.Remove(ct) ? " " + ActualPlanExecutor.OpenTransactionRolledBack : "")));
+                    + (_openTransactionRuns.Remove(ct) ? " " + ActualPlanExecutor.OpenTransactionRollsBack : "")));
                 return;
             }
 
@@ -329,13 +333,17 @@ public partial class QuerySessionControl : UserControl
         }
         finally
         {
+            ForgetRun(ct);
             UpdatePlanTabButtonState();
         }
     }
 
     /// <summary>How a run gets its plan XML from the server. A seam for tests.</summary>
+    /// <param name="connected">An actual run calls it when its connection is open. Until then
+    /// its cancel has nothing to say.</param>
     internal delegate Task<string?> PlanCapture(string connectionString, string database, string queryText,
-        string? planXml, bool estimated, bool isAzureSqlDb, CancellationToken cancellationToken);
+        string? planXml, bool estimated, bool isAzureSqlDb, Action connected,
+        CancellationToken cancellationToken);
 
     private PlanCapture? _capturePlan;
 
@@ -346,18 +354,18 @@ public partial class QuerySessionControl : UserControl
     }
 
     private async Task<string?> CaptureFromServerAsync(string connectionString, string database,
-        string queryText, string? planXml, bool estimated, bool isAzureSqlDb, CancellationToken cancellationToken)
+        string queryText, string? planXml, bool estimated, bool isAzureSqlDb, Action connected,
+        CancellationToken cancellationToken)
     {
         if (estimated)
             return await EstimatedPlanExecutor.GetEstimatedPlanAsync(
                 connectionString, database, queryText, timeoutSeconds: 0, cancellationToken);
 
-        _connectingRuns.Add(cancellationToken);
         return await ActualPlanExecutor.ExecuteForActualPlanAsync(
             connectionString, database, queryText, planXml, isolationLevel: null,
             isAzureSqlDb: isAzureSqlDb, timeoutSeconds: 0, cancellationToken,
-            transactionRolledBack: () => NoteRolledBack(cancellationToken),
-            connected: () => _connectingRuns.Remove(cancellationToken));
+            transactionLeftOpen: () => NoteOpenTransaction(cancellationToken),
+            connected: connected);
     }
 
     /* A run that failed after plans came back still shows them, with the failure over them. One
@@ -366,10 +374,12 @@ public partial class QuerySessionControl : UserControl
         string database, string queryText, string? planXml, bool estimated, bool isAzureSqlDb,
         CancellationToken cancellationToken)
     {
+        if (!estimated)
+            _connectingRuns.Add(cancellationToken);
         try
         {
             return (await CapturePlan(connectionString, database, queryText, planXml, estimated,
-                isAzureSqlDb, cancellationToken), null);
+                isAzureSqlDb, () => _connectingRuns.Remove(cancellationToken), cancellationToken), null);
         }
         catch (CaptureFailedException ex) when (ex.PlanXml != null && !cancellationToken.IsCancellationRequested)
         {
@@ -379,20 +389,30 @@ public partial class QuerySessionControl : UserControl
 
     /* The runs whose script left a transaction open, by their tokens, so that only such a run
        reports it, and a run that ends late does not take the note from a newer one. */
-    private readonly HashSet<CancellationToken> _rolledBackRuns = new();
+    private readonly HashSet<CancellationToken> _openTransactionRuns = new();
 
     /* The actual plan runs that have no connection yet. Such a run has changed nothing, so its
        cancel has nothing to say. */
     private readonly HashSet<CancellationToken> _connectingRuns = new();
 
-    internal void NoteRolledBack(CancellationToken run) => _rolledBackRuns.Add(run);
+    internal void NoteOpenTransaction(CancellationToken run) => _openTransactionRuns.Add(run);
+
+    /// <summary>How many notes are held for runs. None is, once every run has ended.</summary>
+    internal int HeldRunNotes => _openTransactionRuns.Count + _connectingRuns.Count;
+
+    /* A run can end with nothing having taken its notes: a login that fails, a script of blank
+       lines and GO, a failure with no plan to show. */
+    private void ForgetRun(CancellationToken run)
+    {
+        _openTransactionRuns.Remove(run);
+        _connectingRuns.Remove(run);
+    }
 
     /* A run that a newer one replaced can end after the newer one has reported. What the strip
        says by then stays. */
     private void ReportCancelled(CancellationTokenSource run)
     {
-        _rolledBackRuns.Remove(run.Token);
-        if (_connectingRuns.Remove(run.Token))
+        if (_connectingRuns.Contains(run.Token))
             return;
 
         if (!ReferenceEquals(_executionCts, run) && !string.IsNullOrEmpty(StatusText.Text))
@@ -413,8 +433,8 @@ public partial class QuerySessionControl : UserControl
         }
 
         SetStatus($"{planType} plan captured ({elapsed.TotalSeconds:F1}s)");
-        if (_rolledBackRuns.Remove(run))
-            shown.ShowRunMessage(ActualPlanExecutor.OpenTransactionRolledBack, isError: false);
+        if (_openTransactionRuns.Remove(run))
+            shown.ShowRunMessage(ActualPlanExecutor.OpenTransactionRollsBack, isError: false);
     }
 
     /// <summary>
