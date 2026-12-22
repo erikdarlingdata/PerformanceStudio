@@ -270,7 +270,7 @@ public class SettingsAdviceMcpIssue813Tests
 
             var texts = Texts(Cards(stmt));
 
-            Assert.Equal(2, texts.Count(t => t == "1 critical"));  // the header chip and the triage line
+            Assert.Equal(3, texts.Count(t => t == "1 critical"));  // the strip, the card header and the triage line
             Assert.Contains("1 spill warning", texts);
         });
     }

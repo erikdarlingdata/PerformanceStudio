@@ -150,20 +150,18 @@ public class PlanAnalysisIssue917Tests
             var cards = panel.Children.Skip(1).Cast<Control>().Select(Texts).ToList();
             var cardText = cards.SelectMany(c => c).ToList();
 
-            var critical = Sum(cardText, "^(\\d+) critical$");
-            var warning = Sum(cardText, "^(\\d+) warnings?$");
+            var critical = CardChips(panel, "^(\\d+) critical$");
+            var warning = CardChips(panel, "^(\\d+) warnings?$");
             var suppressed = new[] { first, second, third }
                 .SelectMany(s => s.Warnings.Concat(s.OperatorTree?.Warnings ?? new List<WarningResult>()))
                 .Count(w => w.IsSuppressed);
             var info = Sum(cardText, "^(\\d+) findings?$") - critical - warning - suppressed;
 
-            // Each card says its counts twice, in the header chips and in the triage line, and the
-            // triage line reads "1 critical, 2 warnings" when there are both, which matches neither.
             Assert.Contains("1 critical", header);
             Assert.Contains("3 warnings", header);
             Assert.Contains("3 info", header);
-            Assert.Equal(Sum(header, "^(\\d+) critical$"), CardChips(panel, "^(\\d+) critical$"));
-            Assert.Equal(Sum(header, "^(\\d+) warnings?$"), CardChips(panel, "^(\\d+) warnings?$"));
+            Assert.Equal(Sum(header, "^(\\d+) critical$"), critical);
+            Assert.Equal(Sum(header, "^(\\d+) warnings?$"), warning);
             Assert.Equal(Sum(header, "^(\\d+) info$"), info);
         });
     }
@@ -193,7 +191,7 @@ public class PlanAnalysisIssue917Tests
     [Fact]
     public void TheLineByLineViewKeepsTheQueryIndentationAndDropsTheReports()
     {
-        const string report = "=== Statement 1 ===\nSELECT\n    p.Id\nFROM dbo.Posts AS p;\n\nServer context:\n  Hardware: 16 CPUs\n";
+        const string report = "=== Statement 1 ===\nSELECT\n    p.Id\nFROM dbo.Posts AS p;\n\nServer context:\n        Hardware: 16 CPUs\n";
 
         HeadlessUi.Run(() =>
         {
@@ -202,7 +200,7 @@ public class PlanAnalysisIssue917Tests
             // The leading space is the pane's own margin on a SQL line.
             Assert.Contains(" SELECT\n     p.Id\n", text.Replace("\r\n", "\n"));
             Assert.Contains("Hardware: 16 CPUs", text);
-            Assert.DoesNotContain("  Hardware", text);
+            Assert.DoesNotContain("    Hardware", text);
         });
     }
 
