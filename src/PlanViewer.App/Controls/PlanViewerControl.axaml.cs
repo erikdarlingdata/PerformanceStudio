@@ -129,7 +129,22 @@ public partial class PlanViewerControl : UserControl
     private readonly ScaleTransform _zoomTransform;
 
     // Statement grid data
-    private List<PlanStatement>? _allStatements;
+    /// <summary>
+    /// The text to hand the user instead of the plan's copy of its statement, when that copy has been truncated
+    /// (#502). Null when the plan's copy is the one to use.
+    ///
+    /// <para>This is not the query editor's buffer. It is the text handed to <c>LoadPlan</c> at the moment the
+    /// plan was captured, which is null for a plan opened from a file and is the stored query for one opened
+    /// from Query Store. When it is taken is the reports' rule, <see cref="ResultMapper.RecoveredStatementText"/>,
+    /// over every statement of the plan. Rule 39 says on the plan that the text was cut short either way.</para>
+    ///
+    /// <para>Worked out once per load: the statement menu asks for it each time it opens.</para>
+    /// </summary>
+    private string? _recoveredStatementText;
+
+    /* Set when that text does not contain the plan's copy. Forced parameterization rewrote the plan's literals
+       to @0, @1, so the captured text holds the values with nothing to substitute. */
+    private bool _recoveredTextHasLiterals;
 
     // Pan state
     private bool _isPanning;
@@ -328,7 +343,7 @@ public partial class PlanViewerControl : UserControl
         // Same text the Copy Query Text menu entry produces (#467) — Ctrl+C is that entry's
         // unlabelled twin, and handing the two of them different statements is its own bug report.
         Helpers.DataGridBehaviors.AttachCopyGuard(StatementsGrid,
-            item => item is StatementRow row ? RunnableStatementText(row.Statement) : null);
+            item => item is StatementRow row ? RunnableStatement(row.Statement).Text : null);
 
         /* Wire minimap resize grip (defined in AXAML, not in canvas).
 
@@ -731,6 +746,10 @@ public partial class PlanViewerControl : UserControl
            navigate to. Same traversal here so what the grid shows, what the session reports, and
            what the advice says are the same plan. */
         var everyStatement = PlanStatements.EnumerateAllWithContainer(_currentPlan).ToList();
+        _recoveredStatementText = ResultMapper.RecoveredStatementText(
+            everyStatement.Select(e => e.Statement).ToList(), queryText);
+        _recoveredTextHasLiterals = _recoveredStatementText != null
+            && !ResultMapper.ContainsPlanText(_recoveredStatementText, everyStatement[0].Statement);
 
         /* Only statements with a root node can render on the canvas. The same filter has always
            applied to the outer batch (where the parser's synthetic statement roots mean it
@@ -750,7 +769,6 @@ public partial class PlanViewerControl : UserControl
         PlanScrollViewer.IsVisible = true;
 
         // Always show statement grid — useful summary even for single-statement plans
-        _allStatements = allStatements.Select(e => e.Statement).ToList();
         PopulateStatementsGrid(allStatements);
         ShowStatementsPanel();
         StatementsGrid.SelectedIndex = 0;
@@ -821,6 +839,8 @@ public partial class PlanViewerControl : UserControl
         _currentPlan = null;
         _currentStatement = null;
         _queryText = null;
+        _recoveredStatementText = null;
+        _recoveredTextHasLiterals = false;
         _selectedNodeBorder = null;
         _selectedNode = null;
         LastLoadError = null;

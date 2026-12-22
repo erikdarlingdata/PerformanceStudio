@@ -219,25 +219,23 @@ public partial class PlanViewerControl : UserControl
     /// </summary>
     private void UpdateStatementMenuForSelection()
     {
-        var substitutable = StatementsGrid.SelectedItem is StatementRow row
-            && ResultMapper.SubstituteParameters(row.Statement.StatementText, row.Statement.Parameters)
-                .SubstitutionCount > 0;
+        var hasValues = StatementsGrid.SelectedItem is StatementRow row && RunnableStatement(row.Statement).HasValues;
 
         // Say so on the label rather than substituting silently: the text the plan records and the
         // text that will run are different things, and which one you just copied matters.
-        CopyStatementTextItem.Header = substitutable ? "Copy Query Text (with values)" : "Copy Query Text";
-        OpenStatementInEditorItem.Header = substitutable
+        CopyStatementTextItem.Header = hasValues ? "Copy Query Text (with values)" : "Copy Query Text";
+        OpenStatementInEditorItem.Header = hasValues
             ? "Open in Query Editor (with values)"
             : "Open in Query Editor";
 
-        ParameterizedStatementSeparator.IsVisible = substitutable;
-        CopyParameterizedStatementTextItem.IsVisible = substitutable;
+        ParameterizedStatementSeparator.IsVisible = hasValues;
+        CopyParameterizedStatementTextItem.IsVisible = hasValues;
     }
 
     private async void CopyStatementText_Click(object? sender, RoutedEventArgs e)
     {
         if (StatementsGrid.SelectedItem is not StatementRow row) return;
-        var text = RunnableStatementText(row.Statement);
+        var text = RunnableStatement(row.Statement).Text;
         if (string.IsNullOrEmpty(text)) return;
 
         await ClipboardHelper.TrySetTextAsync(this, text);
@@ -263,34 +261,23 @@ public partial class PlanViewerControl : UserControl
     private void OpenInEditor_Click(object? sender, RoutedEventArgs e)
     {
         if (StatementsGrid.SelectedItem is not StatementRow row) return;
-        var text = RunnableStatementText(row.Statement);
+        var text = RunnableStatement(row.Statement).Text;
         if (string.IsNullOrEmpty(text)) return;
 
         OpenInEditorRequested?.Invoke(this, text);
     }
 
     /// <summary>
-    /// The statement text with the plan's parameter values put back, or the text as-is when the plan
-    /// carries no values to put back.
+    /// What Copy Query Text and Open in Query Editor hand over for a statement, and whether it holds parameter
+    /// values. The menu and both actions read this one answer, so a label cannot disagree with its action.
     /// </summary>
-    private string RunnableStatementText(PlanStatement statement) =>
-        ResultMapper.SubstituteParameters(PlanOrCapturedStatementText(statement), statement.Parameters).Text;
+    private (string Text, bool HasValues) RunnableStatement(PlanStatement statement)
+    {
+        var substituted = ResultMapper.SubstituteParameters(
+            _recoveredStatementText ?? statement.StatementText, statement.Parameters);
 
-    /// <summary>
-    /// The text to hand the user for a statement: the plan's copy normally, the text this plan was
-    /// captured from when the plan's copy has been truncated (#502).
-    ///
-    /// <para>This is not the query editor's buffer. It is the text handed to <c>LoadPlan</c> at the
-    /// moment the plan was captured, which is null for a plan opened from a file and is the stored
-    /// query for one opened from Query Store. When it is taken is the reports' rule,
-    /// <see cref="ResultMapper.RecoveredStatementText"/>, over every statement of the plan. Rule 39
-    /// says on the plan that the text was cut short either way.</para>
-    /// </summary>
-    private string PlanOrCapturedStatementText(PlanStatement statement) =>
-        _currentPlan == null
-            ? statement.StatementText
-            : ResultMapper.RecoveredStatementText(PlanStatements.EnumerateAll(_currentPlan).ToList(), _queryText)
-                ?? statement.StatementText;
+        return (substituted.Text, _recoveredTextHasLiterals || substituted.SubstitutionCount > 0);
+    }
 
     private static void CollectNodeWarnings(PlanNode node, List<PlanWarning> warnings)
     {
