@@ -9,6 +9,7 @@ using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.LogicalTree;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Controls.Primitives;
@@ -673,8 +674,30 @@ public partial class PlanViewerControl : UserControl
     }
 
     /// <summary>
-    /// Navigates to a specific plan node by ID in the statement on screen: selects it, zooms to
-    /// show it, and scrolls to center it in the viewport.
+    /// Whether the viewer is in a window that is open. A viewer in a tab that is not selected is,
+    /// because it keeps its logical parents. One whose tab or detached window was closed is not.
+    /// </summary>
+    internal bool IsInOpenWindow => this.FindLogicalAncestorOfType<Window>() is { IsVisible: true };
+
+    /// <summary>
+    /// Selects each tab that holds the viewer, the window's and a query session's inside it, and
+    /// activates the window (#932). The logical tree, because an unselected tab's content has no
+    /// visual parent.
+    /// </summary>
+    private void BringForward()
+    {
+        foreach (var tab in this.GetLogicalAncestors().OfType<TabItem>().Reverse().ToList())
+        {
+            if (tab.Parent is TabControl strip)
+                strip.SelectedItem = tab;
+        }
+
+        this.FindLogicalAncestorOfType<Window>()?.Activate();
+    }
+
+    /// <summary>
+    /// Navigates to a specific plan node by ID in the statement on screen: brings the viewer
+    /// forward, selects the node, zooms to show it, and scrolls to center it in the viewport.
     /// </summary>
     public void NavigateToNode(int nodeId)
     {
@@ -694,10 +717,8 @@ public partial class PlanViewerControl : UserControl
         if (targetBorder == null || targetNode == null)
             return;
 
-        // Activate the parent window so the plan viewer becomes visible
-        var topLevel = TopLevel.GetTopLevel(this);
-        if (topLevel is Window parentWindow)
-            parentWindow.Activate();
+        // The plan may be behind another tab or window.
+        BringForward();
 
         // Select the node (highlights it and shows properties)
         SelectNode(targetBorder, targetNode);
