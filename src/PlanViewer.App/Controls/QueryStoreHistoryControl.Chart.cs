@@ -51,7 +51,7 @@ public partial class QueryStoreHistoryControl : UserControl
 			var color = ColorForPlan(planHash);
 
 			var ordered = group.OrderBy(r => r.IntervalStartUtc).ToList();
-			var xs = ordered.Select(r => TimeDisplayHelper.ConvertForDisplay(r.IntervalStartUtc, _serverOffset.Minutes).ToOADate()).ToArray();
+			var xs = ordered.Select(r => TimeDisplayHelper.ConvertForDisplay(r.IntervalStartUtc, _serverOffset).ToOADate()).ToArray();
 			var ys = ordered.Select(r => GetMetricValue(r, tag)).ToArray();
 
 			var scatter = HistoryChart.Plot.Add.Scatter(xs, ys);
@@ -160,7 +160,7 @@ public partial class QueryStoreHistoryControl : UserControl
 		foreach (var group in groups)
 		{
 			var color = ColorForPlan(group.Key);
-			var xs = group.Select(r => TimeDisplayHelper.ConvertForDisplay(r.IntervalStartUtc, _serverOffset.Minutes).ToOADate()).ToArray();
+			var xs = group.Select(r => TimeDisplayHelper.ConvertForDisplay(r.IntervalStartUtc, _serverOffset).ToOADate()).ToArray();
 			var ys = group.Select(r => GetMetricValue(r, tag)).ToArray();
 
 			var highlight = HistoryChart.Plot.Add.Scatter(xs, ys);

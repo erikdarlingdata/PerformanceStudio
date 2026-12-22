@@ -84,8 +84,8 @@ public class QueryStoreSqlFixTests
 
         Assert.Contains("AND rs.execution_type = 0", sql);
         Assert.Contains("AND ws.execution_type = 0", sql);
-        Assert.Contains("rsi2.start_time >= @start AND rsi2.start_time < @end", sql);
-        Assert.Contains("rsi.start_time >= @start AND rsi.start_time < @end", sql);
+        Assert.Contains("rsi2.end_time > @start AND rsi2.start_time < @end", sql);
+        Assert.Contains("rsi.end_time > @start AND rsi.start_time < @end", sql);
         Assert.Contains(QueryStoreService.WaitCategoryExclusion, sql);
     }
 

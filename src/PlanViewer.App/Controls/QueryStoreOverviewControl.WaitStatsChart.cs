@@ -155,7 +155,7 @@ public partial class QueryStoreOverviewControl : UserControl
 
         // X-axis labels at day boundaries (midnight in the display mode)
         var labelBrush = new SolidColorBrush(Color.Parse("#E4E6EB"));
-        foreach (var i in DayBoundaries.Indices(allHours, _serverOffset.Minutes))
+        foreach (var i in DayBoundaries.Indices(allHours, _serverOffset))
         {
             var xDay = i * stepX;
             WaitStatsCanvas.Children.Add(new Line
@@ -169,7 +169,7 @@ public partial class QueryStoreOverviewControl : UserControl
             });
             var tb = new TextBlock
             {
-                Text = TimeDisplayHelper.FormatForDisplay(allHours[i], _serverOffset.Minutes, "MM/dd"),
+                Text = TimeDisplayHelper.FormatForDisplay(allHours[i], _serverOffset, "MM/dd"),
                 FontSize = 8,
                 Foreground = labelBrush,
             };

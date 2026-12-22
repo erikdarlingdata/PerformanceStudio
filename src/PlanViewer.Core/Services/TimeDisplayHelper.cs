@@ -10,7 +10,8 @@ public enum TimeDisplayMode
 }
 
 /// <summary>
-/// One connection's offset in minutes from UTC to its server's local time (E5).
+/// One connection's way from UTC to its server's local time (E5): the server's time zone when it
+/// is known, and otherwise its offset in minutes at the time of the connect, used for every time.
 ///
 /// <para>Each connect makes a new one, and every document opened on that connection keeps it. That
 /// is the point of it being an object rather than a number: the offset is fetched a moment after
@@ -26,6 +27,53 @@ public enum TimeDisplayMode
 public sealed class ServerUtcOffset
 {
     public int Minutes { get; set; }
+
+    /// <summary>
+    /// The server's time zone, or null when it is not known. With it each time gets the offset that
+    /// was in force then, and not the one in force today (#837).
+    /// </summary>
+    public TimeZoneInfo? TimeZone { get; set; }
+
+    /// <summary>
+    /// Takes the zone the server named, if this machine knows the id and the zone's offset at
+    /// <paramref name="utcNow"/> is the offset the server reported (<see cref="Minutes"/>). A zone
+    /// with another offset is not that server's zone. Otherwise the holder stays as it is.
+    /// </summary>
+    public void UseTimeZone(string? zoneId, DateTime utcNow)
+    {
+        // A registry string can carry a terminator and whatever followed it.
+        var id = zoneId?.Split('\0')[0].Trim();
+        if (string.IsNullOrEmpty(id) || !TimeZoneInfo.TryFindSystemTimeZoneById(id, out var zone))
+            return;
+
+        var now = new DateTimeOffset(DateTime.SpecifyKind(utcNow, DateTimeKind.Utc));
+        if (zone.GetUtcOffset(now).TotalMinutes == Minutes)
+            TimeZone = zone;
+    }
+
+    /// <summary>A UTC time as the server's clock showed it.</summary>
+    public DateTime ToServerTime(DateTime utcTime)
+    {
+        if (TimeZone is not { } zone)
+            return utcTime.AddMinutes(Minutes);
+
+        var wall = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utcTime, DateTimeKind.Utc), zone);
+        return DateTime.SpecifyKind(wall, utcTime.Kind);
+    }
+
+    /// <summary>
+    /// A time on the server's clock back to UTC. A clock change makes some times happen twice and
+    /// some never. Both are read with the zone's standard offset (what
+    /// <see cref="TimeZoneInfo.GetUtcOffset(DateTime)"/> gives for them), so neither throws.
+    /// </summary>
+    public DateTime ToUtc(DateTime serverTime)
+    {
+        if (TimeZone is not { } zone)
+            return DateTime.SpecifyKind(serverTime.AddMinutes(-Minutes), DateTimeKind.Utc);
+
+        var wall = DateTime.SpecifyKind(serverTime, DateTimeKind.Unspecified);
+        return DateTime.SpecifyKind(wall - zone.GetUtcOffset(wall), DateTimeKind.Utc);
+    }
 }
 
 public static class TimeDisplayHelper
@@ -63,25 +111,26 @@ public static class TimeDisplayHelper
     /// </summary>
     public static event Action? CurrentChanged;
 
-    public static DateTime ConvertForDisplay(DateTime utcTime, int serverUtcOffsetMinutes)
+    public static DateTime ConvertForDisplay(DateTime utcTime, ServerUtcOffset? server)
     {
-        return ConvertForDisplay(utcTime, Current, serverUtcOffsetMinutes);
+        return ConvertForDisplay(utcTime, Current, server);
     }
 
-    public static DateTime ConvertForDisplay(DateTime utcTime, TimeDisplayMode mode, int serverUtcOffsetMinutes)
+    /// <param name="server">The connection's holder. Null reads as UTC in Server mode.</param>
+    public static DateTime ConvertForDisplay(DateTime utcTime, TimeDisplayMode mode, ServerUtcOffset? server)
     {
         return mode switch
         {
             TimeDisplayMode.Local => utcTime.ToLocalTime(),
             TimeDisplayMode.Utc => DateTime.SpecifyKind(utcTime, DateTimeKind.Utc),
-            TimeDisplayMode.Server => utcTime.AddMinutes(serverUtcOffsetMinutes),
+            TimeDisplayMode.Server => server?.ToServerTime(utcTime) ?? utcTime,
             _ => utcTime.ToLocalTime()
         };
     }
 
-    public static string FormatForDisplay(DateTime utcTime, int serverUtcOffsetMinutes, string format = "yyyy-MM-dd HH:mm")
+    public static string FormatForDisplay(DateTime utcTime, ServerUtcOffset? server, string format = "yyyy-MM-dd HH:mm")
     {
-        return ConvertForDisplay(utcTime, serverUtcOffsetMinutes).ToString(format);
+        return ConvertForDisplay(utcTime, server).ToString(format);
     }
 
     public static string Suffix => Current switch

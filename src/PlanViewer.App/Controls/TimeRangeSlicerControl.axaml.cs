@@ -230,8 +230,8 @@ public partial class TimeRangeSlicerControl : UserControl
     }
 
     /// <summary>
-    /// Widens a range to every bucket it touches. The queries take the intervals that start inside
-    /// the range, so a range that began part way into an hour left that hour out (#822).
+    /// Widens a range to every bucket it touches, so that the handles and the labels name whole
+    /// hours. The queries take every interval that overlaps the range (#822, #837).
     /// </summary>
     internal static (double Start, double End) SnapToBuckets(double start, double end, int buckets)
     {
@@ -422,8 +422,8 @@ public partial class TimeRangeSlicerControl : UserControl
     {
         if (_data.Count == 0) return;
 
-        var startDisplay = TimeDisplayHelper.ConvertForDisplay(GetDateTimeAtNorm(_rangeStart), ServerOffset.Minutes);
-        var endDisplay = TimeDisplayHelper.ConvertForDisplay(GetEndDateTimeAtNorm(_rangeEnd), ServerOffset.Minutes);
+        var startDisplay = TimeDisplayHelper.ConvertForDisplay(GetDateTimeAtNorm(_rangeStart), ServerOffset);
+        var endDisplay = TimeDisplayHelper.ConvertForDisplay(GetEndDateTimeAtNorm(_rangeEnd), ServerOffset);
 
         StartDatePicker.SelectedDate = startDisplay.Date;
         StartTimePicker.SelectedTime = startDisplay.TimeOfDay;
@@ -432,8 +432,8 @@ public partial class TimeRangeSlicerControl : UserControl
         EndTimePicker.SelectedTime = endDisplay.TimeOfDay;
 
         // Set display date range limits from data bounds
-        var firstDisplay = TimeDisplayHelper.ConvertForDisplay(_data[0].IntervalStartUtc, ServerOffset.Minutes);
-        var lastDisplay = TimeDisplayHelper.ConvertForDisplay(_data[^1].IntervalStartUtc.AddHours(1), ServerOffset.Minutes);
+        var firstDisplay = TimeDisplayHelper.ConvertForDisplay(_data[0].IntervalStartUtc, ServerOffset);
+        var lastDisplay = TimeDisplayHelper.ConvertForDisplay(_data[^1].IntervalStartUtc.AddHours(1), ServerOffset);
         StartDatePicker.DisplayDateStart = firstDisplay.Date;
         StartDatePicker.DisplayDateEnd = lastDisplay.Date;
         EndDatePicker.DisplayDateStart = firstDisplay.Date;
@@ -441,9 +441,9 @@ public partial class TimeRangeSlicerControl : UserControl
     }
 
     /// <summary>
-    /// The inverse of <see cref="TimeDisplayHelper.ConvertForDisplay(DateTime, int)"/>: what the
-    /// custom-range popup was typed in, back to UTC. Server mode subtracts this slicer's own
-    /// connection's offset (E5). Internal so a test can pin it without driving two pickers.
+    /// The inverse of <see cref="TimeDisplayHelper.ConvertForDisplay(DateTime, ServerUtcOffset)"/>:
+    /// what the custom-range popup was typed in, back to UTC. Server mode reads it on this slicer's
+    /// own connection's clock (E5, <see cref="ServerUtcOffset.ToUtc"/>). Internal so a test can pin it without driving two pickers.
     /// </summary>
     internal DateTime ConvertFromDisplay(DateTime displayTime)
     {
@@ -451,7 +451,7 @@ public partial class TimeRangeSlicerControl : UserControl
         {
             TimeDisplayMode.Local => displayTime.ToUniversalTime(),
             TimeDisplayMode.Utc => DateTime.SpecifyKind(displayTime, DateTimeKind.Utc),
-            TimeDisplayMode.Server => displayTime.AddMinutes(-ServerOffset.Minutes),
+            TimeDisplayMode.Server => ServerOffset.ToUtc(displayTime),
             _ => displayTime.ToUniversalTime()
         };
     }
@@ -573,7 +573,7 @@ public partial class TimeRangeSlicerControl : UserControl
         for (int i = 0; i < n; i += labelInterval)
         {
             var x = i * stepX + stepX / 2;
-            var dt = TimeDisplayHelper.ConvertForDisplay(_data[i].IntervalStartUtc, ServerOffset.Minutes);
+            var dt = TimeDisplayHelper.ConvertForDisplay(_data[i].IntervalStartUtc, ServerOffset);
             var label = dt.ToString("MM/dd HH:mm");
             var tb = new TextBlock
             {
@@ -602,8 +602,8 @@ public partial class TimeRangeSlicerControl : UserControl
         var dayLineBrush = TryFindBrush("SlicerLabelBrush", FallbackDayLineBrush);
         for (int di = 1; di < n; di++)
         {
-            var prevDisplay = TimeDisplayHelper.ConvertForDisplay(_data[di - 1].IntervalStartUtc, ServerOffset.Minutes);
-            var curDisplay  = TimeDisplayHelper.ConvertForDisplay(_data[di].IntervalStartUtc, ServerOffset.Minutes);
+            var prevDisplay = TimeDisplayHelper.ConvertForDisplay(_data[di - 1].IntervalStartUtc, ServerOffset);
+            var curDisplay  = TimeDisplayHelper.ConvertForDisplay(_data[di].IntervalStartUtc, ServerOffset);
             if (curDisplay.Date != prevDisplay.Date)
             {
                 var xDay = di * stepX; // left edge of the bucket where the new day starts
@@ -760,8 +760,8 @@ public partial class TimeRangeSlicerControl : UserControl
         var dotBrush = TryFindBrush("SlicerChartLineBrush", FallbackChartLineBrush);
         for (int i = 0; i < n; i++)
         {
-            var bucketDisplay    = TimeDisplayHelper.ConvertForDisplay(_data[i].IntervalStartUtc, ServerOffset.Minutes);
-            var bucketDisplayEnd = bucketDisplay.AddHours(1);
+            var bucketDisplay    = TimeDisplayHelper.ConvertForDisplay(_data[i].IntervalStartUtc, ServerOffset);
+            var bucketDisplayEnd = TimeDisplayHelper.ConvertForDisplay(_data[i].IntervalStartUtc.AddHours(1), ServerOffset);
             var val              = values[i];
             var valText          = _metric is "executions" ? $"{val:N0}" : $"{val:N2}";
 
@@ -1180,9 +1180,12 @@ public partial class TimeRangeSlicerControl : UserControl
             RangeLabel.Text = "";
             return;
         }
-        var start = TimeDisplayHelper.ConvertForDisplay(GetDateTimeAtNorm(_rangeStart), ServerOffset.Minutes);
-        var end = TimeDisplayHelper.ConvertForDisplay(GetEndDateTimeAtNorm(_rangeEnd), ServerOffset.Minutes);
-        var span = end - start;
+        var startUtc = GetDateTimeAtNorm(_rangeStart);
+        var endUtc = GetEndDateTimeAtNorm(_rangeEnd);
+        var start = TimeDisplayHelper.ConvertForDisplay(startUtc, ServerOffset);
+        var end = TimeDisplayHelper.ConvertForDisplay(endUtc, ServerOffset);
+        // The length is taken in UTC: a clock change inside the range is not an hour of it.
+        var span = endUtc - startUtc;
         var spanText = span.TotalHours >= 48
             ? $"{span.TotalDays:F1}d"
             : $"{span.TotalHours:F0}h";
