@@ -4,7 +4,9 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using System.Threading;
 
 namespace PlanViewer.App.Services;
 
@@ -107,9 +109,16 @@ internal sealed class AppSettingsService
         // after the redirect reads the new one. A block belongs to the old path too — the
         // new one hasn't been read yet, let alone failed to read.
         _cached = null;
+        _baseline = null;
         _saveBlocked = false;
         _savedTabsUnknown = false;
     }
+
+    /// <summary>
+    /// The settings as this process had them at its last <see cref="Load"/> or successful
+    /// <see cref="Save"/>, as JSON. Save writes only what differs from it.
+    /// </summary>
+    private static string? _baseline;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -165,6 +174,9 @@ internal sealed class AppSettingsService
 
             var settings = parsed ?? new AppSettings();
 
+            // Before the migrations and the clamps, so that what they change gets written.
+            _baseline = JsonSerializer.Serialize(settings, JsonOptions);
+
             // Settings written before the open-tab list held queries use the old key.
             // Ahead of MigrateFormatSettings, which can Save mid-load and would otherwise
             // write the old key straight back out.
@@ -178,6 +190,7 @@ internal sealed class AppSettingsService
             settings.QueryStoreTopLimit = Math.Clamp(settings.QueryStoreTopLimit, 1, 200);
             settings.MultiQsTopDbCount = Math.Clamp(settings.MultiQsTopDbCount, 2, 20);
             settings.QueryHistoryMaxPlans = Math.Clamp(settings.QueryHistoryMaxPlans, 1, 100);
+            settings.FormatOptions?.ClampNumbers();
 
             // Migrate installs still on the old default palette to the validated
             // colorblind-safe ramp. Only touches settings that exactly match the
@@ -227,17 +240,23 @@ internal sealed class AppSettingsService
     /// content this process has never actually seen. The Settings window reports that case
     /// through <see cref="SaveBlocked"/>.
     ///
-    /// <para>In a secondary instance (<see cref="SingleInstance.IsSecondaryInstance"/>) the
-    /// saved open-tab list, and the tab names with it, are kept as the disk has them. The whole file is written, so the
-    /// settings object's list goes with it — and a secondary's copy is the one it read at its
-    /// own startup, long out of date next to the list the owner rewrites on every tab change.
-    /// Recent plans, the Settings dialog and the server-filter toggle all save through here.
-    /// The list is read off the disk just before the write, so the write hands back what the
-    /// owner last saved. An owner save that lands between that read and the write is still
-    /// lost; nothing locks the file across processes, and the gap is milliseconds. Every other
-    /// setting stays last-write-wins, which is what two instances on purpose has always meant
-    /// (see Program.Main). If the file cannot be read there is no list to keep, so the save is
-    /// skipped rather than written with a guess.</para>
+    /// <para>Only the top-level settings this process changed since its last <see cref="Load"/>
+    /// or save are written, over what is on disk now. Two instances share the file, and the whole
+    /// object would put back every value the other one has saved in the meantime. What this build
+    /// does not know about, a newer version's settings, stays too. A list, such as the recent
+    /// plans, and a nested object, such as format_options, each count as one setting: when both
+    /// instances edit one, the last writer's stays, also when they edited different format
+    /// options. A running instance does not reload what the other one saved.</para>
+    ///
+    /// <para>The open-tab list, and the tab names with it, follow their own rule: the owner
+    /// always writes its own, and a secondary instance
+    /// (<see cref="SingleInstance.IsSecondaryInstance"/>) never writes them.</para>
+    ///
+    /// <para>The file is read just before the write. A save by the other instance that lands
+    /// between the two is still lost; nothing locks the file across processes, and the gap is
+    /// milliseconds. With no file, or one that will not parse (it is moved aside), the whole
+    /// object is written. A file that stays unreadable for a few tries is left alone: what it
+    /// holds is unknown, and this process's changes go out with its next save.</para>
     /// </summary>
     public static void Save(AppSettings settings)
     {
@@ -246,12 +265,16 @@ internal sealed class AppSettingsService
 
         try
         {
-            if (SingleInstance.IsSecondaryInstance && !TryAdoptSavedOpenTabs(settings))
+            var current = JsonSerializer.Serialize(settings, JsonOptions);
+            if (!TryReadForSave(out var onDisk))
                 return;
 
             Directory.CreateDirectory(SettingsDir);
-            var json = JsonSerializer.Serialize(settings, JsonOptions);
-            AtomicFile.WriteAllText(SettingsPath, json);
+            AtomicFile.WriteAllText(SettingsPath, ContentToWrite(onDisk, current));
+
+            // This process's own values, not the merged file: a value the other instance changed
+            // would otherwise look like a change of this one at the next save, and be put back.
+            _baseline = current;
             _cached = settings;
         }
         catch
@@ -261,30 +284,98 @@ internal sealed class AppSettingsService
     }
 
     /// <summary>
-    /// Puts the open-tab list that is on disk right now into <paramref name="settings"/>, for a
-    /// secondary instance about to write the whole file (see <see cref="Save"/>). Read the way
-    /// <see cref="Load"/> reads, so a file that will not parse is moved aside rather than
-    /// overwritten. False when the file exists but cannot be read — the caller must not write.
+    /// Reads the settings file for <see cref="Save"/>, null when there is none to keep. Another
+    /// program can hold the file for a moment (the other instance, antivirus), so a failed read
+    /// is tried again. False when it stays unreadable.
     /// </summary>
-    private static bool TryAdoptSavedOpenTabs(AppSettings settings)
+    private static bool TryReadForSave(out JsonObject? onDisk)
     {
-        var outcome = SettingsFileStore.Read<AppSettings>(
-            SettingsPath,
-            nameof(AppSettingsService),
-            json => JsonSerializer.Deserialize<AppSettings>(json, JsonOptions),
-            out var onDisk);
+        const int tries = 3;
+        for (var attempt = 1; ; attempt++)
+        {
+            var outcome = SettingsFileStore.Read(
+                SettingsPath, nameof(AppSettingsService), ParseSettingsObject, out onDisk);
+            if (outcome != SettingsFileStore.ReadOutcome.Unreadable)
+                return true;
+            if (attempt == tries)
+                return false;
+            Thread.Sleep(30);
+        }
+    }
 
-        if (outcome == SettingsFileStore.ReadOutcome.Unreadable)
-            return false;
+    /// <summary>
+    /// What <see cref="Save"/> writes: <paramref name="onDisk"/> with this process's changes on
+    /// it, or the whole of <paramref name="current"/> when there is nothing on disk to keep.
+    /// </summary>
+    private static string ContentToWrite(JsonObject? onDisk, string current)
+    {
+        var mine = JsonNode.Parse(current)!.AsObject();
 
-        if (onDisk != null)
-            MigrateOpenTabs(onDisk);
+        if (onDisk == null)
+        {
+            if (!SingleInstance.IsSecondaryInstance)
+                return current;
 
-        // Missing, or unparseable and just moved aside: there is no list on disk to keep, and
-        // an empty one is a truer thing to write than a stale one.
-        settings.OpenTabs = onDisk?.OpenTabs ?? new List<string>();
-        settings.OpenTabNames = onDisk?.OpenTabNames ?? new Dictionary<string, string>();
-        return true;
+            // No list on disk to keep, and an empty one is truer than this process's stale one.
+            mine["open_tabs"] = new JsonArray();
+            mine["open_tab_names"] = new JsonObject();
+            return mine.ToJsonString(JsonOptions);
+        }
+
+        MoveLegacyOpenTabs(onDisk);
+
+        var before = _baseline == null ? new JsonObject() : JsonNode.Parse(_baseline)!.AsObject();
+        foreach (var name in mine.Select(p => p.Key).Union(before.Select(p => p.Key)).ToList())
+        {
+            if (name is not ("open_tabs" or "open_tab_names") && !JsonNode.DeepEquals(mine[name], before[name]))
+                Put(onDisk, name, mine[name]);
+        }
+
+        if (!SingleInstance.IsSecondaryInstance)
+        {
+            Put(onDisk, "open_tabs", mine["open_tabs"]);
+            Put(onDisk, "open_tab_names", mine["open_tab_names"]);
+        }
+
+        return onDisk.ToJsonString(JsonOptions);
+
+        // A null is not serialized, so a setting with no value here leaves the file.
+        static void Put(JsonObject target, string name, JsonNode? value)
+        {
+            if (value == null)
+                target.Remove(name);
+            else
+                target[name] = value.DeepClone();
+        }
+    }
+
+    /// <summary>
+    /// The settings file as raw properties, so that a save can keep the ones it does not change.
+    /// Throws for content <see cref="Load"/> could not use either, which moves the file aside.
+    /// </summary>
+    private static JsonObject? ParseSettingsObject(string json)
+    {
+        if (JsonSerializer.Deserialize<AppSettings>(json, JsonOptions) == null)
+            return null;
+
+        // One property at a time: a repeated key then takes the last value, as it does in Load.
+        var properties = new JsonObject();
+        using var document = JsonDocument.Parse(json);
+        foreach (var property in document.RootElement.EnumerateObject())
+            properties[property.Name] = JsonNode.Parse(property.Value.GetRawText());
+        return properties;
+    }
+
+    /// <summary>
+    /// <see cref="MigrateOpenTabs"/> for the file's own properties: the old key leaves the file
+    /// and its list is not lost, also when a secondary, which writes no list, is the one saving.
+    /// </summary>
+    private static void MoveLegacyOpenTabs(JsonObject onDisk)
+    {
+        if (onDisk["open_plans"] is JsonArray { Count: > 0 } legacy && onDisk["open_tabs"] is not JsonArray { Count: > 0 })
+            onDisk["open_tabs"] = legacy.DeepClone();
+
+        onDisk.Remove("open_plans");
     }
 
     /// <summary>

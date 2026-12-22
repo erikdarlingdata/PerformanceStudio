@@ -48,11 +48,12 @@ class Program
         }
         velopack.Run();
 
-        /* #489: every instance holds a whole-file AppSettings snapshot and Save writes the
-           whole file, so two instances lose each other's open_tabs and settings. A launch that
-           finds one running therefore hands it its files, or a bare "surface yourself", and
-           exits. --new-instance asks for a window of its own, and runs as a secondary when
-           another instance holds the slot, see ClaimSlotForNewInstance. */
+        /* #489: one window owns the saved session. Each instance keeps its own snapshot of the
+           settings and Save writes only what its process changed, but the open tabs are one
+           list, and two owners would write it over each other. A launch that finds one running
+           therefore hands it its files, or a bare "surface yourself", and exits. --new-instance
+           asks for a window of its own, and runs as a secondary when another instance holds the
+           slot, see ClaimSlotForNewInstance. */
         var newInstanceRequested = SingleInstance.NewInstanceRequested(args);
         SingleInstance.StartupArguments = Environment.GetCommandLineArgs();
 

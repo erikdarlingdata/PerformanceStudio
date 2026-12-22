@@ -9,6 +9,14 @@ namespace PlanViewer.App.Services;
 /// </summary>
 public sealed class SqlFormatSettings
 {
+    // The generator runs out of memory on a huge indentation and gives none for a negative one.
+    internal const int MinIndentationSize = 0;
+    internal const int MaxIndentationSize = 16;
+
+    // The oldest and newest parser versions on offer.
+    internal const int MinSqlVersion = 80;
+    internal const int MaxSqlVersion = 170;
+
     public bool AlignClauseBodies { get; set; } = true;
     public bool AlignColumnDefinitionFields { get; set; } = true;
     public bool AlignSetClauseItem { get; set; } = true;
@@ -36,6 +44,13 @@ public sealed class SqlFormatSettings
     public bool NewLineBeforeWhereClause { get; set; } = true;
     public bool NewLineBeforeWindowClause { get; set; } = true;
     public int SqlVersion { get; set; } = 170;
+
+    /// <summary>Brings a number outside its limits, from a settings file, back inside.</summary>
+    internal void ClampNumbers()
+    {
+        IndentationSize = Math.Clamp(IndentationSize, MinIndentationSize, MaxIndentationSize);
+        SqlVersion = Math.Clamp(SqlVersion, MinSqlVersion, MaxSqlVersion);
+    }
 
     /// <summary>
     /// Applies these settings to a <see cref="SqlScriptGeneratorOptions"/> instance.
