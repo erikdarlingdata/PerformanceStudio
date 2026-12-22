@@ -308,6 +308,19 @@ public class SchemaDefinitionNeedsTests
         Assert.Contains($"-- Not scripted: {expected}\n", await ScriptAsync(Found(), sets));
     }
 
+    /// <summary>A server can have ledger tables and not the column that marks a dropped ledger column.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheDroppedLedgerColumnIsReadOnlyWhereItExists(bool exists)
+    {
+        var queries = string.Concat(SchemaQueryService.TableQueries(
+            new Dictionary<string, bool> { ["has_ledger"] = true, ["has_dropped_ledger"] = exists }));
+
+        Assert.Contains("t.ledger_type", queries);
+        Assert.Equal(exists, queries.Contains("c.is_dropped_ledger_column"));
+    }
+
     private static Dictionary<string, object?> Clause(int number, string to) => new()
     {
         ["constraint_name"] = "ec",
