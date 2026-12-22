@@ -271,7 +271,7 @@ public class QueryStoreGridDatabaseSwitchTests
     public async Task AWaitCaptureCheckThatCannotAskThrows()
     {
         await Assert.ThrowsAsync<ArgumentException>(
-            () => QueryStoreService.IsWaitStatsCaptureEnabledAsync(NotAConnectionString));
+            () => QueryStoreService.IsWaitStatsCaptureEnabledAsync(NotAConnectionString, TestContext.Current.CancellationToken));
     }
 
     /// <summary>Opening the wait panel after a switch fetches under the grid's current token, which
