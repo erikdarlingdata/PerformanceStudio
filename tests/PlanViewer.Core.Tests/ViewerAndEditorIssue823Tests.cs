@@ -212,6 +212,7 @@ public class ViewerAndEditorIssue823Tests
             IsPrimaryKey = false,
             KeyColumns = "[a]",
             IncludeColumns = "",
+            FilterDefinition = null,
             DataCompression = "NONE",
             RowCount = 12345,
             SizeMB = 1.5,
