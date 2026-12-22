@@ -55,8 +55,9 @@ internal static class FocusReturn
 
         void GiveBack()
         {
-            // A dialog that is still up has the keyboard, whatever it has focused.
-            if (!window.IsActive || window.OwnedWindows.Count > 0 || !Stranded())
+            // A dialog that is still up has the keyboard, whatever it has focused. The advice,
+            // comparison and schema windows are owned as well, but stay open beside this one.
+            if (!window.IsActive || window.OwnedWindows.Any(owned => owned.IsDialog) || !Stranded())
                 return;
 
             if (last.TryGetTarget(out var had)
