@@ -112,19 +112,12 @@ public partial class PlanViewerControl : UserControl
         {
             var dopText = statement.DegreeOfParallelism.ToString();
             string? dopBrushKey = null;
-            if (statement.QueryTimeStats != null &&
-                statement.QueryTimeStats.ElapsedTimeMs > 0 &&
-                statement.QueryTimeStats.CpuTimeMs > 0 &&
-                statement.DegreeOfParallelism > 1)
+            if (statement.QueryTimeStats != null && BenefitScorer.ParallelEfficiencyPercent(
+                    statement.QueryTimeStats.CpuTimeMs,
+                    statement.WaitStats.Where(w => BenefitScorer.IsExternalWait(w.WaitType)).Sum(w => w.WaitTimeMs),
+                    statement.QueryTimeStats.ElapsedTimeMs,
+                    statement.DegreeOfParallelism) is { } efficiency)
             {
-                long externalWaitMs = 0;
-                foreach (var w in statement.WaitStats)
-                    if (BenefitScorer.IsExternalWait(w.WaitType))
-                        externalWaitMs += w.WaitTimeMs;
-                var effectiveCpu = Math.Max(0, statement.QueryTimeStats.CpuTimeMs - externalWaitMs);
-                var speedup = (double)effectiveCpu / statement.QueryTimeStats.ElapsedTimeMs;
-                var efficiency = Math.Min(100.0, (speedup - 1.0) / (statement.DegreeOfParallelism - 1.0) * 100.0);
-                efficiency = Math.Max(0.0, efficiency);
                 dopText += $" ({efficiency:N0}% efficient)";
                 dopBrushKey = EfficiencyBrushKey(efficiency);
             }

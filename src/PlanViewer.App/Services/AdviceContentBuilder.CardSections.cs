@@ -110,7 +110,13 @@ internal static partial class AdviceContentBuilder
         var lines = new StackPanel();
         var sql = new BodyTextAccumulator();
         foreach (var line in statementText.Replace("\r\n", "\n").Split('\n'))
-            sql.AddLine(BuildSqlHighlightedLine(line));
+        {
+            /* The line's own margin would become a leading space in the merged block; the border
+               below is the indent here, and the text stays as the plan has it. */
+            var highlighted = BuildSqlHighlightedLine(line);
+            highlighted.Margin = default;
+            sql.AddLine(highlighted);
+        }
         sql.Flush(lines);
 
         return new Border

@@ -166,14 +166,10 @@ internal static partial class AdviceContentBuilder
 
         // Parallel efficiency
         var dop = stmt.DegreeOfParallelism;
-        if (dop > 1 && stmt.QueryTime != null && stmt.QueryTime.ElapsedTimeMs > 0)
+        if (stmt.QueryTime != null && BenefitScorer.ParallelEfficiencyPercent(
+                stmt.QueryTime.CpuTimeMs, stmt.QueryTime.ExternalWaitMs,
+                stmt.QueryTime.ElapsedTimeMs, dop) is { } efficiency)
         {
-            var cpuMs = (double)stmt.QueryTime.CpuTimeMs;
-            var elapsedMs = (double)stmt.QueryTime.ElapsedTimeMs;
-            // efficiency = (cpu/elapsed - 1) / (dop - 1) * 100, clamped 0-100
-            var ratio = cpuMs / elapsedMs;
-            var efficiency = (ratio - 1.0) / (dop - 1.0) * 100.0;
-            efficiency = Math.Clamp(efficiency, 0, 100);
             var effBrush = efficiency < 50 ? CriticalBrush : (efficiency < 75 ? WarningBrush : InfoBrush);
             items.Add(($"\u26A0 {efficiency:F0}% parallel efficiency (DOP {dop})", effBrush));
         }
