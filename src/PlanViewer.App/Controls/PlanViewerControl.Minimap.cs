@@ -297,16 +297,7 @@ public partial class PlanViewerControl : UserControl
     {
         if (!MinimapPanel.IsVisible) return;
 
-        // Reset previous selection highlight
-        if (_minimapSelectedNode != null)
-        {
-            var prevNode = _minimapNodeMap.GetValueOrDefault(_minimapSelectedNode);
-            _minimapSelectedNode.BorderBrush = prevNode is { IsExpensive: true }
-                ? OrangeRedBrush
-                : _minimapNodeBorderBrushCache;
-            _minimapSelectedNode.BorderThickness = new Thickness(0.5);
-            _minimapSelectedNode = null;
-        }
+        ClearMinimapSelection();
 
         // Find and highlight the new node
         foreach (var (border, n) in _minimapNodeMap)
@@ -319,6 +310,19 @@ public partial class PlanViewerControl : UserControl
                 break;
             }
         }
+    }
+
+    private void ClearMinimapSelection()
+    {
+        if (_minimapSelectedNode == null)
+            return;
+
+        var node = _minimapNodeMap.GetValueOrDefault(_minimapSelectedNode);
+        _minimapSelectedNode.BorderBrush = node is { IsExpensive: true }
+            ? OrangeRedBrush
+            : _minimapNodeBorderBrushCache;
+        _minimapSelectedNode.BorderThickness = new Thickness(0.5);
+        _minimapSelectedNode = null;
     }
 
     private void MinimapCanvas_PointerPressed(object? sender, PointerPressedEventArgs e)

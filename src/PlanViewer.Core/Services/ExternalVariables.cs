@@ -26,23 +26,44 @@ internal static class ExternalVariables
     /// <summary>The names, in order of first use.</summary>
     public static List<string> Find(string text)
     {
-        var tokens = new TSql160Parser(initialQuotedIdentifiers: true)
-            .GetTokenStream(new StringReader(text), out _)
-            .Where(t => t.TokenType is not (TSqlTokenType.WhiteSpace or TSqlTokenType.SingleLineComment
-                or TSqlTokenType.MultilineComment or TSqlTokenType.EndOfFile))
-            .ToList();
+        var tokens = Tokenize(text);
 
         /* The @names in a procedure's or function's definition are its own. */
         if (IsModuleDefinition(tokens)) return new List<string>();
 
         var declared = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var withoutArgumentNames = new StringBuilder(text);
-
         for (var i = 0; i < tokens.Count; i++)
         {
             if (tokens[i].TokenType == TSqlTokenType.Declare)
                 AddDeclared(tokens, i + 1, declared);
+        }
 
+        /* The variable that takes the return code has to be declared, so it is a use here. */
+        return ParameterSubstitution.FindVariableNames(BlankExecNames(text, tokens, returnCodeToo: false))
+            .Where(name => !declared.Contains(name))
+            .ToList();
+    }
+
+    /// <summary>
+    /// <paramref name="text"/> with every @name that stands directly in front of "=" in an EXECUTE statement blanked: an
+    /// argument's name, or the variable that takes the return code. The plan viewer's Parameters card reads the rest as
+    /// the statement's local variables.
+    /// </summary>
+    public static string BlankExecAssignmentTargets(string text) =>
+        BlankExecNames(text, Tokenize(text), returnCodeToo: true);
+
+    private static List<TSqlParserToken> Tokenize(string text) =>
+        new TSql160Parser(initialQuotedIdentifiers: true)
+            .GetTokenStream(new StringReader(text), out _)
+            .Where(t => t.TokenType is not (TSqlTokenType.WhiteSpace or TSqlTokenType.SingleLineComment
+                or TSqlTokenType.MultilineComment or TSqlTokenType.EndOfFile))
+            .ToList();
+
+    private static string BlankExecNames(string text, List<TSqlParserToken> tokens, bool returnCodeToo)
+    {
+        var blanked = new StringBuilder(text);
+        for (var i = 0; i < tokens.Count; i++)
+        {
             /* "EXEC p @id = 5" names p's parameter; it does not read a variable. A batch that
                starts with a name is an EXEC without the word. */
             var isExec = tokens[i].TokenType is TSqlTokenType.Exec or TSqlTokenType.Execute
@@ -51,19 +72,17 @@ internal static class ExternalVariables
 
             for (var j = i + 1; j < tokens.Count && !EndsStatement(tokens[j]); j++)
             {
-                /* The variable right after EXEC takes the return code, so it is a use. */
-                if (j > i + 1 && tokens[j].TokenType == TSqlTokenType.Variable
+                /* The variable right after EXEC takes the return code. */
+                if ((returnCodeToo || j > i + 1) && tokens[j].TokenType == TSqlTokenType.Variable
                     && j + 1 < tokens.Count && tokens[j + 1].TokenType == TSqlTokenType.EqualsSign)
                 {
                     for (var c = 0; c < tokens[j].Text.Length; c++)
-                        withoutArgumentNames[tokens[j].Offset + c] = ' ';
+                        blanked[tokens[j].Offset + c] = ' ';
                 }
             }
         }
 
-        return ParameterSubstitution.FindVariableNames(withoutArgumentNames.ToString())
-            .Where(name => !declared.Contains(name))
-            .ToList();
+        return blanked.ToString();
     }
 
     /// <summary>Adds every name of the DECLARE list that starts at <paramref name="start"/>.</summary>

@@ -28,8 +28,9 @@ public class InsightsStripLayoutTests
 {
     private const double CardCap = 360;
 
-    /// <summary>The MinWidths of the Missing Indexes, Parameters and Wait Stats columns: 200 + 200 + 280.</summary>
-    private const double StarColumnMinimums = 680;
+    /// <summary>The most the Missing Indexes, Parameters and Wait Stats columns may ask for with this fixture: 200 + 200,
+    /// and a Wait Stats card sized to its rows, which stops growing with its longest wait name (#918).</summary>
+    private const double StarColumnMinimumsLimit = 1100;
 
     /// <summary>At every width the grid is bounded: as wide as the strip, or as wide as its two content-sized
     /// cards plus the other three columns' minimums when the strip is narrower than that. So the Wait Stats
@@ -72,21 +73,23 @@ public class InsightsStripLayoutTests
                 if (double.IsNaN(right) || (right > viewerWidth + 0.5 && !canScroll))
                     problems.Add($"a card ends at {right:F0} px in a {viewerWidth:F0} px viewer with no way to scroll to it (strip {(strip is null ? "absent" : $"extent {strip.Extent.Width:F0}, viewport {strip.Viewport.Width:F0}")})");
             }
-            /* The grid's width is the strip's, or the two content-sized columns plus the star columns' 680 px
-               of minimums when the strip is narrower than that; never the Wait Stats card's longest row. */
+            /* The grid's width is the strip's, or the two content-sized columns plus the star columns' minimums
+               when the strip is narrower than that. */
             var grid = Named<Grid>(viewer, "InsightsGrid");
+            var starMinimums = grid.ColumnDefinitions.Skip(2).Sum(c => c.MinWidth);
+            Assert.InRange(starMinimums, 680, StarColumnMinimumsLimit);
             var contentColumns = grid.ColumnDefinitions[0].ActualWidth + grid.ColumnDefinitions[1].ActualWidth;
             var stripWidth = strip?.Viewport.Width ?? viewerWidth;
-            var bound = Math.Max(stripWidth, contentColumns + StarColumnMinimums);
+            var bound = Math.Max(stripWidth, contentColumns + starMinimums);
             if (Math.Abs(grid.Bounds.Width - bound) > 0.5)
-                problems.Add($"the insights grid is {grid.Bounds.Width:F0} px wide in a {stripWidth:F0} px strip whose two content-sized cards take {contentColumns:F0} px: it is bounded at {bound:F0} px (the strip, or those cards plus {StarColumnMinimums} px of minimums) so the Wait Stats card fills the remaining width and its rows ellipsize");
+                problems.Add($"the insights grid is {grid.Bounds.Width:F0} px wide in a {stripWidth:F0} px strip whose two content-sized cards take {contentColumns:F0} px: it is bounded at {bound:F0} px (the strip, or those cards plus {starMinimums} px of minimums) so the Wait Stats card fills the remaining width and its rows ellipsize");
 
             /* Where the strip holds its columns' minimums it has nothing to scroll, and the last card ends at
                the strip's own right edge (the strip sits a pixel inside the viewer on each side). */
-            var columnsFit = contentColumns + StarColumnMinimums <= stripWidth + 0.5;
+            var columnsFit = contentColumns + starMinimums <= stripWidth + 0.5;
             var stripRight = strip is null ? viewerWidth : strip.TranslatePoint(new Point(strip.Bounds.Width, 0), viewer)?.X ?? double.NaN;
             if (columnsFit && canScroll)
-                problems.Add($"the strip scrolls (extent {strip!.Extent.Width:F0} px) in a {stripWidth:F0} px strip that holds its columns' minimums ({contentColumns:F0} + {StarColumnMinimums} px)");
+                problems.Add($"the strip scrolls (extent {strip!.Extent.Width:F0} px) in a {stripWidth:F0} px strip that holds its columns' minimums ({contentColumns:F0} + {starMinimums} px)");
             if (columnsFit && Math.Abs(rightEdges.Max() - stripRight) > 0.5)
                 problems.Add($"the last card ends at {rightEdges.Max():F0} px in a strip that ends at {stripRight:F0} px: the Wait Stats card does not fill the remaining width");
 

@@ -164,6 +164,7 @@ public class PlanViewerIssue918Tests
             var root = Node("SELECT", actual: 1, estimate: 1);
             root.Warnings.Add(Warning("Critical rule", PlanWarningSeverity.Critical));
             root.Warnings.Add(Warning("Info rule", PlanWarningSeverity.Info));
+            root.Warnings.Add(Warning("Second info rule", PlanWarningSeverity.Info));
             root.Warnings.Add(Warning("Suppressed rule", PlanWarningSeverity.Warning, suppressed: true));
             var statement = Statement(root);
             statement.PlanWarnings.Add(Warning("Statement rule", PlanWarningSeverity.Warning));

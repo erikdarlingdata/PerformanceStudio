@@ -37,7 +37,8 @@ public static class PlanRowAccuracy
     /// fewest decimals (fixed-point, never scientific, capped at 4) at which they agree. A non-zero value never prints as
     /// zero. If it would, print it fixed-point to its first significant digit.</i>
     /// <list type="bullet">
-    /// <item>The percentage is <c>actualRows / expectedRows * 100</c> to a whole number, from the unrounded values. It is
+    /// <item>The percentage is <c>actualRows / expectedRows * 100</c> to a whole number with group separators
+    /// ("5,482,119"), from the unrounded values. It is
     /// null when <paramref name="expectedRows"/> is not above zero (there is nothing to divide by).</item>
     /// <item>The agreement search runs from 0 to 4 decimals. At each count a whole number prints <c>N0</c> and any other
     /// number prints <c>N</c> plus that count. The text is parsed back (group separator allowed, so "2,983" reads as
@@ -72,7 +73,7 @@ public static class PlanRowAccuracy
     }
 
     private static string WholePercent(double actualRows, double expectedRows, IFormatProvider provider)
-        => (actualRows / expectedRows * 100).ToString("F0", provider);
+        => (actualRows / expectedRows * 100).ToString("N0", provider);
 
     /// <summary>
     /// One row count as text: a whole number is always <c>N0</c>, any other number <c>N{decimals}</c>. A non-zero
@@ -103,7 +104,7 @@ public static class PlanRowAccuracy
 
         // A printed divisor of zero gives NaN or Infinity, which never equals a percentage.
         var printedPercent = printedActual / printedExpected * 100;
-        return double.IsFinite(printedPercent) && printedPercent.ToString("F0", provider) == percent;
+        return double.IsFinite(printedPercent) && printedPercent.ToString("N0", provider) == percent;
     }
 
     private static string NFormat(int decimals) => string.Create(CultureInfo.InvariantCulture, $"N{decimals}");
