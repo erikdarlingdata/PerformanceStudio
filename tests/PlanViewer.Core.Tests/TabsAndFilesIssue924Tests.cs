@@ -1,0 +1,649 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using PlanViewer.App;
+using PlanViewer.App.Controls;
+using PlanViewer.App.Dialogs;
+using PlanViewer.App.Services;
+using PlanViewer.Core.Services;
+
+namespace PlanViewer.Core.Tests;
+
+/// <summary>
+/// #924: a renamed tab was forgotten at the next start, Recent Plans cut every path off, two
+/// message boxes had no button, UTF-16 files with no byte order mark opened as garbage, and the
+/// tab strip's scrollbar covered the line under the selected tab.
+///
+/// <para>Shares the settings collection because the secondary-instance test sets a process-wide
+/// flag that changes what every settings save writes.</para>
+/// </summary>
+[Collection("SettingsFileStore serial")]
+public class TabsAndFilesIssue924Tests
+{
+    private const string ModifiedGlyph = "\u25CF";
+    private const string Separator = "  \u2014  ";
+
+    // ── 1. Renamed tabs ───────────────────────────────────────────────────
+
+    [Fact]
+    public void RenamedQueryAndFileTabsGetTheirNamesBackAtTheNextStart()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var path = TempSql("SELECT 1 AS renamed_file;");
+            try
+            {
+                Forget();
+                var window = new MainWindow();
+                window.LoadSqlFile(path);
+                var scratch = NewQuery(window, "SELECT 2 AS renamed_scratch;");
+
+                Rename(FileTab(window, path), "Nightly load");
+                Rename(TabOf(window, scratch), "Scratch pad");
+                window.FlushPendingScratchPersistForTests();
+
+                Assert.Equal(["Nightly load", "Scratch pad"], PersistedNames().Order());
+                // The list stays a list of strings, which an older build reads.
+                Assert.Contains(path, PersistedOpenTabs());
+
+                AppSettingsService.Invalidate();
+                var next = new MainWindow();
+
+                Assert.Equal("Nightly load", Label(FileTab(next, path)));
+                var restored = TabWithText(next, "SELECT 2 AS renamed_scratch;");
+                Assert.Equal("Scratch pad", Label(restored));
+                // The unsaved marker is on the close button and survives the restored name.
+                Assert.Equal(ModifiedGlyph, CloseButton(restored).Content);
+
+                // And the start after that.
+                next.FlushPendingScratchPersistForTests();
+                Assert.Equal(["Nightly load", "Scratch pad"], PersistedNames().Order());
+            }
+            finally
+            {
+                Forget();
+                File.Delete(path);
+            }
+        });
+    }
+
+    [Fact]
+    public void ARenameAloneIsWrittenAndClosingTheTabTakesTheNameOut()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var path = TempSql("SELECT 1 AS rename_only;");
+            try
+            {
+                Forget();
+                var window = new MainWindow();
+                window.LoadSqlFile(path);
+                window.FlushPendingSessionPersistForTests();
+                Assert.Empty(PersistedNames());
+
+                Rename(FileTab(window, path), "Only the name changed");
+                window.FlushPendingSessionPersistForTests();
+                Assert.Equal(["Only the name changed"], PersistedNames());
+
+                CloseButton(FileTab(window, path)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+                window.FlushPendingSessionPersistForTests();
+                Assert.Empty(PersistedNames());
+            }
+            finally
+            {
+                Forget();
+                File.Delete(path);
+            }
+        });
+    }
+
+    [Fact]
+    public void ARenamedQuerySavedToAFileTakesTheFileNameAndLosesTheOldName()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var path = TempSql("-- replaced by the save");
+            try
+            {
+                Forget();
+                var window = new MainWindow();
+                var session = NewQuery(window, "SELECT 3 AS saved_later;");
+                Rename(TabOf(window, session), "Before the save");
+                window.FlushPendingScratchPersistForTests();
+                Assert.Equal(["Before the save"], PersistedNames());
+
+                Assert.True(window.SaveQueryToPath(TabOf(window, session), session, path));
+                window.FlushPendingSessionPersistForTests();
+
+                Assert.Equal(Path.GetFileName(path), Label(TabOf(window, session)));
+                Assert.Empty(PersistedNames());
+            }
+            finally
+            {
+                Forget();
+                File.Delete(path);
+            }
+        });
+    }
+
+    [Fact]
+    public void ARenamedQueryKeepsItsNameThroughDetachAndRedock()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var path = TempSql("SELECT 1 AS detached_name;");
+            Window? detached = null;
+            try
+            {
+                Forget();
+                var window = new MainWindow();
+                window.LoadSqlFile(path);
+                Rename(FileTab(window, path), "Floating");
+
+                detached = window.DetachTabToWindow(FileTab(window, path))!;
+                window.FlushPendingSessionPersistForTests();
+                Assert.Equal(["Floating"], PersistedNames());
+
+                Redock(detached);
+                window.FlushPendingSessionPersistForTests();
+
+                Assert.Equal("Floating", Label(FileTab(window, path)));
+                Assert.Equal(["Floating"], PersistedNames());
+            }
+            finally
+            {
+                PutAwayDetached(detached);
+                Forget();
+                File.Delete(path);
+            }
+        });
+    }
+
+    [Fact]
+    public void AQuerySavedWhileDetachedRedocksUnderItsFileName()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var path = TempSql("-- replaced by the save");
+            Window? detached = null;
+            try
+            {
+                Forget();
+                var window = new MainWindow();
+                var session = NewQuery(window, "SELECT 4 AS saved_detached;");
+                Rename(TabOf(window, session), "Old name");
+                detached = window.DetachTabToWindow(TabOf(window, session))!;
+
+                Assert.True(window.SaveQueryToPath(null, session, path));
+                Redock(detached);
+                window.FlushPendingSessionPersistForTests();
+
+                Assert.Equal(Path.GetFileName(path), Label(TabOf(window, session)));
+                Assert.Empty(PersistedNames());
+            }
+            finally
+            {
+                PutAwayDetached(detached);
+                Forget();
+                File.Delete(path);
+            }
+        });
+    }
+
+    [Fact]
+    public void ASecondaryInstanceKeepsTheNamesOnDisk()
+    {
+        var file = AppSettingsService.SettingsFilePath;
+        try
+        {
+            AppSettingsService.Invalidate();
+            File.WriteAllText(file,
+                """{"open_tabs":["C:\\owner.sql"],"open_tab_names":{"C:\\owner.sql":"Owner name"}}""");
+
+            SingleInstance.IsSecondaryInstance = true;
+            AppSettingsService.Save(new AppSettings());
+
+            Assert.Equal(["Owner name"], PersistedNames());
+        }
+        finally
+        {
+            SingleInstance.IsSecondaryInstance = false;
+            File.Delete(file);
+            AppSettingsService.Invalidate();
+        }
+    }
+
+    [Fact]
+    public void SavingTheSettingsWindowKeepsANameGivenWhileItWasOpen()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var path = TempSql("SELECT 1 AS settings_open;");
+            try
+            {
+                Forget();
+                var window = new MainWindow();
+                window.LoadSqlFile(path);
+                window.FlushPendingSessionPersistForTests();
+
+                var settings = new SettingsWindow(AppSettingsService.Load());
+                settings.Show();
+                Dispatcher.UIThread.RunJobs();
+
+                Rename(FileTab(window, path), "Named behind the dialog");
+                window.FlushPendingSessionPersistForTests();
+
+                settings.FindControl<Button>("SaveButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+
+                Assert.Equal(["Named behind the dialog"], PersistedNames());
+            }
+            finally
+            {
+                Forget();
+                File.Delete(path);
+            }
+        });
+    }
+
+    // ── 2. Recent Plans ───────────────────────────────────────────────────
+
+    [Fact]
+    public void RecentPlansShowTheLastFoldersAndWholePathsInTooltips()
+    {
+        var root = Path.GetPathRoot(Path.GetTempPath())!;
+        string Recent(params string[] parts) => Path.Combine([root, .. parts]);
+
+        // Two that differ only above an identical tail, one with underscores, and one very long folder name.
+        var clientA = Recent("Users", "someone", "Documents", "clientA", "p", "s", "q.xml");
+        var clientB = Recent("Users", "someone", "Documents", "clientB", "p", "s", "q.xml");
+        var underscores = Recent("Users", "someone", "Documents", "Projects", "a_b_c", "q.xml");
+        var longName = Recent("Users", new string('n', 120), "q.xml");
+        var paths = new[] { clientA, clientB, underscores, longName };
+
+        HeadlessUi.Run(() =>
+        {
+            MainWindow? window = null;
+            try
+            {
+                Forget();
+                var settings = AppSettingsService.Load();
+                settings.RecentPlans.Clear();
+                settings.RecentPlans.AddRange(paths);
+                AppSettingsService.Save(settings);
+
+                window = new MainWindow { Width = 1280, Height = 800, WindowState = WindowState.Normal };
+                window.Show();
+
+                var file = window.GetVisualDescendants().OfType<Menu>().First().Items.OfType<MenuItem>().First();
+                file.IsSubMenuOpen = true;
+                Dispatcher.UIThread.RunJobs();
+                var recent = window.FindControl<MenuItem>("RecentPlansMenu")!;
+                recent.IsSubMenuOpen = true;
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+
+                var items = recent.Items.OfType<MenuItem>().Where(i => i.Tag is string).ToList();
+                Assert.Equal(paths.Length, items.Count);
+
+                var shown = new Dictionary<string, string>();
+                foreach (var item in items)
+                {
+                    var path = (string)item.Tag!;
+                    Assert.Equal(path, ToolTip.GetTip(item));
+
+                    var text = item.GetVisualDescendants().OfType<TextBlock>()
+                        .Single(t => t.Text?.Contains(Separator) == true);
+                    // An access-key text block would eat the first underscore.
+                    Assert.IsNotType<Avalonia.Controls.Primitives.AccessText>(text);
+
+                    var whole = new TextBlock { Text = text.Text, FontSize = text.FontSize, FontFamily = text.FontFamily };
+                    whole.Measure(Size.Infinity);
+                    Assert.True(whole.DesiredSize.Width <= text.Bounds.Width + 0.5,
+                        $"'{text.Text}' needs {whole.DesiredSize.Width} and got {text.Bounds.Width} (item {item.Bounds.Width})");
+                    shown[path] = text.Text!;
+                }
+
+                var sep = Path.DirectorySeparatorChar;
+                Assert.StartsWith("q.xml" + Separator + root.TrimEnd(sep), shown[clientA]);
+                Assert.Contains("\u2026", shown[clientA]);
+                Assert.Contains("clientA", shown[clientA]);
+                Assert.Contains("clientB", shown[clientB]);
+                Assert.EndsWith($"{sep}s", shown[clientA]);
+                Assert.EndsWith($"{sep}a_b_c", shown[underscores]);
+                Assert.Contains("\u2026", shown[longName]);
+                Assert.Equal(paths.Length, shown.Values.Distinct().Count());
+            }
+            finally
+            {
+                if (window != null)
+                    ChromeTestCleanup.PutAway(window);
+                var settings = AppSettingsService.Load();
+                settings.RecentPlans.Clear();
+                AppSettingsService.Save(settings);
+            }
+        });
+    }
+
+    // ── 3. Message boxes ──────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(PhysicalKey.Escape)]
+    [InlineData(PhysicalKey.Enter)]
+    public void TheSaveErrorBoxHasAFocusedOkButtonThatEnterAndEscapePress(PhysicalKey key)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var folder = Directory.CreateTempSubdirectory("ps924-save").FullName;
+            var window = new MainWindow();
+            try
+            {
+                Forget();
+                window.Show();
+                var session = NewQuery(window, "");
+
+                // A folder cannot be written as a file.
+                Assert.False(window.SaveQueryToPath(TabOf(window, session), session, folder));
+                Dispatcher.UIThread.RunJobs();
+
+                AssertOkBoxClosesOn(Assert.Single(window.OwnedWindows), "Error Saving File", key);
+            }
+            finally
+            {
+                ChromeTestCleanup.PutAway(window);
+                Directory.Delete(folder);
+                File.Delete(folder + ".tmp");
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(PhysicalKey.Escape)]
+    [InlineData(PhysicalKey.Enter)]
+    public void TheFormatErrorBoxHasAFocusedOkButtonThatEnterAndEscapePress(PhysicalKey key)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var window = new MainWindow();
+            QuerySessionControl? session = null;
+            try
+            {
+                Forget();
+                window.Show();
+                session = NewQuery(window, "SELECT FROM WHERE (((;");
+                Dispatcher.UIThread.RunJobs();
+
+                session.FindControl<Button>("FormatButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+                // The format runs on a worker thread and the box follows on this one.
+                var waited = Stopwatch.StartNew();
+                while (window.OwnedWindows.Count == 0 && waited.Elapsed < TimeSpan.FromSeconds(30))
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    Thread.Sleep(10);
+                }
+
+                AssertOkBoxClosesOn(Assert.Single(window.OwnedWindows), "SQL Format Error", key);
+            }
+            finally
+            {
+                if (session != null)
+                    session.QueryEditor.Text = "";
+                ChromeTestCleanup.PutAway(window);
+            }
+        });
+    }
+
+    private static void AssertOkBoxClosesOn(Window box, string title, PhysicalKey key)
+    {
+        Assert.Equal(title, box.Title);
+        box.UpdateLayout();
+        var ok = box.GetVisualDescendants().OfType<Button>().Single(b => (b.Content as string) == "OK");
+        Assert.True(ok.IsFocused, "OK should have the focus");
+        Assert.True(ok.Bounds.Height > 0 && box.IsVisible);
+
+        box.KeyPressQwerty(key, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.False(box.IsVisible, $"{key} should close the box");
+    }
+
+    // ── 4. UTF-16 with no byte order mark ─────────────────────────────────
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnUnmarkedUtf16PlanOpens(bool bigEndian)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"{Path.GetRandomFileName()}.sqlplan");
+        var xml = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Plans", "row_goal_plan.sqlplan"));
+        File.WriteAllBytes(path, new UnicodeEncoding(bigEndian, byteOrderMark: false).GetBytes(xml));
+        try
+        {
+            Assert.Equal(xml, PlanXml.ReadFile(path));
+            Assert.Equal(xml, PlanXml.ReadFileAsync(path).GetAwaiter().GetResult());
+            using (var stream = File.OpenRead(path))
+                Assert.Equal(xml, PlanXml.ReadStreamAsync(stream).GetAwaiter().GetResult());
+
+            HeadlessUi.Run(() =>
+            {
+                try
+                {
+                    Forget();
+                    var window = new MainWindow();
+                    window.LoadPlanFile(path);
+
+                    Assert.Contains(path, window.CollectOpenTabEntries());
+                }
+                finally
+                {
+                    Forget();
+                }
+            });
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnUnmarkedUtf16QueryOpensAsTextAndSavesAsItCame(bool bigEndian)
+    {
+        const string sql = "-- caf\u00e9\r\nSELECT 1 AS unmarked;\r\n";
+        var encoding = new UnicodeEncoding(bigEndian, byteOrderMark: false);
+        var bytes = encoding.GetBytes(sql);
+        var path = Path.Combine(Path.GetTempPath(), $"{Path.GetRandomFileName()}.sql");
+        File.WriteAllBytes(path, bytes);
+        try
+        {
+            // The command line reads a .sql file by the same rules.
+            Assert.Equal(sql, SqlFileText.Decode(bytes, 1252).Text);
+
+            HeadlessUi.Run(() =>
+            {
+                try
+                {
+                    Forget();
+                    var window = new MainWindow();
+                    window.LoadSqlFile(path);
+                    var session = (QuerySessionControl)FileTab(window, path).Content!;
+
+                    Assert.Equal(sql, session.QueryEditor.Text);
+                    Assert.False(session.IsDirty);
+
+                    session.QueryEditor.Text = sql + "SELECT 2;\r\n";
+                    Assert.True(window.SaveQueryToPath(FileTab(window, path), session, path));
+
+                    Assert.Equal(encoding.GetBytes(sql + "SELECT 2;\r\n"), File.ReadAllBytes(path));
+                }
+                finally
+                {
+                    Forget();
+                }
+            });
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(new byte[] { })]
+    [InlineData(new byte[] { 0x41 })]
+    [InlineData(new byte[] { 0x41, 0x42, 0x43, 0x44 })]
+    [InlineData(new byte[] { 0x41, 0x00, 0x00, 0x00 })]
+    public void BytesThatAreNotUtf16TextAreReadAsBefore(byte[] bytes)
+    {
+        Assert.Equal(Encoding.UTF8.GetString(bytes), SqlFileText.Decode(bytes, 1252).Text);
+    }
+
+    // ── 5. The tab strip ──────────────────────────────────────────────────
+
+    [Fact]
+    public void TheTabStripMakesRoomForItsScrollbarOnlyWhenThereIsOne()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var window = new MainWindow { Width = 1280, Height = 800, WindowState = WindowState.Normal };
+            try
+            {
+                Forget();
+                window.Show();
+                window.UpdateLayout();
+
+                var strip = window.GetVisualDescendants().OfType<ScrollViewer>().First(s => s.Name == "TabStripScroll");
+                var tabs = window.FindControl<TabControl>("MainTabControl")!;
+                var few = tabs.Items.OfType<TabItem>().First();
+                Assert.Equal(few.Bounds.Height, strip.Bounds.Height);
+
+                while (tabs.Items.Count < 16)
+                    window.NewQuery_Click(window, new RoutedEventArgs());
+                window.UpdateLayout();
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+
+                Assert.True(strip.Extent.Width > strip.Viewport.Width, "16 tabs should overflow the strip");
+
+                var bar = strip.GetVisualDescendants().OfType<ScrollBar>()
+                    .Single(b => b.Name == "PART_HorizontalScrollBar");
+                var selected = (TabItem)tabs.SelectedItem!;
+                var barTop = bar.TranslatePoint(default, window)!.Value.Y;
+                var tabBottom = selected.TranslatePoint(new Point(0, selected.Bounds.Height), window)!.Value.Y;
+
+                Assert.True(bar.IsEffectivelyVisible);
+                Assert.True(tabBottom <= barTop + 0.5, $"the tab ends at {tabBottom} and the scrollbar starts at {barTop}");
+            }
+            finally
+            {
+                ChromeTestCleanup.PutAway(window);
+            }
+        });
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────
+
+    /// <summary>Empties the saved session, so a window restores nothing from another test.</summary>
+    private static void Forget()
+    {
+        var settings = AppSettingsService.Load();
+        settings.OpenTabs.Clear();
+        AppSettingsService.Save(settings);
+    }
+
+    private static QuerySessionControl NewQuery(MainWindow window, string text)
+    {
+        window.NewQuery_Click(window, new RoutedEventArgs());
+        var session = window.MainTabControl.Items.OfType<TabItem>()
+            .Select(t => t.Content).OfType<QuerySessionControl>().Last();
+        session.QueryEditor.Text = text;
+        return session;
+    }
+
+    private static TabItem TabOf(MainWindow window, QuerySessionControl session) =>
+        window.MainTabControl.Items.OfType<TabItem>().Single(t => ReferenceEquals(t.Content, session));
+
+    private static TabItem FileTab(MainWindow window, string path) =>
+        window.MainTabControl.Items.OfType<TabItem>()
+            .Single(t => (t.Content as QuerySessionControl)?.SourceFilePath == path);
+
+    private static TabItem TabWithText(MainWindow window, string text) =>
+        window.MainTabControl.Items.OfType<TabItem>()
+            .Single(t => (t.Content as QuerySessionControl)?.QueryEditor.Text == text);
+
+    private static string? Label(TabItem tab) =>
+        ((StackPanel)tab.Header!).Children.OfType<TextBlock>().First().Text;
+
+    private static Button CloseButton(TabItem tab) =>
+        ((StackPanel)tab.Header!).Children.OfType<Button>().First();
+
+    /// <summary>Renames a tab the way a user does: the menu item, the new text, Enter.</summary>
+    private static void Rename(TabItem tab, string name)
+    {
+        var header = (StackPanel)tab.Header!;
+        header.ContextMenu!.Items.OfType<MenuItem>()
+            .Single(i => (i.Header as string) == "Rename Tab")
+            .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+
+        var box = header.Children.OfType<TextBox>().Single();
+        box.Text = name;
+        box.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+    }
+
+    private static void Redock(Window detached)
+    {
+        ((DockPanel)detached.Content!).Children.OfType<StackPanel>().Single()
+            .Children.OfType<Button>().Single()
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static void PutAwayDetached(Window? detached)
+    {
+        if (detached?.IsVisible == true)
+        {
+            detached.Close();
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
+    private static JsonElement PersistedSettings()
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(AppSettingsService.SettingsFilePath));
+        return document.RootElement.Clone();
+    }
+
+    private static List<string> PersistedOpenTabs() =>
+        PersistedSettings().TryGetProperty("open_tabs", out var tabs)
+            ? tabs.EnumerateArray().Select(e => e.GetString()!).ToList()
+            : [];
+
+    private static List<string> PersistedNames() =>
+        PersistedSettings().TryGetProperty("open_tab_names", out var names)
+            ? names.EnumerateObject().Select(p => p.Value.GetString()!).ToList()
+            : [];
+
+    private static string TempSql(string text)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"{Path.GetRandomFileName()}.sql");
+        File.WriteAllText(path, text);
+        return path;
+    }
+}
