@@ -85,6 +85,19 @@ public class SchemaDefinitionScriptTests
         Assert.EndsWith("ALTER INDEX [pk_t] ON [dbo].[t] DISABLE;\n", script);
     }
 
+    /// <summary>The catalog keeps no partition row, so no compression, for a disabled nonclustered index.</summary>
+    [Fact]
+    public void ADisabledKeyWithNoPartitionRowSaysItsCompressionIsNotScripted()
+    {
+        var script = Script(new TableDefinition
+        {
+            Columns = [Col("id")],
+            Indexes = [Key("uq_t", primary: false, disabled: true)]
+        });
+
+        Assert.Contains("-- Not scripted: the compression of uq_t, because the catalog keeps none for a disabled index", script);
+    }
+
     [Fact]
     public void AForeignKeyToADisabledKeyIsNamedAndNotScripted()
     {

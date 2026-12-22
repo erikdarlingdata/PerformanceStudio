@@ -1081,8 +1081,14 @@ internal partial class SettingsWindow : Window
 				_colorTextBoxes[i].BorderBrush = Brushes.Red;
 
 		var numbers = string.Join(", ", bad.Select(i => $"#{i + 1}"));
+		// The box takes text of any length, and the line beside Save has room for a little.
+		const int shownLength = 20;
+		var first = colors[bad[0]];
+		if (first.Length > shownLength)
+			first = first[..shownLength] + "…";
+
 		SaveErrorText.Text = (bad.Count == 1
-				? $"Top database color {numbers} is not a color: \"{colors[bad[0]]}\"."
+				? $"Top database color {numbers} is not a color: \"{first}\"."
 				: $"Top database colors {numbers} are not colors.")
 			+ " Use a value like #4E79A7.";
 		SaveErrorText.IsVisible = true;

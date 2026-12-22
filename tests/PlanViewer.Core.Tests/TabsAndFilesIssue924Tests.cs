@@ -47,10 +47,12 @@ public class TabsAndFilesIssue924Tests
         HeadlessUi.Run(() =>
         {
             var path = TempSql("SELECT 1 AS renamed_file;");
+            MainWindow? window = null;
+            MainWindow? next = null;
             try
             {
                 Forget();
-                var window = new MainWindow();
+                window = new MainWindow();
                 window.LoadSqlFile(path);
                 var scratch = NewQuery(window, "SELECT 2 AS renamed_scratch;");
 
@@ -63,7 +65,7 @@ public class TabsAndFilesIssue924Tests
                 Assert.Contains(path, PersistedOpenTabs());
 
                 AppSettingsService.Invalidate();
-                var next = new MainWindow();
+                next = new MainWindow();
 
                 Assert.Equal("Nightly load", Label(FileTab(next, path)));
                 var restored = TabWithText(next, "SELECT 2 AS renamed_scratch;");
@@ -77,6 +79,8 @@ public class TabsAndFilesIssue924Tests
             }
             finally
             {
+                PutAwayMain(window);
+                PutAwayMain(next);
                 Forget();
                 File.Delete(path);
             }
@@ -89,10 +93,11 @@ public class TabsAndFilesIssue924Tests
         HeadlessUi.Run(() =>
         {
             var path = TempSql("SELECT 1 AS rename_only;");
+            MainWindow? window = null;
             try
             {
                 Forget();
-                var window = new MainWindow();
+                window = new MainWindow();
                 window.LoadSqlFile(path);
                 window.FlushPendingSessionPersistForTests();
                 Assert.Empty(PersistedNames());
@@ -108,6 +113,7 @@ public class TabsAndFilesIssue924Tests
             }
             finally
             {
+                PutAwayMain(window);
                 Forget();
                 File.Delete(path);
             }
@@ -120,10 +126,11 @@ public class TabsAndFilesIssue924Tests
         HeadlessUi.Run(() =>
         {
             var path = TempSql("-- replaced by the save");
+            MainWindow? window = null;
             try
             {
                 Forget();
-                var window = new MainWindow();
+                window = new MainWindow();
                 var session = NewQuery(window, "SELECT 3 AS saved_later;");
                 Rename(TabOf(window, session), "Before the save");
                 window.FlushPendingScratchPersistForTests();
@@ -137,6 +144,7 @@ public class TabsAndFilesIssue924Tests
             }
             finally
             {
+                PutAwayMain(window);
                 Forget();
                 File.Delete(path);
             }
@@ -150,10 +158,11 @@ public class TabsAndFilesIssue924Tests
         {
             var path = TempSql("SELECT 1 AS saved_in_place;");
             var other = TempSql("-- replaced by the save");
+            MainWindow? window = null;
             try
             {
                 Forget();
-                var window = new MainWindow();
+                window = new MainWindow();
                 window.LoadSqlFile(path);
                 var tab = FileTab(window, path);
                 var session = (QuerySessionControl)tab.Content!;
@@ -171,6 +180,7 @@ public class TabsAndFilesIssue924Tests
             }
             finally
             {
+                PutAwayMain(window);
                 Forget();
                 File.Delete(path);
                 File.Delete(other);
@@ -185,10 +195,11 @@ public class TabsAndFilesIssue924Tests
         {
             var path = TempSql("SELECT 1 AS detached_name;");
             Window? detached = null;
+            MainWindow? window = null;
             try
             {
                 Forget();
-                var window = new MainWindow();
+                window = new MainWindow();
                 window.LoadSqlFile(path);
                 Rename(FileTab(window, path), "Floating");
 
@@ -204,6 +215,7 @@ public class TabsAndFilesIssue924Tests
             }
             finally
             {
+                PutAwayMain(window);
                 PutAwayDetached(detached);
                 Forget();
                 File.Delete(path);
@@ -218,10 +230,11 @@ public class TabsAndFilesIssue924Tests
         {
             var path = TempSql("-- replaced by the save");
             Window? detached = null;
+            MainWindow? window = null;
             try
             {
                 Forget();
-                var window = new MainWindow();
+                window = new MainWindow();
                 var session = NewQuery(window, "SELECT 4 AS saved_detached;");
                 Rename(TabOf(window, session), "Old name");
                 detached = window.DetachTabToWindow(TabOf(window, session))!;
@@ -235,6 +248,7 @@ public class TabsAndFilesIssue924Tests
             }
             finally
             {
+                PutAwayMain(window);
                 PutAwayDetached(detached);
                 Forget();
                 File.Delete(path);
@@ -271,10 +285,11 @@ public class TabsAndFilesIssue924Tests
         HeadlessUi.Run(() =>
         {
             var path = TempSql("SELECT 1 AS settings_open;");
+            MainWindow? window = null;
             try
             {
                 Forget();
-                var window = new MainWindow();
+                window = new MainWindow();
                 window.LoadSqlFile(path);
                 window.FlushPendingSessionPersistForTests();
 
@@ -292,8 +307,78 @@ public class TabsAndFilesIssue924Tests
             }
             finally
             {
+                PutAwayMain(window);
                 Forget();
                 File.Delete(path);
+            }
+        });
+    }
+
+    [Fact]
+    public void ARenamedPlanFileTabGetsItsNameBackAtTheNextStart()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var path = Path.Combine(Path.GetTempPath(), $"{Path.GetRandomFileName()}.sqlplan");
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "Plans", "row_goal_plan.sqlplan"), path);
+            MainWindow? window = null;
+            MainWindow? next = null;
+            try
+            {
+                Forget();
+                window = new MainWindow();
+                window.LoadPlanFile(path);
+                Rename((TabItem)window.MainTabControl.SelectedItem!, "The slow one");
+                window.FlushPendingSessionPersistForTests();
+                Assert.Equal(["The slow one"], PersistedNames());
+
+                AppSettingsService.Invalidate();
+                next = new MainWindow();
+
+                Assert.Equal("The slow one", Label((TabItem)next.MainTabControl.SelectedItem!));
+                Assert.Contains(path, next.CollectOpenTabEntries());
+            }
+            finally
+            {
+                PutAwayMain(window);
+                PutAwayMain(next);
+                Forget();
+                File.Delete(path);
+            }
+        });
+    }
+
+    [Fact]
+    public void AnEmptyQueryTabNamedBeforeItHasTextKeepsTheName()
+    {
+        HeadlessUi.Run(() =>
+        {
+            MainWindow? window = null;
+            MainWindow? next = null;
+            try
+            {
+                Forget();
+                window = new MainWindow();
+                var session = NewQuery(window, "");
+                Rename(TabOf(window, session), "Named while empty");
+                window.FlushPendingScratchPersistForTests();
+                Assert.Null(session.ScratchBufferId);
+                Assert.Empty(PersistedNames());
+
+                session.QueryEditor.Text = "SELECT 5 AS typed_after_the_name;";
+                window.FlushPendingScratchPersistForTests();
+                Assert.Equal(["Named while empty"], PersistedNames());
+
+                AppSettingsService.Invalidate();
+                next = new MainWindow();
+
+                Assert.Equal("Named while empty", Label(TabWithText(next, "SELECT 5 AS typed_after_the_name;")));
+            }
+            finally
+            {
+                PutAwayMain(window);
+                PutAwayMain(next);
+                Forget();
             }
         });
     }
@@ -387,6 +472,39 @@ public class TabsAndFilesIssue924Tests
                 AppSettingsService.Save(settings);
             }
         });
+    }
+
+    [Fact]
+    public void ThreePathsThatDifferInOneFolderAtTwoPlacesAllReadDifferently()
+    {
+        // Two places, with the same text after each, so that a cut showing only one looks alike.
+        var filler = new string('a', 40);
+        string Recent(char first, char second) => Path.Combine(
+            Path.GetPathRoot(Path.GetTempPath())!, "Users", filler + first + filler + second + filler, "q.xml");
+        var paths = new[] { Recent('1', '1'), Recent('2', '1'), Recent('1', '2') };
+
+        var texts = MainWindow.RecentPlanTexts(paths, text => text.Length <= 60);
+
+        Assert.Equal(3, texts.Distinct().Count());
+        Assert.All(texts, text => Assert.True(text.Length <= 60, text));
+    }
+
+    [Fact]
+    public void AVeryLongFolderNameIsShortenedInAHandfulOfMeasures()
+    {
+        var root = Path.GetPathRoot(Path.GetTempPath())!;
+        var path = Path.Combine(root, new string('n', 5000), "q.xml");
+        var measures = 0;
+
+        var text = Assert.Single(MainWindow.RecentPlanTexts([path], candidate =>
+        {
+            measures++;
+            return candidate.Length <= 60;
+        }));
+
+        // As long as fits, and found by halving rather than a character at a time.
+        Assert.Equal(60, text.Length);
+        Assert.InRange(measures, 1, 30);
     }
 
     // ── 3. Message boxes ──────────────────────────────────────────────────
@@ -485,16 +603,18 @@ public class TabsAndFilesIssue924Tests
 
             HeadlessUi.Run(() =>
             {
+                MainWindow? window = null;
                 try
                 {
                     Forget();
-                    var window = new MainWindow();
+                    window = new MainWindow();
                     window.LoadPlanFile(path);
 
                     Assert.Contains(path, window.CollectOpenTabEntries());
                 }
                 finally
                 {
+                    PutAwayMain(window);
                     Forget();
                 }
             });
@@ -522,10 +642,11 @@ public class TabsAndFilesIssue924Tests
 
             HeadlessUi.Run(() =>
             {
+                MainWindow? window = null;
                 try
                 {
                     Forget();
-                    var window = new MainWindow();
+                    window = new MainWindow();
                     window.LoadSqlFile(path);
                     var session = (QuerySessionControl)FileTab(window, path).Content!;
 
@@ -539,9 +660,35 @@ public class TabsAndFilesIssue924Tests
                 }
                 finally
                 {
+                    PutAwayMain(window);
                     Forget();
                 }
             });
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, 200)]
+    [InlineData(true, 200)]
+    [InlineData(false, 0)]
+    [InlineData(true, 0)]
+    public void ACutOffUtf16CopyReadsTheSameAsAQueryAndAsAPlan(bool bigEndian, int more)
+    {
+        var sql = "SELECT 1 AS cut_off; --" + new string('x', more);
+        byte[] bytes = [.. new UnicodeEncoding(bigEndian, byteOrderMark: false).GetBytes(sql), 0x41];
+        var path = Path.Combine(Path.GetTempPath(), $"{Path.GetRandomFileName()}.sql");
+        File.WriteAllBytes(path, bytes);
+        try
+        {
+            var asQuery = SqlFileText.Decode(bytes, 1252).Text;
+
+            Assert.StartsWith(sql, asQuery);
+            Assert.DoesNotContain('\0', asQuery);
+            Assert.Equal(PlanXml.ReadFile(path), asQuery);
         }
         finally
         {
@@ -612,6 +759,24 @@ public class TabsAndFilesIssue924Tests
         settings.OpenTabs.Clear();
         settings.OpenTabNames.Clear();
         AppSettingsService.Save(settings);
+    }
+
+    /// <summary>
+    /// Closes a window and what it owns. Text nobody saved is emptied first, or the close would
+    /// stop to ask about it.
+    /// </summary>
+    private static void PutAwayMain(MainWindow? window)
+    {
+        if (window == null)
+            return;
+
+        foreach (var tab in window.MainTabControl.Items.OfType<TabItem>().ToList())
+        {
+            if (tab.Content is QuerySessionControl { IsDirty: true } session)
+                session.QueryEditor.Text = "";
+        }
+
+        ChromeTestCleanup.PutAway(window);
     }
 
     private static QuerySessionControl NewQuery(MainWindow window, string text)

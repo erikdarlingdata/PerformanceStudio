@@ -85,7 +85,10 @@ public static partial class ShowPlanParser
         return string.IsNullOrEmpty(tbl) ? col : $"{tbl}.{col}";
     }
 
-    /// <summary>A showplan name part without its brackets: "[a]]b]" is the name a]b.</summary>
+    /// <summary>
+    /// A showplan name part without its brackets: "[a]]b]" is the name a]b. A value with a bracket
+    /// at one end only, or in double quotes, is returned as it is.
+    /// </summary>
     internal static string UnbracketName(string? value)
     {
         if (value == null) return "";
@@ -93,6 +96,17 @@ public static partial class ShowPlanParser
             ? value[1..^1].Replace("]]", "]")
             : value;
     }
+
+    /// <summary>
+    /// The table's name from the <c>schema.table</c> text the parser builds. The schema is cut off
+    /// the front by its length, because either part can have a dot in it.
+    /// </summary>
+    internal static string BareTableName(string? schemaName, string objectName) =>
+        !string.IsNullOrEmpty(schemaName)
+        && objectName.Length > schemaName.Length + 1
+        && objectName.StartsWith(schemaName + ".", StringComparison.Ordinal)
+            ? objectName[(schemaName.Length + 1)..]
+            : objectName;
 
     /// <summary><see cref="UnbracketName"/> for an optional attribute: null when the plan leaves it out.</summary>
     private static string? UnbracketOptional(string? value) =>
@@ -107,6 +121,28 @@ public static partial class ShowPlanParser
         BracketedPartRegex.Replace(value, part => UnbracketName(part.Value));
 
     private static string BracketName(string name) => "[" + name.Replace("]", "]]") + "]";
+
+    /// <summary>
+    /// A generated name no longer than an identifier may be, 128 characters. A longer one is cut,
+    /// never inside a surrogate pair, and ends in a number made from the whole name, so that two long
+    /// names which start alike stay two names.
+    /// </summary>
+    internal static string FitIdentifier(string name)
+    {
+        const int max = 128, suffix = 9;
+        if (name.Length <= max)
+            return name;
+
+        // FNV-1a: string.GetHashCode differs from one run to the next
+        var hash = 2166136261u;
+        foreach (var c in name)
+            hash = unchecked((hash ^ c) * 16777619u);
+
+        var cut = max - suffix;
+        if (char.IsHighSurrogate(name[cut - 1]))
+            cut--;
+        return string.Create(CultureInfo.InvariantCulture, $"{name[..cut]}_{hash:x8}");
+    }
 
     /// <summary>The table reference that an Object or a ColumnReference element names.</summary>
     private static (string Database, string Schema, string Table, string Alias) TableIdentity(XElement el) =>
