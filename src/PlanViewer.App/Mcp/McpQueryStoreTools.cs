@@ -222,10 +222,8 @@ public sealed class McpQueryStoreTools
             ServerMetadata? serverMetadata = null;
             try
             {
-                var isAzure = conn.ServerName.Contains(".database.windows.net", StringComparison.OrdinalIgnoreCase) ||
-                              conn.ServerName.Contains(".database.azure.com", StringComparison.OrdinalIgnoreCase);
                 serverMetadata = await ServerMetadataService
-                    .FetchServerMetadataAsync(connectionString, isAzure, cancellationToken)
+                    .FetchServerMetadataAsync(connectionString, cancellationToken)
                     .ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -318,7 +316,8 @@ public sealed class McpQueryStoreTools
                 label,
                 parsed,
                 qsPlan.QueryText,
-                serverName, database);
+                serverName, database,
+                AzureSql.IsAzureSqlDatabase(serverMetadata?.EngineEdition, serverName));
             AdmitMcpSession(
                 sessionManager,
                 operations,
@@ -542,7 +541,8 @@ public sealed class McpQueryStoreTools
         ParsedPlan parsed,
         string? queryText,
         string connectionInfo,
-        string? database = null)
+        string? database,
+        bool isAzureSqlDb)
     {
         /* Query Store keeps the full query_sql_text, so a statement past the showplan cap gets its
            complete text in the analysis the same way a session-captured plan does (#502). */
@@ -565,6 +565,7 @@ public sealed class McpQueryStoreTools
             DatabaseName = database,
             QueryText = queryText,
             ConnectionInfo = connectionInfo,
+            CapturedOnAzureSqlDatabase = () => isAzureSqlDb,
             StatementCount = analysis.Summary.TotalStatements,
             HasActualStats = analysis.Summary.HasActualStats,
             WarningCount = analysis.Summary.TotalWarnings,

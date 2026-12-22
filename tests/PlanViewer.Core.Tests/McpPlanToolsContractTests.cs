@@ -399,7 +399,7 @@ public sealed class McpPlanToolsContractTests
             label,
             capturedPlan,
             queryText,
-            "server");
+            "server", database: null, isAzureSqlDb: false);
         capturedOperations.AdmitSnapshot(
             captured,
             Encoding.UTF8.GetByteCount(captured.RawPlanXml!),

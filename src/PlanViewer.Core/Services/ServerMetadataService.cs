@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
@@ -10,12 +11,15 @@ namespace PlanViewer.Core.Services;
 
 public static class ServerMetadataService
 {
-    private const string ServerMetadataQuery = @"
+    private const string InstanceQuery = @"
 SELECT @@SERVERNAME,
        SERVERPROPERTY('ProductVersion'),
        SERVERPROPERTY('ProductLevel'),
-       SERVERPROPERTY('Edition');
+       SERVERPROPERTY('Edition'),
+       CONVERT(integer, SERVERPROPERTY('EngineEdition'));";
 
+    /* Read on its own: if the server refuses the view, what it is has still been read. */
+    private const string SettingsQuery = @"
 SELECT name, CAST(value_in_use AS bigint)
 FROM sys.configurations
 WHERE name IN (
@@ -24,7 +28,8 @@ WHERE name IN (
     'max server memory (MB)'
 );";
 
-    /* Read on its own: it needs VIEW SERVER STATE, and nothing above does. */
+    /* Read on its own: it needs VIEW SERVER STATE, and nothing above does. Not read on an Azure
+       service, where it describes the machine that hosts the database or the instance. */
     private const string HardwareQuery = @"
 SELECT cpu_count, physical_memory_kb FROM sys.dm_os_sys_info;";
 
@@ -71,24 +76,44 @@ FROM sys.database_scoped_configurations;";
 
     public static async Task<ServerMetadata> FetchServerMetadataAsync(
         string connectionString,
-        bool isAzure,
         CancellationToken cancellationToken = default)
     {
         await using var conn = new SqlConnection(connectionString);
         await conn.OpenAsync(cancellationToken);
 
-        return await ReadServerMetadataAsync(conn, isAzure, cancellationToken);
+        return await ReadServerMetadataAsync(conn, cancellationToken);
     }
 
     /// <summary>The reads of <see cref="FetchServerMetadataAsync"/>, on an open connection.</summary>
     internal static async Task<ServerMetadata> ReadServerMetadataAsync(
         DbConnection conn,
-        bool isAzure,
         CancellationToken cancellationToken)
     {
-        var metadata = new ServerMetadata { IsAzure = isAzure };
+        var metadata = new ServerMetadata();
 
         await ReadInstanceAsync(conn, metadata, cancellationToken);
+        metadata.IsAzure = AzureSql.IsAzureService(metadata.EngineEdition, conn.DataSource);
+
+        try
+        {
+            await ReadSettingsAsync(conn, metadata, cancellationToken);
+        }
+        catch (SqlException ex) when (!CancellationHelper.IsCancellation(ex, cancellationToken))
+        {
+            metadata.SettingsUnavailable = true;
+        }
+
+        /* The host machine's CPUs and memory are not the database's (sys.dm_os_sys_info says so
+           for Azure SQL Database), so they stay unknown without having failed. */
+        if (metadata.IsAzure)
+            return metadata;
+
+        /* A settings error severe enough to close the connection leaves nothing to read with. */
+        if (conn.State != ConnectionState.Open)
+        {
+            metadata.HardwareUnavailable = true;
+            return metadata;
+        }
 
         try
         {
@@ -108,38 +133,43 @@ FROM sys.database_scoped_configurations;";
         ServerMetadata metadata,
         CancellationToken cancellationToken)
     {
-        await using var cmd = CreateCommand(conn, ServerMetadataQuery);
+        await using var cmd = CreateCommand(conn, InstanceQuery);
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
 
-        // Result set 1: server properties
         if (await reader.ReadAsync(cancellationToken))
         {
             metadata.ServerName = reader.IsDBNull(0) ? null : reader.GetString(0);
             metadata.ProductVersion = reader.IsDBNull(1) ? null : reader.GetValue(1)?.ToString();
             metadata.ProductLevel = reader.IsDBNull(2) ? null : reader.GetValue(2)?.ToString();
             metadata.Edition = reader.IsDBNull(3) ? null : reader.GetValue(3)?.ToString();
+            metadata.EngineEdition = reader.IsDBNull(4) ? null : reader.GetInt32(4);
         }
+    }
 
-        // Result set 2: configurations
-        if (await reader.NextResultAsync(cancellationToken))
+    private static async Task ReadSettingsAsync(
+        DbConnection conn,
+        ServerMetadata metadata,
+        CancellationToken cancellationToken)
+    {
+        await using var cmd = CreateCommand(conn, SettingsQuery);
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+
+        while (await reader.ReadAsync(cancellationToken))
         {
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                var name = reader.GetString(0);
-                var value = reader.GetInt64(1);
+            var name = reader.GetString(0);
+            var value = reader.GetInt64(1);
 
-                switch (name)
-                {
-                    case "max degree of parallelism":
-                        metadata.MaxDop = (int)value;
-                        break;
-                    case "cost threshold for parallelism":
-                        metadata.CostThresholdForParallelism = (int)value;
-                        break;
-                    case "max server memory (MB)":
-                        metadata.MaxServerMemoryMB = value;
-                        break;
-                }
+            switch (name)
+            {
+                case "max degree of parallelism":
+                    metadata.MaxDop = (int)value;
+                    break;
+                case "cost threshold for parallelism":
+                    metadata.CostThresholdForParallelism = (int)value;
+                    break;
+                case "max server memory (MB)":
+                    metadata.MaxServerMemoryMB = value;
+                    break;
             }
         }
     }

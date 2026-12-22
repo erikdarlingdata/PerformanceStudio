@@ -220,7 +220,7 @@ public partial class SessionPlanOriginTests
             Connect(session, ServerA, "loginA");
             SetSeams(session);
             var answer = new TaskCompletionSource<ServerMetadata>();
-            session.ServerMetadataFetcher = (_, _) => answer.Task;
+            session.ServerMetadataFetcher = _ => answer.Task;
 
             var connect = StartConnect(session, ServerB, "loginB");
 
@@ -244,7 +244,7 @@ public partial class SessionPlanOriginTests
             var planOfA = SelectedViewer(session);
 
             var facts = new TaskCompletionSource<ServerMetadata>();
-            session.ServerMetadataFetcher = (_, _) => facts.Task;
+            session.ServerMetadataFetcher = _ => facts.Task;
             var connect = StartConnect(session, ServerB, "loginB");
             var answer = HoldCapture(session, out _);
             Capture(session);
@@ -289,7 +289,7 @@ public partial class SessionPlanOriginTests
         {
             SetSeams(session);
             var older = new TaskCompletionSource<ServerMetadata>();
-            session.ServerMetadataFetcher = (_, _) => older.Task;
+            session.ServerMetadataFetcher = _ => older.Task;
             var first = StartConnect(session, ServerA, "loginA");
 
             Connect(session, ServerB, "loginB");
@@ -390,7 +390,7 @@ public partial class SessionPlanOriginTests
 
     private static void SetSeams(QuerySessionControl session)
     {
-        session.ServerMetadataFetcher = (text, _) =>
+        session.ServerMetadataFetcher = text =>
             Task.FromResult(ServerFacts(new SqlConnectionStringBuilder(text).DataSource));
         session.DatabaseMetadataFetcher = (text, _, _) =>
             Task.FromResult(Facts(new SqlConnectionStringBuilder(text).InitialCatalog));

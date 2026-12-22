@@ -479,11 +479,14 @@ public static partial class PlanAnalyzer
                 var editionKnown = !string.IsNullOrEmpty(serverMetadata?.Edition);
                 var isStandard = editionKnown
                     && serverMetadata!.Edition!.Contains("Standard", StringComparison.OrdinalIgnoreCase);
-                // A MAXDOP of 0 leaves only the CPU count to say whether the cap bites.
-                var cpuCountMissing = isStandard
-                    && serverMetadata!.MaxDop == 0 && serverMetadata.CpuCount <= 0;
+                /* A MAXDOP of 0 leaves only the CPU count to say whether the cap bites, and so does a
+                   MAXDOP that was not read. With 1 or 2 CPUs it cannot bite, whatever the MAXDOP. */
+                var cannotTell = isStandard
+                    && (serverMetadata!.SettingsUnavailable
+                        ? serverMetadata.CpuCount is <= 0 or > 2
+                        : serverMetadata.MaxDop == 0 && serverMetadata.CpuCount <= 0);
 
-                if (isStandard && !cpuCountMissing)
+                if (isStandard && !serverMetadata!.SettingsUnavailable && !cannotTell)
                 {
                     // Server context confirms Standard Edition — check MAXDOP. A MAXDOP of 0 means no
                     // limit, so it caps parallelism at the CPU count: the limitation bites when there
@@ -504,15 +507,18 @@ public static partial class PlanAnalyzer
                         });
                     }
                 }
-                else if (!editionKnown || cpuCountMissing)
+                else if (!editionKnown || cannotTell)
                 {
-                    // No server context, edition unknown (e.g. collection failure), or a CPU count that
-                    // was needed and not read — suspect the limitation
+                    // No server context, edition unknown (e.g. collection failure), or a CPU count or
+                    // MAXDOP that was needed and not read — suspect the limitation
+                    var unread = serverMetadata?.SettingsUnavailable == true ? "MAXDOP setting" : "CPU count";
                     stmt.PlanWarnings.Add(new PlanWarning
                     {
                         RuleNumber = 38,
                         WarningType = "Standard Edition DOP Limitation",
-                        Message = "DOP is limited to 2 and the plan uses batch mode operators. This may be caused by the SQL Server Standard Edition limitation, which caps parallelism at 2 when batch mode is in use. If this server runs Standard Edition, Developer or Enterprise Edition would allow higher DOP.",
+                        Message = cannotTell
+                            ? $"DOP is limited to 2 and the plan uses batch mode operators. This server runs SQL Server Standard Edition, which caps parallelism at 2 when batch mode is in use. That may be the cause, but the server's {unread} could not be read. If it is, Developer or Enterprise Edition would allow higher DOP."
+                            : "DOP is limited to 2 and the plan uses batch mode operators. This may be caused by the SQL Server Standard Edition limitation, which caps parallelism at 2 when batch mode is in use. If this server runs Standard Edition, Developer or Enterprise Edition would allow higher DOP.",
                         Severity = PlanWarningSeverity.Info
                     });
                 }

@@ -14,10 +14,6 @@ namespace PlanViewer.Cli.Commands;
 /// </summary>
 public static class CliConnectionResolver
 {
-    public static bool IsAzureSqlDb(string serverName) =>
-        serverName.Contains(".database.windows.net", StringComparison.OrdinalIgnoreCase) ||
-        serverName.Contains(".database.azure.com", StringComparison.OrdinalIgnoreCase);
-
     private static readonly string[] AuthTypes = ["windows", "sql", "entra"];
 
     /// <summary>The --auth option of both live commands. A value it does not know is a parse error.</summary>
@@ -178,11 +174,11 @@ public static class CliConnectionResolver
     /// Fetches server metadata for analysis (Rule 38 server context). Non-fatal:
     /// returns null if the fetch fails so analysis can continue without it.
     /// </summary>
-    public static async Task<ServerMetadata?> FetchServerMetadataAsync(string connectionString, string server)
+    public static async Task<ServerMetadata?> FetchServerMetadataAsync(string connectionString)
     {
         try
         {
-            return await ServerMetadataService.FetchServerMetadataAsync(connectionString, IsAzureSqlDb(server));
+            return await ServerMetadataService.FetchServerMetadataAsync(connectionString);
         }
         catch
         {

@@ -541,12 +541,18 @@ public static class AnalyzeCommand
             return;
         }
 
-        var isAzure = CliConnectionResolver.IsAzureSqlDb(server);
         var planType = estimated ? "estimated" : "actual";
         Console.Error.WriteLine($"Capturing {planType} plans from {server}/{database}");
 
-        // Fetch server metadata for Rule 38 (Standard Edition DOP limitation)
-        var serverMetadata = await CliConnectionResolver.FetchServerMetadataAsync(connectionString, server);
+        var (serverMetadata, captureActual) = await ReadFactsForCaptureAsync(
+            server,
+            () => CliConnectionResolver.FetchServerMetadataAsync(connectionString),
+            (sqlText, isAzureSqlDb, leftOpen) => ActualPlanExecutor.ExecuteForActualPlanAsync(
+                connectionString, database, sqlText,
+                planXml: null, isolationLevel: null,
+                isAzureSqlDb: isAzureSqlDb, timeoutSeconds: timeout,
+                CancellationToken.None,
+                transactionLeftOpen: leftOpen));
 
         Console.Error.WriteLine();
 
@@ -563,12 +569,7 @@ public static class AnalyzeCommand
                 name, label, sqlText,
                 leftOpen => estimated
                     ? EstimatedPlanExecutor.GetEstimatedPlanAsync(connectionString, database, sqlText, timeout)
-                    : ActualPlanExecutor.ExecuteForActualPlanAsync(
-                        connectionString, database, sqlText,
-                        planXml: null, isolationLevel: null,
-                        isAzureSqlDb: isAzure, timeoutSeconds: timeout,
-                        CancellationToken.None,
-                        transactionLeftOpen: leftOpen),
+                    : captureActual(sqlText, leftOpen),
                 outDir, outputFormat, compact, warningsOnly, analyzerConfig, serverMetadata, Console.Error);
             if (!succeeded)
                 errors++;
@@ -584,6 +585,23 @@ public static class AnalyzeCommand
 
         if (errors > 0)
             Environment.ExitCode = 1;
+    }
+
+    /// <summary>
+    /// Reads the server's facts, for the analysis, and gives back the actual-plan run of one input,
+    /// which writes no USE where the facts say the server cannot take one.
+    /// </summary>
+    /// <param name="fetchFacts">Reads the facts, or gives null when they cannot be read.</param>
+    /// <param name="runActual">Runs one input's SQL; its second argument is whether to leave USE out.</param>
+    internal static async Task<(ServerMetadata? Facts, Func<string, Action, Task<string?>> CaptureActual)>
+        ReadFactsForCaptureAsync(
+            string server,
+            Func<Task<ServerMetadata?>> fetchFacts,
+            Func<string, bool, Action, Task<string?>> runActual)
+    {
+        var facts = await fetchFacts();
+        var isAzureSqlDb = AzureSql.IsAzureSqlDatabase(facts?.EngineEdition, server);
+        return (facts, (sqlText, leftOpen) => runActual(sqlText, isAzureSqlDb, leftOpen));
     }
 
     /// <summary>

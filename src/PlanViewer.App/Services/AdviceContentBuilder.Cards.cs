@@ -156,21 +156,13 @@ internal static partial class AdviceContentBuilder
         var name = string.IsNullOrWhiteSpace(ctx.ServerName) ? "SQL Server" : ctx.ServerName;
         var version = string.Join(" ", new[]
             {
-                ctx.IsAzure ? "Azure SQL" : TrimBitness(ctx.Edition),
+                ctx.EditionLabel(),
                 ctx.ProductVersion,
                 ctx.ProductLevel is null or "RTM" ? null : ctx.ProductLevel
             }
             .Where(p => !string.IsNullOrWhiteSpace(p))!);
 
         return version.Length > 0 ? $"{name} — {version}" : name;
-    }
-
-    private static string? TrimBitness(string? edition)
-    {
-        if (edition == null)
-            return null;
-        var idx = edition.IndexOf(" (64-bit)", StringComparison.Ordinal);
-        return idx > 0 ? edition[..idx] : edition;
     }
 
     /// <summary>
@@ -193,7 +185,7 @@ internal static partial class AdviceContentBuilder
         else if (ctx.HardwareNote != null)
             rows.Add(("Hardware", ctx.HardwareNote));
 
-        rows.Add(("Instance",
+        rows.Add(("Instance", ctx.SettingsNote ??
             $"MAXDOP {ctx.MaxDop}, cost threshold {ctx.CostThresholdForParallelism}, " +
             $"max memory {ctx.MaxServerMemoryMB:N0} MB"));
 

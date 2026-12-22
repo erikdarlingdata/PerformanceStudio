@@ -415,6 +415,7 @@ public sealed class McpPlanTools
         var (planDatabase, databaseNote) = PlanDatabase.Find(planXml);
         return ReproScriptBuilder.BuildReproScript(
             queryText, session.DatabaseName ?? planDatabase, planXml, null,
+            isAzureSqlDb: session.CapturedOnAzureSqlDatabase?.Invoke() ?? false,
             clock: clock, databaseNote: databaseNote);
     }
 

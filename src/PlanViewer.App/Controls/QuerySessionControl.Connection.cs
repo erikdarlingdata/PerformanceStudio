@@ -268,12 +268,15 @@ public partial class QuerySessionControl : UserControl
         ServerMetadata? facts = null;
         try
         {
-            facts = await ServerMetadataFetcher(_connectionString, IsAzureConnection);
+            facts = await ServerMetadataFetcher(_connectionString);
         }
         catch
         {
             // Non-fatal — advice will just lack server context
         }
+
+        // For the time zone query that follows, on this connect's own holder.
+        connect.EngineEdition = facts?.EngineEdition;
 
         if (!ReferenceEquals(connect, _serverOffset)) return facts;
 
@@ -286,8 +289,8 @@ public partial class QuerySessionControl : UserControl
     /// How a connect asks the server for its facts and for its offset from UTC. Seams for tests,
     /// which have no server to ask. The database facts use <see cref="DatabaseMetadataFetcher"/>.
     /// </summary>
-    internal Func<string, bool, Task<ServerMetadata>> ServerMetadataFetcher { get; set; }
-        = (connectionString, isAzure) => ServerMetadataService.FetchServerMetadataAsync(connectionString, isAzure);
+    internal Func<string, Task<ServerMetadata>> ServerMetadataFetcher { get; set; }
+        = connectionString => ServerMetadataService.FetchServerMetadataAsync(connectionString);
 
     internal Func<string?, ServerUtcOffset, Task> ServerUtcOffsetFetcher { get; set; } = FetchServerUtcOffset;
 
@@ -329,9 +332,16 @@ public partial class QuerySessionControl : UserControl
             }
 
             // The zone, in commands of their own: a failure here leaves the offset set above.
-            await using var editionCmd = new SqlCommand(
-                "SELECT CONVERT(integer, SERVERPROPERTY('EngineEdition'));", conn);
-            if (await editionCmd.ExecuteScalarAsync() is not int edition)
+            var known = target.EngineEdition;
+            if (known == null)
+            {
+                // The server's facts could not be read, so the edition is asked for here.
+                await using var editionCmd = new SqlCommand(
+                    "SELECT CONVERT(integer, SERVERPROPERTY('EngineEdition'));", conn);
+                known = await editionCmd.ExecuteScalarAsync() as int?;
+            }
+
+            if (known is not { } edition)
                 return;
 
             await using var zoneCmd = new SqlCommand(ServerTimeZoneSql(edition, conn.ServerVersion), conn);

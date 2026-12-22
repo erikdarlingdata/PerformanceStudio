@@ -119,7 +119,7 @@ public partial class QuerySessionControl : UserControl
             var sw = Stopwatch.StartNew();
 
             var (planXml, failure) = await CaptureOrFailureAsync(connectionString, origin.Database!, queryText,
-                planXml: null, estimated, IsAzureServer(origin.Connection), ct);
+                planXml: null, estimated, IsAzureSqlDatabase(origin), ct);
 
             sw.Stop();
 
@@ -301,7 +301,7 @@ public partial class QuerySessionControl : UserControl
         {
             var sw = Stopwatch.StartNew();
             var (actualPlanXml, failure) = await CaptureOrFailureAsync(connectionString, database, queryText,
-                planXml, estimated: false, IsAzureServer(origin.Connection), ct);
+                planXml, estimated: false, IsAzureSqlDatabase(origin), ct);
 
             sw.Stop();
 

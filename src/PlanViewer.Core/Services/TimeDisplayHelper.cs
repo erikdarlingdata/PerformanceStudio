@@ -31,6 +31,12 @@ public sealed class ServerUtcOffset
     public int Minutes { get; set; }
 
     /// <summary>
+    /// The server's engine edition, when the connect has already read it with the server's facts.
+    /// The time zone query depends on it.
+    /// </summary>
+    public int? EngineEdition { get; set; }
+
+    /// <summary>
     /// How far the server's clock is ahead of this machine's, measured at the connect. Zero until
     /// the fetch lands, and zero if it fails. It is not measured again, so a clock set on this
     /// machine after the connect counts until the next one.

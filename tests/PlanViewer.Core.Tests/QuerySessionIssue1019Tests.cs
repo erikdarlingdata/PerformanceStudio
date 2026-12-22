@@ -547,7 +547,7 @@ public class QuerySessionIssue1019Tests
         else
             session.TriggerQueryStore();
 
-        session.ServerMetadataFetcher = (_, _) => Task.FromResult(new ServerMetadata { ProductVersion = "13.0" });
+        session.ServerMetadataFetcher = _ => Task.FromResult(new ServerMetadata { ProductVersion = "13.0" });
         HeadlessUi.WaitFor(session.UseConnectionAsync(Server("tcp:127.0.0.1,2"), "B", ["B"]));
         facts.SetResult(new ServerMetadata { ProductVersion = "16.0" });
         HeadlessUi.WaitFor(connect);
@@ -626,7 +626,7 @@ public class QuerySessionIssue1019Tests
     /// <summary>Replaces everything a connect asks a server, so nothing opens a connection.</summary>
     private static void Offline(QuerySessionControl session, Func<Task<ServerMetadata>> facts)
     {
-        session.ServerMetadataFetcher = (_, _) => facts();
+        session.ServerMetadataFetcher = _ => facts();
         session.ServerUtcOffsetFetcher = (_, _) => Task.CompletedTask;
         session.DatabaseMetadataFetcher = (_, _, _) => Task.FromResult(new DatabaseMetadata());
     }
