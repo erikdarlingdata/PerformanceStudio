@@ -270,10 +270,9 @@ public partial class MainWindow : Window
                 session.SourceFileEncoding = encoding;
                 session.ShowSaveNotice(encodingNotice);
             }
-            /* #924: a name the user gave goes when the content takes the file's name: a tab is
-               retitled below, and a session that had no file, or moves to another one, re-docks
-               under the file's name. */
-            if (tab != null || previousPath == null || !SamePath(previousPath, path))
+            /* #924: a name the user gave goes when the content gets its first file or moves to
+               another one, and the tab takes the file's name. A save to the same file keeps it. */
+            if (previousPath == null || !SamePath(previousPath, path))
                 _userTabNames.Remove(session);
             session.SourceFilePath = path;
             /* #496: a successful save is the user CHOOSING where this content lives — the
@@ -297,7 +296,7 @@ public partial class MainWindow : Window
             session.MarkClean();
 
             if (tab != null)
-                SetTabLabel(tab, Path.GetFileName(path));
+                SetTabLabel(tab, _userTabNames.TryGetValue(session, out var name) ? name : Path.GetFileName(path));
 
             return true;
         }

@@ -142,6 +142,41 @@ public class TabsAndFilesIssue924Tests
     }
 
     [Fact]
+    public void ARenamedFileTabKeepsItsNameWhenSavedToTheSameFileAndLosesItToAnother()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var path = TempSql("SELECT 1 AS saved_in_place;");
+            var other = TempSql("-- replaced by the save");
+            try
+            {
+                Forget();
+                var window = new MainWindow();
+                window.LoadSqlFile(path);
+                var tab = FileTab(window, path);
+                var session = (QuerySessionControl)tab.Content!;
+                Rename(tab, "Nightly load");
+
+                Assert.True(window.SaveQueryToPath(tab, session, path));
+                window.FlushPendingSessionPersistForTests();
+                Assert.Equal("Nightly load", Label(tab));
+                Assert.Equal(["Nightly load"], PersistedNames());
+
+                Assert.True(window.SaveQueryToPath(tab, session, other));
+                window.FlushPendingSessionPersistForTests();
+                Assert.Equal(Path.GetFileName(other), Label(tab));
+                Assert.Empty(PersistedNames());
+            }
+            finally
+            {
+                Forget();
+                File.Delete(path);
+                File.Delete(other);
+            }
+        });
+    }
+
+    [Fact]
     public void ARenamedQueryKeepsItsNameThroughDetachAndRedock()
     {
         HeadlessUi.Run(() =>
