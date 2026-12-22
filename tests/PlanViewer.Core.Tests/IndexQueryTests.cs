@@ -16,7 +16,7 @@ public class IndexQueryTests
     [Fact]
     public void TheKeyListLeavesOutAnAddedPartitioningColumnAndNothingElse()
     {
-        var query = SchemaQueryService.IndexBatch(true, true, true, true, true);
+        var query = SchemaQueryService.IndexBatch(true, true, true, true, true, true);
         var start = query.IndexOf("STUFF((", StringComparison.Ordinal);
         var end = query.IndexOf("AS key_columns", StringComparison.Ordinal);
         var keyList = query.Substring(start, end - start);
@@ -31,7 +31,7 @@ public class IndexQueryTests
     [InlineData(false)]
     public void BothFormsOfTheQueryParseOnSqlServer2016(bool withUsage)
     {
-        var query = SchemaQueryService.IndexBatch(withUsage, false, false, false, false);
+        var query = SchemaQueryService.IndexBatch(withUsage, false, false, false, false, false);
 
         using var reader = new StringReader(query);
         new TSql130Parser(initialQuotedIdentifiers: true).Parse(reader, out var errors);
@@ -44,7 +44,7 @@ public class IndexQueryTests
     [Fact]
     public void TheGraphFormOfTheQueryParsesOnSqlServer2017()
     {
-        var query = SchemaQueryService.IndexBatch(true, true, true, true, true);
+        var query = SchemaQueryService.IndexBatch(true, true, true, true, true, true);
 
         using var reader = new StringReader(query);
         new TSql140Parser(initialQuotedIdentifiers: true).Parse(reader, out var errors);
@@ -65,7 +65,7 @@ public class IndexQueryTests
         foreach (var column in new[]
         {
             "i.optimize_for_sequential_key", "p.xml_compression", "ic2.column_store_order_ordinal",
-            "c.graph_type", "tb.is_edge"
+            "c.graph_type", "tb.is_edge", "i.compression_delay"
         })
             Assert.Equal(newer, server.LastQuery.Contains(column));
         Assert.DoesNotContain("{", server.LastQuery);

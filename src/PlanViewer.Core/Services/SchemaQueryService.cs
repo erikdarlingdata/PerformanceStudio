@@ -89,14 +89,16 @@ SELECT
     has_sequential_key = COL_LENGTH(N'sys.indexes', N'optimize_for_sequential_key'),
     has_store_order = COL_LENGTH(N'sys.index_columns', N'column_store_order_ordinal'),
     has_xml_compression = COL_LENGTH(N'sys.partitions', N'xml_compression'),
-    has_graph = COL_LENGTH(N'sys.columns', N'graph_type');";
+    has_graph = COL_LENGTH(N'sys.columns', N'graph_type'),
+    has_compression_delay = COL_LENGTH(N'sys.indexes', N'compression_delay');";
 
     /// <summary>
     /// The indexes of an object, then the compression of each partition of each, then that of the
     /// internal tables which hold an XML or spatial index.
     /// </summary>
     internal static string IndexBatch(
-        bool withUsage, bool hasSequentialKey, bool hasStoreOrder, bool hasXmlCompression, bool hasGraph)
+        bool withUsage, bool hasSequentialKey, bool hasStoreOrder, bool hasXmlCompression, bool hasGraph,
+        bool hasCompressionDelay)
     {
         var query = IndexQueryStart
             + (withUsage ? UsageColumns : NoUsageColumns)
@@ -108,6 +110,7 @@ SELECT
             .Replace("{sequential_key}", hasSequentialKey ? "i.optimize_for_sequential_key" : "CAST(0 AS bit)")
             .Replace("{order_columns}", hasStoreOrder ? OrderColumnList : "CAST(NULL AS nvarchar(max))")
             .Replace("{xml_compression}", hasXmlCompression ? "p.xml_compression" : "0")
+            .Replace("{compression_delay}", hasCompressionDelay ? "i.compression_delay" : "0")
             .Replace("{column_name}", hasGraph ? GraphColumnName : "QUOTENAME(c.name)");
     }
 
@@ -216,7 +219,7 @@ SELECT
     st2.no_recompute,
     st2.is_incremental,
     {sequential_key} AS sequential_key,
-    i.compression_delay,
+    {compression_delay} AS compression_delay,
     {order_columns} AS order_columns,
     CASE WHEN ds.type = N'FG' THEN ds.name END AS file_group,
     ds.is_default AS is_default_file_group,
@@ -317,7 +320,8 @@ ORDER BY i.index_id;";
             features.Value("has_sequential_key") != null,
             features.Value("has_store_order") != null,
             features.Value("has_xml_compression") != null,
-            features.Value("has_graph") != null);
+            features.Value("has_graph") != null,
+            features.Value("has_compression_delay") != null);
 
         try
         {
