@@ -1048,10 +1048,9 @@ internal partial class SettingsWindow : Window
 	/// Checks the stored colours parse, and shows the user the ones that do not.
 	///
 	/// <para>Validated against the settings rather than the text boxes, because the boxes only
-	/// exist while their section is on screen. Saving from another section used to redden a set of
-	/// detached controls nobody could see and then refuse to save, with no visible reason; now an
-	/// invalid colour brings its section forward, marks itself, is scrolled to and is named beside
-	/// Save.</para>
+	/// exist while their section is on screen. An invalid colour brings its section forward, marks
+	/// its box, is scrolled to and is named beside Save, so that a refused save has a visible
+	/// reason from every section.</para>
 	/// </summary>
 	private bool ColorsAreValid()
 	{

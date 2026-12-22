@@ -44,14 +44,11 @@ class Program
         }
         velopack.Run();
 
-        /* #489: every instance held a whole-file AppSettings snapshot and Save wrote the
-           whole file, so a second instance made the settings file last-write-wins — the
-           instance that exited second silently clobbered the other's open_tabs and every
-           other setting (Save writes only what changed since #928). File-argument
-           launches already forwarded to the running instance over the pipe; a BARE second
-           launch ran a full instance and was exactly the clobber case. So unless the user
-           explicitly asks for a second instance, a launch that finds one running hands it
-           its work — a file path, or a bare "surface yourself" — and exits. A launch that
+        /* #489: one window owns the saved session. Each instance keeps its own snapshot of the
+           settings, and AppSettingsService.Save writes only what its process changed, but the
+           open tabs are one list, and two owners would write it over each other. So unless
+           the user explicitly asks for a second instance, a launch that finds one running
+           hands it its work — a file path, or a bare "surface yourself" — and exits. A launch that
            does ask (--new-instance) still gets its own window, but it claims the slot first
            and, if another instance already holds it, runs as a secondary that leaves the
            saved session alone — see ClaimSlotForNewInstance. */

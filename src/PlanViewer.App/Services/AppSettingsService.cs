@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using System.Threading;
 
 namespace PlanViewer.App.Services;
 
@@ -240,11 +241,12 @@ internal sealed class AppSettingsService
     /// through <see cref="SaveBlocked"/>.
     ///
     /// <para>Only the top-level settings this process changed since its last <see cref="Load"/>
-    /// or save are written, over what is on disk now (#928). Two instances share the file, and
-    /// writing the whole object put back every value the other one had saved in the meantime.
-    /// What this build does not know about, a newer version's settings, stays too. A list, the
-    /// recent plans among them, counts as one setting: the last writer wins. A running instance
-    /// does not reload what the other one saved.</para>
+    /// or save are written, over what is on disk now. Two instances share the file, and the whole
+    /// object would put back every value the other one has saved in the meantime. What this build
+    /// does not know about, a newer version's settings, stays too. A list, such as the recent
+    /// plans, and a nested object, such as format_options, each count as one setting: when both
+    /// instances edit one, the last writer's stays, also when they edited different format
+    /// options. A running instance does not reload what the other one saved.</para>
     ///
     /// <para>The open-tab list, and the tab names with it, follow their own rule: the owner
     /// always writes its own, and a secondary instance
@@ -253,8 +255,8 @@ internal sealed class AppSettingsService
     /// <para>The file is read just before the write. A save by the other instance that lands
     /// between the two is still lost; nothing locks the file across processes, and the gap is
     /// milliseconds. With no file, or one that will not parse (it is moved aside), the whole
-    /// object is written. A file that cannot be read gets the whole object from the owner and
-    /// nothing from a secondary, which has no list to keep and does not guess one.</para>
+    /// object is written. A file that stays unreadable for a few tries is left alone: what it
+    /// holds is unknown, and this process's changes go out with its next save.</para>
     /// </summary>
     public static void Save(AppSettings settings)
     {
@@ -264,13 +266,7 @@ internal sealed class AppSettingsService
         try
         {
             var current = JsonSerializer.Serialize(settings, JsonOptions);
-            var outcome = SettingsFileStore.Read(
-                SettingsPath,
-                nameof(AppSettingsService),
-                ParseSettingsObject,
-                out var onDisk);
-
-            if (outcome == SettingsFileStore.ReadOutcome.Unreadable && SingleInstance.IsSecondaryInstance)
+            if (!TryReadForSave(out var onDisk))
                 return;
 
             Directory.CreateDirectory(SettingsDir);
@@ -284,6 +280,26 @@ internal sealed class AppSettingsService
         catch
         {
             // Best-effort persistence — don't crash the app
+        }
+    }
+
+    /// <summary>
+    /// Reads the settings file for <see cref="Save"/>, null when there is none to keep. Another
+    /// program can hold the file for a moment (the other instance, antivirus), so a failed read
+    /// is tried again. False when it stays unreadable.
+    /// </summary>
+    private static bool TryReadForSave(out JsonObject? onDisk)
+    {
+        const int tries = 3;
+        for (var attempt = 1; ; attempt++)
+        {
+            var outcome = SettingsFileStore.Read(
+                SettingsPath, nameof(AppSettingsService), ParseSettingsObject, out onDisk);
+            if (outcome != SettingsFileStore.ReadOutcome.Unreadable)
+                return true;
+            if (attempt == tries)
+                return false;
+            Thread.Sleep(30);
         }
     }
 

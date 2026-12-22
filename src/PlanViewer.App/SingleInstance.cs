@@ -20,12 +20,10 @@ namespace PlanViewer.App;
 /// work to an already-running instance, and the receiver side in <see cref="MainWindow"/>'s
 /// pipe server that acts on what arrives.
 ///
-/// <para><b>Why single-instance at all.</b> Every instance held a whole-file
-/// <c>AppSettings</c> snapshot and Save wrote the whole file, so two instances made the
-/// settings file last-write-wins: whichever exited second silently clobbered the other's
-/// open_tabs and every other setting. Save writes only what changed since #928.
-/// A launch with a file argument already forwarded to the running instance over the named
-/// pipe; a bare launch ran a full second instance and was exactly the clobber case.</para>
+/// <para><b>Why single-instance at all.</b> Each instance keeps its own snapshot of
+/// <c>AppSettings</c>. Save writes only what its process changed, but the open tabs are one
+/// list, and they follow the owner: two owners would write it over each other, and the one
+/// that exits last would decide which tabs the next start restores.</para>
 ///
 /// <para><b>Why the grammar is this shape.</b> The pipe protocol is one line per
 /// connection, historically always a file path, and two other sender/receiver pairs speak
@@ -64,10 +62,10 @@ internal static class SingleInstance
     /// <summary>
     /// Escape hatch (#489): open a window of its own instead of handing the launch to the
     /// running instance. A user who runs two on purpose accepts last-write-wins for a setting
-    /// both change as their informed choice — but not a duplicated session: the launch claims the slot
-    /// first, and when another instance already holds it this process runs as a secondary
-    /// (see <see cref="IsSecondaryInstance"/>). Stripped from argv before any file-open
-    /// logic sees it.
+    /// both change as their informed choice — but not a duplicated session: the launch claims
+    /// the slot first, and when another instance already holds it this process runs as a
+    /// secondary (see <see cref="IsSecondaryInstance"/>). Stripped from argv before any
+    /// file-open logic sees it.
     /// </summary>
     internal const string NewInstanceFlag = "--new-instance";
 

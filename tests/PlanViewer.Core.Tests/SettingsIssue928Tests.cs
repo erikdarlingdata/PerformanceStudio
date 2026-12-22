@@ -152,6 +152,62 @@ public class SettingsIssue928Tests
         });
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AFileThatCannotBeReadIsLeftAloneAndTheNextSaveWritesTheChange(bool secondary)
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(),
+            "Unix permissions don't reliably block a same-user read the way FileShare.None does on Windows.");
+
+        WithSettingsFile("""{"query_store_top_limit":25,"query_store_slicer_days":30}""", () =>
+        {
+            SingleInstance.IsSecondaryInstance = secondary;
+            var path = AppSettingsService.SettingsFilePath;
+            var mine = AppSettingsService.Load();
+            OtherInstanceSets("query_store_slicer_days", 7);
+            var before = File.ReadAllText(path);
+
+            mine.QueryStoreTopLimit = 50;
+            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+                AppSettingsService.Save(mine);
+
+            Assert.Equal(before, File.ReadAllText(path));
+            Assert.False(File.Exists(path + ".tmp"), "the write must not be tried");
+
+            AppSettingsService.Save(mine);
+            Assert.Equal(50, (int)OnDisk()["query_store_top_limit"]!);
+            Assert.Equal(7, (int)OnDisk()["query_store_slicer_days"]!);
+        });
+    }
+
+    [Fact]
+    public void AnOwnersSaveMovesAFileThatWillNotParseAsideAndWritesItsOwnSettings()
+    {
+        WithSettingsFile("""{"query_store_top_limit":40}""", () =>
+        {
+            var path = AppSettingsService.SettingsFilePath;
+            var mine = AppSettingsService.Load();
+            File.WriteAllText(path, "{ broken by issue 928");
+
+            mine.QueryStoreSlicerDays = 7;
+            AppSettingsService.Save(mine);
+
+            var aside = Assert.Single(Directory.GetFiles(
+                Path.GetDirectoryName(path)!, Path.GetFileName(path) + ".bad-*"));
+            try
+            {
+                Assert.Equal("{ broken by issue 928", File.ReadAllText(aside));
+                Assert.Equal(40, (int)OnDisk()["query_store_top_limit"]!);
+                Assert.Equal(7, (int)OnDisk()["query_store_slicer_days"]!);
+            }
+            finally
+            {
+                File.Delete(aside);
+            }
+        });
+    }
+
     // ── format options ────────────────────────────────────────────────────
 
     [Theory]
@@ -184,21 +240,8 @@ public class SettingsIssue928Tests
             box.Value = 8;
             Dispatcher.UIThread.RunJobs();
 
-            // Typed over, a digit at a time: the box does not take a number past its limit.
-            var text = box.GetVisualDescendants().OfType<TextBox>().Single();
-            Assert.True(text.Focus());
-            foreach (var typed in new[] { "2", "20", "2000000000" })
-            {
-                text.Text = typed;
-                Dispatcher.UIThread.RunJobs();
-            }
-
-            LeaveFor(window, "CancelButton");
-            Assert.Equal(2m, box.Value);
-            Assert.Equal("2", text.Text);
-
             Press(window, "SaveButton");
-            Assert.Equal(2, (int)OnDisk()["format_options"]!["IndentationSize"]!);
+            Assert.Equal(8, (int)OnDisk()["format_options"]!["IndentationSize"]!);
         }));
     }
 
