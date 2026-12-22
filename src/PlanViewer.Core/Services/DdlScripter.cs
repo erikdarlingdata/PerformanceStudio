@@ -12,6 +12,9 @@ namespace PlanViewer.Core.Services;
 /// emit identical, safely-bracketed scripts. Previously duplicated in both
 /// controls' code-behind, where the two copies had drifted (only one used
 /// safe identifier bracketing); this is the more-correct version.
+///
+/// <para>The script is T-SQL to copy and run, so every number in it is written in the invariant
+/// culture: a comma as the decimal separator, or another minus sign, must not reach it (#862).</para>
 /// </summary>
 public static class DdlScripter
 {
@@ -25,7 +28,7 @@ public static class DdlScripter
 
         var sb = new System.Text.StringBuilder();
         sb.AppendLine($"-- Indexes on {commentName}");
-        sb.AppendLine($"-- {indexes.Count} {(indexes.Count == 1 ? "index" : "indexes")}, {indexes[0].RowCount:N0} {(indexes[0].RowCount == 1 ? "row" : "rows")}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"-- {indexes.Count} {(indexes.Count == 1 ? "index" : "indexes")}, {indexes[0].RowCount:N0} {(indexes[0].RowCount == 1 ? "row" : "rows")}");
         if (indexes.Any(ix => ix.UsageNotRead))
             sb.AppendLine("-- Index usage could not be read: it needs VIEW SERVER STATE");
         sb.AppendLine();
@@ -41,8 +44,8 @@ public static class DdlScripter
 
             // Usage stats as a comment
             sb.AppendLine(ix.UsageNotRead
-                ? $"-- {ix.SizeMB:N1} MB"
-                : $"-- {ix.SizeMB:N1} MB | Seeks: {ix.UserSeeks:N0} | Scans: {ix.UserScans:N0} | Lookups: {ix.UserLookups:N0} | Updates: {ix.UserUpdates:N0}");
+                ? string.Create(CultureInfo.InvariantCulture, $"-- {ix.SizeMB:N1} MB")
+                : string.Create(CultureInfo.InvariantCulture, $"-- {ix.SizeMB:N1} MB | Seeks: {ix.UserSeeks:N0} | Scans: {ix.UserScans:N0} | Lookups: {ix.UserLookups:N0} | Updates: {ix.UserUpdates:N0}"));
 
             var withOptions = BuildWithOptions(ix);
 
@@ -177,7 +180,7 @@ public static class DdlScripter
             : $"INDEX {name} {(ix.IsUnique ? "UNIQUE " : "")}";
 
         if (IsHash(ix))
-            return $"{head}NONCLUSTERED HASH ({ix.KeyColumns}){Environment.NewLine}WITH (BUCKET_COUNT = {ix.BucketCount})";
+            return string.Create(CultureInfo.InvariantCulture, $"{head}NONCLUSTERED HASH ({ix.KeyColumns}){Environment.NewLine}WITH (BUCKET_COUNT = {ix.BucketCount})");
 
         return IsColumnstore(ix)
             ? $"{head}CLUSTERED COLUMNSTORE"
@@ -244,7 +247,7 @@ public static class DdlScripter
             yield return $"GRIDS = ({string.Join(", ", ix.GridLevels.Select((level, i) => $"LEVEL_{i + 1} = {level}"))})";
 
         if (ix.CellsPerObject != null)
-            yield return $"CELLS_PER_OBJECT = {ix.CellsPerObject}";
+            yield return string.Create(CultureInfo.InvariantCulture, $"CELLS_PER_OBJECT = {ix.CellsPerObject}");
     }
 
     private static bool IsColumnstore(IndexInfo ix) =>
@@ -255,7 +258,7 @@ public static class DdlScripter
         var options = new List<string>();
 
         if (ix.FillFactor > 0 && ix.FillFactor != 100)
-            options.Add($"FILLFACTOR = {ix.FillFactor}");
+            options.Add(string.Create(CultureInfo.InvariantCulture, $"FILLFACTOR = {ix.FillFactor}"));
         if (ix.IsPadded)
             options.Add("PAD_INDEX = ON");
         if (!ix.AllowRowLocks)
@@ -278,7 +281,7 @@ public static class DdlScripter
         var options = new List<string>();
 
         if (ix.FillFactor > 0 && ix.FillFactor != 100)
-            options.Add($"FILLFACTOR = {ix.FillFactor}");
+            options.Add(string.Create(CultureInfo.InvariantCulture, $"FILLFACTOR = {ix.FillFactor}"));
         if (ix.IsPadded)
             options.Add("PAD_INDEX = ON");
         if (string.Equals(ix.DataCompression, "COLUMNSTORE_ARCHIVE", System.StringComparison.OrdinalIgnoreCase))
@@ -327,7 +330,7 @@ public static class DdlScripter
                 sb.Append(col.DataType);
 
                 if (col.IsIdentity)
-                    sb.Append($" IDENTITY({col.IdentitySeed}, {col.IdentityIncrement})");
+                    sb.Append(CultureInfo.InvariantCulture, $" IDENTITY({col.IdentitySeed}, {col.IdentityIncrement})");
 
                 sb.Append(col.IsNullable ? " NULL" : " NOT NULL");
 

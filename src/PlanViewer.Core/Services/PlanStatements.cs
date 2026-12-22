@@ -172,6 +172,31 @@ public static class PlanStatements
         return false;
     }
 
+    /// <summary>
+    /// The same test for a mapped statement, which is all the HTML export and the web viewer have.
+    /// ResultMapper gives an operator its actual figures exactly when the parser found
+    /// RunTimeInformation on it, so the two answers agree.
+    /// </summary>
+    public static bool HasActualStats(StatementResult statement)
+    {
+        if (statement.QueryTime != null)
+            return true;
+
+        var pending = new Stack<OperatorResult>();
+        if (statement.OperatorTree != null)
+            pending.Push(statement.OperatorTree);
+
+        while (pending.TryPop(out var node))
+        {
+            if (node.ActualRows != null)
+                return true;
+            foreach (var child in node.Children)
+                pending.Push(child);
+        }
+
+        return false;
+    }
+
     /// <summary>True when any of <paramref name="statements"/> carries runtime figures.</summary>
     public static bool HasActualStats(IEnumerable<PlanStatement> statements) =>
         statements.Any(s => HasActualStats(s));
