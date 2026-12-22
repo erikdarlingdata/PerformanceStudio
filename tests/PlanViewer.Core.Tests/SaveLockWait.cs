@@ -39,15 +39,32 @@ internal sealed class SaveLockWait : IDisposable
             }
         });
 
-        using (new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        // Set by the save's own thread: a save elsewhere in the test run is not this one.
+        var refused = false;
+        SettingsFileStore.LockRefused = () =>
         {
-            var theirs = read();
-            thread.Start();
-            Assert.False(thread.Join(TimeSpan.FromMilliseconds(500)), "the save must wait for the lock");
-            write(theirs);
+            if (Thread.CurrentThread == thread)
+                Volatile.Write(ref refused, true);
+        };
+
+        try
+        {
+            using (new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            {
+                var theirs = read();
+                thread.Start();
+                SpinWait.SpinUntil(() => Volatile.Read(ref refused) || !thread.IsAlive, TimeSpan.FromMinutes(1));
+                Assert.True(Volatile.Read(ref refused), "the save must find the lock held and wait");
+                write(theirs);
+            }
+
+            thread.Join();
+        }
+        finally
+        {
+            SettingsFileStore.LockRefused = null;
         }
 
-        thread.Join();
         Assert.Null(failure);
     }
 }

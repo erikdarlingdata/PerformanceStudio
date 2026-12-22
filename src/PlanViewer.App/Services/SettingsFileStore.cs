@@ -135,6 +135,9 @@ internal static class SettingsFileStore
     /// <summary>How long a save waits for another copy's save to finish. Only tests set it.</summary>
     internal static TimeSpan LockWait { get; set; } = TimeSpan.FromMilliseconds(500);
 
+    /// <summary>Called on a save's own thread when it first finds the lock held. Only tests set it.</summary>
+    internal static Action? LockRefused { get; set; }
+
     /// <summary>
     /// Takes a store's save lock: <paramref name="lockPath"/> open with no sharing, which is an
     /// flock off Windows. The system closes the handle of a process that dies, so a crash does
@@ -146,6 +149,7 @@ internal static class SettingsFileStore
     internal static FileStream? TryLockForSave(string lockPath, string logSource)
     {
         var waited = Stopwatch.StartNew();
+        var refused = false;
         while (true)
         {
             try
@@ -154,6 +158,9 @@ internal static class SettingsFileStore
             }
             catch (IOException ex) when (ex.GetType() == typeof(IOException) && waited.Elapsed < LockWait)
             {
+                if (!refused)
+                    LockRefused?.Invoke();
+                refused = true;
                 Thread.Sleep(10);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
