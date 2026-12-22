@@ -9,6 +9,8 @@ using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
+using System.Collections.Concurrent;
+using Avalonia.Threading;
 using Avalonia.Controls;
 using Microsoft.Win32.SafeHandles;
 using PlanViewer.App;
@@ -137,8 +139,7 @@ public class SingleInstanceTests
 
     /// <summary>
     /// "PerformanceStudio.exe --new-instance file.sqlplan" must still open the file: the
-    /// flag disappears and the path keeps its place as the first real argument, because
-    /// OpenFromStartupArgs only ever looks at args[1].
+    /// flag disappears and the path keeps its place as the first real argument.
     /// </summary>
     [Fact]
     public void TheNewInstanceFlagIsRemovedAndTheFileArgSurvives()
@@ -252,6 +253,291 @@ public class SingleInstanceTests
                 File.Delete(path);
             }
         });
+    }
+
+    /* ---- A launch that finds the slot held (#923) ----------------------------------- */
+
+    /// <summary>A cold start takes several seconds, and the pipe opens partway through it.</summary>
+    [Fact]
+    public void AnOwnerThatAnswersAfterEightSecondsIsHandedTheFile()
+    {
+        var time = new FakeTime();
+        var messages = new Queue<string>(["a.sql"]);
+
+        var outcome = PlanViewer.App.Program.HandOverOrClaim(
+            messages, _ => time.Now >= TimeSpan.FromSeconds(8), () => false, time.Clock, time.Sleep);
+
+        Assert.Equal(PlanViewer.App.Program.HandOver.Delivered, outcome);
+        Assert.Empty(messages);
+        Assert.InRange(time.Now.TotalSeconds, 8, 9);
+    }
+
+    [Fact]
+    public void ASlotFreedWhileWaitingIsClaimed()
+    {
+        var time = new FakeTime();
+        var messages = new Queue<string>(["a.sql"]);
+
+        var outcome = PlanViewer.App.Program.HandOverOrClaim(
+            messages, _ => false, () => time.Now >= TimeSpan.FromSeconds(5), time.Clock, time.Sleep);
+
+        Assert.Equal(PlanViewer.App.Program.HandOver.Owner, outcome);
+        Assert.Equal(["a.sql"], messages);
+        Assert.InRange(time.Now.TotalSeconds, 5, 6);
+    }
+
+    [Fact]
+    public void ASlotStillHeldAtTheDeadlineMakesTheLaunchASecondary()
+    {
+        var time = new FakeTime();
+        var messages = new Queue<string>(["a.sql"]);
+
+        var outcome = PlanViewer.App.Program.HandOverOrClaim(
+            messages, _ => false, () => false, time.Clock, time.Sleep);
+
+        Assert.Equal(PlanViewer.App.Program.HandOver.Secondary, outcome);
+        Assert.Equal(["a.sql"], messages);
+        Assert.InRange(time.Now.TotalSeconds, 20, 21);
+    }
+
+    /// <summary>An elevated launch beside a Studio that is not elevated: waiting changes nothing.</summary>
+    [Fact]
+    public void APipeThatRefusesThisUserMakesTheLaunchASecondaryAtOnce()
+    {
+        var time = new FakeTime();
+        var messages = new Queue<string>(["a.sql"]);
+
+        var outcome = PlanViewer.App.Program.HandOverOrClaim(
+            messages, _ => throw new UnauthorizedAccessException(), () => false, time.Clock, time.Sleep);
+
+        Assert.Equal(PlanViewer.App.Program.HandOver.Secondary, outcome);
+        Assert.Equal(["a.sql"], messages);
+        Assert.Equal(TimeSpan.Zero, time.Now);
+    }
+
+    [Fact]
+    public void SeveralFilesAreHandedOverInOrderAndEachOnce()
+    {
+        var time = new FakeTime();
+        var messages = new Queue<string>(["a.sql", "b.sqlplan", "c.sql"]);
+        var taken = new List<string>();
+
+        var outcome = PlanViewer.App.Program.HandOverOrClaim(
+            messages,
+            message =>
+            {
+                // The listener is away for a second after the first file.
+                if (taken.Count == 1 && time.Now < TimeSpan.FromSeconds(1))
+                    return false;
+                taken.Add(message);
+                return true;
+            },
+            () => false, time.Clock, time.Sleep);
+
+        Assert.Equal(PlanViewer.App.Program.HandOver.Delivered, outcome);
+        Assert.Equal(["a.sql", "b.sqlplan", "c.sql"], taken);
+    }
+
+    [Fact]
+    public void FilesNotTakenWhenTheSlotIsFreedStayForThisProcess()
+    {
+        var time = new FakeTime();
+        var messages = new Queue<string>(["a.sql", "b.sql", "c.sql"]);
+
+        var outcome = PlanViewer.App.Program.HandOverOrClaim(
+            messages, message => message == "a.sql", () => time.Now >= TimeSpan.FromSeconds(2),
+            time.Clock, time.Sleep);
+
+        Assert.Equal(PlanViewer.App.Program.HandOver.Owner, outcome);
+        Assert.Equal(["b.sql", "c.sql"], messages);
+    }
+
+    /// <summary>The limit is for an owner that takes nothing, not for the length of the list.</summary>
+    [Fact]
+    public void EachFileTakenStartsTheDeadlineAgain()
+    {
+        var time = new FakeTime();
+        var messages = new Queue<string>(["a.sql", "b.sql", "c.sql"]);
+        var next = TimeSpan.FromSeconds(15);
+
+        var outcome = PlanViewer.App.Program.HandOverOrClaim(
+            messages,
+            _ =>
+            {
+                if (time.Now < next)
+                    return false;
+                next += TimeSpan.FromSeconds(15);
+                return true;
+            },
+            () => false, time.Clock, time.Sleep);
+
+        Assert.Equal(PlanViewer.App.Program.HandOver.Delivered, outcome);
+    }
+
+    private sealed class FakeTime
+    {
+        public TimeSpan Now { get; private set; }
+        public TimeSpan Clock() => Now;
+
+        public void Sleep(TimeSpan time)
+        {
+            Now += time;
+            Assert.True(Now < TimeSpan.FromMinutes(5), "the loop never ended");
+        }
+    }
+
+    /* ---- Several files (#923) ------------------------------------------------------- */
+
+    [Fact]
+    public void EveryArgumentThatIsAFileIsKeptInOrderAsAFullPath()
+    {
+        var first = TempSql("SELECT 1;");
+        var second = TempSql("SELECT 2;");
+        try
+        {
+            var relative = Path.GetRelativePath(Environment.CurrentDirectory, second);
+
+            var files = SingleInstance.FileArguments([first, "no-such-file.sql", "", relative]);
+
+            Assert.Equal([first, Path.GetFullPath(relative)], files);
+        }
+        finally
+        {
+            File.Delete(first);
+            File.Delete(second);
+        }
+    }
+
+    [Fact]
+    public void OpenFromStartupArgsOpensEveryFileAndSelectsTheLast()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var first = TempSql("SELECT 1 AS first_file;");
+            var second = TempSql("SELECT 2 AS second_file;");
+            try
+            {
+                var window = new MainWindow();
+                var queryTabsBefore = QueryTabs(window).Count();
+
+                window.OpenFromStartupArgs(["PerformanceStudio.exe", first, "no-such-file.sql", second]);
+
+                var opened = QueryTabs(window).Skip(queryTabsBefore)
+                    .Select(t => ((QuerySessionControl)t.Content!).SourceFilePath);
+                Assert.Equal([first, second], opened);
+                Assert.Same(QueryTabs(window).Last(), window.MainTabControl.SelectedItem);
+            }
+            finally
+            {
+                File.Delete(first);
+                File.Delete(second);
+            }
+        });
+    }
+
+    /* ---- The listener does not wait for a file to open (#923) ----------------------- */
+
+    /// <summary>
+    /// The UI thread is busy for the whole of both sends, as it is while a window starts or a plan
+    /// loads. The listener takes the second line all the same, and both files open afterwards,
+    /// once each, in the order they arrived.
+    /// </summary>
+    [Fact]
+    public void ASecondLineIsTakenWhileTheFirstFileIsStillToBeOpened()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var first = TempSql("SELECT 1 AS first_sent;");
+            var second = TempSql("SELECT 2 AS second_sent;");
+            var name = $"{SingleInstance.PipeName}_{Guid.NewGuid().ToString("N")[..8]}";
+            using var own = new OwnFolder();
+            using var stop = new CancellationTokenSource();
+            using var taken = new SemaphoreSlim(0);
+            Task? loop = null;
+            try
+            {
+                var window = new MainWindow();
+                var queryTabsBefore = QueryTabs(window).Count();
+                loop = Task.Run(() => SingleInstance.ListenAsync(
+                    () => SingleInstance.CreatePipeServer(name, own.Path),
+                    line =>
+                    {
+                        var received = window.ReceivePipeLine(line);
+                        taken.Release();
+                        return received;
+                    },
+                    SingleInstance.PipeReadLimit,
+                    stop.Token));
+
+                foreach (var file in new[] { first, second })
+                {
+                    Assert.True(PlanViewer.App.Program.TrySendToRunningInstance(
+                        file, maxAttempts: 10, pipeName: name, folder: own.Path), "not sent");
+                    Assert.True(taken.Wait(TimeSpan.FromSeconds(10)), "the listener did not take the line");
+                }
+
+                Assert.Equal(queryTabsBefore, QueryTabs(window).Count());
+                Dispatcher.UIThread.RunJobs();
+
+                var opened = QueryTabs(window).Skip(queryTabsBefore)
+                    .Select(t => ((QuerySessionControl)t.Content!).SourceFilePath);
+                Assert.Equal([first, second], opened);
+            }
+            finally
+            {
+                stop.Cancel();
+                Dispatcher.UIThread.RunJobs();
+                loop?.Wait(TimeSpan.FromSeconds(10));
+                File.Delete(first);
+                File.Delete(second);
+            }
+        });
+    }
+
+    /// <summary>
+    /// Off Windows a sender can connect while the line before is still being handled, and is told
+    /// its line was delivered. Closing that server would drop it.
+    /// </summary>
+    [Fact]
+    public async Task OffWindowsASenderThatConnectsWhileALineIsHandledKeepsItsLine()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "on Windows such a sender cannot connect yet");
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var own = new OwnFolder();
+        var lines = new ConcurrentQueue<string?>();
+        using var taken = new SemaphoreSlim(0);
+        var handled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var loop = Task.Run(
+            () => SingleInstance.ListenAsync(
+                () => SingleInstance.CreatePipeServer(folder: own.Path),
+                line =>
+                {
+                    lines.Enqueue(line);
+                    taken.Release();
+                    return handled.Task;
+                },
+                SingleInstance.PipeReadLimit,
+                stop.Token),
+            cancellationToken);
+
+        try
+        {
+            Assert.True(PlanViewer.App.Program.TrySendToRunningInstance("first", maxAttempts: 10, folder: own.Path));
+            Assert.True(await taken.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken));
+
+            Assert.True(PlanViewer.App.Program.TrySendToRunningInstance("second", maxAttempts: 1, folder: own.Path));
+            handled.SetResult();
+
+            Assert.True(await taken.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken), "the second line was lost");
+            Assert.Equal(["first", "second"], lines);
+        }
+        finally
+        {
+            handled.TrySetResult();
+            await stop.CancelAsync();
+            await loop.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+        }
     }
 
     /// <summary>

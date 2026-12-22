@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Formats.Tar;
 using System.IO;
 using System.IO.Pipes;
@@ -72,8 +73,9 @@ internal static class SingleInstance
     internal const string NewInstanceFlag = "--new-instance";
 
     /// <summary>
-    /// True in a process started with <see cref="NewInstanceFlag"/> while another instance
-    /// already owned the single-instance slot. Set once by <see cref="Program"/> before any
+    /// True in a process that runs while another instance owns the single-instance slot: one
+    /// started with <see cref="NewInstanceFlag"/>, or one that could not hand its work over,
+    /// see <c>Program.HandOverOrClaim</c>. Set once by <see cref="Program"/> before any
     /// window exists; nothing else in the product sets it. Tests that set it belong in the
     /// serial collection, because it changes what every settings save writes.
     ///
@@ -91,12 +93,15 @@ internal static class SingleInstance
     /// tabs: they are not reopened at the next start, whether it closed cleanly or crashed,
     /// and its scratch tabs have no crash recovery. The unsaved-changes prompts do not depend
     /// on persistence and work as they always have.</para>
-    ///
-    /// <para>Not set on the launch path where a non-owner runs fully after the pipe hand-off
-    /// failed (see <c>Program.Main</c>): that launch never asked for a second window, so it
-    /// keeps the pre-#489 behavior.</para>
     /// </summary>
     internal static bool IsSecondaryInstance { get; set; }
+
+    /// <summary>
+    /// The argv the window opens files from, set by <see cref="Program"/>: the process's own, less
+    /// the files a running instance took. Null in a test host, whose argv is the test runner's and
+    /// can name files that exist, such as its pipe off Windows.
+    /// </summary>
+    internal static string[]? StartupArguments { get; set; }
 
     /// <summary>
     /// The line a bare second launch sends to mean "surface your main window". The
@@ -409,8 +414,10 @@ internal static class SingleInstance
         new(".", pipeName, PipeDirection.Out, PipeOptions.CurrentUserOnly);
 
     /// <summary>
-    /// The receiver's loop: a new server for each connection, one line from each, until
-    /// <paramref name="cancellationToken"/> is cancelled.
+    /// The receiver's loop: one line from each connection, until
+    /// <paramref name="cancellationToken"/> is cancelled. Windows gets a new server for each
+    /// connection, the others keep theirs while it works. The next connection is taken when
+    /// <paramref name="receive"/> completes, so it must not wait for the line to be acted on.
     ///
     /// <para>A sender that sends nothing within <paramref name="readLimit"/> is dropped, so it
     /// cannot keep the one server slot. A server that cannot be made or served is retried after a
@@ -439,35 +446,62 @@ internal static class SingleInstance
     {
         delay ??= Task.Delay;
         var retryDelay = FirstRetryDelay;
+        NamedPipeServerStream? server = null;
+
+        void Close()
+        {
+            server?.Dispose();
+            server = null;
+        }
 
         while (!cancellationToken.IsCancellationRequested)
         {
             try
             {
-                using var server = createServer();
+                server ??= createServer();
 
                 var watched = OperatingSystem.IsWindows() ? null : socketFile?.Invoke();
                 if (!await WaitForSenderAsync(
                         server, watched, socketCheck ?? SocketCheckInterval, socketGrace ?? GoneSocketGrace,
                         delay, cancellationToken))
+                {
+                    Close();
                     continue;
+                }
+
                 retryDelay = FirstRetryDelay;
 
-                using var reader = new StreamReader(server);
-                using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                limit.CancelAfter(readLimit);
+                string? line;
+                using (var reader = new StreamReader(server, leaveOpen: true))
+                using (var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+                {
+                    limit.CancelAfter(readLimit);
+                    line = await reader.ReadLineAsync(limit.Token);
+                }
 
-                await receive(await reader.ReadLineAsync(limit.Token));
+                /* Off Windows a sender that connects before the next wait is queued on this
+                   server's listening socket and told its line was delivered, and closing the
+                   server would drop it. Several files arrive back to back, so it is kept. On
+                   Windows such a sender cannot connect until there is a server for it. */
+                if (!OperatingSystem.IsWindows())
+                    server.Disconnect();
+
+                await receive(line);
+
+                if (OperatingSystem.IsWindows())
+                    Close();
             }
             catch (OperationCanceledException)
             {
                 // Shutting down, which ends the loop, or a sender that ran out of time.
+                Close();
             }
             catch
             {
                 // Pipe error (e.g. another instance already holds the single
                 // server slot). Back off before retrying so we don't spin at
                 // 100% CPU recreating the listener in a tight loop.
+                Close();
                 try { await delay(retryDelay, cancellationToken); }
                 catch (OperationCanceledException) { break; }
 
@@ -475,6 +509,8 @@ internal static class SingleInstance
                     retryDelay = TimeSpan.FromTicks(Math.Min(retryDelay.Ticks * 2, LongestRetryDelay.Ticks));
             }
         }
+
+        Close();
     }
 
     /// <summary>
@@ -603,6 +639,13 @@ internal static class SingleInstance
             return argument;
         }
     }
+
+    /// <summary>
+    /// The arguments that name an existing file, as full paths, in the order given. See
+    /// <see cref="ResolveFileArgument"/>.
+    /// </summary>
+    internal static IReadOnlyList<string> FileArguments(IEnumerable<string> arguments) =>
+        arguments.Select(ResolveFileArgument).Where(File.Exists).ToList();
 
     /// <summary>
     /// Case-insensitive, because Windows users type flags in whatever case survived their

@@ -95,6 +95,31 @@ public class SecondaryInstanceTests
         });
     }
 
+    /// <summary>A launch that gave up waiting for a busy owner is a secondary with its files (#923).</summary>
+    [Fact]
+    public void ASecondaryOpensEveryFileItWasGiven()
+    {
+        AsSecondaryOverOwnerSession((window, owner) =>
+        {
+            var first = TempSql("SELECT 1 AS first_given;");
+            var second = TempSql("SELECT 2 AS second_given;");
+            try
+            {
+                window.OpenFromStartupArgs(new[] { "PerformanceStudio.exe", first, second });
+
+                var sessions = Sessions(window).ToList();
+                Assert.Single(sessions, s => s.SourceFilePath == first);
+                Assert.Single(sessions, s => s.SourceFilePath == second);
+                Assert.DoesNotContain(sessions, s => s.SourceFilePath == owner.SqlPath);
+            }
+            finally
+            {
+                File.Delete(first);
+                File.Delete(second);
+            }
+        });
+    }
+
     [Fact]
     public void ScratchTabsInASecondaryNeverTouchTheSavedListOrTheBufferFolder()
     {
