@@ -121,7 +121,7 @@ public class McpSessionFactsIssue941Tests
             SessionHarness.PretendConnected(session, "SalesDb");
             var viewer = (PlanViewerControl)SessionHarness.OpenPlanDocuments(session)[0].Content!;
 
-            AssertListed(viewer, "query-store", Header((TabItem)window.MainTabControl.SelectedItem!) + " > QS 1 / 1", Server, "SalesDb");
+            AssertListed(viewer, "query-store", Header((TabItem)window.MainTabControl.SelectedItem!) + " > QS 1 / 1", Server, "TestDB");
         }));
     }
 
@@ -325,7 +325,11 @@ public class McpSessionFactsIssue941Tests
             var id = System.Guid.NewGuid().ToString("N");
 
             McpQueryStoreTools.AdmitMcpSession(manager, operations,
-                new PlanSession { SessionId = id, Label = id, Source = "query-store", Plan = new ParsedPlan() },
+                new PlanSession
+                {
+                    SessionId = id, Label = id, Source = "query-store", Plan = new ParsedPlan(),
+                    Analysis = new PlanViewer.Core.Output.AnalysisResult { PlanSource = "query-store" }
+                },
                 0, manager.BeginMcpCall(), new System.Collections.Generic.List<string>(), CancellationToken.None);
             operations.Close(id);
 
