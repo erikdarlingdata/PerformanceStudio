@@ -184,8 +184,8 @@ public partial class QuerySessionControl : UserControl
            The order is the order they LEAVE: Format first, then backwards along the row. It is
            deliberately the reverse of the XAML's, because what the row gives up is always its tail.
            Est Plan and then Actual Plan leave last, so that neither is ever cut by the edge of a
-           row too narrow for it (#944). F5, Ctrl+E and Ctrl+L run them from the row or the
-           menu. Connect, the server label and the database picker are not in this list. */
+           row too narrow for it (#944). F5 (outside a Query Store view), Ctrl+E and Ctrl+L
+           run them from the row or the menu. Connect, the server label and the database picker are not in this list. */
         var collapsible = new List<Helpers.ToolbarOverflow.Item>();
 
         void Collapsible(Button button, StreamGeometry icon, string label, Border? groupSeparator = null)
@@ -224,7 +224,7 @@ public partial class QuerySessionControl : UserControl
         SetupViewBar();
         ApplySurface();
 
-        // Keybindings: F5/Ctrl+E for Execute, Ctrl+L for Estimated Plan
+        // Keybindings: F5/Ctrl+E for Execute, Ctrl+L for Estimated Plan. F5 refreshes in a Query Store view.
         KeyDown += OnKeyDown;
 
         // Ctrl+mousewheel for font zoom — use Tunnel so it fires before ScrollViewer consumes scroll-down

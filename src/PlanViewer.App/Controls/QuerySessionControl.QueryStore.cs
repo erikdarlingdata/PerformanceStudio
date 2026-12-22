@@ -406,6 +406,9 @@ public partial class QuerySessionControl : UserControl
                     hc.CancelFetch();
             });
 
+        // Outside the session, so the window has to pass F5 on.
+        window.KeyDown += content.OnWindowKeyDown;
+
         /* With the session gone there is nothing to dock back into, and a plan opened from the
            window would land in a tab nobody can see. The window itself stays. */
         void OnSessionClosed()
