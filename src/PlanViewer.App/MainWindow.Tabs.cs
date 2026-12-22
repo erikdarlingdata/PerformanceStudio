@@ -612,6 +612,7 @@ public partial class MainWindow : Window
             return name;
 
         var path = GetContentFilePath(content);
-        return path != null && path != pathAtDetach ? Path.GetFileName(path) : label;
+        var sameFile = path == null || (pathAtDetach != null && SamePath(path, pathAtDetach));
+        return sameFile ? label : Path.GetFileName(path!);
     }
 }

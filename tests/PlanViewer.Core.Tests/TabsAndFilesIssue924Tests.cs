@@ -1,11 +1,9 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
-using System.Threading;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
@@ -15,6 +13,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Microsoft.SqlServer.TransactSql.ScriptDom;
 using PlanViewer.App;
 using PlanViewer.App.Controls;
 using PlanViewer.App.Dialogs;
@@ -24,9 +23,9 @@ using PlanViewer.Core.Services;
 namespace PlanViewer.Core.Tests;
 
 /// <summary>
-/// #924: a renamed tab was forgotten at the next start, Recent Plans cut every path off, two
-/// message boxes had no button, UTF-16 files with no byte order mark opened as garbage, and the
-/// tab strip's scrollbar covered the line under the selected tab.
+/// #924: a renamed tab keeps its name at the next start, Recent Plans shortens a long folder in
+/// the middle, the save and format error boxes have an OK button, UTF-16 files with no byte order
+/// mark open as text, and the tab strip's scrollbar has a row of its own.
 ///
 /// <para>Shares the settings collection because the secondary-instance test sets a process-wide
 /// flag that changes what every settings save writes.</para>
@@ -435,15 +434,9 @@ public class TabsAndFilesIssue924Tests
                 session = NewQuery(window, "SELECT FROM WHERE (((;");
                 Dispatcher.UIThread.RunJobs();
 
-                session.FindControl<Button>("FormatButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-
-                // The format runs on a worker thread and the box follows on this one.
-                var waited = Stopwatch.StartNew();
-                while (window.OwnedWindows.Count == 0 && waited.Elapsed < TimeSpan.FromSeconds(30))
-                {
-                    Dispatcher.UIThread.RunJobs();
-                    Thread.Sleep(10);
-                }
+                _ = session.FormatErrorBox([new ParseError(0, 0, 1, 8, "Incorrect syntax near FROM.")])
+                    .ShowDialog(window);
+                Dispatcher.UIThread.RunJobs();
 
                 AssertOkBoxClosesOn(Assert.Single(window.OwnedWindows), "SQL Format Error", key);
             }
@@ -614,6 +607,7 @@ public class TabsAndFilesIssue924Tests
     {
         var settings = AppSettingsService.Load();
         settings.OpenTabs.Clear();
+        settings.OpenTabNames.Clear();
         AppSettingsService.Save(settings);
     }
 

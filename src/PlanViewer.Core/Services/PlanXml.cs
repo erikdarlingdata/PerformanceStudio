@@ -72,9 +72,10 @@ internal static class PlanXml
 
     /// <summary>
     /// The encoding of UTF-16 text that has no byte order mark, or null when the bytes do not
-    /// start as such text does (#924). Its first bytes, up to 256, are ASCII characters as
-    /// UTF-16 writes them: every second byte is zero and the others are not, in either byte
-    /// order. The encoding writes no byte order mark, so a file saved with it stays as it came.
+    /// start as such text does (#924). Its first bytes, up to 256, are characters from U+0001 to
+    /// U+00FF (ASCII and accented Latin letters) as UTF-16 writes them: every second byte is
+    /// zero and the others are not, in either byte order. The encoding writes no byte order
+    /// mark, so a file saved with it stays as it came.
     /// The .sql readers and the plan readers all ask here.
     /// </summary>
     /// <param name="bytes">The whole file, or at least its first 256 bytes.</param>
@@ -112,8 +113,8 @@ internal static class PlanXml
     }
 
     /// <summary>
-    /// Reads a plan file as text, the way File.ReadAllText does (UTF-8 unless a byte order mark
-    /// says otherwise, or the file is UTF-16 without one), but refuses a file that is too large before it reads any of it, and stops
+    /// Reads a plan file as text: UTF-8, unless a byte order mark says otherwise or the file is
+    /// UTF-16 without one. Refuses a file that is too large before it reads any of it, and stops
     /// reading at <see cref="MaxCharacters"/> characters. Throws the same <see cref="XmlException"/>
     /// as <see cref="Parse"/> for a plan that is too large.
     /// </summary>
@@ -121,7 +122,8 @@ internal static class PlanXml
     {
         if (new FileInfo(path).Length > MaxFileBytes)
             throw TooLarge();
-        using var reader = PlanReader(File.OpenRead(path));
+        using var file = File.OpenRead(path);
+        using var reader = PlanReader(file);
         return ReadLimited(reader);
     }
 
@@ -130,7 +132,8 @@ internal static class PlanXml
     {
         if (new FileInfo(path).Length > MaxFileBytes)
             throw TooLarge();
-        using var reader = PlanReader(File.OpenRead(path));
+        using var file = File.OpenRead(path);
+        using var reader = PlanReader(file);
         return await ReadLimitedAsync(reader, cancellationToken).ConfigureAwait(false);
     }
 
