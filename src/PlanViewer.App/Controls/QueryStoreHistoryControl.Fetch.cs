@@ -35,7 +35,11 @@ public partial class QueryStoreHistoryControl : UserControl
 		try
 		{
 			List<QueryStoreHistoryRow> rows;
-			if (_useFullHistory)
+			if (HistoryFetcher != null)
+			{
+				rows = await HistoryFetcher(ct);
+			}
+			else if (_useFullHistory)
 			{
 				rows = await QueryStoreService.FetchAggregateHistoryAsync(
 					_connectionString, _queryHash, _maxHoursBack, ct);

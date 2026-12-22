@@ -1047,8 +1047,9 @@ public partial class TimeRangeSlicerControl : UserControl
         var moved = _rangeStart != _dragOriginRangeStart || _rangeEnd != _dragOriginRangeEnd;
 
         /* A drag ends anywhere inside a bucket, and the selection is made of whole ones. A move too
-           small to reach another bucket lands back where it started, which is no change. */
-        if (moved && _data.Count >= 2)
+           small to reach another bucket lands back where it started, which is no change. One bucket
+           counts too: a press is ignored there, but new data can arrive while a drag is held. */
+        if (moved && _data.Count > 0)
         {
             (_rangeStart, _rangeEnd) = released == DragMode.MoveRange
                 ? SnapMovedRange(_rangeStart, _rangeEnd, _data.Count)

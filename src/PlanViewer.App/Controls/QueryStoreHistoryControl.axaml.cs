@@ -53,6 +53,8 @@ public partial class QueryStoreHistoryControl : UserControl
 	/// hash the menu asked for without a server.
 	/// </summary>
 	internal Func<string, bool, System.Threading.Tasks.Task<QueryStorePlan?>>? PlanFetcher { get; set; }
+	/// <summary>Test seam: stands in for the history fetch, so a test can hold a load open.</summary>
+	internal Func<CancellationToken, System.Threading.Tasks.Task<List<QueryStoreHistoryRow>>>? HistoryFetcher { get; set; }
 	private List<QueryStoreHistoryRow> _historyData = new();
 	private readonly List<(ScottPlot.Plottables.Scatter Scatter, string Label, string PlanHash)> _scatters = new();
 

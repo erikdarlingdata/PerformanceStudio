@@ -463,6 +463,307 @@ public class QueryStoreViewsIssue822Tests
         });
     }
 
+    // ---- results that land after their load was replaced -----------------------------------
+
+    /// <summary>A rectangle held while new data of one bucket arrives still selects the whole bucket.</summary>
+    [Fact]
+    public void ABoxReleasedOnAOneBucketChartSelectsThatBucket()
+    {
+        HeadlessUi.Run(() =>
+        {
+            using var rig = new Rig(Hours(48));
+            rig.Press(0.3); // a press is ignored on one bucket, so the drag starts on 48
+            rig.MoveTo(0.6);
+            rig.Slicer.LoadData(Hours(1), "cpu");
+            rig.Release(0.6);
+
+            AssertNear(Epoch, rig.Slicer.SelectionStart);
+            AssertNear(Epoch.AddHours(1), rig.Slicer.SelectionEnd);
+            AssertNear(Epoch, rig.Args!.StartUtc);
+            AssertNear(Epoch.AddHours(1), rig.Args.EndUtc);
+        });
+    }
+
+    [Fact]
+    public void AHistoryResultThatLandsAfterItsLoadWasReplacedIsNotDrawn()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var history = NewHistory("");
+            var gates = new List<TaskCompletionSource<List<QueryStoreHistoryRow>>>();
+            history.HistoryFetcher = _ => // ignores the token, as a query that already came back does
+            {
+                var gate = new TaskCompletionSource<List<QueryStoreHistoryRow>>();
+                gates.Add(gate);
+                return gate.Task;
+            };
+
+            var replaced = (Task)Invoke(history, "LoadHistoryAsync")!;
+            var newer = (Task)Invoke(history, "LoadHistoryAsync")!;
+            gates[1].SetResult([Row("0xBBBB", 1)]);
+            PumpUntil(() => newer.IsCompleted);
+            gates[0].SetResult([Row("0xAAAA", 0)]);
+            PumpUntil(() => replaced.IsCompleted);
+
+            var rows = (List<QueryStoreHistoryRow>)GetField(history, "_historyData")!;
+            Assert.Equal("0xBBBB", Assert.Single(rows).QueryPlanHash);
+            Assert.Same(rows, history.FindControl<DataGrid>("HistoryDataGrid")!.ItemsSource);
+        });
+    }
+
+    [Fact]
+    public void StatesThatLandAfterTheirLoadWasReplacedAreNotKept()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var overview = NewOverview();
+            Stub(overview);
+            var gates = new List<TaskCompletionSource<List<DatabaseQueryStoreState>>>();
+            overview.FetchStates = _ =>
+            {
+                var gate = new TaskCompletionSource<List<DatabaseQueryStoreState>>();
+                gates.Add(gate);
+                return gate.Task;
+            };
+
+            var replaced = overview.LoadAsync();
+            PumpUntil(() => gates.Count == 1);
+            var newer = overview.LoadAsync();
+            PumpUntil(() => gates.Count == 2);
+            gates[1].SetResult(States("alpha"));
+            PumpUntil(() => newer.IsCompleted);
+            gates[0].SetResult(States("zulu"));
+            PumpUntil(() => replaced.IsCompleted);
+
+            Assert.Equal(["alpha"], (List<string>)GetField(overview, "_activeDbs")!);
+            Assert.Equal("alpha",
+                Assert.Single((List<DatabaseQueryStoreState>)GetField(overview, "_states")!).DatabaseName);
+        });
+    }
+
+    /// <summary>The newer load is still reading its slices when the replaced load's arrive.</summary>
+    [Fact]
+    public void SlicesThatLandLateAreNotDrawnAndLeaveTheNewerLoadsGuard()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var overview = NewOverview();
+            Stub(overview);
+            var first = overview.LoadAsync();
+            PumpUntil(() => first.IsCompleted);
+            var slicer = overview.FindControl<TimeRangeSlicerControl>("OverviewTimeSlicer")!;
+
+            var gates = new List<TaskCompletionSource<(List<DatabaseTimeSlice>, List<(string Database, string Error)>)>>();
+            overview.FetchTimeSlices = (_, _) =>
+            {
+                var gate = new TaskCompletionSource<(List<DatabaseTimeSlice>, List<(string Database, string Error)>)>();
+                gates.Add(gate);
+                return gate.Task;
+            };
+            var replaced = overview.LoadAsync();
+            PumpUntil(() => gates.Count == 1);
+            var newer = overview.LoadAsync();
+            PumpUntil(() => gates.Count == 2);
+            var token = overview.LoadToken;
+            var stored = GetField(overview, "_timeSlices");
+
+            gates[0].SetResult((Slices(100), NoErrors()));
+            Pump();
+
+            Assert.Same(stored, GetField(overview, "_timeSlices"));
+            AssertNear(Epoch.AddHours(48), slicer.SelectionEnd);
+            Preset(overview, "QF_3");
+            Pump();
+            Assert.False(token.IsCancellationRequested, "the range change cancelled the newer load");
+
+            gates[1].SetResult((Slices(), NoErrors()));
+            PumpUntil(() => newer.IsCompleted && replaced.IsCompleted);
+        });
+    }
+
+    /// <summary>
+    /// The newer load starts after the replaced load's slice fetch returned, and before the UI
+    /// callback that draws the slices has run.
+    /// </summary>
+    [Fact]
+    public void ALoadReplacedBeforeItsSlicerCallbackDrawsNothingAndLeavesTheGuard()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var overview = NewOverview();
+            Stub(overview);
+            var first = overview.LoadAsync();
+            PumpUntil(() => first.IsCompleted);
+            var slicer = overview.FindControl<TimeRangeSlicerControl>("OverviewTimeSlicer")!;
+
+            var newerSlices = new TaskCompletionSource<(List<DatabaseTimeSlice>, List<(string Database, string Error)>)>();
+            Task? newer = null;
+            var calls = 0;
+            overview.FetchTimeSlices = (_, _) =>
+            {
+                if (++calls > 1)
+                    return newerSlices.Task;
+                Dispatcher.UIThread.Post(() => newer = overview.LoadAsync(), DispatcherPriority.Send);
+                return Task.FromResult((Slices(100), NoErrors()));
+            };
+            var replaced = overview.LoadAsync();
+            PumpUntil(() => calls == 2);
+            var token = overview.LoadToken;
+
+            AssertNear(Epoch.AddHours(48), slicer.SelectionEnd);
+            Preset(overview, "QF_3");
+            Pump();
+            Assert.False(token.IsCancellationRequested, "the range change cancelled the newer load");
+
+            newerSlices.SetResult((Slices(), NoErrors()));
+            PumpUntil(() => newer!.IsCompleted && replaced.IsCompleted);
+        });
+    }
+
+    [Fact]
+    public void AReplacedRefreshPostsNoWaitStatsWarning()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var overview = NewOverview();
+            Stub(overview);
+            var first = overview.LoadAsync();
+            PumpUntil(() => first.IsCompleted);
+
+            var newerWaits = new TaskCompletionSource<(List<DatabaseWaitAmountTimeSlice>, List<(string Database, string Error)>)>();
+            var calls = 0;
+            overview.FetchWaits = (_, _, _, _) =>
+            {
+                if (++calls > 1)
+                    return newerWaits.Task;
+                // Another range is picked before this refresh's warning callback runs.
+                Dispatcher.UIThread.Post(() => Preset(overview, "QF_3"), DispatcherPriority.Send);
+                return Task.FromResult((new List<DatabaseWaitAmountTimeSlice>(), Errors("alpha")));
+            };
+            Preset(overview, "QF_3");
+            PumpUntil(() => calls == 2);
+            Pump();
+
+            Assert.False(overview.FindControl<TextBlock>("WaitStatsWarning")!.IsVisible);
+            newerWaits.SetResult((new List<DatabaseWaitAmountTimeSlice>(), NoErrors()));
+            Pump();
+        });
+    }
+
+    // ---- a cancel callback that throws -----------------------------------------------------
+
+    [Fact]
+    public void ACancelCallbackThatThrowsDoesNotLeaveTheReplacedLoadWaiting()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var overview = NewOverview();
+            Stub(overview);
+            var calls = 0;
+            overview.FetchStates = async ct =>
+            {
+                if (++calls == 1)
+                {
+                    ct.Register(() => throw new InvalidOperationException("from a cancel callback"));
+                    await new TaskCompletionSource().Task.WaitAsync(ct);
+                }
+                return States("alpha");
+            };
+
+            var replaced = overview.LoadAsync();
+            PumpUntil(() => calls == 1);
+            var newer = overview.LoadAsync();
+            PumpUntil(() => newer.IsCompleted && replaced.IsCompleted);
+
+            Assert.IsType<AggregateException>(newer.Exception!.InnerException);
+        });
+    }
+
+    [Fact]
+    public void ACancelCallbackThatThrowsUnderARangeChangeShowsTheBadgeAndEndsTheLoad()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var overview = NewOverview();
+            Stub(overview);
+            var calls = 0;
+            Stub(overview, metrics: async ct =>
+            {
+                if (++calls == 1)
+                {
+                    ct.Register(() => throw new InvalidOperationException("from a cancel callback"));
+                    await new TaskCompletionSource().Task.WaitAsync(ct);
+                }
+                return (Metrics("alpha"), NoErrors());
+            });
+
+            var replaced = overview.LoadAsync();
+            PumpUntil(() => calls == 1);
+            Preset(overview, "QF_3");
+            PumpUntil(() => replaced.IsCompleted);
+
+            Assert.True(overview.FindControl<TextBlock>("RefreshErrorBadge")!.IsVisible);
+            Assert.False(overview.FindControl<ProgressBar>("LoadingBar")!.IsIndeterminate);
+        });
+    }
+
+    // ---- the Overview: what an unread database leaves out ----------------------------------
+
+    [Fact]
+    public void TheWaitChartLeavesOutAnUnreadDatabase()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var overview = NewOverview();
+            var window = new Window { Content = overview, Width = 1400, Height = 900 };
+            try
+            {
+                window.Show();
+                window.UpdateLayout();
+                Stub(overview, metrics: _ => Task.FromResult((Metrics("alpha"), Errors("bravo"))));
+                overview.FetchWaits = (_, _, _, _) => Task.FromResult((new List<DatabaseWaitAmountTimeSlice>
+                {
+                    new() { DatabaseName = "alpha", IntervalStartUtc = Epoch, WaitAmountHours = 1 },
+                    new() { DatabaseName = "bravo", IntervalStartUtc = Epoch, WaitAmountHours = 3 },
+                    new() { DatabaseName = "bravo", IntervalStartUtc = Epoch.AddHours(1), WaitAmountHours = 3 },
+                }, NoErrors()));
+
+                var load = overview.LoadAsync();
+                PumpUntil(() => load.IsCompleted);
+
+                var bars = overview.FindControl<Canvas>("WaitStatsCanvas")!.Children
+                    .OfType<Avalonia.Controls.Shapes.Rectangle>()
+                    .Select(r => ToolTip.GetTip(r) as string)
+                    .ToList();
+                Assert.StartsWith("alpha:", Assert.Single(bars));
+            }
+            finally
+            {
+                window.Close();
+                Dispatcher.UIThread.RunJobs();
+            }
+        });
+    }
+
+    /// <summary>An idle database that was read has a row of zeros, which is what the service returns.</summary>
+    [Fact]
+    public void AnIdleDatabaseBesideAnUnreadOneIsNotCalledNotRead()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var overview = NewOverview();
+            Stub(overview, metrics: _ => Task.FromResult(
+                (new List<DatabaseMetrics> { new() { DatabaseName = "alpha" } }, Errors("bravo"))));
+
+            var load = overview.LoadAsync();
+            PumpUntil(() => load.IsCompleted);
+
+            var texts = Texts(overview, "MetricsGrid");
+            Assert.Contains("No activity in range", texts);
+            Assert.DoesNotContain("Not read", texts);
+        });
+    }
+
     // ---- plumbing --------------------------------------------------------------------------
 
     private static List<QueryStoreTimeSlice> Hours(int count) =>
@@ -517,10 +818,16 @@ public class QueryStoreViewsIssue822Tests
 
         public void Drag(double from, double to)
         {
-            _window.MouseDown(At(from), MouseButton.Left);
-            _window.MouseMove(At(to));
-            _window.MouseUp(At(to), MouseButton.Left);
+            Press(from);
+            MoveTo(to);
+            Release(to);
         }
+
+        public void Press(double at) => _window.MouseDown(At(at), MouseButton.Left);
+
+        public void MoveTo(double at) => _window.MouseMove(At(at));
+
+        public void Release(double at) => _window.MouseUp(At(at), MouseButton.Left);
 
         public void Wheel(double at, int delta) =>
             _window.MouseWheel(At(at), new Vector(0, delta), RawInputModifiers.Control);
@@ -595,8 +902,11 @@ public class QueryStoreViewsIssue822Tests
     private static List<DatabaseMetrics> Metrics(string database) =>
         [new() { DatabaseName = database, TotalCpu = 100, TotalExecutions = 10 }];
 
-    private static List<DatabaseTimeSlice> Slices() =>
-        Enumerable.Range(0, 48)
+    private static List<DatabaseQueryStoreState> States(string database) =>
+        [new() { DatabaseName = database, State = QueryStoreState.ReadWrite }];
+
+    private static List<DatabaseTimeSlice> Slices(int hours = 48) =>
+        Enumerable.Range(0, hours)
             .Select(i => new DatabaseTimeSlice { DatabaseName = "alpha", IntervalStartUtc = Epoch.AddHours(i), TotalCpu = 100 })
             .ToList();
 
@@ -605,10 +915,7 @@ public class QueryStoreViewsIssue822Tests
         List<(string Database, string Error)>? sliceErrors = null,
         List<(DateTime Start, DateTime End)>? asked = null)
     {
-        overview.FetchStates = _ => Task.FromResult(new List<DatabaseQueryStoreState>
-        {
-            new() { DatabaseName = "alpha", State = QueryStoreState.ReadWrite },
-        });
+        overview.FetchStates = _ => Task.FromResult(States("alpha"));
         overview.FetchTimeSlices = (_, _) => Task.FromResult((Slices(), sliceErrors ?? NoErrors()));
         overview.FetchMetrics = (_, start, end, ct) =>
         {

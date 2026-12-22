@@ -261,28 +261,35 @@ public partial class QueryStoreOverviewControl : UserControl
         var ct = cts.Token;
         var done = new TaskCompletionSource();
         _newestRun = done.Task;
-        /* Cancelled only now that this run is the registered one: the cancelled run can carry on
-           inside Cancel(), and it has to see that it was replaced. */
-        previous?.Cancel();
-
-        await Dispatcher.UIThread.InvokeAsync(() =>
-        {
-            LoadingBar.IsIndeterminate = true;
-            // A badge left over from the last attempt is not about this one.
-            ClearRefreshError();
-        });
 
         try
         {
+            /* Cancelled only now that this run is the registered one: the cancelled run can carry
+               on inside Cancel(), and it has to see that it was replaced. Inside the try, because a
+               cancel callback that throws must not leave done unfinished. */
+            previous?.Cancel();
+
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                LoadingBar.IsIndeterminate = true;
+                // A badge left over from the last attempt is not about this one.
+                ClearRefreshError();
+            });
+
             // Phase 1: Get states
             var states = await FetchStates(ct);
 
-            await Dispatcher.UIThread.InvokeAsync(() => ApplyStates(states));
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                // States that land after their load was replaced are neither drawn nor kept.
+                ct.ThrowIfCancellationRequested();
+                ApplyStates(states);
 
-            // Phase 2: Get time slices for active databases (cache the list)
-            _activeDbs = _states
-                .Where(s => s.State.HasReadableData())
-                .Select(s => s.DatabaseName).ToList();
+                // Phase 2: Get time slices for active databases (cache the list)
+                _activeDbs = _states
+                    .Where(s => s.State.HasReadableData())
+                    .Select(s => s.DatabaseName).ToList();
+            });
 
             if (_activeDbs.Count == 0) return;
 
@@ -321,12 +328,14 @@ public partial class QueryStoreOverviewControl : UserControl
 
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
+                // A newer load can start while this one waits for the UI thread.
+                ct.ThrowIfCancellationRequested();
                 _unreadTimeSlices = unread;
                 UpdateUnreadNotice();
                 OverviewTimeSlicer.LoadData(consolidated, "cpu", previousStart, previousEnd);
                 _loaded = true;
                 // From here on a range change replaces this load's last phase.
-                _loadingSlicerCts = null;
+                if (ReferenceEquals(_loadingSlicerCts, cts)) _loadingSlicerCts = null;
             });
 
             // Phase 3: Metrics and wait stats for selected time range
@@ -381,7 +390,11 @@ public partial class QueryStoreOverviewControl : UserControl
             ct.ThrowIfCancellationRequested();
             _waitSlices = slices;
 
-            await Dispatcher.UIThread.InvokeAsync(() => UpdateWaitStatsWarning(errors));
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                ct.ThrowIfCancellationRequested();
+                UpdateWaitStatsWarning(errors);
+            });
         }
         else
         {
@@ -502,11 +515,11 @@ public partial class QueryStoreOverviewControl : UserControl
         _runningCts = newCts;
         var done = new TaskCompletionSource();
         _newestRun = done.Task;
-        previous?.Cancel(); // after the lines above, for the reason LoadAsync gives
 
-        ClearRefreshError();
         try
         {
+            previous?.Cancel(); // after the lines above and inside the try, as in LoadAsync
+            ClearRefreshError();
             await RefreshMetricsAndWaitStatsAsync(newCts.Token);
         }
         catch (Exception ex) when (CancellationHelper.IsCancellation(ex, newCts.Token))
