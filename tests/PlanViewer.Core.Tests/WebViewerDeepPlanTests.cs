@@ -75,6 +75,8 @@ public class WebViewerDeepPlanTests
     {
         static string Function(string name, string body) =>
             $"<UDF ProcName=\"{name}\"><Statements>{body}</Statements></UDF>";
+        // A RECEIVE with no operation to read still shows, also after a statement in the same list.
+        const string receive = "<StmtReceive StatementText=\"RECEIVE\" StatementType=\"RECEIVE MSG\" />";
         var condition =
             "<StmtCond StatementText=\"IF f\" StatementType=\"COND WITH QUERY\">"
             + "<Condition>" + Function("c", Simple("c1") + Simple("c2")) + "</Condition>"
@@ -83,7 +85,7 @@ public class WebViewerDeepPlanTests
         var call =
             "<StmtSimple StatementText=\"EXEC p\" StatementType=\"EXECUTE PROC\">"
             + Function("f", Simple("f1") + Simple("f2")) + Function("g", Simple("g1"))
-            + "<StoredProc ProcName=\"p\"><Statements>" + Simple("p1") + condition + Simple("p2") + "</Statements></StoredProc></StmtSimple>";
+            + "<StoredProc ProcName=\"p\"><Statements>" + Simple("p1") + condition + receive + Simple("p2") + "</Statements></StoredProc></StmtSimple>";
 
         var plan = ShowPlanParser.Parse(Statements(call + Simple("last")));
 
@@ -93,7 +95,7 @@ public class WebViewerDeepPlanTests
         Assert.Equal(new[] { "f1", "f2" }, Texts(batch[0].UdfPlans[0].Statements));
         Assert.Equal(new[] { "g1" }, Texts(batch[0].UdfPlans[1].Statements));
         var body = batch[0].StoredProcPlan!.Statements;
-        Assert.Equal(new[] { "p1", "IF f", "then1", "inner", "then2", "else1", "p2" }, Texts(body));
+        Assert.Equal(new[] { "p1", "IF f", "then1", "inner", "then2", "else1", "RECEIVE", "p2" }, Texts(body));
         Assert.Equal(new[] { "c1", "c2" }, Texts(body[1].UdfPlans.Single().Statements));
     }
 

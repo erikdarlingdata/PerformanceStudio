@@ -442,13 +442,10 @@ public static partial class ShowPlanParser
         }
     }
 
-    /* The depth parameter exists for the StoredProc/UDF descents below. #456 added those
-       descents calling ParseStatementAndChildren without a depth argument, so the recursion
-       depth silently reset to zero at every procedure boundary and the MaxParseDepth guard in
-       ParseStatementAndChildren could never fire across StoredProc/UDF nesting - a crafted plan
-       alternating StmtSimple > StoredProc > Statements a few thousand levels deep (about sixty
-       bytes each) still reached the uncatchable StackOverflowException the guard exists to
-       prevent. Carrying the caller's depth through this method closes that reset.
+    /* The depth parameter exists for the StoredProc/UDF bodies below: they go on the pending
+       stack one level deeper than this statement. #456 left it out, so the depth went back to
+       zero at every procedure boundary and the MaxParseDepth guard in ParseOneStatement could
+       never fire across StoredProc/UDF nesting.
        planContainerEl is where the QueryPlan and the UDF/StoredProc sub-plans are read from when
        that is not the statement element itself: a StmtCond keeps them under Condition (#580). */
     private static PlanStatement? ParseStatement(
@@ -588,14 +585,14 @@ public static partial class ShowPlanParser
     }
 
     /// <summary>
-    /// Reads the StoredProc/UDF sub-plan bodies hanging off <paramref name="containerEl"/> onto
-    /// <paramref name="stmt"/>. One reader shared by ParseStatement — where StmtSimple carries the
+    /// Puts the StoredProc/UDF sub-plans hanging off <paramref name="containerEl"/> onto
+    /// <paramref name="stmt"/>, and their statements on <paramref name="pending"/> to be read.
+    /// One reader shared by ParseStatement — where StmtSimple carries the
     /// UDF/StoredProc elements directly — and the StmtCursor (#491) and StmtReceive branches, where
     /// they sit beside the QueryPlan under an Operation instead, so the shapes
     /// cannot drift apart the way the analyzer and the mapper once did (#455).
-    /// The caller's depth carries into the body statements (#484): this descent is what makes
-    /// module nesting recursive, and resetting depth at a sub-plan boundary is exactly the
-    /// MaxParseDepth bypass #484 closed.
+    /// The body statements are one level deeper than the caller's (#484): resetting the depth at a
+    /// sub-plan boundary is exactly the MaxParseDepth bypass #484 closed.
     /// </summary>
     private static void ParseSubPlans(
         PlanStatement stmt,
