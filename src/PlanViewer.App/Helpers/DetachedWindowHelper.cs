@@ -49,6 +49,7 @@ internal static class DetachedWindowHelper
 	/// <para>Re-dock never consults it. The content is being moved, not destroyed, so there is
 	/// nothing to save it from.</para>
 	/// </param>
+	/// <param name="onRedocking">Called on Re-dock while the window is still open, for what has to leave it first.</param>
 	/// <returns>The created Window instance.</returns>
 	public static Window ShowDetached(
 		Control content,
@@ -57,7 +58,8 @@ internal static class DetachedWindowHelper
 		Avalonia.Media.IBrush? backgroundBrush,
 		Action<Control> onRedock,
 		Action<Control>? onClosing = null,
-		Func<Control, Window, Task<bool>?>? closeGuard = null)
+		Func<Control, Window, Task<bool>?>? closeGuard = null,
+		Action<Window>? onRedocking = null)
 	{
 		var redockBtn = new Button
 		{
@@ -117,6 +119,7 @@ internal static class DetachedWindowHelper
 			if (redocked) return;
 			redocked = true;
 
+			onRedocking?.Invoke(detachedWindow);
 			wrapper.Children.Remove(content);
 			detachedWindow.Content = null;
 			detachedWindow.Close();

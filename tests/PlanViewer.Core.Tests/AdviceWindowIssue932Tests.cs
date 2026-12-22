@@ -2,8 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Reflection;
+using System.Runtime.CompilerServices;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Fonts.Inter;
@@ -18,6 +19,7 @@ using PlanViewer.App;
 using PlanViewer.App.Controls;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Models;
+using PlanViewer.Core.Output;
 using PlanViewer.Core.Services;
 
 namespace PlanViewer.Core.Tests;
@@ -25,7 +27,7 @@ namespace PlanViewer.Core.Tests;
 /// <summary>
 /// #932: a node link in the Advice window brings the plan's tab forward, or says that the plan
 /// is closed, Escape closes that window, and a Recent Plans entry is measured in the font the
-/// menu draws it in.
+/// menu draws it in. #938: the window says so as soon as the plan closes, and lets go of it.
 /// </summary>
 [Collection("SettingsFileStore serial")]
 public class AdviceWindowIssue932Tests
@@ -135,10 +137,9 @@ public class AdviceWindowIssue932Tests
 
                 detached.Close();
                 Dispatcher.UIThread.RunJobs();
-                FollowFirstLink(advice);
 
                 Assert.True(advice.IsVisible);
-                Assert.True(SaysClosed(advice));
+                AssertSaysClosedWithNoLiveLinks(advice);
             }
             finally
             {
@@ -160,12 +161,13 @@ public class AdviceWindowIssue932Tests
             Dispatcher.UIThread.RunJobs();
             Assert.False(SaysClosed(advice));
 
+            Assert.NotEmpty(Links(advice));
+
             Close(planTab);
             Assert.DoesNotContain(planTab, window.MainTabControl.Items.OfType<TabItem>());
-            FollowFirstLink(advice);
 
             Assert.True(advice.IsVisible);
-            Assert.True(SaysClosed(advice));
+            AssertSaysClosedWithNoLiveLinks(advice);
         }));
     }
 
@@ -182,9 +184,152 @@ public class AdviceWindowIssue932Tests
 
             Close(planTab);
             Assert.DoesNotContain(planTab, strip.Items.OfType<TabItem>());
+
+            AssertSaysClosedWithNoLiveLinks(advice);
+        }));
+    }
+
+    [Fact]
+    public void TheAdviceWindowSaysWhenTheSessionThatHoldsItsPlanIsClosed()
+    {
+        HeadlessUi.Run(() => WithWindow(window =>
+        {
+            var session = NewSession(window);
+            var sessionTab = SelectedTab(window);
+            AddSessionPlan(session, WidePlan);
+            var advice = OpenSessionAdvice(window, session);
+
+            Close(sessionTab);
+            Assert.DoesNotContain(sessionTab, window.MainTabControl.Items.OfType<TabItem>());
+
+            AssertSaysClosedWithNoLiveLinks(advice);
+        }));
+    }
+
+    // ── A closed plan's viewer (#938) ─────────────────────────────────────
+
+    [Fact]
+    public void AnOpenAdviceWindowDoesNotKeepAClosedPlansViewerInMemory()
+    {
+        HeadlessUi.Run(() => WithWindow(window =>
+        {
+            var viewer = CloseThePlanOfAnOpenAdviceWindow(window);
+            CollectGarbage();
+
+            Assert.False(viewer.IsAlive, "something still holds the closed plan's viewer");
+            var advice = Assert.Single(window.OwnedWindows);
+            AssertSaysClosedWithNoLiveLinks(advice);
+        }));
+    }
+
+    /// <summary>A viewer that is collected without its tab ever having said that it closed.</summary>
+    [Fact]
+    public void ALinkToACollectedViewerSaysThatThePlanIsClosed()
+    {
+        HeadlessUi.Run(() => WithWindow(window =>
+        {
+            window.LoadPlanFile(PlanPath(WidePlan));
+            var analysis = ResultMapper.Map(ViewerIn(SelectedTab(window)).CurrentPlan!, "file");
+
+            var viewer = ShowAdviceForAViewerNothingElseHolds(window, analysis);
+            CollectGarbage();
+
+            Assert.False(viewer.IsAlive, "the Advice window holds its viewer");
+            var advice = Assert.Single(window.OwnedWindows);
+            Assert.False(SaysClosed(advice));
+
             FollowFirstLink(advice);
 
-            Assert.True(SaysClosed(advice));
+            AssertSaysClosedWithNoLiveLinks(advice);
+        }));
+    }
+
+    [Fact]
+    public void AClosedAdviceWindowIsNotHeldByItsOpenPlan()
+    {
+        HeadlessUi.Run(() => WithWindow(window =>
+        {
+            window.LoadPlanFile(PlanPath(WidePlan));
+            var viewer = ViewerIn(SelectedTab(window));
+
+            var advice = OpenAndCloseFileAdvice(window, viewer);
+            CollectGarbage();
+
+            Assert.False(advice.IsAlive, "the open plan holds a closed Advice window");
+            GC.KeepAlive(viewer);
+        }));
+    }
+
+    // ── Detached sessions (#938) ──────────────────────────────────────────
+
+    [Fact]
+    public void AnAdviceWindowOpenedFromADetachedSessionStaysOpenThroughARedock()
+    {
+        HeadlessUi.Run(() => WithWindow(window =>
+        {
+            var session = NewSession(window);
+            var sessionTab = SelectedTab(window);
+            var planTab = AddSessionPlan(session, WidePlan);
+            var viewer = (PlanViewerControl)planTab.Content!;
+            var detached = window.DetachTabToWindow(sessionTab)!;
+            Dispatcher.UIThread.RunJobs();
+            var advice = OpenSessionAdvice(detached, session);
+
+            Redock(detached);
+
+            Assert.True(advice.IsVisible, "the re-dock closed the Advice window");
+            Assert.Same(advice, Assert.Single(window.OwnedWindows));
+            Assert.False(SaysClosed(advice));
+
+            var nodeId = FollowFirstLink(advice);
+            AssertSelectedAndOnScreen(window, viewer, nodeId);
+
+            Close(SelectedTab(window));
+            AssertSaysClosedWithNoLiveLinks(advice);
+        }));
+    }
+
+    // ── The closed note (#938) ────────────────────────────────────────────
+
+    [Fact]
+    public void TheClosedNoteLeavesTheButtonsWhereTheyAreAtTheMinimumWidth()
+    {
+        HeadlessUi.Run(() => WithWindow(window =>
+        {
+            window.LoadPlanFile(PlanPath(WidePlan));
+            var planTab = SelectedTab(window);
+            var advice = OpenFileAdvice(window, ViewerIn(planTab));
+            advice.Width = advice.MinWidth;
+            Dispatcher.UIThread.RunJobs();
+            advice.UpdateLayout();
+            Assert.Equal(advice.MinWidth, advice.ClientSize.Width);
+            var before = ButtonBounds(advice);
+
+            Close(planTab);
+            advice.UpdateLayout();
+
+            Assert.Equal(before, ButtonBounds(advice));
+            var note = advice.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == ClosedNote);
+            Assert.True(note.IsEffectivelyVisible);
+            var corner = note.TranslatePoint(new Point(note.Bounds.Width, note.Bounds.Height), advice)!.Value;
+            Assert.True(corner.X <= advice.ClientSize.Width, $"the note ends at {corner.X}");
+            Assert.All(before, button => Assert.True(corner.Y <= button.Top, $"the note reaches {corner.Y}"));
+        }));
+    }
+
+    [Fact]
+    public void TheClosedNoteTakesTheWindowsFontSizeAndHasAnAccessibleName()
+    {
+        HeadlessUi.Run(() => WithWindow(window =>
+        {
+            window.LoadPlanFile(PlanPath(WidePlan));
+            var advice = OpenFileAdvice(window, ViewerIn(SelectedTab(window)));
+            var note = advice.GetLogicalDescendants().OfType<TextBlock>().Single(t => t.Text == ClosedNote);
+
+            Assert.Equal(advice.FontSize, note.FontSize);
+            advice.FontSize = 21;
+            Assert.Equal(21, note.FontSize);
+            Assert.Equal(ClosedNote, AutomationProperties.GetName(note));
         }));
     }
 
@@ -300,6 +445,34 @@ public class AdviceWindowIssue932Tests
         }));
     }
 
+    [Fact]
+    public void EscapeWithAContextMenuOpenClosesTheMenuAndNotTheWindow()
+    {
+        HeadlessUi.Run(() => WithWindow(window =>
+        {
+            window.LoadPlanFile(PlanPath(WidePlan));
+            Dispatcher.UIThread.RunJobs();
+            var advice = OpenFileAdvice(window, ViewerIn(SelectedTab(window)));
+            Dispatcher.UIThread.RunJobs();
+            var block = advice.GetVisualDescendants().OfType<SelectableTextBlock>()
+                .First(b => b.IsEffectivelyVisible && b.ContextFlyout != null);
+
+            block.Focus();
+            block.ContextFlyout!.ShowAt(block);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(block.ContextFlyout.IsOpen);
+
+            advice.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(advice.IsVisible, "Escape closed the window from under its menu");
+            Assert.False(block.ContextFlyout.IsOpen, "Escape left the menu open");
+
+            advice.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(advice.IsVisible, "a second Escape should close the window");
+        }));
+    }
+
     // ── Recent Plans ──────────────────────────────────────────────────────
 
     /// <summary>
@@ -323,6 +496,7 @@ public class AdviceWindowIssue932Tests
             {
                 var settings = AppSettingsService.Load();
                 settings.OpenTabs.Clear();
+                settings.OpenTabNames.Clear();
                 settings.RecentPlans.Clear();
                 settings.RecentPlans.Add(path);
                 AppSettingsService.Save(settings);
@@ -362,6 +536,7 @@ public class AdviceWindowIssue932Tests
                 if (window != null)
                     ChromeTestCleanup.PutAway(window);
                 var settings = AppSettingsService.Load();
+                settings.OpenTabNames.Clear();
                 settings.RecentPlans.Clear();
                 AppSettingsService.Save(settings);
                 FontManager.Current.RemoveFontCollection(inter.Key);
@@ -389,6 +564,7 @@ public class AdviceWindowIssue932Tests
             ChromeTestCleanup.PutAway(window);
             settings = AppSettingsService.Load();
             settings.OpenTabs.Clear();
+            settings.OpenTabNames.Clear();
             settings.RecentPlans.Clear();
             AppSettingsService.Save(settings);
         }
@@ -410,9 +586,9 @@ public class AdviceWindowIssue932Tests
 
     private static TabItem AddSessionPlan(QuerySessionControl session, string fixture)
     {
-        var add = typeof(QuerySessionControl).GetMethod("AddPlanTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var xml = File.ReadAllText(PlanPath(fixture));
-        Assert.True((bool)add.Invoke(session, [xml, "SELECT 1", false, null, null, null, null])!);
+        Assert.True(session.AddPlanTab(xml, "SELECT 1", estimated: false, labelOverride: null,
+            sourceDatabase: null, origin: null, out var failure), failure);
         Dispatcher.UIThread.RunJobs();
         return (TabItem)session.FindControl<TabControl>("SubTabControl")!.SelectedItem!;
     }
@@ -426,11 +602,76 @@ public class AdviceWindowIssue932Tests
         return Assert.Single(window.OwnedWindows);
     }
 
-    private static Window OpenSessionAdvice(MainWindow window, QuerySessionControl session)
+    private static Window OpenSessionAdvice(Window window, QuerySessionControl session)
     {
         session.FindControl<Button>("HumanAdviceButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         return Assert.Single(window.OwnedWindows);
     }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference CloseThePlanOfAnOpenAdviceWindow(MainWindow window)
+    {
+        window.LoadPlanFile(PlanPath(WidePlan));
+        var planTab = SelectedTab(window);
+        var viewer = ViewerIn(planTab);
+        Dispatcher.UIThread.RunJobs();
+        OpenFileAdvice(window, viewer);
+
+        Close(planTab);
+        return new WeakReference(viewer);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference ShowAdviceForAViewerNothingElseHolds(MainWindow window, AnalysisResult analysis)
+    {
+        var viewer = new PlanViewerControl();
+        AdviceWindowHelper.Show(window, "Advice for Humans", "text", analysis, viewer);
+        return new WeakReference(viewer);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference OpenAndCloseFileAdvice(MainWindow window, PlanViewerControl viewer)
+    {
+        var advice = OpenFileAdvice(window, viewer);
+        Dispatcher.UIThread.RunJobs();
+        advice.Close();
+        Dispatcher.UIThread.RunJobs();
+        return new WeakReference(advice);
+    }
+
+    private static void CollectGarbage()
+    {
+        for (var pass = 0; pass < 3; pass++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
+        GC.Collect();
+    }
+
+    private static List<Run> Links(Window advice) =>
+        advice.GetLogicalDescendants().OfType<SelectableTextBlock>()
+            .SelectMany(block => block.Inlines?.OfType<Run>() ?? [])
+            .Where(run => run.TextDecorations == TextDecorations.Underline)
+            .ToList();
+
+    private static void AssertSaysClosedWithNoLiveLinks(Window advice)
+    {
+        Assert.True(SaysClosed(advice), "the window does not say that the plan is closed");
+        Assert.Empty(Links(advice));
+        Assert.DoesNotContain(
+            advice.GetLogicalDescendants().OfType<SelectableTextBlock>()
+                .SelectMany(block => block.Inlines?.OfType<Run>() ?? []),
+            run => run.Foreground is ISolidColorBrush brush && brush.Color == Color.Parse("#4FC3F7"));
+    }
+
+    private static List<Rect> ButtonBounds(Window advice) =>
+        advice.GetVisualDescendants().OfType<Button>()
+            .Where(button => button.Content is "Close" or "Copy to Clipboard")
+            .Select(button => new Rect(button.TranslatePoint(default, advice)!.Value, button.Bounds.Size))
+            .ToList();
 
     /// <summary>Follows the first "Node N" link the way a click on it does. Returns N.</summary>
     private static int FollowFirstLink(Window advice)
@@ -488,7 +729,6 @@ public class AdviceWindowIssue932Tests
             $"node {nodeId} is at {centre} in a view of {scroller.Viewport}");
     }
 
-    private static Dictionary<Border, PlanNode> NodeBorders(PlanViewerControl viewer) =>
-        (Dictionary<Border, PlanNode>)typeof(PlanViewerControl)
-            .GetField("_nodeBorderMap", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(viewer)!;
+    private static IReadOnlyDictionary<Border, PlanNode> NodeBorders(PlanViewerControl viewer) =>
+        viewer.NodeBorders;
 }
