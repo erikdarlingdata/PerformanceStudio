@@ -10,6 +10,7 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using Avalonia.Controls;
+using Microsoft.Win32.SafeHandles;
 using PlanViewer.App;
 using PlanViewer.App.Controls;
 using PlanViewer.App.Services;
@@ -352,7 +353,7 @@ public class SingleInstanceTests
     /* ---- The socket's path has a length limit, the lock file's does not ------------ */
 
     [Fact]
-    public void OffWindowsTheLongestSocketPathWorksAndALongerOneDoesNotCostTheSlot()
+    public void OffWindowsTheLongestSocketPathStaysBesideTheLockAndALongerOneMovesUnderTmp()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no socket path");
         var longest = OperatingSystem.IsLinux() ? 107 : 103;
@@ -368,15 +369,136 @@ public class SingleInstanceTests
         }
 
         var tooLong = Path.Combine(own.Path, new string('b', padding + 1));
-        var refused = Assert.Throws<IOException>(() => SingleInstance.CreatePipeServer(folder: tooLong));
-        Assert.Contains("too long for a socket path", refused.Message);
-        Assert.Throws<IOException>(() => SingleInstance.CreatePipeClient(folder: tooLong));
+        using var cleanup = new ShortFolderCleanup(tooLong);
+        using (var server = SingleInstance.CreatePipeServer(folder: tooLong))
+        {
+            var moved = SingleInstance.PipeAddress(SingleInstance.PipeName, tooLong);
+            Assert.Equal(Path.Combine(SingleInstance.ShortSocketFolder(tooLong), "pipe"), moved);
+            Assert.StartsWith("/tmp/SQLPerformanceStudio-", moved);
+            Assert.True(Encoding.UTF8.GetByteCount(moved) <= longest, moved);
+            Assert.True(File.Exists(moved), "the server was to bind there");
+        }
 
         var name = $"{SingleInstance.MutexName}_long_{Guid.NewGuid():N}";
         using var owner = SingleInstance.TryClaimSlot(name, tooLong);
         Assert.NotNull(owner);
         using var second = SingleInstance.TryClaimSlot(name, tooLong);
         Assert.Null(second);
+    }
+
+    [Fact]
+    public async Task ASecondLaunchWithALongSettingsPathStillHandsItsFileOver()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var pipeName = $"{SingleInstance.PipeName}_{Guid.NewGuid().ToString("N")[..8]}";
+        var name = $"{SingleInstance.MutexName}_long_{Guid.NewGuid():N}";
+        using var own = new OwnFolder();
+        var folder = Path.Combine(own.Path, new string('x', 100), "run");
+        using var cleanup = new ShortFolderCleanup(folder);
+        var file = Path.Combine(own.Path, "plan.sqlplan");
+        File.WriteAllText(file, "<ShowPlanXML />");
+
+        using var owner = SingleInstance.TryClaimSlot(name, folder);
+        using var server = SingleInstance.CreatePipeServer(pipeName, folder);
+        var received = ReceiveOneLineAsync(server, cancellationToken);
+
+        using var second = SingleInstance.TryClaimSlot(name, folder);
+        Assert.Null(second);
+        Assert.True(PlanViewer.App.Program.TrySendToRunningInstance(
+            file, maxAttempts: 4, slotIsHeld: true, pipeName, folder));
+
+        Assert.Equal(file, await received.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken));
+    }
+
+    [Fact]
+    [UnsupportedOSPlatform("windows")]
+    public void OffWindowsTwoLongSettingsPathsGetTwoSocketsInOwnerOnlyFolders()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no socket path");
+        using var own = new OwnFolder();
+        var first = Path.Combine(own.Path, new string('a', 100), "run");
+        var second = Path.Combine(own.Path, new string('b', 100), "run");
+        using var firstCleanup = new ShortFolderCleanup(first);
+        using var secondCleanup = new ShortFolderCleanup(second);
+
+        var one = SingleInstance.PipeAddress(SingleInstance.PipeName, first);
+        var other = SingleInstance.PipeAddress(SingleInstance.PipeName, second);
+
+        Assert.NotEqual(one, other);
+        var folder = Path.GetDirectoryName(one)!;
+        Assert.Equal(OwnerOnly, File.GetUnixFileMode(folder));
+        Assert.Equal(OwnerOnly, File.GetUnixFileMode(Path.GetDirectoryName(folder)!));
+    }
+
+    /* ---- The lock call (#872) ------------------------------------------------------ */
+
+    [Fact]
+    public void OffWindowsAFileSystemThatRefusesTheLockDoesNotGiveTheSlot()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no lock file");
+        var noLocks = OperatingSystem.IsLinux() ? 37 : 77; // ENOLCK
+        var name = $"{SingleInstance.MutexName}_refused_{Guid.NewGuid():N}";
+        using var own = new OwnFolder();
+
+        var refused = Assert.Throws<IOException>(
+            () => SingleInstance.TryClaimSlot(name, own.Path, _ => noLocks));
+        Assert.Contains("refused the lock", refused.Message);
+
+        // Nothing was left holding the file.
+        using var afterwards = SingleInstance.TryClaimSlot(name, own.Path);
+        Assert.NotNull(afterwards);
+    }
+
+    [Fact]
+    public void OffWindowsAWouldBlockFromTheLockCallMeansTheSlotIsHeld()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no lock file");
+        var wouldBlock = OperatingSystem.IsLinux() ? 11 : 35;
+        var name = $"{SingleInstance.MutexName}_held_{Guid.NewGuid():N}";
+        using var own = new OwnFolder();
+
+        using var slot = SingleInstance.TryClaimSlot(name, own.Path, _ => wouldBlock);
+
+        Assert.Null(slot);
+    }
+
+    [Fact]
+    public void OffWindowsALockCallThatThrowsLetsGoOfTheFile()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no lock file");
+        var name = $"{SingleInstance.MutexName}_thrown_{Guid.NewGuid():N}";
+        using var own = new OwnFolder();
+        SafeFileHandle? asked = null;
+
+        var thrown = Assert.Throws<EntryPointNotFoundException>(() => SingleInstance.TryClaimSlot(
+            name, own.Path, file =>
+            {
+                asked = file;
+                throw new EntryPointNotFoundException("flock");
+            }));
+        Assert.Equal("flock", thrown.Message);
+
+        Assert.True(asked!.IsClosed, "the lock file was left open");
+        using var afterwards = SingleInstance.TryClaimSlot(name, own.Path);
+        Assert.NotNull(afterwards);
+    }
+
+    /// <summary>The real call, against a lock that two other openings share.</summary>
+    [Fact]
+    public void OffWindowsTheLockCallSaysWouldBlockWhileAnotherOpeningHoldsTheFile()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no flock");
+        using var own = new OwnFolder();
+        var path = Path.Combine(own.Path, "lock");
+        using var one = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
+        using (var other = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite))
+        {
+            Assert.Equal(OperatingSystem.IsLinux() ? 11 : 35, SingleInstance.TakeLock(one.SafeFileHandle));
+        }
+
+        // Alone on the file it gets the lock, and asking again for a lock it holds changes nothing.
+        Assert.Equal(0, SingleInstance.TakeLock(one.SafeFileHandle));
+        Assert.Equal(0, SingleInstance.TakeLock(one.SafeFileHandle));
     }
 
     /* ---- The folder for the socket and the lock file (#848) ------------------------ */
@@ -569,6 +691,140 @@ public class SingleInstanceTests
         Assert.Equal(expected, asked);
     }
 
+    /// <summary>A cleaner can remove the socket under a long settings path, so the owner looks for it (#872).</summary>
+    [Fact]
+    public async Task OffWindowsASocketFileThatWentIsMadeAgain()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no socket file");
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var own = new OwnFolder();
+        var socket = SingleInstance.PipeAddress(SingleInstance.PipeName, own.Path);
+        var received = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var loop = ListenWithSocketCheck(own.Path, received, stop.Token);
+
+        try
+        {
+            await UntilThereIs(socket, cancellationToken);
+            File.Delete(socket);
+            await UntilThereIs(socket, cancellationToken);
+
+            Assert.True(PlanViewer.App.Program.TrySendToRunningInstance(
+                SingleInstance.ActivateSentinel, maxAttempts: 4, folder: own.Path));
+            Assert.Equal(
+                SingleInstance.ActivateSentinel,
+                await received.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken));
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await loop.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// A sender can have connected and not yet been taken when the check finds the file gone. A real
+    /// server takes a sender at once, so the order is made here. The socket file is moved, which the
+    /// check sees as gone, and the sender connects where it went once the loop has started the grace.
+    /// The injected delay says when that is and never ends, so the grace takes no time.
+    /// </summary>
+    [Fact]
+    public async Task OffWindowsASenderNotYetTakenWhenTheSocketFileGoesKeepsItsLine()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows has no socket file");
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var own = new OwnFolder();
+        var socket = SingleInstance.PipeAddress(SingleInstance.PipeName, own.Path);
+        // A socket stays reachable under the path its file is moved to.
+        var moved = Path.Combine(own.Path, "moved");
+        Directory.CreateDirectory(moved);
+        var grace = TimeSpan.FromSeconds(30);
+        var graceStarted = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var madeAgain = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var received = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var servers = 0;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+
+        var loop = Task.Run(
+            () => SingleInstance.ListenAsync(
+                () =>
+                {
+                    if (++servers > 1)
+                        madeAgain.TrySetResult();
+                    return SingleInstance.CreatePipeServer(folder: own.Path);
+                },
+                line =>
+                {
+                    received.TrySetResult(line);
+                    return Task.CompletedTask;
+                },
+                SingleInstance.PipeReadLimit,
+                stop.Token,
+                delay: (asked, token) =>
+                {
+                    graceStarted.TrySetResult(asked);
+                    return Task.Delay(Timeout.InfiniteTimeSpan, token);
+                },
+                socketFile: () => SingleInstance.PipeAddress(SingleInstance.PipeName, own.Path),
+                socketCheck: TimeSpan.FromMilliseconds(50),
+                socketGrace: grace),
+            cancellationToken);
+
+        try
+        {
+            await UntilThereIs(socket, cancellationToken);
+            File.Move(socket, Path.Combine(moved, "pipe"));
+
+            var first = await Task.WhenAny(graceStarted.Task, madeAgain.Task)
+                .WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+            Assert.True(first == graceStarted.Task, "the server was closed with no grace");
+            Assert.Equal(grace, await graceStarted.Task);
+
+            using (var client = SingleInstance.CreatePipeClient(folder: moved))
+            {
+                await client.ConnectAsync(5000, cancellationToken);
+                using var writer = new StreamWriter(client);
+                await writer.WriteLineAsync(SingleInstance.ActivateSentinel);
+            }
+
+            Assert.Equal(
+                SingleInstance.ActivateSentinel,
+                await received.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken));
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            await loop.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+        }
+    }
+
+    private static Task ListenWithSocketCheck(
+        string folder, TaskCompletionSource<string?> received, CancellationToken cancellationToken) =>
+        Task.Run(
+            () => SingleInstance.ListenAsync(
+                () => SingleInstance.CreatePipeServer(folder: folder),
+                line =>
+                {
+                    received.TrySetResult(line);
+                    return Task.CompletedTask;
+                },
+                SingleInstance.PipeReadLimit,
+                cancellationToken,
+                socketFile: () => SingleInstance.PipeAddress(SingleInstance.PipeName, folder),
+                socketCheck: TimeSpan.FromMilliseconds(50),
+                socketGrace: TimeSpan.FromMilliseconds(50)),
+            TestContext.Current.CancellationToken);
+
+    private static async Task UntilThereIs(string socket, CancellationToken cancellationToken)
+    {
+        var clock = Stopwatch.StartNew();
+        while (!File.Exists(socket))
+        {
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"no socket at {socket}");
+            await Task.Delay(20, cancellationToken);
+        }
+    }
+
     /* ---- The pipe: both ends open it for the current user only --------------------- */
 
     [Fact]
@@ -634,6 +890,34 @@ public class SingleInstanceTests
 
     private static System.Collections.Generic.IEnumerable<TabItem> QueryTabs(MainWindow window) =>
         window.MainTabControl.Items.OfType<TabItem>().Where(t => t.Content is QuerySessionControl);
+}
+
+/// <summary>
+/// Removes what a long lock folder leaves under <c>/tmp</c>, and the per-user folder above it when
+/// that is then empty.
+/// </summary>
+internal sealed class ShortFolderCleanup(string lockFolder) : IDisposable
+{
+    public void Dispose()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        var folder = SingleInstance.ShortSocketFolder(lockFolder);
+        if (new FileInfo(folder).LinkTarget != null)
+        {
+            File.Delete(folder);
+        }
+        else if (Directory.Exists(folder))
+        {
+            File.Delete(Path.Combine(folder, "pipe"));
+            Directory.Delete(folder);
+        }
+
+        var parent = Path.GetDirectoryName(folder)!;
+        if (Directory.Exists(parent) && !Directory.EnumerateFileSystemEntries(parent).Any())
+            Directory.Delete(parent);
+    }
 }
 
 /// <summary>
