@@ -194,6 +194,26 @@ public class FocusReturnTests
         });
     }
 
+    [Theory]
+    [InlineData(PhysicalKey.Escape)]
+    [InlineData(PhysicalKey.F10)]
+    public void F10OpensTheMenuBarAsAltDoes(PhysicalKey leave)
+    {
+        WithSession((window, session) =>
+        {
+            session.QueryEditor.TextArea.Focus();
+
+            Press(window, PhysicalKey.F10);
+            Assert.True(MainMenu(window).IsOpen);
+            Assert.Same(MenuBarItem(window, "_File"), Focused(window));
+
+            Press(window, leave);
+
+            Assert.False(MainMenu(window).IsOpen);
+            Assert.Same(session.QueryEditor.TextArea, Focused(window));
+        });
+    }
+
     [Fact]
     public void AltThenEscapeGoesBackToTheEditor()
     {
