@@ -1,0 +1,76 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using PlanViewer.Cli.Commands;
+using PlanViewer.Core.Models;
+using PlanViewer.Core.Output;
+
+namespace PlanViewer.Core.Tests;
+
+/// <summary>
+/// --warnings-only leaves out the operator tree, not the warnings that sit on its operators (#883). Both
+/// plans here have most of their critical warnings on operators, and the summary counts them, so every
+/// format has to list them.
+/// </summary>
+public class CliWarningsOnlyTests
+{
+    private static string PlanPath(string plan) => Path.Combine(AppContext.BaseDirectory, "Plans", plan);
+
+    private static int ListedWarnings(string text) =>
+        Regex.Matches(text, @"^  \[(Critical|Warning|Info)\]", RegexOptions.Multiline).Count;
+
+    private static int CountedWarnings(JsonElement summary) =>
+        summary.GetProperty("total_warnings").GetInt32() + summary.GetProperty("suppressed_warnings").GetInt32();
+
+    [Theory]
+    [InlineData("excellent-parallel-spill.sqlplan")]
+    [InlineData("param-sniffing-posttypeid2.sqlplan")]
+    public async Task WarningsOnlyText_ListsEveryWarningTheSummaryCounts(string plan)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var full = await CliProcess.RunAsync(
+            AppContext.BaseDirectory, cancellationToken, "analyze", PlanPath(plan), "-o", "text");
+        var run = await CliProcess.RunAsync(
+            AppContext.BaseDirectory, cancellationToken, "analyze", PlanPath(plan), "-o", "text", "--warnings-only");
+
+        Assert.Equal(0, run.ExitCode);
+        Assert.Contains("Operator warnings:", run.StandardOutput);
+        Assert.DoesNotContain("Expensive operators:", run.StandardOutput);
+        Assert.Equal(ListedWarnings(full.StandardOutput), ListedWarnings(run.StandardOutput));
+        var counted = Regex.Match(run.StandardOutput, @"^Warnings: (\d+) ", RegexOptions.Multiline);
+        Assert.Equal(int.Parse(counted.Groups[1].Value), ListedWarnings(run.StandardOutput));
+    }
+
+    [Theory]
+    [InlineData("excellent-parallel-spill.sqlplan")]
+    [InlineData("param-sniffing-posttypeid2.sqlplan")]
+    public async Task WarningsOnlyJson_ListsTheOperatorWarnings_WithoutTheTree(string plan)
+    {
+        var run = await CliProcess.RunAsync(
+            AppContext.BaseDirectory, TestContext.Current.CancellationToken,
+            "analyze", PlanPath(plan), "--warnings-only");
+
+        Assert.Equal(0, run.ExitCode);
+        using var json = JsonDocument.Parse(run.StandardOutput);
+        AssertListsEveryWarning(json.RootElement);
+    }
+
+    private static void AssertListsEveryWarning(JsonElement result)
+    {
+        var listed = 0;
+        foreach (var statement in result.GetProperty("statements").EnumerateArray())
+        {
+            Assert.False(statement.TryGetProperty("operator_tree", out _));
+            listed += statement.GetProperty("warnings").GetArrayLength();
+
+            var operatorWarnings = statement.GetProperty("operator_warnings");
+            listed += operatorWarnings.GetArrayLength();
+            foreach (var warning in operatorWarnings.EnumerateArray())
+            {
+                Assert.True(warning.GetProperty("node_id").GetInt32() >= 0);
+                Assert.NotEqual("", warning.GetProperty("operator").GetString());
+            }
+        }
+
+        Assert.Equal(CountedWarnings(result.GetProperty("summary")), listed);
+    }
+}
