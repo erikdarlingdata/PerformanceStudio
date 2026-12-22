@@ -184,8 +184,21 @@ public class SettingsIssue928Tests
             box.Value = 8;
             Dispatcher.UIThread.RunJobs();
 
+            // Typed over, a digit at a time: the box does not take a number past its limit.
+            var text = box.GetVisualDescendants().OfType<TextBox>().Single();
+            Assert.True(text.Focus());
+            foreach (var typed in new[] { "2", "20", "2000000000" })
+            {
+                text.Text = typed;
+                Dispatcher.UIThread.RunJobs();
+            }
+
+            LeaveFor(window, "CancelButton");
+            Assert.Equal(2m, box.Value);
+            Assert.Equal("2", text.Text);
+
             Press(window, "SaveButton");
-            Assert.Equal(8, (int)OnDisk()["format_options"]!["IndentationSize"]!);
+            Assert.Equal(2, (int)OnDisk()["format_options"]!["IndentationSize"]!);
         }));
     }
 
