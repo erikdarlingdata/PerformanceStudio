@@ -244,64 +244,9 @@ public sealed class McpQueryStoreTools
             var evictedSessionIds = new List<string>();
 
             // Parse and register each plan with PlanSessionManager
-            var results = plans.Select(qsPlan =>
-            {
-                var sessionId = Guid.NewGuid().ToString();
-                var label = $"QS:{database} Q{qsPlan.QueryId} P{qsPlan.PlanId}";
-
-                if (string.IsNullOrEmpty(qsPlan.PlanXml))
-                    return PlanRow(
-                        qsPlan, "", label, warningCount: 0, missingIndexCount: 0,
-                        loadError: NoStoredPlan);
-
-                try
-                {
-                    var xml = qsPlan.PlanXml
-                        .Replace("encoding=\"utf-16\"", "encoding=\"utf-8\"");
-                    /* Refuse a plan over the admission size limit before the parse and analysis
-                       spend time on it. */
-                    var sourceBytes = MeasurePlanXml(xml);
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var parsed = PlanAnalysisPipeline.Analyze(
-                        xml,
-                        AnalyzerConfig.Default,
-                        serverMetadata,
-                        cancellationToken);
-                    /* #589: a plan the parser refuses, such as one past the depth limit, comes
-                       back with ParseError set and no statements. Report it in load_error, not
-                       as a loaded plan with no warnings. */
-                    if (!string.IsNullOrWhiteSpace(parsed.ParseError))
-                        throw new InvalidOperationException($"Could not parse plan XML: {parsed.ParseError}");
-                    var session = CaptureSession(
-                        sessionId,
-                        label,
-                        parsed,
-                        qsPlan.QueryText,
-                        conn.ServerName, database);
-                    AdmitMcpSession(
-                        sessionManager,
-                        operations,
-                        session,
-                        sourceBytes,
-                        evictCeiling,
-                        evictedSessionIds,
-                        cancellationToken);
-
-                    return PlanRow(
-                        qsPlan, sessionId, label, session.WarningCount, session.MissingIndexCount, loadError: null);
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    // Return bounded failure context without exposing a stack trace.
-                    return PlanRow(
-                        qsPlan, "", label, warningCount: 0, missingIndexCount: 0,
-                        loadError: McpHelpers.Truncate(ex.Message, 512));
-                }
-            }).ToList();
+            var results = plans.Select(qsPlan => OpenPlan(
+                qsPlan, database, conn.ServerName, serverMetadata, sessionManager, operations,
+                evictCeiling, evictedSessionIds, cancellationToken)).ToList();
 
             return JsonSerializer.Serialize(new
             {
@@ -330,6 +275,72 @@ public sealed class McpQueryStoreTools
         catch (Exception ex)
         {
             return McpHelpers.FormatError("get_query_store_top", ex);
+        }
+    }
+
+    /// <summary>
+    /// Opens one fetched plan as an MCP session and gives its row of the answer. A plan that cannot
+    /// be opened gives a row that says why.
+    /// </summary>
+    internal static object OpenPlan(
+        QueryStorePlan qsPlan, string database, string serverName, ServerMetadata? serverMetadata,
+        PlanSessionManager sessionManager, PlanOperations operations, long evictCeiling,
+        List<string> evictedSessionIds, CancellationToken cancellationToken)
+    {
+        var sessionId = Guid.NewGuid().ToString();
+        var label = $"QS:{database} Q{qsPlan.QueryId} P{qsPlan.PlanId}";
+
+        if (string.IsNullOrEmpty(qsPlan.PlanXml))
+            return PlanRow(
+                qsPlan, "", label, warningCount: 0, missingIndexCount: 0,
+                loadError: NoStoredPlan);
+
+        try
+        {
+            var xml = qsPlan.PlanXml
+                .Replace("encoding=\"utf-16\"", "encoding=\"utf-8\"");
+            /* Refuse a plan over the admission size limit before the parse and analysis
+               spend time on it. */
+            var sourceBytes = MeasurePlanXml(xml);
+            cancellationToken.ThrowIfCancellationRequested();
+            var parsed = PlanAnalysisPipeline.Analyze(
+                xml,
+                AnalyzerConfig.Default,
+                serverMetadata,
+                cancellationToken);
+            /* #589: a plan the parser refuses, such as one past the depth limit, comes
+               back with ParseError set and no statements. Report it in load_error, not
+               as a loaded plan with no warnings. */
+            if (!string.IsNullOrWhiteSpace(parsed.ParseError))
+                throw new InvalidOperationException($"Could not parse plan XML: {parsed.ParseError}");
+            var session = CaptureSession(
+                sessionId,
+                label,
+                parsed,
+                qsPlan.QueryText,
+                serverName, database);
+            AdmitMcpSession(
+                sessionManager,
+                operations,
+                session,
+                sourceBytes,
+                evictCeiling,
+                evictedSessionIds,
+                cancellationToken);
+
+            return PlanRow(
+                qsPlan, sessionId, label, session.WarningCount, session.MissingIndexCount, loadError: null);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // Return bounded failure context without exposing a stack trace.
+            return PlanRow(
+                qsPlan, "", label, warningCount: 0, missingIndexCount: 0,
+                loadError: McpHelpers.Truncate(ex.Message, 512));
         }
     }
 

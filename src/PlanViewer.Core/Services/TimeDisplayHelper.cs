@@ -153,16 +153,20 @@ public static class TimeDisplayHelper
 
     public static string FormatForDisplay(DateTime utcTime, ServerUtcOffset? server, string format = "yyyy-MM-dd HH:mm")
     {
-        return ConvertForDisplay(utcTime, server).ToString(format, Culture);
+        /* A year-first pattern is ISO style and reads the same everywhere. A short one, such as an
+           axis label's MM/dd, follows the user's culture. */
+        var culture = format.StartsWith("yyyy-", StringComparison.Ordinal) ? CultureInfo.InvariantCulture : Culture;
+        return ConvertForDisplay(utcTime, server).ToString(format, culture);
     }
 
     private static Tuple<CultureInfo, CultureInfo>? _gregorian;
 
     /// <summary>
-    /// What every date on screen or in a report is written with: the user's culture, with the
-    /// Gregorian calendar. Some cultures default to another one (Thai, Persian, Umm al-Qura), which
-    /// showed 2026 as 2569, or as another month and day altogether. The separators and the culture's
-    /// own patterns stay. A date a program reads takes <see cref="CultureInfo.InvariantCulture"/>.
+    /// What a short date label (an axis, a tooltip) or a culture's own standard pattern is written
+    /// with: the user's culture, with the Gregorian calendar. Some cultures default to another one
+    /// (Thai, Persian, Umm al-Qura), which showed 2026 as 2569, or as another month and day
+    /// altogether. The separators and the culture's own patterns stay. A year-first pattern
+    /// (yyyy-MM-dd HH:mm) and a date a program reads take <see cref="CultureInfo.InvariantCulture"/>.
     /// </summary>
     public static CultureInfo Culture
     {

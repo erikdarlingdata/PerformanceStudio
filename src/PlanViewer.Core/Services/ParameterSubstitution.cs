@@ -36,6 +36,10 @@ public static class ParameterSubstitution
     /// with no value in the list are left alone — a plan with <c>OPTION(RECOMPILE)</c> or local
     /// variables carries names without values, and inventing something there would be worse than
     /// leaving the name visible.</para>
+    ///
+    /// <para>A value holding a backslash before a line break is written as
+    /// <see cref="KeepBackslashBreaks"/> says, so the text then differs from the value the plan
+    /// recorded, and the server reads the recorded one.</para>
     /// </summary>
     public static ParameterSubstitutionResult Apply(
         string? statementText,
@@ -792,6 +796,7 @@ public static class ParameterSubstitution
     /// are. To the server a backslash right before a line break continues the string: it removes a
     /// backslash before CRLF or LF together with the break, and one before a lone CR on its own.
     /// So such a backslash is written twice, followed by a break for the second one to take.
+    /// Seen on SQL Server 2022 (16.0.4255). No other version was checked.
     /// Takes a literal's contents or a whole literal; the quotes are the caller's to double.
     /// </summary>
     internal static string KeepBackslashBreaks(string literal) =>

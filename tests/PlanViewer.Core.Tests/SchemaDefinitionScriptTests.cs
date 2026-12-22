@@ -160,6 +160,24 @@ public class SchemaDefinitionScriptTests
         Assert.Contains("    " + expected + "\n", script);
     }
 
+    /* What sys.masked_columns.masking_function held on SQL Server 2022 for a padding with a backslash
+       before a line break, and the literal that gave the same bytes back when it was run there. Written
+       as the catalog holds it, the first three came back as partial(1, "ab", 1) or "a<CR>b". */
+    [Theory]
+    [InlineData("partial(1, \"a\\\r\nb\", 1)", "partial(1, \"a\\\\\r\n\r\nb\", 1)")]
+    [InlineData("partial(1, \"a\\\nb\", 1)", "partial(1, \"a\\\\\n\nb\", 1)")]
+    [InlineData("partial(1, \"a\\\rb\", 1)", "partial(1, \"a\\\\\r\n\rb\", 1)")]
+    [InlineData("partial(1, \"c''d\\\r\ne\", 1)", "partial(1, \"c''d\\\\\r\n\r\ne\", 1)")]
+    public void AMaskWithABackslashBeforeALineBreakIsScriptedToReadBackTheSame(string catalog, string literal)
+    {
+        var column = new TableColumn { Name = "c", TypeName = "varchar", MaxLength = 100, IsNullable = true, MaskingFunction = catalog };
+
+        /* Not Script(): that rewrites every line break, the ones inside the literal too. */
+        var script = DdlScripter.FormatTable(T, new TableDefinition { Columns = [column] });
+
+        Assert.Contains("[c] varchar(100) MASKED WITH (FUNCTION = N'" + literal + "') NULL", script);
+    }
+
     [Fact]
     public void APartitionedHeapKeepsItsSchemeAndCompression()
     {

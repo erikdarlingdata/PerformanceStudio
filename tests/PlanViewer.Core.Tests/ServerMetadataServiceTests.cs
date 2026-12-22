@@ -142,6 +142,68 @@ public class ServerMetadataServiceTests
     }
 
     [Fact]
+    public async Task ADatabaseWithNoRowKeepsTheScopedConfigsThatWereRead()
+    {
+        var server = new FakeSqlServer("16.00.4000") { DatabaseRowMissing = true };
+        server.ScopedRows.Add(("MAXDOP", "4", null));
+        var metadata = Server("16.00.4000");
+        metadata.Database = await ReadDatabase(server);
+
+        var result = Analyze(metadata);
+
+        var text = TextFormatter.Format(result, CultureInfo.InvariantCulture).ReplaceLineEndings("\n");
+        Assert.Contains("  Database: not available\n  Non-default scoped configs:\n    MAXDOP = 4\n", text);
+        var json = Json(result);
+        Assert.Equal("not available", json.GetProperty("database_note").GetString());
+        var config = Assert.Single(json.GetProperty("non_default_scoped_configs").EnumerateArray());
+        Assert.Equal("MAXDOP", config.GetProperty("name").GetString());
+        Assert.False(json.TryGetProperty("non_default_scoped_configs_note", out _));
+        HeadlessUi.Run(() => Assert.Contains("MAXDOP = 4", AdviceLines(result)));
+    }
+
+    [Fact]
+    public async Task ADatabaseWithNoRowAndRefusedScopedConfigsSaysBoth()
+    {
+        var metadata = Server("16.00.4000");
+        metadata.Database = await ReadDatabase(
+            new FakeSqlServer("16.00.4000") { DatabaseRowMissing = true, RefusesScopedConfigs = true });
+
+        var result = Analyze(metadata);
+
+        var text = TextFormatter.Format(result, CultureInfo.InvariantCulture);
+        Assert.Contains("  Database: not available", text);
+        Assert.Contains("  Database scoped configs: could not be read", text);
+        Assert.Equal("could not be read", Json(result).GetProperty("non_default_scoped_configs_note").GetString());
+        HeadlessUi.Run(() =>
+        {
+            var lines = AdviceLines(result);
+            Assert.Equal("could not be read", lines[lines.IndexOf("Scoped configs") + 1]);
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ThePlanViewersServerContextCardSaysTheDatabaseIsNotAvailable(bool refusesScopedConfigs)
+    {
+        var metadata = Server("16.00.4000");
+        metadata.Database = await ReadDatabase(new FakeSqlServer("16.00.4000")
+        {
+            DatabaseRowMissing = true,
+            RefusesScopedConfigs = refusesScopedConfigs
+        });
+
+        HeadlessUi.Run(() =>
+        {
+            var lines = ServerContextLines(metadata);
+
+            Assert.Equal("not available", lines[lines.IndexOf("Database") + 1]);
+            Assert.Equal(refusesScopedConfigs, lines.Contains("Scoped configs"));
+            Assert.DoesNotContain(lines, line => line.Contains("compat"));
+        });
+    }
+
+    [Fact]
     public async Task AFailedScopedReadKeepsTheDatabaseSettings()
     {
         var server = new FakeSqlServer("16.00.4000") { RefusesScopedConfigs = true };
@@ -236,17 +298,7 @@ public class ServerMetadataServiceTests
 
         HeadlessUi.Run(() =>
         {
-            var viewer = new PlanViewerControl();
-            var xml = File.ReadAllText(Path.Combine("Plans", "row_goal_plan.sqlplan"))
-                .Replace("encoding=\"utf-16\"", "encoding=\"utf-8\"");
-            Assert.True(viewer.LoadPlan(xml, "row_goal_plan.sqlplan"), viewer.LastLoadError);
-            var window = new Window { Content = viewer, Width = 1400, Height = 900 };
-            window.Show();
-            window.UpdateLayout();
-            viewer.Metadata = metadata;
-
-            var lines = viewer.FindControl<StackPanel>("ServerContextContent")!
-                .GetLogicalDescendants().OfType<TextBlock>().Select(b => b.Text ?? "").ToList();
+            var lines = ServerContextLines(metadata);
 
             Assert.Equal("could not be read", lines[lines.IndexOf("Hardware") + 1]);
             Assert.Equal("could not be read", lines[lines.IndexOf("Scoped configs") + 1]);
@@ -316,6 +368,22 @@ public class ServerMetadataServiceTests
 
         using var document = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = AnalysisJson.MaxDepth });
         return document.RootElement.GetProperty("server_context").Clone();
+    }
+
+    /* The plan viewer's Server Context card, as the text of its cells. On the UI thread. */
+    private static List<string> ServerContextLines(ServerMetadata metadata)
+    {
+        var viewer = new PlanViewerControl();
+        var xml = File.ReadAllText(Path.Combine("Plans", "row_goal_plan.sqlplan"))
+            .Replace("encoding=\"utf-16\"", "encoding=\"utf-8\"");
+        Assert.True(viewer.LoadPlan(xml, "row_goal_plan.sqlplan"), viewer.LastLoadError);
+        var window = new Window { Content = viewer, Width = 1400, Height = 900 };
+        window.Show();
+        window.UpdateLayout();
+        viewer.Metadata = metadata;
+
+        return viewer.FindControl<StackPanel>("ServerContextContent")!
+            .GetLogicalDescendants().OfType<TextBlock>().Select(b => b.Text ?? "").ToList();
     }
 
     private static List<string> AdviceLines(AnalysisResult result) =>

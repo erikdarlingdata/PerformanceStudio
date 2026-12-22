@@ -8,6 +8,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -144,7 +145,7 @@ public static class ReproScriptBuilder
         {
             sb.AppendLine($"Database: [{CommentSafe(databaseName)}]");
         }
-        sb.AppendLine($"Generated: {(clock ?? TimeProvider.System).GetLocalNow().ToString("yyyy-MM-dd HH:mm:ss", TimeDisplayHelper.Culture)}");
+        sb.AppendLine($"Generated: {(clock ?? TimeProvider.System).GetLocalNow().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)}");
 
         if (warnings.Count > 0)
         {

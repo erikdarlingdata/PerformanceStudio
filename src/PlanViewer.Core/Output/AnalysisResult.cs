@@ -672,6 +672,16 @@ public class ServerContextResult
     [JsonPropertyName("database_note")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DatabaseNote { get; set; }
+
+    /* With database_note only. The scoped settings are read on their own, so what was read stays
+       when the database has no row. Otherwise both are inside database. */
+    [JsonPropertyName("non_default_scoped_configs")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<ScopedConfigResult>? NonDefaultScopedConfigs { get; set; }
+
+    [JsonPropertyName("non_default_scoped_configs_note")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ScopedConfigsNote { get; set; }
 }
 
 public class DatabaseContextResult
