@@ -23,7 +23,7 @@ set SSMS22=C:\Program Files\Microsoft SQL Server Management Studio 22\Release\Co
 if exist "%SSMS22%" (
     echo Found SSMS 22 — installing with /admin flag...
     "%SSMS22%" /admin "%VSIX%"
-    if %errorlevel% equ 0 (
+    if not errorlevel 1 (
         echo.
         echo Installed successfully into SSMS 22. Restart SSMS to activate.
     ) else (
@@ -38,7 +38,7 @@ set SSMS21=C:\Program Files\Microsoft SQL Server Management Studio 21\Common7\ID
 if exist "%SSMS21%" (
     echo Found SSMS 21 — installing...
     "%SSMS21%" "%VSIX%"
-    if %errorlevel% equ 0 (
+    if not errorlevel 1 (
         echo.
         echo Installed successfully into SSMS 21. Restart SSMS to activate.
     ) else (
