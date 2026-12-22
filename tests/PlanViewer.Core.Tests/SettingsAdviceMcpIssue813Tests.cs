@@ -80,6 +80,8 @@ public class SettingsAdviceMcpIssue813Tests
                 detail.GetLogicalDescendants().OfType<RadioButton>()
                       .Single(r => r.Content as string == "Manual").IsChecked = true;
                 detail.GetLogicalDescendants().OfType<TextBox>().First().Text = BadProxy;
+                // TextChanged is posted, so let it land before the section is left.
+                Dispatcher.UIThread.RunJobs();
                 sections.SelectedIndex = 0;
                 Dispatcher.UIThread.RunJobs();
 
