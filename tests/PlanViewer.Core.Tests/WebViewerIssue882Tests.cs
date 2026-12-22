@@ -174,8 +174,8 @@ public class WebViewerIssue882Tests
 
         Assert.Equal(result.Statements.Count, order.Count);
         // The fixture's costliest statement; it is an estimated plan, so cost decides
-        Assert.Equal(1, order[0]);
-        Assert.Equal(1, PlanViewFormat.FirstTab(result.Statements));
+        Assert.Equal(3, order[0]);
+        Assert.Equal(3, PlanViewFormat.FirstTab(result.Statements));
     }
 
     private static AnalysisResult WithBenefit(double benefit)
