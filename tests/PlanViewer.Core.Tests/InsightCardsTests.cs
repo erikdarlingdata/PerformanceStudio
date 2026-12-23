@@ -341,7 +341,7 @@ public class InsightCardsTests
             var window = new Window
             {
                 Content = viewer, Width = 700, Height = 900,
-                FontFamily = new FontFamily("avares://Avalonia.Fonts.Inter/Assets#Inter"),
+                FontFamily = new Avalonia.Media.FontFamily("avares://Avalonia.Fonts.Inter/Assets#Inter"),
             };
             window.Show();
             Settle(window);
