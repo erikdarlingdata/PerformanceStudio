@@ -584,7 +584,7 @@ public class SettingsIssue928Tests
     [InlineData("Default history length (days)", 0, "query_store_slicer_days", 40, "4")]
     [InlineData("Top elements limit", 0, "query_store_top_limit", 40, "4")]
     [InlineData("Number of top databases", 0, "multi_qs_top_db_count", 12, "1")]
-    [InlineData("Max plans shown in colour (the rest are grey)", 1, "query_history_max_plans", 5, null)]
+    [InlineData("Max plans shown in color (the rest are gray)", 1, "query_history_max_plans", 5, null)]
     public void AnEmptiedNumberBoxKeepsItsValue(
         string label, int section, string property, int stored, string? halfDeleted)
     {
@@ -613,7 +613,7 @@ public class SettingsIssue928Tests
     [InlineData("Default history length (days)", 0, "query_store_slicer_days", 40)]
     [InlineData("Top elements limit", 0, "query_store_top_limit", 40)]
     [InlineData("Number of top databases", 0, "multi_qs_top_db_count", 12)]
-    [InlineData("Max plans shown in colour (the rest are grey)", 1, "query_history_max_plans", 5)]
+    [InlineData("Max plans shown in color (the rest are gray)", 1, "query_history_max_plans", 5)]
     public void EnterOnAnEmptiedNumberBoxShowsTheLimitsBeforeItSaves(
         string label, int section, string property, int stored)
     {

@@ -560,7 +560,7 @@ public partial class QuerySessionControl : UserControl
             FontSize = 12,
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
-            Theme = (Avalonia.Styling.ControlTheme)this.FindResource("AppButton")!
+            Theme = (Avalonia.Styling.ControlTheme)this.FindResource("AppPrimaryButton")!
         };
 
         var cancelBtn = new Button
@@ -602,7 +602,6 @@ public partial class QuerySessionControl : UserControl
             Margin = new Avalonia.Thickness(20),
             Children =
             {
-                new TextBlock { Text = "Select two plans to compare:", FontSize = 14, Margin = new Avalonia.Thickness(0, 0, 0, 12) },
                 rowA,
                 rowB,
                 buttonPanel

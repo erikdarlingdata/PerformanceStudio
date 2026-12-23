@@ -156,7 +156,7 @@
         <StackPanel Grid.Row="8" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
             <Button Content="Connect" Click="Connect_Click" x:Name="ConnectButton" IsDefault="True"
                     Height="32" Padding="20,0" FontSize="13"
-                    Theme="{StaticResource AppButton}"/>
+                    Theme="{StaticResource AppPrimaryButton}"/>
             <Button Content="Cancel" Click="Cancel_Click" x:Name="CancelButton" IsCancel="True"
                     Height="32" Padding="20,0" FontSize="13"
                     Theme="{StaticResource AppButton}"/>

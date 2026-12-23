@@ -20,7 +20,10 @@ public static class ConfirmationDialog
 
     /// <param name="confirmCaption">What the confirming button says. It names the act ("Replace",
     /// "Run Query"), so the button says what clicking it costs.</param>
-    public static async Task<bool> ShowAsync(Window owner, string title, string message, string confirmCaption = "OK")
+    /// <param name="destructive">True when confirming throws something away, such as text in an
+    /// editor or in a file. That button stays plain: it is not one to draw the eye to.</param>
+    public static async Task<bool> ShowAsync(Window owner, string title, string message, string confirmCaption = "OK",
+        bool destructive = false)
     {
         var result = false;
 
@@ -29,7 +32,7 @@ public static class ConfirmationDialog
             Text = message,
             TextWrapping = TextWrapping.Wrap,
             FontSize = 13,
-            Foreground = new SolidColorBrush(Color.Parse("#E4E6EB")),
+            Foreground = (IBrush)owner.FindResource("ForegroundBrush")!,
             Margin = new Avalonia.Thickness(0, 0, 0, 16)
         };
 
@@ -43,7 +46,7 @@ public static class ConfirmationDialog
             FontSize = 12,
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
-            Theme = (Avalonia.Styling.ControlTheme)owner.FindResource("AppButton")!
+            Theme = (Avalonia.Styling.ControlTheme)owner.FindResource(destructive ? "AppButton" : "AppPrimaryButton")!
         };
 
         /* Escape is Cancel. No default button, and Cancel has the first focus: these confirmations
@@ -85,8 +88,8 @@ public static class ConfirmationDialog
             MinWidth = 460,
             MinHeight = 260,
             Icon = owner.Icon,
-            Background = new SolidColorBrush(Color.Parse("#1A1D23")),
-            Foreground = new SolidColorBrush(Color.Parse("#E4E6EB")),
+            Background = (IBrush)owner.FindResource("BackgroundBrush")!,
+            Foreground = (IBrush)owner.FindResource("ForegroundBrush")!,
             Content = content,
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };

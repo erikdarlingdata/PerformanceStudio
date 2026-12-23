@@ -291,7 +291,8 @@ public partial class QuerySessionControl : UserControl
                 replace = await ShowConfirmationDialog(
                     "Unsaved Changes",
                     "The query editor has unsaved changes.\n\nReplace them with this statement? Your current text will be lost.",
-                    confirmCaption: "Replace");
+                    confirmCaption: "Replace",
+                    destructive: true);
             }
             finally
             {

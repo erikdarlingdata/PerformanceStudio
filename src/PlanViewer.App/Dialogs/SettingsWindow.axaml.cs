@@ -52,7 +52,7 @@ internal partial class SettingsWindow : Window
 	   how long it is. These two hold the section that is on screen, or the last one that was —
 	   nothing depends on which, but do not read them as a picture of the current section. */
 
-	// Multi QS Overview controls
+	// Query Store Overview controls
 	private NumericUpDown? _topDbCountBox;
 	private readonly List<TextBox> _colorTextBoxes = new();
 	private readonly List<Rectangle> _colorPreviews = new();
@@ -368,12 +368,12 @@ internal partial class SettingsWindow : Window
 		var panel = new StackPanel { Spacing = 16 };
 		panel.Children.Add(CreateChapterHeader("Query History"));
 
-		/* Every plan is fetched and drawn. This only decides how many get their own colour and
-		   legend entry; the palette is the ceiling, and the rest are drawn grey. */
+		/* Every plan is fetched and drawn. This only decides how many get their own color and
+		   legend entry; the palette is the ceiling, and the rest are drawn gray. */
 		var maxPlans = CreateNumericUpDown(_settings.QueryHistoryMaxPlans, 1, PlanViewer.App.Controls.QueryStoreHistoryControl.MaxColoredPlans);
 		var maxPlansNote = OnNumberChanged(maxPlans, value =>
 			Commit(token, () => _settings.QueryHistoryMaxPlans = value));
-		panel.Children.Add(CreateRow("Max plans shown in colour (the rest are grey)", BesideNote(maxPlans, maxPlansNote)));
+		panel.Children.Add(CreateRow("Max plans shown in color (the rest are gray)", BesideNote(maxPlans, maxPlansNote)));
 
 		return panel;
 	}
@@ -968,22 +968,12 @@ internal partial class SettingsWindow : Window
 
 	// ── Helpers ──────────────────────────────────────────────────────
 
-	private static readonly SolidColorBrush ChapterHeaderBg = new(Color.Parse("#2A2D35"));
-	private static readonly SolidColorBrush ChapterHeaderFg = new(Color.Parse("#4FC3F7"));
-
-	private static Border CreateChapterHeader(string text) => new()
+	private static TextBlock CreateChapterHeader(string text) => new()
 	{
-		Background = ChapterHeaderBg,
-		CornerRadius = new CornerRadius(4),
-		Padding = new Thickness(12, 6),
-		Margin = new Thickness(0, 8, 0, 2),
-		Child = new TextBlock
-		{
-			Text = text,
-			FontSize = 15,
-			FontWeight = FontWeight.SemiBold,
-			Foreground = ChapterHeaderFg,
-		}
+		Text = text,
+		FontSize = 15,
+		FontWeight = FontWeight.SemiBold,
+		Margin = new Thickness(0, 8, 0, 2)
 	};
 
 	private static StackPanel CreateRow(string label, Control control)

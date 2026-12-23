@@ -402,7 +402,7 @@ public partial class MainWindow : Window
             FontSize = 12,
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
-            Theme = (Avalonia.Styling.ControlTheme)this.FindResource("AppButton")!
+            Theme = (Avalonia.Styling.ControlTheme)this.FindResource("AppPrimaryButton")!
         };
 
         var cancelBtn = new Button
@@ -444,7 +444,6 @@ public partial class MainWindow : Window
             Margin = new Avalonia.Thickness(20),
             Children =
             {
-                new TextBlock { Text = "Select two plans to compare:", FontSize = 14, Margin = new Avalonia.Thickness(0, 0, 0, 12) },
                 rowA,
                 rowB,
                 buttonPanel
@@ -459,8 +458,8 @@ public partial class MainWindow : Window
             MinWidth = 420,
             MinHeight = 220,
             Icon = this.Icon,
-            Background = new SolidColorBrush(Color.Parse("#1A1D23")),
-            Foreground = new SolidColorBrush(Color.Parse("#E4E6EB")),
+            Background = (IBrush)this.FindResource("BackgroundBrush")!,
+            Foreground = (IBrush)this.FindResource("ForegroundBrush")!,
             Content = content,
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };

@@ -44,7 +44,7 @@ public static class UnsavedChangesDialog
             Text = $"Do you want to save the changes you made to {tabLabel}?\n\nYour changes will be lost if you don't save them.",
             TextWrapping = TextWrapping.Wrap,
             FontSize = 13,
-            Foreground = new SolidColorBrush(Color.Parse("#E4E6EB")),
+            Foreground = (IBrush)owner.FindResource("ForegroundBrush")!,
             Margin = new Avalonia.Thickness(0, 0, 0, 16)
         };
 
@@ -62,12 +62,12 @@ public static class UnsavedChangesDialog
             MinWidth = 460,
             MinHeight = 220,
             Icon = owner.Icon,
-            Background = new SolidColorBrush(Color.Parse("#1A1D23")),
-            Foreground = new SolidColorBrush(Color.Parse("#E4E6EB")),
+            Background = (IBrush)owner.FindResource("BackgroundBrush")!,
+            Foreground = (IBrush)owner.FindResource("ForegroundBrush")!,
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
 
-        Button MakeButton(string caption, UnsavedChangesChoice answer)
+        Button MakeButton(string caption, UnsavedChangesChoice answer, string theme = "AppButton")
         {
             var button = new Button
             {
@@ -79,7 +79,7 @@ public static class UnsavedChangesDialog
                 Margin = new Avalonia.Thickness(8, 0, 0, 0),
                 HorizontalContentAlignment = HorizontalAlignment.Center,
                 VerticalContentAlignment = VerticalAlignment.Center,
-                Theme = (Avalonia.Styling.ControlTheme)owner.FindResource("AppButton")!
+                Theme = (Avalonia.Styling.ControlTheme)owner.FindResource(theme)!
             };
             button.Click += (_, _) => { choice = answer; dialog.Close(); };
             buttonPanel.Children.Add(button);
@@ -87,7 +87,7 @@ public static class UnsavedChangesDialog
         }
 
         // Enter saves and Escape cancels. Neither loses anything.
-        MakeButton("Save", UnsavedChangesChoice.Save).IsDefault = true;
+        MakeButton("Save", UnsavedChangesChoice.Save, "AppPrimaryButton").IsDefault = true;
         MakeButton("Don't Save", UnsavedChangesChoice.DontSave);
         MakeButton("Cancel", UnsavedChangesChoice.Cancel).IsCancel = true;
 

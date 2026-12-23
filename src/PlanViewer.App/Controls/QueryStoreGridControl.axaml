@@ -136,7 +136,7 @@
                         <StackPanel Spacing="2" VerticalAlignment="Center">
                             <Button x:Name="FetchButton" Content="Fetch" Click="Fetch_Click"
                                     Height="28" Padding="16,0" FontSize="12"
-                                    Theme="{StaticResource AppButton}"/>
+                                    Theme="{StaticResource AppPrimaryButton}"/>
                         </StackPanel>
                         <StackPanel Spacing="2" VerticalAlignment="Center">
                             <Button x:Name="ClearSearchButton" Content="Clear" Click="ClearSearch_Click"

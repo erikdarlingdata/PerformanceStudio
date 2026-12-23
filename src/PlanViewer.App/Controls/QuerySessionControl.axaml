@@ -90,15 +90,6 @@
                             <Style Selector="ComboBox">
                                 <Setter Property="Margin" Value="0,2,4,2"/>
                             </Style>
-                            <!-- Hairline group divider, replacing the old "|" glyphs. The gutters
-                                 are 3/6 rather than 4/8 because six dividers at the wider spacing
-                                 cost 18px of the row, and a hairline reads as a group break at
-                                 either number. -->
-                            <Style Selector="Border.separator">
-                                <Setter Property="Width" Value="1"/>
-                                <Setter Property="Margin" Value="3,3,6,3"/>
-                                <Setter Property="Background" Value="{DynamicResource BorderBrush}"/>
-                            </Style>
                         </StackPanel.Styles>
                         <Button x:Name="ConnectButton" Content="Connect" Click="Connect_Click"
                                 Height="28" Width="118" Padding="7,0" FontSize="12"

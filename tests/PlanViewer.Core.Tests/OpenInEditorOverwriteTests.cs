@@ -1,5 +1,6 @@
 using System.IO;
 using System.Linq;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -127,6 +128,8 @@ public class OpenInEditorOverwriteTests
                 Dispatcher.UIThread.RunJobs();
 
                 var prompt = Assert.Single(window.OwnedWindows);
+                // Replacing throws typed text away, so no button here is the filled one.
+                Assert.Same(Application.Current!.FindResource("AppButton"), PromptButton(prompt, "Replace").Theme);
                 PromptButton(prompt, "Replace").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Dispatcher.UIThread.RunJobs();
 
