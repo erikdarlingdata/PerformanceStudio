@@ -133,12 +133,12 @@
                                 <ComboBoxItem Content="Server" Tag="Server"/>
                             </ComboBox>
                         </StackPanel>
-                        <StackPanel Spacing="2" VerticalAlignment="Center">
+                        <!-- One group, so that Clear never wraps away from Fetch. Its spacing and Fetch's
+                             padding are what let both fit on the first line of a 1280 px window. -->
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                             <Button x:Name="FetchButton" Content="Fetch" Click="Fetch_Click"
-                                    Height="28" Padding="16,0" FontSize="12"
+                                    Height="28" Padding="14,0" FontSize="12"
                                     Theme="{StaticResource AppPrimaryButton}"/>
-                        </StackPanel>
-                        <StackPanel Spacing="2" VerticalAlignment="Center">
                             <Button x:Name="ClearSearchButton" Content="Clear" Click="ClearSearch_Click"
                                     Height="28" Padding="10,0" FontSize="12"
                                     Theme="{StaticResource AppButton}"/>
@@ -304,7 +304,7 @@
                 </ContextMenu>
             </DataGrid.ContextMenu>
             <DataGrid.Columns>
-                <DataGridTemplateColumn Header="" Width="150" IsVisible="True">
+                <DataGridTemplateColumn Header="" Width="130" IsVisible="True">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate x:DataType="local:QueryStoreRow">
                             <DockPanel Margin="{Binding IndentMargin}"
@@ -318,7 +318,8 @@
                                         VerticalAlignment="Stretch"
                                         VerticalContentAlignment="Center"
                                         Click="ExpandRow_Click"/>
-                                <!-- The group's own value is not repeated here: its column shows it. -->
+                                <!-- The group's own value is not repeated here: its column shows it, bold on
+                                     a top group row. -->
                                 <TextBlock Text="{Binding ChildNote}" DockPanel.Dock="Right"
                                            IsVisible="{Binding HasChildNote}"
                                            VerticalAlignment="Center"
@@ -326,6 +327,10 @@
                                            FontSize="10"
                                            Foreground="{DynamicResource ForegroundMutedBrush}"/>
                                 <TextBlock Text="{Binding TopPlanMark}"
+                                           IsVisible="{Binding IsTopPlan}"
+                                           HorizontalAlignment="Left"
+                                           ToolTip.Tip="Top plan of its group"
+                                           AutomationProperties.Name="Top plan of its group"
                                            VerticalAlignment="Center"
                                            Margin="4,0,0,0"
                                            Foreground="{DynamicResource ForegroundBrush}"/>
@@ -342,13 +347,25 @@
                 </DataGridTemplateColumn>
                 <DataGridTextColumn Header="QueryId" Binding="{ReflectionBinding QueryIdDisplay}" SortMemberPath="QueryId" Width="102"/>
                 <DataGridTextColumn Header="PlanId" Binding="{ReflectionBinding PlanIdDisplay}" SortMemberPath="PlanId" Width="92"/>
-                <DataGridTextColumn Header="Query Hash" Binding="{ReflectionBinding QueryHash}" SortMemberPath="QueryHash" Width="205"/>
+                <DataGridTemplateColumn Header="Query Hash" SortMemberPath="QueryHash" Width="205">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate x:DataType="local:QueryStoreRow">
+                            <!-- The margin is the one a text column gives its cells. -->
+                            <TextBlock Text="{Binding QueryHash}"
+                                       FontWeight="{Binding QueryHashWeight}"
+                                       Margin="12,0"
+                                       TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center"/>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
                 <DataGridTextColumn Header="Plan Hash" Binding="{ReflectionBinding QueryPlanHash}" SortMemberPath="QueryPlanHash" Width="205"/>
                 <DataGridTemplateColumn Header="Module" SortMemberPath="ModuleName" Width="140">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate x:DataType="local:QueryStoreRow">
                             <!-- The margin is the one a text column gives its cells. -->
                             <TextBlock Text="{Binding ModuleName}"
+                                       FontWeight="{Binding ModuleWeight}"
                                        Margin="12,0"
                                        TextTrimming="CharacterEllipsis"
                                        VerticalAlignment="Center"

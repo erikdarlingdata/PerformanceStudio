@@ -558,12 +558,11 @@ public class QueryStoreRow : INotifyPropertyChanged
     }
 
     /// <summary>Constructor for grouped parent/intermediate rows (aggregated, no single plan).</summary>
-    public QueryStoreRow(QueryStorePlan syntheticPlan, int indentLevel, string groupLabel, List<QueryStoreRow> children,
+    public QueryStoreRow(QueryStorePlan syntheticPlan, int indentLevel, List<QueryStoreRow> children,
         ServerUtcOffset serverOffset)
     {
         Plan = syntheticPlan;
         _indentLevel = indentLevel;
-        GroupLabel = groupLabel;
         Children = children;
         _serverOffset = serverOffset;
     }
@@ -579,9 +578,13 @@ public class QueryStoreRow : INotifyPropertyChanged
         set { _indentLevel = value; OnPropertyChanged(); }
     }
 
-    /// <summary>What names a grouped row (e.g. "0x1A2B3C" or "dbo.MyProc"). The row's own columns
-    /// show it, so no cell is bound to this.</summary>
-    public string GroupLabel { get; set; } = "";
+    /// <summary>On a top group row, what its group is grouped by. None on a child and in the flat list.</summary>
+    public QueryStoreGroupBy GroupedBy { get; init; }
+
+    /// <summary>A top group row's own value is bold in its column.</summary>
+    public FontWeight QueryHashWeight => GroupedBy == QueryStoreGroupBy.QueryHash ? FontWeight.Bold : FontWeight.Normal;
+
+    public FontWeight ModuleWeight => GroupedBy == QueryStoreGroupBy.Module ? FontWeight.Bold : FontWeight.Normal;
 
     /// <summary>Direct children of this group row.</summary>
     public List<QueryStoreRow> Children { get; set; } = new();

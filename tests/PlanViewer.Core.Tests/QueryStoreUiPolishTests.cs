@@ -124,6 +124,36 @@ public class QueryStoreUiPolishTests
         });
     }
 
+    /// <summary>Ticks closer than a minute must not print one time twice in a row.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    [InlineData(10)]
+    public void TheHistoryAxisRepeatsNoTimeInARangeOfMinutes(int minutes)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var history = new QueryStoreHistoryControl(connectionString: "", queryHash: "0xABC",
+                queryText: "select 1;", database: "master", serverOffset: new ServerUtcOffset());
+            var rows = Enumerable.Range(0, minutes + 1).Select(i => new QueryStoreHistoryRow
+            {
+                QueryPlanHash = "0x01",
+                IntervalStartUtc = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc).AddMinutes(i),
+                CountExecutions = 10,
+            }).ToList();
+            Set(history, "_historyData", rows);
+            Invoke(history, "UpdateChart");
+
+            var plot = history.FindControl<AvaPlot>("HistoryChart")!.Plot;
+            plot.RenderInMemory(1200, 500);
+            var ticks = plot.Axes.Bottom.TickGenerator.Ticks.Where(t => t.IsMajor).ToList();
+            Assert.True(ticks.Count > 1, $"{ticks.Count} ticks");
+
+            var seen = ticks.Select(t => (DateTime.FromOADate(t.Position).Date, Time: t.Label.Split('\n')[0])).ToList();
+            Assert.Equal(seen.Count, seen.Distinct().Count());
+        });
+    }
+
     private static void WithGrid(Action<QueryStoreGridControl, Window> body)
     {
         HeadlessUi.Run(() =>

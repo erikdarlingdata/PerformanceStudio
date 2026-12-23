@@ -67,7 +67,8 @@ public class QueryStoreGroupTotalsTests
             Assert.Equal(0.1, root.AvgMemSort, 9);
             Assert.Equal(Latest, root.Plan.LastExecutedUtc);
             Assert.Equal("Aborted", root.ExecutionTypeDesc);
-            Assert.Equal(mode == QueryStoreGroupBy.QueryHash ? "0xAA" : "dbo.busy", root.GroupLabel);
+            Assert.Equal(mode == QueryStoreGroupBy.QueryHash ? "0xAA" : "dbo.busy",
+                mode == QueryStoreGroupBy.QueryHash ? root.QueryHash : root.ModuleName);
         });
     }
 
@@ -305,7 +306,8 @@ public class QueryStoreGroupTotalsTests
             Assert.Equal(80, root.TotalMemSort);
             Assert.Equal(Latest, root.Plan.LastExecutedUtc);
             Assert.Equal("Aborted", root.ExecutionTypeDesc);
-            Assert.Equal(mode == QueryStoreGroupBy.QueryHash ? "0xAA" : "dbo.busy", root.GroupLabel);
+            Assert.Equal(mode == QueryStoreGroupBy.QueryHash ? "0xAA" : "dbo.busy",
+                mode == QueryStoreGroupBy.QueryHash ? root.QueryHash : root.ModuleName);
         });
     }
 
@@ -326,8 +328,8 @@ public class QueryStoreGroupTotalsTests
 
             var roots = Build(QueryStoreGroupBy.Module, grouped);
 
-            Assert.Equal(7, roots.Single(r => r.GroupLabel == "dbo.busy").ExecsSort);
-            Assert.Equal(9, roots.Single(r => r.GroupLabel == "dbo.Busy").ExecsSort);
+            Assert.Equal(7, roots.Single(r => r.ModuleName == "dbo.busy").ExecsSort);
+            Assert.Equal(9, roots.Single(r => r.ModuleName == "dbo.Busy").ExecsSort);
         });
     }
 
@@ -493,7 +495,7 @@ public class QueryStoreGroupTotalsTests
     }
 
     private static QueryStoreRow Group(int level, params QueryStoreRow[] children) =>
-        new(new QueryStorePlan(), level, "group", children.ToList(), new ServerUtcOffset());
+        new(new QueryStorePlan(), level, children.ToList(), new ServerUtcOffset());
 
     private static void Consolidate(
         QueryStoreRow root, IReadOnlyDictionary<long, double> planDurationsMs,

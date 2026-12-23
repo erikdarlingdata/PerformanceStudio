@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using ScottPlot;
 using ScottPlot.TickGenerators;
 
@@ -9,11 +10,14 @@ namespace PlanViewer.App.Controls;
 /// <summary>
 /// Date and time ticks that show the date once per day: under the first tick of each day, and the
 /// time alone under the others. ScottPlot's generator places the ticks. Its labels carry the date
-/// while it does, so the room it leaves for one is room for the longest.
+/// while it does, so the room it leaves for one is room for the longest. Times carry seconds when two
+/// ticks fall in the same minute, so that no time repeats within a day.
 /// </summary>
 internal sealed class DayOnceTickGenerator : IDateTimeTickGenerator
 {
-    private const string TimeAndDate = "HH:mm\nMM/dd";
+    private const string Minutes = "HH:mm";
+    private const string Seconds = "HH:mm:ss";
+    private const string Date = "\nMM/dd";
 
     private readonly CultureInfo _culture;
     private readonly DateTimeAutomatic _placed;
@@ -21,7 +25,7 @@ internal sealed class DayOnceTickGenerator : IDateTimeTickGenerator
     public DayOnceTickGenerator(CultureInfo culture)
     {
         _culture = culture;
-        _placed = new DateTimeAutomatic { LabelFormatter = at => at.ToString(TimeAndDate, culture) };
+        _placed = new DateTimeAutomatic();
     }
 
     public Tick[] Ticks { get; private set; } = [];
@@ -34,20 +38,46 @@ internal sealed class DayOnceTickGenerator : IDateTimeTickGenerator
 
     public void Regenerate(CoordinateRange range, Edge edge, PixelLength size, Paint paint, LabelStyle labelStyle)
     {
-        _placed.Regenerate(range, edge, size, paint, labelStyle);
-
-        // In time order, and only those in the range: the first of a day is the first one seen.
-        var placed = _placed.Ticks;
-        var ticks = new Tick[placed.Length];
-        DateTime? day = null;
-        for (var i = 0; i < placed.Length; i++)
+        var time = Minutes;
+        var placed = Place(time);
+        if (RepeatsATime(placed, time))
         {
-            var at = DateTime.FromOADate(placed[i].Position);
-            ticks[i] = new Tick(placed[i].Position, at.ToString(at.Date == day ? "HH:mm" : TimeAndDate, _culture), placed[i].IsMajor);
-            day = at.Date;
+            // Placed again: the ticks need room for the longer label.
+            time = Seconds;
+            placed = Place(time);
         }
 
-        Ticks = ticks;
+        // In time order, and only those in the range: the first of a day is the first one seen.
+        var ticks = new List<Tick>(placed.Length);
+        DateTime? day = null;
+        string? last = null;
+        foreach (var tick in placed)
+        {
+            var at = DateTime.FromOADate(tick.Position);
+            var text = at.ToString(time, _culture);
+            // Zoomed in to under a second, a tick with the time of the one before it is left out.
+            if (tick.IsMajor && at.Date == day && text == last) continue;
+            ticks.Add(new Tick(tick.Position, at.Date == day ? text : at.ToString(time + Date, _culture), tick.IsMajor));
+            if (!tick.IsMajor) continue;
+            day = at.Date;
+            last = text;
+        }
+
+        Ticks = ticks.ToArray();
+
+        Tick[] Place(string format)
+        {
+            _placed.LabelFormatter = at => at.ToString(format + Date, _culture);
+            _placed.Regenerate(range, edge, size, paint, labelStyle);
+            return _placed.Ticks;
+        }
+    }
+
+    private bool RepeatsATime(Tick[] placed, string format)
+    {
+        var seen = new HashSet<string>();
+        return placed.Where(t => t.IsMajor)
+            .Any(t => !seen.Add(DateTime.FromOADate(t.Position).ToString("yyyyMMdd" + format, _culture)));
     }
 
     public IEnumerable<double> ConvertToCoordinateSpace(IEnumerable<DateTime> dates) =>

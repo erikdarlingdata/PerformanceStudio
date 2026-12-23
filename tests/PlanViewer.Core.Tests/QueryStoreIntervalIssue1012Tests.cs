@@ -394,6 +394,20 @@ public class QueryStoreIntervalIssue1012Tests
         });
     }
 
+    /// <summary>Three equal buckets of 0.1 sum to a little over three times 0.1.</summary>
+    [Fact]
+    public void TheOverviewNamesTheAverageOfEqualBuckets()
+    {
+        WithOverview([Slice("alpha", 0, 60), Slice("alpha", 1, 60), Slice("alpha", 2, 60)],
+            [Wait("alpha", 0, 60, 0.1), Wait("alpha", 1, 60, 0.1), Wait("alpha", 2, 60, 0.1)], overview =>
+            {
+                Assert.Equal(3, Bars(overview).Count);
+                var labels = overview.FindControl<Canvas>("WaitStatsCanvas")!.Children.OfType<Border>()
+                    .Select(b => (b.Child as TextBlock)?.Text);
+                Assert.Contains(labels, t => t != null && t.StartsWith("avg: ", StringComparison.Ordinal));
+            });
+    }
+
     // ---- plumbing ------------------------------------------------------------------------------
 
     private sealed class NoCredentials : ICredentialService

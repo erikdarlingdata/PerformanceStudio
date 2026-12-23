@@ -205,17 +205,15 @@ public class QueryStoreOverviewLayoutTests
     }
 
     [Fact]
-    public void TheToolbarButtonAndTheViewSegmentGoByOneName()
+    public void TheViewSegmentIsTheOneOverviewControl()
     {
         HeadlessUi.Run(() =>
         {
             var session = new QuerySessionControl(new InMemoryCredentialService(), new ConnectionStore());
-            var button = session.FindControl<Button>("QueryStoreOverviewButton")!;
             var segment = session.FindControl<RadioButton>("OverviewViewSegment")!;
 
-            Assert.Equal("Overview", ((Control)button.Content!).GetLogicalDescendants().OfType<TextBlock>().Single().Text);
+            Assert.Null(session.FindControl<Button>("QueryStoreOverviewButton"));
             Assert.Equal("Overview", segment.Content);
-            Assert.Equal(Tip, ToolTip.GetTip(button));
             Assert.Equal(Tip, ToolTip.GetTip(segment));
         });
     }

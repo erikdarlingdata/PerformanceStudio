@@ -216,7 +216,6 @@ public partial class QuerySessionControl : UserControl
         Collapsible(FormatButton, Helpers.AppIcons.Format, "Format", FormatGroupSeparator);
         Collapsible(GetActualPlanButton, Helpers.AppIcons.RunRepro, "Run Repro");
         Collapsible(CopyReproButton, Helpers.AppIcons.CopyRepro, "Copy Repro", ReproGroupSeparator);
-        Collapsible(QueryStoreOverviewButton, Helpers.AppIcons.Overview, "Overview");
         Collapsible(QueryStoreButton, Helpers.AppIcons.QueryStore, "Query Store", QueryStoreGroupSeparator);
         Collapsible(ComparePlansButton, Helpers.AppIcons.Compare, "Compare Plans");
         Collapsible(RobotAdviceButton, Helpers.AppIcons.RobotAdvice, "Robot Advice");

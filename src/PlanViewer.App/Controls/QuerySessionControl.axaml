@@ -145,11 +145,6 @@
                                 Height="28" Padding="7,0" FontSize="12"
                                 Theme="{StaticResource AppButton}"
                                 ToolTip.Tip="Analyze top queries from Query Store"/>
-                        <Button x:Name="QueryStoreOverviewButton" Content="Overview"
-                                Click="QueryStoreOverview_Click"
-                                Height="28" Padding="7,0" FontSize="12"
-                                Theme="{StaticResource AppButton}"
-                                ToolTip.Tip="Query Store across all databases"/>
                         <Border x:Name="ReproGroupSeparator" Classes="separator"/>
                         <Button x:Name="CopyReproButton" Content="Copy Repro"
                                 Click="CopyRepro_Click"

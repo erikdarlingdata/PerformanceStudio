@@ -324,7 +324,7 @@ public class QueryStoreHistoryMenuAndLabelTests
             var leaf = new QueryStoreRow(
                 new QueryStorePlan { QueryId = 1, PlanId = 1, QueryHash = "0xAA", ModuleName = "dbo.p" },
                 new ServerUtcOffset());
-            var module = new QueryStoreRow(new QueryStorePlan { ModuleName = "dbo.p" }, 0, "dbo.p",
+            var module = new QueryStoreRow(new QueryStorePlan { ModuleName = "dbo.p" }, 0,
                 new List<QueryStoreRow> { leaf }, new ServerUtcOffset());
             var rows = (ObservableCollection<QueryStoreRow>)GetField(grid, "_filteredRows")!;
             rows.Add(module);

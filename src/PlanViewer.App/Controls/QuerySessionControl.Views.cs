@@ -94,15 +94,14 @@ public partial class QuerySessionControl : UserControl
     /// shows yesterday's numbers. The refresh keeps whatever range the user had chosen on the
     /// slicer, so asking for the view again cannot silently throw their window away.</para>
     ///
-    /// <para>Strict parity with the toolbar button this replaces for a session that has never
-    /// connected: the segment is always enabled and asks for a connection rather than sitting
+    /// <para>For a session that has never connected: the segment is always enabled and asks for a connection rather than sitting
     /// disabled behind an explanation nobody asked for, and cancelling that dialog leaves the user
     /// where they were.</para>
     /// </remarks>
     private async Task ShowOverviewAsync()
     {
-        /* Every way in here is fire-and-forget - two async void handlers (the segment and the
-           toolbar button) and a discarded task (Ctrl+2) - so an exception that escapes this method
+        /* Every way in here is fire-and-forget - an async void handler (the segment) and discarded
+           tasks (Ctrl+2, F5) - so an exception that escapes this method
            has nowhere to be caught: on the async void paths it takes the process with it. The catch
            inside covers the load, which is the part that talks to a server; this covers everything
            around it, where a failure is less likely and killing the app over it is worse. */
@@ -162,8 +161,8 @@ public partial class QuerySessionControl : UserControl
            its own). */
         var overview = _overviewView;
 
-        /* The toolbar's Overview button can re-enter here while a load is in flight (the
-           segment cannot re-fire, the button always can). The newer call cancels the older
+        /* Ctrl+2 can re-enter here while a load is in flight (the segment cannot re-fire,
+           the shortcut can). The newer call cancels the older
            load's token, but a cancelled LoadAsync swallows the cancellation and returns
            NORMALLY — so without this counter the superseded continuation would run and wipe
            the newer load's "Loading..." off the strip while it is still true. Only the newest
@@ -238,8 +237,7 @@ public partial class QuerySessionControl : UserControl
     /// <remarks>
     /// <para>The control asks its server what it supports once, at construction, and holds the
     /// answer for good — a wait-stats answer from the old server would be wrong about the new one
-    /// for the rest of the session, invisibly. Rebuilding also matches what the toolbar button
-    /// always did, which was a fresh control per click.</para>
+    /// for the rest of the session, invisibly.</para>
     ///
     /// <para>Only reconnecting invalidates it. Changing the database picker does not: the Overview
     /// is master-scoped and looks at every database on the server, so the session's current

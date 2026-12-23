@@ -98,7 +98,6 @@ public class ToolbarOverflowTests
         ("FormatButton", "Format"),
         ("GetActualPlanButton", "Run Repro"),
         ("CopyReproButton", "Copy Repro"),
-        ("QueryStoreOverviewButton", "Overview"),
         ("QueryStoreButton", "Query Store"),
         ("ComparePlansButton", "Compare Plans"),
         ("RobotAdviceButton", "Robot Advice"),
@@ -166,7 +165,7 @@ public class ToolbarOverflowTests
                    why it stays an exact collection and never becomes a count or a containment
                    check. (The X comparison below skips invisible buttons, so it would not catch
                    a stayer leaving — it pins that the survivors did not shift.) */
-                Assert.Equal(new[] { "Overview", "Copy Repro", "Run Repro", "Format" },
+                Assert.Equal(new[] { "Copy Repro", "Run Repro", "Format" },
                     MenuHeaders(session.Overflow));
                 Assert.False(format.IsVisible);
 
@@ -785,7 +784,7 @@ public class ToolbarOverflowTests
                 Settle(window, session.Overflow, viewer.Overflow);
 
                 Assert.Equal(planRevisions, viewer.Overflow.Revisions);
-                Assert.Equal(new[] { "Overview", "Copy Repro", "Run Repro", "Format" },
+                Assert.Equal(new[] { "Copy Repro", "Run Repro", "Format" },
                     MenuHeaders(session.Overflow));
             }
             finally

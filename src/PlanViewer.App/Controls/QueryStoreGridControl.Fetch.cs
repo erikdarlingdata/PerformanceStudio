@@ -608,8 +608,7 @@ public partial class QueryStoreGridControl : UserControl
                     foreach (var leaf in leaves)
                     {
                         var leafPlan = GroupedRowToPlan(leaf);
-                        leafChildren.Add(new QueryStoreRow(leafPlan, 2,
-                            $"Q:{leaf.QueryId} P:{leaf.PlanId}", new List<QueryStoreRow>(), _serverOffset)
+                        leafChildren.Add(new QueryStoreRow(leafPlan, 2, new List<QueryStoreRow>(), _serverOffset)
                         {
                             IsTopPlan = leaf.IsTopRepresentative,
                         });
@@ -623,7 +622,7 @@ public partial class QueryStoreGridControl : UserControl
                     var topLeafForMid = leaves.FirstOrDefault(l => l.IsTopRepresentative) ?? leaves.FirstOrDefault();
                     if (topLeafForMid != null && !string.IsNullOrEmpty(topLeafForMid.QueryText))
                         midPlan.QueryText = topLeafForMid.QueryText;
-                    midChildren.Add(new QueryStoreRow(midPlan, 1, mid.QueryPlanHash, leafChildren, _serverOffset)
+                    midChildren.Add(new QueryStoreRow(midPlan, 1, leafChildren, _serverOffset)
                     {
                         ChildTotal = mid.PlanCount,
                         PlanIdsBehindTotals = plansOfChild[(mid.ModuleName, mid.QueryHash, mid.QueryPlanHash)].ToList(),
@@ -645,8 +644,9 @@ public partial class QueryStoreGridControl : UserControl
                     ?? grouped.LeafRows.FirstOrDefault(l => l.QueryHash == qhKey && !string.IsNullOrEmpty(l.QueryText));
                 if (topLeafForRoot != null)
                     aggPlan.QueryText = topLeafForRoot.QueryText;
-                roots.Add(new QueryStoreRow(aggPlan, 0, qhKey, midChildren, _serverOffset)
+                roots.Add(new QueryStoreRow(aggPlan, 0, midChildren, _serverOffset)
                 {
+                    GroupedBy = QueryStoreGroupBy.QueryHash,
                     ChildTotal = intermediateRows.Max(r => r.GroupChildCount),
                     PlanIdsBehindTotals = plansOfGroup[qhKey].ToList(),
                 });
@@ -676,8 +676,7 @@ public partial class QueryStoreGridControl : UserControl
                     foreach (var leaf in leaves)
                     {
                         var leafPlan = GroupedRowToPlan(leaf);
-                        leafChildren.Add(new QueryStoreRow(leafPlan, 2,
-                            $"Q:{leaf.QueryId} P:{leaf.PlanId}", new List<QueryStoreRow>(), _serverOffset)
+                        leafChildren.Add(new QueryStoreRow(leafPlan, 2, new List<QueryStoreRow>(), _serverOffset)
                         {
                             IsTopPlan = leaf.IsTopRepresentative,
                         });
@@ -691,7 +690,7 @@ public partial class QueryStoreGridControl : UserControl
                     var topLeafForMid = leaves.FirstOrDefault(l => l.IsTopRepresentative) ?? leaves.FirstOrDefault();
                     if (topLeafForMid != null && !string.IsNullOrEmpty(topLeafForMid.QueryText))
                         midPlan.QueryText = topLeafForMid.QueryText;
-                    midChildren.Add(new QueryStoreRow(midPlan, 1, mid.QueryHash, leafChildren, _serverOffset)
+                    midChildren.Add(new QueryStoreRow(midPlan, 1, leafChildren, _serverOffset)
                     {
                         ChildTotal = mid.PlanCount,
                         PlanIdsBehindTotals = plansOfChild[(mid.ModuleName, mid.QueryHash, mid.QueryPlanHash)].ToList(),
@@ -712,8 +711,9 @@ public partial class QueryStoreGridControl : UserControl
                     ?? grouped.LeafRows.FirstOrDefault(l => l.ModuleName == modKey && !string.IsNullOrEmpty(l.QueryText));
                 if (topLeafForRoot != null)
                     aggPlan.QueryText = topLeafForRoot.QueryText;
-                roots.Add(new QueryStoreRow(aggPlan, 0, modKey, midChildren, _serverOffset)
+                roots.Add(new QueryStoreRow(aggPlan, 0, midChildren, _serverOffset)
                 {
+                    GroupedBy = QueryStoreGroupBy.Module,
                     ChildTotal = intermediateRows.Max(r => r.GroupChildCount),
                     PlanIdsBehindTotals = plansOfGroup[modKey].ToList(),
                 });

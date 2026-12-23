@@ -31,7 +31,7 @@ public class SessionToolbarLayoutTests
     private static readonly string[] SlotNames =
     {
         "ExecuteButton", "ExecuteEstButton", "HumanAdviceButton", "RobotAdviceButton",
-        "ComparePlansButton", "QueryStoreButton", "QueryStoreOverviewButton", "CopyReproButton",
+        "ComparePlansButton", "QueryStoreButton", "CopyReproButton",
         "GetActualPlanButton", "FormatButton"
     };
 

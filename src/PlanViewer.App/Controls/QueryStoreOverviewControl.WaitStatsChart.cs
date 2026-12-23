@@ -219,8 +219,9 @@ public partial class QueryStoreOverviewControl : UserControl
         // ── Horizontal dashed average line ─────────────────────────────────
         if (bucketsWithData > 0)
         {
-            var avgWait = totalWaitSum / bucketsWithData;
-            if (avgWait > 0 && avgWait <= maxTotal)
+            // Held to the largest bucket: the average of equal ones can be a rounding step above it.
+            var avgWait = Math.Min(totalWaitSum / bucketsWithData, maxTotal);
+            if (avgWait > 0)
             {
                 var avgY = paddingTop + chartH - (avgWait / maxTotal) * chartH;
                 var avgLine = new Line
