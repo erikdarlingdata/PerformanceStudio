@@ -136,6 +136,16 @@ public static class ReproScriptBuilder
             warnings.Add($"Variables in query without values: {string.Join(", ", unresolvedVars)}. These may be local variables: fill in values before executing.");
         }
 
+        /* The first statement of a cached module plan carries the module's header, and SQL Server runs that as the
+           definition it is. Its parameters are not in the script, so they are named here. */
+        var opensWithHeader = ExternalVariables.OpensWithModuleHeader(cleanedQuery);
+        if (opensWithHeader)
+        {
+            var headerNames = ExternalVariables.HeaderDeclaredNames(cleanedQuery);
+            var declare = headerNames.Count > 0 ? $" and declare {string.Join(", ", headerNames)} with values" : "";
+            warnings.Add($"The query text starts with a procedure, function or trigger header. This script creates or changes that object and does not run the statement. To run the statement, remove the header{declare}.");
+        }
+
         /* Header comment. Every value in it goes through CommentSafe: the database name
            comes off plan XML, and a crafted one must not be able to end the comment early. */
         sb.AppendLine("/*");
@@ -180,7 +190,7 @@ public static class ReproScriptBuilder
             {
                 sb.AppendLine("/* No parameter values found in the plan */");
             }
-            else if (droppedCount > 0 || conflictingNames.Count > 0)
+            else if (droppedCount > 0 || conflictingNames.Count > 0 || opensWithHeader)
             {
                 sb.AppendLine("/* No parameters declared: see the warnings above */");
             }

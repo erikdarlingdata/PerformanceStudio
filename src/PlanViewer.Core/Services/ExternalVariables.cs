@@ -207,6 +207,40 @@ internal static class ExternalVariables
             or TSqlTokenType.Raiserror or TSqlTokenType.Return or TSqlTokenType.Create
             or TSqlTokenType.Alter or TSqlTokenType.Drop or TSqlTokenType.Fetch;
 
+    /// <summary>True when <paramref name="text"/> opens with a procedure, function or trigger header, as the first
+    /// statement of a cached module plan does.</summary>
+    public static bool OpensWithModuleHeader(string text) => IsModuleDefinition(Tokenize(text));
+
+    /// <summary>
+    /// The names that a procedure or function header at the start of <paramref name="text"/> declares. The header ends at
+    /// the AS after its list, for a function also at BEGIN or RETURN, or where the text is cut off.
+    /// </summary>
+    public static List<string> HeaderDeclaredNames(string text)
+    {
+        var names = new List<string>();
+        var tokens = Tokenize(text);
+        if (!IsModuleDefinition(tokens))
+            return names;
+
+        var parentheses = 0;
+        for (var i = 2; i < tokens.Count; i++)
+        {
+            var type = tokens[i].TokenType;
+            if (type == TSqlTokenType.Variable)
+                names.Add(tokens[i].Text);
+            else if (type == TSqlTokenType.LeftParenthesis)
+                parentheses++;
+            else if (type == TSqlTokenType.RightParenthesis)
+                parentheses--;
+            else if (parentheses == 0
+                && (type is TSqlTokenType.Begin or TSqlTokenType.Return
+                    || (type == TSqlTokenType.As && tokens[i - 1].TokenType != TSqlTokenType.Variable))) // not "@a AS int"
+                break;
+        }
+
+        return names;
+    }
+
     private static bool IsModuleDefinition(List<TSqlParserToken> tokens)
     {
         if (tokens.Count < 2 || tokens[0].TokenType is not (TSqlTokenType.Create or TSqlTokenType.Alter))

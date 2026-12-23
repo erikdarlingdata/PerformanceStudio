@@ -328,10 +328,10 @@ public class PlanViewerIssue918Tests
         var statement = new PlanStatement { StatementText = "SELECT @a" };
         var read = typeof(PlanViewerControl).GetMethod("UnresolvedVariables", Members)!;
 
-        var first = (List<string>)read.Invoke(null, new object[] { statement })!;
-        var second = (List<string>)read.Invoke(null, new object[] { statement })!;
+        var first = read.Invoke(null, new object[] { statement })!;
+        var second = read.Invoke(null, new object[] { statement })!;
 
-        Assert.Equal("@a", Assert.Single(first));
+        Assert.Equal("@a", Assert.Single((List<string>)first.GetType().GetProperty("LocalVariables")!.GetValue(first)!));
         Assert.Same(first, second);
     }
 

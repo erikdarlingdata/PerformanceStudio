@@ -34,14 +34,16 @@ public partial class PlanViewerControl : UserControl
         if (parameters.Count == 0)
         {
             ParametersHeader.Text = "Parameters";
-            var localVars = UnresolvedVariables(statement);
-            // With no parameters, local variables are the only thing the card has to say.
-            ParametersCard.IsVisible = localVars.Count > 0;
-            if (localVars.Count > 0)
+            var (names, localVars) = UnresolvedVariables(statement);
+            // A cached or an estimated plan writes no parameter list at all when every value is UNKNOWN.
+            var givenUnknown = names.Where(GivenUnknown).ToList();
+            var unexplained = localVars.Where(n => !GivenUnknown(n)).ToList();
+            // With no parameters, these names are the only thing the card has to say.
+            ParametersCard.IsVisible = givenUnknown.Count > 0 || unexplained.Count > 0;
+            if (ParametersCard.IsVisible)
             {
-                // A cached or an estimated plan writes no parameter list at all when every value is UNKNOWN.
-                AddOptimizeForUnknownNote(allUnknown, localVars.Where(GivenUnknown).ToList());
-                var unexplained = localVars.Where(n => !GivenUnknown(n)).ToList();
+                if (givenUnknown.Count > 0)
+                    AddOptimizeForUnknownNote(allUnknown, givenUnknown);
                 if (unexplained.Count > 0)
                 {
                     AddParameterAnnotation(
@@ -185,7 +187,7 @@ public partial class PlanViewerControl : UserControl
             }
         }
 
-        var unresolved = UnresolvedVariables(statement);
+        var unresolved = UnresolvedVariables(statement).LocalVariables;
         if (unresolved.Count > 0)
         {
             AddParameterAnnotation(
@@ -340,11 +342,22 @@ public partial class PlanViewerControl : UserControl
 
     /* The scan below reads the whole statement on the UI thread, so a statement is scanned once and not on every time it
        is drawn (#929). Its text, parameters and operators do not change once the plan has loaded. */
-    private static readonly ConditionalWeakTable<PlanStatement, List<string>> UnresolvedByStatement = new();
+    private static readonly ConditionalWeakTable<PlanStatement, UnresolvedNames> UnresolvedByStatement = new();
 
-    private static List<string> UnresolvedVariables(PlanStatement statement) =>
-        UnresolvedByStatement.GetValue(statement,
-            s => FindUnresolvedVariables(s.StatementText, s.Parameters, s.RootNode));
+    /// <summary>The names a statement reads that its parameter list does not hold.</summary>
+    /// <param name="All">Every one.</param>
+    /// <param name="LocalVariables">Those that no procedure or function header in the statement's text declares.</param>
+    private sealed record UnresolvedNames(List<string> All, List<string> LocalVariables);
+
+    private static UnresolvedNames UnresolvedVariables(PlanStatement statement) =>
+        UnresolvedByStatement.GetValue(statement, s =>
+        {
+            var all = FindUnresolvedVariables(s.StatementText, s.Parameters, s.RootNode);
+            // The first statement of a cached procedure plan carries the header, and its names are parameters.
+            return new UnresolvedNames(all, all.Count == 0
+                ? all
+                : all.Except(ExternalVariables.HeaderDeclaredNames(s.StatementText), StringComparer.OrdinalIgnoreCase).ToList());
+        });
 
     private static List<string> FindUnresolvedVariables(string queryText, List<PlanParameter> parameters,
         PlanNode? rootNode = null)
