@@ -59,6 +59,13 @@ public class MainButtonTests
             Assert.Equal(Token("AccentBrush"), Ground());
             TextCanBeRead();
 
+            // The keyboard's ring is not the ground's colour, and lighting it moves nothing.
+            var width = button.Bounds.Width;
+            button.Focus(NavigationMethod.Tab);
+            Settle();
+            Assert.Equal(Token("ForegroundBrush"), ((ISolidColorBrush)border.BorderBrush!).Color);
+            Assert.Equal(width, button.Bounds.Width);
+
             var middle = button.TranslatePoint(
                 new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), window)!.Value;
             window.MouseMove(middle);
@@ -75,12 +82,6 @@ public class MainButtonTests
             window.MouseUp(middle, MouseButton.Left);
             window.MouseMove(new Point(290, 190));
             Settle();
-
-            var width = button.Bounds.Width;
-            button.Focus(NavigationMethod.Tab);
-            Settle();
-            Assert.Equal(Token("ForegroundBrush"), ((ISolidColorBrush)border.BorderBrush!).Color);
-            Assert.Equal(width, button.Bounds.Width);
 
             button.IsEnabled = false;
             Settle();
@@ -142,7 +143,7 @@ public class MainButtonTests
     });
 
     [Fact]
-    public void BothCompareplansPickersFillCompareAndSayNothingTheTitleSays() => HeadlessUi.Run(() =>
+    public void BothComparePlansPickersFillCompareAndSayNothingTheTitleSays() => HeadlessUi.Run(() =>
     {
         var (window, session) = SessionHarness.NewSession();
         try
@@ -175,7 +176,8 @@ public class MainButtonTests
         }
         finally
         {
-            window.Close();
+            // The plan files are in the saved tab list, and the next test's window would reopen them.
+            ChromeTestCleanup.PutAway(window);
         }
     });
 
@@ -193,7 +195,7 @@ public class MainButtonTests
         }
         finally
         {
-            window.Close();
+            ChromeTestCleanup.PutAway(window);
         }
     });
 
@@ -216,7 +218,8 @@ public class MainButtonTests
             // One panel and one left edge: no bar with a ground and a padding of its own.
             Assert.Same(description.Parent, heading.Parent);
             Assert.Equal(description.Bounds.X, heading.Bounds.X);
-            Assert.Equal(Token("ForegroundBrush"), ((ISolidColorBrush)heading.Foreground!).Color);
+            Assert.Equal(
+                ((ISolidColorBrush)description.Foreground!).Color, ((ISolidColorBrush)heading.Foreground!).Color);
         }
         finally
         {
