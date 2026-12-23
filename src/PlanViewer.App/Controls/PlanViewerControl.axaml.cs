@@ -102,7 +102,7 @@ public partial class PlanViewerControl : UserControl
     private static readonly SolidColorBrush TooltipFgBrush = new(Color.FromRgb(0xE4, 0xE6, 0xEB));
     private static readonly SolidColorBrush EdgeBrush = new(Color.FromRgb(0x6B, 0x72, 0x80));
     private static readonly SolidColorBrush SectionHeaderBrush =
-        Services.AdviceContentBuilder.FromTheme("InsightWaitsBrush", "#4FA3FF");
+        Services.AdviceContentBuilder.FromTheme("SectionHeaderBrush", "#4FA3FF");
     private static readonly SolidColorBrush PropSeparatorBrush =
         Services.AdviceContentBuilder.FromTheme("DividerBrush", "#2A2D35");
     private static readonly SolidColorBrush OrangeRedBrush = new(Colors.OrangeRed);

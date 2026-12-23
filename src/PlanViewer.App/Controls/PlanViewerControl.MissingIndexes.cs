@@ -23,7 +23,7 @@ public partial class PlanViewerControl : UserControl
 
         if (indexes.Count > 0)
         {
-            MissingIndexHeader.Text = $"Missing Index Suggestions ({indexes.Count})";
+            MissingIndexHeader.Text = $"Missing Indexes ({indexes.Count})";
 
             var textBrush = FindBrushResource("ForegroundBrush");
             var impactBrush = FindBrushResource("WarningBrush");
@@ -33,17 +33,18 @@ public partial class PlanViewerControl : UserControl
             {
                 var itemPanel = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
 
-                var headerRow = new StackPanel { Orientation = Orientation.Horizontal };
+                var headerRow = new WrapPanel();
                 headerRow.Children.Add(new TextBlock
                 {
                     Text = mi.Table,
                     FontWeight = FontWeight.SemiBold,
                     Foreground = textBrush,
-                    FontSize = 12
+                    FontSize = 12,
+                    Margin = new Thickness(0, 0, 12, 0)
                 });
                 headerRow.Children.Add(new TextBlock
                 {
-                    Text = $" \u2014 Impact: ",
+                    Text = "Impact ",
                     Foreground = textBrush,
                     FontSize = 12
                 });

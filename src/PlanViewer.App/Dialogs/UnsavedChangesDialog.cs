@@ -58,9 +58,7 @@ public static class UnsavedChangesDialog
         {
             Title = "Unsaved Changes",
             Width = 460,
-            Height = 220,
             MinWidth = 460,
-            MinHeight = 220,
             Icon = owner.Icon,
             Background = (IBrush)owner.FindResource("BackgroundBrush")!,
             Foreground = (IBrush)owner.FindResource("ForegroundBrush")!,
@@ -97,6 +95,7 @@ public static class UnsavedChangesDialog
             Children = { messageText, buttonPanel }
         };
 
+        DialogHeight.FitContent(dialog);
         await dialog.ShowDialog(owner);
         return choice;
     }

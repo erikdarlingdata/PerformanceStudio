@@ -4,6 +4,8 @@ using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
+using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Threading; // Dispatcher.UIThread.RunJobs, see HeadlessUi's class doc for why
@@ -19,7 +21,8 @@ namespace PlanViewer.Core.Tests;
 
 /// <summary>
 /// Every number box shows its longest value whole, in the app's own font, and Indentation Size
-/// shows its number while its note of the limits is up, in a row that keeps its height.
+/// sits centred in its row and shows its number while its note of the limits is up, in a row that
+/// keeps its height.
 /// </summary>
 [Collection("SettingsFileStore serial")]
 public class NumberBoxWidthTests
@@ -97,28 +100,41 @@ public class NumberBoxWidthTests
         WithSettings(2, width, height, window =>
         {
             var box = window.GetVisualDescendants().OfType<NumericUpDown>().Single();
-            var note = box.GetLogicalParent()!.GetLogicalChildren().OfType<Panel>().Single()
-                .Children.OfType<TextBlock>().Single();
             var row = box.FindAncestorOfType<DataGridRow>()!;
             var height = row.Bounds.Height;
+            // No line is kept for the note: the box is in the middle of its row.
+            var middle = box.TranslatePoint(new Point(0, box.Bounds.Height / 2), row)!.Value.Y;
+            Assert.InRange(middle, height / 2 - 1.5, height / 2 + 1.5);
+            Assert.Null(ToolTip.GetTip(box));
             var text = box.GetVisualDescendants().OfType<TextBox>().Single();
             Assert.True(text.Focus());
             Settle(window);
 
             text.Text = "999";
             Settle(window);
+            var note = (TextBlock)((ToolTip)ToolTip.GetTip(box)!).Content!;
+            Assert.True(ToolTip.GetIsOpen(box));
             Assert.True(note.IsVisible);
+            Assert.Same(box.FindResource("ErrorBrush"), box.BorderBrush);
             Assert.Equal(height, row.Bounds.Height);
             AssertShowsWhole(box, "while typing");
             AssertNoteWhole(box, note);
 
             Assert.True(window.FindControl<Button>("CancelButton")!.Focus());
             Settle(window);
+            Assert.True(ToolTip.GetIsOpen(box));
             Assert.True(note.IsVisible);
             Assert.Equal("16", box.Text);
             Assert.Equal(height, row.Bounds.Height);
             AssertShowsWhole(box, "after leaving");
             AssertNoteWhole(box, note);
+
+            // A click elsewhere takes the floating note down, and the red border stays.
+            window.MouseDown(new Point(2, 2), MouseButton.Left);
+            window.MouseUp(new Point(2, 2), MouseButton.Left);
+            Settle(window);
+            Assert.False(ToolTip.GetIsOpen(box));
+            Assert.Same(box.FindResource("ErrorBrush"), box.BorderBrush);
         });
     }
 

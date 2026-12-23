@@ -454,15 +454,15 @@ public partial class MainWindow : Window
         {
             Title = "Compare Plans",
             Width = 520,
-            Height = 220,
             MinWidth = 420,
-            MinHeight = 220,
             Icon = this.Icon,
             Background = (IBrush)this.FindResource("BackgroundBrush")!,
             Foreground = (IBrush)this.FindResource("ForegroundBrush")!,
             Content = content,
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
+
+        Dialogs.DialogHeight.FitContent(dialog);
 
         compareBtn.Click += (_, _) =>
         {

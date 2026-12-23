@@ -925,7 +925,7 @@ internal partial class SettingsWindow : Window
 		return panel;
 	}
 
-	private static DockPanel CreateFormatNumberBox(FormatOptionRow row, int min, int max)
+	private static NumericUpDown CreateFormatNumberBox(FormatOptionRow row, int min, int max)
 	{
 		var box = CreateNumericUpDown(int.TryParse(row.CurrentValue, out var start) ? start : min, min, max);
 		box.Width = double.NaN;
@@ -933,13 +933,33 @@ internal partial class SettingsWindow : Window
 		box.HorizontalAlignment = HorizontalAlignment.Stretch;
 		box.Margin = new Thickness(4, 0);
 		AutomationProperties.SetName(box, row.Name);
+		box.VerticalAlignment = VerticalAlignment.Center;
 		var note = OnNumberChanged(box, value => row.CurrentValue = value.ToString());
-		note.HorizontalAlignment = HorizontalAlignment.Left;
-		// Under the box: beside it, the note took the room that the number needs. The line is there
-		// without the note too: a row that grew as the box was left moved the rows below it away
-		// from under the click that left it.
-		var noteLine = new Panel { MinHeight = 16, Children = { note } };
-		DockPanel.SetDock(noteLine, Dock.Bottom);
+		note.Margin = default;
+
+		// The note is the box's tooltip, opened while it has something to say, and the box takes a red
+		// border with it. A line in the cell for it held the box off the row's centre; beside the box it
+		// took the room that the number needs; and a row that grew as the box was left moved the rows
+		// below it away from under the click that left it.
+		var tip = new ToolTip { Content = note };
+		ToolTip.SetPlacement(box, PlacementMode.Bottom);
+		ToolTip.SetVerticalOffset(box, 2);
+		note.PropertyChanged += (_, e) =>
+		{
+			if (e.Property != Visual.IsVisibleProperty) return;
+			var say = note.IsVisible;
+			ToolTip.SetTip(box, say ? tip : null);
+			ToolTip.SetIsOpen(box, say);
+			AutomationProperties.SetHelpText(box, say ? note.Text : null);
+			if (say)
+				box.BorderBrush = (IBrush)box.FindResource("ErrorBrush")!;
+			else
+				box.ClearValue(NumericUpDown.BorderBrushProperty);
+		};
+		// The tooltip floats over the window: a click anywhere, or leaving the window, takes it down.
+		TopLevel? top = null;
+		void Press(object? sender, PointerPressedEventArgs e) => ToolTip.SetIsOpen(box, false);
+		void Deactivate(object? sender, EventArgs e) => ToolTip.SetIsOpen(box, false);
 
 		// Revert Format to Defaults sets the row, so the box follows it.
 		void Follow(object? sender, PropertyChangedEventArgs e)
@@ -948,9 +968,21 @@ internal partial class SettingsWindow : Window
 				box.Value = value;
 		}
 
-		box.AttachedToVisualTree += (_, _) => row.PropertyChanged += Follow;
-		box.DetachedFromVisualTree += (_, _) => row.PropertyChanged -= Follow;
-		return new DockPanel { Children = { noteLine, box } };
+		box.AttachedToVisualTree += (_, _) =>
+		{
+			row.PropertyChanged += Follow;
+			top = TopLevel.GetTopLevel(box);
+			top?.AddHandler(InputElement.PointerPressedEvent, Press, RoutingStrategies.Tunnel, handledEventsToo: true);
+			if (top is Window window) window.Deactivated += Deactivate;
+		};
+		box.DetachedFromVisualTree += (_, _) =>
+		{
+			row.PropertyChanged -= Follow;
+			ToolTip.SetIsOpen(box, false);
+			top?.RemoveHandler(InputElement.PointerPressedEvent, Press);
+			if (top is Window window) window.Deactivated -= Deactivate;
+		};
+		return box;
 	}
 
 	private static string SplitPascalCase(string name)

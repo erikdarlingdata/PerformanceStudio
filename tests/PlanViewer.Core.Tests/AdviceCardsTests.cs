@@ -816,6 +816,50 @@ public class AdviceCardsTests
     // Helpers
     // ---------------------------------------------------------------
 
+    [Fact]
+    public void AClosedCardsPreviewSkipsTheSeparatorsInFrontOfTheStatement()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var panel = Show(Of(
+                new StatementResult { StatementText = ";\r\n\r\n    /* a scan */\r\n    SELECT 1", EstimatedCost = 1 },
+                new StatementResult { StatementText = " ;\n;\n", EstimatedCost = 1 }));
+            var expanders = Expanders(panel);
+
+            Assert.Contains("/* a scan */", Texts((Control)expanders[0].Header!));
+            Assert.Equal(["Statement 2", "cost 1"],
+                Texts((Control)expanders[1].Header!).Select(t => t.Split('.')[0]).ToList());
+        });
+    }
+
+    [Fact]
+    public void ACardsTitleHasTheSameRoomAboveItAsItsLastLineHasBelow()
+    {
+        var result = Analyze("exec_stored_procedure_plan.sqlplan");
+
+        HeadlessUi.Run(() =>
+        {
+            var expanders = Expanders(Show(AdviceContentBuilder.Build("", result)));
+            Assert.DoesNotContain(HeaderTexts(Show(AdviceContentBuilder.Build("", result))), t => t == ";");
+
+            foreach (var expander in expanders)
+            {
+                var header = (StackPanel)expander.Header!;
+                var button = header.FindAncestorOfType<Avalonia.Controls.Primitives.ToggleButton>()!;
+                var title = header.Children[0];
+                // The last thing drawn: the preview, else the last chips, without the room under them.
+                Control last = header.Children[^1];
+                if (last is WrapPanel chips)
+                    last = chips.Children[^1];
+
+                var above = title.TranslatePoint(default, button)!.Value.Y;
+                var below = button.Bounds.Height - last.TranslatePoint(new Point(0, last.Bounds.Height), button)!.Value.Y;
+                Assert.True(above >= 6, $"{((SelectableTextBlock)title).Text}: {above:0.#} above");
+                Assert.InRange(below - above, -1.5, 1.5);
+            }
+        });
+    }
+
     private static AnalysisResult Analyze(string planFile) =>
         ResultMapper.Map(PlanTestHelper.LoadAndAnalyze(planFile), planFile);
 

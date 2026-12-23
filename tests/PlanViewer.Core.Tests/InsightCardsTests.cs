@@ -330,6 +330,35 @@ public class InsightCardsTests
         });
     }
 
+    [Fact]
+    public void TheMissingIndexCard_HasAWholeTitle_AndNoDashAfterTheTable()
+    {
+        HeadlessUi.Run(() =>
+        {
+            // Narrow enough that the card is at its minimum width.
+            var viewer = new PlanViewerControl();
+            Assert.True(viewer.LoadPlan(Plan(Statement(1, true, true, true)), "plan"), viewer.LastLoadError);
+            var window = new Window
+            {
+                Content = viewer, Width = 700, Height = 900,
+                FontFamily = new FontFamily("avares://Avalonia.Fonts.Inter/Assets#Inter"),
+            };
+            window.Show();
+            Settle(window);
+            Named<Expander>(viewer, "InsightsExpander").IsExpanded = true;
+            Settle(window);
+
+            var title = Named<TextBlock>(viewer, "MissingIndexHeader");
+            Assert.Equal("Missing Indexes (1)", title.Text);
+            Assert.DoesNotContain(title.TextLayout.TextLines, line => line.HasCollapsed);
+
+            var line = Named<StackPanel>(viewer, "MissingIndexContent").GetLogicalDescendants()
+                .OfType<TextBlock>().Select(t => t.Text).Take(3).ToList();
+            Assert.Equal(["[t]", "Impact ", "50.0%"], line);
+            window.Close();
+        });
+    }
+
     private static string Bare(int id) => Statement(id, false, false, false);
 
     private static string Rich(int id) => Statement(id, true, true, true);

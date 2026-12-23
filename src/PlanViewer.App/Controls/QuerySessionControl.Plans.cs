@@ -612,15 +612,15 @@ public partial class QuerySessionControl : UserControl
         {
             Title = "Compare Plans",
             Width = 520,
-            Height = 220,
             MinWidth = 380,
-            MinHeight = 220,
             Icon = GetParentWindow().Icon,
             Background = BackgroundToken,
             Foreground = ForegroundToken,
             Content = content,
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
+
+        DialogHeight.FitContent(dialog);
 
         compareBtn.Click += (_, _) =>
         {
