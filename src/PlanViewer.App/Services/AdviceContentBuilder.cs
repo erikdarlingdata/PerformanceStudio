@@ -19,7 +19,7 @@ internal static partial class AdviceContentBuilder
 {
     /* Colours resolve from the design tokens (DarkTheme.axaml), so this window cannot drift from
        the app. The fallbacks match the tokens byte for byte. */
-    private static SolidColorBrush FromTheme(string key, string fallbackHex) =>
+    internal static SolidColorBrush FromTheme(string key, string fallbackHex) =>
         Avalonia.Application.Current?.TryGetResource(key, null, out var value) == true
             && value is SolidColorBrush brush
             ? brush

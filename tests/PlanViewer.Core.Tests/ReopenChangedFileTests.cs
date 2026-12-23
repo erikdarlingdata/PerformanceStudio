@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Interactivity;
@@ -55,6 +56,11 @@ public class ReopenChangedFileTests
             Assert.Equal("SELECT 3 AS theirs;", File.ReadAllText(path));
 
             var overwritten = window.SaveQueryAskingAsync(tab, session, path);
+            // Overwriting loses the changes made outside, so no button here is the filled one.
+            Dispatcher.UIThread.RunJobs();
+            Assert.DoesNotContain(
+                Assert.Single(window.OwnedWindows).GetLogicalDescendants().OfType<Button>(),
+                b => ReferenceEquals(b.Theme, Application.Current!.FindResource("AppPrimaryButton")));
             Answer(window, "Overwrite");
             Assert.True(Result(overwritten));
             Assert.False(session.IsDirty);

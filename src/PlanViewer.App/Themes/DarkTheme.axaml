@@ -44,8 +44,12 @@
     <!-- Brand blue. Focus rings, selection, the one colour that means "this". -->
     <SolidColorBrush x:Key="AccentBrush" Color="#2eaef1"/>
     <!-- AccentBrush at 12% alpha (0x1F). Pressed and selected FILLS, where a solid accent would
-         shout. A full-strength accent background is reserved for nothing at all right now. -->
+         shout. A full-strength accent background means one thing: a window's main button
+         (AppPrimaryButton). -->
     <SolidColorBrush x:Key="AccentSoftBrush" Color="#1F2EAEF1"/>
+    <!-- The main button's ground under the pointer and while it is pressed. -->
+    <SolidColorBrush x:Key="AccentHoverBrush" Color="#5bc0f4"/>
+    <SolidColorBrush x:Key="AccentPressedBrush" Color="#2596d4"/>
     <!-- Selected text in the SQL editors keeps its syntax colours (App.axaml). This fill leaves
          every colour the SQL grammar gives at 3:1 or better and still stands off the background
          (1.6:1); the accent line around it marks the edges. -->
@@ -65,7 +69,7 @@
          text and the app's Critical red are now one value rather than two that happened to match. -->
     <SolidColorBrush x:Key="ErrorBrush" Color="#E57373"/>
 
-    <!-- The QS Overview's "Others" aggregate. A Color rather than a Brush because the chart
+    <!-- The Query Store Overview's "Others" aggregate. A Color rather than a Brush because the chart
          code draws with it directly; its siblings (the per-database palette) are user config
          in settings, so this is the one fixed member of that family the theme owns. -->
     <Color x:Key="QsOthersColor">#555555</Color>
@@ -104,15 +108,16 @@
     <!-- ===== 5. Control themes =============================================================== -->
 
     <!--
-        AppButton — the app's only button style, applied by ~40 call sites in XAML and by the
-        toolbars built in code-behind (FindResource("AppButton")).
+        AppButton — the app's button style, applied by ~40 call sites in XAML and by the
+        toolbars built in code-behind (FindResource("AppButton")). The one exception is a window's
+        main action, which takes AppPrimaryButton below.
 
         States are deliberately bounded. The previous version filled the whole button with
         AccentBrush on hover, which flashed cyan on every mouse pass and, worse, could strand a
         button looking permanently "on": a button that lost the pointer while a view was opening
         kept :pointerover, and a full accent fill reads as a toggled state even though no toggle
         code exists anywhere. Hover is now a surface step plus an accent border, pressed is a 12%
-        accent wash, and focus is its own explicit visual. Nothing here paints a solid accent
+        accent wash, and focus is its own explicit visual. AppButton never paints a solid accent
         background, so no combination of stuck pseudo-classes can invent a selected-looking button.
 
         The one button that IS latched says so through the "on" class below, which only the code
@@ -187,6 +192,37 @@
 
         <Style Selector="^:disabled">
             <Setter Property="Opacity" Value="0.4"/>
+        </Style>
+    </ControlTheme>
+
+    <!--
+        The one main action of a window: at most one per window, and never on a toolbar strip of
+        equal buttons. An accent ground with dark text (white on this blue is about 2.5:1). The
+        template and the disabled dimming come from AppButton. Each state AppButton paints on
+        PART_Border is painted again here, or hover would fall back to its grey.
+
+        The border is 2 wide in every state, in the ground's own colour until the keyboard is on
+        the button: an accent ring on an accent ground would not show, and a ring that only
+        appeared on focus would move the label.
+    -->
+    <ControlTheme x:Key="AppPrimaryButton" TargetType="Button" BasedOn="{StaticResource AppButton}">
+        <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource BackgroundDarkBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+        <Setter Property="BorderThickness" Value="2"/>
+
+        <Style Selector="^:pointerover /template/ Border#PART_Border">
+            <Setter Property="Background" Value="{DynamicResource AccentHoverBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentHoverBrush}"/>
+        </Style>
+
+        <Style Selector="^:pressed /template/ Border#PART_Border">
+            <Setter Property="Background" Value="{DynamicResource AccentPressedBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentPressedBrush}"/>
+        </Style>
+
+        <Style Selector="^:focus-visible /template/ Border#PART_Border">
+            <Setter Property="BorderBrush" Value="{DynamicResource ForegroundBrush}"/>
         </Style>
     </ControlTheme>
 

@@ -95,7 +95,7 @@ public class SettingsIntegrationsTests
 
             Assert.DoesNotContain("Default chart metric", labels);
             Assert.DoesNotContain(labels, t => t != null && t.Contains("fetched"));
-            Assert.Contains(labels, t => t != null && t.StartsWith("Max plans shown in colour"));
+            Assert.Contains(labels, t => t != null && t.StartsWith("Max plans shown in color"));
 
             window.Close();
         });

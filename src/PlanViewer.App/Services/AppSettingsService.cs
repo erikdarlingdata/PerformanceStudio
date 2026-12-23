@@ -649,7 +649,7 @@ internal sealed class AppSettingsService
     private const int BaseTopDbColorCount = 8;
 
     /// <summary>
-    /// Default color palette for Multi QS Overview top databases, one for each database that
+    /// Default color palette for the Query Store Overview's top databases, one for each database that
     /// "Number of top databases" can name. The first eight are the validated colorblind-safe
     /// categorical ramp (dark surface), in fixed CVD order. The other twelve are picked to differ
     /// from those, from each other and from the grey of "Others" (#911); they are not all safe for
@@ -825,7 +825,7 @@ internal sealed class AppSettings
     [JsonPropertyName("query_store_filter_panel_expanded")]
     public bool QueryStoreFilterPanelExpanded { get; set; }
 
-    // ── Multi QS Overview Settings ───────────────────────────────────
+    // ── Query Store Overview Settings ────────────────────────────────
 
     /// <summary>
     /// Number of top databases shown in the overview. Default 5, min 2, max 20.

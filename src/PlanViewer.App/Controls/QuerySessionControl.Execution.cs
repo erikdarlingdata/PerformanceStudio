@@ -452,8 +452,9 @@ public partial class QuerySessionControl : UserControl
     /// <summary>
     /// Shows a modal confirmation dialog and returns true if the user confirmed.
     /// </summary>
-    private Task<bool> ShowConfirmationDialog(string title, string message, string confirmCaption = "OK")
-        => Dialogs.ConfirmationDialog.ShowAsync(GetParentWindow(), title, message, confirmCaption);
+    private Task<bool> ShowConfirmationDialog(string title, string message, string confirmCaption = "OK",
+        bool destructive = false)
+        => Dialogs.ConfirmationDialog.ShowAsync(GetParentWindow(), title, message, confirmCaption, destructive);
 
     private Window GetParentWindow()
     {

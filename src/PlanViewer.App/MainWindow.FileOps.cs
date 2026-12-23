@@ -252,7 +252,8 @@ public partial class MainWindow : Window
                     owner,
                     "File Changed on Disk",
                     $"{Path.GetFileName(path)} was changed outside Performance Studio after it was opened or last saved here.\n\nOverwrite it with the text in this tab? The changes made outside will be lost.",
-                    confirmCaption: "Overwrite");
+                    confirmCaption: "Overwrite",
+                    destructive: true);
 
                 if (!overwrite)
                     return false;
