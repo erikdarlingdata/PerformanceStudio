@@ -22,7 +22,7 @@
                      KeyDown="ValueTextBox_KeyDown"/>
             <TextBlock x:Name="ValueError" FontSize="11" Margin="0,-8,0,8"
                        TextWrapping="Wrap" IsVisible="False"
-                       Foreground="#E06C75"/>
+                       Foreground="{DynamicResource ErrorBrush}"/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
                 <Button x:Name="SearchServerButton" Content="Search server" IsVisible="False" Height="28"
                         Click="SearchServerButton_Click"

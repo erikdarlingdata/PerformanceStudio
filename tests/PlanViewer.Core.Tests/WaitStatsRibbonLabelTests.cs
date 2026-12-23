@@ -69,6 +69,38 @@ public class WaitStatsRibbonLabelTests
                 $"{where}: '{labels[i - 1].Text}' and '{labels[i].Text}' touch");
     }
 
+    [Fact]
+    public void TheAverageIsNamedWithASpaceAfterItsColon()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var ribbon = new WaitStatsRibbonControl();
+            var window = new Window { Content = ribbon, Width = 500, Height = 120 };
+            window.Show();
+            try
+            {
+                window.UpdateLayout();
+                var start = Midnight(ribbon.ServerOffset);
+                ribbon.SetData(Enumerable.Range(0, 5).Select(i => new WaitCategoryTimeSlice
+                {
+                    IntervalStartUtc = start.AddHours(i),
+                    WaitCategory = 1,
+                    WaitCategoryDesc = "CPU",
+                    WaitRatio = 1.0,
+                }).ToList());
+                window.UpdateLayout();
+                Dispatcher.UIThread.RunJobs();
+
+                var label = Assert.Single(ribbon.FindControl<Canvas>("RibbonCanvas")!.Children.OfType<Border>());
+                Assert.StartsWith("avg: ", ((TextBlock)label.Child!).Text);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
     /// <summary>The last day has only just started, so its line is at the right edge.</summary>
     [Theory]
     [InlineData(300)]

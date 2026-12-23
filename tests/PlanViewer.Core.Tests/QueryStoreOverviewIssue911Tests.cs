@@ -159,6 +159,18 @@ public class QueryStoreOverviewIssue911Tests
         });
     }
 
+    [Fact]
+    public void TheAverageOfTheWaitChartIsNamedWithASpaceAfterItsColon()
+    {
+        List<DatabaseTimeSlice> slices = [.. Daily("alpha", 0, 24)];
+
+        WithOverview(slices, [Wait("alpha", 0), Wait("alpha", 24)], overview =>
+        {
+            var label = Assert.Single(overview.FindControl<Canvas>("WaitStatsCanvas")!.Children.OfType<Border>());
+            Assert.StartsWith("avg: ", ((TextBlock)label.Child!).Text);
+        });
+    }
+
     /// <summary>A database that went from an hourly interval to a daily one: a bucket a day from the change on (#920).</summary>
     [Fact]
     public void AChangedIntervalDrawsEachStretchWithItsOwnStep()

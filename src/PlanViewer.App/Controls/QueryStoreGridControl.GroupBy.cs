@@ -66,8 +66,6 @@ public partial class QueryStoreGridControl : UserControl
                     cols[i].DisplayIndex = _savedColumnDisplayIndices[i];
                 _savedColumnDisplayIndices = null;
             }
-            // Reset header colors
-            ApplyGroupByHeaderColors();
             return;
         }
 
@@ -91,39 +89,6 @@ public partial class QueryStoreGridControl : UserControl
             cols[4].DisplayIndex = 3;  // QueryHash → 3
             cols[2].DisplayIndex = 4;  // QueryId → 4
             cols[3].DisplayIndex = 5;  // PlanId → 5
-        }
-
-        // Apply golden header colors for expandable columns
-        ApplyGroupByHeaderColors();
-    }
-
-    /// <summary>
-    /// Applies golden foreground to column headers that represent expandable/collapsible
-    /// grouping levels in the current GroupBy mode, and resets others.
-    /// </summary>
-    private void ApplyGroupByHeaderColors()
-    {
-        // Column definition indices: 4=QueryHash, 5=PlanHash, 6=Module
-        var goldenCols = _groupByMode switch
-        {
-            QueryStoreGroupBy.QueryHash => new HashSet<int> { 4, 5 },   // QueryHash + PlanHash
-            QueryStoreGroupBy.Module    => new HashSet<int> { 6, 4 },   // Module + QueryHash
-            _                           => new HashSet<int>(),
-        };
-
-        var goldenBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0xD7, 0x00)); // Gold
-
-        for (int i = 0; i < ResultsGrid.Columns.Count; i++)
-        {
-            var col = ResultsGrid.Columns[i];
-            if (col.Header is not StackPanel sp) continue;
-            var label = sp.Children.OfType<TextBlock>().LastOrDefault();
-            if (label == null) continue;
-
-            if (goldenCols.Contains(i))
-                label.Foreground = goldenBrush;
-            else
-                label.ClearValue(TextBlock.ForegroundProperty);
         }
     }
 

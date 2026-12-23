@@ -76,6 +76,26 @@ public class QueryStoreWaitNoteTests
         Assert.Equal($"{found}. Wait stats could not be read: Connection lost.", Status(grid));
     });
 
+    [Theory]
+    [InlineData(QueryStoreGroupBy.None)]
+    [InlineData(QueryStoreGroupBy.QueryHash)]
+    [InlineData(QueryStoreGroupBy.Module)]
+    public void ANoteTakenOutAndPutBackReadsAsItDidTheFirstTime(QueryStoreGroupBy mode) => OnGrid(mode, grid =>
+    {
+        grid.PlanWaitsFetcher = (_, _, _) => Failed<PlanWaitList>();
+        Fetch(grid);
+        var first = Status(grid);
+
+        grid.PlanWaitsFetcher = (_, _, _) => Task.FromResult(new PlanWaitList());
+        ReadWaitsAgain(grid);
+        Assert.DoesNotContain(PlanNote, Status(grid));
+
+        grid.PlanWaitsFetcher = (_, _, _) => Failed<PlanWaitList>();
+        ReadWaitsAgain(grid);
+
+        Assert.Equal(first, Status(grid));
+    });
+
     /// <summary>The reason of a pick refused during the fetch stands in front, and stays there.</summary>
     [Fact]
     public void TakingANoteOutKeepsTheReasonOfARefusedPick() => OnGrid(QueryStoreGroupBy.None, grid =>

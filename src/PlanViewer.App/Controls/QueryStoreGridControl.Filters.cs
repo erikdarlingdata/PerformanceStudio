@@ -328,17 +328,14 @@ public partial class QueryStoreGridControl : UserControl
             {
                 var name = _columnLabels.TryGetValue(colId, out var columnLabel) ? columnLabel : colId;
                 tb.Text = "▽";
-                tb.ClearValue(TextBlock.ForegroundProperty);
+                tb.Classes.Set("filtered", false);
                 ToolTip.SetTip(btn, $"Group rows have no {name} to filter on. Use \"Search by\" above to filter on it on the server.");
                 continue;
             }
 
             bool hasFilter = _activeFilters.TryGetValue(colId, out var f) && f.IsActive;
             tb.Text = hasFilter ? "▼" : "▽";
-            if (hasFilter)
-                tb.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xD7, 0x00));
-            else
-                tb.ClearValue(TextBlock.ForegroundProperty);
+            tb.Classes.Set("filtered", hasFilter);
 
             ToolTip.SetTip(btn, hasFilter
                 ? $"Filter: {f!.DisplayText} (click to modify)"

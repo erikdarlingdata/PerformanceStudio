@@ -6,6 +6,12 @@
              x:Class="PlanViewer.App.Controls.QueryStoreGridControl"
              AutomationProperties.Name="Query Store"
              Background="{DynamicResource BackgroundBrush}">
+    <UserControl.Styles>
+        <!-- The filter glyph of a column header whose filter is on. -->
+        <Style Selector="TextBlock.filtered">
+            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+        </Style>
+    </UserControl.Styles>
     <Grid RowDefinitions="Auto,*,Auto">
         <!-- Everything above the results. It takes its own height until that would leave the
              results less than their minimum, and scrolls from there on (QueryStoreGridControl.Layout.cs). -->
@@ -298,7 +304,7 @@
                 </ContextMenu>
             </DataGrid.ContextMenu>
             <DataGrid.Columns>
-                <DataGridTemplateColumn Header="" Width="220" IsVisible="True">
+                <DataGridTemplateColumn Header="" Width="150" IsVisible="True">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate x:DataType="local:QueryStoreRow">
                             <DockPanel Margin="{Binding IndentMargin}"
@@ -312,20 +318,17 @@
                                         VerticalAlignment="Stretch"
                                         VerticalContentAlignment="Center"
                                         Click="ExpandRow_Click"/>
-                                <!-- Docked before the label, so a narrow column cuts the label, whose
-                                     value has a column of its own, and not the count. -->
+                                <!-- The group's own value is not repeated here: its column shows it. -->
                                 <TextBlock Text="{Binding ChildNote}" DockPanel.Dock="Right"
                                            IsVisible="{Binding HasChildNote}"
                                            VerticalAlignment="Center"
                                            Margin="4,0,0,0"
                                            FontSize="10"
                                            Foreground="{DynamicResource ForegroundMutedBrush}"/>
-                                <TextBlock Text="{Binding GroupDisplayText}"
+                                <TextBlock Text="{Binding TopPlanMark}"
                                            VerticalAlignment="Center"
                                            Margin="4,0,0,0"
-                                           FontWeight="{Binding GroupFontWeight}"
-                                           Foreground="{DynamicResource ForegroundBrush}"
-                                           TextTrimming="CharacterEllipsis"/>
+                                           Foreground="{DynamicResource ForegroundBrush}"/>
                             </DockPanel>
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>

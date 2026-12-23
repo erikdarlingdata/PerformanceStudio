@@ -223,7 +223,7 @@ public partial class WaitStatsRibbonControl : UserControl
                     Padding = new Thickness(4, 1),
                     Child = new TextBlock
                     {
-                        Text = $"avg:{WaitRatioFormatter.Format(avgWait)}",
+                        Text = $"avg: {WaitRatioFormatter.Format(avgWait)}",
                         FontSize = 10,
                         Foreground = Brushes.Black,
                     },

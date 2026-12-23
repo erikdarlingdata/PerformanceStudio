@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -61,6 +62,40 @@ public class QueryStoreGridGroupCountTests
             Toggle(grid, window, root.Children.Single(c => c.Children.Count == 2));
 
             Assert.Empty(Notes(grid));
+        });
+    }
+
+    /// <summary>
+    /// The group's hash or module has a column of its own, and so have a plan's ids, so the expander
+    /// column shows the chevron, the count and the star of the top plan.
+    /// </summary>
+    [Theory]
+    [InlineData(QueryStoreGroupBy.QueryHash)]
+    [InlineData(QueryStoreGroupBy.Module)]
+    public void TheExpanderColumnRepeatsNoValueOfItsRow(QueryStoreGroupBy mode)
+    {
+        var grouped = Group(mode, children: 23, plans: 10);
+        grouped.LeafRows[0].IsTopRepresentative = true;
+
+        WithShownGrid(mode, grouped, (grid, window) =>
+        {
+            var root = Assert.Single(Visible(grid));
+            Toggle(grid, window, root);
+            Toggle(grid, window, root.Children.Single(c => c.Children.Count == 2));
+
+            var said = grid.GetVisualDescendants().OfType<Button>()
+                .Where(b => AutomationProperties.GetName(b) == "Expand or collapse group")
+                .Select(b => (DockPanel)b.Parent!)
+                .SelectMany(cell => cell.Children.OfType<TextBlock>())
+                .Where(t => t.IsEffectivelyVisible && !string.IsNullOrEmpty(t.Text))
+                .Select(t => t.Text!)
+                .Order(StringComparer.Ordinal);
+            Assert.Equal(new[] { "2 of 10 shown", "5 of 23 shown", "\u2605" }, said);
+
+            var inColumns = grid.GetVisualDescendants().OfType<TextBlock>()
+                .Where(t => t.IsEffectivelyVisible)
+                .Select(t => t.Text);
+            Assert.Contains(mode == QueryStoreGroupBy.QueryHash ? "0xAAAAAAAAAAAAAAAA" : "dbo.busy", inColumns);
         });
     }
 

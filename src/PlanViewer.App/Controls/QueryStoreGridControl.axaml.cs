@@ -579,7 +579,8 @@ public class QueryStoreRow : INotifyPropertyChanged
         set { _indentLevel = value; OnPropertyChanged(); }
     }
 
-    /// <summary>Label shown for grouped rows (e.g. "0x1A2B3C" or "dbo.MyProc").</summary>
+    /// <summary>What names a grouped row (e.g. "0x1A2B3C" or "dbo.MyProc"). The row's own columns
+    /// show it, so no cell is bound to this.</summary>
     public string GroupLabel { get; set; } = "";
 
     /// <summary>Direct children of this group row.</summary>
@@ -615,11 +616,11 @@ public class QueryStoreRow : INotifyPropertyChanged
     /// <summary>Left margin that increases with indent level to visually show hierarchy.</summary>
     public Avalonia.Thickness IndentMargin => new(IndentLevel * 20, 0, 0, 0);
 
-    /// <summary>Text shown next to the chevron: the group label for parent rows, or QueryId/PlanId for leaves.</summary>
-    public string GroupDisplayText => !string.IsNullOrEmpty(GroupLabel) ? GroupLabel : "";
+    /// <summary>A leaf that is the top representative of its group.</summary>
+    public bool IsTopPlan { get; init; }
 
-    /// <summary>Bold for top-level groups, normal for children.</summary>
-    public Avalonia.Media.FontWeight GroupFontWeight => IndentLevel == 0 ? Avalonia.Media.FontWeight.Bold : Avalonia.Media.FontWeight.Normal;
+    /// <summary>The star of the top representative. No column of its own shows it.</summary>
+    public string TopPlanMark => IsTopPlan ? "★" : "";
 
     public bool IsSelected
     {
