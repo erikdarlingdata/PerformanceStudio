@@ -144,7 +144,7 @@ public class NumberBoxWidthTests
     /// </summary>
     [Theory]
     [InlineData("99", "16")]
-    [InlineData("0", "1")]
+    [InlineData("-5", "0")]
     public void AClickThatLeavesIndentationSizeKeepsTheNoteUp(string typed, string kept)
     {
         WithSettings(2, 820, 620, window =>
@@ -156,8 +156,10 @@ public class NumberBoxWidthTests
             text.Text = typed;
             Settle(window);
 
-            // The first switch of the rows under it, still in view.
-            var other = window.GetVisualDescendants().OfType<ToggleSwitch>().First(t => t.IsEffectivelyEnabled);
+            // The lowest switch in view, clear of the tooltip, which floats over the row under the box.
+            var other = window.GetVisualDescendants().OfType<ToggleSwitch>()
+                .Where(t => t.IsEffectivelyVisible && Shown(t).Size == t.Bounds.Size)
+                .MaxBy(t => Shown(t).Y)!;
             var at = other.TranslatePoint(new Point(other.Bounds.Width / 2, other.Bounds.Height / 2), window)!.Value;
             window.MouseDown(at, MouseButton.Left);
             window.MouseUp(at, MouseButton.Left);
