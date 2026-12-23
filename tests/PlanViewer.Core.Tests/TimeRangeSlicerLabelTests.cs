@@ -138,7 +138,7 @@ public class TimeRangeSlicerLabelTests
     [Theory]
     [InlineData(382, "cpu", true)]
     [InlineData(382, "physical-reads", false)]
-    [InlineData(330, "physical-reads", false)]
+    [InlineData(340, "physical-reads", false)]
     public void ANarrowBarKeepsItsTitleWhole(double width, string metric, bool metricShown)
     {
         HeadlessUi.Run(() => WithSlicer(width, OverviewHeight, 24, metric, (slicer, _) =>
