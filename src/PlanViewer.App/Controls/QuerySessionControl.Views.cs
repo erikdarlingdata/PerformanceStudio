@@ -94,9 +94,9 @@ public partial class QuerySessionControl : UserControl
     /// shows yesterday's numbers. The refresh keeps whatever range the user had chosen on the
     /// slicer, so asking for the view again cannot silently throw their window away.</para>
     ///
-    /// <para>For a session that has never connected: the segment is always enabled and asks for a connection rather than sitting
-    /// disabled behind an explanation nobody asked for, and cancelling that dialog leaves the user
-    /// where they were.</para>
+    /// <para>For a session that has never connected: the segment is always enabled and asks for a
+    /// connection rather than sitting disabled behind an explanation nobody asked for, and
+    /// cancelling that dialog leaves the user where they were.</para>
     /// </remarks>
     private async Task ShowOverviewAsync()
     {

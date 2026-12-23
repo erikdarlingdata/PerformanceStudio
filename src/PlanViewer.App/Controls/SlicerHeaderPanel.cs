@@ -34,14 +34,16 @@ public class SlicerHeaderPanel : Panel
     }
 
     /// <summary>
-    /// What must be free on one line before the range label goes back to it. The label's length
-    /// changes during a drag, from "(9h)" to "(29.0d)" at most, and without this the header went
-    /// from one line to two and back under the pointer.
+    /// What must be free on one line before the range label goes back to it, and on the second line
+    /// before a metric's name that was left out comes back. The label's length changes during a drag,
+    /// from "(9h)" to "(29.0d)" at most, and without this the header went from one line to two and
+    /// back, or the name came and went, under the pointer.
     /// </summary>
     private const double RoomToReturn = 24;
 
     private bool _twoLines;
     private bool _metricBelow;
+    private bool _metricLeftOut;
     private double _titleWidth;
     private double _metricWidth;
     private double _firstLineHeight;
@@ -66,18 +68,21 @@ public class SlicerHeaderPanel : Panel
         _titleWidth = Children[Title].DesiredSize.Width;
         _metricWidth = Children[Metric].DesiredSize.Width;
         _firstLineHeight = height;
-        if (!_twoLines) return new Size(oneLine, height);
+        if (!_twoLines)
+        {
+            _metricLeftOut = false;
+            return new Size(oneLine, height);
+        }
 
         // The title has its room first. It is cut only where it does not fit with nothing beside it.
         var room = Math.Max(0, width - Children[Buttons].DesiredSize.Width - Children[Icon].DesiredSize.Width);
         _titleWidth = Math.Min(_titleWidth, room);
         Children[Title].Measure(new Size(_titleWidth, double.PositiveInfinity));
         Children[Range].Measure(new Size(width, double.PositiveInfinity));
-        if (_titleWidth + _metricWidth > room)
-        {
-            _metricBelow = true;
-            if (Children[Range].DesiredSize.Width + _metricWidth > width) _metricWidth = 0;
-        }
+        _metricBelow = _titleWidth + _metricWidth > room;
+        _metricLeftOut = _metricBelow
+            && Children[Range].DesiredSize.Width + _metricWidth + (_metricLeftOut ? RoomToReturn : 0) > width;
+        if (_metricLeftOut) _metricWidth = 0;
 
         Children[Metric].Measure(new Size(_metricWidth, double.PositiveInfinity));
         SecondLineHeight = Children[Range].DesiredSize.Height;

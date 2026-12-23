@@ -157,6 +157,39 @@ public class TimeRangeSlicerLabelTests
 
             if (metricShown)
                 Assert.True(name.Bounds.Width > 0, "the name is left out");
+            // Left out or not, the title says it.
+            Assert.Equal(name.Text, ToolTip.GetTip(title));
+        }));
+    }
+
+    /// <summary>
+    /// The range label's length changes during a drag. A name that was left out needs some room to
+    /// spare before it comes back, so that it does not come and go under the pointer.
+    /// </summary>
+    [Fact]
+    public void AMetricNameLeftOutDoesNotFlickerBack()
+    {
+        HeadlessUi.Run(() => WithSlicer(420, OverviewHeight, 24, "physical-reads", (slicer, window) =>
+        {
+            var name = slicer.FindControl<TextBlock>("MetricLabel")!;
+            bool Shows() => name.Bounds.Width > 0;
+            void SetWidth(double width)
+            {
+                window.Width = width;
+                Settle(window);
+            }
+
+            var narrow = 420;
+            while (Shows() && narrow > 300)
+                SetWidth(--narrow);
+            Assert.False(Shows(), "the name was never left out");
+            Assert.True(narrow < 419, "the name was left out from the start");
+
+            SetWidth(narrow + 18);
+            Assert.False(Shows(), "the name came back for 18 px");
+
+            SetWidth(narrow + 30);
+            Assert.True(Shows(), "the name did not come back for 30 px");
         }));
     }
 

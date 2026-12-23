@@ -52,7 +52,7 @@ public class QueryStoreUiFinalTests
         WithGroups(QueryStoreGroupBy.QueryHash, (grid, window) =>
         {
             var column = Results(grid).Columns[ExpandColumn].ActualWidth;
-            var note = Texts(grid).First(t => t.Text == "1 of 9,999 shown" && ((QueryStoreRow)t.DataContext!).IndentLevel == 1);
+            var note = Texts(grid).First(t => t.Text == "5 of 9,999 shown" && ((QueryStoreRow)t.DataContext!).IndentLevel == 1);
             var cell = note.FindAncestorOfType<DataGridCell>()!;
             var chevron = note.GetVisualParent()!.GetVisualChildren().OfType<Button>().Single();
 
@@ -146,7 +146,7 @@ public class QueryStoreUiFinalTests
 
     // ── Harness ────────────────────────────────────────────────────────────
 
-    /// <summary>One group, opened down to its plan, each level saying it shows 1 of 9,999.</summary>
+    /// <summary>One group, opened down to its five plans: "1 of 9,999 shown", then "5 of 9,999 shown".</summary>
     private static void WithGroups(QueryStoreGroupBy mode, Action<QueryStoreGridControl, Window> body)
     {
         WithGrid(grid =>
@@ -163,12 +163,13 @@ public class QueryStoreUiFinalTests
                 QueryText = "select 1;",
                 GroupChildCount = 9999,
                 PlanCount = 9999,
-                IsTopRepresentative = id != 0,
+                IsTopRepresentative = id == 1,
             };
             var result = new QueryStoreGroupedResult();
             result.GroupRows.Add(Row(0));
             result.IntermediateRows.Add(Row(0));
-            result.LeafRows.Add(Row(1));
+            for (var id = 1; id <= 5; id++)
+                result.LeafRows.Add(Row(id));
 
             GroupBy(grid, mode == QueryStoreGroupBy.Module ? "module" : "query-hash");
             grid.GroupedFetcher = (_, _, _) => Task.FromResult(result);
