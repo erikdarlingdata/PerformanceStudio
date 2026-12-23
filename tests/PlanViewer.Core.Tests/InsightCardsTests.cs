@@ -354,7 +354,7 @@ public class InsightCardsTests
 
             var line = Named<StackPanel>(viewer, "MissingIndexContent").GetLogicalDescendants()
                 .OfType<TextBlock>().Select(t => t.Text).Take(3).ToList();
-            Assert.Equal(["[t]", "Impact ", "50.0%"], line);
+            Assert.Equal(["t", "Impact ", "50.0%"], line);
             window.Close();
         });
     }
