@@ -376,8 +376,9 @@ public partial class MainWindow : Window
         switch (kind)
         {
             case SingleInstance.PipeMessage.OpenFile:
-                OpenFileByExtension(line);
+                // First, so a message about the file, or the query's own window, stays in front of this one.
                 SurfaceWindow();
+                OpenFileByExtension(line);
                 break;
 
             case SingleInstance.PipeMessage.Activate:
