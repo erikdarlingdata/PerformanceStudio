@@ -588,6 +588,26 @@ public class ConnectionDialogKeysAndStartTests
     }
 
     [Fact]
+    public void APickFromTheDatabaseListLeavesTheCaretAtTheEndOfTheName()
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
+        {
+            var box = (TextBox)Box(dialog, "DatabaseInputBox");
+            Press(dialog.FindControl<Button>("TestButton")!);
+            box.Focus();
+            box.Text = "Ot";
+            box.CaretIndex = 1;
+            Key(dialog, PhysicalKey.ArrowDown);
+            var row = dialog.FindControl<ListBox>("DatabaseList")!.ContainerFromIndex(0)!;
+            Key(TopLevel.GetTopLevel(row)!, PhysicalKey.Enter);
+
+            Assert.Equal("Other", box.Text);
+            Assert.Equal(5, box.CaretIndex);
+            Assert.Equal(box.SelectionStart, box.SelectionEnd);
+        });
+    }
+
+    [Fact]
     public void EnterPicksFromTheOpenDatabaseListAndDoesNotConnect()
     {
         WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>

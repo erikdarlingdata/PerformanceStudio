@@ -441,7 +441,9 @@ internal static partial class AdviceContentBuilder
         chips.AddRange(FindingCountChips(findings, stmt.MissingIndexes.Count,
             includeInfo: onlyStatement || startsClosed, includeNothingFlagged: onlyStatement));
 
-        var header = new StackPanel { Margin = new Avalonia.Thickness(4, 0, 0, 0) };
+        /* The Expander gives a short header its height and centres it, and a taller one no room at all:
+           the margin keeps the title off the card's edge. */
+        var header = new StackPanel { Margin = new Avalonia.Thickness(4, 8, 0, 8) };
         header.Children.Add(new SelectableTextBlock
         {
             Text = $"Statement {ordinal}",
@@ -451,21 +453,27 @@ internal static partial class AdviceContentBuilder
             TextWrapping = TextWrapping.Wrap
         });
         if (chips.Count > 0)
-            header.Children.Add(ChipRow(chips));
+        {
+            var row = ChipRow(chips);
+            // The last chips' own margin would be extra room under the title's card.
+            row.Margin = new Avalonia.Thickness(0, 4, 0, -4);
+            header.Children.Add(row);
+        }
 
         /* A collapsed card has to say what it is holding. The first line of the statement is the
            only thing in here that identifies it to the person who wrote the query. */
         preview = null;
-        if (!string.IsNullOrWhiteSpace(stmt.StatementText))
+        var firstLine = FirstLine(stmt.StatementText);
+        if (firstLine.Length > 0)
         {
             preview = new SelectableTextBlock
             {
-                Text = FirstLine(stmt.StatementText),
+                Text = firstLine,
                 FontFamily = MonoFont,
                 FontSize = 11,
                 Foreground = QuietTextBrush,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                Margin = new Avalonia.Thickness(0, 4, 0, 0)
+                Margin = new Avalonia.Thickness(0, chips.Count > 0 ? 8 : 4, 0, 0)
             };
             header.Children.Add(preview);
         }
@@ -473,10 +481,17 @@ internal static partial class AdviceContentBuilder
         return header;
     }
 
-    private static string FirstLine(string text)
+    /// <summary>
+    /// The first line that says something: the separators and blank lines the parser leaves in front
+    /// of a statement ("; then a new line") are skipped. Empty when there is nothing else.
+    /// </summary>
+    private static string FirstLine(string? text)
     {
-        var line = text.Replace('\r', '\n').Split('\n').FirstOrDefault(l => l.Trim().Length > 0) ?? "";
-        line = line.Trim();
+        var start = 0;
+        while (start < text?.Length && (text[start] == ';' || char.IsWhiteSpace(text[start])))
+            start++;
+
+        var line = (text?[start..] ?? "").Replace('\r', '\n').Split('\n')[0].Trim();
         return line.Length <= 120 ? line : TextCut.Head(line, 120) + "…";
     }
 

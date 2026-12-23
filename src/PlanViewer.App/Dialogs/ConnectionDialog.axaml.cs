@@ -552,6 +552,11 @@ public partial class ConnectionDialog : Window
         _pickedServer = _listedServer;
         _pickedThrough = _listedThrough;
         ShowPick();
+        // The box keeps the caret where it was in the old name, which is the middle of a longer one.
+        var end = DatabaseInputBox.Text?.Length ?? 0;
+        DatabaseInputBox.CaretIndex = end;
+        DatabaseInputBox.SelectionStart = end;
+        DatabaseInputBox.SelectionEnd = end;
     }
 
     private void DatabaseDropdownButton_Click(object? sender, RoutedEventArgs e)
