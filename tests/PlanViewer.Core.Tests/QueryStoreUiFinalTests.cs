@@ -63,7 +63,7 @@ public class QueryStoreUiFinalTests
             Assert.True(left >= chevronEnd, $"the note starts at {left}, under the chevron that ends at {chevronEnd}");
 
             var needed = chevronEnd + note.Margin.Left + note.Bounds.Width;
-            Assert.InRange(column - needed, 0, 24);
+            Assert.InRange(column - needed, 0, 8);
         });
     }
 
