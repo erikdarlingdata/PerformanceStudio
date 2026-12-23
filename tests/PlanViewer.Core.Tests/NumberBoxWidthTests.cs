@@ -138,6 +138,38 @@ public class NumberBoxWidthTests
         });
     }
 
+    /// <summary>
+    /// The click that leaves the box closes the tooltip before the number changes, and the note has to
+    /// be there to explain the new number.
+    /// </summary>
+    [Theory]
+    [InlineData("99", "16")]
+    [InlineData("0", "1")]
+    public void AClickThatLeavesIndentationSizeKeepsTheNoteUp(string typed, string kept)
+    {
+        WithSettings(2, 820, 620, window =>
+        {
+            var box = window.GetVisualDescendants().OfType<NumericUpDown>().Single();
+            var text = box.GetVisualDescendants().OfType<TextBox>().Single();
+            Assert.True(text.Focus());
+            Settle(window);
+            text.Text = typed;
+            Settle(window);
+
+            // The first switch of the rows under it, still in view.
+            var other = window.GetVisualDescendants().OfType<ToggleSwitch>().First(t => t.IsEffectivelyEnabled);
+            var at = other.TranslatePoint(new Point(other.Bounds.Width / 2, other.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(at, MouseButton.Left);
+            window.MouseUp(at, MouseButton.Left);
+            Settle(window);
+
+            Assert.False(box.IsKeyboardFocusWithin);
+            Assert.Equal(kept, box.Text);
+            Assert.True(ToolTip.GetIsOpen(box));
+            Assert.Same(box.FindResource("ErrorBrush"), box.BorderBrush);
+        });
+    }
+
     private static void WithSettings(int section, double width, double height, Action<SettingsWindow> body)
     {
         HeadlessUi.Run(() =>

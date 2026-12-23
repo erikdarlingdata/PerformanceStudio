@@ -934,28 +934,31 @@ internal partial class SettingsWindow : Window
 		box.Margin = new Thickness(4, 0);
 		AutomationProperties.SetName(box, row.Name);
 		box.VerticalAlignment = VerticalAlignment.Center;
-		var note = OnNumberChanged(box, value => row.CurrentValue = value.ToString());
+		ToolTip? tip = null;
+		var note = OnNumberChanged(box, value => row.CurrentValue = value.ToString(), Show);
 		note.Margin = default;
 
 		// The note is the box's tooltip, opened while it has something to say, and the box takes a red
 		// border with it. A line in the cell for it held the box off the row's centre; beside the box it
 		// took the room that the number needs; and a row that grew as the box was left moved the rows
 		// below it away from under the click that left it.
-		var tip = new ToolTip { Content = note };
+		tip = new ToolTip { Content = note };
 		ToolTip.SetPlacement(box, PlacementMode.Bottom);
 		ToolTip.SetVerticalOffset(box, 2);
-		note.PropertyChanged += (_, e) =>
+
+		// Every time, not only when the note changes: the click that leaves the box has just closed the
+		// tooltip, and the number changes after it.
+		void Show(string? said)
 		{
-			if (e.Property != Visual.IsVisibleProperty) return;
-			var say = note.IsVisible;
-			ToolTip.SetTip(box, say ? tip : null);
-			ToolTip.SetIsOpen(box, say);
-			AutomationProperties.SetHelpText(box, say ? note.Text : null);
-			if (say)
+			ToolTip.SetTip(box, said != null ? tip : null);
+			ToolTip.SetIsOpen(box, said != null);
+			AutomationProperties.SetHelpText(box, said);
+			if (said != null)
 				box.BorderBrush = (IBrush)box.FindResource("ErrorBrush")!;
 			else
 				box.ClearValue(NumericUpDown.BorderBrushProperty);
-		};
+		}
+
 		// The tooltip floats over the window: a click anywhere, or leaving the window, takes it down.
 		TopLevel? top = null;
 		void Press(object? sender, PointerPressedEventArgs e) => ToolTip.SetIsOpen(box, false);
@@ -1052,7 +1055,7 @@ internal partial class SettingsWindow : Window
 	/// maximum (which then does not save), shows the setting, a number below the minimum now the
 	/// minimum, with the note if that is not what was typed or the box was emptied. Returns the note that states the limits.
 	/// </summary>
-	private static TextBlock OnNumberChanged(NumericUpDown box, Action<int> apply)
+	private static TextBlock OnNumberChanged(NumericUpDown box, Action<int> apply, Action<string?>? noted = null)
 	{
 		var note = new TextBlock
 		{
@@ -1066,6 +1069,12 @@ internal partial class SettingsWindow : Window
 		var applied = box.Value;  // what the setting has
 		var refused = false;      // the typed text is not a number
 		decimal? past = null;     // the limit that the typed number is past
+
+		void Note(bool say)
+		{
+			note.IsVisible = say;
+			noted?.Invoke(say ? note.Text : null);
+		}
 
 		void Apply(decimal? number)
 		{
@@ -1085,7 +1094,7 @@ internal partial class SettingsWindow : Window
 			past = null;
 			box.Value = number;
 			box.Text = number?.ToString(box.FormatString, box.NumberFormat);
-			note.IsVisible = say;
+			Note(say);
 			Apply(number);
 		}
 
@@ -1094,7 +1103,7 @@ internal partial class SettingsWindow : Window
 			// With the focus the text says what the setting is, below. Without it the code set the
 			// value (Revert), and the note is out of date.
 			if (box.IsKeyboardFocusWithin) return;
-			note.IsVisible = false;
+			Note(false);
 			kept = box.Value ?? kept;
 			Apply(kept);
 		};
@@ -1110,7 +1119,7 @@ internal partial class SettingsWindow : Window
 					: typed > (double)box.Maximum ? box.Maximum
 					: typed < (double)box.Minimum ? box.Minimum
 					: null;
-				note.IsVisible = refused || past == box.Maximum;
+				Note(refused || past == box.Maximum);
 				Apply(!isNumber || past == box.Minimum ? kept : past ?? box.Value);
 				return;
 			}

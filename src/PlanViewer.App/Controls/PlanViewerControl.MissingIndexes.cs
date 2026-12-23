@@ -40,19 +40,18 @@ public partial class PlanViewerControl : UserControl
                     FontWeight = FontWeight.SemiBold,
                     Foreground = textBrush,
                     FontSize = 12,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
                     Margin = new Thickness(0, 0, 12, 0)
                 });
-                headerRow.Children.Add(new TextBlock
+                // One child, so that a long table name moves the word and its number down together.
+                headerRow.Children.Add(new StackPanel
                 {
-                    Text = "Impact ",
-                    Foreground = textBrush,
-                    FontSize = 12
-                });
-                headerRow.Children.Add(new TextBlock
-                {
-                    Text = $"{mi.Impact:F1}%",
-                    Foreground = impactBrush,
-                    FontSize = 12
+                    Orientation = Orientation.Horizontal,
+                    Children =
+                    {
+                        new TextBlock { Text = "Impact ", Foreground = textBrush, FontSize = 12 },
+                        new TextBlock { Text = $"{mi.Impact:F1}%", Foreground = impactBrush, FontSize = 12 }
+                    }
                 });
                 itemPanel.Children.Add(headerRow);
 
