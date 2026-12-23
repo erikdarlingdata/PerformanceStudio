@@ -85,6 +85,9 @@
     <SolidColorBrush x:Key="InsightParamsBrush" Color="#7BCF7B"/>
     <SolidColorBrush x:Key="InsightWaitsBrush"  Color="#4FA3FF"/>
 
+    <!-- The section headings of the plan viewer's properties panel and node tooltips. -->
+    <SolidColorBrush x:Key="SectionHeaderBrush" Color="#4FA3FF"/>
+
     <!-- The advice window's own colours: informational values, "Node N" links, SQL keywords and
          operator names in its text, the triage block's ground and the rule between report
          sections. -->
@@ -203,13 +206,39 @@
 
         The border is 2 wide in every state, in the ground's own colour until the keyboard is on
         the button: an accent ring on an accent ground would not show, and a ring that only
-        appeared on focus would move the label.
+        appeared on focus would move the label. The ring is near white, about 2:1 against the
+        accent, so PART_FocusGap draws a dark line between the two. It lies over the ground and
+        takes no room. (An inset BoxShadow of 1 would be painted under the 2 wide border.)
+
+        Disabled, it takes AppButton's grey ground: dark text on a dimmed accent cannot be read.
     -->
     <ControlTheme x:Key="AppPrimaryButton" TargetType="Button" BasedOn="{StaticResource AppButton}">
         <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
         <Setter Property="Foreground" Value="{DynamicResource BackgroundDarkBrush}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
         <Setter Property="BorderThickness" Value="2"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Panel>
+                    <Border x:Name="PART_Border"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter x:Name="PART_ContentPresenter"
+                                          Content="{TemplateBinding Content}"
+                                          HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                    </Border>
+                    <Border x:Name="PART_FocusGap"
+                            Margin="2" CornerRadius="2" BorderThickness="1"
+                            BorderBrush="{DynamicResource BackgroundDarkBrush}"
+                            IsVisible="False" IsHitTestVisible="False"/>
+                </Panel>
+            </ControlTemplate>
+        </Setter>
 
         <Style Selector="^:pointerover /template/ Border#PART_Border">
             <Setter Property="Background" Value="{DynamicResource AccentHoverBrush}"/>
@@ -223,6 +252,21 @@
 
         <Style Selector="^:focus-visible /template/ Border#PART_Border">
             <Setter Property="BorderBrush" Value="{DynamicResource ForegroundBrush}"/>
+        </Style>
+        <Style Selector="^:focus-visible /template/ Border#PART_FocusGap">
+            <Setter Property="IsVisible" Value="True"/>
+        </Style>
+
+        <!-- After the states above, so that none of them paints the accent on a disabled button. -->
+        <Style Selector="^:disabled">
+            <Setter Property="Foreground" Value="{DynamicResource ForegroundBrush}"/>
+        </Style>
+        <Style Selector="^:disabled /template/ Border#PART_Border">
+            <Setter Property="Background" Value="{DynamicResource BackgroundLightBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+        </Style>
+        <Style Selector="^:disabled /template/ Border#PART_FocusGap">
+            <Setter Property="IsVisible" Value="False"/>
         </Style>
     </ControlTheme>
 

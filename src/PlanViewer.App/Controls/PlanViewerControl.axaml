@@ -239,7 +239,7 @@
                                       HorizontalScrollBarVisibility="Disabled">
                             <StackPanel>
                                 <TextBlock x:Name="MissingIndexHeader"
-                                           Text="Missing Index Suggestions"
+                                           Text="Missing Indexes"
                                            Classes="insightHeader indexes"/>
                                 <StackPanel x:Name="MissingIndexContent"/>
                             </StackPanel>

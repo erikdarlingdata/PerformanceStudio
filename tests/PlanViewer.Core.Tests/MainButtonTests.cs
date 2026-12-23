@@ -13,6 +13,7 @@ using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using PlanViewer.App;
 using PlanViewer.App.Controls;
 using PlanViewer.App.Dialogs;
 using PlanViewer.App.Services;
@@ -46,6 +47,9 @@ public class MainButtonTests
             Settle();
             var border = button.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "PART_Border");
             var text = button.GetVisualDescendants().OfType<TextBlock>().Single();
+            var gap = button.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "PART_FocusGap");
+            Assert.Equal(FontWeight.SemiBold, text.FontWeight);
+            Assert.False(gap.IsVisible);
 
             Color Ground() => ((ISolidColorBrush)border.Background!).Color;
 
@@ -66,6 +70,14 @@ public class MainButtonTests
             Assert.Equal(Token("ForegroundBrush"), ((ISolidColorBrush)border.BorderBrush!).Color);
             Assert.Equal(width, button.Bounds.Width);
 
+            // A dark line between the ring and the ground, just inside the ring's 2 pixels.
+            Assert.True(gap.IsVisible);
+            Assert.Equal(new Thickness(1), gap.BorderThickness);
+            Assert.Equal(border.BorderThickness.Left, gap.Bounds.X - border.Bounds.X);
+            var dark = ((ISolidColorBrush)gap.BorderBrush!).Color;
+            Assert.True(Contrast(Token("ForegroundBrush"), dark) >= 3);
+            Assert.True(Contrast(Token("AccentBrush"), dark) >= 3);
+
             var middle = button.TranslatePoint(
                 new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), window)!.Value;
             window.MouseMove(middle);
@@ -83,9 +95,22 @@ public class MainButtonTests
             window.MouseMove(new Point(290, 190));
             Settle();
 
+            // Disabled, it reads as any other disabled button does.
+            var plain = new Button { Content = "Connect", Theme = Theme("AppButton"), IsEnabled = false };
+            var plainWindow = new Window { Width = 300, Height = 200, Content = plain };
+            plainWindow.Show();
             button.IsEnabled = false;
             Settle();
+            var plainBorder = plain.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "PART_Border");
+            var plainText = plain.GetVisualDescendants().OfType<TextBlock>().Single();
             Assert.Equal(0.4, button.Opacity);
+            Assert.False(gap.IsVisible);
+            Assert.Equal(((ISolidColorBrush)plainBorder.Background!).Color, Ground());
+            Assert.Equal(
+                ((ISolidColorBrush)plainBorder.BorderBrush!).Color, ((ISolidColorBrush)border.BorderBrush!).Color);
+            Assert.Equal(
+                ((ISolidColorBrush)plainText.Foreground!).Color, ((ISolidColorBrush)text.Foreground!).Color);
+            plainWindow.Close();
         }
         finally
         {
@@ -129,6 +154,51 @@ public class MainButtonTests
         }
     });
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(40)]
+    public void ADialogsQuestionIsAsTallAsWhatItHolds(int times) => HeadlessUi.Run(() =>
+    {
+        var owner = new Window();
+        owner.Show();
+        var text = string.Join(" ", Enumerable.Repeat("This message goes on.", times));
+        try
+        {
+            FitsItsContent(owner, () => ConfirmationDialog.ShowAsync(owner, "Title", text));
+            FitsItsContent(owner, () => UnsavedChangesDialog.ShowAsync(owner, text));
+        }
+        finally
+        {
+            owner.Close();
+        }
+    });
+
+    [Fact]
+    public void BothAboutButtonsAreTheAppsButton() => HeadlessUi.Run(() =>
+    {
+        var about = new AboutWindow();
+        about.Show();
+        try
+        {
+            Settle();
+            var buttons = about.GetLogicalDescendants().OfType<Button>().ToList();
+            Assert.Equal(2, buttons.Count);
+            Assert.All(buttons, b => Assert.Same(Theme("AppButton"), b.Theme));
+        }
+        finally
+        {
+            about.Close();
+        }
+    });
+
+    [Fact]
+    public void TheViewersSectionHeadingsHaveATokenOfTheirOwn() => HeadlessUi.Run(() =>
+        Assert.Same(
+            Application.Current!.FindResource("SectionHeaderBrush"),
+            typeof(PlanViewerControl)
+                .GetField("SectionHeaderBrush", BindingFlags.Static | BindingFlags.NonPublic)!
+                .GetValue(null)));
+
     [Fact]
     public void TheQueryStoreGridFillsOnlyFetch() => HeadlessUi.Run(() =>
     {
@@ -171,6 +241,7 @@ public class MainButtonTests
                 Assert.Equal(["Compare Plans"], Filled(picker));
                 Assert.DoesNotContain(picker.GetVisualDescendants().OfType<TextBlock>(),
                     t => t.Text?.StartsWith("Select two plans", StringComparison.Ordinal) == true);
+                AssertFitsItsContent(picker);
                 picker.Close();
             }
         }
@@ -250,6 +321,28 @@ public class MainButtonTests
         Settle();
         Assert.True(answer.IsCompleted);
         return filled;
+    }
+
+    private static void FitsItsContent(Window owner, Func<Task> ask)
+    {
+        var answer = ask();
+        Settle();
+        var dialog = owner.OwnedWindows.Single();
+        AssertFitsItsContent(dialog);
+        dialog.Close();
+        Settle();
+        Assert.True(answer.IsCompleted);
+    }
+
+    /// <summary>No empty strip under the buttons, nothing cut off, and no resizing to less than that.</summary>
+    private static void AssertFitsItsContent(Window dialog)
+    {
+        var content = (Control)dialog.Content!;
+        var needed = content.DesiredSize.Height;
+        Assert.True(Math.Abs(dialog.ClientSize.Height - needed) <= 1,
+            $"{dialog.Title} is {dialog.ClientSize.Height:0.#} tall for {needed:0.#} of content");
+        Assert.True(dialog.CanResize);
+        Assert.Equal(dialog.ClientSize.Height, dialog.MinHeight);
     }
 
     private static ControlTheme Theme(string key) => (ControlTheme)Application.Current!.FindResource(key)!;

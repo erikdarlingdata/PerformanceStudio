@@ -23,7 +23,7 @@ public partial class PlanViewerControl : UserControl
 
         if (indexes.Count > 0)
         {
-            MissingIndexHeader.Text = $"Missing Index Suggestions ({indexes.Count})";
+            MissingIndexHeader.Text = $"Missing Indexes ({indexes.Count})";
 
             var textBrush = FindBrushResource("ForegroundBrush");
             var impactBrush = FindBrushResource("WarningBrush");
@@ -33,25 +33,25 @@ public partial class PlanViewerControl : UserControl
             {
                 var itemPanel = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
 
-                var headerRow = new StackPanel { Orientation = Orientation.Horizontal };
+                var headerRow = new WrapPanel();
                 headerRow.Children.Add(new TextBlock
                 {
                     Text = mi.Table,
                     FontWeight = FontWeight.SemiBold,
                     Foreground = textBrush,
-                    FontSize = 12
+                    FontSize = 12,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    Margin = new Thickness(0, 0, 12, 0)
                 });
-                headerRow.Children.Add(new TextBlock
+                // One child, so that a long table name moves the word and its number down together.
+                headerRow.Children.Add(new StackPanel
                 {
-                    Text = $" \u2014 Impact: ",
-                    Foreground = textBrush,
-                    FontSize = 12
-                });
-                headerRow.Children.Add(new TextBlock
-                {
-                    Text = $"{mi.Impact:F1}%",
-                    Foreground = impactBrush,
-                    FontSize = 12
+                    Orientation = Orientation.Horizontal,
+                    Children =
+                    {
+                        new TextBlock { Text = "Impact ", Foreground = textBrush, FontSize = 12 },
+                        new TextBlock { Text = $"{mi.Impact:F1}%", Foreground = impactBrush, FontSize = 12 }
+                    }
                 });
                 itemPanel.Children.Add(headerRow);
 
