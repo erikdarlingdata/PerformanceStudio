@@ -745,7 +745,8 @@ public class SingleInstanceTests
                 Dispatcher.UIThread.RunJobs();
 
                 var dialog = Assert.Single(window.OwnedWindows);
-                var text = Assert.Single(((DockPanel)dialog.Content!).Children.OfType<TextBlock>());
+                var message = Assert.Single(((DockPanel)dialog.Content!).Children.OfType<ScrollViewer>()).Content;
+                var text = Assert.IsType<TextBlock>(message);
                 Assert.Equal(notice, text.Text);
                 dialog.Close();
             }
