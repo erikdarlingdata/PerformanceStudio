@@ -432,7 +432,7 @@ public class SuppressionTests
 
         var html = HtmlExporter.Export(ResultMapper.Map(plan, "x"), "");
 
-        Assert.Contains("suppressed: vendor &lt;cursor&gt;", html);
+        Assert.Contains("Suppressed: vendor &lt;cursor&gt;", html);
     }
 
     [Fact]

@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Xml.Linq;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -99,7 +100,7 @@ public class ViewerAndEditorIssue823Tests
     }
 
     [Fact]
-    public void AStatementThatNeverRanInAnActualPlanSaysEstimatedInTheWaitStatsCard()
+    public void AStatementThatNeverRanInAnActualPlanSaysSoInTheWaitStatsCard()
     {
         var analysis = ResultMapper.Map(ShowPlanParser.Parse(Xml("forced_parameterization_plan.sqlplan")), "test");
         var neverRan = ResultMapper.Map(ShowPlanParser.Parse(Xml("rid_lookup_plan.sqlplan")), "test").Statements[0];
@@ -113,7 +114,35 @@ public class ViewerAndEditorIssue823Tests
         analysis.Statements.Add(neverRan);
         var both = HtmlExporter.Export(analysis, "");
         Assert.Contains("No wait stats in this plan", both);
-        Assert.Contains("Estimated plan: no wait stats", both);
+        Assert.Contains("This statement did not run", both);
+        Assert.DoesNotContain("Estimated plan: no wait stats", both);
+    }
+
+    /// <summary>A statement with no query plan has no runtime figures either, and may well have run.</summary>
+    [Fact]
+    public void AStatementWithNoQueryPlanIsNotSaidToHaveNotRun()
+    {
+        var analysis = ResultMapper.Map(ShowPlanParser.Parse(ActualPlanWith(Assign)), "test");
+        Assert.Contains(analysis.Statements, s => !PlanStatements.HasActualStats(s));
+
+        var html = HtmlExporter.Export(analysis, "");
+
+        Assert.DoesNotContain("This statement did not run", html);
+        Assert.DoesNotContain("Estimated plan: no wait stats", html);
+    }
+
+    private static XElement Assign => new(
+        XName.Get("StmtSimple", "http://schemas.microsoft.com/sqlserver/2004/07/showplan"),
+        new XAttribute("StatementText", "SET @x = 1"),
+        new XAttribute("StatementId", "99"),
+        new XAttribute("StatementType", "ASSIGN"));
+
+    /// <summary>An actual plan with one more statement, which has no runtime figures, at its end.</summary>
+    private static string ActualPlanWith(XElement statement)
+    {
+        var document = XDocument.Parse(Xml("forced_parameterization_plan.sqlplan"));
+        document.Descendants().Last(e => e.Name.LocalName == "Statements").Add(new XElement(statement));
+        return document.Declaration + document.ToString(SaveOptions.DisableFormatting);
     }
 
     [Fact]
@@ -125,6 +154,8 @@ public class ViewerAndEditorIssue823Tests
 
             Assert.True(Named<Border>(viewer, "WaitStatsCard").IsVisible);
             Assert.Equal("No waits recorded", Named<TextBlock>(viewer, "WaitStatsEmpty").Text);
+            Assert.Contains("No waits recorded",
+                HtmlExporter.Export(ResultMapper.Map(viewer.CurrentPlan!, "test"), ""));
         });
     }
 
