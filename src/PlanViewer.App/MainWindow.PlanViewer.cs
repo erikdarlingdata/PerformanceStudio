@@ -49,7 +49,7 @@ public partial class MainWindow : Window
     /// <summary>
     /// Wraps a loaded plan in the toolbar a window-level plan tab shows above it.
     ///
-    /// <para>Internal so a test can reproduce what Get Actual Plan does to a file tab — build this
+    /// <para>Internal so a test can reproduce what Run Repro does to a file tab — build this
     /// and assign it over a tab that was holding a spinner — without executing anything (#447).</para>
     /// </summary>
     internal DockPanel CreatePlanTabContent(PlanViewerControl viewer)
@@ -81,7 +81,7 @@ public partial class MainWindow : Window
         {
             if (viewer.CurrentPlan == null) return;
             var analysis = ResultMapper.Map(viewer.CurrentPlan, "file", viewer.Metadata, viewer.QueryText);
-            ShowAdviceWindow("Advice for Humans", TextFormatter.Format(analysis, System.Globalization.CultureInfo.CurrentCulture), analysis, viewer);
+            ShowAdviceWindow("Human Advice", TextFormatter.Format(analysis, System.Globalization.CultureInfo.CurrentCulture), analysis, viewer);
         };
 
         Action showRobotAdvice = () =>
@@ -104,7 +104,7 @@ public partial class MainWindow : Window
                 return;
             }
 
-            ShowAdviceWindow("Advice for Robots", json);
+            ShowAdviceWindow("Robot Advice", json);
         };
 
         humanBtn.Click += (_, _) => showHumanAdvice();
@@ -334,7 +334,7 @@ public partial class MainWindow : Window
     /// </summary>
     private async Task OpenQueryStoreForPlanAsync(PlanViewerControl viewer)
     {
-        // The plan's own database is the default, as it is for Get Actual Plan.
+        // The plan's own database is the default, as it is for Run Repro.
         var planDatabase = viewer.SourceDatabase ?? PlanDatabase.Find(viewer.RawXml).Name;
         var dialog = new Dialogs.ConnectionDialog(
             viewer.PlanCredentials ?? _credentialService, _connectionStore, planDatabase,
@@ -489,7 +489,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// What the Get Actual Plan confirmation says the query will run against: always the database,
+    /// What the Run Repro confirmation says the query will run against: always the database,
     /// and the plan's own when that is a different one.
     /// </summary>
     internal static string GetActualPlanTarget(string server, string? database, string? planDatabase)
@@ -506,7 +506,18 @@ public partial class MainWindow : Window
     internal static string GetActualPlanConfirmation(string target, string queryText) =>
         $"This will execute the query stored in this plan file against:\n\n{target}\n\n" +
         "The query text comes from the plan file, not from you. Review it first if the file did not originate on this machine.\n\n" +
-        $"It runs with SET STATISTICS XML ON. {RunWarning.For(queryText)}\n\nContinue?";
+        $"It runs with SET STATISTICS XML ON. {RunWarning.For(queryText)}";
+
+    /// <summary>
+    /// The box a plan file tab shows before it runs the query. Internal so a test can open it
+    /// without a connection dialog in front.
+    /// </summary>
+    internal Task<bool> AskBeforeRunRepro(string target, string queryText) =>
+        Dialogs.ConfirmationDialog.ShowAsync(
+            this,
+            Dialogs.ConfirmationDialog.RunReproTitle,
+            GetActualPlanConfirmation(target, queryText),
+            Dialogs.ConfirmationDialog.RunReproButton);
 
     /// <summary>
     /// Prompts for a connection, then executes the query from the plan to get an actual plan.
@@ -540,12 +551,7 @@ public partial class MainWindow : Window
            before the query runs, not after. */
         var target = GetActualPlanTarget(dialog.ResultConnection.ServerName, database, planDatabase);
 
-        var confirmed = await Dialogs.ConfirmationDialog.ShowAsync(
-            this,
-            "Get Actual Plan",
-            GetActualPlanConfirmation(target, queryText));
-
-        if (!confirmed) return;
+        if (!await AskBeforeRunRepro(target, queryText)) return;
 
         string connectionString;
         try

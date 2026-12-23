@@ -20,7 +20,7 @@ using PlanViewer.Core.Output;
 namespace PlanViewer.Core.Tests;
 
 /// <summary>
-/// Advice for Humans is two views over one <see cref="AnalysisResult"/>: the cards on screen and
+/// Human Advice is two views over one <see cref="AnalysisResult"/>: the cards on screen and
 /// the plain-text report the Copy button hands out. The report is a frozen contract — people paste
 /// it into tickets — so the first test here pins its bytes, and the rest assert that the card view
 /// is built from the model rather than from that text.
@@ -89,7 +89,7 @@ public class AdviceCardsTests
     }
 
     /// <summary>
-    /// With no model — Advice for Robots, whose content is raw JSON — the pane still renders the
+    /// With no model — Robot Advice, whose content is raw JSON — the pane still renders the
     /// text line by line. The card path is an addition, not a replacement.
     /// </summary>
     [Fact]

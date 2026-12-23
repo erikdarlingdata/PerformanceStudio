@@ -378,7 +378,7 @@ public class TabCloseCleanupTests
     }
 
     /// <summary>
-    /// Get Actual Plan from a file opens a window-level tab that holds a spinner until the query
+    /// Run Repro from a file opens a window-level tab that holds a spinner until the query
     /// answers. Closing that tab has to stop the query.
     /// </summary>
     [Fact]

@@ -17,7 +17,7 @@ namespace PlanViewer.Core.Tests;
 /// nothing more when the drilled database is not one the picker knows about.
 ///
 /// <para>A plan opened from a Query Store grid carries the same gap one step further: the grid
-/// has its own database picker, independent of the toolbar's, so Get Actual Plan on such a plan
+/// has its own database picker, independent of the toolbar's, so Run Repro on such a plan
 /// used to run it wherever the toolbar happened to be pointed rather than where the plan came
 /// from. <see cref="QuerySessionControl.ResolveExecutionTarget"/> is pinned directly here, per
 /// the ruling, rather than through a real execution.</para>
@@ -87,7 +87,7 @@ public class DrillDownDatabaseTests
     }
 
     /// <summary>
-    /// A plan pulled out of a Query Store grid resolves Get Actual Plan to that grid's own
+    /// A plan pulled out of a Query Store grid resolves Run Repro to that grid's own
     /// database, even though the toolbar is pointed somewhere else — and a plan with no grid of
     /// its own (every other plan tab: executed, pasted, opened from History) resolves to the
     /// toolbar's, unchanged.
@@ -149,8 +149,8 @@ public class DrillDownDatabaseTests
     }
 
     /// <summary>
-    /// Get Actual Plan on a grid plan lands through ShowCapturedPlan, in a tab of its own. That
-    /// tab keeps the grid's database, so a second Get Actual Plan and its schema lookups stay on it.
+    /// Run Repro on a grid plan lands through ShowCapturedPlan, in a tab of its own. That
+    /// tab keeps the grid's database, so a second Run Repro and its schema lookups stay on it.
     /// </summary>
     [Fact]
     public void ACapturedPlanKeepsItsSourceDatabase()

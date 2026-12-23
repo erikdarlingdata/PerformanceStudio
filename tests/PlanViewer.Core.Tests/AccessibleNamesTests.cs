@@ -128,7 +128,7 @@ public class AccessibleNamesTests
                 Check(settings, "Unsaved Changes in Settings", () => Invoke(settings, "ShowDiscardDialog"));
                 Check(window, "an error", () => Invoke(window, "ShowError", "Message"));
                 Check(window, "a file error", () => Invoke(window, "ShowFileError", "Title", "Headline", "Detail", null!));
-                Check(window, "Advice", () => AdviceWindowHelper.Show(window, "Advice for Humans", "text"));
+                Check(window, "Advice", () => AdviceWindowHelper.Show(window, "Human Advice", "text"));
 
                 var detached = DetachedWindowHelper.ShowDetached(new TextBlock(), "Detached", null, null, _ => { });
                 Settle(detached);

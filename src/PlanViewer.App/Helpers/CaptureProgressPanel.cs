@@ -13,7 +13,7 @@ namespace PlanViewer.App.Helpers;
 /// What a tab shows while a query runs to capture its plan: a progress bar, a status line and a
 /// Cancel button. If the run fails, the status line is where the error is reported.
 ///
-/// <para>Every capture path builds it here: the query session's Execute and Get Actual Plan, and
+/// <para>Every capture path builds it here: the query session's Execute and Run Repro, and
 /// Run Repro on a plan opened from a file. Those used to be three hand-copied panels. #448 fixed the
 /// two in the query session and the third kept its old label, so a SQL error from Run Repro on a
 /// plan file was still cut off at the edge of the panel (#625). With one builder, a fix to how a

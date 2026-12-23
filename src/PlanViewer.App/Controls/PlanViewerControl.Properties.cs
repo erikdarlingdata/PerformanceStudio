@@ -58,10 +58,10 @@ public partial class PlanViewerControl : UserControl
         /// <summary>The copy menu, shared by every control in the row.</summary>
         public ContextMenu? Menu { get; set; }
 
-        /// <summary>What "Copy value" hands back.</summary>
+        /// <summary>What "Copy Value" hands back.</summary>
         public string CopyValue => BlockText ?? Value;
 
-        /// <summary>What "Copy name and value" hands back.</summary>
+        /// <summary>What "Copy Name and Value" hands back.</summary>
         public string CopyLabelAndValue => BlockText
             ?? (string.IsNullOrEmpty(Label) ? Value : $"{Label}: {Value}");
     }
@@ -108,8 +108,6 @@ public partial class PlanViewerControl : UserControl
         AddPropertySection("General");
         AddPropertyRow("Physical Operation", node.PhysicalOp);
         AddPropertyRow("Logical Operation", node.LogicalOp);
-        if (HasPlanNodeId(node))
-            AddPropertyRow("Node ID", $"{node.NodeId}");
         if (!string.IsNullOrEmpty(node.ExecutionMode))
             AddPropertyRow("Execution Mode", node.ExecutionMode);
         if (!string.IsNullOrEmpty(node.ActualExecutionMode) && node.ActualExecutionMode != node.ExecutionMode)
@@ -126,10 +124,15 @@ public partial class PlanViewerControl : UserControl
             AddPropertyRow("Ordered", node.Ordered ? "True" : "False");
             if (!string.IsNullOrEmpty(node.ScanDirection))
                 AddPropertyRow("Scan Direction", node.ScanDirection);
-            AddPropertyRow("Forced Index", node.ForcedIndex ? "True" : "False");
-            AddPropertyRow("ForceScan", node.ForceScan ? "True" : "False");
-            AddPropertyRow("ForceSeek", node.ForceSeek ? "True" : "False");
-            AddPropertyRow("NoExpandHint", node.NoExpandHint ? "True" : "False");
+            // A hint that is not there is not a row
+            if (node.ForcedIndex)
+                AddPropertyRow("Forced Index", "True");
+            if (node.ForceScan)
+                AddPropertyRow("ForceScan", "True");
+            if (node.ForceSeek)
+                AddPropertyRow("ForceSeek", "True");
+            if (node.NoExpandHint)
+                AddPropertyRow("NoExpandHint", "True");
             if (node.Lookup)
                 AddPropertyRow("Lookup", "True");
             if (node.DynamicSeek)
@@ -385,8 +388,12 @@ public partial class PlanViewerControl : UserControl
         if (node.TableCardinality > 0)
             AddPropertyRow("Table Cardinality", $"{node.TableCardinality:N0}");
         AddPropertyRow("Avg Row Size", $"{node.EstimatedRowSize} B");
-        AddPropertyRow("Est. Rebinds", $"{node.EstimateRebinds:N1}");
-        AddPropertyRow("Est. Rewinds", $"{node.EstimateRewinds:N1}");
+        // Rebinds and rewinds are read as a pair: a 0 beside a count is an answer
+        if (node.EstimateRebinds > 0 || node.EstimateRewinds > 0)
+        {
+            AddPropertyRow("Est. Rebinds", $"{node.EstimateRebinds:N1}");
+            AddPropertyRow("Est. Rewinds", $"{node.EstimateRewinds:N1}");
+        }
 
         // === Actual Stats Section (if actual plan) ===
         if (node.HasActualStats)
@@ -396,10 +403,11 @@ public partial class PlanViewerControl : UserControl
             if (node.ActualRowsRead > 0)
                 AddPropertyRow("Actual Rows Read", $"{node.ActualRowsRead:N0}");
             AddPropertyRow("Actual Executions", $"{node.ActualExecutions:N0}");
-            if (node.ActualRebinds > 0)
+            if (node.ActualRebinds > 0 || node.ActualRewinds > 0)
+            {
                 AddPropertyRow("Actual Rebinds", $"{node.ActualRebinds:N0}");
-            if (node.ActualRewinds > 0)
                 AddPropertyRow("Actual Rewinds", $"{node.ActualRewinds:N0}");
+            }
 
             // Runtime partition summary
             if (node.PartitionsAccessed > 0)
@@ -593,7 +601,8 @@ public partial class PlanViewerControl : UserControl
                 AddPropertyRow("Cached Plan Size", $"{s.CachedPlanSizeKB:N0} KB");
             AddPropertyRow("Retrieved From Cache", s.RetrievedFromCache ? "True" : "False");
             AddPropertyRow("Batch Mode On RowStore", s.BatchModeOnRowStoreUsed ? "True" : "False");
-            AddPropertyRow("Security Policy", s.SecurityPolicyApplied ? "True" : "False");
+            if (s.SecurityPolicyApplied)
+                AddPropertyRow("Security Policy", "True");
             AddPropertyRow("Parameterization Type", $"{s.StatementParameterizationType}");
             if (!string.IsNullOrEmpty(s.QueryHash))
                 AddPropertyRow("Query Hash", s.QueryHash, isCode: true);
@@ -601,8 +610,10 @@ public partial class PlanViewerControl : UserControl
                 AddPropertyRow("Plan Hash", s.QueryPlanHash, isCode: true);
             if (!string.IsNullOrEmpty(s.StatementSqlHandle))
                 AddPropertyRow("SQL Handle", s.StatementSqlHandle, isCode: true);
-            AddPropertyRow("DB Settings Id", $"{s.DatabaseContextSettingsId}");
-            AddPropertyRow("Parent Object Id", $"{s.ParentObjectId}");
+            if (s.DatabaseContextSettingsId != 0)
+                AddPropertyRow("DB Settings Id", $"{s.DatabaseContextSettingsId}");
+            if (s.ParentObjectId != 0)
+                AddPropertyRow("Parent Object Id", $"{s.ParentObjectId}");
 
             // Plan Guide
             if (!string.IsNullOrEmpty(s.PlanGuideName))
@@ -1568,17 +1579,17 @@ public partial class PlanViewerControl : UserControl
     {
         var menu = new ContextMenu();
 
-        var copyValueItem = new MenuItem { Header = "Copy value" };
+        var copyValueItem = new MenuItem { Header = "Copy Value" };
         copyValueItem.Click += async (_, _) => await SetClipboardTextAsync(entry.CopyValue);
         menu.Items.Add(copyValueItem);
 
-        var copyRowItem = new MenuItem { Header = "Copy name and value" };
+        var copyRowItem = new MenuItem { Header = "Copy Name and Value" };
         copyRowItem.Click += async (_, _) => await SetClipboardTextAsync(entry.CopyLabelAndValue);
         menu.Items.Add(copyRowItem);
 
         menu.Items.Add(new Separator());
 
-        var copyAllItem = new MenuItem { Header = "Copy all properties" };
+        var copyAllItem = new MenuItem { Header = "Copy All Properties" };
         copyAllItem.Click += async (_, _) => await SetClipboardTextAsync(BuildPropertiesText());
         menu.Items.Add(copyAllItem);
 
@@ -1586,7 +1597,7 @@ public partial class PlanViewerControl : UserControl
     }
 
     /// <summary>
-    /// The whole panel as plain text, for "Copy all properties": the operator header, then a
+    /// The whole panel as plain text, for "Copy All Properties": the operator header, then a
     /// line per section title with "  Label: Value" beneath it. Code values go out verbatim on
     /// their own lines, so a predicate or a CREATE INDEX comes back out pasteable rather than
     /// re-indented into something that has to be cleaned up first.

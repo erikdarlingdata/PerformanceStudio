@@ -165,6 +165,10 @@ public partial class QuerySessionControl : UserControl
 
         _lookupRefusedItem = new MenuItem { Header = LookupRefusedText, IsEnabled = false };
 
+        // A greyed lookup says why on hover
+        foreach (var item in new MenuItem[] { _showIndexesItem, _showTableDefItem, _showObjectDefItem })
+            ToolTip.SetShowOnDisabled(item, true);
+
         var contextMenu = new ContextMenu
         {
             Items =
@@ -219,9 +223,9 @@ public partial class QuerySessionControl : UserControl
         {
             // A header takes an underscore as an access key, so each one is doubled
             var name = _contextMenuObject!.FullName.Replace("_", "__");
-            _showIndexesItem.Header = $"Show Indexes — {name}";
-            _showTableDefItem.Header = $"Show Table Definition — {name}";
-            _showObjectDefItem.Header = $"Show Object Definition — {name}";
+            _showIndexesItem.Header = $"Show Indexes for {name}";
+            _showTableDefItem.Header = $"Show Table Definition for {name}";
+            _showObjectDefItem.Header = $"Show Object Definition for {name}";
 
             /* A four-part name is on a linked server. The lookups run on this connection, where
                its database part would name a local database, so they are off for it. */

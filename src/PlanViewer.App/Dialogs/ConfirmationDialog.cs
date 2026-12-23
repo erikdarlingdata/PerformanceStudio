@@ -13,9 +13,13 @@ namespace PlanViewer.App.Dialogs;
 /// </summary>
 public static class ConfirmationDialog
 {
-    /// <param name="confirmCaption">What the confirming button says. "OK" reads fine for
-    /// gating an execution; a destructive confirmation ("Replace") should name the act, so
-    /// the button says what clicking it costs.</param>
+    /// <summary>The title and the confirming button of the question both Run Repro buttons ask.</summary>
+    public const string RunReproTitle = "Run Repro";
+
+    public const string RunReproButton = "Run Query";
+
+    /// <param name="confirmCaption">What the confirming button says. It names the act ("Replace",
+    /// "Run Query"), so the button says what clicking it costs.</param>
     public static async Task<bool> ShowAsync(Window owner, string title, string message, string confirmCaption = "OK")
     {
         var result = false;

@@ -73,17 +73,23 @@ public partial class MainWindow : Window
         }
 
         var texts = RecentPlanTexts(_appSettings.RecentPlans, FitsRecentPlanMenu());
+        var muted = this.FindResource("ForegroundMutedBrush") as IBrush;
 
         for (var i = 0; i < texts.Count; i++)
         {
             var path = _appSettings.RecentPlans[i];
-            var item = new MenuItem
-            {
-                // A TextBlock, because a string header takes an underscore as an access key.
-                Header = new TextBlock { Text = texts[i] },
-                Tag = path
-            };
+            // TextBlocks, because a string header takes an underscore as an access key.
+            var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = RecentPlanGap };
+            header.Children.Add(new TextBlock { Text = texts[i].Name });
+            if (texts[i].Folder.Length > 0)
+                header.Children.Add(new TextBlock { Text = texts[i].Folder, Foreground = muted });
+
+            var item = new MenuItem { Header = header, Tag = path };
             ToolTip.SetTip(item, path);
+            // A screen reader gets the whole folder, however much of it the menu has room for.
+            var folder = Path.GetDirectoryName(path);
+            Avalonia.Automation.AutomationProperties.SetName(item,
+                string.IsNullOrEmpty(folder) ? Path.GetFileName(path) : $"{Path.GetFileName(path)} in {folder}");
 
             item.Click += RecentPlanItem_Click;
             RecentPlansMenu.Items.Add(item);
@@ -99,14 +105,20 @@ public partial class MainWindow : Window
     /// <summary>What a menu item takes of the popup's width besides its header text.</summary>
     private const double RecentPlanItemChrome = 48;
 
+    /// <summary>The room between a file name and its folder.</summary>
+    private const double RecentPlanGap = 12;
+
+    /// <summary>What an entry shows: the file name, and its folder or as much of it as fits.</summary>
+    internal readonly record struct RecentPlanText(string Name, string Folder);
+
     /// <summary>
-    /// Whether a header text fits in the menu. The popup is no wider than the theme's
+    /// Whether an entry's two texts fit in the menu. The popup is no wider than the theme's
     /// FlyoutThemeMaxWidth, and a longer header is cut off there with nothing to say so.
     ///
     /// <para>The text to measure with is in no tree and inherits no font, so it takes the font
     /// the theme gives the menu.</para>
     /// </summary>
-    private Func<string, bool> FitsRecentPlanMenu()
+    private Func<RecentPlanText, bool> FitsRecentPlanMenu()
     {
         var maxWidth = this.TryFindResource("FlyoutThemeMaxWidth", out var width) && width is double w ? w : 456;
         var fontSize = this.TryFindResource("ControlContentThemeFontSize", out var size) && size is double s ? s : 14;
@@ -115,21 +127,29 @@ public partial class MainWindow : Window
             : FontFamily.Default;
         var probe = new TextBlock { FontFamily = fontFamily, FontSize = fontSize };
 
-        return text =>
+        double WidthOf(string text)
         {
             probe.Text = text;
             probe.Measure(Size.Infinity);
-            return probe.DesiredSize.Width <= maxWidth - RecentPlanItemChrome;
+            return probe.DesiredSize.Width;
+        }
+
+        return text =>
+        {
+            var width = WidthOf(text.Name);
+            if (text.Folder.Length > 0)
+                width += RecentPlanGap + WidthOf(text.Folder);
+            return width <= maxWidth - RecentPlanItemChrome;
         };
     }
 
     /// <summary>
-    /// The text of each entry, "file name  —  folder", so that same-named files can be told
-    /// apart. A folder that does not fit is shortened in its middle (#924): the drive or share,
+    /// The texts of each entry, the file name and its folder, so that same-named files can be
+    /// told apart. A folder that does not fit is shortened in its middle (#924): the drive or share,
     /// "…", and as many of the last folders as fit. Entries that would then read the same also
     /// show the folder where they differ.
     /// </summary>
-    internal static List<string> RecentPlanTexts(IReadOnlyList<string> paths, Func<string, bool> fits)
+    internal static List<RecentPlanText> RecentPlanTexts(IReadOnlyList<string> paths, Func<RecentPlanText, bool> fits)
     {
         var entries = paths.Select(path => new RecentPlanEntry(path)).ToList();
         var texts = entries.Select(entry => entry.Text(fits)).ToList();
@@ -227,9 +247,9 @@ public partial class MainWindow : Window
             }
         }
 
-        public string Text(Func<string, bool> fits)
+        public RecentPlanText Text(Func<RecentPlanText, bool> fits)
         {
-            var whole = _directory.Length == 0 ? _fileName : $"{_fileName}  —  {_directory}";
+            var whole = new RecentPlanText(_fileName, _directory);
             if (fits(whole) || _folders.Length == 0)
                 return whole;
 
@@ -300,7 +320,7 @@ public partial class MainWindow : Window
             return low;
         }
 
-        private string Join(string fileName, string[] names, SortedSet<int> shown)
+        private RecentPlanText Join(string fileName, string[] names, SortedSet<int> shown)
         {
             var parts = new List<string>();
             for (var i = 0; i < names.Length; i++)
@@ -312,7 +332,7 @@ public partial class MainWindow : Window
             }
 
             var root = _root.Length == 0 || Path.EndsInDirectorySeparator(_root) ? _root : _root + Path.DirectorySeparatorChar;
-            return $"{fileName}  —  {root}{string.Join(Path.DirectorySeparatorChar, parts)}";
+            return new RecentPlanText(fileName, root + string.Join(Path.DirectorySeparatorChar, parts));
         }
 
         /// <summary>

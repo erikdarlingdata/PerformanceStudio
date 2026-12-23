@@ -16,7 +16,7 @@ using PlanViewer.Core.Output;
 namespace PlanViewer.App.Services;
 
 /// <summary>
-/// Creates and shows the Advice for Humans / Robots popup window.
+/// Creates and shows the Human Advice and Robot Advice popup window.
 /// Shared between MainWindow (file mode) and QuerySessionControl (query mode).
 /// </summary>
 internal static class AdviceWindowHelper
@@ -175,7 +175,7 @@ internal static class AdviceWindowHelper
 
         var window = new Window
         {
-            Title = $"Performance Studio \u2014 {title}",
+            Title = title,
             Width = 700,
             Height = 600,
             MinWidth = 400,

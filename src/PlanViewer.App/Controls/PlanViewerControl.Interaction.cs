@@ -180,7 +180,7 @@ public partial class PlanViewerControl : UserControl
         zoomOutItem.Click += (_, _) => SetZoom(_zoomLevel - ZoomStep);
         menu.Items.Add(zoomOutItem);
 
-        var fitItem = new MenuItem { Header = "Fit to View" };
+        var fitItem = new MenuItem { Header = "Zoom to Fit" };
         fitItem.Click += ZoomFit_Click;
         menu.Items.Add(fitItem);
 

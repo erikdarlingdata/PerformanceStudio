@@ -122,7 +122,7 @@ public static class ComparisonWindow
 
         var window = new Window
         {
-            Title = "Performance Studio — Plan Comparison",
+            Title = "Plan Comparison",
             // Wider than the advice window it replaced: four columns of numbers, not one of prose.
             Width = 920,
             Height = 680,

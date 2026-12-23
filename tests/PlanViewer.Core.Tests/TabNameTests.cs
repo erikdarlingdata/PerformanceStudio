@@ -86,7 +86,7 @@ public class TabNameTests
 
             Assert.Equal(Label(plan).Text, NameOf(plan));
             Assert.Equal("Indexes on dbo.t", NameOf(documents[1]));
-            Assert.Equal("Query Store \u2014 master", NameOf(documents[2]));
+            Assert.Equal("Query Store for master", NameOf(documents[2]));
             Assert.Equal("History: 0xABC", NameOf(documents[3]));
 
             Rename(plan, "Slow one");

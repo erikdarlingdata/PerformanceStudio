@@ -275,7 +275,7 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// Opens a tab that shows a progress panel for a run that will fill it in later, and selects it.
-    /// The run is remembered against the panel, so closing the tab cancels it: a Get Actual Plan
+    /// The run is remembered against the panel, so closing the tab cancels it: a Run Repro
     /// against a server runs with no timeout, and used to keep running there for a tab nobody
     /// could see.
     /// </summary>
@@ -325,7 +325,7 @@ public partial class MainWindow : Window
     /// loads, and only <see cref="PlanViewerControl.Clear"/> takes it back out. Closing a tab used
     /// to remove the tab and nothing else, so the plan stayed in memory and in the MCP
     /// <c>list_plans</c> answer until the app exited. It reads the content as it is at close time,
-    /// so a "Get Actual Plan" tab that started as a spinner is released as the plan viewer that
+    /// so a "Run Repro" tab that started as a spinner is released as the plan viewer that
     /// replaced it.</para>
     ///
     /// <para>Not called on detach or re-dock. There the content moves to another home and is

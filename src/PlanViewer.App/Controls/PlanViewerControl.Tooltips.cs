@@ -237,16 +237,6 @@ public partial class PlanViewerControl : UserControl
             }
         }
 
-        // Footer hint
-        stack.Children.Add(new TextBlock
-        {
-            Text = "Click to view full properties",
-            FontSize = 10,
-            FontStyle = FontStyle.Italic,
-            Foreground = TooltipFgBrush,
-            Margin = new Thickness(0, 8, 0, 0)
-        });
-
         tipBorder.Child = stack;
         return tipBorder;
     }

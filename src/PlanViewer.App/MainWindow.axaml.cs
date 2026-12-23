@@ -119,7 +119,7 @@ public partial class MainWindow : Window
            seventeenth.
 
            Watching content replacement as well as the collection is the part the first attempt at
-           this got wrong: Get Actual Plan opens a tab holding a spinner and later swaps in the plan,
+           this got wrong: Run Repro opens a tab holding a spinner and later swaps in the plan,
            so the tab that gains a plan is one this window already had.
 
            #490 hangs session persistence on the same watcher, for exactly the reason above: the
@@ -1280,7 +1280,7 @@ public partial class MainWindow : Window
                     {
                         await Dispatcher.UIThread.InvokeAsync(() =>
                         {
-                            Title = $"Performance Studio — Update v{update.TargetFullRelease.Version} available (Help > About)";
+                            Title = $"Performance Studio, update v{update.TargetFullRelease.Version} available (Help > About)";
                         });
                         return;
                     }
@@ -1298,7 +1298,7 @@ public partial class MainWindow : Window
             {
                 await Dispatcher.UIThread.InvokeAsync(() =>
                 {
-                    Title = $"Performance Studio — Update {result.LatestVersion} available (Help > About)";
+                    Title = $"Performance Studio, update {result.LatestVersion} available (Help > About)";
                 });
             }
         }

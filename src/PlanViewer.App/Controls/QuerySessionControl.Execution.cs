@@ -168,7 +168,7 @@ public partial class QuerySessionControl : UserControl
     /// <summary>
     /// Puts a captured plan into the tab that has been showing the progress spinner for it.
     ///
-    /// <para>Both execution paths end here — the estimated/actual capture and Get Actual Plan — and
+    /// <para>Both execution paths end here — the estimated/actual capture and Run Repro — and
     /// this is the moment a plan appears in a session, so it is the moment Compare Plans has to be
     /// re-decided. That happens through the sub-tab
     /// <see cref="Helpers.TabContentWatcher"/> rather than a call added below, because the assignment
@@ -207,7 +207,7 @@ public partial class QuerySessionControl : UserControl
     }
 
     /// <summary>
-    /// Resolves which database and connection string Get Actual Plan should run
+    /// Resolves which database and connection string Run Repro should run
     /// <paramref name="viewer"/>'s query against: the ones its plan came from
     /// (<see cref="PlanViewerControl.Origin"/>, #819). A viewer with no origin takes its
     /// <see cref="PlanViewerControl.SourceDatabase"/> or the toolbar's database on the
@@ -273,9 +273,10 @@ public partial class QuerySessionControl : UserControl
         }
 
         /* Show confirmation dialog */
-        var confirmed = await (ConfirmRun ?? ((title, message) => ShowConfirmationDialog(title, message)))(
-            "Get Actual Plan",
-            $"The query will execute in [{database}] on {origin.Connection.ServerName} with SET STATISTICS XML ON to capture the actual plan.\n\n{RunWarning.For(queryText)}\n\nContinue?");
+        var confirmed = await (ConfirmRun ?? ((title, message) =>
+            ShowConfirmationDialog(title, message, Dialogs.ConfirmationDialog.RunReproButton)))(
+            Dialogs.ConfirmationDialog.RunReproTitle,
+            $"The query will execute in [{database}] on {origin.Connection.ServerName} with SET STATISTICS XML ON to capture the actual plan.\n\n{RunWarning.For(queryText)}");
 
         if (!confirmed) return;
 
@@ -315,7 +316,7 @@ public partial class QuerySessionControl : UserControl
                 return;
             }
 
-            // Carry the origin forward, so a second Get Actual Plan on THIS tab (the one just
+            // Carry the origin forward, so a second Run Repro on THIS tab (the one just
             // captured) still runs where the first one did (E1, #819).
             var shown = ShowCapturedPlan(loadingTab, actualPlanXml, tabLabel, queryText, viewer.SourceDatabase, origin);
             ReportRun(shown, "Actual", sw.Elapsed, failure, ct);
@@ -443,7 +444,7 @@ public partial class QuerySessionControl : UserControl
     }
 
     /// <summary>
-    /// Stands in for the Get Actual Plan confirmation, so a test can read what it says. Null in
+    /// Stands in for the Run Repro confirmation, so a test can read what it says. Null in
     /// the app.
     /// </summary>
     internal Func<string, string, Task<bool>>? ConfirmRun { get; set; }

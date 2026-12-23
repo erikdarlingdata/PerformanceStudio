@@ -788,11 +788,11 @@ public class FocusReturnTests
 
             ChooseFromPlanMenu(window, viewer, "Human Advice");
             var advice = window.OwnedWindows.Single();
-            Assert.Contains("Advice for Humans", advice.Title);
+            Assert.Contains("Human Advice", advice.Title);
             advice.Close();
 
             ChooseFromPlanMenu(window, viewer, "Robot Advice");
-            Assert.Contains("Advice for Robots", window.OwnedWindows.Single().Title);
+            Assert.Contains("Robot Advice", window.OwnedWindows.Single().Title);
         });
     }
 

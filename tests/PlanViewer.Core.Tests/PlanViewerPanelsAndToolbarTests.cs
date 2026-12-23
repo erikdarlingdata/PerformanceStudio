@@ -702,10 +702,10 @@ public class PlanViewerPanelsAndToolbarTests
 
     /// <summary>
     /// The statement node (SELECT, INSERT, ...) has no id in the plan XML; the parser's -1 is a placeholder. Its panel
-    /// names it a statement and has no "Node ID" row, and an operator still shows its id in both places.
+    /// names it a statement, and an operator shows its id there. Neither has a "Node ID" row.
     /// </summary>
     [Fact]
-    public void TheStatementNodesPanel_ShowsNoNodeId_AndAnOperatorsPanelStillDoes()
+    public void TheStatementNodesPanel_ShowsNoNodeId_AndAnOperatorsShowsItOnce()
     {
         HeadlessUi.Run(() =>
         {
@@ -731,8 +731,8 @@ public class PlanViewerPanelsAndToolbarTests
             SettleLayout(window);
             if (subHeader.Text != "Node ID: 0")
                 problems.Add($"an operator's sub-header reads \"{subHeader.Text}\"; it reads \"Node ID: 0\"");
-            if (!content.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "Node ID"))
-                problems.Add("an operator's General section has no \"Node ID\" row");
+            if (content.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == "Node ID"))
+                problems.Add("an operator's General section repeats the sub-header in a \"Node ID\" row");
             window.Close();
 
             Assert.True(problems.Count == 0, string.Join(Environment.NewLine, problems));

@@ -6,7 +6,7 @@ using PlanViewer.Core.Services;
 namespace PlanViewer.Core.Tests;
 
 /// <summary>
-/// #829: what Get Actual Plan and the repro script send has to run wherever the typed script runs.
+/// #829: what Run Repro and the repro script send has to run wherever the typed script runs.
 /// </summary>
 public class ActualPlanScriptTests
 {

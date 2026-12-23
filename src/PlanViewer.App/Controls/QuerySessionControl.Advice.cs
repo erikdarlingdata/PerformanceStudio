@@ -50,7 +50,7 @@ public partial class QuerySessionControl : UserControl
         if (analysis == null) { SetErrorStatus("No plan to analyze"); return; }
 
         var text = TextFormatter.Format(analysis, System.Globalization.CultureInfo.CurrentCulture);
-        ShowAdviceWindow("Advice for Humans", text, analysis, viewer);
+        ShowAdviceWindow("Human Advice", text, analysis, viewer);
     }
 
     private void RobotAdvice_Click(object? sender, RoutedEventArgs e)
@@ -75,7 +75,7 @@ public partial class QuerySessionControl : UserControl
             return;
         }
 
-        ShowAdviceWindow("Advice for Robots", json);
+        ShowAdviceWindow("Robot Advice", json);
     }
 
     private void ShowAdviceWindow(string title, string content, AnalysisResult? analysis = null, PlanViewerControl? sourceViewer = null)

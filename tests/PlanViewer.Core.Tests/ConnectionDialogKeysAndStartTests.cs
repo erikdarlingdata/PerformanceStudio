@@ -701,7 +701,7 @@ public class ConnectionDialogKeysAndStartTests
         {
             var owner = new MainWindow();
             owner.Show();
-            var answer = ConfirmationDialog.ShowAsync(owner, "Get Actual Plan", "Run it?");
+            var answer = ConfirmationDialog.ShowAsync(owner, "Run Repro", "Run it?");
             Dispatcher.UIThread.RunJobs();
             var dialog = Assert.Single(owner.OwnedWindows);
             Assert.Equal("Cancel", (dialog.FocusManager!.GetFocusedElement() as Button)?.Content);

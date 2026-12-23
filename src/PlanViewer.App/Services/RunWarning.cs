@@ -8,7 +8,7 @@ using PlanViewer.Core.Services;
 namespace PlanViewer.App.Services;
 
 /// <summary>
-/// What the Get Actual Plan confirmations say about running the query: its rows are not shown, and,
+/// What the Run Repro confirmations say about running the query: its rows are not shown, and,
 /// for anything that is not plainly a read, that it runs for real.
 /// </summary>
 internal static class RunWarning

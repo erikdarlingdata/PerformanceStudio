@@ -15,7 +15,7 @@ namespace PlanViewer.Core.Output;
 /// <para><b>Why this exists (#430).</b> <see cref="System.Text.Json"/> defaults <c>MaxDepth</c> to 64 and
 /// throws when a graph exceeds it. <see cref="OperatorResult.Children"/> nests once per operator, and each
 /// level costs two JSON levels (the object, then the array), so a plan roughly 30 operators deep exhausts
-/// the default. Clicking "Advice for Robots" on a large plan therefore threw a <c>JsonException</c> out of
+/// the default. Clicking "Robot Advice" on a large plan therefore threw a <c>JsonException</c> out of
 /// an Avalonia click handler, which Avalonia does not guard, and the process died with no dialog and no
 /// log entry the user could act on.</para>
 ///

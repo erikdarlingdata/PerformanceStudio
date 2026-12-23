@@ -12,7 +12,7 @@ using PlanViewer.Core.Services;
 namespace PlanViewer.App.Services;
 
 /// <summary>
-/// Builds styled content for the Advice for Humans window.
+/// Builds styled content for the Human Advice window.
 /// Shared between MainWindow (file mode) and QuerySessionControl (query mode).
 /// </summary>
 internal static partial class AdviceContentBuilder
@@ -93,13 +93,13 @@ internal static partial class AdviceContentBuilder
     /// The advice pane's content.
     ///
     /// <para>Two views over one model. When the caller has the <see cref="AnalysisResult"/> —
-    /// which Advice for Humans always does — the pane is built from that model as structured
+    /// which Human Advice always does — the pane is built from that model as structured
     /// cards. The plain-text report the Copy button hands out is the other view of the same
     /// model, written by <see cref="TextFormatter"/>, and it is a frozen contract: people paste
     /// it into tickets. Nothing on the card path touches <paramref name="content"/>, so the two
     /// cannot drift.</para>
     ///
-    /// <para>With no model — Advice for Robots, whose content is raw JSON — the text is all
+    /// <para>With no model — Robot Advice, whose content is raw JSON — the text is all
     /// there is, and <see cref="BuildFromText"/> renders it line by line as before.</para>
     /// </summary>
     public static StackPanel Build(string content, AnalysisResult? analysis, Action<AdviceNodeLink>? onNodeClick)

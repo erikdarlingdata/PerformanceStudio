@@ -226,12 +226,12 @@ public partial class QuerySessionControl : UserControl
     {
         grid.PlansSelected += OnQueryStorePlansSelected;
 
-        var tab = CreateSubTab($"Query Store — {database}", grid);
+        var tab = CreateSubTab($"Query Store for {database}", grid);
         // Update tab header when database is changed via the grid's picker
         grid.DatabaseChanged += (_, db) =>
         {
             if (GetSubTabHeaderText(tab) is TextBlock tb)
-                tb.Text = $"Query Store — {db}";
+                tb.Text = $"Query Store for {db}";
         };
 
         AddDocument(tab);
@@ -318,7 +318,7 @@ public partial class QuerySessionControl : UserControl
     internal void OnQueryStorePlansSelected(object? sender, List<QueryStorePlan> plans)
     {
         /* The grid has its own database picker, independent of the toolbar's (E1) — remembered
-           here, off the sender, so Get Actual Plan can later run a plan from this batch back
+           here, off the sender, so Run Repro can later run a plan from this batch back
            against the database it actually came from rather than whatever the toolbar shows. */
         var grid = sender as QueryStoreGridControl;
         var sourceDatabase = grid?.Database;

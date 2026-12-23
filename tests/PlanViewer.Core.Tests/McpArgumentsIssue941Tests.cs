@@ -292,7 +292,7 @@ public class McpArgumentsIssue941Tests
         }
     }
 
-    /* Get Actual Plan and Run Repro run what this builds. A variable with no value was not declared
+    /* Run Repro runs what this builds. A variable with no value was not declared
        there, so the server refused the query. It must not start sending a ? instead. */
     [Fact]
     public void TheScriptThatGetsRun_IsNotChangedByTheStatementsParameterList()
