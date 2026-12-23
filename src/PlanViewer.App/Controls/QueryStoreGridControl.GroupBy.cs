@@ -60,6 +60,8 @@ public partial class QueryStoreGridControl : UserControl
 
     /// <summary>The Module column's width from before grouping by module widened it, else null.</summary>
     private DataGridLength? _widthBeforeModuleGroup;
+
+    /// <summary>The width the XAML gives the Module column, read before anything changes it.</summary>
     private DataGridLength? _moduleColumnOwnWidth;
 
     /// <summary>
