@@ -17,7 +17,7 @@ public class QueryStoreGroupedRowIdDisplayTests
     // How QueryStoreGridControl builds a grouped parent: AggregateGroupedRows returns a
     // QueryStorePlan with the metric totals summed and no ids set at all.
     private static QueryStoreRow AggregateRow(params QueryStoreRow[] children) =>
-        new(new QueryStorePlan { QueryHash = "0x1A2B3C" }, 0, "0x1A2B3C", children.ToList(), new ServerUtcOffset());
+        new(new QueryStorePlan { QueryHash = "0x1A2B3C" }, 0, children.ToList(), new ServerUtcOffset());
 
     [Fact]
     public void LeafRowsShowTheIdsTheyHave()

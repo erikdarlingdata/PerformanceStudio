@@ -127,7 +127,7 @@ public class AnalysisTextPunctuationTests
         var estimated = Export("rid_lookup_plan.sqlplan");
         Assert.Contains("<h3>Predicted Runtime</h3>", estimated, StringComparison.Ordinal);
 
-        // The page <title> is a "Plan Analysis — source" label and keeps its separator; everything after it is prose.
+        // The page <title> is a "Plan Analysis: source" label; everything after it is prose.
         foreach (var html in new[] { keyLookup, localVariables, estimated })
         {
             var titleEnd = html.IndexOf("</title>", StringComparison.Ordinal);
@@ -214,7 +214,7 @@ public class AnalysisTextPunctuationTests
             Assert.NotEmpty(waitTips);
             Assert.All(waitTips, t => Assert.Matches(@"^\S+: [A-Za-z/ ]+ wait$", t));
             var header = waits.GetLogicalDescendants().OfType<TextBlock>().First(t => t.Name == "WaitStatsHeader");
-            Assert.StartsWith("Wait Stats — ", header.Text, StringComparison.Ordinal);
+            Assert.StartsWith("Wait Stats (", header.Text, StringComparison.Ordinal);
 
             // A scored operator warning: its benefit reads as a clause on the node tooltip and on the Properties header.
             var (fixture, scored) = ScoredNode();

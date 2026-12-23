@@ -40,7 +40,7 @@ public class QueryStoreGridControlFindingsTests
         new(new QueryStorePlan { QueryId = queryId, PlanId = planId, QueryHash = "0xAA" }, new ServerUtcOffset());
 
     private static QueryStoreRow Parent(params QueryStoreRow[] children) =>
-        new(new QueryStorePlan { QueryHash = "0xAA" }, 0, "0xAA", new List<QueryStoreRow>(children), new ServerUtcOffset());
+        new(new QueryStorePlan { QueryHash = "0xAA" }, 0, new List<QueryStoreRow>(children), new ServerUtcOffset());
 
     // ---- Load Selected ------------------------------------------------------------------
 

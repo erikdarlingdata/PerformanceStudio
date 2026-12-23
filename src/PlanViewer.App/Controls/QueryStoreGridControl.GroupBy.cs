@@ -53,9 +53,46 @@ public partial class QueryStoreGridControl : UserControl
         Fetch_Click(null, new RoutedEventArgs());
     }
 
+    private const int ModuleColumnIndex = 6;
+
+    /// <summary>Room for an ordinary schema.procedure name.</summary>
+    private const double ModuleGroupWidth = 220;
+
+    /// <summary>The Module column's width from before grouping by module widened it, else null.</summary>
+    private DataGridLength? _widthBeforeModuleGroup;
+
+    /// <summary>The width the XAML gives the Module column, read before anything changes it.</summary>
+    private DataGridLength? _moduleColumnOwnWidth;
+
+    /// <summary>
+    /// Widens the Module column while the grid is grouped by module, and puts it back after. A width
+    /// the user gave the column is theirs and stays.
+    /// </summary>
+    private void SizeModuleColumn()
+    {
+        var column = ResultsGrid.Columns[ModuleColumnIndex];
+        _moduleColumnOwnWidth ??= column.Width;
+
+        if (_groupByMode == QueryStoreGroupBy.Module)
+        {
+            if (_widthBeforeModuleGroup == null && column.Width.Value == _moduleColumnOwnWidth.Value.Value)
+            {
+                _widthBeforeModuleGroup = column.Width;
+                column.Width = new DataGridLength(ModuleGroupWidth);
+            }
+        }
+        else if (_widthBeforeModuleGroup is { } before)
+        {
+            if (column.Width.Value == ModuleGroupWidth)
+                column.Width = before;
+            _widthBeforeModuleGroup = null;
+        }
+    }
+
     private void ReorderColumnsForGroupBy()
     {
         var cols = ResultsGrid.Columns;
+        SizeModuleColumn();
 
         if (_groupByMode == QueryStoreGroupBy.None)
         {
@@ -85,7 +122,7 @@ public partial class QueryStoreGridControl : UserControl
         else // Module
         {
             // Order: Expand, Checkbox, Module, QueryHash, QueryId, PlanId, ...
-            cols[6].DisplayIndex = 2;  // Module → 2
+            cols[ModuleColumnIndex].DisplayIndex = 2;  // Module → 2
             cols[4].DisplayIndex = 3;  // QueryHash → 3
             cols[2].DisplayIndex = 4;  // QueryId → 4
             cols[3].DisplayIndex = 5;  // PlanId → 5

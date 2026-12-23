@@ -507,7 +507,7 @@ internal partial class SettingsWindow : Window
 		usernameBox.TextChanged += (_, _) => Commit(token, () => _proxyUsername = usernameBox.Text ?? "");
 
 		var passwordBox = CreateProxyInput(_proxyTypedPassword,
-			_hasStoredProxyPassword ? "(saved — leave blank to keep)" : "");
+			_hasStoredProxyPassword ? "(saved, leave blank to keep)" : "");
 		passwordBox.PasswordChar = '•';
 		passwordBox.TextChanged += (_, _) => Commit(token, () => _proxyTypedPassword = passwordBox.Text ?? "");
 
@@ -575,7 +575,7 @@ internal partial class SettingsWindow : Window
 
 		if (!copied)
 		{
-			_mcpCopyStatus.Text = "Clipboard busy — try again.";
+			_mcpCopyStatus.Text = "Clipboard busy. Try again.";
 			await SayCopyStatusAsync((Control)sender!);
 			return;
 		}
@@ -586,7 +586,7 @@ internal partial class SettingsWindow : Window
 		   someone a command for a port this app will never listen on. */
 		var portIsUnsaved = _mcpPort != _integrationsOriginal.Port;
 		_mcpCopyStatus.Text = portIsUnsaved
-			? $"Copied — save and restart for port {_mcpPort} to answer."
+			? $"Copied. Save and restart for port {_mcpPort} to answer."
 			: "Copied to clipboard.";
 		await SayCopyStatusAsync((Control)sender!);
 	}
@@ -1463,8 +1463,7 @@ internal partial class SettingsWindow : Window
 		var dialog = new Window
 		{
 			Title = "Unsaved Changes",
-			Width = 360, Height = 160,
-			MinWidth = 360, MinHeight = 160,
+			Width = 360, MinWidth = 360,
 			WindowStartupLocation = WindowStartupLocation.CenterOwner,
 			Background = (IBrush)this.FindResource("BackgroundBrush")!,
 			Foreground = (IBrush)this.FindResource("ForegroundBrush")!,
@@ -1515,6 +1514,7 @@ internal partial class SettingsWindow : Window
 		dialog.Closed += (_, _) => tcs.TrySetResult(false);
 		dialog.Opened += (_, _) => cancelBtn.Focus();
 
+		DialogHeight.FitContent(dialog);
 		await dialog.ShowDialog(this);
 		return await tcs.Task;
 	}

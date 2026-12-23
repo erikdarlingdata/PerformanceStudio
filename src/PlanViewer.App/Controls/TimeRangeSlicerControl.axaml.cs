@@ -633,9 +633,11 @@ public partial class TimeRangeSlicerControl : UserControl
            reaches this control. */
         UpdateRangeLabel();
         SlicerCanvas.Children.Clear();
-        // The metric's name is in the header, outside the plot. The tooltip is for a bar too narrow for it.
+        // The metric's name is in the header, outside the plot. The title's tooltip has it too, for a
+        // bar too narrow to show it.
         MetricLabel.Text = _data.Count == 0 ? "" : GetMetricLabel();
         ToolTip.SetTip(MetricLabel, _data.Count == 0 ? null : MetricLabel.Text);
+        ToolTip.SetTip(ToggleLabel, _data.Count == 0 ? null : MetricLabel.Text);
         if (_data.Count == 0) return;
 
         // Use the parent Border bounds — Canvas has no intrinsic size

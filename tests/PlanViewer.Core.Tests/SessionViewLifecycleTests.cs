@@ -187,8 +187,8 @@ public class SessionViewLifecycleTests
                 var firstLoad = SessionHarness.OverviewLoadToken(overview);
                 Assert.NotNull(firstLoad);
 
-                session.FindControl<Button>("QueryStoreOverviewButton")!
-                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                SessionHarness.PressKey(session.QueryEditor.TextArea, Avalonia.Input.Key.D2,
+                    Avalonia.Input.KeyModifiers.Control);
 
                 Assert.Same(overview, SessionHarness.OverviewView(session));
                 Assert.Same(overview, SessionHarness.OverviewHost(session).Content);

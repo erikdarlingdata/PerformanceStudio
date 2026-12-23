@@ -36,17 +36,17 @@ public class QueryStoreGridSortAndFetchTests
             grid.GroupedFetcher = (_, _, _) => Task.FromResult(TwoGroups());
             Fetch(grid);
             // The metric order: the group with the most CPU first.
-            Assert.Equal(new[] { "0xAA", "0xBB" }, Visible(grid).Select(r => r.GroupLabel));
+            Assert.Equal(new[] { "0xAA", "0xBB" }, Visible(grid).Select(r => r.QueryHash));
 
             ClickHeader(grid, "AvgDurSort");
-            Assert.Equal(new[] { "0xBB", "0xAA" }, Visible(grid).Select(r => r.GroupLabel));
+            Assert.Equal(new[] { "0xBB", "0xAA" }, Visible(grid).Select(r => r.QueryHash));
 
             Fetch(grid);
-            Assert.Equal(new[] { "0xBB", "0xAA" }, Visible(grid).Select(r => r.GroupLabel));
+            Assert.Equal(new[] { "0xBB", "0xAA" }, Visible(grid).Select(r => r.QueryHash));
 
             // The second click goes to ascending.
             ClickHeader(grid, "AvgDurSort");
-            Assert.Equal(new[] { "0xAA", "0xBB" }, Visible(grid).Select(r => r.GroupLabel));
+            Assert.Equal(new[] { "0xAA", "0xBB" }, Visible(grid).Select(r => r.QueryHash));
         }));
     }
 
@@ -101,7 +101,7 @@ public class QueryStoreGridSortAndFetchTests
             Pump();
 
             Assert.True(first.IsExpanded);
-            Assert.Equal(new[] { "0xBB", "0xAA" }, Visible(grid).Where(r => r.IndentLevel == 0).Select(r => r.GroupLabel));
+            Assert.Equal(new[] { "0xBB", "0xAA" }, Visible(grid).Where(r => r.IndentLevel == 0).Select(r => r.QueryHash));
             // The expanded group's child is still under it.
             Assert.Same(first.Children[0], Visible(grid)[Visible(grid).IndexOf(first) + 1]);
             Assert.Same(first, Results(grid).SelectedItem);
@@ -225,7 +225,7 @@ public class QueryStoreGridSortAndFetchTests
             if (mode == QueryStoreGroupBy.None)
                 Assert.Equal(new long[] { 4, 3, 2 }, order.Select(r => r.PlanId));
             else
-                Assert.Equal(new[] { "0xDD", "0xCC" }, order.Select(r => r.GroupLabel));
+                Assert.Equal(new[] { "0xDD", "0xCC" }, order.Select(r => r.QueryHash));
             var totals = AllRows(grid).Select(r => r.WaitProfile?.GrandTotalRatio).ToList();
             Results(grid).SelectedItem = order[1];
             var status = Status(grid);
@@ -387,7 +387,7 @@ public class QueryStoreGridSortAndFetchTests
             var rows = Visible(grid);
             Assert.All(rows, r => Assert.NotNull(r.WaitProfile));
             if (how == "group by")
-                Assert.Equal(new[] { "0xAA", "0xBB" }, rows.Select(r => r.GroupLabel));
+                Assert.Equal(new[] { "0xAA", "0xBB" }, rows.Select(r => r.QueryHash));
             else
                 Assert.Equal(new long[] { 1, 2 }, rows.Select(r => r.PlanId));
         }));

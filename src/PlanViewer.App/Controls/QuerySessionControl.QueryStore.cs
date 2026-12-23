@@ -107,17 +107,6 @@ public partial class QuerySessionControl : UserControl
         return null;
     }
 
-    /// <summary>
-    /// The toolbar's way in to the Overview. It is a view rather than a document now, so this and
-    /// the view bar's Overview segment are the same gesture and share one implementation — two
-    /// entry points that could disagree about what "open the Overview" means is exactly the bug
-    /// nobody finds.
-    /// </summary>
-    private async void QueryStoreOverview_Click(object? sender, RoutedEventArgs e)
-    {
-        await ShowOverviewAsync();
-    }
-
     /// <summary>Internal so a test can open it, with its own answer to the Query Store check.</summary>
     internal async Task OpenQueryStoreForDatabaseAsync(string database, DateTime? initialStartUtc = null, DateTime? initialEndUtc = null)
     {

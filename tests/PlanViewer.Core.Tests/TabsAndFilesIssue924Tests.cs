@@ -613,6 +613,48 @@ public class TabsAndFilesIssue924Tests
         });
     }
 
+    /// <summary>
+    /// A bad plan file from a second launch or from Finder. The main window used to come forward after
+    /// the message, so Enter went to the editor behind it.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AMessageAboutAFileFromOutsideStaysInFront(bool secondLaunch)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var path = Path.Combine(Path.GetTempPath(), $"{Path.GetRandomFileName()}.sqlplan");
+            File.WriteAllText(path, "<Nonsense><Inner/></Nonsense>");
+            var window = new MainWindow();
+            try
+            {
+                Forget();
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+
+                var inFront = new List<Window>();
+                window.Activated += (_, _) => inFront.Add(window);
+                if (secondLaunch)
+                    window.DispatchPipeMessage(SingleInstance.PipeMessage.OpenFile, path);
+                else
+                    window.OpenFiles([path]);
+                var box = Assert.Single(window.OwnedWindows);
+                box.Activated += (_, _) => inFront.Add(box);
+                Dispatcher.UIThread.RunJobs();
+
+                Assert.Contains(window, inFront);
+                Assert.Same(box, inFront.LastOrDefault());
+                AssertOkBoxClosesOn(box, "Performance Studio", PhysicalKey.Enter);
+            }
+            finally
+            {
+                ChromeTestCleanup.PutAway(window);
+                File.Delete(path);
+            }
+        });
+    }
+
     /* A script refused for its size has no parse error, and its first line says nothing */
     [Fact]
     public void TheFormatErrorBoxSaysWhatToDoAboutAScriptThatIsTooLong()

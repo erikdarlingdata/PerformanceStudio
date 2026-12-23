@@ -437,12 +437,13 @@ public partial class MainWindow : Window
     {
         void OpenAll()
         {
+            // First, so a message about a file, or a query's own window, stays in front of this one.
+            Activate();
             foreach (var path in paths)
             {
                 if (!string.IsNullOrEmpty(path) && File.Exists(path))
                     OpenFileByExtension(path);
             }
-            Activate();
         }
 
         if (Dispatcher.UIThread.CheckAccess())
@@ -764,7 +765,6 @@ public partial class MainWindow : Window
         {
             Title = title,
             Width = 450,
-            Height = 200,
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
 
