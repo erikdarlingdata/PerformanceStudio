@@ -136,6 +136,29 @@ public partial class TimeRangeSlicerControl : UserControl
     private PickerFill _startFill;
     private PickerFill _endFill;
 
+    private readonly double _plotHeight;
+    private bool _fillsHeight;
+
+    /// <summary>
+    /// The plot takes the height the host gives the slicer, in place of its own. For a host whose
+    /// row is as high as what stands beside the slicer, as the Overview's is.
+    /// </summary>
+    public bool FillsHeight
+    {
+        get => _fillsHeight;
+        set
+        {
+            _fillsHeight = value;
+            ((Grid)SlicerBorder.Parent!).RowDefinitions[1].Height =
+                value ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+            SizePlot();
+        }
+    }
+
+    /// <summary>A plot that fills has the height left under the header, so it has none of its own.</summary>
+    private void SizePlot() =>
+        SlicerBorder.Height = _fillsHeight ? double.NaN : _plotHeight - HeaderPanel.SecondLineHeight;
+
     public TimeRangeSlicerControl()
     {
         _activeFilterTag = AppSettingsService.Load().QueryStoreDefaultTimeRange;
@@ -146,8 +169,8 @@ public partial class TimeRangeSlicerControl : UserControl
         SlicerBorder.SizeChanged += (_, _) => Redraw();
         /* The control keeps its height when the header takes a second line, so nothing below it
            moves, and the plot's time labels stay in view in a short window. */
-        var plotHeight = SlicerBorder.Height;
-        HeaderPanel.SizeChanged += (_, _) => SlicerBorder.Height = plotHeight - HeaderPanel.SecondLineHeight;
+        _plotHeight = SlicerBorder.Height;
+        HeaderPanel.SizeChanged += (_, _) => SizePlot();
         SlicerCanvas.Focusable = true;
         SlicerCanvas.KeyDown += Canvas_KeyDown;
         HighlightActiveFilter();

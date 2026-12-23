@@ -33,7 +33,7 @@
 
              One fixed row of slots, in an order that never changes with connection state:
              [Connect | server | database] [Actual Plan | Estimated Plan]
-             [Human Advice | Robot Advice | Compare Plans] [Query Store | QS Overview]
+             [Human Advice | Robot Advice | Compare Plans] [Query Store | Overview]
              [Copy Repro | Run Repro] [Format]. Buttons disable rather than vanish, and the
              two slots whose CONTENT changes on connect — the button's Connect/Reconnect and
              the server name — are width-pinned so nothing downstream of them moves either.
@@ -154,11 +154,11 @@
                                 Height="28" Padding="7,0" FontSize="12"
                                 Theme="{StaticResource AppButton}"
                                 ToolTip.Tip="Analyze top queries from Query Store"/>
-                        <Button x:Name="QueryStoreOverviewButton" Content="QS Overview"
+                        <Button x:Name="QueryStoreOverviewButton" Content="Overview"
                                 Click="QueryStoreOverview_Click"
                                 Height="28" Padding="7,0" FontSize="12"
                                 Theme="{StaticResource AppButton}"
-                                ToolTip.Tip="Query Stores Overview across all databases"/>
+                                ToolTip.Tip="Query Store across all databases"/>
                         <Border x:Name="ReproGroupSeparator" Classes="separator"/>
                         <Button x:Name="CopyReproButton" Content="Copy Repro"
                                 Click="CopyRepro_Click"
@@ -218,7 +218,7 @@
                         <RadioButton x:Name="OverviewViewSegment"
                                      Theme="{StaticResource SegmentedButton}" Padding="12,0" Height="26" FontSize="12"
                                      Content="Overview"
-                                     ToolTip.Tip="Query Stores across all databases"/>
+                                     ToolTip.Tip="Query Store across all databases"/>
                     </StackPanel>
                 </Border>
                 <!-- "Aa" is doing real work. This picker and the plan canvas's zoom readout both

@@ -106,7 +106,7 @@ public partial class QueryStoreHistoryControl : UserControl
 	private ScottPlot.Plottables.HorizontalLine? _avgLine;
 
 	// Validated colorblind-safe categorical ramp (dark surface), in fixed CVD
-	// order — shared with the Multi QS Overview database palette so the two
+	// order — shared with the Query Store Overview database palette so the two
 	// Query Store views read as one system.
 	private static readonly ScottPlot.Color[] PlanColors =
 	{

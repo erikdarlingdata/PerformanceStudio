@@ -162,7 +162,7 @@ public partial class QuerySessionControl : UserControl
            its own). */
         var overview = _overviewView;
 
-        /* The toolbar's QS Overview button can re-enter here while a load is in flight (the
+        /* The toolbar's Overview button can re-enter here while a load is in flight (the
            segment cannot re-fire, the button always can). The newer call cancels the older
            load's token, but a cancelled LoadAsync swallows the cancellation and returns
            NORMALLY — so without this counter the superseded continuation would run and wipe

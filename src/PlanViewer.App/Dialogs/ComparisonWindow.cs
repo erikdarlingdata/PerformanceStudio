@@ -332,6 +332,7 @@ public static class ComparisonWindow
             stack.Children.Add(LetteredSql("B", statement.StatementTextB, theme));
         }
 
+        // A statement that is in one plan only has no numbers to set side by side. Its chip says so.
         if (statement.Presence == StatementPresence.Both)
         {
             // Worst regression first: the reason a comparison gets opened is almost always the row
@@ -356,28 +357,18 @@ public static class ComparisonWindow
 
             stack.Children.Add(BuildTable(sections, theme));
         }
-        else
-        {
-            stack.Children.Add(new TextBlock
-            {
-                Text = "The other plan has no counterpart for this statement, so there is nothing to compare it against.",
-                FontSize = 12,
-                TextWrapping = TextWrapping.Wrap,
-                Foreground = theme.Brush("ForegroundMutedBrush")
-            });
-        }
 
         return new Border
         {
             Background = theme.Brush("BackgroundLightBrush"),
             CornerRadius = new Avalonia.CornerRadius(4),
             Padding = new Avalonia.Thickness(12),
-            /* Heavy on the left, hairline everywhere else. The left edge is the card's verdict,
-               readable before any of the numbers are; the hairline is what makes the card a card at
-               all, because BackgroundLightBrush against the window ground is a 1.1:1 step and an
-               unchanged statement would otherwise be loose text on a page. */
-            BorderThickness = new Avalonia.Thickness(3, 1, 1, 1),
-            BorderBrush = theme.DirectionBrush(statement.NetDirection),
+            /* A hairline in the line colour, the same for every verdict: the chip beside the title
+               says that, in words and in colour. The line is what makes the card a card, because
+               BackgroundLightBrush against the window ground is a 1.1:1 step and an unchanged
+               statement would otherwise be loose text on a page. */
+            BorderThickness = new Avalonia.Thickness(1),
+            BorderBrush = theme.Brush("BorderBrush"),
             Child = stack
         };
     }
@@ -607,21 +598,9 @@ public static class ComparisonWindow
         }
 
         /// <summary>
-        /// Green for an improvement, red for a regression, and the ordinary border colour for no
+        /// Green for an improvement, red for a regression, and the muted foreground for no
         /// verdict — never a third status colour, and never a colour for "we did not decide".
-        ///
-        /// <para>Edges and outlines only. BorderBrush is a line colour: at #3A3D45 on a #22252D
-        /// card it is all but invisible as TEXT, which is what <see cref="DirectionTextBrush"/> is
-        /// for.</para>
         /// </summary>
-        public IBrush DirectionBrush(ComparisonDirection direction) => direction switch
-        {
-            ComparisonDirection.Better => Brush("SuccessBrush"),
-            ComparisonDirection.Worse => Brush("ErrorBrush"),
-            _ => Brush("BorderBrush")
-        };
-
-        /// <summary>The same three states, for anything a reader has to actually read.</summary>
         public IBrush DirectionTextBrush(ComparisonDirection direction) => direction switch
         {
             ComparisonDirection.Better => Brush("SuccessBrush"),

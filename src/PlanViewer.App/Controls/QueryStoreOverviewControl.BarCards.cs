@@ -74,6 +74,18 @@ public partial class QueryStoreOverviewControl : UserControl
     /// <summary>One bar: a database (or the Others aggregate) and what it measured.</summary>
     internal readonly record struct OverviewBarRow(string Database, double Value, bool IsOthers);
 
+    /// <summary>A card's padding and title, and one bar with its name and value.</summary>
+    private const double CardHeadHeight = 31;
+    private const double BarRowHeight = 28;
+
+    /// <summary>
+    /// Holds the height that the cards of this many databases take until the cards are drawn, so
+    /// the row above does not move when the bars arrive.
+    /// </summary>
+    private void AssumeCardsHeight(int databases) =>
+        MetricsGrid.MinHeight = CardHeadHeight
+            + BarRowHeight * (Math.Min(databases, _topN) + (databases > _topN ? 1 : 0));
+
     private void DrawBarCards()
     {
         // Build a single color map based on top-N by total CPU (union across all databases)

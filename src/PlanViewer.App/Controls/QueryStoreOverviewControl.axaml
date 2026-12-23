@@ -20,8 +20,8 @@
             sufficient — AccentSoftBrush is a 12% wash that composites to a LOWER luminance than the
             opaque SurfaceHoverBrush, so on fill alone hovering the unselected segment lit it up
             more than the selected one on a control whose entire job is showing which is latched.
-            The checked state carries an accent outline and a heavier weight on top of its fill,
-            which no hover state has. A solid accent fill would settle it in one setter, and
+            The checked state carries an accent outline on top of its fill, which no hover state
+            has. A solid accent fill would settle it in one setter, and
             DarkTheme reserves that for nothing at all — hence an outline.
         -->
     </UserControl.Resources>
@@ -176,16 +176,11 @@
         </Style>
     </UserControl.Styles>
 
-    <Grid x:Name="RootGrid" Background="{DynamicResource BackgroundBrush}">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="1*"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="2*"/>
-        </Grid.RowDefinitions>
-
+    <!-- The panel places these four by position, and shares the height between the second and
+         the fourth: see OverviewRowsPanel. -->
+    <controls:OverviewRowsPanel Background="{DynamicResource BackgroundBrush}">
         <!-- Row 0: Progress bar + refresh-error badge -->
-        <Grid Grid.Row="0">
+        <Grid>
             <ProgressBar x:Name="LoadingBar" IsIndeterminate="False"
                          helpers:ProgressBarBehaviors.RestartOnReattach="True"
                          Height="3" Margin="0"
@@ -199,7 +194,7 @@
         </Grid>
 
         <!-- Row 1: QS states + TimeSlicer + WaitStats -->
-        <Grid Grid.Row="1" Margin="10">
+        <Grid Margin="10">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="1*"/>
                 <ColumnDefinition Width="2*"/>
@@ -226,7 +221,7 @@
             <!-- Time slicer (consolidated) - reuses the full TimeRangeSlicerControl -->
             <controls:TimeRangeSlicerControl x:Name="OverviewTimeSlicer"
                                               Grid.Column="1" Margin="5,0,5,0"
-                                              VerticalAlignment="Stretch"/>
+                                              VerticalAlignment="Stretch" FillsHeight="True"/>
 
             <!-- Wait stats ribbon (consolidated by database) -->
             <Border Grid.Column="2" Background="{DynamicResource BackgroundLightBrush}"
@@ -249,11 +244,11 @@
         </Grid>
 
         <!-- Row 2: the legend every card shares, and the Total/Avg switch for all of them -->
-        <Grid Grid.Row="2" Margin="10,0,10,6" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+        <Grid Margin="10,0,10,6" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
             <!-- Wraps rather than scrolls. At the top of MultiQsTopDbCount this is 21 entries, and
                  a horizontal scroller with its rail hidden would leave the overflow reachable only
-                 by a mouse wheel nothing on screen suggests using. The row is Auto-height, so a
-                 second line costs the cards a line and hides nothing. -->
+                 by a mouse wheel nothing on screen suggests using. The row is as high as its
+                 content, so a second line costs the rows around it a line and hides nothing. -->
             <WrapPanel x:Name="DatabaseLegend" Grid.Column="0" Orientation="Horizontal"
                        VerticalAlignment="Center"/>
 
@@ -265,7 +260,7 @@
             <!-- No GroupName. Avalonia groups an ungrouped RadioButton by its PARENT, which is this
                  StackPanel and is therefore per instance; a named group is process-wide across
                  every RadioButton sharing a visual root. Two of these controls open at once — the
-                 sub-tab host builds a fresh one on every QS Overview click — and a named group
+                 sub-tab host builds a fresh one on every Overview click — and a named group
                  would let the toggle in one pane clear the toggle in the other, leaving it with
                  NEITHER segment checked while its cards still showed Total. -->
             <Border Grid.Column="1" Margin="8,0,0,0"
@@ -286,14 +281,13 @@
 
         <!-- Row 3: one row of metric cards, switched between Total and Avg by the toggle above.
 
-             The scroller is for MultiQsTopDbCount, which settings clamp at 20: twenty-one bars is
-             more than a short window has room for, and a card clips its own content. The grid
-             inside stretches, so at the default of five this scrolls nothing and looks exactly as
-             it would without it. -->
-        <ScrollViewer Grid.Row="3" Margin="10,0,10,10"
+             The cards are as high as the tallest of them needs, from the top of the row. The
+             scroller is for MultiQsTopDbCount, which settings clamp at 20: twenty-one bars is
+             more than a short window has room for, and a card clips its own content. -->
+        <ScrollViewer Margin="10,0,10,10"
                       VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled" AllowAutoHide="False">
-            <Grid x:Name="MetricsGrid"/>
+            <Grid x:Name="MetricsGrid" VerticalAlignment="Top"/>
         </ScrollViewer>
-    </Grid>
+    </controls:OverviewRowsPanel>
 </UserControl>
