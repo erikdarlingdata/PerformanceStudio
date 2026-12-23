@@ -302,18 +302,16 @@ public partial class PlanViewerControl : UserControl
             Foreground = brush,
             Margin = new Thickness(0, 2, 10, 2),
             TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxWidth = 200,
+            // A stretched cell that a maximum width keeps from filling its column is drawn centred, away from its header.
+            HorizontalAlignment = HorizontalAlignment.Left,
             // A trimmed cell is exactly the one whose tip matters, and text with no background
             // only hit-tests its glyphs, so the ellipsis itself would be the only hover target.
             Background = Brushes.Transparent
         };
         // A header word is always shown whole. Below it, a name and a data type size their columns to their cells, so
-        // each cell carries its own bound.
+        // each cell carries its own bound. A value has none: it takes the width of its column.
         if (isHeader)
-        {
-            tb.MaxWidth = double.PositiveInfinity;
             tb.TextTrimming = TextTrimming.None;
-        }
         else if (col == 0)
             tb.MaxWidth = ParameterNameMaxWidth;
         else if (col == 1)

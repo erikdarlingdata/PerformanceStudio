@@ -87,7 +87,7 @@ internal static partial class AdviceContentBuilder
 
         if (findings.Count > 0)
         {
-            body.Children.Add(SectionLabel(Plural(findings.Count, "finding")));
+            body.Children.Add(SectionLabel("Findings"));
             foreach (var finding in findings)
                 body.Children.Add(FindingRow(finding));
         }

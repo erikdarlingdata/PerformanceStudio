@@ -81,6 +81,16 @@
     <SolidColorBrush x:Key="InsightParamsBrush" Color="#7BCF7B"/>
     <SolidColorBrush x:Key="InsightWaitsBrush"  Color="#4FA3FF"/>
 
+    <!-- The advice window's own colours: informational values, "Node N" links, SQL keywords and
+         operator names in its text, the triage block's ground and the rule between report
+         sections. -->
+    <SolidColorBrush x:Key="InfoBrush" Color="#6BB5FF"/>
+    <SolidColorBrush x:Key="LinkBrush" Color="#4FC3F7"/>
+    <SolidColorBrush x:Key="SqlKeywordBrush" Color="#569CD6"/>
+    <SolidColorBrush x:Key="PlanOperatorBrush" Color="#C792EA"/>
+    <SolidColorBrush x:Key="TriageBackgroundBrush" Color="#1A2233"/>
+    <SolidColorBrush x:Key="DividerBrush" Color="#2A2D35"/>
+
     <!-- ===== 4. Fluent theme accent overrides ================================================ -->
 
     <!-- Fluent reads these by name for TabItem selected underline, focus rings, etc. Keep them in
