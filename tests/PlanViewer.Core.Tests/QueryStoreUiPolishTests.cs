@@ -129,6 +129,7 @@ public class QueryStoreUiPolishTests
     [InlineData(1)]
     [InlineData(3)]
     [InlineData(10)]
+    [InlineData(13)]
     public void TheHistoryAxisRepeatsNoTimeInARangeOfMinutes(int minutes)
     {
         HeadlessUi.Run(() =>
@@ -151,6 +152,10 @@ public class QueryStoreUiPolishTests
 
             var seen = ticks.Select(t => (DateTime.FromOADate(t.Position).Date, Time: t.Label.Split('\n')[0])).ToList();
             Assert.Equal(seen.Count, seen.Distinct().Count());
+
+            // Seconds show only where they say something.
+            var onMinutes = ticks.All(t => DateTime.FromOADate(t.Position).AddMilliseconds(500).Second == 0);
+            Assert.All(seen, s => Assert.Equal(onMinutes ? 5 : 8, s.Time.Length));
         });
     }
 

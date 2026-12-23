@@ -43,8 +43,9 @@ internal sealed class DayOnceTickGenerator : IDateTimeTickGenerator
         if (RepeatsATime(placed, time))
         {
             // Placed again: the ticks need room for the longer label.
-            time = Seconds;
-            placed = Place(time);
+            placed = Place(Seconds);
+            // With that room they can fall on whole minutes, which need no seconds.
+            if (RepeatsATime(placed, Minutes)) time = Seconds;
         }
 
         // In time order, and only those in the range: the first of a day is the first one seen.

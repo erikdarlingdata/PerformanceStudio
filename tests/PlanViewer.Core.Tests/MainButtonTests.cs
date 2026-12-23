@@ -174,6 +174,61 @@ public class MainButtonTests
     });
 
     [Fact]
+    public void SettingsOwnQuestionIsAsTallAsWhatItHolds() => HeadlessUi.Run(() =>
+    {
+        var settings = new SettingsWindow(AppSettingsService.Load());
+        settings.Show();
+        try
+        {
+            FitsItsContent(settings, () => (Task)typeof(SettingsWindow)
+                .GetMethod("ShowDiscardDialog", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(settings, null)!);
+        }
+        finally
+        {
+            settings.Close();
+        }
+    });
+
+    /// <summary>A long message stops at a height, scrolls, and can be made taller by hand.</summary>
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(200, true)]
+    public void AMessageIsAsTallAsWhatItHoldsUpToALimit(int times, bool scrolls) => HeadlessUi.Run(() =>
+    {
+        var owner = new Window();
+        owner.Show();
+        try
+        {
+            var text = new TextBlock
+            {
+                Text = string.Join(" ", Enumerable.Repeat("This message goes on.", times)),
+                TextWrapping = TextWrapping.Wrap,
+            };
+            var dialog = new Window { Width = 450 };
+            PlanViewer.App.Helpers.DialogKeys.SetMessage(dialog, owner, text);
+            _ = dialog.ShowDialog(owner);
+            Settle();
+
+            var scroller = dialog.GetLogicalDescendants().OfType<ScrollViewer>().Single();
+            Assert.Equal(scrolls, scroller.Extent.Height > scroller.Viewport.Height + 1);
+            if (scrolls)
+                Assert.Equal(480, dialog.ClientSize.Height, 1.0);
+            else
+                AssertFitsItsContent(dialog);
+
+            dialog.Height = 700;
+            Settle();
+            Assert.Equal(700, dialog.ClientSize.Height, 1.0);
+            dialog.Close();
+        }
+        finally
+        {
+            owner.Close();
+        }
+    });
+
+    [Fact]
     public void BothAboutButtonsAreTheAppsButton() => HeadlessUi.Run(() =>
     {
         var about = new AboutWindow();

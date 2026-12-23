@@ -2,14 +2,15 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Styling;
+using PlanViewer.App.Dialogs;
 
 namespace PlanViewer.App.Helpers;
 
 internal static class DialogKeys
 {
     /// <summary>
-    /// Fills a message window: <paramref name="message"/>, which scrolls when it is longer than the
-    /// window, over an OK button that has the focus. Enter and Escape press it.
+    /// Fills a message window: <paramref name="message"/> over an OK button that has the focus. Enter
+    /// and Escape press it. The window is as tall as the message, which scrolls when it is a long one.
     /// </summary>
     /// <param name="owner">Where the app's button theme is looked up.</param>
     public static void SetMessage(Window dialog, Control owner, Control message)
@@ -36,5 +37,6 @@ internal static class DialogKeys
             Margin = new Thickness(20),
             Children = { ok, new ScrollViewer { Content = message } }
         };
+        DialogHeight.FitContent(dialog, tallest: 480);
     }
 }

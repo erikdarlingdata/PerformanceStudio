@@ -1209,52 +1209,25 @@ public partial class MainWindow : Window
         {
             Title = "Performance Studio",
             Width = 450,
-            Height = 200,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Icon = this.Icon,
-            Background = new SolidColorBrush(Color.Parse("#1A1D23")),
-            Foreground = new SolidColorBrush(Color.Parse("#E4E6EB"))
+            Background = (IBrush)this.FindResource("BackgroundBrush")!,
+            Foreground = (IBrush)this.FindResource("ForegroundBrush")!
         };
 
-        /* IsDefault/IsCancel so Enter and Esc both dismiss - this dialog used to offer no
-           way out but the titlebar X, and Alt+Tab could park it over the app indefinitely. */
-        var okButton = new Button
+        /* Enter and Esc both dismiss it. It used to have no way out but the titlebar X, and Alt+Tab
+           could park it over the app indefinitely. */
+        Helpers.DialogKeys.SetMessage(dialog, this, new TextBlock
         {
-            Content = "OK",
-            Width = 80,
-            Height = 32,
-            IsDefault = true,
-            IsCancel = true,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-            VerticalContentAlignment = VerticalAlignment.Center,
-            Theme = (Avalonia.Styling.ControlTheme)this.FindResource("AppButton")!
-        };
-        okButton.Click += (_, _) => dialog.Close();
-
-        DockPanel.SetDock(okButton, Dock.Bottom);
-        dialog.Content = new DockPanel
-        {
-            Margin = new Avalonia.Thickness(20),
-            Children =
-            {
-                okButton,
-                new TextBlock
-                {
-                    Text = message,
-                    TextWrapping = TextWrapping.Wrap,
-                    FontSize = 13,
-                    Foreground = new SolidColorBrush(Color.Parse("#E4E6EB"))
-                }
-            }
-        };
+            Text = message,
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 13
+        });
 
         if (IsVisible)
             dialog.ShowDialog(this);
         else
             dialog.Show();
-
-        okButton.Focus();
     }
 
     private async Task CheckForUpdatesOnStartupAsync()

@@ -119,7 +119,6 @@ public partial class QuerySessionControl : UserControl
         {
             Title = "SQL Format Error",
             Width = 500,
-            Height = 250,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Icon = GetParentWindow().Icon,
             Background = (IBrush)this.FindResource("BackgroundBrush")!,

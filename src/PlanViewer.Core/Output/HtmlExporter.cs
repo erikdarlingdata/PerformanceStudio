@@ -40,7 +40,7 @@ public static class HtmlExporter
 
     private static void WriteHead(StringBuilder sb, AnalysisResult result)
     {
-        var title = Encode($"Plan Analysis — {result.PlanSource}");
+        var title = Encode($"Plan Analysis: {result.PlanSource}");
         sb.AppendLine("<head>");
         sb.AppendLine("<meta charset=\"utf-8\" />");
         sb.AppendLine("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />");

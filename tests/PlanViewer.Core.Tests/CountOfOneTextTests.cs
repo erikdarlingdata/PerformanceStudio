@@ -201,7 +201,7 @@ public class CountOfOneTextTests
         {
             var card = WaitStatsCard(FixtureXml("isnull_plan.sqlplan"));
 
-            Assert.Equal("Wait Stats — 1,022ms total", card.HeaderText);
+            Assert.Equal("Wait Stats (1,022ms total)", card.HeaderText);
             Assert.Equal("1,022 ms of waits across 3 wait types", card.HeaderTip);
             Assert.Contains(card.Rows, r => r.Text == "426 ms (1,409 waits)" && r.Tip == "426 ms across 1,409 waits");
         });
@@ -336,7 +336,7 @@ public class CountOfOneTextTests
         {
             var card = OnAGermanDesktop(() => WaitStatsCard(FixtureXml("isnull_plan.sqlplan")));
 
-            Assert.Equal("Wait Stats — 1,022ms total", card.HeaderText);
+            Assert.Equal("Wait Stats (1,022ms total)", card.HeaderText);
             Assert.Equal("1,022 ms of waits across 3 wait types", card.HeaderTip);
             Assert.Contains(card.Rows, r => r.Text == "426 ms (1,409 waits)" && r.Tip == "426 ms across 1,409 waits");
         });

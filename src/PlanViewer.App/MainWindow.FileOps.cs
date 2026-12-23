@@ -764,7 +764,6 @@ public partial class MainWindow : Window
         {
             Title = title,
             Width = 450,
-            Height = 200,
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
 
