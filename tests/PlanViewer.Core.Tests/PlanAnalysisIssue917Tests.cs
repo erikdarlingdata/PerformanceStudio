@@ -190,7 +190,9 @@ public class PlanAnalysisIssue917Tests
             var suppressed = new[] { first, second, third }
                 .SelectMany(s => s.Warnings.Concat(s.OperatorTree?.Warnings ?? new List<WarningResult>()))
                 .Count(w => w.IsSuppressed);
-            var info = Sum(cardText, "^(\\d+) findings?$") - critical - warning - suppressed;
+            /* One title to each finding row, so the rows that are neither critical, warning nor suppressed. */
+            var rows = cardText.Count(t => Regex.IsMatch(t, "^([A-H]|Excessive Memory Grant|Memory Grant)$"));
+            var info = rows - critical - warning - suppressed;
 
             Assert.Contains("1 critical", header);
             Assert.Contains("3 warnings", header);
