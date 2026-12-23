@@ -158,9 +158,9 @@ public class NumberBoxWidthTests
 
             // The lowest switch in view, clear of the tooltip, which floats over the row under the box.
             var other = window.GetVisualDescendants().OfType<ToggleSwitch>()
-                .Where(t => t.IsEffectivelyVisible && Shown(t).Size == t.Bounds.Size)
+                .Where(t => t.IsEffectivelyVisible && Shown(t).Height > 12)
                 .MaxBy(t => Shown(t).Y)!;
-            var at = other.TranslatePoint(new Point(other.Bounds.Width / 2, other.Bounds.Height / 2), window)!.Value;
+            var at = Shown(other).Center;
             window.MouseDown(at, MouseButton.Left);
             window.MouseUp(at, MouseButton.Left);
             Settle(window);
