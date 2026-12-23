@@ -176,7 +176,9 @@ public class ConnectionDialogKeysAndStartTests
             window.PlanQueryStoreSessionCreated = session => Offline(session, () => checks++);
             Press(QueryStoreButton(window));
             var dialog = Assert.Single(window.OwnedWindows.OfType<ConnectionDialog>());
-            dialog.ListDatabasesAsync = _ => Task.FromResult(new List<string> { "master" });
+            // Holds the plan's database, which the box shows, so that Connect goes straight on.
+            dialog.ListDatabasesAsync = _ => Task.FromResult(
+                new List<string> { "master", Box(dialog, "DatabaseInputBox").Text! });
             Box(dialog, "ServerNameBox").Text = "tcp:127.0.0.1,1";
             // A connection that wants a login the dialog stored none for.
             dialog.Closing += (_, _) =>
@@ -633,6 +635,79 @@ public class ConnectionDialogKeysAndStartTests
             Assert.True(dialog.IsVisible);
             Assert.Null(dialog.ResultConnection);
             Assert.Equal("typed", box.Text);
+        });
+    }
+
+    [Theory]
+    [InlineData(RawInputModifiers.None, "DatabaseDropdownButton")]
+    [InlineData(RawInputModifiers.Shift, "ReadOnlyIntentCheckBox")]
+    public void TabClosesTheDatabaseListAndMovesOnFromTheBox(RawInputModifiers modifiers, string next)
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
+        {
+            var popup = dialog.FindControl<Popup>("DatabaseDropdown")!;
+            var box = Box(dialog, "DatabaseInputBox");
+            Press(dialog.FindControl<Button>("TestButton")!);
+            dialog.UpdateLayout();
+            box.Focus();
+            Key(dialog, PhysicalKey.ArrowDown);
+            var row = (Control)dialog.FindControl<ListBox>("DatabaseList")!.ContainerFromIndex(0)!;
+            Assert.True(row.IsFocused);
+
+            TopLevel.GetTopLevel(row)!.KeyPressQwerty(PhysicalKey.Tab, modifiers);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.False(popup.IsOpen);
+            Assert.Equal("", box.Text);
+            Assert.Same(dialog.FindControl<Control>(next), dialog.FocusManager!.GetFocusedElement());
+        });
+    }
+
+    [Fact]
+    public void ALetterMovesTheDatabaseHighlightWithoutPicking()
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
+        {
+            var popup = dialog.FindControl<Popup>("DatabaseDropdown")!;
+            var box = Box(dialog, "DatabaseInputBox");
+            Press(dialog.FindControl<Button>("TestButton")!);
+            box.Focus();
+            Key(dialog, PhysicalKey.ArrowDown);
+            var list = dialog.FindControl<ListBox>("DatabaseList")!;
+            var row = (Control)list.ContainerFromIndex(0)!;
+
+            TopLevel.GetTopLevel(row)!.KeyTextInput("O");
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal("Other", list.SelectedItem);
+            Assert.True(popup.IsOpen);
+            Assert.Equal("", box.Text);
+        });
+    }
+
+    [Fact]
+    public void ALetterMovesTheSavedServerHighlightWithoutPicking()
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("alpha"), Windows("beta")], dialog =>
+        {
+            var popup = dialog.FindControl<Popup>("ServerDropdown")!;
+            var list = dialog.FindControl<ListBox>("ServerList")!;
+            popup.IsOpen = true;
+            Dispatcher.UIThread.RunJobs();
+            var row = (Control)list.ContainerFromIndex(0)!;
+            row.Focus();
+            var top = TopLevel.GetTopLevel(row)!;
+
+            top.KeyTextInput("b");
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal("beta", list.SelectedItem);
+            Assert.True(popup.IsOpen);
+            Assert.Equal("alpha", Box(dialog, "ServerNameBox").Text);
+
+            Key(top, PhysicalKey.Enter);
+            Assert.False(popup.IsOpen);
+            Assert.Equal("beta", Box(dialog, "ServerNameBox").Text);
         });
     }
 
