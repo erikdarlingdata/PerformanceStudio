@@ -10,6 +10,7 @@ using PlanViewer.App.Controls;
 using PlanViewer.App.Helpers;
 using PlanViewer.Core.Interfaces;
 using PlanViewer.Core.Models;
+using PlanViewer.Core.Services;
 using ScottPlot.Avalonia;
 
 namespace PlanViewer.Core.Tests;
