@@ -4,28 +4,6 @@
              xmlns:helpers="using:PlanViewer.App.Helpers"
              x:Class="PlanViewer.App.Controls.QueryStoreOverviewControl"
              AutomationProperties.Name="Query Store overview">
-    <UserControl.Resources>
-        <!--
-            The Total/Avg segmented control. Two RadioButtons sharing a group, drawn as one pill.
-
-            It is a ControlTheme rather than a pair of AppButtons on purpose. AppButton has no
-            selected state by design — its comment in DarkTheme.axaml explains that a full accent
-            fill is reserved for nothing, precisely so no stuck pseudo-class can make a plain button
-            look latched. A two-state toggle needs exactly the latched look AppButton refuses to
-            have, and a RadioButton already owns the selection semantics (mutual exclusion, keyboard
-            arrows, IsChecked) that would otherwise have to be hand-written on Borders.
-
-            Order matters below: :checked is declared after :pointerover so hovering the selected
-            segment does not wash its accent fill away. That ordering is necessary and was not
-            sufficient — AccentSoftBrush is a 12% wash that composites to a LOWER luminance than the
-            opaque SurfaceHoverBrush, so on fill alone hovering the unselected segment lit it up
-            more than the selected one on a control whose entire job is showing which is latched.
-            The checked state carries an accent outline on top of its fill, which no hover state
-            has. A solid accent fill would settle it in one setter, and
-            DarkTheme reserves that for nothing at all — hence an outline.
-        -->
-    </UserControl.Resources>
-
     <UserControl.Styles>
         <!--
             Every colour the metric cards, the legend and the state list paint comes from these

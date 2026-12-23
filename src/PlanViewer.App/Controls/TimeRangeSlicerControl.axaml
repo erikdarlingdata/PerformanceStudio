@@ -10,8 +10,8 @@
             <Panel Grid.Row="0">
                 <!-- The panel places these five by position -->
                 <local:SlicerHeaderPanel x:Name="HeaderPanel" Margin="8,4">
-                    <TextBlock Text="📅" FontSize="12"
-                               VerticalAlignment="Center"/>
+                    <Decorator x:Name="TitleIcon" VerticalAlignment="Center"
+                               TextElement.Foreground="{DynamicResource SlicerToggleBrush}"/>
                     <TextBlock x:Name="ToggleLabel" Text="Time Range"
                                FontSize="11" FontWeight="SemiBold"
                                Foreground="{DynamicResource SlicerToggleBrush}"

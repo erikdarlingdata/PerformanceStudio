@@ -28,6 +28,20 @@ public class StatusLineTests
     /// <summary>The height of five lines, and the line's own padding and top border.</summary>
     private const double FiveLines = 5 * 16 + 9;
 
+    [Theory]
+    [InlineData("Cancelled")]
+    [InlineData("100 plans, ")]
+    public void APartThatStandsAloneIsLeftAsItWasWritten(string part) =>
+        Assert.Equal(part, StatusLine.Sentences([part]));
+
+    [Theory]
+    [InlineData("It ended.")]
+    [InlineData("It failed!")]
+    [InlineData("Again?")]
+    [InlineData("Loading\u2026")]
+    public void APartThatEndsItsSentenceGetsNoSecondStop(string part) =>
+        Assert.Equal($"{part} Next.", StatusLine.Sentences([part, "Next"]));
+
     [Fact]
     public void ALongStatusShowsWholeUnderTheSessionAndAShortOneStaysInTheToolbar()
     {

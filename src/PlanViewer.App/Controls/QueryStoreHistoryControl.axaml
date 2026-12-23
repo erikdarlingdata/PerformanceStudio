@@ -123,7 +123,7 @@
 			<Button x:Name="LegendToggleButton" Click="LegendToggle_Click"
 					HorizontalAlignment="Right" VerticalAlignment="Top"
 					Margin="0,26,18,10" Padding="8,3" FontSize="11"
-					Background="#33333333" Foreground="{DynamicResource ForegroundBrush}"
+					Background="{DynamicResource BackgroundLightBrush}" Foreground="{DynamicResource ForegroundBrush}"
 					BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}"
 					CornerRadius="3">
 				<StackPanel Orientation="Horizontal" Spacing="4">

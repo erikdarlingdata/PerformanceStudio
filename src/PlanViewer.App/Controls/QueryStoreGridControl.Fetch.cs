@@ -609,7 +609,10 @@ public partial class QueryStoreGridControl : UserControl
                     {
                         var leafPlan = GroupedRowToPlan(leaf);
                         leafChildren.Add(new QueryStoreRow(leafPlan, 2,
-                            $"Q:{leaf.QueryId} P:{leaf.PlanId}{(leaf.IsTopRepresentative ? " ★" : "")}", new List<QueryStoreRow>(), _serverOffset));
+                            $"Q:{leaf.QueryId} P:{leaf.PlanId}", new List<QueryStoreRow>(), _serverOffset)
+                        {
+                            IsTopPlan = leaf.IsTopRepresentative,
+                        });
                     }
 
                     // Sort leaf children by metric descending
@@ -674,7 +677,10 @@ public partial class QueryStoreGridControl : UserControl
                     {
                         var leafPlan = GroupedRowToPlan(leaf);
                         leafChildren.Add(new QueryStoreRow(leafPlan, 2,
-                            $"Q:{leaf.QueryId} P:{leaf.PlanId}{(leaf.IsTopRepresentative ? " ★" : "")}", new List<QueryStoreRow>(), _serverOffset));
+                            $"Q:{leaf.QueryId} P:{leaf.PlanId}", new List<QueryStoreRow>(), _serverOffset)
+                        {
+                            IsTopPlan = leaf.IsTopRepresentative,
+                        });
                     }
 
                     // Sort leaf children by metric descending

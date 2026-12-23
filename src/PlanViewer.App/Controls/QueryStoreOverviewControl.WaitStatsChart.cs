@@ -10,6 +10,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Threading;
 using PlanViewer.App.Services;
@@ -32,9 +33,9 @@ public partial class QueryStoreOverviewControl : UserControl
             {
                 Text = _supportsWaitStats ? "No wait stats data" : "Wait stats not supported (SQL 2017+ required)",
                 FontSize = 10,
-                Foreground = this.FindResource("ForegroundMutedBrush") as IBrush ?? new SolidColorBrush(Color.Parse("#B0B6C0")),
                 TextWrapping = Avalonia.Media.TextWrapping.Wrap,
             };
+            msg[!TextBlock.ForegroundProperty] = new DynamicResourceExtension("ForegroundMutedBrush");
             Canvas.SetLeft(msg, 10);
             Canvas.SetTop(msg, 20);
             WaitStatsCanvas.Children.Add(msg);
@@ -191,26 +192,26 @@ public partial class QueryStoreOverviewControl : UserControl
         }
 
         // X-axis labels at day boundaries (midnight in the display mode)
-        var labelBrush = new SolidColorBrush(Color.Parse("#E4E6EB"));
         var labelsEnd = double.NegativeInfinity;
         foreach (var i in DayBoundaries.Indices(allHours, _serverOffset))
         {
             var xDay = i * stepX;
-            WaitStatsCanvas.Children.Add(new Line
+            var dayLine = new Line
             {
                 StartPoint = new Point(xDay, paddingTop),
                 EndPoint = new Point(xDay, paddingTop + chartH),
-                Stroke = labelBrush,
                 StrokeThickness = 1,
                 StrokeDashArray = [4, 4],
                 Opacity = 0.3,
-            });
+            };
+            dayLine[!Shape.StrokeProperty] = new DynamicResourceExtension("ForegroundBrush");
+            WaitStatsCanvas.Children.Add(dayLine);
             var tb = new TextBlock
             {
                 Text = TimeDisplayHelper.FormatForDisplay(allHours[i], _serverOffset, "MM/dd"),
                 FontSize = 8,
-                Foreground = labelBrush,
             };
+            tb[!TextBlock.ForegroundProperty] = new DynamicResourceExtension("ForegroundBrush");
             AxisLabels.Measure(WaitStatsCanvas, tb);
             AxisLabels.Place(WaitStatsCanvas, tb, xDay + 2, h - paddingBottom + 1, w, inset: 1, ref labelsEnd);
         }
@@ -222,16 +223,15 @@ public partial class QueryStoreOverviewControl : UserControl
             if (avgWait > 0 && avgWait <= maxTotal)
             {
                 var avgY = paddingTop + chartH - (avgWait / maxTotal) * chartH;
-                var dashBrush = new SolidColorBrush(Color.Parse("#E4E6EB"));
                 var avgLine = new Line
                 {
                     StartPoint = new Point(0, avgY),
                     EndPoint = new Point(w, avgY),
-                    Stroke = dashBrush,
                     StrokeThickness = 1,
                     StrokeDashArray = [6, 3],
                     Opacity = 0.7,
                 };
+                avgLine[!Shape.StrokeProperty] = new DynamicResourceExtension("ForegroundBrush");
                 WaitStatsCanvas.Children.Add(avgLine);
 
                 var avgLabel = new Border
@@ -241,7 +241,7 @@ public partial class QueryStoreOverviewControl : UserControl
                     Padding = new Thickness(4, 1),
                     Child = new TextBlock
                     {
-                        Text = $"avg:{WaitRatioFormatter.Format(avgWait)}",
+                        Text = $"avg: {WaitRatioFormatter.Format(avgWait)}",
                         FontSize = 10,
                         Foreground = Brushes.Black,
                     },
