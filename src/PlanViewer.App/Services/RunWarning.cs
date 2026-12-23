@@ -17,10 +17,18 @@ internal static class RunWarning
        or this much nesting is not read, and gets the cautious wording. */
     internal const long MaxNesting = 500_000_000;
 
-    public static string For(string queryText) =>
-        queryText.Length <= ScriptDomStack.MaxParsedLengthOnUiThread && IsPlainSelect(queryText)
-            ? "The rows it returns are not shown."
-            : "The rows it returns are not shown. The statement runs for real and its changes stay.";
+    public static string For(string queryText)
+    {
+        var readable = queryText.Length <= ScriptDomStack.MaxParsedLengthOnUiThread;
+        if (readable && IsPlainSelect(queryText))
+            return "The rows it returns are not shown.";
+
+        // A plan of a procedure's own statements starts with the header, and running that makes the procedure.
+        var header = readable && ExternalVariables.OpensWithModuleHeader(queryText)
+            ? " The query text starts with a procedure, function or trigger header, so it creates or changes that object."
+            : "";
+        return "The rows it returns are not shown. The statement runs for real and its changes stay." + header;
+    }
 
     private static bool IsPlainSelect(string queryText)
     {
