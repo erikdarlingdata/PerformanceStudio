@@ -287,9 +287,10 @@ public class PlanObjectNameTests
             "</NestedLoops></RelOp>");
         stmt.StatementText = "SELECT x.a FROM @t AS x JOIN [@s].[t] AS y ON y.a = x.a WHERE y.a = @s";
 
-        var report = (List<string>)typeof(PlanViewerControl)
+        var unresolved = typeof(PlanViewerControl)
             .GetMethod("UnresolvedVariables", BindingFlags.Static | BindingFlags.NonPublic)!
             .Invoke(null, [stmt])!;
+        var report = (List<string>)unresolved.GetType().GetProperty("LocalVariables")!.GetValue(unresolved)!;
 
         Assert.Equal(new[] { "@s" }, report);
     }
