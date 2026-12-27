@@ -115,6 +115,200 @@ public class CliExportFilesTests
         });
     }
 
+    private static void DeletePlans(string directory)
+    {
+        foreach (var file in Directory.GetFiles(directory, "query_*_plan_*"))
+            File.Delete(file);
+    }
+
+    private static async Task AssertRefusedByTheCommand(string directory)
+    {
+        var before = Directory.GetFiles(directory).ToDictionary(f => f, File.ReadAllText);
+
+        var run = await QueryStore(directory, NoServer, "Sales");
+
+        Assert.Equal(1, run.ExitCode);
+        Assert.Contains("--output-dir", run.StandardError);
+        Assert.DoesNotContain("Checking Query Store", run.StandardError);
+        Assert.DoesNotContain("   at ", run.StandardError);
+        Assert.Equal(before, Directory.GetFiles(directory).ToDictionary(f => f, File.ReadAllText));
+    }
+
+    /// <summary>An empty export of another database, or one whose plans a script moved away.</summary>
+    [Fact]
+    public async Task ASummaryWithNoPlanFiles_LeavesTheFolderFree()
+    {
+        await InTempDirectory(async directory =>
+        {
+            await Export(directory, NoServer, "Other", [Plan()]);
+            DeletePlans(directory);
+
+            var run = await QueryStore(directory, NoServer, "Sales");
+            Assert.Contains("Checking Query Store", run.StandardError);
+
+            Assert.Equal(0, await Export(directory, NoServer, "Sales", [Plan()]));
+        });
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Notes of my own")]
+    [InlineData("")]
+    public async Task PlanFilesWithNoSummaryOfAnExport_AreRefused(string? summary)
+    {
+        await InTempDirectory(async directory =>
+        {
+            await Export(directory, NoServer, "Other", [Plan()]);
+            File.Delete(Summary(directory));
+            if (summary is not null)
+                await File.WriteAllTextAsync(Summary(directory), summary, TestContext.Current.CancellationToken);
+
+            await AssertRefusedByTheCommand(directory);
+        });
+    }
+
+    [Fact]
+    public async Task ASummaryThatIsAFolder_IsRefused()
+    {
+        await InTempDirectory(async directory =>
+        {
+            Directory.CreateDirectory(Summary(directory));
+
+            await AssertRefusedByTheCommand(directory);
+        });
+    }
+
+    [Fact]
+    public async Task ASummaryThatCannotBeRead_IsRefused()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "only Windows keeps every other program out of an open file");
+
+        await InTempDirectory(async directory =>
+        {
+            await Export(directory, NoServer, "Sales", [Plan()]);
+            CliProcess.Outcome run;
+            using (new FileStream(Summary(directory), FileMode.Open, FileAccess.Read, FileShare.None))
+                run = await QueryStore(directory, NoServer, "Sales");
+
+            Assert.Equal(1, run.ExitCode);
+            Assert.Contains("--output-dir", run.StandardError);
+            Assert.DoesNotContain("   at ", run.StandardError);
+        });
+    }
+
+    /// <summary>The second one passed its first check while the folder was still empty.</summary>
+    [Fact]
+    public async Task AnExportThatStartsWhileAnotherOneRuns_WritesNothing()
+    {
+        await InTempDirectory(async directory =>
+        {
+            Exception? second = null;
+            var log = new WatchingWriter(text =>
+            {
+                if (text.StartsWith("[1/1]", StringComparison.Ordinal))
+                    second = Record.Exception(() => Export(directory, "srv", "Other", [Plan()]).GetAwaiter().GetResult());
+            });
+
+            Assert.Equal(0, await Export(directory, "srv", "Sales", [Plan()], log));
+
+            Assert.NotNull(second);
+            Assert.Contains("--output-dir", second.Message);
+            Assert.Contains("Database: Sales", await File.ReadAllTextAsync(
+                Summary(directory), TestContext.Current.CancellationToken));
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OfTwoExportsAtOnce_OnlyOneWrites(bool summaryIsThere)
+    {
+        for (var round = 0; round < 10; round++)
+        {
+            await InTempDirectory(async directory =>
+            {
+                if (summaryIsThere)
+                {
+                    await Export(directory, "srv", "Earlier", [Plan()]);
+                    DeletePlans(directory);
+                }
+
+                using var together = new Barrier(2);
+                var runs = new[] { "One", "Two" }.Select(database => Task.Factory.StartNew(() =>
+                {
+                    together.SignalAndWait(TestContext.Current.CancellationToken);
+                    return Record.Exception(() => Export(directory, "srv", database, [Plan()]).GetAwaiter().GetResult());
+                }, TestContext.Current.CancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default)).ToArray();
+                var results = await Task.WhenAll(runs);
+
+                Assert.Single(results, r => r is null);
+                Assert.Contains("--output-dir", Assert.Single(results, r => r is not null)!.Message);
+                Assert.Contains(results[0] is null ? "Database: One" : "Database: Two",
+                    await File.ReadAllTextAsync(Summary(directory), TestContext.Current.CancellationToken));
+            });
+        }
+    }
+
+    [Fact]
+    public async Task PlansOfAnEarlierRunThatStay_AreNamed()
+    {
+        await InTempDirectory(async directory =>
+        {
+            var second = Plan();
+            second.PlanId = 11;
+            await Export(directory, "srv", "Sales", [Plan(), second]);
+            foreach (var file in Directory.GetFiles(directory))
+                File.SetLastWriteTimeUtc(file, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+
+            var log = new StringWriter();
+            await Export(directory, "srv", "Sales", [Plan()], log);
+
+            var line = Assert.Single(log.ToString().Split(Environment.NewLine), l => l.Contains("query_1_plan_11.sqlplan"));
+            Assert.Contains("query_1_plan_11.analysis.json", line);
+            Assert.DoesNotContain("query_1_plan_10", line);
+            Assert.Equal(6, Directory.GetFiles(directory, "query_*").Length);
+        });
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AFolderWhoseServerIsNotKnown_IsSaidSo(bool known)
+    {
+        await InTempDirectory(async directory =>
+        {
+            await Export(directory, "srv", "Sales", [Plan()]);
+            if (!known)
+            {
+                await File.WriteAllTextAsync(Summary(directory),
+                    "=== Query Store Analysis: Sales (1 plan, top by cpu, last 24h) ===", TestContext.Current.CancellationToken);
+            }
+
+            var log = new StringWriter();
+            Assert.Equal(0, await Export(directory, "srv", "Sales", [Plan()], log));
+
+            Assert.Equal(!known, log.ToString().Contains("another server"));
+        });
+    }
+
+    /// <summary>A summary sent to a device goes to it, and the link stays.</summary>
+    [Fact]
+    public async Task ASummaryLinkedToADevice_IsWrittenToIt()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "/dev/null");
+
+        await InTempDirectory(async directory =>
+        {
+            File.CreateSymbolicLink(Summary(directory), "/dev/null");
+
+            Assert.Equal(0, await Export(directory, "srv", "Sales", [Plan()]));
+            await OutputFile.WriteAsync("/dev/null", "text");
+
+            Assert.Equal("/dev/null", new FileInfo(Summary(directory)).LinkTarget);
+            Assert.Equal(3, Directory.GetFiles(directory, "query_*").Length);
+        });
+    }
+
     [Fact]
     public async Task ARunWithNoData_LeavesASummaryWithNoRows()
     {
