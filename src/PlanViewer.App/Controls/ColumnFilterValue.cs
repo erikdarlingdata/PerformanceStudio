@@ -192,10 +192,20 @@ internal static class ColumnFilterValue
 /// </summary>
 public sealed class NumberBoxConverter : IValueConverter
 {
-    public static readonly NumberBoxConverter Instance = new();
+    public static readonly NumberBoxConverter Instance = new(whole: false);
+
+    /// <summary>For a box that takes no fraction.</summary>
+    public static readonly NumberBoxConverter Whole = new(whole: true);
+
+    private readonly bool _whole;
+
+    private NumberBoxConverter(bool whole) => _whole = whole;
+
+    public bool TryRead(string? text, out double number) =>
+        ColumnFilterValue.TryReadNumber(text, out number) && (!_whole || number == Math.Floor(number));
 
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-        ColumnFilterValue.TryReadNumber(value as string, out var number)
+        TryRead(value as string, out var number)
             ? (decimal)number
             : throw new FormatException();
 

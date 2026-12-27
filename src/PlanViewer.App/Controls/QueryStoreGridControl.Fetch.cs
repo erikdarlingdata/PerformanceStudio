@@ -175,7 +175,7 @@ public partial class QueryStoreGridControl : UserControl
         var thisFetch = BeginFetch();
         var ct = thisFetch.Token;
 
-        var topN = (int)(TopNBox.Value ?? 25);
+        var topN = _topN;
         var orderBy = _lastFetchedOrderBy;
         var filter = _serverFilterState.BuildFilter();
 

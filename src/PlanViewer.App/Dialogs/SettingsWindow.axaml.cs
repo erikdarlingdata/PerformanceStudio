@@ -19,6 +19,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using PlanViewer.App.Controls;
 using PlanViewer.App.Helpers;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Services;
@@ -223,7 +224,7 @@ internal partial class SettingsWindow : Window
 		panel.Children.Add(CreateChapterHeader("Query Store"));
 
 		var slicerDays = CreateNumericUpDown(_settings.QueryStoreSlicerDays, 1, 365);
-		var slicerDaysNote = OnNumberChanged(slicerDays, value =>
+		var slicerDaysNote = NumberBoxInput.Watch(slicerDays, value =>
 			Commit(token, () => _settings.QueryStoreSlicerDays = value));
 		panel.Children.Add(CreateRow("Default history length (days)", BesideNote(slicerDays, slicerDaysNote)));
 
@@ -233,7 +234,7 @@ internal partial class SettingsWindow : Window
 		panel.Children.Add(CreateRow("Default metric for top queries", defaultMetric));
 
 		var topLimit = CreateNumericUpDown(_settings.QueryStoreTopLimit, 1, 200);
-		var topLimitNote = OnNumberChanged(topLimit, value =>
+		var topLimitNote = NumberBoxInput.Watch(topLimit, value =>
 			Commit(token, () => _settings.QueryStoreTopLimit = value));
 		panel.Children.Add(CreateRow("Top elements limit", BesideNote(topLimit, topLimitNote)));
 
@@ -257,7 +258,7 @@ internal partial class SettingsWindow : Window
 
 		var topDbCount = CreateNumericUpDown(_settings.MultiQsTopDbCount, 2, 20);
 		_topDbCountBox = topDbCount;
-		var topDbCountNote = OnNumberChanged(topDbCount, value => Commit(token, () =>
+		var topDbCountNote = NumberBoxInput.Watch(topDbCount, value => Commit(token, () =>
 		{
 			_settings.MultiQsTopDbCount = value;
 			RebuildColorList(token);
@@ -371,7 +372,7 @@ internal partial class SettingsWindow : Window
 		/* Every plan is fetched and drawn. This only decides how many get their own color and
 		   legend entry; the palette is the ceiling, and the rest are drawn gray. */
 		var maxPlans = CreateNumericUpDown(_settings.QueryHistoryMaxPlans, 1, PlanViewer.App.Controls.QueryStoreHistoryControl.MaxColoredPlans);
-		var maxPlansNote = OnNumberChanged(maxPlans, value =>
+		var maxPlansNote = NumberBoxInput.Watch(maxPlans, value =>
 			Commit(token, () => _settings.QueryHistoryMaxPlans = value));
 		panel.Children.Add(CreateRow("Max plans shown in color (the rest are gray)", BesideNote(maxPlans, maxPlansNote)));
 
@@ -435,7 +436,7 @@ internal partial class SettingsWindow : Window
 
 		var portBox = CreateNumericUpDown(_mcpPort, 1024, 65535);
 		portBox.Width = 130; // five digits beside the two spinner buttons
-		var portBoxNote = OnNumberChanged(portBox, value => Commit(token, () => _mcpPort = value));
+		var portBoxNote = NumberBoxInput.Watch(portBox, value => Commit(token, () => _mcpPort = value));
 		panel.Children.Add(CreateRow("Port", BesideNote(portBox, portBoxNote)));
 
 		panel.Children.Add(new TextBlock
@@ -934,35 +935,7 @@ internal partial class SettingsWindow : Window
 		box.Margin = new Thickness(4, 0);
 		AutomationProperties.SetName(box, row.Name);
 		box.VerticalAlignment = VerticalAlignment.Center;
-		ToolTip? tip = null;
-		var note = OnNumberChanged(box, value => row.CurrentValue = value.ToString(), Show);
-		note.Margin = default;
-
-		// The note is the box's tooltip, opened while it has something to say, and the box takes a red
-		// border with it. A line in the cell for it held the box off the row's centre; beside the box it
-		// took the room that the number needs; and a row that grew as the box was left moved the rows
-		// below it away from under the click that left it.
-		tip = new ToolTip { Content = note };
-		ToolTip.SetPlacement(box, PlacementMode.Bottom);
-		ToolTip.SetVerticalOffset(box, 2);
-
-		// Every time, not only when the note changes: the click that leaves the box has just closed the
-		// tooltip, and the number changes after it.
-		void Show(string? said)
-		{
-			ToolTip.SetTip(box, said != null ? tip : null);
-			ToolTip.SetIsOpen(box, said != null);
-			AutomationProperties.SetHelpText(box, said);
-			if (said != null)
-				box.BorderBrush = (IBrush)box.FindResource("ErrorBrush")!;
-			else
-				box.ClearValue(NumericUpDown.BorderBrushProperty);
-		}
-
-		// The tooltip floats over the window: a click anywhere, or leaving the window, takes it down.
-		TopLevel? top = null;
-		void Press(object? sender, PointerPressedEventArgs e) => ToolTip.SetIsOpen(box, false);
-		void Deactivate(object? sender, EventArgs e) => ToolTip.SetIsOpen(box, false);
+		NumberBoxInput.WatchWithTip(box, value => row.CurrentValue = value.ToString());
 
 		// Revert Format to Defaults sets the row, so the box follows it.
 		void Follow(object? sender, PropertyChangedEventArgs e)
@@ -971,20 +944,8 @@ internal partial class SettingsWindow : Window
 				box.Value = value;
 		}
 
-		box.AttachedToVisualTree += (_, _) =>
-		{
-			row.PropertyChanged += Follow;
-			top = TopLevel.GetTopLevel(box);
-			top?.AddHandler(InputElement.PointerPressedEvent, Press, RoutingStrategies.Tunnel, handledEventsToo: true);
-			if (top is Window window) window.Deactivated += Deactivate;
-		};
-		box.DetachedFromVisualTree += (_, _) =>
-		{
-			row.PropertyChanged -= Follow;
-			ToolTip.SetIsOpen(box, false);
-			top?.RemoveHandler(InputElement.PointerPressedEvent, Press);
-			if (top is Window window) window.Deactivated -= Deactivate;
-		};
+		box.AttachedToVisualTree += (_, _) => row.PropertyChanged += Follow;
+		box.DetachedFromVisualTree += (_, _) => row.PropertyChanged -= Follow;
 		return box;
 	}
 
@@ -1041,106 +1002,12 @@ internal partial class SettingsWindow : Window
 		Minimum = min, Maximum = max, FormatString = "0",
 		// A number past a limit becomes the limit, not the digits of it that fitted (#970).
 		ClipValueToMinMax = true,
-		// With group separators allowed, "1.5" would be 15 under de-DE.
-		ParsingNumberStyle = NumberStyles.Integer,
+		TextConverter = NumberBoxConverter.Whole,
 		Width = 120, Height = 32, FontSize = 13,
 		HorizontalAlignment = HorizontalAlignment.Left,
 		HorizontalContentAlignment = HorizontalAlignment.Left,
 		TextAlignment = TextAlignment.Left,
 	};
-
-	/// <summary>
-	/// Hands <paramref name="apply"/> the number the box stands for, when that changes: what is
-	/// typed, held to the maximum, or what the box had at focus while the text is empty, not a
-	/// number or below the minimum. Leaving the box, or Enter on such a text or one past the
-	/// maximum (which then does not save), shows the setting, a number below the minimum now the
-	/// minimum, with the note if that is not what was typed or the box was emptied. Returns the note that states the limits.
-	/// </summary>
-	private static TextBlock OnNumberChanged(NumericUpDown box, Action<int> apply, Action<string?>? noted = null)
-	{
-		var note = new TextBlock
-		{
-			Text = string.Create(CultureInfo.CurrentCulture, $"Limit: {box.Minimum} to {box.Maximum}"),
-			IsVisible = false,
-			FontSize = 12,
-			Margin = new Thickness(8, 0, 0, 0),
-			VerticalAlignment = VerticalAlignment.Center,
-		};
-		var kept = box.Value;     // what the box had when it got the focus
-		var applied = box.Value;  // what the setting has
-		var refused = false;      // the typed text is not a number
-		decimal? past = null;     // the limit that the typed number is past
-
-		void Note(bool say)
-		{
-			note.IsVisible = say;
-			noted?.Invoke(say ? note.Text : null);
-		}
-
-		void Apply(decimal? number)
-		{
-			if (number is not { } value || value == applied) return;
-			applied = value;
-			apply((int)value);
-		}
-
-		// Makes the box show the number the setting gets, with the note if that is not what was typed.
-		void Settle()
-		{
-			// A note that is up stays: the box is left after an Enter has shown the limit.
-			// An emptied box takes its old number back, which the note explains as it does the others.
-			var say = note.IsVisible || refused || past != null || box.Value == null;
-			var number = refused ? kept : past ?? box.Value ?? kept;
-			refused = false;
-			past = null;
-			box.Value = number;
-			box.Text = number?.ToString(box.FormatString, box.NumberFormat);
-			Note(say);
-			Apply(number);
-		}
-
-		box.ValueChanged += (_, _) =>
-		{
-			// With the focus the text says what the setting is, below. Without it the code set the
-			// value (Revert), and the note is out of date.
-			if (box.IsKeyboardFocusWithin) return;
-			Note(false);
-			kept = box.Value ?? kept;
-			Apply(kept);
-		};
-		box.PropertyChanged += (_, e) =>
-		{
-			if (e.Property == NumericUpDown.TextProperty && box.IsKeyboardFocusWithin)
-			{
-				var text = box.Text ?? "";
-				// A double reads a number too long for the box's decimal, which is past a limit too.
-				var isNumber = double.TryParse(text, box.ParsingNumberStyle, box.NumberFormat, out var typed);
-				refused = !isNumber && text.Length > 0;
-				past = !isNumber ? null
-					: typed > (double)box.Maximum ? box.Maximum
-					: typed < (double)box.Minimum ? box.Minimum
-					: null;
-				Note(refused || past == box.Maximum);
-				Apply(!isNumber || past == box.Minimum ? kept : past ?? box.Value);
-				return;
-			}
-
-			if (e.Property != InputElement.IsKeyboardFocusWithinProperty) return;
-
-			if (box.IsKeyboardFocusWithin)
-				kept = box.Value ?? kept;
-			else
-				Settle();
-		};
-		// Ahead of the box's own Enter and the window's Save Settings button.
-		box.AddHandler(InputElement.KeyDownEvent, (_, e) =>
-		{
-			if (e.Key != Key.Enter || (!refused && past == null && box.Value != null)) return;
-			Settle();
-			e.Handled = true;
-		}, RoutingStrategies.Tunnel);
-		return note;
-	}
 
 	private static StackPanel BesideNote(NumericUpDown box, TextBlock note) =>
 		new() { Orientation = Orientation.Horizontal, Children = { box, note } };

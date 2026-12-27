@@ -4,7 +4,11 @@ using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Microsoft.Data.SqlClient;
 using PlanViewer.App.Controls;
 using PlanViewer.App.Services;
@@ -297,13 +301,115 @@ public class QueryStoreSearchServerTests
             box.Text = "1.500";
             Assert.Equal(1500, box.Value);
             box.Text = "2,5";
-            Assert.Equal(2.5m, box.Value);
+            // Top N takes no fraction.
+            Assert.Equal(name == "TopNBox" ? 1500 : 2.5m, box.Value);
             box.Text = "";
             Assert.Null(box.Value);
             box.Value = 1234;
             Assert.Equal("1234", box.Text);
             window.Close();
         }));
+    }
+
+    /// <summary>Typed a key at a time: the digits before a refused separator are never the number.</summary>
+    [Theory]
+    [InlineData("de-DE", "1.5", null)]
+    [InlineData("de-DE", "1.500", 1500)]
+    [InlineData("en-US", "1,5", null)]
+    [InlineData("en-US", "1,500", 1500)]
+    [InlineData("en-US", "12x", null)]
+    [InlineData("en-US", "", null)]
+    public void ARefusedTextGivesTheBoxBackWhatItHadAtFocus(string culture, string typed, int? number)
+    {
+        foreach (var name in new[] { "MinExecBox", "MinCpuBox", "MinDurBox", "TopNBox" })
+        foreach (var leave in new[] { "Tab", "Enter", "Click" })
+        {
+            WithNumberBox(culture, name, (window, grid, box) =>
+            {
+                var optional = name != "TopNBox";
+                var refused = number is null && (typed.Length > 0 || !optional);
+                decimal? expected = refused ? 7 : number;
+
+                Type(window, box, typed);
+                // F5 and a button's Click read the number before the box is left.
+                if (typed.Length > 0)
+                    Assert.Equal(expected, box.Value);
+                if (!optional)
+                    Assert.Equal((int)expected!, Field(grid, "_topN"));
+
+                if (leave == "Click")
+                    Assert.True(grid.FindControl<Button>("FetchButton")!.Focus());
+                else
+                    window.KeyPressQwerty(leave == "Tab" ? PhysicalKey.Tab : PhysicalKey.Enter, RawInputModifiers.None);
+                Dispatcher.UIThread.RunJobs();
+
+                Assert.Equal(leave == "Enter", box.IsKeyboardFocusWithin);
+                Assert.Equal(expected, box.Value);
+                Assert.Equal(expected?.ToString() ?? "", box.Text ?? "");
+                Assert.Equal(refused, ToolTip.GetIsOpen(box));
+                Assert.Equal(refused, ToolTip.GetTip(box) is not null);
+            });
+        }
+    }
+
+    /// <summary>The button's Click with the focus still in the box, as a key can raise it.</summary>
+    [Theory]
+    [InlineData("de-DE", "1.5")]
+    [InlineData("en-US", "1,5")]
+    [InlineData("en-US", "-5")]
+    public void ApplyWithTheFocusInTheBoxNeverSendsTheDigitsBeforeARefusedOne(string culture, string typed)
+    {
+        WithNumberBox(culture, "MinCpuBox", (window, grid, box) =>
+        {
+            Type(window, box, typed);
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            Type(window, box, typed);
+            Assert.True(box.IsKeyboardFocusWithin);
+
+            Invoke(grid, "ApplyServerFilters_Click", null, new RoutedEventArgs());
+
+            var state = Field(grid, "_serverFilterState");
+            var expected = new QueryStoreServerFilterState();
+            expected.SetMinCpuMs(7);
+            Assert.Equal(expected.GetActiveChips().Select(c => c.Label),
+                ((QueryStoreServerFilterState)state!).GetActiveChips().Select(c => c.Label));
+        });
+    }
+
+    [Fact]
+    public void ClearingTheFiltersClearsWhatABoxGoesBackTo()
+    {
+        WithNumberBox("en-US", "MinCpuBox", (window, grid, box) =>
+        {
+            grid.FindControl<Button>("FetchButton")!.Focus();
+            Invoke(grid, "ResetServerFilterPanelInputs");
+
+            Type(window, box, "1,5");
+            grid.FindControl<Button>("FetchButton")!.Focus();
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Null(box.Value);
+            Assert.Equal("", box.Text ?? "");
+        });
+    }
+
+    /// <summary>The Settings allow 200, so the box does.</summary>
+    [Theory]
+    [InlineData("150", 150, false)]
+    [InlineData("2000", 200, true)]
+    [InlineData("0", 1, true)]
+    public void TopNStaysInItsLimits(string typed, int expected, bool noted)
+    {
+        WithNumberBox("en-US", "TopNBox", (window, grid, box) =>
+        {
+            Type(window, box, typed);
+            grid.FindControl<Button>("FetchButton")!.Focus();
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(expected, box.Value);
+            Assert.Equal(expected, Field(grid, "_topN"));
+            Assert.Equal(noted, ToolTip.GetIsOpen(box));
+        }, ownLimits: true);
     }
 
     // ---- text matches on a number -------------------------------------------------------------
@@ -340,6 +446,50 @@ public class QueryStoreSearchServerTests
         "module" => QueryStoreService.BuildGroupedByModuleSql(1, "cpu", filter, Start, End),
         _ => QueryStoreService.BuildTopPlansSql(1, "cpu", 24, filter, Start, End),
     };
+
+    /// <summary>A number box of a shown grid, with 7 in it and the focus.</summary>
+    private static void WithNumberBox(string culture, string name, Action<Window, QueryStoreGridControl, NumericUpDown> test,
+        bool ownLimits = false)
+    {
+        WithGrid(grid => InCulture(culture, () =>
+        {
+            var window = new Window { Content = grid, Width = 1200, Height = 800 };
+            window.Show();
+            try
+            {
+                grid.FindControl<Expander>("ServerFilterExpander")!.IsExpanded = true;
+                window.UpdateLayout();
+                Dispatcher.UIThread.RunJobs();
+                var box = grid.FindControl<NumericUpDown>(name)!;
+                box.NumberFormat = CultureInfo.CurrentCulture.NumberFormat;
+                if (!ownLimits)
+                    box.Maximum = 5000;
+                box.Value = 7;
+                test(window, grid, box);
+            }
+            finally { window.Close(); }
+        }));
+    }
+
+    /// <summary>Types over the box's whole text, a character at a time. No text empties the box.</summary>
+    private static void Type(Window window, NumericUpDown box, string text)
+    {
+        var inner = box.GetVisualDescendants().OfType<TextBox>().Single();
+        Assert.True(inner.Focus());
+        inner.SelectAll();
+        if (text.Length == 0)
+            window.KeyPressQwerty(PhysicalKey.Delete, RawInputModifiers.None);
+        foreach (var c in text)
+        {
+            window.KeyTextInput(c.ToString());
+            Dispatcher.UIThread.RunJobs();
+        }
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(text, box.Text ?? "");
+    }
+
+    private static object? Field(object target, string name) =>
+        target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(target);
 
     private static void InCulture(string name, Action test)
     {

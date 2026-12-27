@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using Avalonia.Controls;
@@ -56,26 +57,41 @@ public class Issue970Tests
         });
     }
 
-    /// <summary>In German "1.5" is not 15: a point groups thousands, and stands before three digits.</summary>
-    [Fact]
-    public void AGroupSeparatorInTheWrongPlaceIsNotANumber()
+    /// <summary>
+    /// A group separator counts only where the culture puts it, and the digits before a refused one
+    /// are not the number.
+    /// </summary>
+    [Theory]
+    [InlineData("en-US", "8,080", 8080)]
+    [InlineData("de-DE", "8.080", 8080)]
+    [InlineData("en-US", "80,80", null)]
+    [InlineData("de-DE", "8080.5", null)]
+    [InlineData("en-US", "8080.5", null)]
+    [InlineData("de-DE", "8080,5", null)]
+    public void AGroupedPortIsReadAsItsCultureWritesIt(string culture, string typed, int? port)
     {
         WithSettings(window =>
         {
-            var box = Box(window, "Top elements limit");
-            box.NumberFormat = new System.Globalization.CultureInfo("de-DE", useUserOverride: false).NumberFormat;
-            var before = box.Value;
+            var before = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = new CultureInfo(culture, useUserOverride: false);
+                var box = Port(window);
+                box.NumberFormat = CultureInfo.CurrentCulture.NumberFormat;
+                var old = (int)Field(window, "_mcpPort");
 
-            Type(window, box, "1.5");
-            window.FindControl<Button>("CancelButton")!.Focus();
-            Dispatcher.UIThread.RunJobs();
+                Type(window, box, typed);
+                window.FindControl<Button>("CancelButton")!.Focus();
+                Dispatcher.UIThread.RunJobs();
 
-            Assert.Equal(before, box.Value);
-            Assert.True(Note(box).IsVisible);
+                Assert.Equal(port ?? old, box.Value);
+                Assert.Equal(port ?? old, (int)Field(window, "_mcpPort"));
+                Assert.Equal(port is null, Note(box).IsVisible);
+            }
+            finally { CultureInfo.CurrentCulture = before; }
         });
     }
 
-    /// <summary>"12x" then Backspace reads 12 again, which the box's Value never stopped being.</summary>
     [Fact]
     public void ACorrectedTypoSetsTheNumberTheBoxShows()
     {

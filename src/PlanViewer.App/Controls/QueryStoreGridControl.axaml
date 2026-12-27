@@ -62,8 +62,8 @@
                         </StackPanel>
                         <StackPanel Spacing="4">
                             <TextBlock Text="Top N" Foreground="{DynamicResource ForegroundBrush}" FontSize="11"/>
-                            <NumericUpDown AutomationProperties.Name="Top N" x:Name="TopNBox" Value="25" Minimum="1" Maximum="100"
-                                           Width="120" Height="36" FontSize="14" FormatString="0" TextConverter="{x:Static local:NumberBoxConverter.Instance}"
+                            <NumericUpDown AutomationProperties.Name="Top N" x:Name="TopNBox" Value="25" Minimum="1" Maximum="200"
+                                           Width="120" Height="36" FontSize="14" FormatString="0" TextConverter="{x:Static local:NumberBoxConverter.Whole}"
                                            HorizontalContentAlignment="Center"/>
                         </StackPanel>
                         <StackPanel Spacing="4">
