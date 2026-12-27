@@ -352,6 +352,7 @@ public class FocusReturnTests
             finally
             {
                 detached.Close();
+                tabs.Items.Remove(tabs.SelectedItem);
                 System.IO.File.Delete(path);
                 Dispatcher.UIThread.RunJobs();
             }

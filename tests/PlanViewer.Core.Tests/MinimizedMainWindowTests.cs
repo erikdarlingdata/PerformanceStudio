@@ -143,6 +143,8 @@ public class MinimizedMainWindowTests
         if (window == null) return;
         foreach (var owned in window.OwnedWindows.ToList())
             owned.Close();
+        // A main window saves its open tabs as it closes, and the next test's window would open them.
+        (window as MainWindow)?.MainTabControl.Items.Clear();
         window.Close();
         Dispatcher.UIThread.RunJobs();
     }
