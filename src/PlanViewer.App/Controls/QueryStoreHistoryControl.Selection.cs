@@ -210,43 +210,10 @@ public partial class QueryStoreHistoryControl : UserControl
 		try
 		{
 			var pos = e.GetPosition(HistoryChart);
-			var pixel = PointToScaledPixel(pos);
-			var mouseCoords = HistoryChart.Plot.GetCoordinates(pixel);
 
-			double bestDist = double.MaxValue;
-			ScottPlot.DataPoint bestPoint = default;
-			string bestLabel = "";
-			bool found = false;
-
-			// The dot a click would take. With none that close, the nearest in height a little to the side.
-			if (DotAt(pos) is var (dot, dotPlan))
+			if (DotAt(pos) is var (bestPoint, planHash) && _tooltipText != null && _tooltip != null)
 			{
-				bestPoint = dot;
-				bestLabel = _scatters.First(s => s.PlanHash == dotPlan).Label;
-				found = true;
-			}
-
-			foreach (var (scatter, chartLabel, _) in found ? [] : _scatters)
-			{
-				var nearest = scatter.Data.GetNearest(mouseCoords, HistoryChart.Plot.LastRender);
-				if (!nearest.IsReal) continue;
-
-				var nearestPixel = HistoryChart.Plot.GetPixel(
-					new ScottPlot.Coordinates(nearest.X, nearest.Y));
-				double ddx = Math.Abs(nearestPixel.X - pixel.X);
-				double ddy = Math.Abs(nearestPixel.Y - pixel.Y);
-
-				if (ddx < 80 && ddy < bestDist)
-				{
-					bestDist = ddy;
-					bestPoint = nearest;
-					bestLabel = chartLabel;
-					found = true;
-				}
-			}
-
-			if (found && _tooltipText != null && _tooltip != null)
-			{
+				var bestLabel = _scatters.First(s => s.PlanHash == planHash).Label;
 				var time = DateTime.FromOADate(bestPoint.X);
 				var metric = MetricSelector.SelectedItem as ComboBoxItem;
 				var metricLabel = metric?.Content?.ToString() ?? "";

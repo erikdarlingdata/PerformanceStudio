@@ -109,17 +109,17 @@ public class ChartsIssue1054Tests
     [Fact]
     public void TheTooltipNamesTheDotThatAClickTakes() => OnShownHistory((history, window, _) =>
     {
-        var b = Row("0xBBBB", 0, 10, 93);
-        b.IntervalStartUtc = Epoch.AddMinutes(24);
+        var b = Row("0xBBBB", 0, 10, 97);
+        b.IntervalStartUtc = Epoch.AddMinutes(6);
         Seed(history, [Row("0xAAAA", 0, 10, 100), b, Row("0xCCCC", 10, 10, 0)]);
         Invoke(history, "UpdateChart");
         Dispatcher.UIThread.RunJobs();
         var chart = history.FindControl<AvaPlot>("HistoryChart")!;
         var dotA = DotPoint(chart, history, 0);
         var dotB = DotPoint(chart, history, 1);
-        var at = new Point(dotA.X, dotA.Y + 0.75 * (dotB.Y - dotA.Y));
-        Assert.InRange(at.Y - dotA.Y, 1, 29);
-        Assert.InRange(dotB.X - dotA.X, 30, 79);
+        var at = new Point(dotA.X, dotA.Y + 0.7 * (dotB.Y - dotA.Y));
+        Assert.InRange(at.Y - dotA.Y, 3, 10);
+        Assert.InRange(dotB.X - dotA.X, 8, 14);
 
         window.MouseMove(chart.TranslatePoint(at, window)!.Value);
         Dispatcher.UIThread.RunJobs();
