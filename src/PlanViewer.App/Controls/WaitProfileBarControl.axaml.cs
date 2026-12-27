@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Shapes;
@@ -14,6 +16,13 @@ public partial class WaitProfileBarControl : UserControl
 
     public static readonly StyledProperty<string?> HighlightCategoryProperty =
         AvaloniaProperty.Register<WaitProfileBarControl, string?>(nameof(HighlightCategory));
+
+    /// <summary>
+    /// The categories the chart names. With "Others" highlighted, every other category of this bar is
+    /// part of it. Null or empty when the chart's names are not known: then "Others" is this bar's own.
+    /// </summary>
+    public static readonly StyledProperty<IReadOnlyList<string>?> ChartCategoriesProperty =
+        AvaloniaProperty.Register<WaitProfileBarControl, IReadOnlyList<string>?>(nameof(ChartCategories));
 
     public static readonly StyledProperty<bool> PercentModeProperty =
         AvaloniaProperty.Register<WaitProfileBarControl, bool>(nameof(PercentMode));
@@ -31,6 +40,12 @@ public partial class WaitProfileBarControl : UserControl
     {
         get => GetValue(HighlightCategoryProperty);
         set => SetValue(HighlightCategoryProperty, value);
+    }
+
+    public IReadOnlyList<string>? ChartCategories
+    {
+        get => GetValue(ChartCategoriesProperty);
+        set => SetValue(ChartCategoriesProperty, value);
     }
 
     public bool PercentMode
@@ -61,8 +76,24 @@ public partial class WaitProfileBarControl : UserControl
     {
         base.OnPropertyChanged(change);
         if (change.Property == ProfileProperty || change.Property == HighlightCategoryProperty
+            || change.Property == ChartCategoriesProperty
             || change.Property == PercentModeProperty || change.Property == MaxGrandTotalRatioProperty)
             Redraw();
+    }
+
+    /// <summary>Whether a segment is part of the highlighted category.</summary>
+    internal static bool IsHighlighted(
+        WaitProfile profile, WaitProfileSegment segment, string highlight, IReadOnlyList<string>? chartCategories)
+    {
+        if (highlight != "Others" || chartCategories is not { Count: > 0 })
+            return segment.Category == highlight;
+        if (segment.IsNamed)
+            return !chartCategories.Contains(segment.Category);
+
+        // This bar's own "Others" can hold only categories that the chart names.
+        var named = profile.Segments.Where(s => s.IsNamed).Select(s => s.Category);
+        return profile.CategoryRatios.Where(c => c.Value > 0).Select(c => c.Key)
+            .Except(named).Except(chartCategories).Any();
     }
 
     private void Redraw()
@@ -98,7 +129,7 @@ public partial class WaitProfileBarControl : UserControl
                 Fill = brush,
             };
 
-            if (highlight != null && seg.Category == highlight)
+            if (highlight != null && IsHighlighted(profile, seg, highlight, ChartCategories))
             {
                 rect.Opacity = 1.0;
                 rect.StrokeThickness = 1;

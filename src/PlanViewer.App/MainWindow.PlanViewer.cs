@@ -79,15 +79,23 @@ public partial class MainWindow : Window
 
         Action showHumanAdvice = () =>
         {
-            if (viewer.CurrentPlan == null) return;
-            var analysis = ResultMapper.Map(viewer.CurrentPlan, "file", viewer.Metadata, viewer.QueryText);
+            if (viewer.LoadedPlan == null)
+            {
+                if (viewer.LastLoadError != null) ShowError(PlanViewerControl.NoAdviceText);
+                return;
+            }
+            var analysis = ResultMapper.Map(viewer.LoadedPlan, "file", viewer.Metadata, viewer.QueryText);
             ShowAdviceWindow("Human Advice", TextFormatter.Format(analysis, System.Globalization.CultureInfo.CurrentCulture), analysis, viewer);
         };
 
         Action showRobotAdvice = () =>
         {
-            if (viewer.CurrentPlan == null) return;
-            var analysis = ResultMapper.Map(viewer.CurrentPlan, "file", viewer.Metadata, viewer.QueryText);
+            if (viewer.LoadedPlan == null)
+            {
+                if (viewer.LastLoadError != null) ShowError(PlanViewerControl.NoAdviceText);
+                return;
+            }
+            var analysis = ResultMapper.Map(viewer.LoadedPlan, "file", viewer.Metadata, viewer.QueryText);
             string json;
             try
             {
@@ -530,6 +538,13 @@ public partial class MainWindow : Window
             return;
         }
 
+        var (valuesProblem, valuesNote) = ActualPlanExecutor.RunValues(queryText, viewer.RawXml);
+        if (valuesProblem != null)
+        {
+            ShowError(valuesProblem);
+            return;
+        }
+
         // Show connection dialog
         /* The plan's own database is the dialog's default (#810). The dialog always returns a
            database, so a fallback after it closed never applied and the query ran in master. */
@@ -549,6 +564,8 @@ public partial class MainWindow : Window
            emailed around. Name the target so "which server was that?" is answered
            before the query runs, not after. */
         var target = GetActualPlanTarget(dialog.ResultConnection.ServerName, database, planDatabase);
+        if (valuesNote != null)
+            target += $"\n\n{valuesNote}";
 
         if (!await AskBeforeRunRepro(target, queryText)) return;
 

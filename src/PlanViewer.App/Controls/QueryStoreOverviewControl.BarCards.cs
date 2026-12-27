@@ -38,8 +38,13 @@ public partial class QueryStoreOverviewControl : UserControl
     {
         /// <summary>Milliseconds, off the service's <c>/ 1000.0</c> of a microsecond column.</summary>
         Milliseconds,
-        /// <summary>A plain count — executions, or logical/physical pages.</summary>
+        /// <summary>An average count, which can be a fraction.</summary>
         Count,
+        /// <summary>
+        /// A total count of executions or pages, written as a whole number. An interval that is only
+        /// partly in the range gives a part of its count, so the value itself can be a fraction.
+        /// </summary>
+        WholeCount,
         /// <summary>Megabytes, off the service's <c>* 8.0 / 1024.0</c> of an 8KB page count.</summary>
         Megabytes
     }
@@ -149,7 +154,7 @@ public partial class QueryStoreOverviewControl : UserControl
     {
         var rows = new List<OverviewBarRow>();
         double othersTotal = 0;
-        long othersExecutions = 0;
+        double othersExecutions = 0;
         var anyOthers = false;
 
         foreach (var m in metrics)
@@ -238,6 +243,9 @@ public partial class QueryStoreOverviewControl : UserControl
     private Border CreateMetricCard(int metricIndex, IReadOnlyList<OverviewBarRow> rows)
     {
         var spec = MetricCards[metricIndex];
+        var unit = spec.Unit == MetricUnit.Count && (!_showAverages || metricIndex == ExecutionsMetricIndex)
+            ? MetricUnit.WholeCount
+            : spec.Unit;
         var isQuiet = rows.Count == 0 || rows.All(r => r.Value <= 0);
 
         var header = new TextBlock
@@ -269,7 +277,7 @@ public partial class QueryStoreOverviewControl : UserControl
         if (scaleMax <= 0) scaleMax = 1;
 
         foreach (var row in rows)
-            content.Children.Add(BuildBarRow(row, scaleMax, spec.Unit));
+            content.Children.Add(BuildBarRow(row, scaleMax, unit));
 
         return new Border { Classes = { "metricCard" }, Child = content };
     }
@@ -344,10 +352,11 @@ public partial class QueryStoreOverviewControl : UserControl
         if (!row.IsOthers)
         {
             var database = row.Database;
+            var (start, end) = _metricsRange;
             var menu = new ContextMenu();
             var item = new MenuItem { Header = "Drill Down to DB Query Store" };
             item.Click += (_, _) => DrillDownRequested?.Invoke(
-                this, new DrillDownEventArgs(database, _slicerStartUtc, _slicerEndUtc));
+                this, new DrillDownEventArgs(database, start, end));
             menu.Items.Add(item);
             container.ContextMenu = menu;
         }
@@ -371,6 +380,7 @@ public partial class QueryStoreOverviewControl : UserControl
     {
         MetricUnit.Milliseconds => MetricFormatter.FormatDuration(value),
         MetricUnit.Megabytes => FormatMegabytes(value),
+        MetricUnit.WholeCount when value < 100_000 => FormatWhole(value),
         _ => FormatCount(value)
     };
 
@@ -382,8 +392,13 @@ public partial class QueryStoreOverviewControl : UserControl
     {
         MetricUnit.Milliseconds => MetricFormatter.FormatDuration(value),
         MetricUnit.Megabytes => FormatMagnitude(value) + " MB",
+        MetricUnit.WholeCount => FormatWhole(value),
         _ => FormatMagnitude(value)
     };
+
+    /// <summary>A rounded count. One too small to round to 1 is not written as none.</summary>
+    private static string FormatWhole(double value) =>
+        value is > 0 and < 0.5 ? "<1" : Math.Round(value, MidpointRounding.AwayFromZero).ToString("N0");
 
     private static string FormatCount(double value)
     {

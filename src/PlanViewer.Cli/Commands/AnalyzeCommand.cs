@@ -142,7 +142,7 @@ public static class AnalyzeCommand
             var outputDir = parseResult.GetValue(outputDirOption);
             var estimated = parseResult.GetValue(estimatedOption);
             var auth = parseResult.GetValue(authOption);
-            var trustCert = parseResult.GetValue(trustCertOption);
+            var trustCert = CliConnectionResolver.ReadTrustCert(parseResult, trustCertOption);
             var timeout = parseResult.GetValue(timeoutOption);
             var login = parseResult.GetValue(loginOption);
             var passwordInline = parseResult.GetValue(passwordOption);
@@ -245,7 +245,7 @@ public static class AnalyzeCommand
             if (server != null)
             {
                 await RunLiveAsync(file, server, database, query, outputDir, estimated,
-                    auth, trustCert, timeout, output, compact, warningsOnly,
+                    auth, trustCert ?? false, timeout, output, compact, warningsOnly,
                     credentialService, login, password, analyzerConfig);
             }
             else
@@ -435,6 +435,9 @@ public static class AnalyzeCommand
             Environment.ExitCode = 1;
             return;
         }
+
+        if (CliConnectionResolver.WindowsFallbackNote(auth, login, credentialService) is { } fallbackNote)
+            Console.Error.WriteLine(fallbackNote);
 
         // Build connection string
         string connectionString;
@@ -630,13 +633,13 @@ public static class AnalyzeCommand
         // Writes the .sqlplan file and the analysis files, and returns how many statements the plan has.
         async Task<int> WriteFilesAsync(string planXml, string? capturedQueryText)
         {
-            await File.WriteAllTextAsync(planPath, planXml);
+            await OutputFile.WriteAsync(planPath, planXml);
             planWritten = true;
 
             var plan = PlanAnalysisRunner.Analyze(planXml, analyzerConfig, serverMetadata);
             if (PlanAnalysisRunner.ParseFailure(plan) is { } parseFailure)
                 throw new InvalidOperationException(parseFailure);
-            var result = ResultMapper.Map(plan, $"{name}.sql", capturedQueryText: capturedQueryText);
+            var result = ResultMapper.Map(plan, $"{name}.sql", serverMetadata, capturedQueryText);
             var statements = result.Summary.TotalStatements;
 
             await PlanAnalysisRunner.WriteResultFilesAsync(
@@ -675,12 +678,12 @@ public static class AnalyzeCommand
                 /* No captured text: it is the whole script, and these plans are only part of its run. */
                 var kept = await WriteFilesAsync(ex.PlanXml, capturedQueryText: null);
                 error.WriteLine(TerminalText.Safe(
-                    $"Kept {kept} {(kept == 1 ? "plan" : "plans")} from before the failure: {planPath}"));
+                    $"Kept {kept} {(kept == 1 ? "plan" : "plans")} from the statements that ran: {planPath}"));
             }
             catch (Exception writeError)
             {
                 error.WriteLine(
-                    $"Could not write all the files for the plans from before the failure: {TerminalText.Safe(writeError.Message)}");
+                    $"Could not write all the files for the plans from the statements that ran: {TerminalText.Safe(writeError.Message)}");
                 if (planWritten) error.WriteLine(TerminalText.Safe($"The plans are in {planPath}"));
             }
             return false;
