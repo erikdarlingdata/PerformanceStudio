@@ -170,7 +170,11 @@ public class Issue1057Tests
         foreach (var file in Directory.GetFiles("Plans", "*.sqlplan").Select(Path.GetFileName).Order())
             foreach (var (stmt, i) in PlanStatements.EnumerateAll(PlanTestHelper.LoadAndAnalyze(file!)).Select((s, i) => (s, i)))
                 if (stmt.QueryTimeStats is { } time && stmt.RootNode != null)
+                {
                     lines.Add($"SUM {file} {i} own={Nodes(stmt).Sum(PlanAnalyzer.GetOperatorOwnCpuMs)} cpu={time.CpuTimeMs}");
+                    foreach (var n in Nodes(stmt)) lines.Add($"SUM NODE {file} {n.NodeId} {n.PhysicalOp} owncpu={PlanAnalyzer.GetOperatorOwnCpuMs(n)}");
+                    foreach (var w in stmt.PlanWarnings.Concat(Nodes(stmt).SelectMany(n => n.Warnings))) lines.Add($"SUM BEN {file} {w.WarningType} {w.Severity} {w.MaxBenefitPercent}");
+                }
         Assert.Fail("\n" + string.Join("\n", lines));
     }
 
