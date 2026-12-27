@@ -113,11 +113,22 @@ public static class CredentialCommand
                 return;
             }
 
-            if (credentialService.SaveCredential(server, user, password))
+            var saved = false;
+            var reason = "";
+            try
+            {
+                saved = credentialService.SaveCredential(server, user, password);
+            }
+            catch (InvalidOperationException ex)
+            {
+                reason = ". " + ex.Message;
+            }
+
+            if (saved)
                 Console.WriteLine($"Credential saved for {server}");
             else
             {
-                Console.Error.WriteLine($"Failed to save credential for {server}");
+                Console.Error.WriteLine($"Failed to save credential for {server}{reason}");
                 Environment.ExitCode = 1;
             }
         });

@@ -468,13 +468,14 @@ public class QueryStoreSearchServerTests
             Raise(window, "Deactivated");
             Raise(window, "LostFocus");
             Assert.False(box.IsKeyboardFocusWithin);
-            Assert.False(ToolTip.GetIsOpen(box), "the note floats over the other window");
+            var floats = ToolTip.GetIsOpen(box);
             Assert.Equal(7, box.Value);
 
             Raise(window, "Activated");
             Assert.True(box.IsKeyboardFocusWithin);
             Assert.Same(box.FindResource("ErrorBrush"), box.BorderBrush);
             Assert.True(ToolTip.GetIsOpen(box));
+            Assert.False(floats, "the note was over the other window");
 
             // Typing a good number takes it down as before.
             Type(window, box, "9");

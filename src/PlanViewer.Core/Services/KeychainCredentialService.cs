@@ -56,20 +56,25 @@ public class KeychainCredentialService : ICredentialService
     /// Stores the login before any other item of the server is removed, so a refused save leaves
     /// the earlier login as it was. An item for the same account is updated in the keychain it is
     /// in, which need not be the default one.
-    /// <para>One case differs: without the keychain's list, the items are found one at a time. When a
-    /// later one cannot be removed, the save fails and the earlier ones are gone.</para>
     /// </summary>
+    /// <exception cref="InvalidOperationException">The keychain does not give its list, and the item that
+    /// a read finds is for another account. Nothing was changed: the other items show only one at a time,
+    /// so a removal that fails halfway could not leave the login in use as it was.</exception>
     public bool SaveCredential(string serverId, string username, string password)
     {
         var listed = Items(serverId);
         var earlier = listed ?? FoundItem(serverId);
         var same = earlier.FirstOrDefault(i => i.Account == username);
 
+        if (listed == null && same == null && earlier.Count > 0)
+        {
+            throw new InvalidOperationException(
+                "The keychain did not list its logins, and this server already has one for another user name. " +
+                $"Nothing was changed. To replace it, first delete \"{ServiceName(serverId)}\" in Keychain Access.");
+        }
+
         var line = AddLine(serverId, username, password, same?.Keychain ?? _keychainPath);
         if (line == null || RunSecurity(["-i"], stdin: line).ExitCode != 0) return false;
-
-        if (listed == null)
-            return RemoveUntilRead(serverId, username, password, updated: same != null);
 
         /* Reads search by service alone, so an item for another account has to go. The one that
            reads find goes last: if one stays, the earlier login is still the one in use. */
@@ -84,28 +89,6 @@ public class KeychainCredentialService : ICredentialService
 
         // An item that stayed, or one that the list did not show, can still be the one in use.
         return GetCredential(serverId) == (username, password);
-    }
-
-    /// <summary>
-    /// Removes the item that a read finds until that is the new login. For a save without the list
-    /// of the items, where each one shows only when the one before it is gone.
-    /// </summary>
-    /// <param name="updated">The new login replaced the password of an item that was there.</param>
-    private bool RemoveUntilRead(string serverId, string username, string password, bool updated)
-    {
-        for (var removed = 0; removed <= MaxItemsPerService; removed++)
-        {
-            var read = GetCredential(serverId);
-            if (read == (username, password)) return true;
-
-            // A password that cannot be read does not say that the item is an old one.
-            if (read == null || FoundItem(serverId) is not [var item] || !RemoveItem(serverId, item))
-                break;
-        }
-
-        if (!updated)
-            RemoveItem(serverId, new KeychainItem(_keychainPath, username));
-        return false;
     }
 
     /// <summary>One item of a server. The keychain is null for the user's default one.</summary>

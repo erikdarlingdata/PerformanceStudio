@@ -1380,11 +1380,19 @@ public partial class MainWindow : Window
         var text = files.Count == 1
             ? $"A kept tab was not opened because the app closed while opening it. Its text is in {files[0]}"
             : $"{files.Count} kept tabs were not opened because the app closed while opening them. Their text is in {string.Join(", ", files)}";
+
+        // Behind what the tab already says, such as why it was recovered.
         if (content is QuerySessionControl session)
-            // Behind the reason a recovered tab gives.
-            session.ShowRestoreNotice(string.IsNullOrEmpty(session.StatusText.Text) ? text : $"{session.StatusText.Text} {text}");
+        {
+            session.ShowRestoreNotice(Behind(session.StatusText.Text));
+        }
         else
-            viewer!.ShowFileNotice(text, text);
+        {
+            var both = Behind(viewer!.CostText.Text);
+            viewer.ShowFileNotice(both, both);
+        }
+
+        string Behind(string? said) => string.IsNullOrEmpty(said) ? text : $"{said} {text}";
     }
 
     /// <summary>

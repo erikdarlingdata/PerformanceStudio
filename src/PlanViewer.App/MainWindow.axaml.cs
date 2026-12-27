@@ -360,11 +360,14 @@ public partial class MainWindow : Window
     {
         await Task.WhenAny(before, Task.Delay(PipeOrderWait)).ConfigureAwait(false);
         var kind = await check.ConfigureAwait(false);
-        if (kind == SingleInstance.PipeMessage.Ignore)
+        if (kind == SingleInstance.PipeMessage.Ignore || DroppedByTheClose(kind, line))
             return;
 
         Dispatcher.UIThread.Post(() =>
         {
+            if (DroppedByTheClose(kind, line))
+                return;
+
             // Nothing awaits this, so an exception here would end the app.
             try
             {
@@ -375,6 +378,17 @@ public partial class MainWindow : Window
                 CrashLogger.Write("MainWindow.ReceivePipeLine", ex);
             }
         });
+    }
+
+    /// <summary>True when the window is closing, which opens nothing more. The log names a lost file.</summary>
+    private bool DroppedByTheClose(SingleInstance.PipeMessage kind, string? line)
+    {
+        if (!_pipeCts.IsCancellationRequested)
+            return false;
+
+        if (kind == SingleInstance.PipeMessage.OpenFile)
+            CrashLogger.Write($"MainWindow.ReceivePipeLine: not opened, the app was closing: {line}", null);
+        return true;
     }
 
     /// <summary>

@@ -129,7 +129,13 @@ internal static class NumberBoxInput
         // Ahead of the box's own Enter and a window's default button.
         box.AddHandler(InputElement.KeyDownEvent, (_, e) =>
         {
-            if (e.Key != Key.Enter || (!refused && past == null && (box.Value != null || optional))) return;
+            if (e.Key != Key.Enter) return;
+            if (!refused && past == null && (box.Value != null || optional))
+            {
+                Keep();
+                return;
+            }
+
             Settle();
             e.Handled = true;
         }, RoutingStrategies.Tunnel);

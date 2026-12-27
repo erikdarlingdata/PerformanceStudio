@@ -435,6 +435,7 @@ internal sealed class AppSettingsService
             var values = JsonNode.Parse(json)!.AsObject();
             values.Remove("open_tabs");
             values.Remove("open_tab_names");
+            values.Remove("open_plans"); // the old key for the tabs, in the baseline of an older file
             return values;
         }
     }
