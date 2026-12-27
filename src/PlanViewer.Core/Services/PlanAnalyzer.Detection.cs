@@ -593,7 +593,7 @@ public static partial class PlanAnalyzer
             var nullTest = NullTestRegex.Match(code[from..to]);
             if (nullTest.Success)
             {
-                var tested = OwnColumn(text[..nullTest.Index]);
+                var tested = IsColumnReference(text[..nullTest.Index], identity) ? BareColumn(text[..nullTest.Index]) : null;
                 return tested == null ? null : (tested, !nullTest.Groups["not"].Success);
             }
 
@@ -603,29 +603,24 @@ public static partial class PlanAnalyzer
 
             var left = text[..operators[0].Index];
             var right = text[(operators[0].Index + operators[0].Length)..];
-            if (IsColumnReference(left, identity) == IsColumnReference(right, identity))
+            var isLeft = IsColumnReference(left, identity);
+            if (isLeft == IsColumnReference(right, identity) || BareColumn(isLeft ? left : right) is not { } column)
                 return null;
 
             if (operators[0].Groups[2].Success)
-            {
-                var matched = OwnColumn(left);
-                return matched == null || LeadingWildcardLikeRegex.IsMatch(text) || WildcardFirstRegex.IsMatch(right)
+                return !isLeft || LeadingWildcardLikeRegex.IsMatch(text) || WildcardFirstRegex.IsMatch(right)
                     ? null
-                    : (matched, false);
-            }
+                    : (column, false);
 
             var sign = operators[0].Groups[1].Value;
-            var column = OwnColumn(left) ?? OwnColumn(right);
-            return column == null || sign is not ("=" or "<" or ">" or "<=" or ">=") ? null : (column, sign == "=");
+            return sign is not ("=" or "<" or ">" or "<=" or ">=") ? null : (column, sign == "=");
         }
 
-        // The column when the text is one of the scan's columns and nothing else.
-        string? OwnColumn(string text)
+        // The column's name when the text is a name and nothing else.
+        static string? BareColumn(string text)
         {
             text = text.Trim();
-            return BareNameRegex.IsMatch(text) && IsColumnReference(text, identity)
-                ? NamePartRegex.Matches(text)[^1].Value
-                : null;
+            return BareNameRegex.IsMatch(text) ? NamePartRegex.Matches(text)[^1].Value : null;
         }
     }
 

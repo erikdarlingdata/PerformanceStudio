@@ -105,7 +105,7 @@ public static partial class PlanAnalyzer
        names masked. */
     private static readonly Regex PredicateStructureRegex = new(
         @"(?<open>\(|\bCASE\b)|(?<close>\)|\bEND\b)|\sAND\s|(?<or>\sOR\s)",
-        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly Regex NullTestRegex = new(
         @"\sIS\s+(?<not>NOT\s+)?NULL\s*$",

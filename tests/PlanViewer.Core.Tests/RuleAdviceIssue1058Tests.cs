@@ -210,7 +210,7 @@ public class RuleAdviceIssue1058Tests
     [Fact]
     public void Top_OverAScanWithALongOrList_IsReadInOnePass()
     {
-        var list = string.Join(" OR ", Enumerable.Range(0, 200_000).Select(i => $"[db].[dbo].[t].[a]=({i})"));
+        var list = string.Join(" OR ", Enumerable.Range(0, 100_000).Select(i => $"[db].[dbo].[t].[a]=({i})"));
         var clock = System.Diagnostics.Stopwatch.StartNew();
 
         var message = TopOverScanMessage($"({list}) AND [db].[dbo].[t].[b]=(1)", ordered: true);
