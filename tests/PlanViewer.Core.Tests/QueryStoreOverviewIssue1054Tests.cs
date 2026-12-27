@@ -78,6 +78,14 @@ public class QueryStoreOverviewIssue1054Tests
     public void ADailyBucketGivesTheSelectedHoursTheirPart() =>
         AssertAverage(2, "QF_3", [Slice("alpha", 0, 1440), .. Hours("bravo", 24)], [Wait("alpha", 0, 1440, 2)]);
 
+    /// <summary>A clock that reads earlier than the start of the last bucket says nothing about it.</summary>
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0.5)]
+    public void ASlowClockTakesNothingFromTheAverage(double now) =>
+        AssertAverage(2, "QF_720", [Slice("alpha", 0, 60), Slice("alpha", 1, 60)],
+            [Wait("alpha", 0, 60, 1), Wait("alpha", 1, 60, 3)], now);
+
     private static void AssertAverage(double expected, string preset, List<DatabaseTimeSlice> slices,
         List<DatabaseWaitAmountTimeSlice> waits, double now = 5000) =>
         WithOverview(slices, waits, overview =>
@@ -188,7 +196,10 @@ public class QueryStoreOverviewIssue1054Tests
                 TimeDisplayHelper.Current = TimeDisplayMode.Utc;
                 var overview = new QueryStoreOverviewControl(
                     new ServerConnection { ServerName = "tcp:127.0.0.1,1", DisplayName = "unit test" },
-                    new NoCredentials(), new ServerUtcOffset { ClockAhead = At(now) - DateTime.UtcNow }, topN: 3);
+                    new NoCredentials(), new ServerUtcOffset(), topN: 3)
+                {
+                    ServerUtcNow = () => At(now), // stands still, however long the load takes
+                };
                 window.Content = overview;
                 window.Show();
                 window.UpdateLayout();

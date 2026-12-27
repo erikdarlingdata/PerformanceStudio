@@ -315,9 +315,24 @@ public class QueryStoreTimeWindowTests
     [InlineData(11, 13, 0.5)]
     [InlineData(0, 24, 2.0 / 13)] // open: 00:00 to the end of the current hour, 13:00
     [InlineData(10, 34, 2.0 / 3)]
-    public void TheOverviewCountsThePartOfAnIntervalThatIsInTheRange(double start, double end, double expected)
+    public void TheOverviewCountsThePartOfAnIntervalThatIsInTheRange(double start, double end, double expected) =>
+        AssertShare(start, end, expected);
+
+    /// <summary>The open day has nothing in the hours that have not come yet.</summary>
+    [Theory]
+    [InlineData(15, 16)]
+    [InlineData(13, 14)]
+    public void TheOverviewCountsNothingInARangeAfterTheCurrentHour(int from, int to) =>
+        AssertShare(0, 24, 0, reader =>
+        {
+            reader.Variables["@start"] = Now.Date.AddHours(from);
+            reader.Variables["@end"] = Now.Date.AddHours(to);
+        });
+
+    private static void AssertShare(double start, double end, double expected, Action<Reader>? setRange = null)
     {
         var reader = ReaderFor("overview totals");
+        setRange?.Invoke(reader);
         var columns = Collect<SelectScalarExpression>(Parse(reader.Sql));
         reader.Variables["start_time"] = Now.Date.AddHours(start);
         reader.Variables["end_time"] = Now.Date.AddHours(end);

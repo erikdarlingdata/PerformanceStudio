@@ -367,19 +367,20 @@ public class TimeRangeSlicerInteractionTests
     // ---- A restored range on longer buckets ----------------------------------------------------------
 
     /// <summary>
-    /// A range from the hourly Overview on a chart of three whole days. Shorter than a day, it is the
-    /// day that has the most of it, and the first or last day when it is outside all of them (#1054).
+    /// A range from the hourly Overview on a chart of three whole days is every day that it touches,
+    /// which is what the queries read, and the first or last day when it is outside all of them (#1054).
     /// </summary>
     [Theory]
     [InlineData(10, 13, 0, 24)]
     [InlineData(34, 37, 24, 48)]
-    [InlineData(22, 25, 0, 24)]
-    [InlineData(23, 26, 24, 48)]
+    [InlineData(22, 25, 0, 48)]
+    [InlineData(23, 26, 0, 48)]
     [InlineData(-5, -2, 0, 24)]
     [InlineData(80, 83, 48, 72)]
     [InlineData(0, 48, 0, 48)]
-    [InlineData(12, 60, 12, 60)] // longer than a day: as it was
-    public void ARestoredRangeShorterThanABucketIsOneWholeBucket(int from, int to, int start, int end)
+    [InlineData(13, 37, 0, 48)] // 24 hours at 12:30
+    [InlineData(12, 60, 0, 72)]
+    public void ARestoredRangeIsRoundedOutwardToWholeBuckets(int from, int to, int start, int end)
     {
         HeadlessUi.Run(() =>
         {
@@ -446,6 +447,38 @@ public class TimeRangeSlicerInteractionTests
                     window.Close();
                 }
             }
+        });
+    }
+
+    /// <summary>
+    /// Arrow keys keep a selection on the bucket edges. When it drifted by a rounding step, a drag of
+    /// the handle at the edge of the box had a minimum above its maximum, and threw (#1054).
+    /// </summary>
+    [Theory]
+    [InlineData(48, 43, true)]
+    [InlineData(24, 12, false)]
+    public void AHandleCanBeDraggedAfterArrowKeysMovedTheRangeToTheEdge(int buckets, int from, bool right)
+    {
+        HeadlessUi.Run(() =>
+        {
+            using var rig = new Rig(buckets);
+            rig.Slicer.LoadData(Hours(buckets), "cpu", Epoch.AddHours(from), Epoch.AddHours(from + 1));
+            Settle(rig.Window);
+            Assert.True(rig.Slicer.FindControl<Canvas>("SlicerCanvas")!.Focus());
+            var last = right ? buckets - 1 : 0;
+            for (var i = 0; i < Math.Abs(last - from); i++)
+                rig.Window.KeyPress(right ? Key.Right : Key.Left, RawInputModifiers.None,
+                    right ? PhysicalKey.ArrowRight : PhysicalKey.ArrowLeft, null);
+            Assert.Equal(Epoch.AddHours(last), rig.Slicer.SelectionStart);
+            Assert.Equal(Epoch.AddHours(last + 1), rig.Slicer.SelectionEnd);
+
+            var x = right ? rig.Width - 2 : 2;
+            rig.Window.MouseDown(rig.At(x), MouseButton.Left);
+            rig.Window.MouseMove(rig.At(right ? x - 5 : x + 5));
+            rig.Window.MouseUp(rig.At(right ? x - 5 : x + 5), MouseButton.Left);
+
+            Assert.Equal(Epoch.AddHours(last), rig.Slicer.SelectionStart);
+            Assert.Equal(Epoch.AddHours(last + 1), rig.Slicer.SelectionEnd);
         });
     }
 
