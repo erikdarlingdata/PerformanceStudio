@@ -1021,11 +1021,11 @@ public static class ParameterSubstitution
         return false;
     }
 
-    /* The statements whose keyword can have a variable or a literal right behind it. */
+    /* The words that can open a statement, or a part of one, with a variable or a literal right behind them. */
     private static readonly HashSet<string> TakesAnArgument = new(StringComparer.OrdinalIgnoreCase)
     {
         "SELECT", "SET", "PRINT", "RETURN", "INSERT", "UPDATE", "DELETE", "MERGE", "DECLARE", "IF", "WHILE",
-        "OPEN", "CLOSE", "DEALLOCATE", "KILL", "THROW", "RECEIVE", "EXEC", "EXECUTE"
+        "OPEN", "CLOSE", "DEALLOCATE", "KILL", "THROW", "RECEIVE", "EXEC", "EXECUTE", "WHERE"
     };
 
     /// <summary>
