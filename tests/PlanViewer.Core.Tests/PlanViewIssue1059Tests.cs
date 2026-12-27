@@ -174,14 +174,21 @@ public class PlanViewIssue1059Tests
 
     /// <summary>OPTION comes last, so the plan's copy of a long query has lost it.</summary>
     [Theory]
-    [InlineData("OPTION (OPTIMIZE FOR (@p = 4))", true, false, false)]
-    [InlineData("", true, true, false)]
-    [InlineData("OPTION (OPTIMIZE FOR (@p = 4))", false, true, true)]
-    public void TheHintOfALongQueryIsReadFromTheFullText(string hint, bool captured, bool sniffing, bool doubt)
+    [InlineData("OPTION (OPTIMIZE FOR (@p = 4))", "{0}", false, false)]
+    [InlineData("", "{0}", true, false)]
+    [InlineData("OPTION (OPTIMIZE FOR (@p = 4))", null, true, true)]
+    [InlineData("OPTION (OPTIMIZE FOR (@p = 4))", "EXECUTE sys.sp_executesql N'{0}', N'@p int', @p = 1;", true, true)]
+    [InlineData("OPTION (OPTIMIZE FOR (@p = 4))", "DECLARE @p int = 1;\n{0}\nSELECT 1", false, false)]
+    [InlineData("OPTION (OPTIMIZE FOR (@p = 4))", "{0};\n{0}", true, true)]
+    [InlineData("OPTION (OPTIMIZE FOR (@p = 4))", "/* {0} */ EXECUTE dbo.p", true, true)]
+    [InlineData("", "SELECT 1 OPTION (OPTIMIZE FOR (@p = 4));\n{0}", true, false)]
+    [InlineData("", "{0};\nSELECT 1 OPTION (OPTIMIZE FOR (@p = 4))", true, false)]
+    [InlineData("", "{0}\nSELECT 1 OPTION (OPTIMIZE FOR (@p = 4))", true, true)]
+    public void TheHintOfALongQueryIsReadFromTheFullText(string hint, string? captured, bool sniffing, bool doubt)
     {
         var query = $"SELECT c FROM t WHERE c = @p AND d IN ({string.Join(", ", Enumerable.Range(1000, 900))}) {hint}";
         var xml = ParameterPlan(query[..4000]);
-        var text = captured ? query : null;
+        var text = captured?.Replace("{0}", query);
 
         var result = ResultMapper.Map(ShowPlanParser.Parse(xml), "p", capturedQueryText: text);
         var parameter = result.Statements.Single().Parameters.Single();
@@ -189,7 +196,29 @@ public class PlanViewIssue1059Tests
         Assert.Equal(doubt, parameter.SniffingDoubt != null);
         Assert.Equal(sniffing && !doubt, TextFormatter.Format(result).Contains("[SNIFFING]"));
         Assert.Equal(doubt, TextFormatter.Format(result).Contains("[POSSIBLE SNIFFING]"));
-        Assert.Equal(sniffing, RuntimeTip(xml, text).Contains("sniffing"));
+        var tip = RuntimeTip(xml, text);
+        Assert.Equal(sniffing, tip.Contains("sniffing"));
+        if (doubt)
+        {
+            Assert.Contains(parameter.SniffingDoubt!, tip);
+            Assert.Contains(parameter.SniffingDoubt!, TextFormatter.Format(result));
+        }
+    }
+
+    /// <summary>A long statement can have a second statement word of its own before its hint.</summary>
+    [Theory]
+    [InlineData("WITH x AS (SELECT c FROM t WHERE c IN ({0})) SELECT c FROM x")]
+    [InlineData("WITH x AS (SELECT c FROM t WHERE c IN ({0})) INSERT t (c) SELECT c FROM x")]
+    [InlineData("INSERT t (c /* {0} */) SELECT c FROM t")]
+    [InlineData("SELECT c FROM t WHERE c IN ({0}) UNION ALL SELECT c FROM t")]
+    [InlineData("SELECT c FROM t WHERE c IN ({0}) EXCEPT SELECT t.c FROM t INNER MERGE JOIN u ON u.c = t.c")]
+    [InlineData("MERGE t USING (SELECT c FROM u WHERE c IN ({0})) AS s ON s.c = t.c WHEN MATCHED THEN UPDATE SET c = 1 WHEN NOT MATCHED THEN INSERT (c) VALUES (1)")]
+    public void AStatementOfSeveralPartsIsReadToItsOwnHint(string shape)
+    {
+        var query = shape.Replace("{0}", string.Join(", ", Enumerable.Range(1000, 900))) + " OPTION (OPTIMIZE FOR (@p = 4))";
+        var statement = new PlanStatement { StatementText = query[..4000] };
+
+        Assert.Equal((query, true), ParameterSubstitution.HintText(statement, $"SELECT 1;\n{query}\nSELECT 2 OPTION (OPTIMIZE FOR (@q = 1))"));
     }
 
     [Fact]
@@ -216,13 +245,79 @@ public class PlanViewIssue1059Tests
         Assert.Contains(named, RuntimeTip(xml, null));
     }
 
+    /// <summary>SQL Server 2022 ran this with @p = 1 under a plan guide that has OPTIMIZE FOR (@p = 4).</summary>
+    [Fact]
+    public void ARealPlanWithAPlanGuideNamesTheGuide()
+    {
+        var plan = PlanTestHelper.LoadAndAnalyze("Parser/plan_guide_optimize_for_plan.sqlplan");
+
+        var parameter = ResultMapper.Map(plan, "p").Statements.Single().Parameters.Single();
+        Assert.Equal(("(4)", "(1)"), (parameter.CompiledValue, parameter.RuntimeValue));
+        Assert.True(parameter.SniffingIssue);
+        Assert.Contains("PG_1059", parameter.SniffingDoubt);
+    }
+
+    [Fact]
+    public void AQueryStoreHintIsNamedOnlyForTheParametersInIt()
+    {
+        var xml = ParameterPlan("SELECT c FROM t WHERE c = @p AND d = @q",
+                " QueryStoreStatementHintId=\"1\" QueryStoreStatementHintText=\"OPTION (OPTIMIZE FOR&#10;(@P = 4))\"")
+            .Replace("</ParameterList>", "<ColumnReference Column=\"@q\" ParameterDataType=\"int\" ParameterCompiledValue=\"(7)\" ParameterRuntimeValue=\"(8)\"/></ParameterList>");
+
+        var result = ResultMapper.Map(ShowPlanParser.Parse(xml), "p");
+        var parameters = result.Statements.Single().Parameters;
+        Assert.All(parameters, p => Assert.True(p.SniffingIssue));
+        Assert.Equal(["@p"], parameters.Where(p => p.SniffingDoubt != null).Select(p => p.Name));
+        Assert.Contains(TextFormatter.Format(result).Split('\n'), line => line.Contains("OPTIMIZE FOR (@P = 4)"));
+        WithViewer(xml, (viewer, _) => Assert.DoesNotContain("OPTIMIZE FOR", Assert.IsType<string>(ToolTip.GetTip(
+            viewer.FindControl<StackPanel>("ParametersContent")!.GetLogicalDescendants().OfType<TextBlock>().Single(c => c.Text == "(8)")))));
+    }
+
     [Theory]
-    [InlineData("", "", true, false)]
-    [InlineData("OPTION (OPTIMIZE FOR (@p = 4))", "", false, true)]
-    [InlineData("OPTION (OPTIMIZE FOR (@p UNKNOWN))", "", false, false)]
-    [InlineData("OPTION (OPTIMIZE FOR UNKNOWN)", "", false, false)]
-    [InlineData("", "PG_1", true, false)]
-    public void TheNestedLoopsWarningBlamesASniffedValueOnlyWhenOneCanBeSniffed(string hint, string guide, bool sniffed, bool hinted)
+    [InlineData("", "", "(4)", null, true, false)]
+    [InlineData("", "PG_1", "(4)", null, true, false)]
+    [InlineData("OPTION (OPTIMIZE FOR (@p = 4))", "", "(4)", null, false, true)]
+    // The run used the value of the hint.
+    [InlineData("OPTION (OPTIMIZE FOR (@p = 1))", "", "(1)", null, false, false)]
+    // @q is a local variable, with no compiled value.
+    [InlineData("OPTION (OPTIMIZE FOR (@p = 1))", "", "(1)", "", false, false)]
+    // OPTIMIZE FOR UNKNOWN, in the text and from Query Store.
+    [InlineData("OPTION (OPTIMIZE FOR UNKNOWN)", "", null, null, false, false)]
+    [InlineData("", "", null, null, false, false)]
+    [InlineData("OPTION (OPTIMIZE FOR (@p = 4))", "", "(4)", "(4)", true, false)]
+    public void TheNestedLoopsWarningBlamesASniffedValueOnlyWhenOneCanBeSniffed(
+        string hint, string guide, string? compiled, string? compiledQ, bool sniffed, bool hinted)
+    {
+        var statement = new PlanStatement
+        {
+            StatementText = $"SELECT c FROM t JOIN u ON u.id = t.id WHERE t.c = @p {hint}", PlanGuideName = guide,
+            Parameters = { new PlanParameter { Name = "@p", DataType = "int", CompiledValue = compiled, RuntimeValue = "(1)" } }
+        };
+        if (compiledQ != null)
+            statement.Parameters.Add(new PlanParameter { Name = "@q", DataType = "int", CompiledValue = compiledQ, RuntimeValue = "(1)" });
+
+        var message = NestedLoopsMessage(statement);
+        Assert.Equal(sniffed, message.Contains("sniff"));
+        Assert.Equal(hinted, message.Contains("OPTIMIZE FOR"));
+        Assert.Equal(guide != "", message.Contains("PG_1"));
+        Assert.Equal(!sniffed && !hinted, message.Contains("hash or merge join"));
+    }
+
+    [Fact]
+    public void TheNestedLoopsWarningSaysThatTheEndOfALongQueryIsMissing()
+    {
+        var statement = new PlanStatement
+        {
+            StatementText = $"SELECT c FROM t WHERE c = @p AND d IN ({string.Join(", ", Enumerable.Range(1000, 900))})"[..4000],
+            Parameters = { new PlanParameter { Name = "@p", DataType = "int", CompiledValue = "(4)", RuntimeValue = "(1)" } }
+        };
+
+        var doubt = Assert.IsType<string>(ParameterSubstitution.SniffingDoubt(statement, "@p", hasFullText: false));
+        Assert.Contains(doubt, NestedLoopsMessage(statement));
+    }
+
+    /// <summary>What rule 16 says of <paramref name="statement"/> over a loop join of two million executions.</summary>
+    private static string NestedLoopsMessage(PlanStatement statement)
     {
         var inner = new PlanNode
         {
@@ -240,21 +335,12 @@ public class PlanViewIssue1059Tests
             EstimateRows = 10, ActualRows = 2_000_000, ActualExecutions = 1, ActualElapsedMs = 1000, Children = { outer, inner }
         };
         outer.Parent = inner.Parent = loop;
-        var plan = new ParsedPlan
-        {
-            Batches = [new PlanBatch { Statements = [new PlanStatement
-            {
-                StatementText = $"SELECT c FROM t JOIN u ON u.id = t.id WHERE t.c = @p {hint}", RootNode = loop, PlanGuideName = guide,
-                QueryTimeStats = new QueryTimeInfo { ElapsedTimeMs = 1000 },
-                Parameters = { new PlanParameter { Name = "@p", DataType = "int", CompiledValue = "(4)", RuntimeValue = "(1)" } }
-            }] }]
-        };
+        statement.RootNode = loop;
+        statement.QueryTimeStats = new QueryTimeInfo { ElapsedTimeMs = 1000 };
+        var plan = new ParsedPlan { Batches = [new PlanBatch { Statements = [statement] }] };
         PlanAnalyzer.Analyze(plan);
 
-        var message = Assert.Single(PlanTestHelper.WarningsOfType(plan, "Nested Loops High Executions")).Message;
-        Assert.Equal(sniffed, message.Contains("sniff"));
-        Assert.Equal(hinted, message.Contains("OPTIMIZE FOR"));
-        Assert.Equal(guide != "", message.Contains("PG_1"));
+        return Assert.Single(PlanTestHelper.WarningsOfType(plan, "Nested Loops High Executions")).Message;
     }
 
     // ---- statistics names --------------------------------------------------------------------

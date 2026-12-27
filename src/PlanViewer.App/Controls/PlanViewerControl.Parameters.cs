@@ -28,11 +28,10 @@ public partial class PlanViewerControl : UserControl
         /* A variable that OPTIMIZE FOR gives UNKNOWN has no compiled value for that reason. The list form names the
            variables, and OPTIMIZE FOR UNKNOWN covers every one. */
         // The hints come last, so they are read from the full query when the plan cut its copy.
-        var statementText = _recoveredStatementText ?? statement.StatementText;
+        var (statementText, hintsAreWhole) = ParameterSubstitution.HintText(statement, _recoveredStatementText);
         var namedUnknown = ParameterSubstitution.OptimizeForUnknownNames(statementText);
         var allUnknown = HasOptimizeForUnknownHint(statementText);
         var canBeSniffed = ParameterSubstitution.CanBeSniffed(statementText);
-        var sniffingDoubt = ParameterSubstitution.SniffingDoubt(statement, hasFullText: _recoveredStatementText != null);
         bool GivenUnknown(string name) => allUnknown || namedUnknown.Contains(name, StringComparer.OrdinalIgnoreCase);
 
         if (parameters.Count == 0)
@@ -135,10 +134,9 @@ public partial class PlanViewerControl : UserControl
             if (runtimeCol >= 0)
             {
                 var runtimeText = param.RuntimeValue ?? "";
-                var differs = param.RuntimeValue != null
-                    && param.CompiledValue != null
-                    && param.RuntimeValue != param.CompiledValue;
+                var differs = param.RuntimeDiffers;
                 var sniffed = differs && canBeSniffed(param.Name);
+                var sniffingDoubt = sniffed ? ParameterSubstitution.SniffingDoubt(statement, param.Name, hintsAreWhole) : null;
                 // The tooltip is the only place a cut value can be read in the card, so it carries the value too.
                 var tooltip = sniffed
                     ? $"{runtimeText}\nRuntime value differs from compiled: possible parameter sniffing"
