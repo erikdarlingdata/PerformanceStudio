@@ -1,7 +1,10 @@
 namespace PlanViewer.Cli;
 
-/// <summary>The connection settings that a command line gave, or those after the .env file filled the gaps.</summary>
-public sealed record ConnectionSettings(string? Server, string? Database, string? Login, bool TrustCert);
+/// <summary>
+/// The connection settings that a command line gave, or those after the .env file filled the gaps.
+/// Null is a setting that was not given, so --trust-cert false is not the same as no --trust-cert.
+/// </summary>
+public sealed record ConnectionSettings(string? Server, string? Database, string? Login, bool? TrustCert);
 
 /// <summary>
 /// Connection settings from the .env file in the working directory. Command-line options win over
@@ -60,7 +63,7 @@ public sealed class EnvFile
             server,
             commandLine.Database ?? Use("PLANVIEW_DATABASE"),
             useLogin ? commandLine.Login ?? UseForServer("PLANVIEW_LOGIN", server) : null,
-            commandLine.TrustCert || TrustCertFromFile(server));
+            commandLine.TrustCert ?? TrustCertFromFile(server));
     }
 
     /// <summary>The server the file names, or null when it names none. An empty value names none.</summary>

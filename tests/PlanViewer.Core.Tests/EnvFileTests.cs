@@ -20,7 +20,7 @@ public class EnvFileTests : IDisposable
         PLANVIEW_PASSWORD=pw-in-file
         """;
 
-    private static readonly ConnectionSettings EmptyCommandLine = new(null, null, null, false);
+    private static readonly ConnectionSettings EmptyCommandLine = new(null, null, null, null);
 
     private readonly List<string> _directories = [];
 

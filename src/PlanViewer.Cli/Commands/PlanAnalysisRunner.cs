@@ -196,14 +196,13 @@ public static class PlanAnalysisRunner
         if (outputFormat == "json" || outputFormat == "both")
         {
             var json = SerializeResult(result, jsonOptions);
-            await File.WriteAllTextAsync(Path.Combine(outDir, $"{label}.analysis.json"), json);
+            await OutputFile.WriteAsync(Path.Combine(outDir, $"{label}.analysis.json"), json);
         }
 
         if (outputFormat == "text" || outputFormat == "both")
         {
-            var txtPath = Path.Combine(outDir, $"{label}.analysis.txt");
-            using var writer = new StreamWriter(txtPath);
-            CliTextReport.Write(result, writer);
+            await OutputFile.WriteAsync(
+                Path.Combine(outDir, $"{label}.analysis.txt"), writer => CliTextReport.Write(result, writer));
         }
     }
 }

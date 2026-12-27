@@ -24,7 +24,7 @@ if (CliRouting.ShouldUseRepl(args))
 // Create credential service (platform-specific). Windows and macOS have a credential store.
 // Linux gets the in-memory service, which forgets everything when the process exits, so a
 // credential saved by one planview run could never reach the next. Treat that as no store:
-// analyze and query-store then ask for --login with --password-stdin or a .env file, and
+// analyze and query-store then use a login that was given, or else Windows authentication, and
 // `planview credential` explains why it cannot help (issue 645).
 ICredentialService? credentialService = null;
 try

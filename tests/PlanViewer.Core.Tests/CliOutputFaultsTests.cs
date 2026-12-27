@@ -383,7 +383,7 @@ public class CliOutputFaultsTests
         await InTempDirectory(async directory =>
         {
             await QueryStoreCommand.AnalyzePlansAsync(
-                [], "TestDb", orderBy, hoursBack: 24, directory, outputFormat: "text",
+                [], "TestServer", "TestDb", orderBy, hoursBack: 24, directory, outputFormat: "text",
                 compact: false, warningsOnly: false, AnalyzerConfig.Default, serverMetadata: null, new StringWriter());
 
             var summary = await File.ReadAllTextAsync(
