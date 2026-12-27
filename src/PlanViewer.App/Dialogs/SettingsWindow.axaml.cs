@@ -106,10 +106,12 @@ internal partial class SettingsWindow : Window
 	   too, which matters because the colour list is edited in place. */
 	public SettingsWindow()
 	{
-		_settings = AppSettingsService.Load().Clone();
+		var live = AppSettingsService.Load();
+		_settings = live.Clone();
 		_appliedTimeDisplay = _settings.QueryStoreDefaultTimeDisplay;
 		InitializeComponent();
 		ShowSection(0);
+		live.ReadLate += () => TakeSettingsReadLate(live);
 	}
 
 	internal SettingsWindow(AppSettings settings)
@@ -118,6 +120,19 @@ internal partial class SettingsWindow : Window
 		_appliedTimeDisplay = _settings.QueryStoreDefaultTimeDisplay;
 		InitializeComponent();
 		ShowSection(0);
+		settings.ReadLate += () => TakeSettingsReadLate(settings);
+	}
+
+	/// <summary>
+	/// The settings file could not be read when this window opened and was read since: the draft
+	/// gets the user's saved values, and keeps what was changed in it.
+	/// </summary>
+	private void TakeSettingsReadLate(AppSettings live)
+	{
+		AppSettingsService.TakeOver(_settings, live);
+		// The main window has applied the saved one.
+		_appliedTimeDisplay = live.QueryStoreDefaultTimeDisplay;
+		ShowSection(SectionList.SelectedIndex);
 	}
 
 	/// <summary>
@@ -1318,6 +1333,9 @@ internal partial class SettingsWindow : Window
 	{
 		SaveErrorText.IsVisible = false;
 
+		// First, because a settings file that can be read only now still changes the draft.
+		var live = AppSettingsService.Load();
+
 		/* Nothing is read back off the controls here. Every section writes its edits into
 		   _settings as they happen, so this method's job is to validate, apply and persist what
 		   is already there. Reading at save time was the shape that produced three separate bugs:
@@ -1332,7 +1350,6 @@ internal partial class SettingsWindow : Window
 		   window that closes or toggles its panel). Writing the copy would put the old values back
 		   on disk and drop those changes for good, so take the current ones from the live settings
 		   just before the write. */
-		var live = AppSettingsService.Load();
 		_settings.RecentPlans = [.. live.RecentPlans];
 		_settings.RecentPlanChanges = live.RecentPlanChanges;
 		_settings.OpenTabs = [.. live.OpenTabs];
@@ -1405,12 +1422,19 @@ internal partial class SettingsWindow : Window
 				_settings.QueryStoreDefaultGroupBy = fresh.QueryStoreDefaultGroupBy;
 				_settings.MultiQsTopDbCount = fresh.MultiQsTopDbCount;
 				_settings.MultiQsTopDbColors = [.. AppSettingsService.DefaultTopDbColors];
+				_settings.CountAsChanged(
+					nameof(AppSettings.QueryStoreSlicerDays), nameof(AppSettings.QueryStoreDefaultMetric),
+					nameof(AppSettings.QueryStoreTopLimit), nameof(AppSettings.QueryStoreDefaultTimeRange),
+					nameof(AppSettings.QueryStoreDefaultTimeDisplay), nameof(AppSettings.QueryStoreDefaultGroupBy),
+					nameof(AppSettings.MultiQsTopDbCount), nameof(AppSettings.MultiQsTopDbColors));
 				break;
 			case 1: // Query History
 				_settings.QueryHistoryMaxPlans = fresh.QueryHistoryMaxPlans;
+				_settings.CountAsChanged(nameof(AppSettings.QueryHistoryMaxPlans));
 				break;
 			case 2: // Script Options
 				_settings.FormatOptions = new SqlFormatSettings();
+				_settings.CountAsChanged(nameof(AppSettings.FormatOptions));
 				break;
 			case 3: // Integrations
 				// Pressed while looking at this section, so the saved proxy password goes too.
@@ -1429,8 +1453,16 @@ internal partial class SettingsWindow : Window
 			RecentPlans = _settings.RecentPlans,
 			OpenTabs = _settings.OpenTabs,
 			OpenTabNames = _settings.OpenTabNames,
-			AccuracyRatioDivergenceLimit = _settings.AccuracyRatioDivergenceLimit
+			AccuracyRatioDivergenceLimit = _settings.AccuracyRatioDivergenceLimit,
+			UnreadDefaults = _settings.UnreadDefaults
 		};
+		// All that this window shows. The divergence limit is not here, so the file's stays.
+		fresh.CountAsChanged(
+			nameof(AppSettings.QueryStoreSlicerDays), nameof(AppSettings.QueryStoreDefaultMetric),
+			nameof(AppSettings.QueryStoreTopLimit), nameof(AppSettings.QueryStoreDefaultTimeRange),
+			nameof(AppSettings.QueryStoreDefaultTimeDisplay), nameof(AppSettings.QueryStoreDefaultGroupBy),
+			nameof(AppSettings.MultiQsTopDbCount), nameof(AppSettings.MultiQsTopDbColors),
+			nameof(AppSettings.QueryHistoryMaxPlans), nameof(AppSettings.FormatOptions));
 		_settings = fresh;
 
 		/* Integrations live outside AppSettings, so replacing it above misses them, and a

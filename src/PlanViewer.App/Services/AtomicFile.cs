@@ -65,17 +65,18 @@ internal static class AtomicFile
 
     /// <summary>
     /// Deletes the staging files that a crash left when it wrote <paramref name="ownFile"/>, one of
-    /// the app's own files: those beside the file it links to, and the <c>.tmp</c> of earlier
-    /// releases. A day old at least, so that a save another copy of the app is making is not
+    /// the app's own files, and the <c>.tmp</c> of earlier releases. Both are beside the file it
+    /// links to. A day old at least, so that a save another copy of the app is making is not
     /// touched. Best effort.
     /// </summary>
     internal static void DeleteStranded(string ownFile)
     {
         string[] staged = [];
+        var target = ownFile;
         try
         {
-            staged = Directory.GetFiles(
-                Path.GetDirectoryName(Path.GetFullPath(StagedFile.FinalTarget(ownFile)))!, StagedFile.SearchPattern);
+            target = Path.GetFullPath(StagedFile.FinalTarget(ownFile));
+            staged = Directory.GetFiles(Path.GetDirectoryName(target)!, StagedFile.SearchPattern);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -83,7 +84,7 @@ internal static class AtomicFile
         }
 
         var cutoff = DateTime.UtcNow.AddDays(-1);
-        foreach (var file in staged.Where(StagedFile.IsStagingFile).Append(ownFile + ".tmp"))
+        foreach (var file in staged.Where(StagedFile.IsStagingFile).Append(target + ".tmp"))
         {
             try
             {
