@@ -199,7 +199,7 @@ public class PlanViewIssue1059Tests
                 {
                     Assert.True(label(s.ColumnDefinitions[0].ActualWidth), $"label {s.ColumnDefinitions[0].ActualWidth}");
                     Assert.True(s.ColumnDefinitions[2].ActualWidth >= 90, $"value {s.ColumnDefinitions[2].ActualWidth}");
-                    Assert.True(s.ColumnDefinitions.Sum(c => c.ActualWidth) <= s.Bounds.Width + 0.5, "the row is wider than its panel");
+                    Assert.True(s.ColumnDefinitions.Sum(c => c.ActualWidth) <= s.Bounds.Width + 0.5, $"{s.ColumnDefinitions.Sum(c => c.ActualWidth)} in {s.Bounds.Width}, panel {viewer.FindControl<StackPanel>("PropertiesContent")!.Bounds.Width}");
                 });
             }
 
