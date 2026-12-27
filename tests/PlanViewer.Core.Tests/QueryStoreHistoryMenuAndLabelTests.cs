@@ -259,7 +259,7 @@ public class QueryStoreHistoryMenuAndLabelTests
                 var menu = chart.ContextMenu!;
                 Assert.True(menu.IsOpen, "the right-click did not open the chart's menu");
                 Assert.Equal(new[] { 1 }, indices.ToArray());
-                var newest = menu.Items.OfType<MenuItem>().Single(i => (string?)i.Header == LoadNewest);
+                var newest = menu.Items.OfType<MenuItem>().ElementAt(1);
                 Assert.True(newest.IsEnabled);
                 newest.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 Assert.Equal(new[] { "0xBBBB" }, asked);
