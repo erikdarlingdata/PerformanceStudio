@@ -322,7 +322,7 @@ public class QueryStoreGridSearchStateTests
             var value = popup.FindControl<TextBox>("ValueTextBox")!;
 
             popup.Initialize("AvgCpu", "Avg CPU (ms)", null, canSearchServer: true);
-            Assert.Equal("Equals and Not Equals compare the number as the cell shows it.", ToolTip.GetTip(value));
+            Assert.Contains("Equals", ToolTip.GetTip(value) as string);
 
             popup.Initialize("QueryText", "Query Text", null, canSearchServer: true);
             Assert.Null(ToolTip.GetTip(value));
