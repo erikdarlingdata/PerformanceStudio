@@ -119,6 +119,7 @@ public class QueryStoreNoPlanTests
             var asked = false;
             history.PlanLoadRequested += (_, _) => asked = true;
 
+            grid.RaiseEvent(new Avalonia.Input.ContextRequestedEventArgs());
             grid.ContextMenu!.Items.OfType<MenuItem>().First()
                 .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
 
