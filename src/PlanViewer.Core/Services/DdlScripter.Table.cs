@@ -219,7 +219,8 @@ public static partial class DdlScripter
         private void AddColumns()
         {
             LeaveOutColumns();
-            var usesDefaultCollation = false;
+            var takesDefault = false;
+            var computedTakesDefault = false;
 
             foreach (var column in definition.Columns)
             {
@@ -228,11 +229,23 @@ public static partial class DdlScripter
                     continue;
 
                 _elements.Add(Column(column));
-                usesDefaultCollation |= !column.IsUserType && column.Collation != null && HasDefaultCollation(column);
+                if (column.Collation == null || definition.DatabaseCollation == null)
+                    continue;
+
+                if (column.IsComputed && column.ComputedDefinition != null)
+                    computedTakesDefault |= HasDefaultCollation(column);
+                else if (HasDefaultCollation(column))
+                    takesDefault = true;
+                else if (column.IsUserType)
+                    _notScripted.Add($"the collation {column.Collation} of column {column.Name}: a column of an alias type takes no COLLATE, so it gets the default of the database");
             }
 
-            if (usesDefaultCollation)
-                _notes.Add($"A text column without COLLATE has the default collation of its database, which is {definition.DatabaseCollation}. In a database with another default it gets that one");
+            if (takesDefault || computedTakesDefault)
+                _notes.Add($"The default collation of the source database is {definition.DatabaseCollation}. The database this script is run in can have another");
+            if (takesDefault)
+                _notes.Add("A text column written without COLLATE gets the default collation of the database it is made in. A column of an alias type does too");
+            if (computedTakesDefault)
+                _notes.Add("A computed text column takes its collation from its expression, and the default of the database when the expression gives none");
         }
 
         private bool HasDefaultCollation(TableColumn column) =>
@@ -387,7 +400,7 @@ public static partial class DdlScripter
                 return line.ToString();
             }
 
-            // An alias type takes no COLLATE: its collation is the type's.
+            // A column of an alias type takes no COLLATE (error 452).
             if (!column.IsUserType && column.Collation != null && definition.DatabaseCollation != null
                 && !HasDefaultCollation(column))
             {
@@ -909,6 +922,15 @@ public static partial class DdlScripter
         {
             var old = written.Schema == null ? written.Name : $"{written.Schema}.{written.Name}";
             sb.AppendLine($"-- The text below creates {CommentText(old)}, but the object is now {CommentText($"{schema}.{objectName}")}. SQL Server keeps the old text after a rename.");
+        }
+
+        // Above the SET lines, so that SQL Server does not store these with the module.
+        if (!string.IsNullOrEmpty(name.Database))
+            sb.AppendLine($"-- This is from database {CommentText(name.Database)}. The text below does not name it, so run the script there.");
+        foreach (var (setting, on) in new[] { ("ANSI_NULLS", usesAnsiNulls), ("QUOTED_IDENTIFIER", usesQuotedIdentifier) })
+        {
+            if (on == false)
+                sb.AppendLine($"-- The session keeps {setting} OFF after this script. Set it back to ON before you make an index on a view or a filtered index.");
         }
 
         // CREATE has to be the first statement of its batch.

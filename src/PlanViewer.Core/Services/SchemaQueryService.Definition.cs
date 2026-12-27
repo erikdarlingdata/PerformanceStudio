@@ -550,7 +550,7 @@ public static partial class SchemaQueryService
 
     /// <summary>
     /// The reads of <see cref="FetchIndexScriptAsync"/>. What the object is, is read only when no
-    /// index came back or the name has no schema. <paramref name="openBase"/> gives the commands for a synonym's base object,
+    /// index came back. <paramref name="openBase"/> gives the commands for a synonym's base object,
     /// from its database (null for the synonym's own) and the name OBJECT_ID reads there.
     /// </summary>
     internal static async Task<string> ReadIndexScriptAsync(
@@ -560,7 +560,7 @@ public static partial class SchemaQueryService
         if (TempTableAnswer(scriptName) is { } temp)
             return temp;
 
-        var indexes = await ReadIndexesAsync(createCommand, ct);
+        var (indexes, schema) = await ReadIndexesAsync(createCommand, ct);
         if (indexes.Count == 0)
         {
             var found = await ReadObjectAsync(createCommand, ct);
@@ -575,15 +575,9 @@ public static partial class SchemaQueryService
                     (commands, baseName) => ReadIndexScriptAsync(commands, baseName, ct),
                     "Its indexes are", "no indexes are shown", ct);
             }
-
-            scriptName = WithFoundSchema(scriptName, found);
-        }
-        else if (string.IsNullOrEmpty(scriptName.Schema))
-        {
-            scriptName = WithFoundSchema(scriptName, await ReadObjectAsync(createCommand, ct));
         }
 
-        return DdlScripter.FormatIndexes(scriptName, indexes);
+        return DdlScripter.FormatIndexes(scriptName with { Schema = schema ?? scriptName.Schema }, indexes);
     }
 
     private const string SynonymBaseQuery = """

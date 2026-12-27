@@ -97,10 +97,11 @@ public static partial class SchemaQueryService
     has_xml_compression = COL_LENGTH(N'sys.partitions', N'xml_compression'),
     has_graph = COL_LENGTH(N'sys.columns', N'graph_type')";
 
-    /// <summary>Which of those columns the server has.</summary>
+    /// <summary>Which of those columns the server has, and the schema the object is found in.</summary>
     internal const string IndexFeatureQuery = @"
 SELECT" + FeatureColumns + @",
-    has_compression_delay = COL_LENGTH(N'sys.indexes', N'compression_delay');";
+    has_compression_delay = COL_LENGTH(N'sys.indexes', N'compression_delay'),
+    schema_name = OBJECT_SCHEMA_NAME(OBJECT_ID(@objectName));";
 
     /// <summary>
     /// The indexes of an object, then the compression of each partition of each, then that of each
@@ -324,10 +325,10 @@ ORDER BY i.index_id;";
     private const int ServerStateDenied = 300;
 
     /// <summary>
-    /// The indexes of <see cref="FetchIndexScriptAsync"/>. A login that may not read the usage numbers
+    /// The indexes of <see cref="FetchIndexScriptAsync"/>, and the schema of their table. A login that may not read the usage numbers
     /// still gets the indexes, each marked <see cref="IndexInfo.UsageNotRead"/>.
     /// </summary>
-    internal static async Task<IReadOnlyList<IndexInfo>> ReadIndexesAsync(
+    internal static async Task<(IReadOnlyList<IndexInfo> Indexes, string? Schema)> ReadIndexesAsync(
         Func<string, DbCommand> createCommand, CancellationToken ct)
     {
         var features = (await ReadSetsAsync(createCommand, IndexFeatureQuery, ct))[0][0];
@@ -341,12 +342,12 @@ ORDER BY i.index_id;";
 
         try
         {
-            return await ReadIndexRowsAsync(createCommand, Batch(withUsage: true), ct);
+            return (await ReadIndexRowsAsync(createCommand, Batch(withUsage: true), ct), features.Text("schema_name"));
         }
         catch (SqlException ex) when (ex.Number == ServerStateDenied
             && !CancellationHelper.IsCancellation(ex, ct))
         {
-            return await ReadIndexRowsAsync(createCommand, Batch(withUsage: false), ct);
+            return (await ReadIndexRowsAsync(createCommand, Batch(withUsage: false), ct), features.Text("schema_name"));
         }
     }
 

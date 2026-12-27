@@ -217,8 +217,8 @@ public class IndexQueryTests
         Assert.Equal(2, server.Queries.Count);
     }
 
-    private static Task<IReadOnlyList<IndexInfo>> Read(FakeSqlServer server) =>
-        SchemaQueryService.ReadIndexesAsync(Command(server), TestContext.Current.CancellationToken);
+    private static async Task<IReadOnlyList<IndexInfo>> Read(FakeSqlServer server) =>
+        (await SchemaQueryService.ReadIndexesAsync(Command(server), TestContext.Current.CancellationToken)).Indexes;
 
     private static Func<string, System.Data.Common.DbCommand> Command(FakeSqlServer server) => query =>
     {

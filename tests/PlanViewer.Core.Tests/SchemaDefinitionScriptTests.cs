@@ -571,12 +571,42 @@ public class SchemaDefinitionScriptTests
 
         Assert.StartsWith("-- The text below creates dbo.old", script);
         Assert.EndsWith("\n" + expected + definition, script);
+
+        // The session keeps a setting that the script turns off, and a comment above the SET lines says so.
+        var comments = script[..script.IndexOf("SET ANSI_NULLS", StringComparison.Ordinal)];
+        Assert.Equal(!ansiNulls, comments.Contains("ANSI_NULLS OFF"));
+        Assert.Equal(!quotedIdentifier, comments.Contains("QUOTED_IDENTIFIER OFF"));
     }
 
+    /// <summary>
+    /// A stored definition does not name its database. The comment that does is in a batch before the
+    /// CREATE, so SQL Server does not store it with the module.
+    /// </summary>
+    [Theory]
+    [InlineData("other\ndb", 1)]
+    [InlineData(null, 0)]
+    public async Task AModuleOfANamedDatabaseSaysWhichOneAboveTheSetLines(string? database, int lines)
+    {
+        const string definition = "CREATE VIEW dbo.t WITH SCHEMABINDING AS SELECT x FROM dbo.u;";
+        var found = Found("V", definition);
+        found["uses_ansi_nulls"] = true;
+        found["uses_quoted_identifier"] = true;
+        var catalog = new FakeCatalog(found, Rows(), Rows());
+
+        var script = (await catalog.ScriptAsync(T with { Database = database })).ReplaceLineEndings("\n");
+
+        var comments = script[..script.IndexOf("SET ANSI_NULLS", StringComparison.Ordinal)];
+        Assert.Equal(lines, comments.Split('\n').Count(l => l.StartsWith("--") && l.Contains("other db")));
+        Assert.EndsWith("GO\n" + definition, script);
+    }
+
+    /* An alias type gets the default collation of its database, also after that default was changed,
+       and COLLATE on such a column is error 452 (SQL Server 2016 and 2022). */
     [Theory]
     [InlineData("SQL_Latin1_General_CP1_CS_AS", false, true)]
-    [InlineData("SQL_Latin1_General_CP1_CS_AS", true, false)]
+    [InlineData("SQL_Latin1_General_CP1_CS_AS", true, true)]
     [InlineData("Latin1_General_BIN2", false, false)]
+    [InlineData("Latin1_General_BIN2", true, false)]
     [InlineData(null, false, false)]
     public void ATextColumnWithTheDefaultCollationGetsACommentThatNamesIt(string? collation, bool aliasType, bool named)
     {
@@ -591,6 +621,34 @@ public class SchemaDefinitionScriptTests
         // One comment, however many columns there are.
         Assert.Equal(named ? 1 : 0, script.Split('\n').Count(l => l.StartsWith("--") && l.Contains(database)));
         Assert.DoesNotContain("COLLATE " + database, script);
+
+        // An alias type cannot be written with the collation that this column has.
+        var lost = aliasType && !named;
+        Assert.Equal(lost ? 2 : 0, script.Split('\n').Count(l => l.StartsWith("-- Not scripted: ") && l.Contains("Latin1_General_BIN2")));
+        Assert.Equal(!aliasType && collation == "Latin1_General_BIN2", script.Contains("] varchar(10) COLLATE Latin1_General_BIN2"));
+    }
+
+    /// <summary>
+    /// UPPER([a]) has the collation of a, wherever it is made. So the line that says a column gets the
+    /// default of its new database is not written for a computed column.
+    /// </summary>
+    [Theory]
+    [InlineData("SQL_Latin1_General_CP1_CS_AS", true)]
+    [InlineData("Latin1_General_BIN2", false)]
+    public void AComputedTextColumnGetsItsOwnCollationComment(string collation, bool named)
+    {
+        const string database = "SQL_Latin1_General_CP1_CS_AS";
+
+        var script = Script(new TableDefinition
+        {
+            DatabaseCollation = database,
+            Columns = [new() { Name = "u", TypeName = "varchar", MaxLength = 10, IsComputed = true, ComputedDefinition = "(upper([a]))", Collation = collation }]
+        });
+
+        Assert.Equal(named, script.Contains(database));
+        Assert.Equal(named, script.Contains("-- A computed text column"));
+        Assert.DoesNotContain("written without COLLATE", script);
+        Assert.DoesNotContain("Not scripted", script);
     }
 
     /* Each script was run on SQL Server 2022, which gave back the same state in sys.edge_constraints. */

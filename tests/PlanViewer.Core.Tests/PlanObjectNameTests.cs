@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using PlanViewer.App.Controls;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Models;
+using PlanViewer.Core.Output;
 using PlanViewer.Core.Services;
 
 namespace PlanViewer.Core.Tests;
@@ -97,22 +98,37 @@ public class PlanObjectNameTests
             index.CreateStatement);
     }
 
-    /// <summary>A temp table is found in tempdb from any database. A table that was made there is not.</summary>
+    /// <summary>
+    /// A temp table is found in tempdb from any database. A table that was made there is not. The name
+    /// on the card and in the outputs has the same parts as the statement under it.
+    /// </summary>
     [Theory]
-    [InlineData("#t", "ON [dbo].[#t] ([a])")]
-    [InlineData("##t", "ON [dbo].[##t] ([a])")]
-    [InlineData("t", "ON [tempdb].[dbo].[t] ([a])")]
-    public void AMissingIndexInTempdbNamesTheDatabaseOnlyForAPermanentTable(string table, string expected)
+    [InlineData("[tempdb]", "[dbo]", "#t", "[dbo].[#t]", "dbo.#t")]
+    [InlineData("[tempdb]", "[dbo]", "##t", "[dbo].[##t]", "dbo.##t")]
+    [InlineData("[tempdb]", null, "#t", "[#t]", "#t")]
+    [InlineData("[tempdb]", "[dbo]", "t", "[tempdb].[dbo].[t]", "tempdb.dbo.t")]
+    [InlineData("[db]", null, "t", "[db]..[t]", "db..t")]
+    [InlineData(null, "[dbo]", "t", "[dbo].[t]", "dbo.t")]
+    [InlineData(null, null, "t", "[t]", "t")]
+    public void AMissingIndexNamesTheSamePartsInItsStatementAndItsName(
+        string? database, string? schema, string table, string target, string name)
     {
+        static string Attribute(string attribute, string? value) => value == null ? "" : $" {attribute}=\"{value}\"";
         var missing =
             "<MissingIndexes><MissingIndexGroup Impact=\"90\">" +
-            $"<MissingIndex Database=\"[tempdb]\" Schema=\"[dbo]\" Table=\"[{table}]\">" +
+            $"<MissingIndex{Attribute("Database", database)}{Attribute("Schema", schema)} Table=\"[{table}]\">" +
             "<ColumnGroup Usage=\"EQUALITY\"><Column Name=\"[a]\" ColumnId=\"1\" /></ColumnGroup>" +
             "</MissingIndex></MissingIndexGroup></MissingIndexes>";
 
-        var index = Parse(Scan(OddObject), missing).MissingIndexes.Single();
+        var stmt = Parse(Scan(OddObject), missing);
+        var index = stmt.MissingIndexes.Single();
 
-        Assert.Contains(expected, index.CreateStatement);
+        Assert.Contains($"\nON {target} ([a])", index.CreateStatement);
+        Assert.Equal(name, index.FullTableName);
+
+        var plan = new ParsedPlan { Batches = [new PlanBatch { Statements = [stmt] }] };
+        var output = ResultMapper.Map(plan, "test").Statements.Single().MissingIndexes.Single();
+        Assert.Equal(name, output.Table);
     }
 
     /// <summary>The scripts of an operator's menu, for an object in another database than the connection's.</summary>

@@ -165,7 +165,7 @@ internal sealed class FakeSqlServer(string version) : DbConnection
         {
             object? has = NewerIndexColumns ? 1 : null;
             results.Add(Named(("has_sequential_key", has), ("has_store_order", has), ("has_xml_compression", has), ("has_compression_delay", has),
-                ("has_graph", has)));
+                ("has_graph", has), ("schema_name", ObjectType == null ? null : "dbo")));
         }
         if (query.Contains("FROM sys.indexes AS i") && NoIndexes)
             results.AddRange([Rows(["index_name"]), Rows(["index_id"]), Rows(["index_id"])]);
