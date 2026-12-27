@@ -506,19 +506,19 @@ internal sealed class AppSettingsService
     private static void MergeRecentPlans(
         JsonObject onDisk, JsonNode? mine, JsonNode? before, RecentPlanChanges changes)
     {
-        var ignoreCase = StringComparer.OrdinalIgnoreCase;
+        var sameFile = FilePaths.Comparer;
         var kept = Paths(mine);
         var was = Paths(before);
 
-        var first = kept.Where(p => changes.Opened.Contains(p) || !was.Contains(p, ignoreCase)).ToList();
+        var first = kept.Where(p => changes.Opened.Contains(p) || !was.Contains(p, sameFile)).ToList();
         // An entry that fell off the end of the full list was not removed by the user.
-        var removed = was.Where(p => !kept.Contains(p, ignoreCase) && !changes.Trimmed.Contains(p)).ToList();
+        var removed = was.Where(p => !kept.Contains(p, sameFile) && !changes.Trimmed.Contains(p)).ToList();
         if (first.Count == 0 && removed.Count == 0)
             return;
 
         var merged = first
-            .Concat(Paths(onDisk["recent_plans"]).Where(p => !removed.Contains(p, ignoreCase)))
-            .Distinct(ignoreCase)
+            .Concat(Paths(onDisk["recent_plans"]).Where(p => !removed.Contains(p, sameFile)))
+            .Distinct(sameFile)
             .Take(MaxRecentPlans);
         onDisk["recent_plans"] = new JsonArray(merged.Select(p => (JsonNode?)p).ToArray());
 
@@ -610,15 +610,14 @@ internal sealed class AppSettingsService
 
     /// <summary>
     /// Adds a file path to the recent plans list (most recent first).
-    /// Deduplicates by full path (case-insensitive on Windows).
+    /// Deduplicates by file, see <see cref="FilePaths"/>.
     /// </summary>
     public static void AddRecentPlan(AppSettings settings, string filePath)
     {
         var fullPath = Path.GetFullPath(filePath);
 
         // Remove any existing entry for this path
-        settings.RecentPlans.RemoveAll(p =>
-            string.Equals(p, fullPath, StringComparison.OrdinalIgnoreCase));
+        settings.RecentPlans.RemoveAll(p => FilePaths.Comparer.Equals(p, fullPath));
 
         // Insert at the front
         settings.RecentPlans.Insert(0, fullPath);
@@ -641,8 +640,7 @@ internal sealed class AppSettingsService
     /// </summary>
     public static void RemoveRecentPlan(AppSettings settings, string filePath)
     {
-        settings.RecentPlans.RemoveAll(p =>
-            string.Equals(p, filePath, StringComparison.OrdinalIgnoreCase));
+        settings.RecentPlans.RemoveAll(p => FilePaths.Comparer.Equals(p, filePath));
     }
 
     /// <summary>How many of <see cref="DefaultTopDbColors"/> are the original ramp.</summary>
@@ -717,10 +715,10 @@ internal sealed class AppSettingsService
 internal sealed class RecentPlanChanges
 {
     /// <summary>Added or opened again, so they go to the top of the list on disk.</summary>
-    public HashSet<string> Opened { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> Opened { get; } = new(FilePaths.Comparer);
 
     /// <summary>Fell off the end of the full list, which is not a removal by the user.</summary>
-    public HashSet<string> Trimmed { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> Trimmed { get; } = new(FilePaths.Comparer);
 
     public void Clear()
     {
