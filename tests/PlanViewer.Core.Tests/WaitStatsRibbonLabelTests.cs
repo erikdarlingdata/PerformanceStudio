@@ -69,6 +69,76 @@ public class WaitStatsRibbonLabelTests
                 $"{where}: '{labels[i - 1].Text}' and '{labels[i].Text}' touch");
     }
 
+    /// <summary>
+    /// With one bucket the average is that bucket. The stack adds the largest category first, and
+    /// for these three that is a rounding step above the sum in the order they came.
+    /// </summary>
+    [Fact]
+    public void OneBucketStillHasItsAverageLine()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var ribbon = new WaitStatsRibbonControl();
+            var window = new Window { Content = ribbon, Width = 500, Height = 120 };
+            window.Show();
+            try
+            {
+                window.UpdateLayout();
+                var start = Midnight(ribbon.ServerOffset);
+                Assert.True((0.7 + 0.4) + 0.1 > (0.1 + 0.4) + 0.7, "the values no longer show the rounding");
+                ribbon.SetData(new[] { ("Lock", 0.1), ("CPU", 0.4), ("Latch", 0.7) }
+                    .Select(w => new WaitCategoryTimeSlice
+                    {
+                        IntervalStartUtc = start,
+                        WaitCategoryDesc = w.Item1,
+                        WaitRatio = w.Item2,
+                    }).ToList());
+                window.UpdateLayout();
+                Dispatcher.UIThread.RunJobs();
+
+                var labels = ribbon.FindControl<Canvas>("RibbonCanvas")!.Children.OfType<Border>()
+                    .Select(b => (b.Child as TextBlock)?.Text);
+                Assert.Contains(labels, t => t != null && t.StartsWith("avg: ", StringComparison.Ordinal));
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void TheAverageIsNamedWithASpaceAfterItsColon()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var ribbon = new WaitStatsRibbonControl();
+            var window = new Window { Content = ribbon, Width = 500, Height = 120 };
+            window.Show();
+            try
+            {
+                window.UpdateLayout();
+                var start = Midnight(ribbon.ServerOffset);
+                ribbon.SetData(Enumerable.Range(0, 5).Select(i => new WaitCategoryTimeSlice
+                {
+                    IntervalStartUtc = start.AddHours(i),
+                    WaitCategory = 1,
+                    WaitCategoryDesc = "CPU",
+                    WaitRatio = 1.0,
+                }).ToList());
+                window.UpdateLayout();
+                Dispatcher.UIThread.RunJobs();
+
+                var label = Assert.Single(ribbon.FindControl<Canvas>("RibbonCanvas")!.Children.OfType<Border>());
+                Assert.StartsWith("avg: ", ((TextBlock)label.Child!).Text);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
     /// <summary>The last day has only just started, so its line is at the right edge.</summary>
     [Theory]
     [InlineData(300)]

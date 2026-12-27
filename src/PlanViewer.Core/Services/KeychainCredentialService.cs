@@ -52,35 +52,96 @@ public class KeychainCredentialService : ICredentialService
 
     private static string ServiceName(string serverId) => $"{ServicePrefix}:{serverId}";
 
+    /// <summary>
+    /// Stores the login before any other item of the server is removed, so a refused save leaves
+    /// the earlier login as it was. An item for the same account is updated in the keychain it is
+    /// in, which need not be the default one.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The keychain does not give its list, and the item that
+    /// a read finds is for another account. Nothing was changed: the other items show only one at a time,
+    /// so a removal that fails halfway could not leave the login in use as it was.</exception>
     public bool SaveCredential(string serverId, string username, string password)
     {
-        var line = AddLine(serverId, username, password);
-        if (line == null) return false;
+        var listed = Items(serverId);
+        var earlier = listed ?? FoundItem(serverId);
+        var same = earlier.FirstOrDefault(i => i.Account == username);
 
-        /* An item is identified by service and account together, and reads search by service
-           alone, so an item for an earlier account has to go before this one is added. */
-        var earlier = GetCredential(serverId);
-        RemoveItems(serverId);
-        if (CredentialExists(serverId)) return false;
+        if (listed == null && same == null && earlier.Count > 0)
+        {
+            throw new InvalidOperationException(
+                "The keychain did not list its logins, and this server already has one for another user name. " +
+                $"Nothing was changed. To replace it, first delete \"{ServiceName(serverId)}\" in Keychain Access.");
+        }
 
-        if (RunSecurity(["-i"], stdin: line).ExitCode == 0) return true;
+        var line = AddLine(serverId, username, password, same?.Keychain ?? _keychainPath);
+        if (line == null || RunSecurity(["-i"], stdin: line).ExitCode != 0) return false;
 
-        // A save that fails leaves the login that was there.
-        if (earlier is { } login && AddLine(serverId, login.Username, login.Password) is { } restore)
-            RunSecurity(["-i"], stdin: restore);
+        /* Reads search by service alone, so an item for another account has to go. The one that
+           reads find goes last: if one stays, the earlier login is still the one in use. */
+        foreach (var item in earlier.Where(i => i != same).Reverse())
+        {
+            if (RemoveItem(serverId, item)) continue;
+            if (same != null) break;
 
-        return false;
+            RemoveItem(serverId, new KeychainItem(_keychainPath, username));
+            return false;
+        }
+
+        // An item that stayed, or one that the list did not show, can still be the one in use.
+        return GetCredential(serverId) == (username, password);
+    }
+
+    /// <summary>One item of a server. The keychain is null for the user's default one.</summary>
+    private sealed record KeychainItem(string? Keychain, string Account);
+
+    /// <summary>The server's items in every keychain, in the order in which a read finds them. Null
+    /// when the keychain does not give the list.</summary>
+    private List<KeychainItem>? Items(string serverId)
+    {
+        var (exitCode, output, _) = RunSecurity(Command("dump-keychain"));
+        return exitCode == 0 ? ItemsIn(output, serverId) : null;
+    }
+
+    /// <summary>The one item that a read finds, or none.</summary>
+    private List<KeychainItem> FoundItem(string serverId) =>
+        ItemsIn(RunSecurity(Command("find-generic-password", "-s", ServiceName(serverId))).StdOut, serverId);
+
+    private static List<KeychainItem> ItemsIn(string output, string serverId) =>
+        Entries(output)
+            .Where(e => e.Service == ServiceName(serverId))
+            .Select(e => new KeychainItem(e.Keychain, e.Account))
+            .ToList();
+
+    private bool RemoveItem(string serverId, KeychainItem item)
+    {
+        string[] args = ["delete-generic-password", "-s", ServiceName(serverId), "-a", item.Account];
+        return RunSecurity(item.Keychain == null ? args : [.. args, item.Keychain]).ExitCode == 0;
+    }
+
+    /// <summary>The generic password items in what <c>security</c> printed that have an account.</summary>
+    private static IEnumerable<(string? Keychain, string Service, string Account)> Entries(string output)
+    {
+        foreach (var entry in Regex.Split(output, "^keychain: ", RegexOptions.Multiline))
+        {
+            if (ReadAttribute(entry, "svce") is { } service && ReadAccount(entry) is { } account)
+                yield return (DecodePrintedValue(entry.Split('\n')[0].TrimEnd()), service, account);
+        }
     }
 
     /// <summary>The line that adds the item, or null when it can't be sent intact.</summary>
-    private string? AddLine(string serverId, string username, string password) =>
+    private static string? AddLine(string serverId, string username, string password, string? keychain)
+    {
         // -X takes the password as hex, so it needs no quoting whatever characters it holds.
-        InteractiveLine(Command(
+        string[] args =
+        [
             "add-generic-password",
             "-s", ServiceName(serverId),
             "-a", username,
             "-X", Convert.ToHexStringLower(Encoding.UTF8.GetBytes(password)),
-            "-U"));
+            "-U"
+        ];
+        return InteractiveLine(keychain == null ? args : [.. args, keychain]);
+    }
 
     public (string Username, string Password)? GetCredential(string serverId)
     {
@@ -90,7 +151,7 @@ public class KeychainCredentialService : ICredentialService
         var (exitCode, stdout, stderr) = RunSecurity(Command("find-generic-password", "-g", "-s", ServiceName(serverId)));
         if (exitCode != 0) return null;
 
-        var username = ReadAttribute(stdout, "acct");
+        var username = ReadAccount(stdout);
         if (username == null) return null;
 
         var match = Regex.Match(stderr, "^password: (.*)$", RegexOptions.Multiline);
@@ -130,7 +191,8 @@ public class KeychainCredentialService : ICredentialService
         SaveCredential(serverId, username, password);
 
     /// <summary>
-    /// Enumerates all PlanViewer credentials in the macOS Keychain.
+    /// The server logins PlanViewer has in the macOS Keychain. The app's proxy login is not a
+    /// server, so it is left out.
     /// </summary>
     public IReadOnlyList<(string ServerName, string Username)> ListAll()
     {
@@ -138,17 +200,14 @@ public class KeychainCredentialService : ICredentialService
         if (exitCode != 0) return [];
 
         var results = new List<(string, string)>();
-        var entries = output.Split("keychain:", StringSplitOptions.RemoveEmptyEntries);
-
-        foreach (var entry in entries)
+        foreach (var (_, service, account) in Entries(output))
         {
-            var service = ReadAttribute(entry, "svce");
-            if (service == null || !service.StartsWith(ServicePrefix + ":", StringComparison.Ordinal)) continue;
+            if (!service.StartsWith(ServicePrefix + ":", StringComparison.Ordinal)) continue;
 
-            var account = ReadAttribute(entry, "acct");
-            if (account == null) continue;
+            var server = service[(ServicePrefix.Length + 1)..];
+            if (CredentialServiceFactory.IsProxyId(server)) continue;
 
-            results.Add((service[(ServicePrefix.Length + 1)..], account));
+            results.Add((server, account));
         }
 
         return results;
@@ -178,6 +237,12 @@ public class KeychainCredentialService : ICredentialService
         var text = line.ToString();
         return Encoding.UTF8.GetByteCount(text) <= MaxInteractiveLineBytes ? text : null;
     }
+
+    /// <summary>The account. An item saved with an empty one is printed as having none.</summary>
+    private static string? ReadAccount(string output) =>
+        Regex.IsMatch(output, "^\\s*\"acct\"<blob>=<NULL>\\s*$", RegexOptions.Multiline)
+            ? ""
+            : ReadAttribute(output, "acct");
 
     private static string? ReadAttribute(string output, string name)
     {

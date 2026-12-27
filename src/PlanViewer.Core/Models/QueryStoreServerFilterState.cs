@@ -54,6 +54,11 @@ public sealed class QueryStoreServerFilterState
     private long? _minCpuMs;
     private long? _minDurationMs;
     private string? _queryTextSearch;
+    private bool _queryTextSearchIsPlain;
+    private bool _queryTextSearchIsExact;
+    private QueryStoreNumberFilter? _executions;
+    private QueryStoreNumberFilter? _avgCpuMs;
+    private QueryStoreNumberFilter? _avgDurationMs;
     private string? _queryTextSearchNot;
     private long[]? _includeQueryIds;
     private long[]? _ignoreQueryIds;
@@ -64,6 +69,7 @@ public sealed class QueryStoreServerFilterState
     private string? _queryHash;
     private string? _queryPlanHash;
     private string? _module;
+    private bool _moduleIsExact;
     private string[]? _executionType;
     private bool _escapeBrackets;
 
@@ -86,10 +92,9 @@ public sealed class QueryStoreServerFilterState
     }
 
     /// <summary>
-    /// The whole number a typed column threshold ("&gt;= 2.5") is sent as: rounded down, so every row
-    /// the typed filter keeps also passes the server's threshold. Never below 0, never past the range
-    /// of a long, and a value that is not a number reads as 0 (an out-of-range cast gave an
-    /// unspecified value, which cleared the criterion).
+    /// The whole number a threshold box shows for a typed column threshold ("&gt;= 2.5"), rounded down.
+    /// The exact threshold is what the server gets. Never below 0, never past the range of a long,
+    /// and a value that is not a number reads as 0.
     /// </summary>
     public static long FloorThreshold(double typed)
     {
@@ -142,16 +147,79 @@ public sealed class QueryStoreServerFilterState
     // Typed setters. Each normalizes its input and clears the criterion on an "empty" value.
 
     /// <summary>Sets the minimum executions; null or a non-positive value clears it.</summary>
-    public void SetMinExecutions(long? v) => _minExecutions = v is > 0 ? v : null;
+    public void SetMinExecutions(long? v)
+    {
+        _minExecutions = v is > 0 ? v : null;
+        _executions = null;
+    }
+
+    /// <summary>Sets the exact condition on the executions, in place of the minimum; null clears both.</summary>
+    public void SetExecutions(QueryStoreNumberFilter? v)
+    {
+        _minExecutions = null;
+        _executions = v;
+    }
 
     /// <summary>Sets the minimum CPU milliseconds; null or a non-positive value clears it.</summary>
-    public void SetMinCpuMs(long? v) => _minCpuMs = v is > 0 ? v : null;
+    public void SetMinCpuMs(long? v)
+    {
+        _minCpuMs = v is > 0 ? v : null;
+        _avgCpuMs = null;
+    }
+
+    /// <summary>Sets the exact condition on the average CPU milliseconds, in place of the minimum; null clears both.</summary>
+    public void SetAvgCpuMs(QueryStoreNumberFilter? v)
+    {
+        _minCpuMs = null;
+        _avgCpuMs = v;
+    }
 
     /// <summary>Sets the minimum duration milliseconds; null or a non-positive value clears it.</summary>
-    public void SetMinDurationMs(long? v) => _minDurationMs = v is > 0 ? v : null;
+    public void SetMinDurationMs(long? v)
+    {
+        _minDurationMs = v is > 0 ? v : null;
+        _avgDurationMs = null;
+    }
 
-    /// <summary>Sets the query-text search term; null/whitespace clears, otherwise the value is trimmed.</summary>
-    public void SetQueryTextSearch(string? v) => _queryTextSearch = Normalize(v);
+    /// <summary>Sets the exact condition on the average duration milliseconds, in place of the minimum; null clears both.</summary>
+    public void SetAvgDurationMs(QueryStoreNumberFilter? v)
+    {
+        _minDurationMs = null;
+        _avgDurationMs = v;
+    }
+
+    /// <summary>
+    /// Sets the query-text search term, read as a LIKE pattern; null/whitespace clears, otherwise the
+    /// value is trimmed.
+    /// </summary>
+    public void SetQueryTextSearch(string? v)
+    {
+        _queryTextSearch = Normalize(v);
+        _queryTextSearchIsPlain = false;
+        _queryTextSearchIsExact = false;
+    }
+
+    /// <summary>
+    /// Sets the query-text search to a text that is meant as it is written, as a column filter's value
+    /// is: the grid matched [ ] _ and % as characters, and LIKE would read them as wildcards. The text
+    /// is kept as typed and the pattern is built from it at fetch time. This is about this one search.
+    /// The excluded text and the literal mode stay as they are.
+    /// </summary>
+    public void SetPlainQueryTextSearch(string? v)
+    {
+        _queryTextSearch = Normalize(v);
+        _queryTextSearchIsPlain = _queryTextSearch is not null;
+        _queryTextSearchIsExact = false;
+    }
+
+    /// <summary>Sets the query-text search to a whole query text. It is not trimmed: a space at the
+    /// start is part of the text. Null/whitespace clears.</summary>
+    public void SetExactQueryTextSearch(string? v)
+    {
+        _queryTextSearch = string.IsNullOrWhiteSpace(v) ? null : v;
+        _queryTextSearchIsPlain = false;
+        _queryTextSearchIsExact = _queryTextSearch is not null;
+    }
 
     /// <summary>Sets the negated query-text search term; null/whitespace clears, otherwise trimmed.</summary>
     public void SetQueryTextSearchNot(string? v) => _queryTextSearchNot = Normalize(v);
@@ -163,7 +231,18 @@ public sealed class QueryStoreServerFilterState
     public void SetQueryPlanHash(string? v) => _queryPlanHash = Normalize(v);
 
     /// <summary>Sets the module name; null/whitespace clears, otherwise trimmed.</summary>
-    public void SetModule(string? v) => _module = Normalize(v);
+    public void SetModule(string? v)
+    {
+        _module = Normalize(v);
+        _moduleIsExact = false;
+    }
+
+    /// <summary>Sets the module to one whole name, in which a % is a character; null/whitespace clears.</summary>
+    public void SetExactModule(string? v)
+    {
+        _module = Normalize(v);
+        _moduleIsExact = _module is not null;
+    }
 
     /// <summary>Sets the single query id; null clears. Any non-null id is kept as-is (no clamp).</summary>
     public void SetQueryId(long? v) => _queryId = v;
@@ -192,6 +271,9 @@ public sealed class QueryStoreServerFilterState
     /// </summary>
     public void SetEscapeBrackets(bool v) => _escapeBrackets = v;
 
+    /// <summary>The query-text search term, or null when there is none.</summary>
+    public string? QueryTextSearch => _queryTextSearch;
+
     private static string? Normalize(string? v) => string.IsNullOrWhiteSpace(v) ? null : v.Trim();
 
     /// <summary>
@@ -202,10 +284,10 @@ public sealed class QueryStoreServerFilterState
     {
         switch (kind)
         {
-            case ServerFilterKind.MinExecutions: _minExecutions = null; break;
-            case ServerFilterKind.MinCpuMs: _minCpuMs = null; break;
-            case ServerFilterKind.MinDurationMs: _minDurationMs = null; break;
-            case ServerFilterKind.QueryTextSearch: _queryTextSearch = null; break;
+            case ServerFilterKind.MinExecutions: SetMinExecutions(null); break;
+            case ServerFilterKind.MinCpuMs: SetMinCpuMs(null); break;
+            case ServerFilterKind.MinDurationMs: SetMinDurationMs(null); break;
+            case ServerFilterKind.QueryTextSearch: SetQueryTextSearch(null); break;
             case ServerFilterKind.QueryTextSearchNot: _queryTextSearchNot = null; break;
             case ServerFilterKind.IncludeQueryIds: _includeQueryIds = null; break;
             case ServerFilterKind.IgnoreQueryIds: _ignoreQueryIds = null; break;
@@ -215,7 +297,7 @@ public sealed class QueryStoreServerFilterState
             case ServerFilterKind.PlanId: _planId = null; break;
             case ServerFilterKind.QueryHash: _queryHash = null; break;
             case ServerFilterKind.QueryPlanHash: _queryPlanHash = null; break;
-            case ServerFilterKind.Module: _module = null; break;
+            case ServerFilterKind.Module: SetModule(null); break;
             case ServerFilterKind.ExecutionType: _executionType = null; break;
         }
     }
@@ -246,10 +328,10 @@ public sealed class QueryStoreServerFilterState
     /// <summary>Resets every criterion, including the EscapeBrackets modifier.</summary>
     public void Clear()
     {
-        _minExecutions = null;
-        _minCpuMs = null;
-        _minDurationMs = null;
-        _queryTextSearch = null;
+        SetMinExecutions(null);
+        SetMinCpuMs(null);
+        SetMinDurationMs(null);
+        SetQueryTextSearch(null);
         _queryTextSearchNot = null;
         _includeQueryIds = null;
         _ignoreQueryIds = null;
@@ -259,7 +341,7 @@ public sealed class QueryStoreServerFilterState
         _planId = null;
         _queryHash = null;
         _queryPlanHash = null;
-        _module = null;
+        SetModule(null);
         _executionType = null;
         _escapeBrackets = false;
     }
@@ -267,8 +349,11 @@ public sealed class QueryStoreServerFilterState
     /// <summary>True when no criterion is set. The EscapeBrackets modifier is ignored.</summary>
     public bool IsEmpty =>
         _minExecutions is null &&
+        _executions is null &&
         _minCpuMs is null &&
+        _avgCpuMs is null &&
         _minDurationMs is null &&
+        _avgDurationMs is null &&
         _queryTextSearch is null &&
         _queryTextSearchNot is null &&
         _includeQueryIds is null &&
@@ -289,14 +374,23 @@ public sealed class QueryStoreServerFilterState
     public IReadOnlyList<ServerFilterChip> GetActiveChips()
     {
         var chips = new List<ServerFilterChip>();
-        if (_minExecutions.HasValue)
+        if (_executions is not null)
+            chips.Add(new ServerFilterChip(ServerFilterKind.MinExecutions, $"execs {_executions.Label}"));
+        else if (_minExecutions.HasValue)
             chips.Add(new ServerFilterChip(ServerFilterKind.MinExecutions, $"execs >= {_minExecutions.Value}"));
-        if (_minCpuMs.HasValue)
+        if (_avgCpuMs is not null)
+            chips.Add(new ServerFilterChip(ServerFilterKind.MinCpuMs, $"cpu ms {_avgCpuMs.Label}"));
+        else if (_minCpuMs.HasValue)
             chips.Add(new ServerFilterChip(ServerFilterKind.MinCpuMs, $"cpu ms >= {_minCpuMs.Value}"));
-        if (_minDurationMs.HasValue)
+        if (_avgDurationMs is not null)
+            chips.Add(new ServerFilterChip(ServerFilterKind.MinDurationMs, $"duration ms {_avgDurationMs.Label}"));
+        else if (_minDurationMs.HasValue)
             chips.Add(new ServerFilterChip(ServerFilterKind.MinDurationMs, $"duration ms >= {_minDurationMs.Value}"));
         if (_queryTextSearch is not null)
-            chips.Add(new ServerFilterChip(ServerFilterKind.QueryTextSearch, $"text: {_queryTextSearch}{EscapeHint()}"));
+            chips.Add(new ServerFilterChip(ServerFilterKind.QueryTextSearch,
+                _queryTextSearchIsExact
+                    ? $"text equals: {_queryTextSearch}"
+                    : $"text contains: {_queryTextSearch}{(_queryTextSearchIsPlain ? " (no wildcards)" : EscapeHint())}"));
         if (_queryTextSearchNot is not null)
             chips.Add(new ServerFilterChip(ServerFilterKind.QueryTextSearchNot, $"not text: {_queryTextSearchNot}{EscapeHint()}"));
         if (_includeQueryIds is not null)
@@ -341,7 +435,12 @@ public sealed class QueryStoreServerFilterState
             MinExecutions = _minExecutions,
             MinCpuMs = _minCpuMs,
             MinDurationMs = _minDurationMs,
+            Executions = _executions,
+            AvgCpuMs = _avgCpuMs,
+            AvgDurationMs = _avgDurationMs,
             QueryTextSearch = _queryTextSearch,
+            QueryTextSearchIsPlain = _queryTextSearchIsPlain,
+            QueryTextSearchIsExact = _queryTextSearchIsExact,
             QueryTextSearchNot = _queryTextSearchNot,
             IncludeQueryIds = _includeQueryIds,
             IgnoreQueryIds = _ignoreQueryIds,
@@ -352,6 +451,7 @@ public sealed class QueryStoreServerFilterState
             QueryHash = _queryHash,
             QueryPlanHash = _queryPlanHash,
             ModuleName = _module,
+            ModuleNameIsExact = _moduleIsExact,
             ExecutionTypeDescs = _executionType,
             EscapeBrackets = _escapeBrackets,
         };

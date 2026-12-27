@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -20,6 +21,12 @@ public class ParsedPlan
     public bool ClusteredMode { get; set; }
     public List<PlanBatch> Batches { get; set; } = new();
 
+    /// <summary>
+    /// The text of every statement of each batch, in order, those that <see cref="Batches"/> has no
+    /// entry for included: a plain IF or WHILE, and a cursor's OPEN and CLOSE (#1043).
+    /// </summary>
+    public List<List<PlanStatementText>> BatchTexts { get; } = new();
+
     /* #456 follow-up: analysis output lists a missing index per statement, procedure and UDF
        bodies included, so this rollup must descend the same way — it feeds the MissingIndexCount
        the MCP session registrations report, and an EXEC <procedure> plan whose only missing-index
@@ -30,6 +37,28 @@ public class ParsedPlan
         Services.PlanStatements.EnumerateAll(this)
         .SelectMany(s => s.MissingIndexes)
         .ToList();
+}
+
+/// <summary>One statement's text as the plan records it, for a script of the whole batch.</summary>
+/// <param name="Text">The StatementText.</param>
+/// <param name="CompId">The statement's number in its batch, or 0 when the plan has none.</param>
+/// <param name="IsCondition">Whether it is the condition of an IF or WHILE.</param>
+/// <param name="HoldsBranches">Whether the plan ties the condition to the statements it controls. An actual plan does not.</param>
+/// <param name="ParameterizationType">StatementParameterizationType: 1 for the caller's own parameters, 2 for the ones that
+/// simple parameterization made up for literals, 3 for those of forced parameterization, 0 for none or not known.</param>
+/// <param name="Ran">Whether the plan holds what an execution recorded.</param>
+/// <param name="Parameters">The statement's own parameters and variables, not those of a module it calls.</param>
+/// <param name="StatementId">The statement's place among those of one request that have a plan. A GO batch or a call from the
+/// client starts at 1 again, a procedure or an sp_executesql inside a batch does not. 0 when the plan has none.</param>
+/// <param name="Module">The object id of the procedure or trigger that the statement is in, "0" for none, or null when
+/// the plan does not say, as in a database without Query Store.</param>
+/// <param name="Type">The StatementType, as INSERT.</param>
+public sealed record PlanStatementText(string Text, int CompId, bool IsCondition, bool HoldsBranches,
+    int ParameterizationType, bool Ran, IReadOnlyList<PlanParameter> Parameters, int StatementId, string? Module,
+    string Type = "")
+{
+    /// <summary>Whether the server made the parameters, @1 or @0 and so on, from the literals of the query.</summary>
+    public bool HasServerMadeParameters => ParameterizationType is 2 or 3;
 }
 
 public class PlanBatch
@@ -72,15 +101,33 @@ public class PlanStatement
     public string? QueryPlanHash { get; set; }
     public long CachedPlanSizeKB { get; set; }
     public int DegreeOfParallelism { get; set; }
-    public bool RetrievedFromCache { get; set; }
+    /// <summary>
+    /// False when this run compiled the plan and did not cache it. True on a first run too, so it does not
+    /// say whether this run compiled. Null when the plan has no such attribute.
+    /// </summary>
+    public bool? RetrievedFromCache { get; set; }
 
     // Additional StmtSimple attributes
     public string? StatementOptmLevel { get; set; }
     public string? StatementOptmEarlyAbortReason { get; set; }
-    public int StatementParameterizationType { get; set; }
+    /// <summary>0 for a statement that was not parameterized. Null when the plan does not say.</summary>
+    public int? StatementParameterizationType { get; set; }
+    /// <summary>The word sys.query_store_query uses for <see cref="StatementParameterizationType"/>.</summary>
+    public string? ParameterizationTypeName => StatementParameterizationType switch
+    {
+        0 => "None",
+        1 => "User",
+        2 => "Simple",
+        3 => "Forced",
+        var other => other?.ToString(System.Globalization.CultureInfo.InvariantCulture),
+    };
+    /// <summary>Whether SQL Server made the parameters from literals, by simple or forced parameterization.</summary>
+    public bool HasServerMadeParameters => StatementParameterizationType is 2 or 3;
     public string? StatementSqlHandle { get; set; }
     public long DatabaseContextSettingsId { get; set; }
-    public int ParentObjectId { get; set; }
+    /// <summary>The procedure, function or trigger the statement is in, 0 for the batch itself. Null when
+    /// the plan does not say: it does for a database with Query Store on.</summary>
+    public int? ParentObjectId { get; set; }
     public bool SecurityPolicyApplied { get; set; }
     public bool BatchModeOnRowStoreUsed { get; set; }
 
@@ -172,6 +219,12 @@ public class PlanStatement
     // Dispatcher/PSP
     public DispatcherInfo? Dispatcher { get; set; }
 
+    /// <summary>Whether the statistics the properties list, those of the dispatcher and those used, come from more than
+    /// one database. Names that differ only in case are two databases on a case-sensitive server.</summary>
+    public bool StatisticsSpanDatabases =>
+        StatsUsage.Concat(Dispatcher?.ParameterSensitivePredicates.SelectMany(p => p.Statistics) ?? [])
+            .Select(s => s.DatabaseName ?? "").Distinct(StringComparer.Ordinal).Skip(1).Any();
+
     // UDF/StoredProc sub-plans
     public List<FunctionPlanInfo> UdfPlans { get; set; } = new();
     public FunctionPlanInfo? StoredProcPlan { get; set; }
@@ -206,6 +259,8 @@ public class PlanNode
     public long ActualRowsRead { get; set; }
     /// <summary>True when the plan carries ActualRowsRead on at least one thread; a 0 with this false means the plan never recorded it.</summary>
     public bool HasActualRowsRead { get; set; }
+    /// <summary>The read counters that at least one thread carries. A 0 in one that is not here was never recorded.</summary>
+    public ReadCounters RecordedReads { get; set; }
     public long ActualRebinds { get; set; }
     public long ActualRewinds { get; set; }
     public long ActualElapsedMs { get; set; }
@@ -243,6 +298,10 @@ public class PlanNode
     public string? ObjectName { get; set; }
     public string? FullObjectName { get; set; }
     public string? IndexName { get; set; }
+    /// <summary>The comparisons of the seek, in the order the plan has them.</summary>
+    public List<SeekComparison> SeekComparisons { get; set; } = new();
+    /// <summary><see cref="SeekComparisons"/> as text, joined with commas. A seek of several ranges has one line for
+    /// each, marked "Range 1:" and so on.</summary>
     public string? SeekPredicates { get; set; }
     public string? Predicate { get; set; }
     public string? HashKeysProbe { get; set; }
@@ -274,6 +333,11 @@ public class PlanNode
     // Operator-specific properties
     public string? OrderBy { get; set; }
     public string? OuterReferences { get; set; }
+    /// <summary>
+    /// The <see cref="OuterReferences"/> that name a column and no table, each on its own: in the
+    /// joined text a dot in such a column's name reads as a table's.
+    /// </summary>
+    public List<string> BareOuterReferences { get; } = new();
     public string? InnerSideJoinColumns { get; set; }
     public string? OuterSideJoinColumns { get; set; }
     public string? GroupBy { get; set; }
@@ -426,6 +490,15 @@ public class MissingIndex
     public string Database { get; set; } = "";
     public string Schema { get; set; } = "";
     public string Table { get; set; } = "";
+    /// <summary>
+    /// The table with its database and schema, as plain text. It has the parts that
+    /// <see cref="CreateStatement"/> names it with: no database for a temp table, and db..t when
+    /// only the schema is missing.
+    /// </summary>
+    public string FullTableName =>
+        !string.IsNullOrEmpty(Database) && !Table.StartsWith('#') ? $"{Database}.{Schema}.{Table}"
+        : string.IsNullOrEmpty(Schema) ? Table
+        : $"{Schema}.{Table}";
     public double Impact { get; set; }
     public List<string> EqualityColumns { get; set; } = new();
     public List<string> InequalityColumns { get; set; } = new();
@@ -483,7 +556,7 @@ public class PlanWarning
     public List<int> OriginNodeIds { get; set; } = [];
 
     /// <summary>
-    /// Maximum percentage of elapsed time that could be saved by addressing this finding.
+    /// Maximum percentage of the time the user waited (BenefitScorer.WaitedMs) that could be saved by addressing this finding.
     /// null = not quantifiable, 0 = calculated as negligible.
     /// </summary>
     public double? MaxBenefitPercent { get; set; }
@@ -545,6 +618,8 @@ public class MemoryGrantInfo
     /// </summary>
     public bool HasMaxUsedMemory { get; set; }
     public long GrantWaitTimeMs { get; set; }
+    /// <summary>True when the plan carried a GrantWaitTime. The last known actual plan of a query does not.</summary>
+    public bool HasGrantWaitTime { get; set; }
     public long LastRequestedMemoryKB { get; set; }
     public string? IsMemoryGrantFeedbackAdjusted { get; set; }
 }
@@ -566,6 +641,25 @@ public class OptimizerStatsUsageItem
     public long ModificationCount { get; set; }
     public double SamplingPercent { get; set; }
     public string? LastUpdate { get; set; }
+
+    /// <summary>
+    /// The statistic's name with its table and schema, and with its database when the statistics of
+    /// <paramref name="statement"/> come from more than one.
+    /// </summary>
+    public string DisplayName(PlanStatement statement) =>
+        string.Join(".", new[] { statement.StatisticsSpanDatabases ? DatabaseName : null, SchemaName, TableName, StatisticsName }
+            .Where(part => !string.IsNullOrEmpty(part)));
+}
+
+/// <summary>One comparison of a seek, such as <c>t.a = (1)</c>. The comparisons of one range hold together, and the
+/// seek returns the rows of any range.</summary>
+/// <param name="Range">The range the comparison belongs to, from 1.</param>
+/// <param name="Column">The column, written <c>table.col</c> or <c>col</c>.</param>
+/// <param name="Operator">=, a less than or greater than sign, or IS NOT NULL.</param>
+/// <param name="Value">The value as the plan writes it. Null for IS NOT NULL.</param>
+public sealed record SeekComparison(int Range, string Column, string Operator, string? Value)
+{
+    public override string ToString() => Value == null ? $"{Column} {Operator}" : $"{Column} {Operator} {Value}";
 }
 
 public class ThreadStatInfo
@@ -592,6 +686,10 @@ public class PlanParameter
     public string DataType { get; set; } = "";
     public string? CompiledValue { get; set; }
     public string? RuntimeValue { get; set; }
+
+    /// <summary>Whether the plan has both values and they differ.</summary>
+    public bool RuntimeDiffers =>
+        !string.IsNullOrEmpty(CompiledValue) && !string.IsNullOrEmpty(RuntimeValue) && CompiledValue != RuntimeValue;
 }
 
 public class WaitBenefit
@@ -650,6 +748,20 @@ public class ParameterSensitivePredicateInfo
     public double HighBoundary { get; set; }
     public string? PredicateText { get; set; }
     public List<OptimizerStatsUsageItem> Statistics { get; set; } = new();
+}
+
+/// <summary>The read counters of an operator.</summary>
+[Flags]
+public enum ReadCounters
+{
+    None = 0,
+    Logical = 1,
+    Physical = 2,
+    ReadAhead = 4,
+    LobLogical = 8,
+    LobPhysical = 16,
+    LobReadAhead = 32,
+    All = Logical | Physical | ReadAhead | LobLogical | LobPhysical | LobReadAhead
 }
 
 public class FunctionPlanInfo

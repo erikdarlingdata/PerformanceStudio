@@ -85,6 +85,12 @@ public partial class QueryStoreOverviewControl : UserControl
     private List<DatabaseWaitAmountTimeSlice> _waitSlices = new();
     /// <summary>The time range <see cref="_waitSlices"/> were read for.</summary>
     private (DateTime Start, DateTime End) _waitRange;
+    /// <summary>The time on the server when <see cref="_waitSlices"/> were read, in UTC.</summary>
+    private DateTime _waitsReadAt;
+    /// <summary>The time on the server now, in UTC, here and in the bar above. A test sets a fixed one.</summary>
+    internal Func<DateTime> ServerUtcNow { get; set; }
+    /// <summary>The time range <see cref="_metrics"/> were read for. A drill-down from a bar opens this one.</summary>
+    private (DateTime Start, DateTime End) _metricsRange;
     private List<string> _activeDbs = new();
 
     /* Databases the last fetch could not read, by the phase that could not read them. */
@@ -170,18 +176,24 @@ public partial class QueryStoreOverviewControl : UserControl
         _topN = Math.Min(_topN, _palette.Length);
 
         _supportsWaitStats = supportsWaitStats;
-        _slicerEndUtc = DateTime.UtcNow;
+        ServerUtcNow = () => serverOffset.UtcNow;
+        _slicerEndUtc = ServerUtcNow();
         _slicerStartUtc = _slicerEndUtc.AddHours(-24);
 
         InitializeComponent();
 
+        // Until the states say how many databases there are: a full set of bars.
+        AssumeCardsHeight(_topN + 1);
+
         // Declared in XAML, so handed the holder here, before any data reaches it.
         OverviewTimeSlicer.ServerOffset = serverOffset;
+        OverviewTimeSlicer.ServerUtcNow = () => ServerUtcNow();
 
         /* Only the wait stats chart is drawn into a Canvas at absolute coordinates, so it is the
-           only thing left that has to be redrawn when the control resizes. The state card and the
+           only thing left that has to be redrawn when its cell resizes. The cell, not the control:
+           its row also gets higher or lower as the cards and the legend do. The state card and the
            metric cards are laid out by the panels they live in and reflow on their own. */
-        this.SizeChanged += (_, _) => DrawWaitStatsChart();
+        WaitStatsBorder.SizeChanged += (_, _) => DrawWaitStatsChart();
 
         OverviewTimeSlicer.RangeChanged += OnSlicerRangeChanged;
 
@@ -300,20 +312,36 @@ public partial class QueryStoreOverviewControl : UserControl
                     .Select(s => s.DatabaseName).ToList();
             });
 
-            if (_activeDbs.Count == 0) return;
+            if (_activeDbs.Count == 0)
+            {
+                await Dispatcher.UIThread.InvokeAsync(() =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    ClearLoadedData();
+                });
+                return;
+            }
 
             var (timeSlices, unread) = await FetchTimeSlices(_activeDbs, ct);
             ct.ThrowIfCancellationRequested();
             _timeSlices = timeSlices;
 
-            // Consolidate time slices across databases into QueryStoreTimeSlice for the slicer
-            var consolidated = _timeSlices
+            /* Each database can have its own interval length, and can have changed it, so the bar's
+               steps come from the databases apart, not from their sum (#920). */
+            var stepAt = QueryStoreTimeline.StepAt(_timeSlices
+                .GroupBy(s => s.DatabaseName)
+                .Select(db => db.Select(s => (s.IntervalStartUtc, s.BucketMinutes))));
+
+            /* Consolidate time slices across databases into QueryStoreTimeSlice for the slicer. A
+               daily database's totals are shared over the hours of an hourly axis first (#1012). */
+            var consolidated = QueryStoreTimeline
+                .Spread(_timeSlices, stepAt, OverviewTimeSlicer.CurrentHourEnd())
                 .GroupBy(s => s.IntervalStartUtc)
                 .Select(g => new QueryStoreTimeSlice
                 {
                     IntervalStartUtc = g.Key,
-                    // Databases can differ in interval length. The shortest sets the bar's step.
-                    IntervalMinutes = g.Min(x => x.IntervalMinutes),
+                    // The longest: a day that a change of interval cut short in one database is whole in the others.
+                    BucketMinutes = g.Max(x => x.BucketMinutes),
                     TotalCpu = g.Sum(x => x.TotalCpu),
                     TotalDuration = g.Sum(x => x.TotalDuration),
                     TotalReads = g.Sum(x => x.TotalReads),
@@ -321,6 +349,7 @@ public partial class QueryStoreOverviewControl : UserControl
                     TotalPhysicalReads = g.Sum(x => x.TotalPhysicalReads),
                     TotalMemory = g.Sum(x => x.TotalMemory),
                     TotalExecutions = g.Sum(x => x.TotalExecutions),
+                    HasDailyShare = g.Any(x => x.IsShare),
                 })
                 .OrderBy(x => x.IntervalStartUtc)
                 .ToList();
@@ -343,7 +372,7 @@ public partial class QueryStoreOverviewControl : UserControl
                 ct.ThrowIfCancellationRequested();
                 _unreadTimeSlices = unread;
                 UpdateUnreadNotice();
-                OverviewTimeSlicer.LoadData(consolidated, "cpu", previousStart, previousEnd);
+                OverviewTimeSlicer.LoadData(consolidated, "cpu", previousStart, previousEnd, stepAt);
                 _loaded = true;
                 // From here on a range change replaces this load's last phase.
                 if (ReferenceEquals(_loadingSlicerCts, cts)) _loadingSlicerCts = null;
@@ -378,6 +407,23 @@ public partial class QueryStoreOverviewControl : UserControl
     }
 
     /// <summary>
+    /// Takes the last load off the bar, the cards and the wait chart, for when no database has
+    /// Query Store data to read. The range the user picked stays for the next load.
+    /// </summary>
+    private void ClearLoadedData()
+    {
+        _timeSlices = new();
+        _unreadTimeSlices = new();
+        _unreadMetrics = new();
+        _waitSlices = new();
+        UpdateUnreadNotice();
+        UpdateWaitStatsWarning(new());
+        OverviewTimeSlicer.LoadData(new(), "cpu");
+        ApplyMetrics(new());
+        DrawWaitStatsChart();
+    }
+
+    /// <summary>
     /// Puts the loading bar away for the run that owns it. A run that was replaced owns nothing.
     /// </summary>
     private void EndRun(CancellationTokenSource run)
@@ -398,10 +444,12 @@ public partial class QueryStoreOverviewControl : UserControl
 
         if (_supportsWaitStats)
         {
+            var readAt = ServerUtcNow();
             var (slices, errors) = await FetchWaits(_activeDbs, range.Start, range.End, ct);
             ct.ThrowIfCancellationRequested();
             _waitSlices = slices;
             _waitRange = range;
+            _waitsReadAt = readAt;
 
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
@@ -421,6 +469,7 @@ public partial class QueryStoreOverviewControl : UserControl
             ct.ThrowIfCancellationRequested();
             _unreadMetrics = unread;
             UpdateUnreadNotice();
+            _metricsRange = range;
             ApplyMetrics(metrics);
             DrawWaitStatsChart();
         });
@@ -463,6 +512,8 @@ public partial class QueryStoreOverviewControl : UserControl
     {
         _states = states;
         DrawStatesCard();
+        if (MetricsGrid.Children.Count == 0)
+            AssumeCardsHeight(states.Count(s => s.State.HasReadableData()));
     }
 
     /// <summary>
@@ -471,6 +522,7 @@ public partial class QueryStoreOverviewControl : UserControl
     internal void ApplyMetrics(List<DatabaseMetrics> metrics)
     {
         _metrics = metrics;
+        MetricsGrid.MinHeight = 0;
         DrawBarCards();
     }
 

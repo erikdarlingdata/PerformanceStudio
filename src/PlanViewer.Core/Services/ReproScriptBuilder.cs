@@ -8,12 +8,15 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
+using PlanViewer.Core.Models;
+
 namespace PlanViewer.Core.Services;
 
 /// <summary>
@@ -38,7 +41,8 @@ public static class ReproScriptBuilder
 
     /// <summary>
     /// Builds a complete reproduction script from available query data. The header's Generated: line
-    /// reads <paramref name="clock"/>, the system clock when null.
+    /// reads <paramref name="clock"/>, the system clock when null. <paramref name="batchValues"/> are each
+    /// batch's own values, for a text built from the plan. Without them every batch is given the plan's.
     /// </summary>
     public static string BuildReproScript(
         string queryText,
@@ -48,19 +52,28 @@ public static class ReproScriptBuilder
         string source = "Query",
         bool isAzureSqlDb = false,
         TimeProvider? clock = null,
-        string? databaseNote = null)
+        string? databaseNote = null,
+        string? textNote = null,
+        IReadOnlyList<IReadOnlyList<QueryParameter>>? batchValues = null)
     {
         var sb = new StringBuilder();
         var warnings = new List<string>();
 
-        /* Why there is no USE line, when the caller looked for a database and could not name
-           one (#810). */
-        if (string.IsNullOrEmpty(databaseName) && !string.IsNullOrEmpty(databaseNote))
+        /* What is wrong with the query text (#1043). */
+        if (!string.IsNullOrEmpty(textNote))
+            warnings.Add(textNote);
+
+        /* Why there is no USE line (#810), or that its database is a guess (#1044). */
+        if (!string.IsNullOrEmpty(databaseNote))
             warnings.Add(databaseNote);
 
         /* Extract parameters from plan XML if available */
         var parameters = new List<QueryParameter>();
-        if (!string.IsNullOrEmpty(planXml))
+        if (batchValues != null)
+        {
+            parameters = batchValues.SelectMany(values => values).ToList();
+        }
+        else if (!string.IsNullOrEmpty(planXml))
         {
             parameters = ExtractParametersFromPlan(planXml);
         }
@@ -69,41 +82,55 @@ public static class ReproScriptBuilder
             warnings.Add("Plan XML not available: parameters could not be extracted");
         }
 
-        var (cleanedQuery, externalNames, validParameters, safeParameters, conflictingNames, differingValueNames) =
-            SelectParameters(queryText, parameters);
+        var cleanedQuery = CleanQuery(queryText, keepLines: false);
+        var batches = SqlBatchSplitter.Split(cleanedQuery);
+        var ownValues = batchValues?.Count == batches.Count ? batchValues : null;
+        var selections = batches
+            .Select((batch, i) => SelectParameters(batch.Text, ownValues?[i] ?? parameters))
+            .ToList();
+        List<string> Names(Func<ParameterSelection, IEnumerable<string>> of) =>
+            selections.SelectMany(of).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var externalNames = Names(s => s.ExternalNames);
+        var conflictingNames = Names(s => s.ConflictingNames);
+        var differingValueNames = Names(s => s.DifferingValueNames);
 
         /* A local variable has no parameter in the plan, but the list in front of a Query Store
            statement holds its type, so it is declared like a parameter with no value (#941). Only
            here: the script a capture run sends declares nothing it cannot give a value. */
         var inPlan = new HashSet<string>(parameters.Select(p => p.Name), StringComparer.OrdinalIgnoreCase);
-        var wantedNames = new HashSet<string>(externalNames, StringComparer.OrdinalIgnoreCase);
-        safeParameters.AddRange(PrefixDeclarations(queryText)
-            .Where(p => wantedNames.Contains(p.Name) && !inPlan.Contains(p.Name)));
+        var prefixed = PrefixDeclarations(queryText).Where(p => !inPlan.Contains(p.Name)).ToList();
+        foreach (var selection in selections)
+        {
+            selection.Declared.AddRange(
+                prefixed.Where(p => selection.ExternalNames.Contains(p.Name, StringComparer.OrdinalIgnoreCase)));
+        }
+        var safeParameters = selections.SelectMany(s => s.Declared).ToList();
 
         /* Check for temp tables and table variables in query text */
         var tempTableWarnings = DetectTempTablesAndTableVariables(queryText);
         warnings.AddRange(tempTableWarnings);
 
-        /* Check for parameters with missing compiled values */
-        var missingValueParams = safeParameters.Where(p => string.IsNullOrEmpty(p.CompiledValue)).ToList();
+        /* Check for parameters with missing values */
+        var missingValueParams = safeParameters.Where(p => string.IsNullOrEmpty(p.BoundValue)).ToList();
         if (missingValueParams.Count > 0)
         {
-            warnings.Add($"Parameters with missing values (set to ?): {string.Join(", ", missingValueParams.Select(p => p.Name))}. Fill in values before executing.");
+            warnings.Add($"Parameters with missing values (set to ?): {string.Join(", ", missingValueParams.Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase))}. Fill in values before executing.");
         }
 
         /* Values that aren't a single self-contained literal also become ?, so say why
            rather than leaving an unexplained placeholder. */
         var unsafeValueParams = safeParameters
-            .Where(p => !string.IsNullOrEmpty(p.CompiledValue) && !IsSafeLiteral(p.CompiledValue))
+            .Where(p => !string.IsNullOrEmpty(p.BoundValue) && !IsSafeLiteral(p.BoundValue))
             .ToList();
         if (unsafeValueParams.Count > 0)
         {
-            warnings.Add($"Parameters whose compiled value was not a simple literal (set to ?): {string.Join(", ", unsafeValueParams.Select(p => p.Name))}. Fill in values before executing.");
+            warnings.Add($"Parameters whose value was not a simple literal (set to ?): {string.Join(", ", unsafeValueParams.Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase))}. Fill in values before executing.");
         }
 
         /* Parameters dropped entirely because the plan's name or data type wasn't a
            plain T-SQL token — the script would be incomplete, so don't stay silent. */
-        var droppedCount = parameters.Count - validParameters.Count;
+        var droppedCount = parameters.Where(p => !IsValid(p))
+            .Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count();
         if (droppedCount > 0)
         {
             warnings.Add($"{droppedCount} {(droppedCount == 1 ? "parameter" : "parameters")} omitted: the plan's parameter name or data type was not a valid T-SQL identifier. Declare {(droppedCount == 1 ? "it" : "them")} manually before executing.");
@@ -116,8 +143,12 @@ public static class ReproScriptBuilder
 
         if (differingValueNames.Count > 0)
         {
-            warnings.Add($"Parameters with a different compiled value in different statements (set to the first usable one): {string.Join(", ", differingValueNames)}. Check the values before executing.");
+            warnings.Add($"Parameters with a different value in different statements (set to the first usable one): {string.Join(", ", differingValueNames)}. Check the values before executing.");
         }
+
+        var unrecordedNames = Names(s => s.UnrecordedNames);
+        if (unrecordedNames.Count > 0)
+            warnings.Add(NoRecordedValue(unrecordedNames));
 
         /* Check for local variables: query has parameter prefix but plan has no/few parameters */
         var trimmedQuery = queryText.Trim();
@@ -135,6 +166,16 @@ public static class ReproScriptBuilder
             warnings.Add($"Variables in query without values: {string.Join(", ", unresolvedVars)}. These may be local variables: fill in values before executing.");
         }
 
+        /* The first statement of a cached module plan carries the module's header, and SQL Server runs that as the
+           definition it is. Its parameters are not in the script, so they are named here. */
+        var opensWithHeader = ExternalVariables.OpensWithModuleHeader(cleanedQuery);
+        if (opensWithHeader)
+        {
+            var headerNames = ExternalVariables.HeaderDeclaredNames(cleanedQuery);
+            var declare = headerNames.Count > 0 ? $" and declare {string.Join(", ", headerNames)} with values" : "";
+            warnings.Add($"The query text starts with a procedure, function or trigger header. This script creates or changes that object and does not run the statement. To run the statement, remove the header{declare}.");
+        }
+
         /* Header comment. Every value in it goes through CommentSafe: the database name
            comes off plan XML, and a crafted one must not be able to end the comment early. */
         sb.AppendLine("/*");
@@ -144,7 +185,7 @@ public static class ReproScriptBuilder
         {
             sb.AppendLine($"Database: [{CommentSafe(databaseName)}]");
         }
-        sb.AppendLine($"Generated: {(clock ?? TimeProvider.System).GetLocalNow():yyyy-MM-dd HH:mm:ss}");
+        sb.AppendLine($"Generated: {(clock ?? TimeProvider.System).GetLocalNow().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)}");
 
         if (warnings.Count > 0)
         {
@@ -167,19 +208,37 @@ public static class ReproScriptBuilder
 
         if (safeParameters.Count > 0)
         {
-            sb.AppendLine(BuildWrapper(cleanedQuery, safeParameters));
+            /* GO cannot be inside the wrapper's string, so each batch gets its own, with the
+               parameters it uses. */
+            for (var i = 0; i < batches.Count; i++)
+            {
+                if (i > 0)
+                    sb.AppendLine(GoAfter(batches[i - 1])).AppendLine();
+
+                sb.AppendLine(selections[i].Declared.Count > 0
+                    ? BuildWrapper(selections[i].Query, selections[i].Declared)
+                    : selections[i].Query);
+            }
+
+            if (batches.Count > 0 && batches[^1].Repeat > 1)
+                sb.AppendLine(GoAfter(batches[^1]));
         }
         else
         {
-            if (string.IsNullOrEmpty(planXml))
+            if (string.IsNullOrEmpty(planXml) && batchValues == null)
             {
                 sb.AppendLine("/* Parameters unknown — plan XML not available */");
+            }
+            else if (parameters.Count == 0 && batchValues != null && !string.IsNullOrEmpty(planXml)
+                && ExtractParametersFromPlan(planXml).Exists(p => ShowPlanParser.HasServerMadeName(p.Name)))
+            {
+                sb.AppendLine("/* No parameters declared: the plan's values are in the query text as literals */");
             }
             else if (parameters.Count == 0)
             {
                 sb.AppendLine("/* No parameter values found in the plan */");
             }
-            else if (droppedCount > 0 || conflictingNames.Count > 0)
+            else if (droppedCount > 0 || conflictingNames.Count > 0 || opensWithHeader)
             {
                 sb.AppendLine("/* No parameters declared: see the warnings above */");
             }
@@ -198,53 +257,163 @@ public static class ReproScriptBuilder
         return sb.ToString();
     }
 
+    private static string GoAfter(SqlBatch batch) =>
+        batch.Repeat == 1 ? "GO" : $"GO {batch.Repeat.ToString(CultureInfo.InvariantCulture)}";
+
     /// <summary>
     /// What a capture run sends for a batch: the session settings, to go as a batch of their
     /// own on the same connection, and the query, wrapped in <c>sp_executesql</c> only when it
-    /// needs a parameter from the plan and as typed otherwise (#829).
+    /// needs a parameter from the plan and as typed otherwise (#829). The query keeps the line
+    /// breaks of what is taken out of it, so the server's line numbers match the text. It must not be
+    /// sent when <see cref="WhyNotToRun"/> gives a reason.
     /// </summary>
-    internal static (string SessionSettings, string Query) BuildExecutionScripts(
+    internal static ExecutionScripts BuildExecutionScripts(
         string queryText,
         string? databaseName,
         string? planXml,
         string? isolationLevel,
-        bool isAzureSqlDb)
+        bool isAzureSqlDb,
+        IReadOnlyList<QueryParameter>? values = null)
     {
-        var parameters = string.IsNullOrEmpty(planXml)
-            ? new List<QueryParameter>()
-            : ExtractParametersFromPlan(planXml);
-        var selection = SelectParameters(queryText, parameters);
+        var parameters = values
+            ?? (string.IsNullOrEmpty(planXml) ? new List<QueryParameter>() : ExtractParametersFromPlan(planXml));
+        var selection = SelectParameters(queryText, parameters, keepLines: true);
 
-        return (
+        return new ExecutionScripts(
             BuildSessionSettings(databaseName, planXml, isolationLevel, isAzureSqlDb),
             selection.Declared.Count > 0
                 ? BuildWrapper(selection.Query, selection.Declared)
-                : selection.Query);
+                : selection.Query,
+            selection);
+    }
+
+    /// <summary>What <see cref="BuildExecutionScripts"/> gives a capture run.</summary>
+    internal sealed record ExecutionScripts(string SessionSettings, string Query, ParameterSelection Parameters);
+
+    /// <summary>Why a run of batches with these parameters would be wrong or could not compile, or null.</summary>
+    /// <param name="ownValues">Whether each batch has only its own values, so that no value can be another batch's.</param>
+    internal static string? WhyNotToRun(IReadOnlyList<ParameterSelection> selections, bool ownValues)
+    {
+        /* Compiled values of a user's own parameter differ after a recompile, or because the batch called
+           sp_executesql more than once. Neither is a run's value, so RunNote names them and the run goes on. */
+        var differing = selections
+            .SelectMany(s => s.DifferingValueNames.Where(n => !ownValues || ShowPlanParser.HasServerMadeName(n)
+                || s.Declared.Exists(p => p.Name.Equals(n, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(p.RuntimeValue))))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (differing.Count > 0)
+        {
+            return $"The statements in this plan have different values for {Listed(differing)}. One batch gives each name one value, so it would run a statement with the wrong one. "
+                + Instead(differing, "set the values there");
+        }
+
+        var types = selections.SelectMany(s => s.ConflictingNames).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (types.Count > 0)
+        {
+            return $"The statements in this plan have different data types for {Listed(types)}, and one batch can declare each name only once. "
+                + Instead(types, "declare them there");
+        }
+
+        var missing = selections.SelectMany(s => s.Declared)
+            .Where(p => string.IsNullOrEmpty(p.BoundValue) || !IsSafeLiteral(p.BoundValue))
+            .Select(p => p.Name)
+            .Concat(selections.SelectMany(s => s.ExternalNames
+                .Where(n => !s.Declared.Exists(p => p.Name.Equals(n, StringComparison.OrdinalIgnoreCase)))))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return missing.Count == 0 ? null
+            : $"The plan has no value that can be used for {Listed(missing)}. Copy the repro script and set the values there.";
+
+        static string Listed(List<string> names) =>
+            string.Join(", ", names.Take(10)) + (names.Count > 10 ? $" and {names.Count - 10} more" : "");
+
+        static string Instead(List<string> names, string change) =>
+            names.Exists(ShowPlanParser.HasServerMadeName)
+                ? "SQL Server made these names from the values in the query, so run each statement on its own."
+                : $"Copy the repro script and {change}.";
+    }
+
+    /// <summary>What a user should know about the values before the batches run, or null.</summary>
+    internal static string? RunNote(IReadOnlyList<ParameterSelection> selections)
+    {
+        var lines = new List<string>();
+        foreach (var selection in selections)
+        {
+            foreach (var parameter in selection.Declared)
+            {
+                if (selection.UnrecordedNames.Contains(parameter.Name, StringComparer.OrdinalIgnoreCase))
+                    lines.Add($"{NoRecordedValue([parameter.Name])} It runs with {Short(parameter.BoundValue!)}.");
+                if (selection.DifferingValueNames.Contains(parameter.Name, StringComparer.OrdinalIgnoreCase))
+                    lines.Add($"{parameter.Name} runs with {Short(parameter.BoundValue!)}. Another statement in the plan was compiled with a different value.");
+            }
+        }
+        if (ValuesThatDifferFromCompiled(selections.SelectMany(s => s.Declared)) is { } compiled)
+            lines.Add(compiled);
+        return lines.Count == 0 ? null : string.Join("\n", lines.Distinct());
+    }
+
+    private static string NoRecordedValue(List<string> names) =>
+        $"The plan has no value for {string.Join(", ", names)} in a statement that reads {(names.Count == 1 ? "it" : "them")}. The value comes from another statement and can be wrong.";
+
+    internal static string Short(string value)
+    {
+        var line = CommentSafe(value);
+        return line.Length <= 60 ? line : line[..60] + "...";
+    }
+
+    /// <summary>Which value each parameter runs with when it was compiled with another one, or null when none was.</summary>
+    private static string? ValuesThatDifferFromCompiled(IEnumerable<QueryParameter> declared)
+    {
+        const int shown = 5;
+        var lines = declared
+            .Where(p => !string.IsNullOrEmpty(p.CompiledValue) && p.CompiledValue != p.BoundValue && IsSafeLiteral(p.BoundValue!))
+            .Select(p => $"{p.Name} runs with {Short(p.BoundValue!)}, the value of the recorded run. The plan was compiled with {Short(p.CompiledValue!)}.")
+            .Distinct()
+            .ToList();
+        if (lines.Count > shown)
+            lines = [.. lines.Take(shown), $"{lines.Count - shown} more parameters also run with the value of the recorded run."];
+        return lines.Count == 0 ? null : string.Join("\n", lines);
     }
 
     /// <summary>Which of the plan's parameters the wrapper declares for a query text.</summary>
-    private sealed record ParameterSelection(
+    /// <param name="ConflictingNames">Left out, because the statements give them different types.</param>
+    /// <param name="DifferingValueNames">Declared, but the statements have different values for them.</param>
+    /// <param name="UnrecordedNames">Declared with another statement's value, because one that reads them has none.</param>
+    internal sealed record ParameterSelection(
         string Query,
         List<string> ExternalNames,
-        List<QueryParameter> Valid,
         List<QueryParameter> Declared,
         List<string> ConflictingNames,
-        List<string> DifferingValueNames);
+        List<string> DifferingValueNames,
+        List<string> UnrecordedNames);
 
-    private static ParameterSelection SelectParameters(string queryText, List<QueryParameter> parameters)
+    /// <summary>The text without the declaration list in front of it and without a PLAN PER VALUE hint.</summary>
+    private static string CleanQuery(string queryText, bool keepLines)
+    {
+        var text = queryText.Trim();
+        var body = StripParameterPrefix(text);
+        if (keepLines)
+            body = string.Concat(text[..^body.Length].Where(c => c is '\r' or '\n')) + body;
+        return PlanPerValueHint.Remove(body, keepLines);
+    }
+
+    private static bool IsValid(QueryParameter parameter) =>
+        IsValidParameterName(parameter.Name) && IsValidDataType(parameter.DataType);
+
+    /// <summary>For one batch: a name that it declares is not declared in the next.</summary>
+    private static ParameterSelection SelectParameters(
+        string queryText, IReadOnlyList<QueryParameter> parameters, bool keepLines = false)
     {
         /* Plan XML is untrusted input: names, types, and compiled values come straight
            off ParameterList attributes. Drop parameters whose name or type isn't a
            plausible T-SQL token before anything is interpolated — the name lands in
            the warning comment and the sp_executesql assignment list. */
         var validParameters = parameters
-            .Where(p => IsValidParameterName(p.Name) && IsValidDataType(p.DataType))
+            .Where(IsValid)
             .ToList();
 
         /* A parameter is declared by the wrapper only when the text uses its name and does not
            declare it (#829). The plan also lists a batch's own local variables, and the @0 and
            @1 that simple parameterization made up for literal text. */
-        var cleanedQuery = PlanPerValueHint.Remove(StripParameterPrefix(queryText.Trim()));
+        var cleanedQuery = CleanQuery(queryText, keepLines);
         var externalNames = ExternalVariables.Find(cleanedQuery);
         var wanted = new HashSet<string>(externalNames, StringComparer.OrdinalIgnoreCase);
 
@@ -266,18 +435,25 @@ public static class ReproScriptBuilder
             .ToList();
 
         /* Statements recompiled at different times can carry different compiled values for
-           the same parameter, and some carry none. Use the first value that can go into
-           the script as it is, and say so when the statements disagree. */
-        var safeParameters = declarableGroups
-            .Select(g => g.FirstOrDefault(p => !string.IsNullOrEmpty(p.CompiledValue) && IsSafeLiteral(p.CompiledValue)) ?? g.First())
+           the same parameter, and some carry none. A statement that did not run has no runtime
+           value, so one that ran goes first. Use the first value that can go into the script as
+           it is, and say so when the statements disagree. */
+        var candidateGroups = declarableGroups
+            .Select(g => g.Any(p => !string.IsNullOrEmpty(p.RuntimeValue))
+                ? g.Where(p => !string.IsNullOrEmpty(p.RuntimeValue)).ToList()
+                : g.ToList())
             .ToList();
-        var differingValueNames = declarableGroups
-            .Where(g => g.Select(p => p.CompiledValue).Where(v => !string.IsNullOrEmpty(v)).Distinct(StringComparer.Ordinal).Count() > 1)
-            .Select(g => g.Key)
+        var safeParameters = candidateGroups
+            .Select(g => g.Find(p => !string.IsNullOrEmpty(p.BoundValue) && IsSafeLiteral(p.BoundValue)) ?? g[0])
+            .ToList();
+        var differingValueNames = candidateGroups
+            .Where(g => g.Select(p => p.BoundValue).Where(v => !string.IsNullOrEmpty(v)).Distinct(StringComparer.Ordinal).Count() > 1)
+            .Select(g => g[0].Name)
             .ToList();
 
         return new ParameterSelection(
-            cleanedQuery, externalNames, validParameters, safeParameters, conflictingNames, differingValueNames);
+            cleanedQuery, externalNames, safeParameters, conflictingNames, differingValueNames,
+            safeParameters.Where(p => p.StandsInForUnrecorded && !string.IsNullOrEmpty(p.BoundValue)).Select(p => p.Name).ToList());
     }
 
     /// <summary>
@@ -294,7 +470,7 @@ public static class ReproScriptBuilder
 
         /* The tokenizer keeps the commas and parentheses inside a bracketed or quoted name, a string
            or a comment from being read as the list's own. */
-        var tokens = new TSql160Parser(initialQuotedIdentifiers: true)
+        var tokens = new TSql170Parser(initialQuotedIdentifiers: true)
             .GetTokenStream(new StringReader(text), out _);
         var depth = 0;
         string? name = null;
@@ -378,27 +554,30 @@ public static class ReproScriptBuilder
     /// <summary>
     /// The <c>sp_executesql</c> call for a query and its parameters. Values that aren't a single
     /// self-contained literal are emitted as ? so a crafted plan can't splice statements into the
-    /// generated batch.
+    /// generated batch. A comment names the compiled value where the recorded execution had another one.
     /// </summary>
     private static string BuildWrapper(string query, List<QueryParameter> parameters)
     {
         /* Build parameter declaration and value assignment */
         var paramDecl = string.Join(", ", parameters.Select(p => $"{p.Name} {p.DataType}"));
-        var paramValues = parameters.Select(p =>
+        var paramValues = parameters.Select((p, i) =>
         {
             /* Use ? for missing or unsafe values so query can't accidentally run
                with wrong data */
-            var value = string.IsNullOrEmpty(p.CompiledValue) || !IsSafeLiteral(p.CompiledValue)
+            var value = string.IsNullOrEmpty(p.BoundValue) || !IsSafeLiteral(p.BoundValue)
                 ? "?"
-                : p.CompiledValue;
-            return $"    {p.Name} = {value}";
+                : ParameterSubstitution.KeepBackslashBreaks(ParameterSubstitution.LanguageSafe(p.BoundValue, p.DataType));
+            var compiled = string.IsNullOrEmpty(p.CompiledValue) || p.CompiledValue == p.BoundValue
+                ? ""
+                : $" /* compiled value: {CommentSafe(ParameterSubstitution.LanguageSafe(p.CompiledValue, p.DataType))} */";
+            return $"    {p.Name} = {value}{(i < parameters.Count - 1 ? "," : ";")}{compiled}";
         });
 
         var sb = new StringBuilder();
         sb.AppendLine("EXECUTE sys.sp_executesql");
         sb.AppendLine($"    N'{EscapeSqlString(query)}',");
         sb.AppendLine($"    N'{EscapeSqlString(paramDecl)}',");
-        sb.Append(string.Join("," + Environment.NewLine, paramValues) + ";");
+        sb.Append(string.Join(Environment.NewLine, paramValues));
         return sb.ToString();
     }
 
@@ -458,7 +637,7 @@ public static class ReproScriptBuilder
     }
 
     /// <summary>
-    /// Extracts parameter names, data types, and compiled values from plan XML.
+    /// Extracts parameter names, data types, and compiled and runtime values from plan XML.
     /// Parses the ParameterList/ColumnReference elements in the showplan XML namespace.
     /// </summary>
     public static List<QueryParameter> ExtractParametersFromPlan(string planXml)
@@ -478,25 +657,18 @@ public static class ReproScriptBuilder
             {
                 var name = elem.Attribute("Column")?.Value;
                 var dataType = elem.Attribute("ParameterDataType")?.Value;
-                var compiledValue = elem.Attribute("ParameterCompiledValue")?.Value;
 
                 if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(dataType))
                 {
                     continue;
                 }
 
-                /* Strip surrounding parentheses from compiled values: (42) → 42 */
-                if (!string.IsNullOrEmpty(compiledValue))
-                {
-                    compiledValue = StripParentheses(compiledValue);
-                    compiledValue = StripGuidWrapper(compiledValue);
-                }
-
                 parameters.Add(new QueryParameter
                 {
                     Name = name,
                     DataType = dataType,
-                    CompiledValue = compiledValue
+                    CompiledValue = Unwrap(elem.Attribute("ParameterCompiledValue")?.Value),
+                    RuntimeValue = Unwrap(elem.Attribute("ParameterRuntimeValue")?.Value)
                 });
             }
         }
@@ -566,8 +738,21 @@ public static class ReproScriptBuilder
         return bodyStart <= 0 ? queryText : queryText[bodyStart..].TrimStart();
     }
 
+    /// <summary>A parsed plan's parameter as a script uses it.</summary>
+    internal static QueryParameter FromPlan(PlanParameter parameter) => new()
+    {
+        Name = parameter.Name,
+        DataType = parameter.DataType,
+        CompiledValue = Unwrap(parameter.CompiledValue),
+        RuntimeValue = Unwrap(parameter.RuntimeValue)
+    };
+
+    /// <summary>A plan's value without the parentheses and GUID notation around it: (42) is 42.</summary>
+    private static string? Unwrap(string? value) =>
+        string.IsNullOrEmpty(value) ? value : StripGuidWrapper(StripParentheses(value));
+
     /// <summary>
-    /// Strips surrounding parentheses from a compiled value.
+    /// Strips surrounding parentheses from a value.
     /// Example: "(42)" → "42", "((1))" → "(1)"
     /// </summary>
     private static string StripParentheses(string value)
@@ -593,11 +778,12 @@ public static class ReproScriptBuilder
     }
 
     /// <summary>
-    /// Escapes single quotes in SQL strings for use inside N'...' literals.
+    /// Escapes text for use inside an N'...' literal: quotes, and a backslash before a line break,
+    /// which would otherwise join a comment's next line, such as a WHERE, to the comment.
     /// </summary>
     private static string EscapeSqlString(string value)
     {
-        return value.Replace("'", "''");
+        return ParameterSubstitution.KeepBackslashBreaks(value.Replace("'", "''"));
     }
 
     /// <summary>
@@ -656,4 +842,13 @@ public class QueryParameter
     public string Name { get; set; } = "";
     public string DataType { get; set; } = "";
     public string? CompiledValue { get; set; }
+
+    /// <summary>The value the recorded execution passed. Only an actual plan has one.</summary>
+    public string? RuntimeValue { get; set; }
+
+    /// <summary>Whether another statement of the batch reads the name and the plan has no value for it there.</summary>
+    internal bool StandsInForUnrecorded { get; set; }
+
+    /// <summary>The value a repro runs with: the recorded execution's, or the compiled one without it.</summary>
+    internal string? BoundValue => string.IsNullOrEmpty(RuntimeValue) ? CompiledValue : RuntimeValue;
 }

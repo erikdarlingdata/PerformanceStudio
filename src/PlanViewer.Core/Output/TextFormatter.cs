@@ -45,7 +45,8 @@ public static class TextFormatter
 
         writer.WriteLine("=== Summary ===");
         writer.WriteLine($"Statements: {result.Summary.TotalStatements}");
-        writer.WriteLine($"Warnings: {result.Summary.TotalWarnings} ({result.Summary.CriticalWarnings} critical)");
+        var info = result.Summary.InfoFindings > 0 ? $", {result.Summary.InfoFindings} info" : "";
+        writer.WriteLine($"Warnings: {result.Summary.TotalWarnings} ({result.Summary.CriticalWarnings} critical){info}");
         if (result.Summary.SuppressedWarnings > 0)
             writer.WriteLine($"Suppressed warnings: {result.Summary.SuppressedWarnings}");
         writer.WriteLine($"Missing indexes: {result.Summary.MissingIndexes}");
@@ -89,12 +90,12 @@ public static class TextFormatter
             {
                 var pctUsed = stmt.MemoryGrant.GrantedKB > 0
                     ? (double)stmt.MemoryGrant.MaxUsedKB / stmt.MemoryGrant.GrantedKB * 100 : 0;
-                var pctContext = "";
-                if (result.ServerContext?.MaxServerMemoryMB > 0)
-                {
-                    var grantedMB = stmt.MemoryGrant.GrantedKB / 1024.0;
-                    pctContext = string.Create(provider, $", {grantedMB / result.ServerContext.MaxServerMemoryMB * 100:N1}% of max server memory");
-                }
+                var share = result.ServerContext is { } server
+                    ? MetricFormatter.FormatGrantShare(
+                        stmt.MemoryGrant.GrantedKB, server.MaxServerMemoryMB ?? 0, server.PhysicalMemoryMB,
+                        server.IsAzure, provider)
+                    : null;
+                var pctContext = share == null ? "" : $", {share}";
                 writer.WriteLine(string.Create(provider, $"Memory grant: {FormatMemoryGrantKB(stmt.MemoryGrant.GrantedKB, provider)} granted, {FormatMemoryGrantKB(stmt.MemoryGrant.MaxUsedKB, provider)} used ({pctUsed:N0}% utilized{pctContext})"));
             }
 
@@ -114,7 +115,6 @@ public static class TextFormatter
                 {
                     writer.WriteLine("Expensive operators:");
                     var totalCpu = stmt.QueryTime?.CpuTimeMs > 0 ? stmt.QueryTime.CpuTimeMs : 0;
-                    var totalElapsed = stmt.QueryTime?.ElapsedTimeMs ?? 0;
                     foreach (var (n, ownCpu, ownElapsed) in topNodes)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
@@ -133,10 +133,7 @@ public static class TextFormatter
                             timeParts.Add(string.Create(provider, $"{ownCpu:N0}ms CPU{cpuPct}"));
                         }
                         if (ownElapsed > 0)
-                        {
-                            var elPct = totalElapsed > 0 ? string.Create(provider, $" ({ownElapsed * 100.0 / totalElapsed:N0}%)") : "";
-                            timeParts.Add(string.Create(provider, $"{ownElapsed:N0}ms elapsed{elPct}"));
-                        }
+                            timeParts.Add(string.Create(provider, $"{ownElapsed:N0}ms elapsed{ElapsedShare(ownElapsed, stmt.QueryTime, provider)}"));
                         if (timeParts.Count > 0)
                             writer.WriteLine($"    {string.Join(", ", timeParts)}");
 
@@ -147,6 +144,14 @@ public static class TextFormatter
                             details.Add(string.Create(provider, $"{n.ActualLogicalReads:N0} logical reads"));
                         if (n.ActualPhysicalReads > 0)
                             details.Add(string.Create(provider, $"{n.ActualPhysicalReads:N0} physical reads"));
+                        if (n.ActualReadAheads > 0)
+                            details.Add(string.Create(provider, $"{n.ActualReadAheads:N0} read-ahead reads"));
+                        if (n.ActualLobLogicalReads > 0)
+                            details.Add(string.Create(provider, $"{n.ActualLobLogicalReads:N0} LOB logical reads"));
+                        if (n.ActualLobPhysicalReads > 0)
+                            details.Add(string.Create(provider, $"{n.ActualLobPhysicalReads:N0} LOB physical reads"));
+                        if (n.ActualLobReadAheads > 0)
+                            details.Add(string.Create(provider, $"{n.ActualLobReadAheads:N0} LOB read-ahead reads"));
                         if (details.Count > 0)
                             writer.WriteLine($"    {string.Join(", ", details)}");
                     }
@@ -180,8 +185,10 @@ public static class TextFormatter
                 foreach (var p in stmt.Parameters)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var sniff = p.SniffingIssue ? " [SNIFFING]" : "";
-                    writer.WriteLine($"  {p.Name} {p.DataType} = {ParameterValue(p)}{sniff}");
+                    var sniff = !p.SniffingIssue ? "" : p.SniffingDoubt == null ? " [SNIFFING]" : " [POSSIBLE SNIFFING]";
+                    writer.WriteLine($"  {p.Name} {p.DataType} = {p.ValueText}{sniff}");
+                    if (p.SniffingDoubt != null)
+                        writer.WriteLine($"  -> {p.SniffingDoubt}");
                 }
             }
 
@@ -189,10 +196,7 @@ public static class TextFormatter
             {
                 writer.WriteLine();
                 writer.WriteLine("Plan warnings:");
-                var hasDetailedMemoryGrant = stmt.Warnings.Any(w =>
-                    w.Type == "Excessive Memory Grant" || w.Type == "Large Memory Grant");
-                var sortedWarnings = stmt.Warnings
-                    .Where(w => !(w.Type == "Memory Grant" && hasDetailedMemoryGrant))
+                var sortedWarnings = stmt.WarningsToList()
                     .OrderByDescending(w => w.MaxBenefitPercent ?? -1)
                     .ThenBy(w => w.Severity switch { "Critical" => 0, "Warning" => 1, _ => 2 })
                     .ThenBy(w => w.Type);
@@ -238,19 +242,6 @@ public static class TextFormatter
         }
     }
 
-    /// <summary>
-    /// Both values when the plan has both and they differ, otherwise the one it has. A local variable
-    /// has no compiled value, so an actual plan shows its runtime value. "?" when it has neither.
-    /// </summary>
-    private static string ParameterValue(ParameterResult p)
-    {
-        var compiled = string.IsNullOrEmpty(p.CompiledValue) ? null : p.CompiledValue;
-        var runtime = string.IsNullOrEmpty(p.RuntimeValue) ? null : p.RuntimeValue;
-        if (compiled != null && runtime != null && compiled != runtime)
-            return $"compiled {compiled}, runtime {runtime}";
-        return compiled ?? runtime ?? "?";
-    }
-
     private static void WriteServerContext(
         ServerContextResult ctx,
         TextWriter writer,
@@ -261,23 +252,15 @@ public static class TextFormatter
         writer.WriteLine("=== Server Context ===");
 
         // Server line: name + edition + version
-        var editionShort = ctx.Edition;
-        if (editionShort != null)
-        {
-            // Trim " (64-bit)" suffix if present
-            var parenIdx = editionShort.IndexOf(" (64-bit)");
-            if (parenIdx > 0) editionShort = editionShort[..parenIdx];
-        }
+        var edition = ctx.EditionLabel();
 
         var versionParts = new List<string>();
         if (ctx.ProductVersion != null) versionParts.Add(ctx.ProductVersion);
         if (ctx.ProductLevel != null && ctx.ProductLevel != "RTM") versionParts.Add(ctx.ProductLevel);
         var versionStr = versionParts.Count > 0 ? $", {string.Join(" ", versionParts)}" : "";
 
-        if (ctx.IsAzure)
-            writer.WriteLine($"  Server: {ctx.ServerName} (Azure SQL{versionStr})");
-        else if (editionShort != null)
-            writer.WriteLine($"  Server: {ctx.ServerName} ({editionShort}{versionStr})");
+        if (edition != null)
+            writer.WriteLine($"  Server: {ctx.ServerName} ({edition}{versionStr})");
         else
             writer.WriteLine($"  Server: {ctx.ServerName}");
 
@@ -288,9 +271,14 @@ public static class TextFormatter
             writer.WriteLine($"  Hardware: {ctx.HardwareNote}");
 
         // Instance settings
-        writer.WriteLine(string.Create(provider, $"  MAXDOP: {ctx.MaxDop}  |  Cost threshold: {ctx.CostThresholdForParallelism}  |  Max memory: {ctx.MaxServerMemoryMB:N0} MB"));
+        if (ctx.SettingsNote != null)
+            writer.WriteLine($"  Instance settings: {ctx.SettingsNote}");
+        else
+            writer.WriteLine(string.Create(provider, $"  MAXDOP: {ctx.MaxDop}  |  Cost threshold: {ctx.CostThresholdForParallelism}  |  Max memory: {ctx.MaxServerMemoryMB:N0} MB"));
 
         // Database
+        if (ctx.DatabaseNote != null)
+            writer.WriteLine($"  Database: {ctx.DatabaseNote}");
         if (ctx.Database != null)
         {
             var db = ctx.Database;
@@ -325,20 +313,23 @@ public static class TextFormatter
                     writer.WriteLine($"    {n}");
                 }
             }
+        }
 
-            if (db.NonDefaultScopedConfigs.Count > 0)
+        // Scoped configs: inside the database's facts, or beside the note that says there are none
+        var scopedConfigs = ctx.Database?.NonDefaultScopedConfigs ?? ctx.NonDefaultScopedConfigs;
+        var scopedConfigsNote = ctx.Database?.ScopedConfigsNote ?? ctx.ScopedConfigsNote;
+        if (scopedConfigs is { Count: > 0 })
+        {
+            writer.WriteLine("  Non-default scoped configs:");
+            foreach (var sc in scopedConfigs)
             {
-                writer.WriteLine("  Non-default scoped configs:");
-                foreach (var sc in db.NonDefaultScopedConfigs)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    writer.WriteLine($"    {sc.Describe()}");
-                }
+                cancellationToken.ThrowIfCancellationRequested();
+                writer.WriteLine($"    {sc.Describe()}");
             }
-            else if (db.ScopedConfigsNote != null)
-            {
-                writer.WriteLine($"  Database scoped configs: {db.ScopedConfigsNote}");
-            }
+        }
+        else if (scopedConfigsNote != null)
+        {
+            writer.WriteLine($"  Database scoped configs: {scopedConfigsNote}");
         }
 
         writer.WriteLine();
@@ -444,8 +435,8 @@ public static class TextFormatter
     /// <summary>
     /// Formats a memory value given in KB to a human-readable string.
     /// Under 1,024 KB: show KB (e.g., "512 KB").
-    /// 1,024 KB to 1,048,576 KB: show MB with 1 decimal (e.g., "533.3 MB").
-    /// Over 1,048,576 KB: show GB with 2 decimals (e.g., "2.14 GB").
+    /// 1,024 KB to 1,048,524 KB: show MB with 1 decimal (e.g., "533.3 MB").
+    /// From 1,048,525 KB: show GB with 2 decimals (e.g., "2.14 GB").
     /// </summary>
     public static string FormatMemoryGrantKB(long kb, IFormatProvider? provider = null)
     {
@@ -456,7 +447,8 @@ public static class TextFormatter
 
         if (kb < 1024)
             return kb.ToString("N0", provider) + " KB";
-        if (kb < 1024 * 1024)
+        // From 1,048,525 KB one decimal of a megabyte rounds to "1,024.0", so those are a gigabyte.
+        if (kb < 1_048_525)
             return (kb / 1024.0).ToString("N1", provider) + " MB";
         return (kb / (1024.0 * 1024.0)).ToString("N2", provider) + " GB";
     }
@@ -493,6 +485,21 @@ public static class TextFormatter
     /// <summary>A suppression reason sits inside a finding's first line, so it stays on it.</summary>
     private static string OneLine(string text) =>
         string.Join(' ', text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+
+    /// <summary>
+    /// An operator's own elapsed time as a share of the time waited, as " (93%)", or
+    /// " (90% of the 27,819ms waited)" when that is not the elapsed time. The findings use the same
+    /// base and the same words. Empty when the statement has no elapsed time.
+    /// </summary>
+    internal static string ElapsedShare(long ownElapsedMs, QueryTimeResult? time, IFormatProvider provider)
+    {
+        if (time is not { ElapsedTimeMs: > 0 })
+            return "";
+
+        var waitedMs = time.WaitedMs ?? time.ElapsedTimeMs;
+        var shareBase = PlanAnalyzer.ShareBase(waitedMs, time.ElapsedTimeMs, "", provider);
+        return string.Create(provider, $" ({ownElapsedMs * 100.0 / waitedMs:N0}%{(shareBase == "" ? "" : " " + shareBase)})");
+    }
 
     private static void CollectNodeTimings(
         OperatorResult node,

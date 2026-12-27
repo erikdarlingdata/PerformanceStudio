@@ -44,7 +44,7 @@ public class PlanAnalysisCountParityTests
     {
         // A Filter over a scan that read one page in 50 ms: the impact line counts the read as one.
         var scan = new PlanNode { NodeId = 1, PhysicalOp = "Index Scan", LogicalOp = "Index Scan", HasActualStats = true, EstimateRows = 10, ActualRows = 10, ActualExecutions = 1, ActualLogicalReads = 1, ActualElapsedMs = 50 };
-        var filter = new PlanNode { NodeId = 0, PhysicalOp = "Filter", LogicalOp = "Filter", HasActualStats = true, EstimateRows = 5, ActualRows = 5, ActualExecutions = 1, Predicate = "[t].[c]=(1)" };
+        var filter = new PlanNode { NodeId = 0, PhysicalOp = "Filter", LogicalOp = "Filter", HasActualStats = true, EstimateRows = 5, ActualRows = 4, ActualExecutions = 1, Predicate = "[t].[c]=(1)" };
         filter.Children.Add(scan);
         scan.Parent = filter;
 
@@ -96,11 +96,14 @@ public class PlanAnalysisCountParityTests
     {
         var stmt = Statement();
         stmt.CompileCPUMs = 1_500;
+        stmt.CompileTimeMs = 2_500;
+        stmt.RetrievedFromCache = false;
 
         var warnings = OnAGermanDesktop(() => Analyze(stmt));
         var compile = Assert.Single(warnings, w => w.WarningType == "High Compile CPU");
 
-        Assert.StartsWith("Query took 1,500ms of CPU just to compile a plan", compile.Message, StringComparison.Ordinal);
+        Assert.Contains("1,500ms", compile.Message, StringComparison.Ordinal);
+        Assert.Contains("2,500ms", compile.Message, StringComparison.Ordinal);
     }
 
     [Fact]

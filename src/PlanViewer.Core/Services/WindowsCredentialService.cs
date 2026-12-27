@@ -9,6 +9,15 @@ public class WindowsCredentialService : ICredentialService
 {
     private const string Prefix = "planview:";
 
+    private readonly Func<IEnumerable<(string ApplicationName, string? UserName)>> _entries;
+
+    public WindowsCredentialService() =>
+        _entries = () => CredentialManager.EnumerateCredentials().Select(c => (c.ApplicationName, c.UserName));
+
+    /// <summary>For tests: <paramref name="entries"/> answers in place of the Credential Manager's list.</summary>
+    internal WindowsCredentialService(Func<IEnumerable<(string ApplicationName, string? UserName)>> entries) =>
+        _entries = entries;
+
     public bool SaveCredential(string serverId, string username, string password)
     {
         try
@@ -52,13 +61,15 @@ public class WindowsCredentialService : ICredentialService
     }
 
     /// <summary>
-    /// Enumerates all planview credentials in the Windows Credential Manager.
+    /// The server logins planview has in the Windows Credential Manager. The app's proxy login is
+    /// not a server, so it is left out.
     /// </summary>
     public IReadOnlyList<(string ServerName, string Username)> ListAll()
     {
-        return CredentialManager.EnumerateCredentials()
+        return _entries()
             .Where(c => c.ApplicationName.StartsWith(Prefix, StringComparison.Ordinal))
-            .Select(c => (c.ApplicationName[Prefix.Length..], c.UserName ?? ""))
+            .Select(c => (ServerName: c.ApplicationName[Prefix.Length..], Username: c.UserName ?? ""))
+            .Where(c => !CredentialServiceFactory.IsProxyId(c.ServerName))
             .ToList();
     }
 }

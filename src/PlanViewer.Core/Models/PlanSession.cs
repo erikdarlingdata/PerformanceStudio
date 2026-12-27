@@ -41,35 +41,51 @@ public sealed class PlanSession
     public string? RawPlanXml { get; init; }
     public string? DatabaseName { get; init; }
     public string? QueryText { get; init; }
+
+    /// <summary>The note and each batch's values, when <see cref="QueryText"/> was rebuilt from another plan's
+    /// statements for a run. Null for any other text.</summary>
+    public PlanQueryText? RunText { get; init; }
+
     /// <summary>The server the plan came from, by name only, or null when unknown.</summary>
     public string? ConnectionInfo { get; init; }
 
     /// <summary>
     /// The database the plan was captured in, when that is not already <see cref="DatabaseName"/>.
-    /// Kept apart because a repro script takes the plan's own database before this one.
+    /// A repro script and the plan list take it before a name read from the plan.
     /// </summary>
     public string? OriginDatabase { get; init; }
 
     /// <summary>
-    /// The database the plan list names. It follows the repro script's choice: <see cref="DatabaseName"/>,
-    /// else the one the plan's object references name. A plan that names none has
-    /// <see cref="OriginDatabase"/>, and one that names several has none, as its script does.
+    /// Whether the plan was captured on a server that cannot <c>USE</c> another database, which a
+    /// repro script has to know. Null for a plan from no server. It is read when the script is
+    /// asked for, on whatever thread asks, because the server's facts can arrive after the plan.
+    /// </summary>
+    public Func<bool>? CapturedOnAzureSqlDatabase { get; init; }
+
+    /// <summary>
+    /// Reads the facts of the server the plan came from, for a session without an
+    /// <see cref="Analysis"/>. It is read when a report is asked for, on whatever thread asks,
+    /// because the facts can arrive after the plan.
+    /// </summary>
+    public Func<ServerMetadata?>? ServerFacts { get; init; }
+
+    /// <summary>
+    /// The database the plan list names, for the whole plan: <see cref="DatabaseName"/>, else
+    /// <see cref="OriginDatabase"/>, else the one its statements' object references name, those inside
+    /// a function included. Null when those name none or several. The repro script reads them for each
+    /// statement on its own and leaves the statements inside a function out.
     /// </summary>
     internal string? ListedDatabase
     {
         get
         {
-            if (DatabaseName is not null)
-                return DatabaseName;
+            if ((DatabaseName ?? OriginDatabase) is { } capturedIn)
+                return capturedIn;
 
-            /* Parsed once: the plan XML does not change. */
+            /* Kept, because the plan XML does not change. Two calls at the same time can both parse
+               it. They get the same names, so it does not matter whose are kept. */
             var named = _namedDatabases ??= PlanDatabase.Names(RawPlanXml ?? Plan.RawXml);
-            return named.Count switch
-            {
-                0 => OriginDatabase,
-                1 => named[0],
-                _ => null,
-            };
+            return named.Count == 1 ? named[0] : null;
         }
     }
 

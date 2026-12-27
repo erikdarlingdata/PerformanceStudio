@@ -63,7 +63,7 @@ public class SpoolIndexAndParserNameTests
             Col("a") + Col("b") + Col("c"),
             Scan(2));
 
-        Assert.Equal("CREATE INDEX [b_a] ON [dbo].[t] ([b], [a]) INCLUDE ([c]);", Suggestion(spool));
+        Assert.Equal("CREATE INDEX [b_a] ON [db].[dbo].[t] ([b], [a]) INCLUDE ([c]);", Suggestion(spool));
     }
 
     [Fact]
@@ -74,7 +74,7 @@ public class SpoolIndexAndParserNameTests
             "",
             Scan(2));
 
-        Assert.Equal("CREATE INDEX [b_a] ON [dbo].[t] ([b], [a]);", Suggestion(spool));
+        Assert.Equal("CREATE INDEX [b_a] ON [db].[dbo].[t] ([b], [a]);", Suggestion(spool));
     }
 
     [Fact]
@@ -86,7 +86,7 @@ public class SpoolIndexAndParserNameTests
             Scan(2, "Order", "my schema"));
 
         Assert.Equal(
-            "CREATE INDEX [Order Date] ON [my schema].[Order] ([Order Date]) INCLUDE ([a]]b]);",
+            "CREATE INDEX [Order Date] ON [db].[my schema].[Order] ([Order Date]) INCLUDE ([a]]b]);",
             Suggestion(spool));
     }
 
@@ -100,7 +100,7 @@ public class SpoolIndexAndParserNameTests
             Col("b") + Expr,
             RelOp(2, "Compute Scalar", "Compute Scalar", "", $"<ComputeScalar>{Scan(3)}</ComputeScalar>"));
 
-        Assert.Equal("CREATE INDEX [a] ON [dbo].[t] ([a]) INCLUDE ([b]);", Suggestion(spool));
+        Assert.Equal("CREATE INDEX [a] ON [db].[dbo].[t] ([a]) INCLUDE ([b]);", Suggestion(spool));
     }
 
     [Fact]
@@ -117,7 +117,7 @@ public class SpoolIndexAndParserNameTests
             Col("b"),
             RelOp(2, "Nested Loops", "Inner Join", "", $"<NestedLoops Optimized=\"0\">{seek}{lookup}</NestedLoops>"));
 
-        Assert.Equal("CREATE INDEX [a] ON [dbo].[t] ([a]) INCLUDE ([b]);", Suggestion(spool));
+        Assert.Equal("CREATE INDEX [a] ON [db].[dbo].[t] ([a]) INCLUDE ([b]);", Suggestion(spool));
     }
 
     [Fact]
@@ -145,13 +145,21 @@ public class SpoolIndexAndParserNameTests
     }
 
     [Theory]
-    [InlineData("@t", "dbo")]
+    [InlineData("@t", "")]
     [InlineData("sysschobjs", "sys")]
     public void TableThatCannotTakeAnIndex_SuggestsNothing(string table, string schema)
     {
         var spool = Spool(Seek("Prefix", Col("a", table, schema)), "", Scan(2, table, schema));
 
         Assert.Null(Suggestion(spool));
+    }
+
+    [Fact]
+    public void ATableWhoseNameStartsWithAtSign_IsSuggestedAnIndex()
+    {
+        var spool = Spool(Seek("Prefix", Col("a", "@t")), "", Scan(2, "@t"));
+
+        Assert.Contains("[dbo].[@t]", Suggestion(spool));
     }
 
     [Fact]
@@ -179,7 +187,7 @@ public class SpoolIndexAndParserNameTests
         var plan = PlanTestHelper.LoadAndAnalyze("eager_index_spool_plan.sqlplan");
         var warning = Assert.Single(PlanTestHelper.WarningsOfType(plan, "Eager Index Spool"));
 
-        Assert.EndsWith("CREATE INDEX [UserId] ON [dbo].[Badges] ([UserId]) INCLUDE ([Name]);", warning.Message);
+        Assert.EndsWith("CREATE INDEX [UserId] ON [StackOverflow2013].[dbo].[Badges] ([UserId]) INCLUDE ([Name]);", warning.Message);
     }
 
     // ---------------------------------------------------------------

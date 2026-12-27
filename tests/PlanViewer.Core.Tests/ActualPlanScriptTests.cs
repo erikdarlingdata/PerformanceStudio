@@ -6,7 +6,7 @@ using PlanViewer.Core.Services;
 namespace PlanViewer.Core.Tests;
 
 /// <summary>
-/// #829: what Get Actual Plan and the repro script send has to run wherever the typed script runs.
+/// #829: what Run Repro and the repro script send has to run wherever the typed script runs.
 /// </summary>
 public class ActualPlanScriptTests
 {
@@ -54,7 +54,7 @@ public class ActualPlanScriptTests
     [InlineData("SELECT '@1', [@1] FROM dbo.T -- @1\n/* @1 /* @1 */ */")]
     /* An argument name of EXEC names the procedure's parameter. */
     [InlineData("EXEC dbo.p @1 = 5")]
-    [InlineData("EXECUTE @rc = dbo.p 2, @1 = 5")]
+    [InlineData("DECLARE @rc int; EXECUTE @rc = dbo.p 2, @1 = 5")]
     [InlineData("dbo.p @1 = 5")]
     /* A module's parameters are its own. */
     [InlineData("CREATE PROCEDURE dbo.p @1 int AS SELECT @1")]
@@ -115,7 +115,7 @@ public class ActualPlanScriptTests
     [Fact]
     public async Task ACaptureReadsNoValueThatCannotBePlanXml()
     {
-        const string plan = "<ShowPlanXML />";
+        const string plan = "<ShowPlanXML><RunTimeInformation /></ShowPlanXML>";
         using var reader = new ResultSets(
             ("decimal", null), ("test.sys.geography", null), ("test.sys.hierarchyid", null),
             ("xml", plan), ("nvarchar", "data"), ("ntext", plan));
@@ -126,9 +126,27 @@ public class ActualPlanScriptTests
         Assert.Equal(new[] { plan, plan }, captured);
     }
 
+    [Fact]
+    public async Task ACaptureDoesNotTakeAQuerysOwnShowplanColumnForAPlan()
+    {
+        const string plan = "<ShowPlanXML><RunTimeInformation /></ShowPlanXML>";
+        using var reader = new ResultSets(("xml", "<ShowPlanXML own=\"1\" />"), ("xml", plan))
+        {
+            names = ["query_plan", ActualPlanExecutor.PlanColumnName]
+        };
+        var captured = new List<string>();
+
+        await ActualPlanExecutor.ReadResultSetsAsync(reader, captured, TestContext.Current.CancellationToken);
+
+        Assert.Equal(new[] { plan }, captured);
+    }
+
     /// <summary>One column and one row per result set. A null value throws when read.</summary>
     private sealed class ResultSets(params (string Type, string? Value)[] sets) : DbDataReader
     {
+        /* The column names, when they are not the plan column's. */
+        public string[]? names;
+
         private int _set;
         private bool _read;
 
@@ -171,7 +189,7 @@ public class ActualPlanScriptTests
         public override short GetInt16(int ordinal) => throw new NotSupportedException();
         public override int GetInt32(int ordinal) => throw new NotSupportedException();
         public override long GetInt64(int ordinal) => throw new NotSupportedException();
-        public override string GetName(int ordinal) => throw new NotSupportedException();
+        public override string GetName(int ordinal) => names?[_set] ?? ActualPlanExecutor.PlanColumnName;
         public override int GetOrdinal(string name) => throw new NotSupportedException();
         public override string GetString(int ordinal) => throw new NotSupportedException();
         public override int GetValues(object[] values) => throw new NotSupportedException();

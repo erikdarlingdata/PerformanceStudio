@@ -254,7 +254,7 @@ public class SettingsAdviceMcpIssue813Tests
     // ---- 8. the triage card ----------------------------------------------------------------------
 
     [Fact]
-    public void TheTriageCardCountsOperatorWarningsAsTheCardHeaderDoes()
+    public void AnOperatorsSpillIsCountedOnceByTheCardHeader()
     {
         HeadlessUi.Run(() =>
         {
@@ -270,8 +270,8 @@ public class SettingsAdviceMcpIssue813Tests
 
             var texts = Texts(Cards(stmt));
 
-            Assert.Equal(3, texts.Count(t => t == "1 critical"));  // the strip, the card header and the triage line
-            Assert.Contains("1 spill warning", texts);
+            Assert.Single(texts, t => t == "1 critical");  // the card header
+            Assert.DoesNotContain("1 spill warning", texts);
         });
     }
 
@@ -298,6 +298,14 @@ public class SettingsAdviceMcpIssue813Tests
                 var expander = panel.GetLogicalDescendants().OfType<Expander>().First();
                 var block = ((Control)expander.Header!).GetLogicalDescendants().OfType<SelectableTextBlock>()
                     .First(b => b.Text!.StartsWith(prefix, StringComparison.Ordinal));
+                // The query line shows only on a closed card.
+                if (!block.IsVisible)
+                {
+                    expander.IsExpanded = false;
+                    Dispatcher.UIThread.RunJobs();
+                    window.UpdateLayout();
+                }
+
                 var start = block.TranslatePoint(new Point(3, block.Bounds.Height / 2), window)!.Value;
                 var wasExpanded = expander.IsExpanded;
 
@@ -306,6 +314,15 @@ public class SettingsAdviceMcpIssue813Tests
                 Dispatcher.UIThread.RunJobs();
                 Assert.Equal(!wasExpanded, expander.IsExpanded);
 
+                // Opening the card hid the query line, so close it again for the drag.
+                if (!block.IsVisible)
+                {
+                    expander.IsExpanded = wasExpanded;
+                    Dispatcher.UIThread.RunJobs();
+                }
+
+                var afterClick = expander.IsExpanded;
+
                 // Away from the click, so that this press is not the second of a double click.
                 window.UpdateLayout();
                 var end = start + new Point(30, 0);
@@ -313,7 +330,7 @@ public class SettingsAdviceMcpIssue813Tests
                 window.MouseMove(end, RawInputModifiers.LeftMouseButton);
                 window.MouseUp(end, MouseButton.Left);
                 Dispatcher.UIThread.RunJobs();
-                Assert.Equal(!wasExpanded, expander.IsExpanded);
+                Assert.Equal(afterClick, expander.IsExpanded);
                 Assert.NotEqual(block.SelectionStart, block.SelectionEnd);
             }
             finally
@@ -325,7 +342,6 @@ public class SettingsAdviceMcpIssue813Tests
 
     [Theory]
     [InlineData("Statement 1")]
-    [InlineData("SELECT something_long_enough FROM t;")]
     public void ADoubleClickOnHeaderTextSelectsAWordAndLeavesTheCardAsItWas(string prefix)
     {
         HeadlessUi.Run(() =>

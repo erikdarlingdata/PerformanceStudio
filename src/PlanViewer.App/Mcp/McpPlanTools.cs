@@ -1,9 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.IO;
 using System.Linq;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
@@ -23,11 +21,14 @@ public sealed class McpPlanTools
 {
     [McpServerTool(Name = "list_plans")]
     [Description("Lists all execution plans currently loaded in the application. Returns session IDs, labels, " +
-        "statement counts, warning counts, and source type (file, pasted, estimated, executed or query-store). " +
+        "statement counts, warning counts (critical and warning findings, not info findings), and source type " +
+        "(file, pasted, estimated, executed or query-store). " +
         "Label is the name the app's Compare Plans picker shows. server is where the plan came from, null when unknown. " +
-        "database is the one get_repro_script puts in its USE statement: a Query Store plan's own, else the one the " +
-        "plan's object references name. When the plan names none it is the database the plan was run in. It is null " +
-        "when unknown, or when the plan names several. Use this first to discover available plans.")]
+        "database is for the whole plan: a Query Store plan's own, else the one its statements name. " +
+        "When they name none, it is the database the plan was run in. " +
+        "It is null when unknown, or when they name several. Statements inside a function count too. " +
+        "get_repro_script chooses the database for each statement on its own. " +
+        "Use this first to discover available plans.")]
     public static string ListPlans(PlanSessionManager sessionManager)
     {
         var sessions = sessionManager.GetAllSessions();
@@ -69,7 +70,7 @@ public sealed class McpPlanTools
         "the rows; null when table_rows is null), last_update (server local time) and sampling_percent as of compile; " +
         "statistics_status says recorded, not_in_plan or no_query_plan. " +
         "This is the primary tool for understanding plan quality. Use list_plans first to get session_id values.")]
-    public static async Task<string> AnalyzePlan(
+    public static Task<string> AnalyzePlan(
         PlanSessionManager sessionManager,
         PlanOperations operations,
         [Description("The session_id from list_plans.")] string session_id,
@@ -77,22 +78,13 @@ public sealed class McpPlanTools
     {
         var session = sessionManager.GetSession(session_id);
         if (session == null)
-            return SessionNotFound(sessionManager, session_id);
+            return Task.FromResult(SessionNotFound(sessionManager, session_id));
 
         try
         {
             using var queryScope = operations.AcquireQueryScope(cancellationToken);
             var result = operations.GetAnalysisForRequest(session, cancellationToken);
-            await using var output = new MemoryStream();
-            await JsonSerializer.SerializeAsync(
-                output,
-                result,
-                McpHelpers.JsonOptions,
-                cancellationToken).ConfigureAwait(false);
-            return Encoding.UTF8.GetString(
-                output.GetBuffer(),
-                0,
-                checked((int)output.Length));
+            return Task.FromResult(AnalysisJson.Serialize(result, McpHelpers.JsonOptions, cancellationToken));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -100,7 +92,7 @@ public sealed class McpPlanTools
         }
         catch (Exception ex)
         {
-            return McpHelpers.FormatError("analyze_plan", ex);
+            return Task.FromResult(McpHelpers.FormatError("analyze_plan", ex));
         }
     }
 
@@ -162,7 +154,7 @@ public sealed class McpPlanTools
                 severity,
                 includeOperatorWarnings: true,
                 validateSeverity: false);
-            if (result.WarningCount == 0)
+            if (result.Warnings.Count == 0)
             {
                 return severity != null
                     ? $"No {severity} warnings found in this plan."
@@ -174,6 +166,9 @@ public sealed class McpPlanTools
                 {
                     warning_count = result.WarningCount,
                     returned_warning_count = result.ReturnedWarningCount,
+                    info_count = result.InfoCount,
+                    returned_info_count = result.ReturnedInfoCount,
+                    suppressed_count = result.SuppressedCount,
                     truncated = result.Truncated,
                     warnings = result.Warnings
                 },
@@ -214,7 +209,8 @@ public sealed class McpPlanTools
 
     [McpServerTool(Name = "get_plan_parameters")]
     [Description("Returns parameter details from a loaded plan including names, data types, " +
-        "compiled values, and runtime values. Highlights parameter sniffing when compiled and runtime values differ.")]
+        "compiled values, and runtime values. Highlights parameter sniffing when compiled and runtime values differ, " +
+        "unless an OPTIMIZE FOR hint in the query gave the compiled value.")]
     public static string GetPlanParameters(
         PlanSessionManager sessionManager,
         [Description("The session_id from list_plans.")] string session_id)
@@ -234,14 +230,14 @@ public sealed class McpPlanTools
                     data_type = parameter.DataType,
                     compiled_value = parameter.CompiledValue,
                     runtime_value = parameter.RuntimeValue,
-                    sniffing_mismatch = parameter.CompiledValue != null && parameter.RuntimeValue != null
-                        && parameter.CompiledValue != parameter.RuntimeValue
+                    sniffing_mismatch = parameter.SniffingIssue,
+                    sniffing_doubt = parameter.SniffingDoubt
                 })
             })
             .ToList();
 
         if (statements.Count == 0)
-            return "No parameters found in this plan (ad-hoc query or local variables only).";
+            return "No parameters found in this plan (it has none, or the plan does not record them, as with local variables or parameter sniffing off).";
 
         return JsonSerializer.Serialize(new { statements }, McpHelpers.JsonOptions);
     }
@@ -324,6 +320,9 @@ public sealed class McpPlanTools
             var resultA = GetAnalysisSnapshot(sessionA);
             var resultB = GetAnalysisSnapshot(sessionB);
             var labels = PlanSessionManager.ReadLabels([sessionA, sessionB]);
+            // Two plans can have one name. The session ids are what the caller knows them by.
+            if (labels[0] == labels[1] && session_id_a != session_id_b)
+                labels = [$"{labels[0]} ({session_id_a})", $"{labels[1]} ({session_id_b})"];
             return ComparisonFormatter.Compare(resultA, resultB, labels[0], labels[1]);
         }
         catch (Exception ex)
@@ -365,46 +364,48 @@ public sealed class McpPlanTools
             var planXml = GetRawPlanXml(session);
             var (statements, total) = ReproStatements.Read(planXml);
 
-            if (statementNumber < 1 || statementNumber > Math.Max(statements.Count, 1))
+            if (statementNumber is not null && statements.Count == 0)
+                return "No statement in this plan has a query plan. Omit statement for the whole query text.";
+
+            if (statementNumber < 1 || statementNumber > statements.Count)
                 return $"statement must be from 1 to {statements.Count}: that is how many statements in this plan have a query plan.";
 
             var count = $"-- This plan has {total} statements, {statements.Count} with a query plan.";
 
-            /* One statement to script, or a tab's own query text, which holds them all. */
-            if (statements.Count <= 1 || (statementNumber is null && session.QueryText is not null))
+            /* The tab's own query text, which holds every statement. It is the text of the only
+               statement too, and the plan can have that one cut off. */
+            if (session.QueryText is not null && (statementNumber is null || total == 1))
             {
-                var statement = GetAnalysisSnapshot(session).Statements
-                    .FirstOrDefault(candidate => candidate.OperatorTree is not null);
-
-                if (statement is null)
-                    return "No executable statement found in this plan.";
-
-                /* #482: the parameterized form on purpose. ReproScriptBuilder wraps this body in
-                   sp_executesql with a parameter list read out of the same plan, so a body that already
-                   has the literals inlined would declare parameters that appear nowhere in it — and the
-                   plan it produced would be the constant-folded one, not the parameterized compile the
-                   repro script exists to reproduce. Falls through to StatementText, which is the same
-                   string whenever nothing was substituted. */
-                var queryText = session.QueryText
-                    ?? statement.ParameterizedStatementText
-                    ?? statement.StatementText
-                    ?? "";
-
-                var script = BuildScript(session, queryText, planXml, clock);
+                var script = BuildScript(session, session.QueryText, planXml, clock, session.RunText?.Warnings,
+                    batchValues: session.RunText?.Values);
                 return total <= 1
                     ? script
-                    : $"{count} The script is for {(session.QueryText is null ? "the one with a query plan" : "the whole query text")}.{Environment.NewLine}{script}";
+                    : $"{count} The script is for the whole query text.{Environment.NewLine}{script}";
+            }
+
+            if (statements.Count == 0)
+                return "No executable statement found in this plan.";
+
+            /* #482: the text as the plan has it, with its parameter names. ReproScriptBuilder wraps it in
+               sp_executesql with a parameter list read out of the same plan, so a text with the values
+               in it would declare parameters that it does not use. */
+            if (statements.Count == 1)
+            {
+                var script = BuildScript(session, statements[0], clock);
+                return total <= 1
+                    ? script
+                    : $"{count} The script is for the one with a query plan.{Environment.NewLine}{script}";
             }
 
             if (statementNumber is int picked)
             {
                 var one = statements[picked - 1];
                 return $"{count} This is statement {picked} of those.{Environment.NewLine}" +
-                    BuildScript(session, one.Text, one.PlanXml, clock);
+                    BuildScript(session, one, clock);
             }
 
             /* Each script in its own batch: they can declare the same names. */
-            var scripts = statements.Select(one => BuildScript(session, one.Text, one.PlanXml, clock));
+            var scripts = statements.Select(one => BuildScript(session, one, clock));
             return $"{count} A script for each follows, one batch each. Pass statement to get one.{Environment.NewLine}" +
                 string.Join($"GO{Environment.NewLine}{Environment.NewLine}", scripts);
         }
@@ -414,17 +415,28 @@ public sealed class McpPlanTools
         }
     }
 
-    /* A Query Store session knows its database. Otherwise the plan's object references say it. */
-    private static string BuildScript(PlanSession session, string queryText, string? planXml, TimeProvider clock)
+    /* The capture started in OriginDatabase. A USE in the batch, or a procedure of another database,
+       can have moved a statement away from it. */
+    private static string BuildScript(PlanSession session, ReproStatement statement, TimeProvider clock) =>
+        BuildScript(session, statement.Text, statement.PlanXml, clock, statement.Note,
+            keepsOrigin: !statement.InModule && !PlanDatabase.ChangesDatabase(session.QueryText));
+
+    private static string BuildScript(PlanSession session, string queryText, string? planXml, TimeProvider clock,
+        string? textNote = null, bool keepsOrigin = true,
+        IReadOnlyList<IReadOnlyList<QueryParameter>>? batchValues = null)
     {
-        var (planDatabase, databaseNote) = PlanDatabase.Find(planXml);
+        var database = PlanDatabase.Choose(
+            session.DatabaseName ?? (keepsOrigin ? session.OriginDatabase : null), planXml, queryText);
         return ReproScriptBuilder.BuildReproScript(
-            queryText, session.DatabaseName ?? planDatabase, planXml, null,
-            clock: clock, databaseNote: databaseNote);
+            queryText, database.Name, planXml, null,
+            isAzureSqlDb: session.CapturedOnAzureSqlDatabase?.Invoke() ?? false,
+            clock: clock, databaseNote: database.Note, textNote: textNote,
+            batchValues: batchValues);
     }
 
     private static AnalysisResult GetAnalysisSnapshot(PlanSession session) =>
-        session.Analysis ?? ResultMapper.Map(session.Plan, session.Source, capturedQueryText: session.QueryText);
+        session.Analysis ?? ResultMapper.Map(
+            session.Plan, session.Source, session.ServerFacts?.Invoke(), session.QueryText);
 
     private static string? GetRawPlanXml(PlanSession session) =>
         session.RawPlanXml ?? session.Plan.RawXml;

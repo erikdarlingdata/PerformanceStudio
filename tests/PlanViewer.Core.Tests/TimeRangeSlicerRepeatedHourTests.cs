@@ -99,7 +99,7 @@ public class TimeRangeSlicerRepeatedHourTests
 
     /// <summary>
     /// A slicer in Server mode with a range selected and the custom range popup open. The function
-    /// passed on clicks Apply and gives the range that click raised.
+    /// passed on clicks Set Time Range and gives the range that click raised.
     /// </summary>
     private static void WithPopup(int from, int to,
         Action<TimeRangeSlicerControl, Func<TimeRangeChangedEventArgs>> act)

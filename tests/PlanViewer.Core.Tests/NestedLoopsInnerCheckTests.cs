@@ -122,6 +122,21 @@ public sealed class NestedLoopsInnerCheckTests
         Assert.Empty(Rule40(plan));
     }
 
+    // An outer side with no rows never runs the inner side, so there is nothing to compare. A join
+    // whose rebinds and rewinds add up past the largest double made that 0 x infinity, which is NaN:
+    // the rule did not return and warned with "ratio NaN" (#992).
+    [Fact]
+    public void SkipsAnOuterSideWithNoRowsWhenTheJoinsExecutionsOverflow()
+    {
+        var plan = Variant(
+            (Outer5 + " EstimateRows=\"2\"", Outer5 + " EstimateRows=\"0\""),
+            (Join3NoRebinds.Old, Join3NoRebinds.Old.Replace(
+                "EstimateRebinds=\"99\" EstimateRewinds=\"0\"",
+                "EstimateRebinds=\"1e308\" EstimateRewinds=\"1e308\"")));
+
+        Assert.Empty(Rule40(plan));
+    }
+
     [Fact]
     public void OuterWithNoReboundsOfItsOwnUsesTheJoinsExecutions()
     {

@@ -1,5 +1,6 @@
 using System.Threading;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
@@ -12,7 +13,7 @@ namespace PlanViewer.App.Helpers;
 /// What a tab shows while a query runs to capture its plan: a progress bar, a status line and a
 /// Cancel button. If the run fails, the status line is where the error is reported.
 ///
-/// <para>Every capture path builds it here: the query session's Execute and Get Actual Plan, and
+/// <para>Every capture path builds it here: the query session's Execute and Run Repro, and
 /// Run Repro on a plan opened from a file. Those used to be three hand-copied panels. #448 fixed the
 /// two in the query session and the third kept its old label, so a SQL error from Run Repro on a
 /// plan file was still cut off at the edge of the panel (#625). With one builder, a fix to how a
@@ -128,6 +129,8 @@ internal sealed class CaptureProgressPanel
             Children = { Panel },
             Tag = this // see From
         };
+        // A screen reader says the name of what takes the focus, and a panel has none of its own.
+        AutomationProperties.SetName(Root, "Plan capture");
         /* This run's own source, not whatever run its host thinks is current. The handler outlives
            the run: a failed capture leaves this panel on screen, still focusable, and Escape pressed
            on it later must not reach past it and cancel a newer run. */

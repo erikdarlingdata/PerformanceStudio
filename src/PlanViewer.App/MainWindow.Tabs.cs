@@ -8,14 +8,17 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using PlanViewer.App.Controls;
 using PlanViewer.App.Helpers;
 using PlanViewer.App.Mcp;
@@ -90,7 +93,9 @@ public partial class MainWindow : Window
 
         var tab = new TabItem { Header = header, Content = content };
         closeBtn.Tag = tab;
+        AutomationProperties.SetName(closeBtn, "Close tab");
         closeBtn.Click += CloseTab_Click;
+        var nameTab = TabNames.Follow(tab, headerText, () => HasUnsavedChanges(tab));
 
         /* #462: the modified marker. Only query sessions have a dirty state, and the button
            has to re-decide on pointer-over as well as on edits, because hovering is what turns
@@ -104,7 +109,13 @@ public partial class MainWindow : Window
                here, this is the one subscription that lands on an object that can outlive the
                tab, so it is the one detach has to be able to undo — see _tabDirtyGlyphUnhooks.
                The pointer handlers below live and die with the button itself. */
-            EventHandler refreshOnDirtyChange = (_, _) => RefreshCloseGlyph();
+            EventHandler refreshOnDirtyChange = (_, _) =>
+            {
+                // Read once: it compares the whole text, and this runs on every key press.
+                var dirty = querySession.IsDirty;
+                closeBtn.Content = CloseButtonGlyph(dirty, closeBtn.IsPointerOver);
+                nameTab(dirty);
+            };
             querySession.DirtyStateChanged += refreshOnDirtyChange;
             _tabDirtyGlyphUnhooks.Add(tab, () => querySession.DirtyStateChanged -= refreshOnDirtyChange);
 
@@ -126,6 +137,8 @@ public partial class MainWindow : Window
                File actions, and it cannot find the window by looking: a tab that opens behind
                the selected one is never realised, so there is no tree to walk up. */
             querySession.SetOwningWindow(this);
+            // Kept when the session moves into a window of its own.
+            querySession.OpenInNewSession = OpenStatementInNewSession;
         }
 
         // Middle-click to close
@@ -188,10 +201,69 @@ public partial class MainWindow : Window
         return tab;
     }
 
+    /// <summary>
+    /// A switch of the window's tabs ends with the focus in the tab's content, not on its header
+    /// and not nowhere (#954). Arrow keys along the headers keep it on the headers.
+    /// </summary>
+    private void KeepFocusInTheFrontTab()
+    {
+        // The click that selects a tab, or clicks the one in front, leaves the focus on its header.
+        MainTabControl.AddHandler(PointerReleasedEvent, (_, e) =>
+        {
+            if (e.InitialPressMouseButton != MouseButton.Left)
+                return;
+
+            /* Only a header counts as that click. The empty part of the strip, its scroll bar and
+               the content come through here too, and a user walking the headers with the keys is
+               left there by those. */
+            var onAHeader = (e.Source as Visual)?.GetSelfAndVisualAncestors()
+                .OfType<TabItem>().Any(tab => MainTabControl.Items.Contains(tab)) == true;
+            Dispatcher.UIThread.Post(() => FocusFrontTab(clicked: onAHeader), DispatcherPriority.Loaded);
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+
+        // Ctrl+Tab, and a closed tab: what had the focus has left the screen.
+        MainTabControl.SelectionChanged += (_, e) =>
+        {
+            if (ReferenceEquals(e.Source, MainTabControl))
+                Dispatcher.UIThread.Post(() => FocusFrontTab(clicked: false), DispatcherPriority.Loaded);
+        };
+    }
+
+    private void FocusFrontTab(bool clicked)
+    {
+        if (!IsActive || FocusReturn.DialogUp(this)
+            || MainTabControl.SelectedItem is not TabItem { Content: Control content })
+            return;
+
+        // A click inside the content lands on something else, and is left there.
+        var onHeader = FocusManager?.GetFocusedElement() is TabItem tab && MainTabControl.Items.Contains(tab);
+        if (onHeader ? clicked || !FocusReturn.OnWalkedTab(this) : FocusReturn.IsNowhere(this))
+            FocusReturn.FocusContent(content);
+    }
+
     private void CloseTab_Click(object? sender, RoutedEventArgs e)
     {
-        if (sender is Button btn && btn.Tag is TabItem tab)
-            _ = TryCloseTabAsync(tab);
+        if (sender is not Button { Tag: TabItem tab })
+            return;
+
+        /* A question comes first, and the dialog that asks it gives the focus back to what had it,
+           which after a click is this button: typing goes nowhere there, and Space asks again. So
+           the tab being asked about gets the focus before the question does (#991). */
+        if (HasUnsavedChanges(tab))
+        {
+            MainTabControl.SelectedItem = tab;
+            MainTabControl.UpdateLayout();
+            FocusFrontContent();
+        }
+
+        _ = TryCloseTabAsync(tab);
+    }
+
+    /// <summary>Gives the focus to what the front tab holds.</summary>
+    private void FocusFrontContent()
+    {
+        if (MainTabControl.SelectedItem is TabItem { Content: Control content })
+            FocusReturn.FocusContent(content);
     }
 
     /// <summary>
@@ -204,7 +276,7 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// Opens a tab that shows a progress panel for a run that will fill it in later, and selects it.
-    /// The run is remembered against the panel, so closing the tab cancels it: a Get Actual Plan
+    /// The run is remembered against the panel, so closing the tab cancels it: a Run Repro
     /// against a server runs with no timeout, and used to keep running there for a tab nobody
     /// could see.
     /// </summary>
@@ -254,7 +326,7 @@ public partial class MainWindow : Window
     /// loads, and only <see cref="PlanViewerControl.Clear"/> takes it back out. Closing a tab used
     /// to remove the tab and nothing else, so the plan stayed in memory and in the MCP
     /// <c>list_plans</c> answer until the app exited. It reads the content as it is at close time,
-    /// so a "Get Actual Plan" tab that started as a spinner is released as the plan viewer that
+    /// so a "Run Repro" tab that started as a spinner is released as the plan viewer that
     /// replaced it.</para>
     ///
     /// <para>Not called on detach or re-dock. There the content moves to another home and is
@@ -276,7 +348,7 @@ public partial class MainWindow : Window
             // that carries the advice toolbar.
             case DockPanel dock:
                 foreach (var viewer in dock.Children.OfType<PlanViewerControl>())
-                    viewer.Clear();
+                    viewer.ReleaseOnClose();
                 break;
         }
     }
@@ -380,9 +452,19 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// What the session-restore list records for a tab's content: the file path when there
-    /// is one, else the <c>scratch:&lt;guid&gt;</c> entry for a scratch session whose
-    /// content has actually been persisted (#496), else nothing. Layered ON TOP of
+    /// What marks a session-restore entry as a query on a file whose name does not say so. A start
+    /// tells a query from a plan by ".sql", so query.txt listed by its path alone came back as a
+    /// plan that is not valid XML, and its tab was lost. An older version finds no file by this
+    /// entry and skips it, as it does with <c>scratch:</c> and <c>plan:</c>. It also writes its list
+    /// without the entry, so upgrading again does not bring the tab back.
+    /// </summary>
+    internal const string QueryEntryPrefix = "query:";
+
+    /// <summary>
+    /// What the session-restore list records for a tab's content: the <c>scratch:&lt;guid&gt;</c>
+    /// entry for a query session with a persisted buffer (#496; with a file behind it, the
+    /// buffer is of its unsaved edits, #925), else the file path, else the <c>plan:&lt;guid&gt;</c>
+    /// entry of a kept pasted plan (#925), else nothing. Layered ON TOP of
     /// <see cref="GetContentFilePath"/> rather than folded into it, because that method
     /// also answers Copy Path — and a scratch buffer id is precisely not a path anyone
     /// should be handed to paste somewhere.
@@ -394,12 +476,19 @@ public partial class MainWindow : Window
     /// </summary>
     private static string? GetContentSessionEntry(Control? content)
     {
+        if (content is QuerySessionControl { ScratchBufferId: { } id })
+            return ScratchBufferStore.EntryFor(id);
+
         var path = GetContentFilePath(content);
         if (path != null)
-            return path;
+            return content is QuerySessionControl && !IsSqlPath(path) ? QueryEntryPrefix + path : path;
 
-        if (content is QuerySessionControl { SourceFilePath: null, ScratchBufferId: { } id })
-            return ScratchBufferStore.EntryFor(id);
+        if (content is DockPanel dock
+            && dock.Children.OfType<PlanViewerControl>().FirstOrDefault()
+                is { PastedPlanId: { } planId, IsPastedPlanOnDisk: true })
+        {
+            return PastedPlanStore.EntryFor(planId);
+        }
 
         return null;
     }
@@ -417,6 +506,7 @@ public partial class MainWindow : Window
 
         // Hide the text, show the textbox
         headerText.IsVisible = false;
+        AutomationProperties.SetName(textBox, "Tab name");
         header.Children.Insert(0, textBox);
         textBox.Focus();
         textBox.SelectAll();
@@ -447,6 +537,8 @@ public partial class MainWindow : Window
                     textBox.Text = headerText.Text; // revert
                 CommitRename();
                 ke.Handled = true;
+                // The box took the focus with it (#991).
+                FocusFrontContent();
             }
         };
 
@@ -454,23 +546,25 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Gets query text from a PlanViewerControl — uses QueryText if set,
-    /// otherwise concatenates StatementText from all parsed statements.
+    /// A new query tab holding <paramref name="statement"/>, connected as <paramref name="from"/> is,
+    /// for a session whose editor holds a file.
     /// </summary>
-    private static string GetQueryTextFromPlan(PlanViewerControl viewer)
+    private void OpenStatementInNewSession(QuerySessionControl from, string statement)
     {
-        if (!string.IsNullOrEmpty(viewer.QueryText))
-            return viewer.QueryText;
+        var fromItsOwnWindow = _detachedTabContents.Contains(from);
 
-        if (viewer.CurrentPlan == null)
-            return "";
+        _queryCounter++;
+        var session = new QuerySessionControl(_credentialService, _connectionStore);
+        session.QueryEditor.Text = statement;
+        var tab = CreateTab($"Query {_queryCounter}", session);
+        MainTabControl.Items.Add(tab);
+        MainTabControl.SelectedItem = tab;
+        UpdateEmptyOverlay();
+        session.ConnectAs(from);
 
-        var statements = viewer.CurrentPlan.Batches
-            .SelectMany(b => b.Statements)
-            .Select(s => s.StatementText)
-            .Where(t => !string.IsNullOrEmpty(t));
-
-        return string.Join(Environment.NewLine, statements);
+        // The new tab is in this window, which may be behind the one that asked.
+        if (fromItsOwnWindow)
+            SurfaceWindow();
     }
 
     /// <summary>
@@ -543,10 +637,10 @@ public partial class MainWindow : Window
             {
                 ForgetDetachedTabContent(c);
 
-                /* #496: a detached scratch window ACTUALLY closing is the session leaving
-                   the app by the user's hand — the detached twin of TryCloseTabAsync's
-                   drop. This callback never runs on redock (the helper's redocked latch
-                   returns first), so a redocked scratch keeps its buffer.
+                /* #496: a detached window ACTUALLY closing is its content leaving the app by
+                   the user's hand — the detached twin of TryCloseTabAsync's drop, for a
+                   query's buffer and a pasted plan alike. This callback never runs on redock
+                   (the helper's redocked latch returns first), so redocked content keeps both.
 
                    Gated off during shutdown's force-close (#496 review, third finding):
                    the walk's prompts are modal only to their own window, so the user can
@@ -557,20 +651,27 @@ public partial class MainWindow : Window
                    final write has already made every keep-or-drop decision, and skipping
                    here loses nothing: OnClosed's flush sheds clean sessions' stale buffers
                    itself. */
-                if (!IsShuttingDown && c is QuerySessionControl { SourceFilePath: null } scratchSession)
-                    DropScratchBuffer(scratchSession);
+                if (!IsShuttingDown)
+                    DropKeptContent(c);
 
                 /* The detached twin of TryCloseTabAsync's release: this window closing is the
                    content leaving the app, so its plans have to come off the MCP session list
                    too. Not during shutdown, when the process is about to take everything with it
                    and the windows are being force-closed around a main window that is going away. */
                 if (!IsShuttingDown)
+                {
+                    // The text of the advice is still worth reading, so it stays open.
+                    if (c.FindLogicalAncestorOfType<Window>() is { } closing)
+                        Services.AdviceWindowHelper.MoveAdviceWindows(closing, this);
                     ReleaseTabContent(c);
+                }
 
                 if (c is QueryStoreHistoryControl hc)
                     hc.CancelFetch();
             },
-            closeGuard: DetachedQueryCloseGuard);
+            closeGuard: DetachedQueryCloseGuard,
+            // Advice asked for in a detached window is owned by it, and would close with it.
+            onRedocking: window => Services.AdviceWindowHelper.MoveAdviceWindows(window, this));
 
         RememberDetachedTabContent(detachedWindow, content);
 
@@ -588,6 +689,7 @@ public partial class MainWindow : Window
             /* Off the tab strip, its empty state has no window to open files into. Redock hands
                it back through CreateTab. */
             detachedSession.SetOwningWindow(null);
+            HandleDetachedQueryKeys(detachedWindow, detachedSession);
         }
         else
         {

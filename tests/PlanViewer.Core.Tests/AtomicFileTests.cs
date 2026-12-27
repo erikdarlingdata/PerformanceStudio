@@ -16,8 +16,15 @@ namespace PlanViewer.Core.Tests;
 /// the rename) writes the exact same bytes File.WriteAllText always did, for a null encoding, an
 /// explicit BOM-emitting one, and a legacy single-byte code page.
 /// </summary>
-public class AtomicFileTests
+public class AtomicFileTests : IDisposable
 {
+    private readonly string _folder = Directory.CreateTempSubdirectory("atomicfiletest-").FullName;
+
+    public void Dispose() => Directory.Delete(_folder, recursive: true);
+
+    /// <summary>The staging files a save left in this test's folder.</summary>
+    private string[] Staged() => Directory.GetFiles(_folder, "performancestudio-save-*");
+
     private const string Contents = "SELECT 1; -- café";
 
     [Fact]
@@ -32,7 +39,7 @@ public class AtomicFileTests
 
             Assert.Equal(File.ReadAllBytes(expectedPath), File.ReadAllBytes(path));
             Assert.NotEqual(0xEF, File.ReadAllBytes(path)[0]); // no BOM
-            Assert.False(File.Exists(path + ".tmp"), "the staging file must not linger");
+            Assert.Empty(Staged());
         }
         finally
         {
@@ -54,7 +61,7 @@ public class AtomicFileTests
             var bytes = File.ReadAllBytes(path);
             Assert.Equal(File.ReadAllBytes(expectedPath), bytes);
             Assert.Equal(new byte[] { 0xEF, 0xBB, 0xBF }, bytes[..3]);
-            Assert.False(File.Exists(path + ".tmp"));
+            Assert.Empty(Staged());
         }
         finally
         {
@@ -80,7 +87,7 @@ public class AtomicFileTests
             File.WriteAllText(expectedPath, Contents, Encoding.Latin1);
 
             Assert.Equal(File.ReadAllBytes(expectedPath), File.ReadAllBytes(path));
-            Assert.False(File.Exists(path + ".tmp"));
+            Assert.Empty(Staged());
         }
         finally
         {
@@ -115,7 +122,6 @@ public class AtomicFileTests
         finally
         {
             File.Delete(path);
-            File.Delete(path + ".tmp");
             File.Delete(expectedPath);
         }
     }
@@ -150,7 +156,7 @@ public class AtomicFileTests
             AtomicFile.WriteAllText(path, Contents);
 
             Assert.Equal(Contents, File.ReadAllText(path));
-            Assert.False(File.Exists(path + ".tmp"));
+            Assert.Empty(Staged());
         }
         finally
         {
@@ -171,13 +177,12 @@ public class AtomicFileTests
         {
             // IOException or UnauthorizedAccessException, depending on the platform.
             Assert.ThrowsAny<Exception>(() => AtomicFile.WriteAllText(path, Contents));
-            Assert.False(File.Exists(path + ".tmp"), "the staged .tmp must be removed after a failed move");
+            Assert.Empty(Staged());
             Assert.True(Directory.Exists(path), "the target must be untouched");
         }
         finally
         {
             Directory.Delete(path);
-            File.Delete(path + ".tmp");
         }
     }
 
@@ -197,42 +202,121 @@ public class AtomicFileTests
         try
         {
             Assert.ThrowsAny<Exception>(() => AtomicFile.WriteAllText(path, Contents));
-            Assert.False(File.Exists(path + ".tmp"), "the staged .tmp must be removed after a failed move");
+            Assert.Empty(Staged());
             Assert.Equal("original", File.ReadAllText(path));
         }
         finally
         {
             File.SetAttributes(path, FileAttributes.Normal);
             File.Delete(path);
-            File.Delete(path + ".tmp");
         }
     }
 
     /// <summary>
-    /// The cleanup removes only a temp this call created. A writer that holds the .tmp open
-    /// makes this call's open fail, and that writer's file is not this call's to delete.
+    /// On Windows a rename needs delete rights, which the owner of the folder has, and not write
+    /// rights on the file. A file the user may only read is refused all the same.
     /// </summary>
     [Fact]
-    public void ATempHeldByAnotherWriterIsNotDeleted()
+    public void AFileTheUserMayOnlyReadIsNotReplaced()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Windows permissions");
+            return;
+        }
+
+        var path = TempPath();
+        File.WriteAllText(path, "original");
+        using var user = System.Security.Principal.WindowsIdentity.GetCurrent();
+        var readOnly = new System.Security.AccessControl.FileSecurity();
+        readOnly.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        readOnly.AddAccessRule(new(user.User!, System.Security.AccessControl.FileSystemRights.Read,
+            System.Security.AccessControl.AccessControlType.Allow));
+        new FileInfo(path).SetAccessControl(readOnly);
+
+        Assert.Throws<UnauthorizedAccessException>(() => AtomicFile.WriteAllText(path, Contents));
+        Assert.Equal("original", File.ReadAllText(path));
+        Assert.Empty(Staged());
+    }
+
+    /// <summary>A file of the user's own named as the old staging file was stays as it is (#1047).</summary>
+    [Fact]
+    public void AUsersOwnTmpFileBesideTheTargetIsKept()
     {
         var path = TempPath();
-        var tmp = path + ".tmp";
-        try
-        {
-            using (var other = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
-            {
-                other.WriteByte(1);
-                other.Flush();
+        var own = path + ".tmp";
+        File.WriteAllText(own, "my backup");
 
-                Assert.ThrowsAny<IOException>(() => AtomicFile.WriteAllText(path, Contents));
-                Assert.True(File.Exists(tmp), "a temp this call did not create must be left alone");
-            }
-        }
-        finally
+        AtomicFile.WriteAllText(path, Contents);
+        Assert.Equal(Contents, File.ReadAllText(path));
+        Assert.Equal("my backup", File.ReadAllText(own));
+
+        // Also when the save fails.
+        var folder = TempPath();
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(folder + ".tmp", "my backup");
+        Assert.ThrowsAny<Exception>(() => AtomicFile.WriteAllText(folder, Contents));
+        Assert.Equal("my backup", File.ReadAllText(folder + ".tmp"));
+        Assert.Empty(Staged());
+    }
+
+    private string Make(string name, int daysOld)
+    {
+        var file = Path.Combine(_folder, name);
+        File.WriteAllText(file, "x");
+        File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddDays(-daysOld));
+        return file;
+    }
+
+    /// <summary>What a crash left in the app's own folders goes a day later, and nothing else does.</summary>
+    [Fact]
+    public void OnlyOldStagingFilesAreDeletedAsStranded()
+    {
+        var stranded = Make($"performancestudio-save-{Guid.NewGuid():N}.tmp", 2);
+        var recent = Make($"performancestudio-save-{Guid.NewGuid():N}.tmp", 0);
+        var other = Make("performancestudio-save-mine.tmp", 2);
+        var settings = Make("appsettings.json", 2);
+
+        var ofAnEarlierRelease = Make("appsettings.json.tmp", 2);
+        var ofTheUser = Make("query.sql.tmp", 2);
+
+        AtomicFile.DeleteStranded(settings);
+
+        Assert.False(File.Exists(stranded));
+        Assert.False(File.Exists(ofAnEarlierRelease));
+        Assert.All(new[] { recent, other, settings, ofTheUser }, file => Assert.True(File.Exists(file)));
+
+        var inUse = Make("appsettings.json.tmp", 0);
+        AtomicFile.DeleteStranded(settings);
+        Assert.True(File.Exists(inUse));
+    }
+
+    /// <summary>One file that cannot be deleted does not keep the others.</summary>
+    [Fact]
+    public void AStuckStagingFileDoesNotStopTheSweep()
+    {
+        var stuck = Make($"performancestudio-save-{new string('0', 32)}.tmp", 2);
+        var stranded = Make($"performancestudio-save-{new string('1', 32)}.tmp", 2);
+        using (new FileStream(stuck, FileMode.Open, FileAccess.Read, FileShare.Read))
+            AtomicFile.DeleteStranded(Path.Combine(_folder, "appsettings.json"));
+
+        Assert.False(File.Exists(stranded));
+    }
+
+    /// <summary>The staging file of a linked settings file is beside the file it links to.</summary>
+    [Fact]
+    public void TheSweepLooksBesideTheFileALinkPointsAt()
+    {
+        InTempFolder(root =>
         {
-            File.Delete(tmp);
-            File.Delete(path);
-        }
+            var stranded = Make($"performancestudio-save-{Guid.NewGuid():N}.tmp", 2);
+            var link = Path.Combine(root, "appsettings.json");
+            CreateLink(link, Make("dotfile.json", 2));
+
+            AtomicFile.DeleteStranded(link);
+
+            Assert.False(File.Exists(stranded));
+        });
     }
 
     /// <summary>Text the encoding refuses fails before any temp file is created.</summary>
@@ -245,12 +329,11 @@ public class AtomicFileTests
         try
         {
             Assert.Throws<EncoderFallbackException>(() => AtomicFile.WriteAllText(path, Contents, strict));
-            Assert.False(File.Exists(path + ".tmp"));
+            Assert.Empty(Staged());
             Assert.False(File.Exists(path));
         }
         finally
         {
-            File.Delete(path + ".tmp");
             File.Delete(path);
         }
     }
@@ -327,6 +410,48 @@ public class AtomicFileTests
         });
     }
 
+    /// <summary>
+    /// The same for a second link, reached through a linked folder that the first one names (#1047).
+    /// </summary>
+    [Fact]
+    public void EveryLinkOfAChainResolvesFromItsOwnRealFolder()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows resolves the final path of an existing file itself.");
+
+        InTempFolder(root =>
+        {
+            var inner = Directory.CreateDirectory(Path.Combine(root, "real", "inner")).FullName;
+            var real = Path.Combine(root, "real", "query.sql");
+            var decoy = Path.Combine(root, "query.sql");
+            File.WriteAllText(real, "original");
+            File.WriteAllText(decoy, "not this one");
+            CreateLink(Path.Combine(inner, "second.sql"), Path.Combine("..", "query.sql"));
+            Directory.CreateSymbolicLink(Path.Combine(root, "shortcut"), inner);
+            var first = Path.Combine(root, "first.sql");
+            CreateLink(first, Path.Combine("shortcut", "second.sql"));
+
+            AtomicFile.WriteAllText(first, Contents);
+
+            Assert.Equal(Contents, File.ReadAllText(real));
+            Assert.Equal("not this one", File.ReadAllText(decoy));
+        });
+    }
+
+    [Fact]
+    public void ALinkThatLoopsIsRefused()
+    {
+        InTempFolder(root =>
+        {
+            var one = Path.Combine(root, "one.sql");
+            var two = Path.Combine(root, "two.sql");
+            CreateLink(one, two);
+            CreateLink(two, one);
+
+            Assert.ThrowsAny<IOException>(() => AtomicFile.WriteAllText(one, Contents));
+            Assert.Equal(2, Directory.GetFileSystemEntries(root).Length);
+        });
+    }
+
     [Fact]
     public void TheFileKeepsItsUnixPermissionBits()
     {
@@ -372,6 +497,6 @@ public class AtomicFileTests
         }
     }
 
-    private static string TempPath() =>
-        Path.Combine(Path.GetTempPath(), $"{Path.GetRandomFileName()}.atomicfiletest");
+    private string TempPath() =>
+        Path.Combine(_folder, $"{Path.GetRandomFileName()}.atomicfiletest");
 }

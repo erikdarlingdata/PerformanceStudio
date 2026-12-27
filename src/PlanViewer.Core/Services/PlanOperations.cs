@@ -322,12 +322,7 @@ public sealed class PlanOperations
             sha256,
             CryptoStreamMode.Read,
             leaveOpen: true);
-        using var reader = new StreamReader(
-            hashingStream,
-            Encoding.UTF8,
-            detectEncodingFromByteOrderMarks: true,
-            bufferSize: 64 * 1024,
-            leaveOpen: true);
+        using var reader = PlanXml.PlanReader(stream, hashingStream, leaveOpen: true);
         var content = new StringBuilder((int)Math.Min(stream.Length, DefaultMaxPlanFileBytes));
         var buffer = ArrayPool<char>.Shared.Rent(64 * 1024);
         try
@@ -383,6 +378,7 @@ public sealed class PlanOperations
             TotalStatements = analysis.Summary.TotalStatements,
             TotalWarnings = analysis.Summary.TotalWarnings,
             CriticalWarnings = analysis.Summary.CriticalWarnings,
+            InfoFindings = analysis.Summary.InfoFindings,
             SuppressedWarnings = analysis.Summary.SuppressedWarnings,
             MissingIndexes = analysis.Summary.MissingIndexes,
             HasActualStats = analysis.Summary.HasActualStats,
@@ -536,6 +532,10 @@ public sealed class PlanOperations
                 OwnCpuMs = item.Node.OwnCpuMs,
                 LogicalReads = item.Node.ActualLogicalReads,
                 PhysicalReads = item.Node.ActualPhysicalReads,
+                ReadAheads = item.Node.ActualReadAheads,
+                LobLogicalReads = item.Node.ActualLobLogicalReads,
+                LobPhysicalReads = item.Node.ActualLobPhysicalReads,
+                LobReadAheads = item.Node.ActualLobReadAheads,
                 ObjectName = useBareObjectNames ? item.Node.BareObjectName : item.Node.ObjectName,
                 Statement = item.Statement
             }).ToList(),
@@ -599,6 +599,10 @@ public sealed class PlanOperations
         var analysis = GetAnalysisCancellable(session, cancellationToken);
         var returnedWarnings = new List<PlanWarningItem>(DefaultMaxWarningResults);
         var totalWarningCount = 0;
+        var totalInfoCount = 0;
+        var totalSuppressedCount = 0;
+        var returnedWarningCount = 0;
+        var returnedInfoCount = 0;
         foreach (var statement in analysis.Statements)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -625,8 +629,11 @@ public sealed class PlanOperations
         {
             SessionId = session.SessionId,
             WarningCount = totalWarningCount,
-            ReturnedWarningCount = returnedWarnings.Count,
-            Truncated = returnedWarnings.Count < totalWarningCount,
+            ReturnedWarningCount = returnedWarningCount,
+            InfoCount = totalInfoCount,
+            ReturnedInfoCount = returnedInfoCount,
+            SuppressedCount = totalSuppressedCount,
+            Truncated = returnedWarnings.Count < totalWarningCount + totalInfoCount + totalSuppressedCount,
             Warnings = returnedWarnings
         };
 
@@ -638,9 +645,25 @@ public sealed class PlanOperations
                 return;
             }
 
-            totalWarningCount++;
-            if (returnedWarnings.Count < DefaultMaxWarningResults)
+            var returned = returnedWarnings.Count < DefaultMaxWarningResults;
+            if (returned)
                 returnedWarnings.Add(ToWarningItem(warning, statementText));
+
+            // Counted as the summary counts them: a suppressed finding is listed, and is neither a warning nor info.
+            if (warning.IsSuppressed)
+            {
+                totalSuppressedCount++;
+            }
+            else if (warning.Severity == "Info")
+            {
+                totalInfoCount++;
+                if (returned) returnedInfoCount++;
+            }
+            else
+            {
+                totalWarningCount++;
+                if (returned) returnedWarningCount++;
+            }
         }
     }
 
@@ -671,7 +694,7 @@ public sealed class PlanOperations
     {
         ArgumentNullException.ThrowIfNull(session);
         return session.Analysis ?? ResultMapper.Map(
-            session.Plan, session.Source, capturedQueryText: session.QueryText);
+            session.Plan, session.Source, session.ServerFacts?.Invoke(), session.QueryText);
     }
 
     private sealed class NoopDisposable : IDisposable
@@ -687,7 +710,7 @@ public sealed class PlanOperations
         PlanSession session,
         CancellationToken cancellationToken) =>
         session.Analysis ?? ResultMapper.MapCancellable(
-            session.Plan, session.Source, metadata: null, session.QueryText, cancellationToken);
+            session.Plan, session.Source, session.ServerFacts?.Invoke(), session.QueryText, cancellationToken);
 
     private static void ValidateComplexity(ParsedPlan plan, CancellationToken cancellationToken)
     {
@@ -779,7 +802,10 @@ public sealed class PlanOperations
         {
             var item = ranked[insertAt];
             var score = rankByActuals ? OwnTimeScore(item.Node) : item.Node.EstimatedCost;
-            if (candidateScore > score)
+            // An own cost is a subtraction, so two equal ones can differ by rounding noise. Equal
+            // costs keep the order they came in, the earlier statement first.
+            if (candidateScore > score &&
+                (rankByActuals || !OperatorCostNote.CostsMatch(candidateScore, score)))
             {
                 break;
             }
@@ -830,7 +856,7 @@ public sealed class PlanOperations
         bool Truncated);
 
     private static string Truncate(string value, int maxLength) =>
-        value.Length <= maxLength ? value : value[..maxLength] + "... (truncated)";
+        value.Length <= maxLength ? value : TextCut.Head(value, maxLength) + "... (truncated)";
 
     private PlanSession GetRequiredSession(string sessionId) =>
         _catalog.GetSession(sessionId)

@@ -2,8 +2,10 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 
 namespace PlanViewer.Ssms
 {
@@ -15,24 +17,23 @@ namespace PlanViewer.Ssms
     internal static class AppLauncher
     {
         private const string ExeName = "PlanViewer.App.exe";
+        // The app's pipe has this name and the desktop session's id. v1.35.0 and older serve the name alone.
         private const string PipeName = "SQLPerformanceStudio_OpenFile";
         private const string RegistryKey = @"SOFTWARE\DarlingData\SQLPerformanceStudio";
         private const string RegistryValue = "InstallPath";
 
         /// <summary>
         /// Saves plan XML to a temp .sqlplan file and returns the path.
-        /// Uses a cryptographically-random suffix so the filename can't be predicted
+        /// Uses a cryptographically random name so the filename can't be predicted
         /// or preempted by another local process (e.g. planting a symlink at the
         /// expected path before the write lands). FileMode.CreateNew refuses to
         /// overwrite a pre-existing file, closing the race further.
         /// </summary>
         public static string SavePlanToTemp(string planXml)
         {
-            SweepOldTempPlans();
+            SweepOldTempPlans(Path.GetTempPath());
 
-            var suffix = Path.GetFileNameWithoutExtension(Path.GetRandomFileName());
-            var fileName = "ssms_plan_" + suffix + ".sqlplan";
-            var tempPath = Path.Combine(Path.GetTempPath(), fileName);
+            var tempPath = Path.Combine(Path.GetTempPath(), HandoffFileName.Create());
             using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             using (var writer = new StreamWriter(fs))
             {
@@ -44,7 +45,9 @@ namespace PlanViewer.Ssms
         /// <summary>
         /// Deletes plan files this extension left in %TEMP% on earlier runs. Each
         /// one holds the query text and any literal parameter values from the plan,
-        /// so they should not accumulate at rest indefinitely.
+        /// so they should not accumulate at rest indefinitely. Only a name the extension
+        /// writes now counts: a user can type the names that earlier releases wrote, and a plan
+        /// the user saved there is not ours to delete.
         ///
         /// Swept on the way in rather than deleted after launch: the file is handed
         /// to another process to open, so removing it immediately would race the
@@ -52,16 +55,16 @@ namespace PlanViewer.Ssms
         /// Best-effort throughout - a file we cannot delete (still open, denied)
         /// must never break opening a plan.
         /// </summary>
-        private static void SweepOldTempPlans()
+        internal static void SweepOldTempPlans(string folder)
         {
             try
             {
                 var cutoff = DateTime.UtcNow.AddHours(-1);
-                foreach (var path in Directory.GetFiles(Path.GetTempPath(), "ssms_plan_*.sqlplan"))
+                foreach (var path in Directory.GetFiles(folder, HandoffFileName.SearchPattern))
                 {
                     try
                     {
-                        if (File.GetLastWriteTimeUtc(path) < cutoff)
+                        if (HandoffFileName.IsMatch(path) && File.GetLastWriteTimeUtc(path) < cutoff)
                             File.Delete(path);
                     }
                     catch
@@ -105,15 +108,32 @@ namespace PlanViewer.Ssms
 
         /// <summary>
         /// Tries to send a file path to an already-running instance via named pipe.
-        /// Returns true if the message was delivered.
+        /// Returns true if the message was delivered. Only an app in this desktop session gets it.
         /// </summary>
-        private static bool TrySendToRunningInstance(string filePath)
+        internal static bool TrySendToRunningInstance(
+            string filePath, string pipeName = PipeName, int? desktopSession = null)
+        {
+            int session;
+            using (var process = Process.GetCurrentProcess())
+                session = desktopSession ?? process.SessionId;
+
+            // The second wait is short, because an app that runs has answered or is there by now.
+            return TrySend(filePath, pipeName + "_" + session, 1000, session)
+                || TrySend(filePath, pipeName, 100, session);
+        }
+
+        private static bool TrySend(string filePath, string pipeName, int timeoutMilliseconds, int session)
         {
             try
             {
-                using (var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out))
+                using (var client = new NamedPipeClientStream(".", pipeName, PipeDirection.Out))
                 {
-                    client.Connect(1000); // 1 second timeout
+                    client.Connect(timeoutMilliseconds);
+
+                    // The older name is shared by every session on the machine.
+                    if (!GetNamedPipeServerSessionId(client.SafePipeHandle, out var serverSession)
+                        || serverSession != (uint)session)
+                        return false;
 
                     // A pipe of this name that another account created first must not get
                     // the path. Returning false launches the app instead.
@@ -134,6 +154,10 @@ namespace PlanViewer.Ssms
                 return false;
             }
         }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetNamedPipeServerSessionId(SafePipeHandle pipe, out uint sessionId);
 
         /// <summary>
         /// True when the pipe's owner is this user. The app creates its pipe with .NET's
@@ -263,26 +287,47 @@ namespace PlanViewer.Ssms
         /// <summary>
         /// Shows a file picker so the user can locate the app manually.
         /// Saves the chosen path to the registry for next time.
-        /// Returns the exe path, or null if the user cancelled.
+        /// Returns the exe path, or null if the user cancelled or chose another file.
         /// </summary>
         public static string BrowseForApp()
         {
             using (var dialog = new System.Windows.Forms.OpenFileDialog())
             {
                 dialog.Title = "Locate Performance Studio";
-                dialog.Filter = "Performance Studio|PlanViewer.App.exe|All executables|*.exe";
+                dialog.Filter = "Performance Studio|PlanViewer.App.exe";
                 dialog.FileName = ExeName;
 
                 if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK
                     && File.Exists(dialog.FileName))
                 {
-                    // Save the directory to registry so we find it automatically next time
-                    SaveRegistryPath(Path.GetDirectoryName(dialog.FileName));
-                    return dialog.FileName;
+                    return UseChosenFile(dialog.FileName, SaveRegistryPath,
+                        message => System.Windows.Forms.MessageBox.Show(
+                            message,
+                            "Performance Studio",
+                            System.Windows.Forms.MessageBoxButtons.OK,
+                            System.Windows.Forms.MessageBoxIcon.Warning));
                 }
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// Takes the file chosen in the picker. Only the folder is saved, and the next lookup
+        /// looks for PlanViewer.App.exe in it, so a file of another name is refused. A typed
+        /// name gets past the picker's filter.
+        /// </summary>
+        internal static string UseChosenFile(string path, Action<string> saveDirectory, Action<string> showError)
+        {
+            if (!string.Equals(Path.GetFileName(path), ExeName, StringComparison.OrdinalIgnoreCase))
+            {
+                showError("That file is not " + ExeName + ":\n" + path);
+                return null;
+            }
+
+            // Save the directory to registry so we find it automatically next time
+            saveDirectory(Path.GetDirectoryName(path));
+            return path;
         }
 
         private static void SaveRegistryPath(string directory)

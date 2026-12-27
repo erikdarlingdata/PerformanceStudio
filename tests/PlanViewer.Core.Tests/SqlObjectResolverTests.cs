@@ -5,6 +5,15 @@ namespace PlanViewer.Core.Tests;
 public class SqlObjectResolverTests
 {
     [Fact]
+    public void Resolve_InAStatementOnlySqlServer2025Accepts_FindsTheTable()
+    {
+        const string sql = "SELECT p.Id FROM dbo.Posts AS p WHERE REGEXP_LIKE(p.Title, 'index') AND p.Score > 1;";
+
+        Assert.Equal("Posts", SqlObjectResolver.Resolve(sql, sql.IndexOf("dbo.Posts"))?.ObjectName);
+        Assert.Contains(SqlObjectResolver.ResolveAll(sql), found => found.ObjectName == "Posts");
+    }
+
+    [Fact]
     public void Resolve_TableInSelect_ReturnsTable()
     {
         var sql = "SELECT * FROM dbo.Posts";
@@ -126,6 +135,33 @@ SELECT * FROM dbo.Posts";
         Assert.Equal("Posts", results[0].ObjectName);
     }
 
+    /* The object at the last place the marker is in the text, as Schema.Object, or null. */
+    [Theory]
+    [InlineData("UPDATE ^o SET a = 1 FROM dbo.Orders AS o", "dbo.Orders")]
+    [InlineData("DELETE ^o FROM dbo.Lines AS l JOIN dbo.Orders AS o ON o.a = l.a", "dbo.Orders")]
+    [InlineData("DELETE FROM ^o FROM dbo.Orders o WHERE EXISTS (SELECT 1 FROM dbo.Other AS o)", "dbo.Orders")]
+    [InlineData("UPDATE ^d SET a = 1 FROM (SELECT a FROM dbo.T) AS d", null)]
+    [InlineData("UPDATE ^Orders SET a = 1", ".Orders")]
+    [InlineData("WITH c AS (SELECT a FROM dbo.T) SELECT * FROM ^c", null)]
+    [InlineData("WITH c AS (SELECT a FROM ^dbo.T) SELECT * FROM c", "dbo.T")]
+    [InlineData("WITH c AS (SELECT 1 a), d AS (SELECT a FROM ^c) SELECT * FROM d", null)]
+    [InlineData("WITH c AS (SELECT a FROM ^d), d AS (SELECT 1 a) SELECT * FROM c", ".d")]
+    [InlineData("WITH c AS (SELECT 1 a) SELECT (SELECT MAX(a) FROM ^c)", null)]
+    [InlineData("WITH c AS (SELECT 1 a) SELECT * FROM c; SELECT * FROM ^c", ".c")]
+    [InlineData("WITH c AS (SELECT 1 a) SELECT * FROM ^dbo.c", "dbo.c")]
+    [InlineData("WITH c AS (SELECT a FROM dbo.T) DELETE FROM ^c", null)]
+    [InlineData("WITH c AS (SELECT a FROM dbo.T) MERGE INTO ^c AS t USING dbo.S AS s ON s.a = t.a WHEN MATCHED THEN DELETE;", null)]
+    [InlineData("MERGE ^dbo.T AS t USING dbo.S AS s ON s.a = t.a WHEN MATCHED THEN DELETE;", "dbo.T")]
+    [InlineData("WITH c AS (SELECT a FROM dbo.T) UPDATE ^x SET a = 1 FROM c AS x", null)]
+    public void Resolve_AliasAndCteNames(string marked, string? expected)
+    {
+        var offset = marked.IndexOf('^');
+
+        var found = SqlObjectResolver.Resolve(marked.Remove(offset, 1), offset);
+
+        Assert.Equal(expected, found == null ? null : $"{found.SchemaName}.{found.ObjectName}");
+    }
+
     [Fact]
     public void Resolve_EmptyText_ReturnsNull()
     {
@@ -231,6 +267,34 @@ SELECT * FROM dbo.Posts";
         Assert.Equal("RemoteSrv", result.ServerName);
         Assert.Equal(SqlObjectKind.Function, result.Kind);
         Assert.True(result.IsLinkedServerObject);
+    }
+
+    [Theory]
+    [InlineData("SELECT COUNT(*) FROM dbo.Posts", "COUNT")]
+    [InlineData("SELECT p.Id FROM dbo.Posts AS p WHERE REGEXP_LIKE(p.Title, 'index')", "REGEXP_LIKE")]
+    public void Resolve_BuiltInFunction_IsNoObject(string sql, string function)
+    {
+        Assert.Null(SqlObjectResolver.Resolve(sql, sql.IndexOf(function)));
+    }
+
+    [Theory]
+    [InlineData("SELECT x.value('(/a)[1]', 'int') FROM dbo.Posts", "value")]
+    [InlineData("SELECT p.Id FROM dbo.Posts AS p WHERE p.x.exist('/a') = 1", "exist")]
+    [InlineData("SELECT p.x.query('/a') FROM dbo.Posts AS p", "query")]
+    [InlineData("UPDATE dbo.Posts SET x.modify('delete /a')", "modify")]
+    [InlineData("SELECT p.Id FROM dbo.Posts AS p CROSS APPLY p.x.nodes('/a') AS n(c)", "nodes")]
+    public void Resolve_XmlMethodOnAColumn_IsNoObject(string sql, string method)
+    {
+        Assert.Null(SqlObjectResolver.Resolve(sql, sql.IndexOf(method)));
+        Assert.Equal("Posts", Assert.Single(SqlObjectResolver.ResolveAll(sql)).ObjectName);
+    }
+
+    [Theory]
+    [InlineData("SELECT dbo.Value(1)", "Value")]
+    [InlineData("SELECT n.c FROM dbo.Nodes(1) AS n", "Nodes")]
+    public void Resolve_OwnFunctionWithAnotherCase_IsStillFound(string sql, string function)
+    {
+        Assert.Equal(function, SqlObjectResolver.Resolve(sql, sql.IndexOf(function))?.ObjectName);
     }
 
     [Fact]

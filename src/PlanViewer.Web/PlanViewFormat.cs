@@ -65,22 +65,76 @@ public static class PlanViewFormat
         return indexes.OrderByDescending(i => statements[i].EstimatedCost);
     }
 
+    /// <summary>
+    /// The statement selected after a load: the first tab's, or 0 when there are no statements.
+    /// </summary>
+    public static int FirstTab(IReadOnlyList<StatementResult> statements) =>
+        StatementTabOrder(statements).FirstOrDefault();
+
+    /// <summary>
+    /// One live share per page: a second one would replace the first link and its delete token.
+    /// </summary>
+    public static bool CanShare(bool isSharing, string? deleteToken) => !isSharing && deleteToken == null;
+
+    /// <summary>
+    /// A share that finishes after New Plan would put its link on the next plan's page, and a delete
+    /// that fails after it would put its error there with the delete token already gone.
+    /// </summary>
+    public static bool CanStartOver(bool isSharing, bool isDeleting) => !isSharing && !isDeleting;
+
+    /// <summary>The message left after a switch of input tab: one about the other tab's input goes.</summary>
+    public static string? ErrorAfterTabSwitch(string from, string to, string? error) => from == to ? error : null;
+
+    /// <summary>
+    /// The page's address without <c>?share=</c>. An opened share link leaves it there, and once the
+    /// reader is on a plan of their own a reload must not replace that with the shared one.
+    /// </summary>
+    public static string AddressWithoutShare(string address)
+    {
+        var uri = new Uri(address);
+        var parts = uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries);
+        // Uri.Query has already decoded the letters of an encoded name, such as ?sh%61re=
+        var kept = parts.Where(part => !part.Split('=')[0].Equals("share", StringComparison.OrdinalIgnoreCase)).ToList();
+        if (kept.Count == parts.Length)
+            return address;
+        var query = kept.Count > 0 ? "?" + string.Join("&", kept) : "";
+        return uri.GetLeftPart(UriPartial.Path) + query + uri.Fragment;
+    }
+
+    /// <summary>
+    /// A shared plan's text report: the stored one, or one written from the result when the share
+    /// has none, so that Export HTML, Share and Full Text Analysis still have it.
+    /// </summary>
+    public static string SharedText(string? stored, AnalysisResult result) =>
+        stored ?? TextFormatter.Format(result, CultureInfo.CurrentCulture);
+
+    /// <summary>
+    /// Every operator of the tree under <paramref name="root"/>, each parent before its children
+    /// and the children in plan order, without recursion.
+    /// </summary>
+    public static IEnumerable<PlanNode> OperatorsInTreeOrder(PlanNode root)
+    {
+        var pending = new Stack<PlanNode>();
+        pending.Push(root);
+        while (pending.TryPop(out var node))
+        {
+            yield return node;
+            for (var i = node.Children.Count - 1; i >= 0; i--)
+                pending.Push(node.Children[i]);
+        }
+    }
+
     /// <summary>False for the statement box (SELECT, INSERT and so on), which is not an operator and has no node id.</summary>
     public static bool HasPlanNodeId(PlanNode node) => node.NodeId >= 0;
 
     /// <summary>The line under the operator name in the properties panel.</summary>
     public static string PanelSubtitle(PlanNode node)
     {
-        var cost = node.OperatorCostUnknown ? $"Cost: {OperatorCostNote.Unknown}" : $"Cost: {node.CostPercent}%";
-        return HasPlanNodeId(node) ? $"Node {node.NodeId} \u00b7 {cost}" : cost;
+        var cost = node.OperatorCostUnknown ? OperatorCostNote.Unknown : $"{node.CostPercent}%";
+        return HasPlanNodeId(node) ? $"Node {node.NodeId}, cost {cost}" : $"Cost: {cost}";
     }
 
-    public static string FormatKB(long kb)
-    {
-        if (kb < 1024) return $"{kb:N0} KB";
-        if (kb < 1024 * 1024) return $"{kb / 1024.0:N1} MB";
-        return $"{kb / (1024.0 * 1024.0):N2} GB";
-    }
+    public static string FormatKB(long kb) => TextFormatter.FormatMemoryGrantKB(kb);
 
     public static string FormatMs(long ms)
     {
@@ -130,6 +184,13 @@ public static class PlanViewFormat
         return warnings;
     }
 
+    /// <summary>
+    /// The critical and warning findings of a statement. Info findings and suppressed ones do not
+    /// count, as in the analysis summary (#929).
+    /// </summary>
+    public static int CountWarnings(StatementResult stmt) =>
+        GetAllWarnings(stmt).Count(w => !w.IsSuppressed && w.Severity != "Info");
+
     public static List<WarningResult> CollectNodeWarnings(OperatorResult node)
     {
         var warnings = new List<WarningResult>();
@@ -158,12 +219,16 @@ public static class PlanViewFormat
                too, printed by the same helpers as the operator box. */
             var expectedRows = RowEstimateHelper.GetExpectedRows(node);
             var (actualText, expectedText, _) = PlanRowAccuracy.PrintActualOfExpected(node.ActualRows, expectedRows);
-            parts.Add($"Actual rows: {actualText}");
+            parts.Add($"Actual rows: {(RowEstimateHelper.DidNotRun(node) ? PlanRowAccuracy.DidNotRunText : actualText)}");
             parts.Add($"Estimated rows: {expectedText}");
             if (expectedRows != node.EstimateRows)
                 parts.Add($"Estimated rows per execution: {MetricFormatter.FormatEstimatedRows(node.EstimateRows)}");
             if (node.ActualLogicalReads > 0) parts.Add($"Logical reads: {node.ActualLogicalReads:N0}");
             if (node.ActualPhysicalReads > 0) parts.Add($"Physical reads: {node.ActualPhysicalReads:N0}");
+            if (node.ActualReadAheads > 0) parts.Add($"Read-ahead reads: {node.ActualReadAheads:N0}");
+            if (node.ActualLobLogicalReads > 0) parts.Add($"LOB logical reads: {node.ActualLobLogicalReads:N0}");
+            if (node.ActualLobPhysicalReads > 0) parts.Add($"LOB physical reads: {node.ActualLobPhysicalReads:N0}");
+            if (node.ActualLobReadAheads > 0) parts.Add($"LOB read-ahead reads: {node.ActualLobReadAheads:N0}");
         }
         else
         {
@@ -186,6 +251,12 @@ public static class PlanViewFormat
         return string.Join("\n", parts);
     }
 
+    /// <summary>
+    /// The text of an uploaded plan file, read as the desktop app reads it, so UTF-16 with no byte
+    /// order mark is read too. The browser's stream can only be read asynchronously.
+    /// </summary>
+    public static Task<string> ReadUploadAsync(Stream upload) => PlanXml.ReadStreamAsync(upload);
+
     public static string GetOperatorLabel(PlanNode node)
     {
         if (node.PhysicalOp == "Parallelism" && !string.IsNullOrEmpty(node.LogicalOp) && node.LogicalOp != "Parallelism")
@@ -202,7 +273,8 @@ public static class PlanViewFormat
         !string.IsNullOrEmpty(node.ProbeResidual) ||
         !string.IsNullOrEmpty(node.MergeResidual) ||
         !string.IsNullOrEmpty(node.PassThru) ||
-        !string.IsNullOrEmpty(node.SetPredicate);
+        !string.IsNullOrEmpty(node.SetPredicate) ||
+        node.GuessedSelectivity;
 
     public static bool HasOperatorDetails(PlanNode node) =>
         !string.IsNullOrEmpty(node.OrderBy) ||

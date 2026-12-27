@@ -122,8 +122,9 @@ END;";
     }
 
     /// <summary>Reads the group result set, the third of a grouped batch.</summary>
-    private static async Task ReadGroupRowsAsync(
-        SqlDataReader reader, QueryStoreGroupedResult result,
+    /// <param name="withModules">Two more columns follow, for the modules a query hash covers.</param>
+    internal static async Task ReadGroupRowsAsync(
+        DbDataReader reader, QueryStoreGroupedResult result, bool withModules,
         Action<QueryStoreGroupedPlanRow, string> setKey, CancellationToken ct)
     {
         if (!await reader.NextResultAsync(ct))
@@ -143,6 +144,11 @@ END;";
                 LastExecutedUtc = ((DateTimeOffset)reader.GetValue(8)).UtcDateTime,
                 ExecutionTypeDesc = reader.IsDBNull(9) ? "" : reader.GetString(9),
             };
+            if (withModules)
+            {
+                row.ModuleCount = reader.GetInt32(10);
+                row.CoversAdHoc = reader.GetInt32(11) == 1;
+            }
             setKey(row, reader.IsDBNull(0) ? "" : reader.GetString(0));
             result.GroupRows.Add(row);
         }
@@ -222,12 +228,36 @@ END;";
         }
 
         // Result set 3: Group rows (query_hash totals)
-        await ReadGroupRowsAsync(reader, result, (row, key) => row.QueryHash = key, ct);
+        await ReadGroupRowsAsync(reader, result, withModules: true, (row, key) => row.QueryHash = key, ct);
 
         // Result set 4: the plans behind the group rows
         await ReadPlanKeysAsync(reader, result, ct);
 
         return result;
+    }
+
+    /// <summary>Adds the condition of one number filter on <paramref name="expression"/>, which is in
+    /// the unit the grid shows.</summary>
+    private static void AddNumberFilter(
+        List<string> clauses, List<SqlParameter> parameters, QueryStoreNumberFilter? filter,
+        string expression, string name, string prefix)
+    {
+        if (filter == null)
+            return;
+
+        var ends = new List<string>();
+        if (filter.Low is { } low)
+        {
+            ends.Add($"{expression} {(filter.LowOpen ? ">" : ">=")} @{name}Low");
+            parameters.Add(new SqlParameter($"@{name}Low", low));
+        }
+        if (filter.High is { } high)
+        {
+            ends.Add($"{expression} {(filter.HighOpen ? "<" : "<=")} @{name}High");
+            parameters.Add(new SqlParameter($"@{name}High", high));
+        }
+        if (ends.Count > 0)
+            clauses.Add($"{prefix}{(filter.Outside ? "NOT " : "")}({string.Join(" AND ", ends)})");
     }
 
     /// <summary>
@@ -237,8 +267,11 @@ END;";
     /// The same text goes in the WHERE of every step (rank, children, leaves), so a filtered-out
     /// plan is neither ranked nor shown nor counted in a group total. The execution-type clause is
     /// separate: it applies when #plan_stats is filled, so it already covers every step.
+    /// <para>The thresholds (executions, average CPU, average duration) are about the group row, so
+    /// they are a HAVING on the ranking step only. A group of many small plans passes on its total,
+    /// and a group that passes keeps all of its plans.</para>
     /// </summary>
-    private static (string FilterSql, string ExecutionTypeClause) BuildGroupedFilterSql(
+    private static (string FilterSql, string HavingSql, string ExecutionTypeClause) BuildGroupedFilterSql(
         QueryStoreFilter? filter, List<SqlParameter> parameters)
     {
         // Filter clauses
@@ -266,7 +299,7 @@ END;";
         if (!string.IsNullOrWhiteSpace(filter?.ModuleName))
         {
             var moduleVal = filter.ModuleName.Trim();
-            if (moduleVal.Contains('%'))
+            if (!filter.ModuleNameIsExact && moduleVal.Contains('%'))
                 filterClauses.Add($"AND OBJECT_SCHEMA_NAME({QueryObjectIdSql}) + N'.' + OBJECT_NAME({QueryObjectIdSql}) LIKE @filterModule");
             else
                 filterClauses.Add($"AND OBJECT_SCHEMA_NAME({QueryObjectIdSql}) + N'.' + OBJECT_NAME({QueryObjectIdSql}) = @filterModule");
@@ -274,7 +307,18 @@ END;";
         }
         var escapeBrackets = filter?.EscapeBrackets ?? false;
         var escapeSuffix = escapeBrackets ? " ESCAPE '\\'" : "";
-        var queryTextPattern = QueryStoreFilter.BuildQueryTextSearchPattern(filter?.QueryTextSearch, escapeBrackets);
+        /* A plain search has every wildcard escaped, whatever the literal mode says. */
+        var isPlainText = filter?.QueryTextSearchIsPlain ?? false;
+        var isExactText = filter?.QueryTextSearchIsExact == true && !string.IsNullOrWhiteSpace(filter.QueryTextSearch);
+        var queryTextPattern = isExactText
+            ? filter!.QueryTextSearch
+            : isPlainText
+            ? QueryStoreFilter.BuildPlainTextSearchPattern(filter?.QueryTextSearch)
+            : QueryStoreFilter.BuildQueryTextSearchPattern(filter?.QueryTextSearch, escapeBrackets);
+        // = pads the shorter side with spaces, so the lengths are compared too.
+        var queryTextMatch = isExactText
+            ? "= @filterQueryText AND DATALENGTH(qsqt.query_sql_text) = DATALENGTH(@filterQueryText)"
+            : $"LIKE @filterQueryText{(isPlainText ? " ESCAPE '\\'" : escapeSuffix)}";
         if (queryTextPattern != null)
         {
             filterClauses.Add($@"AND EXISTS (
@@ -283,7 +327,7 @@ END;";
             JOIN sys.query_store_query_text AS qsqt
                 ON qsqt.query_text_id = qsq.query_text_id
             WHERE qsq.query_id = p.query_id
-            AND qsqt.query_sql_text LIKE @filterQueryText{escapeSuffix})");
+            AND qsqt.query_sql_text {queryTextMatch})");
             parameters.Add(new SqlParameter("@filterQueryText", queryTextPattern));
         }
         var queryTextNotPattern = QueryStoreFilter.BuildQueryTextSearchPattern(filter?.QueryTextSearchNot, escapeBrackets);
@@ -298,21 +342,26 @@ END;";
             AND qsqt.query_sql_text LIKE @filterQueryTextNot{escapeSuffix})");
             parameters.Add(new SqlParameter("@filterQueryTextNot", queryTextNotPattern));
         }
+        var havingClauses = new List<string>();
         if (filter?.MinExecutions > 0)
         {
-            filterClauses.Add("AND ps.total_executions >= @minExecutions");
+            havingClauses.Add("SUM(ps.total_executions) >= @minExecutions");
             parameters.Add(new SqlParameter("@minExecutions", filter.MinExecutions.Value));
         }
         if (filter?.MinDurationMs > 0)
         {
-            filterClauses.Add("AND ps.total_duration_us >= (@minDurationMs * 1000e0 * ps.total_executions)");
+            havingClauses.Add("SUM(ps.total_duration_us) >= (@minDurationMs * 1000e0 * SUM(ps.total_executions))");
             parameters.Add(new SqlParameter("@minDurationMs", filter.MinDurationMs.Value));
         }
         if (filter?.MinCpuMs > 0)
         {
-            filterClauses.Add("AND ps.total_cpu_us >= (@minCpuMs * 1000e0 * ps.total_executions)");
+            havingClauses.Add("SUM(ps.total_cpu_us) >= (@minCpuMs * 1000e0 * SUM(ps.total_executions))");
             parameters.Add(new SqlParameter("@minCpuMs", filter.MinCpuMs.Value));
         }
+        /* The same arithmetic as the grid, so the server and the column filter agree on every row. */
+        AddNumberFilter(havingClauses, parameters, filter?.Executions, "SUM(ps.total_executions)", "executions", "");
+        AddNumberFilter(havingClauses, parameters, filter?.AvgCpuMs, "CAST(CAST(SUM(ps.total_cpu_us) AS bigint) AS float) / NULLIF(SUM(ps.total_executions), 0) / 1000e0", "avgCpuMs", "");
+        AddNumberFilter(havingClauses, parameters, filter?.AvgDurationMs, "CAST(CAST(SUM(ps.total_duration_us) AS bigint) AS float) / NULLIF(SUM(ps.total_executions), 0) / 1000e0", "avgDurationMs", "");
         if (filter?.IncludeQueryIds is { Length: > 0 })
         {
             var paramNames = filter.IncludeQueryIds
@@ -350,6 +399,7 @@ END;";
                 parameters.Add(new SqlParameter($"@ignorePlanId{i}", filter.IgnorePlanIds[i]));
         }
         var filterSql = filterClauses.Count > 0 ? "\n" + string.Join("\n", filterClauses) : "";
+        var havingSql = havingClauses.Count > 0 ? "\n    HAVING " + string.Join("\n    AND ", havingClauses) : "";
         var phase2ExecutionTypeClause = "";
         if (filter?.ExecutionTypeDescs?.Length > 0)
         {
@@ -361,7 +411,7 @@ END;";
                 parameters.Add(new SqlParameter($"@executionType{i}", filter.ExecutionTypeDescs[i]));
         }
 
-        return (filterSql, phase2ExecutionTypeClause);
+        return (filterSql, havingSql, phase2ExecutionTypeClause);
     }
 
     /// <summary>
@@ -388,7 +438,7 @@ END;";
             intervalWhereClause = "WHERE rsi.end_time > DATEADD(HOUR, -24, GETUTCDATE())";
         }
 
-        var (filterSql, phase2ExecutionTypeClause) = BuildGroupedFilterSql(filter, parameters);
+        var (filterSql, havingSql, phase2ExecutionTypeClause) = BuildGroupedFilterSql(filter, parameters);
 
         var sql = $@"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
@@ -444,6 +494,8 @@ DROP TABLE IF EXISTS #top_hashes;
     SELECT
         q.query_hash,
         {GroupTotalsSql},
+        module_count = COUNT(DISTINCT CASE WHEN {QueryObjectIdSql} <> 0 THEN {QueryObjectIdSql} END),
+        covers_ad_hoc = MAX(CASE WHEN {QueryObjectIdSql} = 0 THEN 1 ELSE 0 END),
         execution_type_desc = {LatestExecutionTypeSql},
         metric_value = {groupRank}
     FROM #plan_stats ps
@@ -451,7 +503,7 @@ DROP TABLE IF EXISTS #top_hashes;
     JOIN sys.query_store_query q ON p.query_id = q.query_id
     {VariantModuleJoinSql}
     WHERE 1=1{filterSql}
-    GROUP BY q.query_hash
+    GROUP BY q.query_hash{havingSql}
 )
 SELECT TOP ({topN}) *
 INTO #top_hashes
@@ -570,7 +622,9 @@ SELECT * FROM #plan_hash_rows ORDER BY query_hash, total_executions DESC, plan_h
 /* Return group rows (result set 3) */
 SELECT
     query_hash = CONVERT(varchar(18), g.query_hash, 1),
-    {GroupRowColumnsSql}
+    {GroupRowColumnsSql},
+    g.module_count,
+    g.covers_ad_hoc
 FROM #top_hashes AS g
 ORDER BY g.query_hash;
 ";
@@ -668,7 +722,7 @@ WHERE EXISTS (SELECT 1 FROM #top_hashes AS th WHERE th.query_hash = q.query_hash
         }
 
         // Result set 3: Group rows (module totals)
-        await ReadGroupRowsAsync(reader, result, (row, key) => row.ModuleName = key, ct);
+        await ReadGroupRowsAsync(reader, result, withModules: false, (row, key) => row.ModuleName = key, ct);
 
         // Result set 4: the plans behind the group rows
         await ReadPlanKeysAsync(reader, result, ct);
@@ -700,7 +754,7 @@ WHERE EXISTS (SELECT 1 FROM #top_hashes AS th WHERE th.query_hash = q.query_hash
             intervalWhereClause = "WHERE rsi.end_time > DATEADD(HOUR, -24, GETUTCDATE())";
         }
 
-        var (filterSql, phase2ExecutionTypeClause) = BuildGroupedFilterSql(filter, parameters);
+        var (filterSql, havingSql, phase2ExecutionTypeClause) = BuildGroupedFilterSql(filter, parameters);
 
         var sql = $@"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
@@ -763,7 +817,7 @@ DROP TABLE IF EXISTS #top_modules;
     JOIN sys.query_store_query q ON p.query_id = q.query_id
     {VariantModuleJoinSql}
     WHERE {QueryObjectIdSql} <> 0{filterSql}
-    GROUP BY {ModuleNameSql}
+    GROUP BY {ModuleNameSql}{havingSql}
 )
 SELECT TOP ({topN}) *
 INTO #top_modules

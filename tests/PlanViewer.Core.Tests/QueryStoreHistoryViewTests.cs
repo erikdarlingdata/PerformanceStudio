@@ -50,7 +50,11 @@ public class QueryStoreHistoryViewTests
             var loaded = new List<string>();
             history.PlanLoadRequested += (_, e) => loaded.Add(e.Plan.QueryPlanHash);
 
-            ClickItem(history.FindControl<Control>("HistoryChart")!.ContextMenu!, 0);
+            // Each menu takes its plan when it opens.
+            var chart = history.FindControl<Control>("HistoryChart")!;
+            chart.RaiseEvent(new Avalonia.Input.ContextRequestedEventArgs());
+            ClickItem(chart.ContextMenu!, 0);
+            Grid(history).RaiseEvent(new Avalonia.Input.ContextRequestedEventArgs());
             ClickItem(Grid(history).ContextMenu!, 1);
 
             Assert.Equal(new[] { "0xBBBB", "0xAAAA" }, loaded);
@@ -343,7 +347,7 @@ public class QueryStoreHistoryViewTests
                         window.Content = null;
                 };
 
-                Invoke(history, "RangePeriod_Click", null, new RoutedEventArgs());
+                history.FindControl<RadioButton>("RangePeriodButton")!.IsChecked = true;
                 Dispatcher.UIThread.RunJobs();
                 Assert.Equal(1, loads);
 
@@ -375,7 +379,7 @@ public class QueryStoreHistoryViewTests
                 window.Show();
                 Dispatcher.UIThread.RunJobs();
 
-                Invoke(history, "RangePeriod_Click", null, new RoutedEventArgs());
+                history.FindControl<RadioButton>("RangePeriodButton")!.IsChecked = true;
                 Dispatcher.UIThread.RunJobs();
 
                 var loads = 0;
@@ -415,14 +419,14 @@ public class QueryStoreHistoryViewTests
                 Row("0xAAAA", 0, 3), Row("0xBBBB", 0, 3), Row("0xCCCC", 0, 3),
             });
             Invoke(history, "ShowLoadedHistory");
-            Assert.StartsWith("1 interval, 3 plans, 9 total executions |", status.Text);
+            Assert.StartsWith("1 interval, 3 plans, 9 total executions from ", status.Text);
 
             SetField(history, "_historyData", new List<QueryStoreHistoryRow>
             {
                 Row("0xAAAA", 0, 3), Row("0xBBBB", 0, 3), Row("0xAAAA", 1, 3),
             });
             Invoke(history, "ShowLoadedHistory");
-            Assert.StartsWith("2 intervals, 2 plans, 9 total executions |", status.Text);
+            Assert.StartsWith("2 intervals, 2 plans, 9 total executions from ", status.Text);
         });
     }
 

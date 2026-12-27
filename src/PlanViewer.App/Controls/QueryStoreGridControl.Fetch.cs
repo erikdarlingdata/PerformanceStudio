@@ -71,10 +71,28 @@ public partial class QueryStoreGridControl : UserControl
         // stops here with its message in the status strip: a fetch would overwrite the message
         // and show rows the user had asked to narrow.
         if (!CommitSearchByCriterion())
+        {
+            /* With no rows to keep (a Group By change takes them) the grid says why as well. Not while
+               a fetch runs: its rows would land under the message. */
+            if (_rows.Count == 0 && FetchButton.IsEnabled)
+                ShowGridMessage(StatusText.Text ?? "");
             return;
+        }
         RebuildChips();
 
         _refusedPickReason = null;
+        await FetchWithSlicerAsync();
+    }
+
+    /// <summary>
+    /// What Fetch does once the "Search by" entry is committed: loads the time slicer, and the range
+    /// change that raises loads the plans.
+    /// </summary>
+    private async System.Threading.Tasks.Task FetchWithSlicerAsync()
+    {
+        if (_abandoned)
+            return;
+
         var thisFetch = BeginFetch();
         var ct = thisFetch.Token;
 
@@ -82,12 +100,10 @@ public partial class QueryStoreGridControl : UserControl
         _lastFetchedOrderBy = orderBy;
 
         FetchButton.IsEnabled = false;
-        LoadButton.IsEnabled = false;
         StatusText.Text = "Loading time slicer...";
         GridEmptyMessage.IsVisible = false;
-        _rows.Clear();
-        _filteredRows.Clear();
-        _groupedRootRows.Clear();
+        ClearRows();
+        TakeWaitScope(_serverFilterState.BuildFilter());
 
         try
         {
@@ -135,7 +151,24 @@ public partial class QueryStoreGridControl : UserControl
     private System.Threading.Tasks.Task FetchForUserChangeAsync()
     {
         _refusedPickReason = null;
-        return FetchPlansForRangeAsync();
+        /* A database switch empties the slicer. Rows for the kept range under a blank one would show
+           no range, and offer no way to change it, so this loads the slicer too, as Fetch does. */
+        return TimeRangeSlicer.SelectionStart == null
+            ? FetchWithSlicerAsync()
+            : FetchPlansForRangeAsync();
+    }
+
+    /// <summary>
+    /// Takes every row off the grid. The rows belong to the mode and metric they were fetched in, so
+    /// they also go when the Group By or Order by box changes, before anything is read for the new one.
+    /// The sort stays: a fetch of the same view shows its rows in it.
+    /// </summary>
+    private void ClearRows()
+    {
+        _rows.Clear();
+        _filteredRows.Clear();
+        _groupedRootRows.Clear();
+        LoadButton.IsEnabled = false;
     }
 
     private async System.Threading.Tasks.Task FetchPlansForRangeAsync()
@@ -143,19 +176,22 @@ public partial class QueryStoreGridControl : UserControl
         var thisFetch = BeginFetch();
         var ct = thisFetch.Token;
 
-        var topN = (int)(TopNBox.Value ?? 25);
+        var topN = _topN;
         var orderBy = _lastFetchedOrderBy;
         var filter = _serverFilterState.BuildFilter();
 
         FetchButton.IsEnabled = false;
-        LoadButton.IsEnabled = false;
         StatusText.Text = "Fetching plans...";
         GridLoadingOverlay.IsVisible = true;
         GridLoadingText.Text = "Fetching plans...";
         GridEmptyMessage.IsVisible = false;
-        _rows.Clear();
-        _filteredRows.Clear();
-        _groupedRootRows.Clear();
+        ClearRows();
+        TakeWaitScope(filter);
+
+        /* A range change replaces the slicer read of a new Order by. The buckets it has hold every
+           metric, so it only has to be told which one the grid is ranked by. */
+        if (TimeRangeSlicer.Metric != orderBy)
+            TimeRangeSlicer.SetMetric(orderBy);
 
         // Start global + ribbon wait stats early (they don't depend on plan results)
         if (_waitStatsSupported && _waitStatsEnabled && _slicerStartUtc.HasValue && _slicerEndUtc.HasValue)
@@ -205,7 +241,25 @@ public partial class QueryStoreGridControl : UserControl
         if (_refusedPickReason is not { } reason)
             return;
         _refusedPickReason = null;
-        StatusText.Text = $"{reason} | {StatusText.Text}";
+        var parts = PartsOf(StatusText.Text ?? "");
+        parts.Insert(0, reason);
+        StatusText.Text = JoinStatus(parts);
+    }
+
+    /* The parts of the last status made here: what was found, a refused pick's reason, the notes of
+       failed wait reads. Kept apart so that a note can be taken out again. */
+    private List<string> _statusParts = new();
+
+    /// <summary>The parts of <paramref name="said"/>. A status written over the joined one is a single part.</summary>
+    private List<string> PartsOf(string said) =>
+        said.Length == 0 ? new()
+        : said == StatusLine.Sentences(_statusParts) ? new(_statusParts)
+        : new() { said };
+
+    private string JoinStatus(List<string> parts)
+    {
+        _statusParts = parts;
+        return StatusLine.Sentences(parts);
     }
 
     /// <summary>
@@ -240,6 +294,8 @@ public partial class QueryStoreGridControl : UserControl
         foreach (var plan in plans)
             _rows.Add(new QueryStoreRow(plan, _serverOffset));
 
+        // The chart keeps its highlighted category across a fetch, so the new rows take it too.
+        ApplyWaitHighlight();
         ApplyFilters();
         ReapplyTopNSelection();
         LoadButton.IsEnabled = true;
@@ -273,9 +329,14 @@ public partial class QueryStoreGridControl : UserControl
     private void ShowEmptyResult(string message)
     {
         StatusText.Text = message;
-        GridEmptyMessageText.Text = _serverFilterState.IsEmpty
+        ShowGridMessage(_serverFilterState.IsEmpty
             ? message
-            : message + "\nA server filter is active: remove a chip above to widen the search.";
+            : message + "\nA server filter is active: remove a chip above to widen the search.");
+    }
+
+    private void ShowGridMessage(string message)
+    {
+        GridEmptyMessageText.Text = message;
         GridEmptyMessage.IsVisible = true;
     }
 
@@ -322,18 +383,12 @@ public partial class QueryStoreGridControl : UserControl
             }
         }
 
-        // Show only root-level rows initially (collapsed)
-        _filteredRows.Clear();
-        foreach (var root in rootRows)
-            _filteredRows.Add(root);
-        // Column filters typed before the fetch (or promoted to a server search) still apply.
-        if (_activeFilters.Count > 0)
-            ApplySortAndFiltersGrouped();
+        ApplyWaitHighlight();
+        /* Shows the root rows, collapsed, in the order the header arrow names (with no arrow, the
+           metric order above), less what the column filters typed before the fetch hide. */
+        ApplySortAndFiltersGrouped();
 
         LoadButton.IsEnabled = true;
-
-        UpdateStatusText();
-        UpdateBarRatios();
 
         // Fetch per-plan wait stats for leaf rows, then consolidate upward
         if (_waitStatsSupported && _waitStatsEnabled && _slicerStartUtc.HasValue && _slicerEndUtc.HasValue)
@@ -372,6 +427,7 @@ public partial class QueryStoreGridControl : UserControl
             if (read == _planWaitReads) AddToStatus(reading, null);
 
             // 1. Profiles of the rows with a real PlanId
+            reading = WaitProfilesBuild;
             foreach (var row in _rows)
             {
                 if (row.PlanId > 0 && byPlan.TryGetValue(row.PlanId, out var waits))
@@ -385,9 +441,12 @@ public partial class QueryStoreGridControl : UserControl
             if (read == _planWaitReads) AddToStatus(reading, null);
 
             // 2. Profiles of the rows above them
+            reading = WaitProfilesBuild;
             foreach (var root in _groupedRootRows)
                 ConsolidateWaitProfileUpward(root, planDurationsMs, byPlan);
             UpdateWaitBarMode();
+            ResortForWaits();
+            if (read == _planWaitReads) AddToStatus(reading, null);
         }
         catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct)) { }
         catch (Exception ex)
@@ -400,6 +459,9 @@ public partial class QueryStoreGridControl : UserControl
     private const string PlanWaitsRead = "Wait stats";
     private const string GroupWaitsRead = "The waits of the groups";
     private const string ChartWaitsRead = "The wait stats chart";
+
+    /* Not a read: the step that makes the rows' profiles out of what was read. */
+    private const string WaitProfilesBuild = "The wait profiles";
 
     /* The wait reads of the current fetch that failed, with the error of each. A later read of the
        same kind takes its own entry out, and a new fetch empties it. */
@@ -418,28 +480,24 @@ public partial class QueryStoreGridControl : UserControl
     /// </summary>
     private void AddToStatus(string reading, string? failure)
     {
-        static string Note(string reading, string failure) => $"{reading} could not be read: {failure}";
+        static string Note(string reading, string failure) =>
+            $"{reading} could not be {(reading == WaitProfilesBuild ? "built" : "read")}: {failure}";
 
         var checking = StatusText.Text == CheckingStatus;
-        var said = (checking ? _statusBeforeCheck : StatusText.Text) ?? "";
+        var parts = PartsOf((checking ? _statusBeforeCheck : StatusText.Text) ?? "");
 
         if (_failedWaitReads.Remove(reading, out var earlier))
-        {
-            var stale = Note(reading, earlier);
-            said = said == stale
-                ? ""
-                : said.Replace($" | {stale}", "", StringComparison.Ordinal)
-                    .Replace($"{stale} | ", "", StringComparison.Ordinal);
-        }
+            parts.Remove(Note(reading, earlier));
 
         if (failure is not null)
         {
             _failedWaitReads[reading] = failure;
             var note = Note(reading, failure);
-            if (!said.Contains(note, StringComparison.Ordinal))
-                said = said.Length == 0 ? note : $"{said} | {note}";
+            if (!parts.Contains(note))
+                parts.Add(note);
         }
 
+        var said = JoinStatus(parts);
         if (checking)
             _statusBeforeCheck = said;
         else
@@ -461,7 +519,7 @@ public partial class QueryStoreGridControl : UserControl
     /// summed wait time over their summed duration. A plan's ratio has that plan's duration
     /// underneath, so the ratios cannot be added: each is turned back into wait time with that
     /// duration first. A plan that never waited has no categories, and its duration still counts.
-    /// Both figures cover regular executions only, as the wait query does.
+    /// Both figures cover the same execution types, as the wait query does.
     /// </summary>
     private static void ConsolidateWaitProfileUpward(
         QueryStoreRow parent, IReadOnlyDictionary<long, double> planDurationsMs,
@@ -534,6 +592,8 @@ public partial class QueryStoreGridControl : UserControl
 
         if (_groupByMode == QueryStoreGroupBy.QueryHash)
         {
+            var modulesOfHash = grouped.PlanKeys.ToLookup(k => k.QueryHash, k => k.ModuleName);
+
             // Level 0: QueryHash groups
             var queryHashGroups = grouped.IntermediateRows
                 .GroupBy(r => r.QueryHash)
@@ -557,8 +617,10 @@ public partial class QueryStoreGridControl : UserControl
                     foreach (var leaf in leaves)
                     {
                         var leafPlan = GroupedRowToPlan(leaf);
-                        leafChildren.Add(new QueryStoreRow(leafPlan, 2,
-                            $"Q:{leaf.QueryId} P:{leaf.PlanId}{(leaf.IsTopRepresentative ? " ★" : "")}", new List<QueryStoreRow>(), _serverOffset));
+                        leafChildren.Add(new QueryStoreRow(leafPlan, 2, new List<QueryStoreRow>(), _serverOffset)
+                        {
+                            IsTopPlan = leaf.IsTopRepresentative,
+                        });
                     }
 
                     // Sort leaf children by metric descending
@@ -569,7 +631,7 @@ public partial class QueryStoreGridControl : UserControl
                     var topLeafForMid = leaves.FirstOrDefault(l => l.IsTopRepresentative) ?? leaves.FirstOrDefault();
                     if (topLeafForMid != null && !string.IsNullOrEmpty(topLeafForMid.QueryText))
                         midPlan.QueryText = topLeafForMid.QueryText;
-                    midChildren.Add(new QueryStoreRow(midPlan, 1, mid.QueryPlanHash, leafChildren, _serverOffset)
+                    midChildren.Add(new QueryStoreRow(midPlan, 1, leafChildren, _serverOffset)
                     {
                         ChildTotal = mid.PlanCount,
                         PlanIdsBehindTotals = plansOfChild[(mid.ModuleName, mid.QueryHash, mid.QueryPlanHash)].ToList(),
@@ -582,19 +644,17 @@ public partial class QueryStoreGridControl : UserControl
                 // QueryHash level: the server's totals over every plan hash, not only the children
                 var total = groupTotals.GetValueOrDefault(qhKey)
                     ?? SumOfLeaves(grouped.LeafRows.Where(l => l.QueryHash == qhKey).ToList());
-                var aggPlan = AggregateGroupedRows(total,
-                    qhKey, intermediateRows.FirstOrDefault()?.ModuleName ?? "");
-                // Populate QueryText from the top representative leaf across all leaves in this query hash group
-                var topLeafForRoot = grouped.LeafRows
-                    .Where(l => l.QueryHash == qhKey && l.IsTopRepresentative && !string.IsNullOrEmpty(l.QueryText))
-                    .FirstOrDefault()
-                    ?? grouped.LeafRows.FirstOrDefault(l => l.QueryHash == qhKey && !string.IsNullOrEmpty(l.QueryText));
-                if (topLeafForRoot != null)
-                    aggPlan.QueryText = topLeafForRoot.QueryText;
-                roots.Add(new QueryStoreRow(aggPlan, 0, qhKey, midChildren, _serverOffset)
+                var modules = ModulesOfHash(total, intermediateRows, modulesOfHash[qhKey].ToList());
+                var aggPlan = AggregateGroupedRows(total, qhKey, modules.Label);
+                aggPlan.QueryText = TextOfTopChild(midChildren);
+                roots.Add(new QueryStoreRow(aggPlan, 0, midChildren, _serverOffset)
                 {
+                    GroupedBy = QueryStoreGroupBy.QueryHash,
                     ChildTotal = intermediateRows.Max(r => r.GroupChildCount),
                     PlanIdsBehindTotals = plansOfGroup[qhKey].ToList(),
+                    CoveredModules = modules.Covered,
+                    CoveredModulesTip = modules.Tip,
+                    ModuleNamed = modules.Named,
                 });
             }
         }
@@ -622,8 +682,10 @@ public partial class QueryStoreGridControl : UserControl
                     foreach (var leaf in leaves)
                     {
                         var leafPlan = GroupedRowToPlan(leaf);
-                        leafChildren.Add(new QueryStoreRow(leafPlan, 2,
-                            $"Q:{leaf.QueryId} P:{leaf.PlanId}{(leaf.IsTopRepresentative ? " ★" : "")}", new List<QueryStoreRow>(), _serverOffset));
+                        leafChildren.Add(new QueryStoreRow(leafPlan, 2, new List<QueryStoreRow>(), _serverOffset)
+                        {
+                            IsTopPlan = leaf.IsTopRepresentative,
+                        });
                     }
 
                     // Sort leaf children by metric descending
@@ -634,7 +696,7 @@ public partial class QueryStoreGridControl : UserControl
                     var topLeafForMid = leaves.FirstOrDefault(l => l.IsTopRepresentative) ?? leaves.FirstOrDefault();
                     if (topLeafForMid != null && !string.IsNullOrEmpty(topLeafForMid.QueryText))
                         midPlan.QueryText = topLeafForMid.QueryText;
-                    midChildren.Add(new QueryStoreRow(midPlan, 1, mid.QueryHash, leafChildren, _serverOffset)
+                    midChildren.Add(new QueryStoreRow(midPlan, 1, leafChildren, _serverOffset)
                     {
                         ChildTotal = mid.PlanCount,
                         PlanIdsBehindTotals = plansOfChild[(mid.ModuleName, mid.QueryHash, mid.QueryPlanHash)].ToList(),
@@ -648,15 +710,10 @@ public partial class QueryStoreGridControl : UserControl
                 var total = groupTotals.GetValueOrDefault(modKey)
                     ?? SumOfLeaves(grouped.LeafRows.Where(l => l.ModuleName == modKey).ToList());
                 var aggPlan = AggregateGroupedRows(total, "", modKey);
-                // Populate QueryText from the top representative leaf across all leaves in this module group
-                var topLeafForRoot = grouped.LeafRows
-                    .Where(l => l.ModuleName == modKey && l.IsTopRepresentative && !string.IsNullOrEmpty(l.QueryText))
-                    .FirstOrDefault()
-                    ?? grouped.LeafRows.FirstOrDefault(l => l.ModuleName == modKey && !string.IsNullOrEmpty(l.QueryText));
-                if (topLeafForRoot != null)
-                    aggPlan.QueryText = topLeafForRoot.QueryText;
-                roots.Add(new QueryStoreRow(aggPlan, 0, modKey, midChildren, _serverOffset)
+                aggPlan.QueryText = TextOfTopChild(midChildren);
+                roots.Add(new QueryStoreRow(aggPlan, 0, midChildren, _serverOffset)
                 {
+                    GroupedBy = QueryStoreGroupBy.Module,
                     ChildTotal = intermediateRows.Max(r => r.GroupChildCount),
                     PlanIdsBehindTotals = plansOfGroup[modKey].ToList(),
                 });
@@ -664,6 +721,45 @@ public partial class QueryStoreGridControl : UserControl
         }
 
         return roots;
+    }
+
+    /// <summary>A group row's text: that of its first child, which leads it by the ranking metric.</summary>
+    private static string TextOfTopChild(List<QueryStoreRow> children) =>
+        children.Select(c => c.FullQueryText).FirstOrDefault(t => t.Length > 0) ?? "";
+
+    /// <summary>How many module names the Module cell's tooltip lists, so that it fits the screen.</summary>
+    private const int ModulesInTip = 20;
+
+    /// <summary>
+    /// What a query hash's group row says in its Module cell: the name when its totals are all of one
+    /// module, else how many modules they cover. The server counts them, since only the top 5 children
+    /// are sent. In the second case the names known come back too, for the Module filter. A module that
+    /// was dropped has no name: beside one that has, the label gives the name and counts the others.
+    /// </summary>
+    private static (string Label, IReadOnlyList<string>? Covered, string? Tip, string? Named) ModulesOfHash(
+        QueryStoreGroupedPlanRow total, List<QueryStoreGroupedPlanRow> children, List<string> planModules)
+    {
+        var known = children.Select(c => c.ModuleName).Union(planModules, StringComparer.Ordinal).ToList();
+        var names = known.Where(m => m.Length > 0).ToList();
+        var count = total.ModuleCount ?? names.Count;
+        var adHoc = total.ModuleCount is null ? names.Count < known.Count : total.CoversAdHoc;
+
+        if (count == 0 || (count == 1 && !adHoc))
+            return (names.FirstOrDefault() ?? "", null, null, null);
+
+        // Every name is here when the plans were read, or when no child was left out.
+        var allRead = planModules.Count > 0 || children.Count >= children.Max(c => c.GroupChildCount);
+        var unnamed = Math.Max(0, count - names.Count);
+        var tip = names.Take(ModulesInTip).ToList();
+        if (names.Count > ModulesInTip) tip.Add($"{names.Count - ModulesInTip:N0} more");
+        if (unnamed > 0) tip.Add(allRead ? $"{unnamed:N0} not found" : $"{unnamed:N0} more");
+        if (adHoc) tip.Add("ad hoc");
+
+        var oneFound = allRead && names.Count == 1 && unnamed > 0;
+        var label = oneFound
+            ? $"{names[0]} and {unnamed:N0} not found"
+            : $"{count:N0} {(count == 1 ? "module" : "modules")}";
+        return (label + (adHoc ? " and ad hoc" : ""), known, string.Join("\n", tip), oneFound ? names[0] : null);
     }
 
     private static QueryStorePlan GroupedRowToPlan(QueryStoreGroupedPlanRow row)

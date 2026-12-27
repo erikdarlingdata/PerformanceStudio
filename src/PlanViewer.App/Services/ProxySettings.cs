@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using System.Text.Json.Nodes;
 using PlanViewer.Core.Services;
 
 namespace PlanViewer.App.Services;
@@ -11,7 +13,7 @@ internal enum ProxyMode
 
 internal sealed class ProxySettings
 {
-    private const string CredentialServerId = "__proxy__";
+    private const string CredentialServerId = CredentialServiceFactory.ProxyCredentialId;
 
     public ProxyMode Mode { get; set; } = ProxyMode.System;
     public string Address { get; set; } = "";
@@ -31,51 +33,122 @@ internal sealed class ProxySettings
         var obj = SettingsFile.Read();
         var s = new ProxySettings();
 
-        if (obj["proxy_mode"]?.GetValue<string>() is { } modeStr &&
-            Enum.TryParse<ProxyMode>(modeStr, ignoreCase: true, out var mode))
-        {
+        if (Enum.TryParse<ProxyMode>(Text("proxy_mode"), ignoreCase: true, out var mode))
             s.Mode = mode;
-        }
-        s.Address = obj["proxy_address"]?.GetValue<string>() ?? "";
-        s.Username = obj["proxy_username"]?.GetValue<string>() ?? "";
+        s.Address = Text("proxy_address");
+        s.Username = Text("proxy_username");
+        s.Password = StoredPassword();
 
+        return s;
+
+        // A key edited by hand to another type counts as not set, as in McpSettings.
+        string Text(string key) =>
+            obj[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : "";
+    }
+
+    private static string StoredPassword()
+    {
         try
         {
-            var cred = CredentialServiceFactory.Create().GetCredential(CredentialServerId);
-            if (cred.HasValue)
-                s.Password = cred.Value.Password;
+            return CredentialServiceFactory.Create().GetCredential(CredentialServerId)?.Password ?? "";
         }
         catch
         {
             // Credential store unavailable — leave password empty.
+            return "";
         }
-
-        return s;
     }
 
-    public void Save()
+    /// <summary>
+    /// Writes the stored password, when <see cref="TouchCredential"/> is set, and then the proxy keys.
+    ///
+    /// <para>The stored password goes to whatever address is in the file, so the two are kept
+    /// together. A password is written with all three keys, the ones it was typed beside, and
+    /// first: a refused one leaves the file as it was. The save lock and the file are tried before
+    /// it, so a file that cannot be written leaves the stored password as it was. An address is not changed under a password
+    /// that was saved after <paramref name="loaded"/> was read. The credential store can wait on
+    /// a prompt, so it is never used under the settings save lock.</para>
+    /// </summary>
+    /// <param name="loaded">
+    /// What the caller read before its changes. Only the keys that differ from it are written, so
+    /// the others keep what another copy saved since. Null writes all three.
+    /// </param>
+    /// <param name="passwordSaved">
+    /// Called once the stored password is written or removed, before the file is written, which
+    /// can still fail.
+    /// </param>
+    /// <exception cref="IOException">Something was not saved. The message says which part.</exception>
+    public void Save(ProxySettings? loaded = null, Action? passwordSaved = null)
     {
-        SettingsFile.Update(o =>
+        var from = TouchCredential ? null : loaded;
+
+        if (from != null && Address != from.Address
+            && StoredPassword() is { Length: > 0 } stored && stored != from.Password)
         {
-            o["proxy_mode"] = Mode.ToString().ToLowerInvariant();
-            o["proxy_address"] = Address;
-            o["proxy_username"] = Username;
+            throw new IOException("The proxy address was not saved, because another copy of " +
+                "Performance Studio saved a new proxy password. Close Settings, open it again " +
+                "and change the address.");
+        }
+
+        var password = "";
+        if (TouchCredential)
+        {
+            UpdateFile(_ => { });
+            SaveCredential();
+            passwordSaved?.Invoke();
+            password = Password.Length > 0
+                ? "The proxy password was saved, but the address was not. "
+                : "The proxy password was removed, but the address was not changed. ";
+        }
+
+        UpdateFile(o =>
+        {
+            if (from == null || Mode != from.Mode)
+                o["proxy_mode"] = Mode.ToString().ToLowerInvariant();
+            if (from == null || Address != from.Address)
+                o["proxy_address"] = Address;
+            if (from == null || Username != from.Username)
+                o["proxy_username"] = Username;
         });
 
-        if (!TouchCredential)
-            return;
+        void UpdateFile(Action<JsonObject> change)
+        {
+            try
+            {
+                SettingsFile.Update(change);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new IOException(
+                    password + SettingsFileStore.NotSaved("The proxy settings", SettingsFile.Path, ex), ex);
+            }
+        }
+    }
 
+    private void SaveCredential()
+    {
+        bool done;
+        var reason = "";
         try
         {
             var svc = CredentialServiceFactory.Create();
-            if (string.IsNullOrEmpty(Password))
-                svc.DeleteCredential(CredentialServerId);
-            else
-                svc.SaveCredential(CredentialServerId, Username, Password);
+            // A delete also answers false when there was nothing left to delete.
+            done = Password.Length > 0
+                ? svc.SaveCredential(CredentialServerId, Username, Password)
+                : svc.DeleteCredential(CredentialServerId) || !svc.CredentialExists(CredentialServerId);
         }
-        catch
+        catch (Exception ex)
         {
-            // Credential store unavailable — password not persisted.
+            done = false;
+            reason = " " + ex.Message;
+        }
+
+        if (!done)
+        {
+            throw new IOException((Password.Length > 0
+                    ? "The proxy password was not saved, so the other proxy settings were not saved either. "
+                    : "The saved proxy password was not removed, so the other proxy settings were not saved either. ")
+                + "Check that the system credential store is unlocked and allows saving." + reason);
         }
     }
 }

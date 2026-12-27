@@ -205,6 +205,8 @@ public class AnalyzerRuleGateTests
         {
             StatementSubTreeCost = 10,
             StatementText = text,
+            ParentObjectId = 0,
+            StatementParameterizationType = 0,
             Parameters = [new PlanParameter { Name = "@b" }]
         };
         Analyze(stmt);
@@ -224,6 +226,8 @@ public class AnalyzerRuleGateTests
         {
             StatementSubTreeCost = 10,
             StatementText = text,
+            ParentObjectId = 0,
+            StatementParameterizationType = 0,
             Parameters = [new PlanParameter { Name = "@b" }]
         };
         Analyze(stmt);
@@ -309,6 +313,34 @@ public class AnalyzerRuleGateTests
         Analyze(stmt);
 
         Assert.Single(stmt.PlanWarnings, w => w.WarningType == "Duplicate Index Suggestions");
+    }
+
+    /// <summary>
+    /// The messages name the database when a table name alone could be two tables, in one statement or
+    /// in two. A temp table is not another database.
+    /// </summary>
+    [Theory]
+    [InlineData("A", "B", "T", "A.dbo.T", "B.dbo.T")]
+    [InlineData("A", "a", "T", "T", "T")]
+    [InlineData("A", "", "T", "T", "T")]
+    [InlineData("A", "tempdb", "#t", "T", "#t")]
+    public void Rule30_MessagesNameTheDatabaseOnlyWhenThereAreSeveral(
+        string database1, string database2, string table2, string name1, string name2)
+    {
+        static MissingIndex Index(string database, string table, double impact, int keys = 0, int includes = 0) => new()
+        {
+            Database = database, Schema = "dbo", Table = table, Impact = impact,
+            EqualityColumns = Enumerable.Range(0, keys).Select(i => $"k{i}").ToList(),
+            IncludeColumns = Enumerable.Range(0, includes).Select(i => $"i{i}").ToList()
+        };
+        var first = new PlanStatement { MissingIndexes = [Index(database1, "T", 10, includes: 6)] };
+        var second = new PlanStatement { MissingIndexes = [Index(database2, table2, 90, keys: 5), Index(database2, table2, 90)] };
+        PlanAnalyzer.Analyze(new ParsedPlan { Batches = [new PlanBatch { Statements = [first, second] }] });
+
+        Assert.Equal(2, first.PlanWarnings.Count(w => w.RuleNumber == 30));
+        Assert.All(first.PlanWarnings.Where(w => w.RuleNumber == 30), w => Assert.Contains($" for {name1} has", w.Message));
+        Assert.Contains($" for {name2} has 5", Assert.Single(second.PlanWarnings, w => w.WarningType == "Wide Index Suggestion").Message);
+        Assert.Contains($" target {name2}.", Assert.Single(second.PlanWarnings, w => w.WarningType == "Duplicate Index Suggestions").Message);
     }
 
     // ---- #594: rule 5 compares ActualRows to an execution-aware estimate — see RowEstimateHelper

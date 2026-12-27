@@ -190,11 +190,12 @@ public class McpHostServiceTests
 
         public Uri Address { get; }
 
-        public static async Task<RunningServer> StartAsync(CancellationToken cancellationToken)
+        public static async Task<RunningServer> StartAsync(
+            CancellationToken cancellationToken, ConnectionStore? connections = null)
         {
             var port = FreePort();
             var service = new McpHostService(
-                new PlanSessionManager(), new ConnectionStore(), new InMemoryCredentialService(), port);
+                new PlanSessionManager(), connections ?? new ConnectionStore(), new InMemoryCredentialService(), port);
             await service.StartAsync(cancellationToken);
 
             var server = new RunningServer(service, port);

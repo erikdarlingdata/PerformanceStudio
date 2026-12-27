@@ -67,7 +67,8 @@ public class QueryStoreGroupTotalsTests
             Assert.Equal(0.1, root.AvgMemSort, 9);
             Assert.Equal(Latest, root.Plan.LastExecutedUtc);
             Assert.Equal("Aborted", root.ExecutionTypeDesc);
-            Assert.Equal(mode == QueryStoreGroupBy.QueryHash ? "0xAA" : "dbo.busy", root.GroupLabel);
+            Assert.Equal(mode == QueryStoreGroupBy.QueryHash ? "0xAA" : "dbo.busy",
+                mode == QueryStoreGroupBy.QueryHash ? root.QueryHash : root.ModuleName);
         });
     }
 
@@ -167,7 +168,7 @@ public class QueryStoreGroupTotalsTests
                 others.SetException(new InvalidOperationException("Timeout expired."));
                 Pump();
 
-                Assert.Equal($"{count} | The waits of the groups could not be read: Timeout expired.", Status(grid));
+                Assert.Equal($"{count}. The waits of the groups could not be read: Timeout expired.", Status(grid));
                 Assert.Equal(0.5, Leaf(mid, 1).WaitProfile!.GrandTotalRatio, 9);
                 Assert.Null(mid.WaitProfile);
                 Assert.Null(root.WaitProfile);
@@ -199,7 +200,7 @@ public class QueryStoreGroupTotalsTests
                 leaves.SetException(new InvalidOperationException("Timeout expired."));
                 Pump();
 
-                Assert.Equal($"{count} | Wait stats could not be read: Timeout expired.", Status(grid));
+                Assert.Equal($"{count}. Wait stats could not be read: Timeout expired.", Status(grid));
                 Assert.Equal(1, calls);
                 Assert.Null(Leaf(mid, 1).WaitProfile);
                 Assert.Null(mid.WaitProfile);
@@ -305,7 +306,8 @@ public class QueryStoreGroupTotalsTests
             Assert.Equal(80, root.TotalMemSort);
             Assert.Equal(Latest, root.Plan.LastExecutedUtc);
             Assert.Equal("Aborted", root.ExecutionTypeDesc);
-            Assert.Equal(mode == QueryStoreGroupBy.QueryHash ? "0xAA" : "dbo.busy", root.GroupLabel);
+            Assert.Equal(mode == QueryStoreGroupBy.QueryHash ? "0xAA" : "dbo.busy",
+                mode == QueryStoreGroupBy.QueryHash ? root.QueryHash : root.ModuleName);
         });
     }
 
@@ -326,8 +328,8 @@ public class QueryStoreGroupTotalsTests
 
             var roots = Build(QueryStoreGroupBy.Module, grouped);
 
-            Assert.Equal(7, roots.Single(r => r.GroupLabel == "dbo.busy").ExecsSort);
-            Assert.Equal(9, roots.Single(r => r.GroupLabel == "dbo.Busy").ExecsSort);
+            Assert.Equal(7, roots.Single(r => r.ModuleName == "dbo.busy").ExecsSort);
+            Assert.Equal(9, roots.Single(r => r.ModuleName == "dbo.Busy").ExecsSort);
         });
     }
 
@@ -363,8 +365,8 @@ public class QueryStoreGroupTotalsTests
         Set(grid, "_slicerStartUtc", Earlier);
         Set(grid, "_slicerEndUtc", Latest);
         grid.GroupedFetcher = (_, _, _) => Task.FromResult(grouped);
-        grid.GlobalWaitsFetcher = (_, _) => new TaskCompletionSource<List<WaitCategoryTotal>>().Task;
-        grid.PlanWaitsFetcher = (ids, durations, _) => planWaits(ids, durations!);
+        grid.GlobalWaitsFetcher = (_, _, _) => new TaskCompletionSource<List<WaitCategoryTotal>>().Task;
+        grid.PlanWaitsFetcher = (ids, durations, _, _) => planWaits(ids, durations!);
         return grid;
     }
 
@@ -493,7 +495,7 @@ public class QueryStoreGroupTotalsTests
     }
 
     private static QueryStoreRow Group(int level, params QueryStoreRow[] children) =>
-        new(new QueryStorePlan(), level, "group", children.ToList(), new ServerUtcOffset());
+        new(new QueryStorePlan(), level, children.ToList(), new ServerUtcOffset());
 
     private static void Consolidate(
         QueryStoreRow root, IReadOnlyDictionary<long, double> planDurationsMs,

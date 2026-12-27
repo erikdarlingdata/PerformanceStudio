@@ -10,6 +10,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using AvaloniaEdit.TextMate;
 using Microsoft.Data.SqlClient;
+using PlanViewer.App.Helpers;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Interfaces;
 using PlanViewer.Core.Models;
@@ -19,12 +20,16 @@ namespace PlanViewer.App.Controls;
 
 public partial class PlanViewerControl : UserControl
 {
+    /// <summary>The name of an operator's object in the schema scripts.</summary>
+    internal static TableName ScriptName(PlanNode node) =>
+        SchemaQueryService.TableNameFromPlan(node.DatabaseName, node.SchemaName, node.ObjectName!);
+
     private static bool IsTempObject(PlanNode node)
     {
-        var table = SchemaQueryService.TableNameFromPlan(node.SchemaName, node.ObjectName!).Name;
+        var table = ScriptName(node).Name;
 
-        // #temp tables, ##global temp, @table variables
-        if (table.StartsWith('#') || table.StartsWith('@'))
+        // #temp tables, ##global temp, @table variables (which have no schema)
+        if (table.StartsWith('#') || PlanAnalyzer.IsTableVariable(node))
             return true;
 
         // An internal worktable has no schema. A user table of the same name has one.
@@ -63,38 +68,41 @@ public partial class PlanViewerControl : UserControl
            with a quoted schema.table name and no database part. */
         var lookupName = SchemaQueryService.LookupNameFromPlan(node.SchemaName, objectName);
         var lookupDatabase = node.DatabaseName;
-        var scriptName = SchemaQueryService.TableNameFromPlan(node.SchemaName, objectName);
+        var scriptName = ScriptName(node);
 
         menu.Items.Add(new Separator());
 
         // A header takes an underscore as an access key, so each one is doubled
         var headerName = objectName.Replace("_", "__");
 
-        var showIndexes = new MenuItem { Header = $"Show Indexes — {headerName}" };
+        var showIndexes = new MenuItem { Header = $"Show Indexes for {headerName}" };
         showIndexes.Click += async (_, _) => await FetchAndShowSchemaAsync("Indexes", objectName,
             cs => SchemaQueryService.FetchIndexScriptAsync(cs, scriptName, lookupName, lookupDatabase));
         menu.Items.Add(showIndexes);
 
-        var showTableDef = new MenuItem { Header = $"Show Table Definition — {headerName}" };
+        var showTableDef = new MenuItem { Header = $"Show Table Definition for {headerName}" };
         showTableDef.Click += async (_, _) => await FetchAndShowSchemaAsync("Table", objectName,
             cs => SchemaQueryService.FetchDefinitionScriptAsync(cs, scriptName, lookupName, lookupDatabase));
         menu.Items.Add(showTableDef);
 
         /* Disable the schema items when there is no connection, and when the object is on a linked
            server: the lookups run on the connected server, where a database of the same name is a
-           different database or none. They stay in the menu so the reason shows in the tooltip. */
+           different database or none. They stay in the menu so the reason shows in the tooltip,
+           which a disabled item shows only with ShowOnDisabled. */
         var onLinkedServer = SchemaQueryService.IsLinkedServerObject(node.ServerName);
-        if (onLinkedServer)
-        {
-            ToolTip.SetTip(showIndexes, SchemaQueryService.LinkedServerLookupMessage);
-            ToolTip.SetTip(showTableDef, SchemaQueryService.LinkedServerLookupMessage);
-        }
+        ToolTip.SetShowOnDisabled(showIndexes, true);
+        ToolTip.SetShowOnDisabled(showTableDef, true);
 
         menu.Opening += (_, _) =>
         {
-            var enabled = ConnectionString != null && !onLinkedServer;
-            showIndexes.IsEnabled = enabled;
-            showTableDef.IsEnabled = enabled;
+            var tip = onLinkedServer ? SchemaQueryService.LinkedServerLookupMessage
+                : ConnectionString == null ? "Connect to a server first"
+                : null;
+            foreach (var item in new[] { showIndexes, showTableDef })
+            {
+                item.IsEnabled = tip == null;
+                ToolTip.SetTip(item, tip);
+            }
         };
     }
 
@@ -106,15 +114,15 @@ public partial class PlanViewerControl : UserControl
         try
         {
             var content = await fetch(ConnectionString);
-            ShowSchemaResult($"{kind} — {objectName}", content);
+            ShowSchemaResult(kind == "Indexes" ? $"Indexes for {objectName}" : $"{kind} {objectName}", content);
         }
         catch (Exception ex)
         {
-            ShowSchemaResult($"Error — {objectName}", $"-- Error: {ex.Message}");
+            ShowSchemaResult($"Error for {objectName}", $"-- Error: {ex.Message}");
         }
     }
 
-    private void ShowSchemaResult(string title, string content)
+    internal void ShowSchemaResult(string title, string content)
     {
         var editor = new AvaloniaEdit.TextEditor
         {
@@ -148,6 +156,10 @@ public partial class PlanViewerControl : UserControl
             tm?.Dispose();
             tm = null;
         };
+        SqlColours.KeepOnResize(editor, () => tm);
+
+        // The text area takes the focus, not the editor around it.
+        Avalonia.Automation.AutomationProperties.SetName(editor.TextArea, title);
 
         // Context menu
         var copyItem = new MenuItem { Header = "Copy" };
@@ -170,7 +182,7 @@ public partial class PlanViewerControl : UserControl
         // Show in a popup window
         var window = new Window
         {
-            Title = $"Performance Studio — {title}",
+            Title = title,
             Width = 700,
             Height = 500,
             MinWidth = 400,

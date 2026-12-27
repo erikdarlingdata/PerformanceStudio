@@ -7,12 +7,21 @@ public class ServerMetadata
     /// <summary>What every screen and report prints for a value that was tried and not read.</summary>
     public const string NotReadNote = "could not be read";
 
+    /// <summary>What they print for the database when the server has no row for it.</summary>
+    public const string NotAvailableNote = "not available";
+
     // Instance
     public string? ServerName { get; set; }
     public string? ProductVersion { get; set; }
     public string? ProductLevel { get; set; }
     public string? Edition { get; set; }
+    /// <summary>An Azure or Fabric service, Managed Instance included.</summary>
     public bool IsAzure { get; set; }
+    /// <summary>
+    /// <c>SERVERPROPERTY('EngineEdition')</c>, the server's own answer to what it is. Null when it
+    /// was not read.
+    /// </summary>
+    public int? EngineEdition { get; set; }
 
     // Hardware. 0 means unknown: reading it needs VIEW SERVER STATE.
     public int CpuCount { get; set; }
@@ -21,6 +30,8 @@ public class ServerMetadata
     public bool HardwareUnavailable { get; set; }
 
     // Instance settings
+    /// <summary>The settings read was tried and failed, so the three values below are not known.</summary>
+    public bool SettingsUnavailable { get; set; }
     public int MaxDop { get; set; }
     public int CostThresholdForParallelism { get; set; }
     public long MaxServerMemoryMB { get; set; }
@@ -42,18 +53,24 @@ public class ServerMetadata
         int.TryParse(ProductVersion?.Split('.')[0], out var major) ? major : 0;
 
     /// <summary>
-    /// Whether sys.database_scoped_configurations is available (SQL 2016+ or Azure).
+    /// Whether sys.database_scoped_configurations is available (SQL 2016+ or Azure SQL).
     /// </summary>
-    public bool SupportsScopedConfigs => IsAzure || MajorVersion >= 13;
+    public bool SupportsScopedConfigs => HasAzureSqlViews || MajorVersion >= 13;
 
     /// <summary>
-    /// Whether sys.query_store_wait_stats is available (SQL 2017+ or Azure).
+    /// Whether sys.query_store_wait_stats is available (SQL 2017+ or Azure SQL).
     /// </summary>
-    public bool SupportsQueryStoreWaitStats => IsAzure || MajorVersion >= 14;
+    public bool SupportsQueryStoreWaitStats => HasAzureSqlViews || MajorVersion >= 14;
+
+    /* Azure SQL reports version 12 and has both views. Synapse (6, and 11 with the Fabric
+       warehouse) does not, so there the version still decides. */
+    private bool HasAzureSqlViews => IsAzure && EngineEdition is not (6 or 11);
 }
 
 public class DatabaseMetadata
 {
+    /// <summary>The server returned no row for the database, so nothing below it is known.</summary>
+    public bool Unavailable { get; set; }
     public string Name { get; set; } = "";
     public int CompatibilityLevel { get; set; }
     public string CollationName { get; set; } = "";

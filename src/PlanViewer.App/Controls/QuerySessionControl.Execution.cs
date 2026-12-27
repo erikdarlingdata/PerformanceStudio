@@ -119,7 +119,7 @@ public partial class QuerySessionControl : UserControl
             var sw = Stopwatch.StartNew();
 
             var (planXml, failure) = await CaptureOrFailureAsync(connectionString, origin.Database!, queryText,
-                planXml: null, estimated, IsAzureServer(origin.Connection), ct);
+                planXml: null, estimated, IsAzureSqlDatabase(origin), ct);
 
             sw.Stop();
 
@@ -132,7 +132,7 @@ public partial class QuerySessionControl : UserControl
             if (string.IsNullOrEmpty(planXml))
             {
                 EndInPanel(progress, () => progress.ShowOutcome($"No plan returned ({sw.Elapsed.TotalSeconds:F1}s)."
-                    + (_rolledBackRun == ct ? " " + ActualPlanExecutor.OpenTransactionRolledBack : "")));
+                    + (_openTransactionRuns.Remove(ct) ? " " + ActualPlanExecutor.OpenTransactionRollsBack : "")));
                 return;
             }
 
@@ -142,30 +142,33 @@ public partial class QuerySessionControl : UserControl
         }
         catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct))
         {
-            /* Nothing in the strip. The user cancelled this themselves — Escape, the Cancel
-               button, or by starting the next query — and the spinner tab vanishing is the
-               answer to that. Saying so as well used to be harmless and is no longer even
-               visible: removing the selected tab clears the selection, and a selection change
-               empties the strip. (It used to MOVE the selection to a neighbour. A deselectable
-               strip clears it instead and RemoveDocument picks the neighbour afterwards — a
-               different mechanism, and the same thing this relies on either way.)
+            /* The user cancelled this themselves — Escape, the Cancel button, or by starting the
+               next query — so the spinner tab goes, and it is not an error. An actual run may have
+               changed data before it stopped, so that one also says what stays. It says it after
+               the removal, because removing the selected tab empties the strip.
 
                The token decides, not the exception type. A cancel that lands while the query is
                running comes back from SqlClient as a SqlException ("Operation cancelled by
                user."), not an OperationCanceledException, so it used to fall through to the
                failure below and leave the cancelled run on screen as a red error (#625). */
             RemoveDocument(loadingTab);
+            if (!estimated)
+                ReportCancelled(runCts);
         }
         catch (Exception ex)
         {
             EndInPanel(progress, () => progress.ShowFailure(ex.Message));
+        }
+        finally
+        {
+            ForgetRun(ct);
         }
     }
 
     /// <summary>
     /// Puts a captured plan into the tab that has been showing the progress spinner for it.
     ///
-    /// <para>Both execution paths end here — the estimated/actual capture and Get Actual Plan — and
+    /// <para>Both execution paths end here — the estimated/actual capture and Run Repro — and
     /// this is the moment a plan appears in a session, so it is the moment Compare Plans has to be
     /// re-decided. That happens through the sub-tab
     /// <see cref="Helpers.TabContentWatcher"/> rather than a call added below, because the assignment
@@ -184,7 +187,9 @@ public partial class QuerySessionControl : UserControl
         ConnectViewer(viewer, sourceDatabase, origin ?? CurrentOrigin(sourceDatabase ?? _selectedDatabase));
         AttachPlanMetadata(viewer);
         viewer.OpenInEditorRequested += OnOpenInEditorRequested;
+        HearPlanMenu(viewer);
         viewer.PlanSource = estimated ? "estimated" : "executed";
+        viewer.CapturedAt = DateTime.Now;
         viewer.LoadPlan(planXml, tabLabel, queryText);
         var held = (planTab.Content as InputElement)?.IsKeyboardFocusWithin == true;
         planTab.Content = viewer;
@@ -203,7 +208,7 @@ public partial class QuerySessionControl : UserControl
     }
 
     /// <summary>
-    /// Resolves which database and connection string Get Actual Plan should run
+    /// Resolves which database and connection string Run Repro should run
     /// <paramref name="viewer"/>'s query against: the ones its plan came from
     /// (<see cref="PlanViewerControl.Origin"/>, #819). A viewer with no origin takes its
     /// <see cref="PlanViewerControl.SourceDatabase"/> or the toolbar's database on the
@@ -268,10 +273,20 @@ public partial class QuerySessionControl : UserControl
             return;
         }
 
+        var (valuesProblem, valuesNote) = ActualPlanExecutor.RunValues(queryText, planXml);
+        if (valuesProblem != null)
+        {
+            SetErrorStatus(valuesProblem);
+            return;
+        }
+
         /* Show confirmation dialog */
-        var confirmed = await (ConfirmRun ?? ((title, message) => ShowConfirmationDialog(title, message)))(
-            "Get Actual Plan",
-            $"The query will execute in [{database}] on {origin.Connection.ServerName} with SET STATISTICS XML ON to capture the actual plan.\n\n{RunWarning.For(queryText)}\n\nContinue?");
+        var confirmed = await (ConfirmRun ?? ((title, message) =>
+            ShowConfirmationDialog(title, message, Dialogs.ConfirmationDialog.RunReproButton)))(
+            Dialogs.ConfirmationDialog.RunReproTitle,
+            MainWindow.WithNotes(
+                $"The query will execute in [{database}] on {origin.Connection.ServerName} with SET STATISTICS XML ON to capture the actual plan.",
+                valuesNote, RunWarning.For(queryText)));
 
         if (!confirmed) return;
 
@@ -297,7 +312,7 @@ public partial class QuerySessionControl : UserControl
         {
             var sw = Stopwatch.StartNew();
             var (actualPlanXml, failure) = await CaptureOrFailureAsync(connectionString, database, queryText,
-                planXml, estimated: false, IsAzureServer(origin.Connection), ct);
+                planXml, estimated: false, IsAzureSqlDatabase(origin), ct);
 
             sw.Stop();
 
@@ -307,21 +322,22 @@ public partial class QuerySessionControl : UserControl
             if (string.IsNullOrEmpty(actualPlanXml))
             {
                 EndInPanel(progress, () => progress.ShowOutcome($"No actual plan returned ({sw.Elapsed.TotalSeconds:F1}s)."
-                    + (_rolledBackRun == ct ? " " + ActualPlanExecutor.OpenTransactionRolledBack : "")));
+                    + (_openTransactionRuns.Remove(ct) ? " " + ActualPlanExecutor.OpenTransactionRollsBack : "")));
                 return;
             }
 
-            // Carry the origin forward, so a second Get Actual Plan on THIS tab (the one just
+            // Carry the origin forward, so a second Run Repro on THIS tab (the one just
             // captured) still runs where the first one did (E1, #819).
             var shown = ShowCapturedPlan(loadingTab, actualPlanXml, tabLabel, queryText, viewer.SourceDatabase, origin);
             ReportRun(shown, "Actual", sw.Elapsed, failure, ct);
         }
         catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct))
         {
-            // Same as the capture path above: the cancel was the user's own, and the tab going
-            // away says so. See that catch for why the message is gone, and why the token
-            // decides rather than the exception type.
+            // Same as the capture path above: the cancel was the user's own, the tab goes, and the
+            // strip says what stays. See that catch for why the token decides rather than the
+            // exception type.
             RemoveDocument(loadingTab);
+            ReportCancelled(runCts);
         }
         catch (Exception ex)
         {
@@ -329,13 +345,17 @@ public partial class QuerySessionControl : UserControl
         }
         finally
         {
+            ForgetRun(ct);
             UpdatePlanTabButtonState();
         }
     }
 
     /// <summary>How a run gets its plan XML from the server. A seam for tests.</summary>
+    /// <param name="connected">An actual run calls it when its connection is open. Until then
+    /// its cancel has nothing to say.</param>
     internal delegate Task<string?> PlanCapture(string connectionString, string database, string queryText,
-        string? planXml, bool estimated, bool isAzureSqlDb, CancellationToken cancellationToken);
+        string? planXml, bool estimated, bool isAzureSqlDb, Action connected,
+        CancellationToken cancellationToken);
 
     private PlanCapture? _capturePlan;
 
@@ -346,14 +366,19 @@ public partial class QuerySessionControl : UserControl
     }
 
     private async Task<string?> CaptureFromServerAsync(string connectionString, string database,
-        string queryText, string? planXml, bool estimated, bool isAzureSqlDb, CancellationToken cancellationToken)
-        => estimated
-            ? await EstimatedPlanExecutor.GetEstimatedPlanAsync(
-                connectionString, database, queryText, timeoutSeconds: 0, cancellationToken)
-            : await ActualPlanExecutor.ExecuteForActualPlanAsync(
-                connectionString, database, queryText, planXml, isolationLevel: null,
-                isAzureSqlDb: isAzureSqlDb, timeoutSeconds: 0, cancellationToken,
-                transactionRolledBack: () => NoteRolledBack(cancellationToken));
+        string queryText, string? planXml, bool estimated, bool isAzureSqlDb, Action connected,
+        CancellationToken cancellationToken)
+    {
+        if (estimated)
+            return await EstimatedPlanExecutor.GetEstimatedPlanAsync(
+                connectionString, database, queryText, timeoutSeconds: 0, cancellationToken);
+
+        return await ActualPlanExecutor.ExecuteForActualPlanAsync(
+            connectionString, database, queryText, planXml, isolationLevel: null,
+            isAzureSqlDb: isAzureSqlDb, timeoutSeconds: 0, cancellationToken,
+            transactionLeftOpen: () => NoteOpenTransaction(cancellationToken),
+            connected: connected);
+    }
 
     /* A run that failed after plans came back still shows them, with the failure over them. One
        with no plan to show throws on, to the loading tab. */
@@ -361,10 +386,12 @@ public partial class QuerySessionControl : UserControl
         string database, string queryText, string? planXml, bool estimated, bool isAzureSqlDb,
         CancellationToken cancellationToken)
     {
+        if (!estimated)
+            _connectingRuns.Add(cancellationToken);
         try
         {
             return (await CapturePlan(connectionString, database, queryText, planXml, estimated,
-                isAzureSqlDb, cancellationToken), null);
+                isAzureSqlDb, () => _connectingRuns.Remove(cancellationToken), cancellationToken), null);
         }
         catch (CaptureFailedException ex) when (ex.PlanXml != null && !cancellationToken.IsCancellationRequested)
         {
@@ -372,11 +399,43 @@ public partial class QuerySessionControl : UserControl
         }
     }
 
-    /* The run whose script left a transaction open. Kept by its token, so that only that run
-       reports it. */
-    private CancellationToken? _rolledBackRun;
+    /* Every touch of the two sets below is on the UI thread, so neither has a lock: runs start
+       there, and no await here or in ActualPlanExecutor drops the context, so the executor's
+       callbacks come back to it. A ConfigureAwait(false) on either path would make them race. */
 
-    internal void NoteRolledBack(CancellationToken run) => _rolledBackRun = run;
+    /* The runs whose script left a transaction open, by their tokens, so that only such a run
+       reports it, and a run that ends late does not take the note from a newer one. */
+    private readonly HashSet<CancellationToken> _openTransactionRuns = new();
+
+    /* The actual plan runs that have no connection yet. Such a run has changed nothing, so its
+       cancel has nothing to say. */
+    private readonly HashSet<CancellationToken> _connectingRuns = new();
+
+    internal void NoteOpenTransaction(CancellationToken run) => _openTransactionRuns.Add(run);
+
+    /// <summary>How many notes are held for runs. None is, once every run has ended.</summary>
+    internal int HeldRunNotes => _openTransactionRuns.Count + _connectingRuns.Count;
+
+    /* A run can end with nothing having taken its notes: a login that fails, a script of blank
+       lines and GO, a plan that came back and could not be shown. */
+    private void ForgetRun(CancellationToken run)
+    {
+        _openTransactionRuns.Remove(run);
+        _connectingRuns.Remove(run);
+    }
+
+    /* A run that a newer one replaced can end after the newer one has reported. What the strip
+       says by then stays. */
+    private void ReportCancelled(CancellationTokenSource run)
+    {
+        if (_connectingRuns.Contains(run.Token))
+            return;
+
+        if (!ReferenceEquals(_executionCts, run) && !string.IsNullOrEmpty(StatusText.Text))
+            return;
+
+        ShowStatus(ActualPlanExecutor.CancelledRun, isError: false, ErrorStatusClearDelay);
+    }
 
     /* What became of the user's changes goes over the plan, where it stays. The strip clears. */
     private void ReportRun(PlanViewerControl shown, string planType, TimeSpan elapsed, string? failure,
@@ -389,13 +448,17 @@ public partial class QuerySessionControl : UserControl
             return;
         }
 
-        SetStatus($"{planType} plan captured ({elapsed.TotalSeconds:F1}s)");
-        if (_rolledBackRun == run)
-            shown.ShowRunMessage(ActualPlanExecutor.OpenTransactionRolledBack, isError: false);
+        /* The tab gives the reason and keeps the XML. */
+        if (shown.LastLoadError != null)
+            SetErrorStatus($"{planType} plan could not be loaded ({elapsed.TotalSeconds:F1}s)");
+        else
+            SetStatus($"{planType} plan captured ({elapsed.TotalSeconds:F1}s)");
+        if (_openTransactionRuns.Remove(run))
+            shown.ShowRunMessage(ActualPlanExecutor.OpenTransactionRollsBack, isError: false);
     }
 
     /// <summary>
-    /// Stands in for the Get Actual Plan confirmation, so a test can read what it says. Null in
+    /// Stands in for the Run Repro confirmation, so a test can read what it says. Null in
     /// the app.
     /// </summary>
     internal Func<string, string, Task<bool>>? ConfirmRun { get; set; }
@@ -403,8 +466,9 @@ public partial class QuerySessionControl : UserControl
     /// <summary>
     /// Shows a modal confirmation dialog and returns true if the user confirmed.
     /// </summary>
-    private Task<bool> ShowConfirmationDialog(string title, string message, string confirmCaption = "OK")
-        => Dialogs.ConfirmationDialog.ShowAsync(GetParentWindow(), title, message, confirmCaption);
+    private Task<bool> ShowConfirmationDialog(string title, string message, string confirmCaption = "OK",
+        bool destructive = false)
+        => Dialogs.ConfirmationDialog.ShowAsync(GetParentWindow(), title, message, confirmCaption, destructive);
 
     private Window GetParentWindow()
     {

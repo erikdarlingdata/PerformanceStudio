@@ -31,7 +31,7 @@ public class ReconnectDatabaseTests
         HeadlessUi.Run(() =>
         {
             var session = new QuerySessionControl(new InMemoryCredentialService(), new ConnectionStore());
-            session.ServerMetadataFetcher = (_, _) => Task.FromResult(new ServerMetadata());
+            session.ServerMetadataFetcher = _ => Task.FromResult(new ServerMetadata());
             session.DatabaseMetadataFetcher = (_, _, _) => Task.FromResult(new DatabaseMetadata());
             session.ServerUtcOffsetFetcher = (_, _) => Task.CompletedTask;
             var picker = session.FindControl<ComboBox>("DatabaseBox")!;
@@ -162,7 +162,7 @@ public class ReconnectDatabaseTests
     private static QuerySessionControl OfflineSession()
     {
         var session = new QuerySessionControl(new InMemoryCredentialService(), new ConnectionStore());
-        session.ServerMetadataFetcher = (_, _) => Task.FromResult(new ServerMetadata());
+        session.ServerMetadataFetcher = _ => Task.FromResult(new ServerMetadata());
         session.DatabaseMetadataFetcher = (_, _, _) => Task.FromResult(new DatabaseMetadata());
         session.ServerUtcOffsetFetcher = (_, _) => Task.CompletedTask;
         return session;
@@ -180,10 +180,19 @@ public class ReconnectDatabaseTests
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
-    private static void Wait(Task task)
+    private static void Wait(Task task) => HeadlessUi.WaitFor(task);
+
+    [Fact]
+    public void AWaitForATaskThatNeverEndsFailsAndSaysSo()
     {
-        while (!task.IsCompleted)
-            Dispatcher.UIThread.RunJobs();
-        task.GetAwaiter().GetResult();
+        HeadlessUi.Run(() =>
+        {
+            var never = new TaskCompletionSource();
+
+            var failure = Assert.ThrowsAny<Exception>(
+                () => HeadlessUi.WaitFor(never.Task, TimeSpan.FromMilliseconds(50)));
+
+            Assert.Contains("did not finish", failure.Message);
+        });
     }
 }

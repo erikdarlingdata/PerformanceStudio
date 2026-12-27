@@ -66,15 +66,14 @@ public partial class QueryStoreHistoryControl : UserControl
 			_scatters.Add((scatter, planHash.Length > 10 ? planHash[..10] : planHash, planHash));
 		}
 
-		var allValues = _historyData.Select(r => GetMetricValue(r, tag)).ToArray();
-		if (allValues.Length > 0)
+		if (_historyData.Count > 0)
 		{
-			var avg = allValues.Average();
+			var avg = MetricAverage(_historyData, tag);
 			_avgLine = HistoryChart.Plot.Add.HorizontalLine(avg);
 			_avgLine.Color = ScottPlot.Color.FromHex("#FFD54F").WithAlpha(150);
 			_avgLine.LineWidth = 2f;
 			_avgLine.LinePattern = LinePattern.DenselyDashed;
-			_avgLine.Text = $"avg: {FormatMetricValue(tag, avg)}";
+			_avgLine.Text = $"avg: {QueryStoreMetricFormat.Format(tag, avg)}";
 			_avgLine.LabelFontColor = ScottPlot.Color.FromHex("#E4E6EB");
 			_avgLine.LabelFontSize = 11;
 			_avgLine.LabelBackgroundColor = ScottPlot.Color.FromHex("#333333").WithAlpha(170);
@@ -99,13 +98,15 @@ public partial class QueryStoreHistoryControl : UserControl
 	}
 
 	/// <summary>
-	/// A metric's value as the average line and the hover tooltip write it, with the decimals the
-	/// grid's cells use: two, and none for a whole count of reads, writes or executions.
+	/// The value of the average line over some rows. An average per execution counts each row by its
+	/// executions, so that it is the average of them all. A total or a count is the mean per row.
 	/// </summary>
-	private static string FormatMetricValue(string tag, double value)
+	internal static double MetricAverage(IReadOnlyCollection<QueryStoreHistoryRow> rows, string tag)
 	{
-		var isCount = tag is "TotalLogicalReads" or "TotalLogicalWrites" or "TotalPhysicalReads" or "CountExecutions";
-		return value.ToString(isCount && value == Math.Floor(value) ? "N0" : "N2");
+		var executions = rows.Sum(r => (double)r.CountExecutions);
+		return tag.StartsWith("Avg", StringComparison.Ordinal) && executions > 0
+			? rows.Sum(r => GetMetricValue(r, tag) * r.CountExecutions) / executions
+			: rows.Average(r => GetMetricValue(r, tag));
 	}
 
 	private void ConfigureSmartXAxis()
@@ -118,26 +119,15 @@ public partial class QueryStoreHistoryControl : UserControl
 
 		HistoryChart.Plot.Axes.DateTimeTicksBottom();
 
-		if (span.TotalHours <= 48)
+		if (span.TotalDays <= 14)
 		{
-			HistoryChart.Plot.Axes.Bottom.TickLabelStyle.ForeColor = ScottPlot.Color.FromHex("#E4E6EB");
-			HistoryChart.Plot.Axes.Bottom.TickGenerator = new ScottPlot.TickGenerators.DateTimeAutomatic
-			{
-				LabelFormatter = dt => dt.ToString("HH:mm\nMM/dd")
-			};
-		}
-		else if (span.TotalDays <= 14)
-		{
-			HistoryChart.Plot.Axes.Bottom.TickGenerator = new ScottPlot.TickGenerators.DateTimeAutomatic
-			{
-				LabelFormatter = dt => dt.ToString("HH:mm\nMM/dd")
-			};
+			HistoryChart.Plot.Axes.Bottom.TickGenerator = new DayOnceTickGenerator(TimeDisplayHelper.Culture);
 		}
 		else
 		{
 			HistoryChart.Plot.Axes.Bottom.TickGenerator = new ScottPlot.TickGenerators.DateTimeAutomatic
 			{
-				LabelFormatter = dt => dt.ToString("MM/dd\nyyyy")
+				LabelFormatter = dt => dt.ToString("MM/dd\nyyyy", TimeDisplayHelper.Culture)
 			};
 		}
 	}

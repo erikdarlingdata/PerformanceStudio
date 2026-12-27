@@ -3,8 +3,11 @@ using System.Collections.Generic;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Data;
+using Avalonia.Data.Converters;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
 using Avalonia.VisualTree;
 using PlanViewer.App.Services;
 
@@ -15,6 +18,28 @@ namespace PlanViewer.App.Helpers;
 /// </summary>
 public static class DataGridBehaviors
 {
+    /// <summary>
+    /// Ends the rows of every DataGrid of the app above its horizontal bar while that bar shows.
+    /// The theme lays the rows under the bar, and a DataGrid cannot be scrolled past its last row,
+    /// so with a rail that is always drawn the bottom of that row stayed under it for good.
+    /// A margin, not the row and column spans that would give the bars strips of their own: with
+    /// those, a grid with a star column gets a horizontal bar that has nothing to scroll and
+    /// columns that cannot be resized (Avalonia.Controls.DataGrid 12.1).
+    /// </summary>
+    public static void KeepRowsAboveHorizontalBar() =>
+        TemplatedControl.TemplateAppliedEvent.AddClassHandler<DataGrid>((_, e) =>
+        {
+            if (e.NameScope.Find<ScrollBar>("PART_HorizontalScrollbar") is not { } bar
+                || e.NameScope.Find<DataGridRowsPresenter>("PART_RowsPresenter") is not { } rows)
+                return;
+
+            rows.Bind(Layoutable.MarginProperty, new Binding(nameof(ScrollBar.IsVisible))
+            {
+                Source = bar,
+                Converter = new FuncValueConverter<bool, Thickness>(shown => new Thickness(0, 0, 0, shown ? bar.Height : 0)),
+            });
+        });
+
     /// <summary>Attach middle-click pan behavior to <paramref name="grid"/>.</summary>
     public static void Attach(DataGrid grid)
     {

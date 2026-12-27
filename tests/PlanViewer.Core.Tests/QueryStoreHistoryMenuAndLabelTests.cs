@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
@@ -7,6 +8,7 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using PlanViewer.App;
 using PlanViewer.App.Controls;
 using PlanViewer.Core.Interfaces;
@@ -76,6 +78,121 @@ public class QueryStoreHistoryMenuAndLabelTests
         });
     }
 
+    // ---- values under 0.01 (#910) -------------------------------------------------------
+
+    [Theory]
+    [InlineData("AvgCpuMs", 0.0, "0.00")]
+    [InlineData("AvgCpuMs", 0.003, "0.003")]
+    [InlineData("AvgCpuMs", 0.00004, "0.00004")]
+    [InlineData("AvgMemoryMb", 0.0096, "0.01")]
+    [InlineData("AvgMemoryMb", 0.01, "0.01")]
+    [InlineData("TotalCpuMs", 1234.5, "1,234.50")]
+    [InlineData("TotalLogicalReads", 1234.9999999999, "1,235")]
+    [InlineData("TotalLogicalReads", 1234.5, "1,234.50")]
+    [InlineData("TotalLogicalReads", 0.0005, "0.0005")]
+    // Each of the other whole-number metrics: without its rule it would read "1,235.00".
+    [InlineData("CountExecutions", 1234.9999999999, "1,235")]
+    [InlineData("TotalLogicalWrites", 1234.9999999999, "1,235")]
+    [InlineData("TotalPhysicalReads", 1234.9999999999, "1,235")]
+    public void OnlyZeroReadsAsZero(string metric, double value, string text)
+    {
+        var before = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        try
+        {
+            Assert.Equal(text, QueryStoreMetricFormat.Format(metric, value));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = before;
+        }
+    }
+
+    [Fact]
+    public void EveryMetricOfTheSelectorReadsAlikeInItsCellAndOnTheLabel()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var history = NewHistory();
+            var row = Row("0xAAAA", 0);
+            var metrics = typeof(QueryStoreHistoryRow).GetProperties().Where(p => p.PropertyType == typeof(double)).ToList();
+
+            // Each metric its own value, so that a cell which reads another metric's shows it.
+            void SetValues(bool whole)
+            {
+                row.CountExecutions = whole ? 2000 : 7;
+                for (var i = 0; i < metrics.Count; i++)
+                    metrics[i].SetValue(row, whole ? 1000.0 + i : i < 9 ? (i + 1) / 1000.0 : (i - 8) / 10000.0);
+            }
+
+            SetValues(whole: false);
+            Seed(history, row);
+            var window = Show(history);
+            try
+            {
+                var grid = history.FindControl<DataGrid>("HistoryDataGrid")!;
+                var selector = history.FindControl<ComboBox>("MetricSelector")!;
+                foreach (var whole in new[] { false, true })
+                {
+                    // A cell reads its row again only when the grid is given the rows anew.
+                    SetValues(whole);
+                    grid.ItemsSource = null;
+                    grid.ItemsSource = new[] { row };
+                    Dispatcher.UIThread.RunJobs();
+                    window.UpdateLayout();
+
+                    foreach (var item in selector.Items.OfType<ComboBoxItem>().ToList())
+                    {
+                        var metric = (string)item.Tag!;
+                        selector.SelectedItem = item;
+                        Invoke(history, "UpdateChart");
+
+                        var column = grid.Columns.Single(c => c.SortMemberPath == metric);
+                        var cell = ((TextBlock)column.GetCellContent(row)!).Text;
+
+                        Assert.Equal(AverageText(history), "avg: " + cell);
+                    }
+                }
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void AMetricColumnSortsByItsNumberNotByItsText()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var history = NewHistory();
+            var ten = Row("0xAAAA", 0);
+            var nine = Row("0xBBBB", 1);
+            ten.AvgCpuMs = 10;
+            nine.AvgCpuMs = 9;
+            Seed(history, ten, nine);
+            var window = Show(history);
+            try
+            {
+                var grid = history.FindControl<DataGrid>("HistoryDataGrid")!;
+                grid.Columns.Single(c => c.SortMemberPath == "AvgCpuMs").Sort(ListSortDirection.Ascending);
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+
+                var shown = grid.GetVisualDescendants().OfType<DataGridRow>()
+                    .Where(r => r.IsVisible)
+                    .OrderBy(r => r.Bounds.Y)
+                    .Select(r => r.DataContext);
+                Assert.Equal(new object[] { nine, ten }, shown);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
     // ---- the chart's menu ---------------------------------------------------------------
 
     [Fact]
@@ -142,7 +259,7 @@ public class QueryStoreHistoryMenuAndLabelTests
                 var menu = chart.ContextMenu!;
                 Assert.True(menu.IsOpen, "the right-click did not open the chart's menu");
                 Assert.Equal(new[] { 1 }, indices.ToArray());
-                var newest = menu.Items.OfType<MenuItem>().Single(i => (string?)i.Header == LoadNewest);
+                var newest = menu.Items.OfType<MenuItem>().ElementAt(1);
                 Assert.True(newest.IsEnabled);
                 newest.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 Assert.Equal(new[] { "0xBBBB" }, asked);
@@ -207,7 +324,7 @@ public class QueryStoreHistoryMenuAndLabelTests
             var leaf = new QueryStoreRow(
                 new QueryStorePlan { QueryId = 1, PlanId = 1, QueryHash = "0xAA", ModuleName = "dbo.p" },
                 new ServerUtcOffset());
-            var module = new QueryStoreRow(new QueryStorePlan { ModuleName = "dbo.p" }, 0, "dbo.p",
+            var module = new QueryStoreRow(new QueryStorePlan { ModuleName = "dbo.p" }, 0,
                 new List<QueryStoreRow> { leaf }, new ServerUtcOffset());
             var rows = (ObservableCollection<QueryStoreRow>)GetField(grid, "_filteredRows")!;
             rows.Add(module);
@@ -467,8 +584,11 @@ public class QueryStoreHistoryMenuAndLabelTests
         };
         var grid = history.FindControl<DataGrid>("HistoryDataGrid")!;
         grid.SelectedIndex = 0;
-        grid.ContextMenu!.Items.OfType<MenuItem>().First()
-            .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        // The menu takes its plan when it opens.
+        var menu = grid.ContextMenu!;
+        grid.RaiseEvent(new ContextRequestedEventArgs());
+        menu.Items.OfType<MenuItem>().First().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        menu.Close();
         return asked;
     }
 

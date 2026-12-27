@@ -68,7 +68,8 @@ public static class QueryStoreCommand
 
         var outputDirOption = new Option<DirectoryInfo?>("--output-dir")
         {
-            Description = "Directory for output files (default: current directory)"
+            Description = "Directory for output files (default: current directory)",
+            CustomParser = PlanAnalysisRunner.PathParser(static path => new DirectoryInfo(path), "--output-dir")
         };
 
         var outputOption = PlanAnalysisRunner.CreateOutputOption(
@@ -219,7 +220,7 @@ public static class QueryStoreCommand
             var warningsOnly = parseResult.GetValue(warningsOnlyOption);
             var configPath = parseResult.GetValue(configOption);
             var auth = parseResult.GetValue(authOption);
-            var trustCert = parseResult.GetValue(trustCertOption);
+            var trustCert = CliConnectionResolver.ReadTrustCert(parseResult, trustCertOption);
             var login = parseResult.GetValue(loginOption);
             var passwordInline = parseResult.GetValue(passwordOption);
             var passwordStdin = parseResult.GetValue(passwordStdinOption);
@@ -355,12 +356,15 @@ public static class QueryStoreCommand
                 return;
             }
 
+            if (CliConnectionResolver.WindowsFallbackNote(auth, login, credentialService) is { } fallbackNote)
+                Console.Error.WriteLine(fallbackNote);
+
             // Build connection string
             string connectionString;
             try
             {
                 connectionString = CliConnectionResolver.BuildConnectionString(
-                    server, database, auth, login, password, trustCert, credentialService);
+                    server, database, auth, login, password, trustCert ?? false, credentialService);
             }
             catch (Exception ex)
             {
@@ -419,6 +423,10 @@ public static class QueryStoreCommand
         DirectoryInfo? outputDir, string outputFormat, bool compact, bool warningsOnly,
         AnalyzerConfig analyzerConfig, QueryStoreFilter? filter = null)
     {
+        // Before the connection: nothing is read or written for a folder that cannot take this export.
+        var outDir = outputDir?.FullName ?? Directory.GetCurrentDirectory();
+        await QueryStoreExportFolder.CheckAsync(outDir, server, database);
+
         // Verify Query Store is enabled
         Console.Error.Write($"Checking Query Store on {server}/{database}... ");
         var (enabled, state, readOnlyReplica) = await QueryStoreService.CheckEnabledAsync(connectionString);
@@ -439,31 +447,9 @@ public static class QueryStoreCommand
         var plans = await QueryStoreService.FetchTopPlansAsync(
             connectionString, top, orderBy, hoursBack, filter);
 
-        if (plans.Count == 0)
-        {
-            Console.Error.WriteLine("no data");
-            Console.Error.WriteLine("No Query Store data found for the specified time range.");
-            return;
-        }
-        Console.Error.WriteLine($"{plans.Count} plans");
-        Console.Error.WriteLine();
-
-        // Fetch server metadata for Rule 38 (Standard Edition DOP limitation)
-        var serverMetadata = await CliConnectionResolver.FetchServerMetadataAsync(connectionString, server);
-
-        // Resolve output directory
-        var outDir = outputDir?.FullName ?? Directory.GetCurrentDirectory();
-        Directory.CreateDirectory(outDir);
-
-        var failed = await AnalyzePlansAsync(
-            plans, database, orderBy, hoursBack, outDir, outputFormat, compact, warningsOnly,
-            analyzerConfig, serverMetadata, Console.Error);
-
-        Console.Error.WriteLine();
-        if (plans.Count > 1)
-            Console.Error.WriteLine($"Processed {plans.Count} plans: {plans.Count - failed} succeeded, {failed} failed");
-        Console.Error.WriteLine($"Output: {outDir}");
-        Console.Error.WriteLine($"Summary: {Path.Combine(outDir, SummaryFileName)}");
+        var failed = await ExportAsync(
+            plans, server, database, orderBy, hoursBack, outDir, outputFormat, compact, warningsOnly,
+            analyzerConfig, () => CliConnectionResolver.FetchServerMetadataAsync(connectionString), Console.Error);
 
         /* Same as "analyze --server": the plans that worked keep their files and their rows in the
            summary, and the exit code says the run was incomplete. It used to exit 0 no matter how
@@ -472,16 +458,63 @@ public static class QueryStoreCommand
             Environment.ExitCode = 1;
     }
 
+    /// <summary>
+    /// Writes the files of the fetched plans and says so on <paramref name="log"/>. No plans is a run
+    /// like any other: its summary.txt has no rows. Returns how many plans failed. Throws
+    /// <see cref="ExportRefusedException"/> when the folder holds another export.
+    /// </summary>
+    internal static async Task<int> ExportAsync(
+        IReadOnlyList<QueryStorePlan> plans, string server, string database, string orderBy, int hoursBack,
+        string outDir, string outputFormat, bool compact, bool warningsOnly,
+        AnalyzerConfig analyzerConfig, Func<Task<ServerMetadata?>> fetchServerMetadata, TextWriter log)
+    {
+        ServerMetadata? serverMetadata = null;
+        if (plans.Count == 0)
+        {
+            log.WriteLine("no data");
+            log.WriteLine("No Query Store data found for the specified time range.");
+        }
+        else
+        {
+            log.WriteLine($"{plans.Count} plans");
+            log.WriteLine();
+            serverMetadata = await fetchServerMetadata();
+        }
+
+        Directory.CreateDirectory(outDir);
+        var earlier = QueryStoreExportFolder.Plans(outDir);
+
+        var failed = await AnalyzePlansAsync(
+            plans, server, database, orderBy, hoursBack, outDir, outputFormat, compact, warningsOnly,
+            analyzerConfig, serverMetadata, log);
+
+        log.WriteLine();
+        var notStored = plans.Count(p => string.IsNullOrEmpty(p.PlanXml));
+        if (plans.Count > 1)
+            log.WriteLine($"Processed {plans.Count} plans: {plans.Count - failed - notStored} succeeded, {failed} failed"
+                + (notStored > 0 ? $", {notStored} with no plan stored" : ""));
+        var left = earlier.Where(f => File.Exists(f.Name) && File.GetLastWriteTimeUtc(f.Name) == f.Written)
+            .Select(f => Path.GetFileName(f.Name))
+            .ToList();
+        if (left.Count > 0)
+            log.WriteLine(TerminalText.Safe($"Left from an earlier run, not replaced: {string.Join(", ", left)}"));
+        log.WriteLine($"Output: {outDir}");
+        log.WriteLine($"Summary: {Path.Combine(outDir, SummaryFileName)}");
+        return failed;
+    }
+
     internal const string SummaryFileName = "summary.txt";
 
     /// <summary>
     /// Analyzes each fetched plan, writes its .sqlplan and analysis files, then writes summary.txt.
     /// Returns how many plans failed. A failed plan gets an ERROR row in the summary and does not stop
-    /// the plans after it, so every plan that worked still has its files. Progress goes to
+    /// the plans after it, so every plan that worked still has its files. A summary.txt that says the
+    /// run is not finished comes first, so a run that is stopped leaves the folder with its server and
+    /// database, and not with the summary of the run before. Progress goes to
     /// <paramref name="log"/>, which is stderr for the command.
     /// </summary>
     internal static async Task<int> AnalyzePlansAsync(
-        IReadOnlyList<QueryStorePlan> plans, string database, string orderBy, int hoursBack,
+        IReadOnlyList<QueryStorePlan> plans, string server, string database, string orderBy, int hoursBack,
         string outDir, string outputFormat, bool compact, bool warningsOnly,
         AnalyzerConfig analyzerConfig, ServerMetadata? serverMetadata, TextWriter log)
     {
@@ -489,17 +522,40 @@ public static class QueryStoreCommand
         var (metricHeader, metricFmt) = GetMetricFormatter(orderBy);
 
         var summaryLines = new List<string>();
-        summaryLines.Add($"=== Query Store Analysis: {database} ({plans.Count} queries, top by {orderBy}, last {hoursBack}h) ===");
+        summaryLines.Add($"=== Query Store Analysis: {database} ({plans.Count} {(plans.Count == 1 ? "plan" : "plans")}, top by {orderBy}, last {hoursBack}h) ===");
         summaryLines.Add("");
-        summaryLines.Add(string.Format(" {0,-4} {1,-10} {2,-10} {3,-20} {4,-20} {5,14} {6,12} {7,8} {8,8}",
-            "#", "Query ID", "Plan ID", "Query Hash", "Module", metricHeader, "Executions", "Warns", "Crit"));
+        summaryLines.Add(string.Format(" {0,-4} {1,-10} {2,-10} {3,-20} {4,-20} {5,14} {6,12} {7,8} {8,8} {9,8}",
+            "#", "Query ID", "Plan ID", "Query Hash", "Module", metricHeader, "Executions", "Warns", "Crit", "Info"));
         summaryLines.Add(new string('-', 130));
+
+        IEnumerable<string> WithRecord(IEnumerable<string> lines) =>
+            lines.Append("").Concat(QueryStoreExportFolder.Record(server, database));
+
+        if (!await QueryStoreExportFolder.ClaimAsync(
+                outDir, server, database, WithRecord(summaryLines.Append(QueryStoreExportFolder.NotFinished))))
+        {
+            log.WriteLine(TerminalText.Safe(
+                $"The {SummaryFileName} in {outDir} is from an older version and names no server. " +
+                "If its plans are from another server, this run can replace them."));
+        }
 
         var failed = 0;
         for (int i = 0; i < plans.Count; i++)
         {
             var qsPlan = plans[i];
             var label = $"query_{qsPlan.QueryId}_plan_{qsPlan.PlanId}";
+            var moduleName = string.IsNullOrEmpty(qsPlan.ModuleName) ? "(ad hoc)" : qsPlan.ModuleName;
+            if (moduleName.Length > 18)
+                moduleName = TextCut.Head(moduleName, 18) + "..";
+
+            /* Not a failure: there is no file to write, and the row keeps its numbers. */
+            if (string.IsNullOrEmpty(qsPlan.PlanXml))
+            {
+                log.WriteLine($"[{i + 1}/{plans.Count}] Query {qsPlan.QueryId} / Plan {qsPlan.PlanId}... no plan stored");
+                summaryLines.Add(string.Format(" {0,-4} {1,-10} {2,-10} {3,-20} {4,-20} {5,14} {6,12:N0} no plan stored",
+                    i + 1, qsPlan.QueryId, qsPlan.PlanId, qsPlan.QueryHash, moduleName, metricFmt(qsPlan), qsPlan.CountExecutions));
+                continue;
+            }
 
             try
             {
@@ -507,7 +563,7 @@ public static class QueryStoreCommand
 
                 // Save .sqlplan
                 var planPath = Path.Combine(outDir, $"{label}.sqlplan");
-                await File.WriteAllTextAsync(planPath, qsPlan.PlanXml);
+                await OutputFile.WriteAsync(planPath, qsPlan.PlanXml);
 
                 /* Parse, analyze, map. Query Store keeps the full query_sql_text, so a statement
                    past the showplan cap gets its complete text in the output (#502) — the same
@@ -515,22 +571,22 @@ public static class QueryStoreCommand
                 var plan = PlanAnalysisRunner.Analyze(qsPlan.PlanXml, analyzerConfig, serverMetadata);
                 if (PlanAnalysisRunner.ParseFailure(plan) is { } parseFailure)
                     throw new InvalidOperationException(parseFailure);
-                var result = ResultMapper.Map(plan, $"{label}.sqlplan", capturedQueryText: qsPlan.QueryText);
+                var result = ResultMapper.Map(plan, $"{label}.sqlplan", serverMetadata, qsPlan.QueryText);
 
                 await PlanAnalysisRunner.WriteResultFilesAsync(
                     result, outDir, label, outputFormat, compact ? CompactJsonOptions : JsonOptions, warningsOnly);
 
                 var warnings = result.Summary.TotalWarnings;
                 var critical = result.Summary.CriticalWarnings;
+                var info = result.Summary.InfoFindings;
                 var metricValue = metricFmt(qsPlan);
 
-                var moduleName = string.IsNullOrEmpty(qsPlan.ModuleName) ? "(ad hoc)" : qsPlan.ModuleName;
-                summaryLines.Add(string.Format(" {0,-4} {1,-10} {2,-10} {3,-20} {4,-20} {5,14} {6,12:N0} {7,8} {8,8}",
+                summaryLines.Add(string.Format(" {0,-4} {1,-10} {2,-10} {3,-20} {4,-20} {5,14} {6,12:N0} {7,8} {8,8} {9,8}",
                     i + 1, qsPlan.QueryId, qsPlan.PlanId, qsPlan.QueryHash,
-                    moduleName.Length > 18 ? moduleName[..18] + ".." : moduleName,
-                    metricValue, qsPlan.CountExecutions, warnings, critical));
+                    moduleName,
+                    metricValue, qsPlan.CountExecutions, warnings, critical, info));
 
-                log.WriteLine($"OK ({warnings} warnings, {critical} critical)");
+                log.WriteLine($"OK ({warnings} warnings, {critical} critical, {info} info)");
             }
             catch (Exception ex)
             {
@@ -542,9 +598,7 @@ public static class QueryStoreCommand
             }
         }
 
-        // Write summary
-        summaryLines.Add("");
-        await File.WriteAllLinesAsync(Path.Combine(outDir, SummaryFileName), summaryLines);
+        await QueryStoreExportFolder.FinishAsync(outDir, WithRecord(summaryLines));
 
         return failed;
     }

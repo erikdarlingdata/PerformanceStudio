@@ -30,29 +30,43 @@ namespace PlanViewer.App.Controls;
 
 public partial class QuerySessionControl : UserControl
 {
+    /// <summary>The commands on a plan's own right-click menu, which run what the session's toolbar
+    /// runs. The menu is on the plan in front, so that is the plan they act on.</summary>
+    private void HearPlanMenu(PlanViewerControl viewer)
+    {
+        viewer.HumanAdviceRequested += (_, _) => HumanAdvice_Click(viewer, new RoutedEventArgs());
+        viewer.RobotAdviceRequested += (_, _) => RobotAdvice_Click(viewer, new RoutedEventArgs());
+        viewer.CopyReproRequested += (_, _) => CopyRepro_Click(viewer, new RoutedEventArgs());
+    }
+
     private AnalysisResult? GetCurrentAnalysis()
     {
         return GetCurrentAnalysisWithViewer().Analysis;
     }
 
+    private string NoAdviceReason() =>
+        SelectedDocument is { Content: PlanViewerControl { LastLoadError: not null } }
+            ? PlanViewerControl.NoAdviceText
+            : "No plan to analyze";
+
     private void HumanAdvice_Click(object? sender, RoutedEventArgs e)
     {
         var (analysis, viewer) = GetCurrentAnalysisWithViewer();
-        if (analysis == null) { SetErrorStatus("No plan to analyze"); return; }
+        if (analysis == null) { SetErrorStatus(NoAdviceReason()); return; }
 
         var text = TextFormatter.Format(analysis, System.Globalization.CultureInfo.CurrentCulture);
-        ShowAdviceWindow("Advice for Humans", text, analysis, viewer);
+        ShowAdviceWindow("Human Advice", text, analysis, viewer);
     }
 
     private void RobotAdvice_Click(object? sender, RoutedEventArgs e)
     {
         var analysis = GetCurrentAnalysis();
-        if (analysis == null) { SetErrorStatus("No plan to analyze"); return; }
+        if (analysis == null) { SetErrorStatus(NoAdviceReason()); return; }
 
         string json;
         try
         {
-            json = JsonSerializer.Serialize(analysis, AnalysisJson.Indented);
+            json = AnalysisJson.Serialize(analysis, AnalysisJson.Indented);
         }
         catch (Exception ex) when (ex is JsonException or NotSupportedException)
         {
@@ -66,7 +80,7 @@ public partial class QuerySessionControl : UserControl
             return;
         }
 
-        ShowAdviceWindow("Advice for Robots", json);
+        ShowAdviceWindow("Robot Advice", json);
     }
 
     private void ShowAdviceWindow(string title, string content, AnalysisResult? analysis = null, PlanViewerControl? sourceViewer = null)

@@ -46,7 +46,12 @@ public class DatabaseMetrics
     public string DatabaseName { get; set; } = "";
     public double TotalCpu { get; set; }
     public double TotalDuration { get; set; }
-    public long TotalExecutions { get; set; }
+
+    /// <summary>
+    /// A fraction where an interval is only partly in the range. Not rounded here: the averages
+    /// divide by it, and a small part would round to none.
+    /// </summary>
+    public double TotalExecutions { get; set; }
     public double TotalReads { get; set; }
     public double TotalWrites { get; set; }
     public double TotalPhysicalReads { get; set; }
@@ -68,8 +73,11 @@ public class DatabaseTimeSlice
     public string DatabaseName { get; set; } = "";
     public DateTime IntervalStartUtc { get; set; }
 
-    /// <summary>The shortest Query Store interval in the bucket, in minutes. Null when not read.</summary>
-    public int? IntervalMinutes { get; set; }
+    /// <summary>
+    /// How far past the start of the bucket's hour its Query Store intervals reach, in minutes: 60 or
+    /// less for hourly and shorter ones, more for a daily one. Null when not read.
+    /// </summary>
+    public int? BucketMinutes { get; set; }
 
     public double TotalCpu { get; set; }
     public double TotalDuration { get; set; }
@@ -78,6 +86,9 @@ public class DatabaseTimeSlice
     public double TotalPhysicalReads { get; set; }
     public double TotalMemory { get; set; }
     public long TotalExecutions { get; set; }
+
+    /// <summary>A part of a longer bucket's totals, from <see cref="Services.QueryStoreTimeline.Spread"/>.</summary>
+    public bool IsShare { get; set; }
 }
 
 /// <summary>
@@ -88,6 +99,9 @@ public class DatabaseWaitAmountTimeSlice
     public string DatabaseName { get; set; } = "";
     public DateTime IntervalStartUtc { get; set; }
 	public double WaitAmountHours { get; set; }
+
+    /// <summary>The bucket's minutes, as <see cref="DatabaseTimeSlice.BucketMinutes"/>.</summary>
+    public int? BucketMinutes { get; set; }
 }
 
 

@@ -3,8 +3,10 @@ using System.Linq;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Threading;
+using PlanViewer.App.Services;
 
 namespace PlanViewer.App.Helpers;
 
@@ -29,6 +31,30 @@ internal static class DetachedWindowHelper
 		}
 	}
 
+	/// <summary>Activates a window, out of the taskbar if it is minimized.</summary>
+	public static void BringForward(Window window)
+	{
+		if (window.WindowState == WindowState.Minimized)
+			window.WindowState = WindowState.Normal;
+		window.Activate();
+	}
+
+	/// <summary>
+	/// Selects each tab that holds <paramref name="content"/> and brings its window forward. The
+	/// logical tree, because an unselected tab's content has no visual parent.
+	/// </summary>
+	public static void BringContentForward(Control content)
+	{
+		foreach (var tab in content.GetLogicalAncestors().OfType<TabItem>().Reverse().ToList())
+		{
+			if (tab.Parent is TabControl strip)
+				strip.SelectedItem = tab;
+		}
+
+		if (content.FindLogicalAncestorOfType<Window>() is { } window)
+			BringForward(window);
+	}
+
 	/// <summary>
 	/// Creates and shows a detached window for the given content.
 	/// </summary>
@@ -49,6 +75,7 @@ internal static class DetachedWindowHelper
 	/// <para>Re-dock never consults it. The content is being moved, not destroyed, so there is
 	/// nothing to save it from.</para>
 	/// </param>
+	/// <param name="onRedocking">Called on Re-dock while the window is still open, for what has to leave it first.</param>
 	/// <returns>The created Window instance.</returns>
 	public static Window ShowDetached(
 		Control content,
@@ -57,7 +84,8 @@ internal static class DetachedWindowHelper
 		Avalonia.Media.IBrush? backgroundBrush,
 		Action<Control> onRedock,
 		Action<Control>? onClosing = null,
-		Func<Control, Window, Task<bool>?>? closeGuard = null)
+		Func<Control, Window, Task<bool>?>? closeGuard = null,
+		Action<Window>? onRedocking = null)
 	{
 		var redockBtn = new Button
 		{
@@ -117,6 +145,16 @@ internal static class DetachedWindowHelper
 			if (redocked) return;
 			redocked = true;
 
+			/* What has to leave the window first may fail to. The content still goes home:
+			   stopping here leaves it half way, and the button does nothing a second time. */
+			try
+			{
+				onRedocking?.Invoke(detachedWindow);
+			}
+			catch (Exception ex)
+			{
+				CrashLogger.Write("DetachedWindowHelper.Redock", ex);
+			}
 			wrapper.Children.Remove(content);
 			detachedWindow.Content = null;
 			detachedWindow.Close();

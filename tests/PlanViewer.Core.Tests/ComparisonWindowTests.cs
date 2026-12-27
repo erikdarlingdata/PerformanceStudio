@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.LogicalTree;
 using Avalonia.Media;
@@ -99,7 +100,7 @@ public class ComparisonWindowTests
                     ChipToken(owner, ComparisonDirection.Neutral), chip.Value.BorderBrush));
 
                 Assert.All(StatementCards(comparison), card => Assert.Equal(
-                    CardToken(owner, ComparisonDirection.Neutral), card.BorderBrush));
+                    LineToken(owner), card.BorderBrush));
             }
             finally
             {
@@ -163,7 +164,7 @@ public class ComparisonWindowTests
     }
 
     [Fact]
-    public void AStatementCardWearsItsOwnVerdictOnItsEdge()
+    public void AStatementCardIsOutlinedAlikeAndItsChipSaysTheVerdict()
     {
         HeadlessUi.Run(() =>
         {
@@ -176,9 +177,46 @@ public class ComparisonWindowTests
                 var cards = StatementCards(comparison);
 
                 Assert.Equal(model.Statements.Count, cards.Count);
+                Assert.Contains(model.Statements, s => s.NetDirection != ComparisonDirection.Neutral);
+                Assert.All(cards, card =>
+                {
+                    Assert.Equal(new Thickness(1), card.BorderThickness);
+                    Assert.Equal(LineToken(owner), card.BorderBrush);
+                });
+
+                // The first chip in a card is the one beside its title.
                 Assert.Equal(
-                    model.Statements.Select(statement => CardToken(owner, statement.NetDirection)),
-                    cards.Select(card => card.BorderBrush));
+                    model.Statements.Select(statement => ChipToken(owner, statement.NetDirection)),
+                    cards.Select(card => card.GetLogicalDescendants().OfType<Border>()
+                        .First(border => border.CornerRadius.TopLeft == 9).BorderBrush));
+            }
+            finally
+            {
+                PutAway(owner);
+            }
+        });
+    }
+
+    [Fact]
+    public void AStatementInOnePlanOnlyIsSaidByItsChipAlone()
+    {
+        HeadlessUi.Run(() =>
+        {
+            MainWindow? owner = null;
+            try
+            {
+                owner = new MainWindow();
+                owner.Show();
+                ComparisonWindow.Show(owner, Analyze(PlanA), new AnalysisResult { PlanSource = "test" },
+                    "before", "after");
+                Dispatcher.UIThread.RunJobs();
+
+                var comparison = Assert.Single(owner.OwnedWindows);
+                var texts = AllText(comparison);
+
+                Assert.NotEmpty(StatementCards(comparison));
+                Assert.Contains("only in Plan A", texts);
+                Assert.DoesNotContain(texts, text => text.Contains("counterpart"));
             }
             finally
             {
@@ -282,11 +320,11 @@ public class ComparisonWindowTests
             .GroupBy(border => ((TextBlock)border.Child!).Text ?? "")
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
 
-    /// <summary>The statement cards: the only borders with a heavy left edge and a hairline elsewhere.</summary>
+    /// <summary>The statement cards: the only borders padded by 12 all round.</summary>
     private static List<Border> StatementCards(Window comparison) =>
         Descendants(comparison)
             .OfType<Border>()
-            .Where(border => border.BorderThickness is { Left: 3, Top: 1, Right: 1, Bottom: 1 })
+            .Where(border => border.Padding == new Thickness(12))
             .ToList();
 
     private static List<string> AllText(Window comparison) =>
@@ -323,9 +361,8 @@ public class ComparisonWindowTests
     private static IBrush ChipToken(Window owner, ComparisonDirection direction) =>
         Token(owner, direction, neutral: "ForegroundMutedBrush");
 
-    /// <summary>The card's accent edge, where BorderBrush is the right "no verdict".</summary>
-    private static IBrush CardToken(Window owner, ComparisonDirection direction) =>
-        Token(owner, direction, neutral: "BorderBrush");
+    /// <summary>The statement cards' outline: a line, whatever the verdict.</summary>
+    private static IBrush LineToken(Window owner) => (IBrush)owner.FindResource("BorderBrush")!;
 
     private static IBrush Token(Window owner, ComparisonDirection direction, string neutral) =>
         (IBrush)owner.FindResource(direction switch

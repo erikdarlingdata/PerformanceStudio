@@ -1,17 +1,21 @@
 using PlanViewer.Cli.ReplSurface;
 using PlanViewer.Core.Output;
 using PlanViewer.Core.Services;
+using Repl;
 using Repl.Testing;
 
 namespace PlanViewer.Core.Tests;
 
 public sealed class PlanReplTests
 {
+    // The table width follows the console, so a test names it and does not read the runner's.
+    private static ReplApp Redirected() => PlanReplApp.Create(new InMemoryPlanCatalog(), outputRedirected: true);
+
     [Fact]
     public async Task InteractiveSession_OpenNavigatesAndReusesTypedHandlers()
     {
         var catalog = new InMemoryPlanCatalog();
-        await using var host = ReplTestHost.Create(() => PlanReplApp.Create(catalog));
+        await using var host = ReplTestHost.Create(() => PlanReplApp.Create(catalog, outputRedirected: true));
         var cancellationToken = TestContext.Current.CancellationToken;
         await using var session = await host.OpenSessionAsync(cancellationToken: cancellationToken);
         var path = Path.GetFullPath(Path.Combine("Plans", "top_above_scan_plan.sqlplan"));
@@ -41,7 +45,7 @@ public sealed class PlanReplTests
     [InlineData("plan bogus", "Usage: plan list, plan open <file.sqlplan>")]
     public async Task MissingPathOrUnknownSubcommand_ShowsTheUsage(string command, string usage)
     {
-        await using var host = ReplTestHost.Create(PlanReplApp.Create);
+        await using var host = ReplTestHost.Create(Redirected);
         var cancellationToken = TestContext.Current.CancellationToken;
         await using var session = await host.OpenSessionAsync(cancellationToken: cancellationToken);
 
@@ -65,21 +69,70 @@ public sealed class PlanReplTests
         await session.RunCommandAsync($"plan open \"{path}\" --no-logo", cancellationToken);
         var id = Assert.Single(catalog.GetAllSessions()).SessionId;
         var json = await session.RunCommandAsync($"plan {id} warnings --json --no-logo", cancellationToken);
-        var message = json.GetResult<PlanWarningsResult>().Warnings.MaxBy(w => w.Message.Length)!.Message;
+        var warnings = json.GetResult<PlanWarningsResult>().Warnings;
+        var message = warnings.MaxBy(w => w.Message.Length)!.Message;
         Assert.True(message.Length > 120);
 
         var table = await session.RunCommandAsync($"plan {id} warnings --no-logo", cancellationToken);
 
+        Assert.True(table.ExitCode == 0, table.OutputText);
         if (outputRedirected)
+        {
             Assert.Contains(message, table.OutputText, StringComparison.Ordinal);
+            // Whole cells, but not padded out to the width that stands in for "no limit".
+            Assert.InRange(table.OutputText.Length, message.Length, (warnings.Count + 4) * (message.Length + 500));
+        }
         else
+        {
+            // A console cuts the cell and keeps the start of the message.
+            Assert.Contains(message[..10], table.OutputText, StringComparison.Ordinal);
             Assert.DoesNotContain(message, table.OutputText, StringComparison.Ordinal);
+        }
+    }
+
+    // Without client roots there is no sandbox to speak for, so the answer is the file system's own.
+    // A folder named like a plan is refused by the system on every platform.
+    [Fact]
+    public async Task Open_RefusedByTheSystemWithoutClientRoots_AnswersFileError()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var directory = Directory.CreateTempSubdirectory("repl-refused-");
+        try
+        {
+            var path = directory.CreateSubdirectory("folder.sqlplan").FullName;
+            await using var host = ReplTestHost.Create(Redirected);
+            await using var session = await host.OpenSessionAsync(cancellationToken: cancellationToken);
+
+            var execution = await session.RunCommandAsync($"plan open \"{path}\" --json --no-logo", cancellationToken);
+
+            Assert.NotEqual(0, execution.ExitCode);
+            Assert.Contains("file_error", execution.OutputText, StringComparison.Ordinal);
+            Assert.DoesNotContain("path_not_allowed", execution.OutputText, StringComparison.Ordinal);
+            Assert.DoesNotContain("allowed roots", execution.OutputText, StringComparison.Ordinal);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    // A person at a command line is told commands, not the MCP tool names (McpSmokeTests).
+    [Fact]
+    public async Task AnUnknownIdFromTheCommandLine_ShowsCommands()
+    {
+        var run = await CliProcess.RunAsync(
+            AppContext.BaseDirectory, TestContext.Current.CancellationToken, "plan", "bogus", "summary");
+
+        Assert.NotEqual(0, run.ExitCode);
+        var output = run.StandardOutput + run.StandardError;
+        Assert.Contains("Usage: plan list", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("plan_list", output, StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task OneShotList_UsesJsonStructuredOutput()
     {
-        await using var host = ReplTestHost.Create(PlanReplApp.Create);
+        await using var host = ReplTestHost.Create(Redirected);
         var cancellationToken = TestContext.Current.CancellationToken;
         await using var session = await host.OpenSessionAsync(cancellationToken: cancellationToken);
 
@@ -93,7 +146,7 @@ public sealed class PlanReplTests
     public async Task InteractiveSession_CloseEvictsTheLoadedPlan()
     {
         var catalog = new InMemoryPlanCatalog();
-        await using var host = ReplTestHost.Create(() => PlanReplApp.Create(catalog));
+        await using var host = ReplTestHost.Create(() => PlanReplApp.Create(catalog, outputRedirected: true));
         var cancellationToken = TestContext.Current.CancellationToken;
         await using var session = await host.OpenSessionAsync(cancellationToken: cancellationToken);
         var path = Path.GetFullPath(Path.Combine("Plans", "row_goal_plan.sqlplan"));
@@ -117,7 +170,7 @@ public sealed class PlanReplTests
         try
         {
             await File.WriteAllTextAsync(path, PlanResourceBudgetTests.PlanXmlOverTheWholeBudget(), cancellationToken);
-            await using var host = ReplTestHost.Create(PlanReplApp.Create);
+            await using var host = ReplTestHost.Create(Redirected);
             await using var session = await host.OpenSessionAsync(cancellationToken: cancellationToken);
 
             var execution = await session.RunCommandAsync($"plan open \"{path}\" --json --no-logo", cancellationToken);
@@ -139,7 +192,7 @@ public sealed class PlanReplTests
         var catalog = new InMemoryPlanCatalog();
         using var others = PlanResourceBudget.ForCatalog(catalog)
             .ReserveRetainedEstimate(PlanResourceBudget.DefaultMaxEstimatedRetainedBytes);
-        await using var host = ReplTestHost.Create(() => PlanReplApp.Create(catalog));
+        await using var host = ReplTestHost.Create(() => PlanReplApp.Create(catalog, outputRedirected: true));
         await using var session = await host.OpenSessionAsync(cancellationToken: cancellationToken);
         var path = Path.GetFullPath(Path.Combine("Plans", "row_goal_plan.sqlplan"));
 

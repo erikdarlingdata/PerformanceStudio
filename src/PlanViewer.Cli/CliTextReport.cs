@@ -12,34 +12,51 @@ internal static class CliTextReport
     /// written in the console's code page, and code page 437 turns that bullet into the BEL character.
     /// The desktop and web apps keep the bullet, and so does JSON, which escapes it.
     ///
-    /// <para>This changes the messages in <paramref name="result"/>, so write any JSON before it.</para>
+    /// <para>The messages in <paramref name="result"/> are changed while the report is written and put
+    /// back before this returns, so a caller can still write JSON from it.</para>
     /// </summary>
     public static void Write(AnalysisResult result, TextWriter writer)
     {
-        foreach (var statement in result.Statements)
+        var changed = new List<(WarningResult Warning, string Message)>();
+        try
         {
-            PlainBullets(statement.Warnings);
-            if (statement.OperatorWarnings != null)
-                PlainBullets(statement.OperatorWarnings);
-
-            var pending = new Stack<OperatorResult>();
-            if (statement.OperatorTree != null)
-                pending.Push(statement.OperatorTree);
-            while (pending.Count > 0)
+            foreach (var statement in result.Statements)
             {
-                var node = pending.Pop();
-                PlainBullets(node.Warnings);
-                foreach (var child in node.Children)
-                    pending.Push(child);
-            }
-        }
+                PlainBullets(statement.Warnings, changed);
+                if (statement.OperatorWarnings != null)
+                    PlainBullets(statement.OperatorWarnings, changed);
 
-        TextFormatter.WriteText(result, writer);
+                var pending = new Stack<OperatorResult>();
+                if (statement.OperatorTree != null)
+                    pending.Push(statement.OperatorTree);
+                while (pending.Count > 0)
+                {
+                    var node = pending.Pop();
+                    PlainBullets(node.Warnings, changed);
+                    foreach (var child in node.Children)
+                        pending.Push(child);
+                }
+            }
+
+            TextFormatter.WriteText(result, writer);
+        }
+        finally
+        {
+            foreach (var (warning, message) in changed)
+                warning.Message = message;
+        }
     }
 
-    private static void PlainBullets(List<WarningResult> warnings)
+    private static void PlainBullets(
+        List<WarningResult> warnings, List<(WarningResult Warning, string Message)> changed)
     {
         foreach (var warning in warnings)
+        {
+            if (!warning.Message.Contains('\u2022'))
+                continue;
+
+            changed.Add((warning, warning.Message));
             warning.Message = warning.Message.Replace('\u2022', '-');
+        }
     }
 }

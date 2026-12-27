@@ -31,6 +31,13 @@ public partial class QueryStoreGridControl : UserControl
         if (newMode == _groupByMode) return;
         _groupByMode = newMode;
 
+        /* The rows belong to the old mode, and Fetch below can refuse the "Search by" entry and read
+           nothing. So they go now, along with a fetch of the old mode that is still running. */
+        DropFetch();
+        ClearRows();
+        _waitSortCategory = null;
+        GridEmptyMessage.IsVisible = false;
+
         // A column filter on a column the group rows have no value for would hide every group.
         foreach (var colId in _activeFilters.Keys.Where(IsBlankOnGroupRows).ToList())
             _activeFilters.Remove(colId);
@@ -46,9 +53,46 @@ public partial class QueryStoreGridControl : UserControl
         Fetch_Click(null, new RoutedEventArgs());
     }
 
+    private const int ModuleColumnIndex = 6;
+
+    /// <summary>Room for an ordinary schema.procedure name.</summary>
+    private const double ModuleGroupWidth = 220;
+
+    /// <summary>The Module column's width from before grouping by module widened it, else null.</summary>
+    private DataGridLength? _widthBeforeModuleGroup;
+
+    /// <summary>The width the XAML gives the Module column, read before anything changes it.</summary>
+    private DataGridLength? _moduleColumnOwnWidth;
+
+    /// <summary>
+    /// Widens the Module column while the grid is grouped by module, and puts it back after. A width
+    /// the user gave the column is theirs and stays.
+    /// </summary>
+    private void SizeModuleColumn()
+    {
+        var column = ResultsGrid.Columns[ModuleColumnIndex];
+        _moduleColumnOwnWidth ??= column.Width;
+
+        if (_groupByMode == QueryStoreGroupBy.Module)
+        {
+            if (_widthBeforeModuleGroup == null && column.Width.Value == _moduleColumnOwnWidth.Value.Value)
+            {
+                _widthBeforeModuleGroup = column.Width;
+                column.Width = new DataGridLength(ModuleGroupWidth);
+            }
+        }
+        else if (_widthBeforeModuleGroup is { } before)
+        {
+            if (column.Width.Value == ModuleGroupWidth)
+                column.Width = before;
+            _widthBeforeModuleGroup = null;
+        }
+    }
+
     private void ReorderColumnsForGroupBy()
     {
         var cols = ResultsGrid.Columns;
+        SizeModuleColumn();
 
         if (_groupByMode == QueryStoreGroupBy.None)
         {
@@ -59,8 +103,6 @@ public partial class QueryStoreGridControl : UserControl
                     cols[i].DisplayIndex = _savedColumnDisplayIndices[i];
                 _savedColumnDisplayIndices = null;
             }
-            // Reset header colors
-            ApplyGroupByHeaderColors();
             return;
         }
 
@@ -80,43 +122,10 @@ public partial class QueryStoreGridControl : UserControl
         else // Module
         {
             // Order: Expand, Checkbox, Module, QueryHash, QueryId, PlanId, ...
-            cols[6].DisplayIndex = 2;  // Module → 2
+            cols[ModuleColumnIndex].DisplayIndex = 2;  // Module → 2
             cols[4].DisplayIndex = 3;  // QueryHash → 3
             cols[2].DisplayIndex = 4;  // QueryId → 4
             cols[3].DisplayIndex = 5;  // PlanId → 5
-        }
-
-        // Apply golden header colors for expandable columns
-        ApplyGroupByHeaderColors();
-    }
-
-    /// <summary>
-    /// Applies golden foreground to column headers that represent expandable/collapsible
-    /// grouping levels in the current GroupBy mode, and resets others.
-    /// </summary>
-    private void ApplyGroupByHeaderColors()
-    {
-        // Column definition indices: 4=QueryHash, 5=PlanHash, 6=Module
-        var goldenCols = _groupByMode switch
-        {
-            QueryStoreGroupBy.QueryHash => new HashSet<int> { 4, 5 },   // QueryHash + PlanHash
-            QueryStoreGroupBy.Module    => new HashSet<int> { 6, 4 },   // Module + QueryHash
-            _                           => new HashSet<int>(),
-        };
-
-        var goldenBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0xD7, 0x00)); // Gold
-
-        for (int i = 0; i < ResultsGrid.Columns.Count; i++)
-        {
-            var col = ResultsGrid.Columns[i];
-            if (col.Header is not StackPanel sp) continue;
-            var label = sp.Children.OfType<TextBlock>().LastOrDefault();
-            if (label == null) continue;
-
-            if (goldenCols.Contains(i))
-                label.Foreground = goldenBrush;
-            else
-                label.ClearValue(TextBlock.ForegroundProperty);
         }
     }
 
@@ -192,13 +201,13 @@ public partial class QueryStoreGridControl : UserControl
         }
     }
 
-    private void AddExpandedChildren(QueryStoreRow parent)
+    private static void AddExpandedChildren(QueryStoreRow parent, List<QueryStoreRow> rows)
     {
         foreach (var child in parent.Children)
         {
-            _filteredRows.Add(child);
+            rows.Add(child);
             if (child.IsExpanded)
-                AddExpandedChildren(child);
+                AddExpandedChildren(child, rows);
         }
     }
 }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
@@ -23,16 +24,35 @@ public partial class TimeRangeSlicerControl : UserControl
     /// <summary>The buckets read alone, for the question whether a range has any data.</summary>
     private List<QueryStoreTimeSlice> _read = new();
 
-    /// <summary>How far apart the buckets on the axis are. Set when the buckets arrive.</summary>
-    private TimeSpan _step;
+    /// <summary>How far apart the buckets on the axis are at each time. Set when the buckets arrive.</summary>
+    private Func<DateTime, TimeSpan> _stepAt = _ => TimeSpan.FromHours(1);
 
-    /// <summary>The step of the axis, or null with no buckets. The Overview's wait chart uses the same.</summary>
-    internal TimeSpan? Step => _read.Count > 0 ? _step : null;
+    /// <summary>The steps of the axis, or null with no buckets. The Overview's wait chart uses the same.</summary>
+    internal Func<DateTime, TimeSpan>? StepAt => _read.Count > 0 ? _stepAt : null;
 
     /// <summary>The starts of the buckets on the axis that the range overlaps, the empty ones included.</summary>
-    internal IEnumerable<DateTime> BucketStartsIn(DateTime startUtc, DateTime endUtc) => _data
-        .Select(b => b.IntervalStartUtc)
-        .Where(t => t < endUtc && t + _step > startUtc);
+    internal IEnumerable<DateTime> BucketStartsIn(DateTime startUtc, DateTime endUtc) =>
+        Enumerable.Range(0, _data.Count)
+            .Where(i => _data[i].IntervalStartUtc < endUtc && EndOf(i) > startUtc)
+            .Select(i => _data[i].IntervalStartUtc);
+
+    /// <summary>
+    /// How far past the start of its hour the intervals of the bucket that starts at this time
+    /// reach, in minutes, or null when none does or it has no data.
+    /// </summary>
+    internal int? BucketMinutesAt(DateTime startUtc) => _bucketMinutes.GetValueOrDefault(startUtc);
+
+    private Dictionary<DateTime, int?> _bucketMinutes = new();
+
+    /// <summary>The time the bucket at this place on the axis stands for: an hour, or its day.</summary>
+    private TimeSpan LengthAt(int index)
+    {
+        var bucket = _data[index];
+        return QueryStoreTimeline.BucketLength(bucket.IntervalStartUtc,
+            index + 1 < _data.Count ? _data[index + 1].IntervalStartUtc : null, _stepAt, bucket.BucketMinutes);
+    }
+
+    private DateTime EndOf(int index) => _data[index].IntervalStartUtc + LengthAt(index);
 
     private string _metric = "cpu";
 
@@ -104,6 +124,9 @@ public partial class TimeRangeSlicerControl : UserControl
     /// </summary>
     public ServerUtcOffset ServerOffset { get; set; } = new();
 
+    /// <summary>The time now on the server, in UTC. A test sets its own.</summary>
+    internal Func<DateTime> ServerUtcNow { get; set; }
+
     /// <summary>
     /// What one end's pickers were filled with, and the UTC time behind it. On the night the clocks
     /// go back a wall time happens twice, so reading an untouched picker back can land an hour off.
@@ -113,29 +136,63 @@ public partial class TimeRangeSlicerControl : UserControl
     private PickerFill _startFill;
     private PickerFill _endFill;
 
+    private readonly double _plotHeight;
+    private bool _fillsHeight;
+
+    /// <summary>
+    /// The plot takes the height the host gives the slicer, in place of its own. For a host whose
+    /// row is as high as what stands beside the slicer, as the Overview's is.
+    /// </summary>
+    public bool FillsHeight
+    {
+        get => _fillsHeight;
+        set
+        {
+            _fillsHeight = value;
+            ((Grid)SlicerBorder.Parent!).RowDefinitions[1].Height =
+                value ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+            SizePlot();
+        }
+    }
+
+    /// <summary>A plot that fills has the height left under the header, so it has none of its own.</summary>
+    private void SizePlot() =>
+        SlicerBorder.Height = _fillsHeight ? double.NaN : _plotHeight - HeaderPanel.SecondLineHeight;
+
     public TimeRangeSlicerControl()
     {
         _activeFilterTag = AppSettingsService.Load().QueryStoreDefaultTimeRange;
+        ServerUtcNow = () => ServerOffset.UtcNow;
         InitializeComponent();
+        SlicerCanvas.PointerCaptureLost += Canvas_PointerCaptureLost;
+        HeaderPanel.RequireChildren();
+        TitleIcon.Child = AppIcons.MakeIcon(AppIcons.Calendar);
         SlicerBorder.SizeChanged += (_, _) => Redraw();
         /* The control keeps its height when the header takes a second line, so nothing below it
            moves, and the plot's time labels stay in view in a short window. */
-        var plotHeight = SlicerBorder.Height;
-        HeaderPanel.SizeChanged += (_, _) => SlicerBorder.Height = plotHeight - HeaderPanel.SecondLineHeight;
+        _plotHeight = SlicerBorder.Height;
+        HeaderPanel.SizeChanged += (_, _) => SizePlot();
         SlicerCanvas.Focusable = true;
         SlicerCanvas.KeyDown += Canvas_KeyDown;
         HighlightActiveFilter();
     }
 
+    /// <param name="stepAt">The steps of the axis, for buckets that are a sum over several databases.
+    /// Without it they are taken from the buckets, as those of one database.</param>
     public void LoadData(List<QueryStoreTimeSlice> data, string metric,
-        DateTime? selectionStart = null, DateTime? selectionEnd = null)
+        DateTime? selectionStart = null, DateTime? selectionEnd = null,
+        Func<DateTime, TimeSpan>? stepAt = null)
     {
         _read = data;
-        _step = QueryStoreTimeline.BucketStep(
-            data.Select(d => d.IntervalMinutes), data.Select(d => d.IntervalStartUtc));
+        _bucketMinutes = data.ToDictionary(d => d.IntervalStartUtc, d => d.BucketMinutes);
+        _stepAt = stepAt ?? QueryStoreTimeline.StepAt(
+            [data.Select(d => (d.IntervalStartUtc, d.BucketMinutes))]);
         _data = QueryStoreTimeline.FillGaps(data, d => d.IntervalStartUtc,
-            start => new QueryStoreTimeSlice { IntervalStartUtc = start }, _step);
+            start => new QueryStoreTimeSlice { IntervalStartUtc = start }, _stepAt, d => d.BucketMinutes);
         _metric = metric;
+        /* With one bucket no other range can be picked. A button that lit anyway changed what the
+           next load selected (#970). */
+        QuickFilterPanel.IsEnabled = _data.Count != 1;
 
         /* A selection that came from a preset (24h, 7d, ...) is not a range to keep: it is a window
            that ends "now", and a refresh that maps the old instants into the new buckets leaves its
@@ -147,22 +204,10 @@ public partial class TimeRangeSlicerControl : UserControl
         if (selectionStart.HasValue && selectionEnd.HasValue && _data.Count >= 2 && !_selectionIsPreset)
         {
             // Restore a previous selection
-            _rangeStart = GetNormFromDateTime(selectionStart.Value);
-            _rangeEnd = GetNormFromDateTime(selectionEnd.Value);
-
-            /* Same floor the custom-range popup enforces: each end clamps into [0,1] on its own,
-               so a preserved range lying entirely outside the new data window maps BOTH ends to
-               the same value, a zero-width selection with collapsed handles, refreshing over an
-               empty window. Reachable since the Overview re-applies its remembered range on every
-               reselect: leave a session open long enough and the old range ages off the FRONT of
-               the window (both ends at 0). The floor is two-sided because the other edge, both ends
-               at 1.0, is one where pushing the end out can do nothing. Normal aging never produces
-               it (Query Store ages data off the front, so the window's end only moves forward) but
-               a server-side Query Store purge or reset between reselects does, and so does a range
-               typed in the custom popup that lies after the last bucket. Nothing upstream rejects an
-               out-of-data range: DescribeRangeProblem only checks that both ends exist and are in
-               order. */
-            (_rangeStart, _rangeEnd) = EnforceMinimumInterval(_rangeStart, _rangeEnd, MinNormInterval);
+            /* Whole buckets, as for a range that is typed or dragged: the queries take every
+               interval that the range overlaps. */
+            (_rangeStart, _rangeEnd) = SnapToBuckets(
+                GetNormFromDateTime(selectionStart.Value), GetNormFromDateTime(selectionEnd.Value), _data.Count);
 
             // A restored range is a custom one, whatever tag the settings default left lit.
             _activeFilterTag = "0";
@@ -176,9 +221,7 @@ public partial class TimeRangeSlicerControl : UserControl
             var defaultHours = int.TryParse(_activeFilterTag, out var h) ? h : 24;
             if (_data.Count >= 2)
             {
-                var last = _data[^1].IntervalStartUtc.AddHours(1);
-                var start24h = last.AddHours(-defaultHours);
-                _rangeStart = GetNormFromDateTime(start24h);
+                _rangeStart = QuickRangeStart(defaultHours);
             }
             else
             {
@@ -188,10 +231,26 @@ public partial class TimeRangeSlicerControl : UserControl
             HighlightActiveFilter();
         }
 
+        /* A drag held over new data goes on from the range that data got, and so does a lost one. */
+        if (_dragMode != DragMode.None)
+        {
+            _dragOriginRangeStart = _rangeStart;
+            _dragOriginRangeEnd = _rangeEnd;
+        }
+
         UpdateRangeLabel();
         Redraw();
         FireRangeChanged();
     }
+
+    /// <summary>The end of the server's current hour: where an hourly interval that is open now ends.</summary>
+    internal DateTime CurrentHourEnd()
+    {
+        var now = ServerUtcNow();
+        return new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0, DateTimeKind.Utc).AddHours(1);
+    }
+
+    internal string Metric => _metric;
 
     public void SetMetric(string metric)
     {
@@ -218,23 +277,21 @@ public partial class TimeRangeSlicerControl : UserControl
         idx = Math.Clamp(idx, 0, n - 1);
         var frac = pos - idx;                     // fraction within that bucket [0..1)
         var bucketStart = _data[idx].IntervalStartUtc;
-        var ticks = bucketStart.Ticks + (long)(frac * TimeSpan.TicksPerHour);
-        var last = _data[^1].IntervalStartUtc.AddHours(1);
-        ticks = Math.Clamp(ticks, _data[0].IntervalStartUtc.Ticks, last.Ticks);
+        var ticks = bucketStart.Ticks + (long)(frac * LengthAt(idx).Ticks);
+        ticks = Math.Clamp(ticks, _data[0].IntervalStartUtc.Ticks, EndOf(n - 1).Ticks);
         return new DateTime(ticks, DateTimeKind.Utc);
     }
 
     /// <summary>
-    /// The time a selection ends at. On a bucket edge that is the end of the bucket before it, not
-    /// the start of the next: with an interval longer than an hour the two differ, and the selection
-    /// stops at the last hour it covers. The queries take the same intervals either way.
+    /// The time a selection ends at. On a bucket edge that is the end of the bucket before it, which
+    /// is the start of the next one unless a change of interval left a space between them.
     /// </summary>
     private DateTime GetEndDateTimeAtNorm(double norm)
     {
         var pos = norm * _data.Count;
         var edge = (int)Math.Round(pos);
         if (edge >= 1 && edge <= _data.Count && Math.Abs(pos - edge) < BucketEdgeSlack)
-            return DateTime.SpecifyKind(_data[edge - 1].IntervalStartUtc.AddHours(1), DateTimeKind.Utc);
+            return DateTime.SpecifyKind(EndOf(edge - 1), DateTimeKind.Utc);
         return GetDateTimeAtNorm(norm);
     }
 
@@ -244,29 +301,14 @@ public partial class TimeRangeSlicerControl : UserControl
         var n = _data.Count;
         if (dt < _data[0].IntervalStartUtc) return 0;
         // Find first bucket whose end is past dt
-        var idx = _data.FindIndex(b => b.IntervalStartUtc.AddHours(1) > dt);
-        if (idx < 0) return 1.0; // dt is past all buckets
+        var idx = 0;
+        while (idx < n && EndOf(idx) <= dt) idx++;
+        if (idx == n) return 1.0; // dt is past all buckets
         // If dt is before this bucket's start (gap), snap to this bucket's start
         if (dt < _data[idx].IntervalStartUtc)
             return (double)idx / n;
-        var frac = (double)(dt.Ticks - _data[idx].IntervalStartUtc.Ticks) / TimeSpan.TicksPerHour;
+        var frac = (double)(dt.Ticks - _data[idx].IntervalStartUtc.Ticks) / LengthAt(idx).Ticks;
         return Math.Clamp((idx + Math.Clamp(frac, 0, 1)) / n, 0, 1);
-    }
-
-    /// <summary>
-    /// Widens a range narrower than <paramref name="minInterval"/> (one bucket) to exactly that
-    /// width, inside [0, 1]. Two-sided: pushing the end out does nothing when the start is already
-    /// at 1.0, so the start is pulled back from the end afterwards. Static and internal so the rule
-    /// can be pinned without a popup.
-    /// </summary>
-    internal static (double Start, double End) EnforceMinimumInterval(double start, double end, double minInterval)
-    {
-        if (end - start < minInterval)
-        {
-            end = Math.Min(1, start + minInterval);
-            start = Math.Max(0, end - minInterval);
-        }
-        return (start, end);
     }
 
     /// <summary>
@@ -338,7 +380,9 @@ public partial class TimeRangeSlicerControl : UserControl
 
         /* A range no bucket overlaps used to be moved to the nearest hour that has data, without a
            word (#822). */
-        if (!_read.Any(b => b.IntervalStartUtc < endUtc!.Value && b.IntervalStartUtc.AddHours(1) > startUtc!.Value))
+        var read = _read.ToHashSet();
+        if (!Enumerable.Range(0, _data.Count).Any(i => read.Contains(_data[i])
+                && _data[i].IntervalStartUtc < endUtc!.Value && EndOf(i) > startUtc!.Value))
         {
             ShowRangeValidation("There is no data in this range.");
             return;
@@ -375,14 +419,28 @@ public partial class TimeRangeSlicerControl : UserControl
     private void ApplyQuickFilter(int hours)
     {
         if (_data.Count < 2) return;
-        var last = _data[^1].IntervalStartUtc.AddHours(1);
-        var start = last.AddHours(-hours);
-        _rangeStart = GetNormFromDateTime(start);
+        _rangeStart = QuickRangeStart(hours);
         _rangeEnd = 1.0;
         _selectionIsPreset = true;
         UpdateRangeLabel();
         Redraw();
         FireRangeChanged();
+    }
+
+    /// <summary>
+    /// Where a quick range of this many hours starts, on a bucket edge. It counts back from the end
+    /// of the last bucket, or from the end of the current hour when that is earlier: an open day
+    /// ends at the coming midnight, and 24 hours back from there is only today.
+    /// </summary>
+    private double QuickRangeStart(int hours)
+    {
+        var end = EndOf(_data.Count - 1);
+        var hourEnd = CurrentHourEnd();
+        /* Only a last bucket that is still open ends after now. A clock that reads earlier than its
+           start says nothing about it. */
+        if (hourEnd < end && hourEnd > _data[^1].IntervalStartUtc)
+            end = hourEnd;
+        return SnapToBuckets(GetNormFromDateTime(end.AddHours(-hours)), 1.0, _data.Count).Start;
     }
 
     private void HighlightActiveFilter()
@@ -455,7 +513,7 @@ public partial class TimeRangeSlicerControl : UserControl
 
         // Set display date range limits from data bounds
         var firstDisplay = TimeDisplayHelper.ConvertForDisplay(_data[0].IntervalStartUtc, ServerOffset);
-        var lastDisplay = TimeDisplayHelper.ConvertForDisplay(_data[^1].IntervalStartUtc.AddHours(1), ServerOffset);
+        var lastDisplay = TimeDisplayHelper.ConvertForDisplay(EndOf(_data.Count - 1), ServerOffset);
         StartDatePicker.DisplayDateStart = firstDisplay.Date;
         StartDatePicker.DisplayDateEnd = lastDisplay.Date;
         EndDatePicker.DisplayDateStart = firstDisplay.Date;
@@ -549,9 +607,11 @@ public partial class TimeRangeSlicerControl : UserControl
            reaches this control. */
         UpdateRangeLabel();
         SlicerCanvas.Children.Clear();
-        // The metric's name is in the header, outside the plot. The tooltip is for a bar too narrow for it.
+        // The metric's name is in the header, outside the plot. The title's tooltip has it too, for a
+        // bar too narrow to show it.
         MetricLabel.Text = _data.Count == 0 ? "" : GetMetricLabel();
         ToolTip.SetTip(MetricLabel, _data.Count == 0 ? null : MetricLabel.Text);
+        ToolTip.SetTip(ToggleLabel, _data.Count == 0 ? null : MetricLabel.Text);
         if (_data.Count == 0) return;
 
         // Use the parent Border bounds — Canvas has no intrinsic size
@@ -624,7 +684,7 @@ public partial class TimeRangeSlicerControl : UserControl
         {
             var x = i * stepX + stepX / 2;
             var dt = TimeDisplayHelper.ConvertForDisplay(_data[i].IntervalStartUtc, ServerOffset);
-            var label = dt.ToString("MM/dd HH:mm");
+            var label = dt.ToString("MM/dd HH:mm", TimeDisplayHelper.Culture);
             var tb = new TextBlock
             {
                 Text = label,
@@ -659,7 +719,7 @@ public partial class TimeRangeSlicerControl : UserControl
                 });
                 var dayLabel = new TextBlock
                 {
-                    Text = curDisplay.ToString("MM/dd"),
+                    Text = curDisplay.ToString("MM/dd", TimeDisplayHelper.Culture),
                     FontSize = 8,
                     Foreground = dayLineBrush,
                     Opacity = 0.8,
@@ -862,11 +922,13 @@ public partial class TimeRangeSlicerControl : UserControl
         for (int i = 0; i < values.Length; i++)
         {
             var val              = values[i];
-            var valText          = _metric is "executions" ? $"{val:N0}" : $"{val:N2}";
+            var valText          = _metric is "executions" ? $"{val:N0}" : QueryStoreMetricFormat.FormatCell(val, 2);
+
+            var share            = _data[i].HasDailyShare ? "\nIncludes an even share of a daily interval" : "";
 
             var tipContent = new TextBlock
             {
-                Text = $"{metricLabel}: {valText}\n{BucketRangeText(_data[i].IntervalStartUtc, _step, ServerOffset)}",
+                Text = $"{metricLabel}: {valText}\n{BucketRangeText(_data[i].IntervalStartUtc, LengthAt(i), ServerOffset)}{share}",
                 FontSize   = 12,
                 FontFamily = TooltipFont,
                 Padding    = new Thickness(6, 4),
@@ -900,8 +962,8 @@ public partial class TimeRangeSlicerControl : UserControl
     {
         var start = TimeDisplayHelper.ConvertForDisplay(startUtc, server);
         var end = TimeDisplayHelper.ConvertForDisplay(startUtc + step, server);
-        var endText = end.Date == start.Date ? $"{end:HH:mm}" : $"{end:yyyy-MM-dd HH:mm}";
-        return $"{start:yyyy-MM-dd HH:mm} \u2013 {endText}{TimeDisplayHelper.Suffix}";
+        var endText = end.ToString(end.Date == start.Date ? "HH:mm" : "yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+        return $"{start.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} \u2013 {endText}{TimeDisplayHelper.Suffix}";
     }
 
     private void DrawHandle(double x, double canvasHeight, IBrush brush)
@@ -966,19 +1028,12 @@ public partial class TimeRangeSlicerControl : UserControl
             return;
         }
 
-        // Check if near left handle
-        if (Math.Abs(pos.X - selLeft) <= HandleGripWidthPx)
+        // Near a handle. On a narrow selection a press is in reach of both: the nearer edge wins.
+        var toLeft = Math.Abs(pos.X - selLeft);
+        var toRight = Math.Abs(pos.X - selRight);
+        if (Math.Min(toLeft, toRight) <= HandleGripWidthPx)
         {
-            _dragMode = DragMode.DragStart;
-            e.Pointer.Capture(SlicerCanvas);
-            e.Handled = true;
-            return;
-        }
-
-        // Check if near right handle
-        if (Math.Abs(pos.X - selRight) <= HandleGripWidthPx)
-        {
-            _dragMode = DragMode.DragEnd;
+            _dragMode = toLeft <= toRight ? DragMode.DragStart : DragMode.DragEnd;
             e.Pointer.Capture(SlicerCanvas);
             e.Handled = true;
             return;
@@ -1135,6 +1190,22 @@ public partial class TimeRangeSlicerControl : UserControl
         FireRangeChanged();
     }
 
+    /// <summary>
+    /// A drag whose capture was taken away (Alt+Tab, a touch cancel) gets no release: the range goes
+    /// back to where it started and nothing is fetched. A release ends the drag before it drops the
+    /// capture, so there is nothing to do here then.
+    /// </summary>
+    private void Canvas_PointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        if (_dragMode == DragMode.None) return;
+
+        _dragMode = DragMode.None;
+        _rangeStart = _dragOriginRangeStart;
+        _rangeEnd = _dragOriginRangeEnd;
+        UpdateRangeLabel();
+        Redraw();
+    }
+
     private void Canvas_PointerWheelChanged(object? sender, PointerWheelEventArgs e)
     {
         if (_data.Count < 2) return;
@@ -1208,8 +1279,8 @@ public partial class TimeRangeSlicerControl : UserControl
             e.Handled = true;
             return;
         }
-        _rangeStart = newStart;
-        _rangeEnd = newStart + span;
+        // On whole buckets, so that many steps do not add up to a rounding error.
+        (_rangeStart, _rangeEnd) = SnapMovedRange(newStart, newStart + span, n);
 
         MarkSelectionCustom();
         UpdateRangeLabel();
@@ -1250,7 +1321,7 @@ public partial class TimeRangeSlicerControl : UserControl
         var spanText = span.TotalHours >= 48
             ? $"{span.TotalDays:F1}d"
             : $"{span.TotalHours:F0}h";
-        RangeLabel.Text = $"{start:yyyy-MM-dd HH:mm} → {end:yyyy-MM-dd HH:mm}{TimeDisplayHelper.Suffix}  ({spanText})";
+        RangeLabel.Text = $"{start.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} → {end.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}{TimeDisplayHelper.Suffix}  ({spanText})";
         // For a bar too narrow to show all of it.
         ToolTip.SetTip(RangeLabel, RangeLabel.Text);
     }

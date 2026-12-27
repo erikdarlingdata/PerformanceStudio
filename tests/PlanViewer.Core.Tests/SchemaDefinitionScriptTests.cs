@@ -85,6 +85,19 @@ public class SchemaDefinitionScriptTests
         Assert.EndsWith("ALTER INDEX [pk_t] ON [dbo].[t] DISABLE;\n", script);
     }
 
+    /// <summary>The catalog keeps no partition row, so no compression, for a disabled nonclustered index.</summary>
+    [Fact]
+    public void ADisabledKeyWithNoPartitionRowSaysItsCompressionIsNotScripted()
+    {
+        var script = Script(new TableDefinition
+        {
+            Columns = [Col("id")],
+            Indexes = [Key("uq_t", primary: false, disabled: true)]
+        });
+
+        Assert.Contains("-- Not scripted: the compression of uq_t, because the catalog keeps none for a disabled index", script);
+    }
+
     [Fact]
     public void AForeignKeyToADisabledKeyIsNamedAndNotScripted()
     {
@@ -103,6 +116,7 @@ public class SchemaDefinitionScriptTests
         { "sparse", "[c] int SPARSE NULL" },
         { "column set", "[c] xml COLUMN_SET FOR ALL_SPARSE_COLUMNS" },
         { "mask", "[c] varchar(10) MASKED WITH (FUNCTION = N'partial(1, \"a''b\", 1)') NULL" },
+        { "mask with a run of quotes", "[c] varchar(10) MASKED WITH (FUNCTION = N'partial(1, \"a''''b\", 1)') NULL" },
         { "collation", "[c] varchar(10) COLLATE Latin1_General_BIN2 NULL" },
         { "rowguid", "[c] uniqueidentifier NULL ROWGUIDCOL" },
         { "typed xml", "[c] xml(DOCUMENT [dbo].[x]) NULL" },
@@ -122,6 +136,8 @@ public class SchemaDefinitionScriptTests
             "column set" => new TableColumn { Name = "c", TypeName = "xml", IsColumnSet = true },
             // The catalog keeps the function's quotes doubled.
             "mask" => new TableColumn { Name = "c", TypeName = "varchar", MaxLength = 10, IsNullable = true, MaskingFunction = "partial(1, \"a''b\", 1)" },
+            // Two quotes inside the function, which the catalog gives back as four.
+            "mask with a run of quotes" => new TableColumn { Name = "c", TypeName = "varchar", MaxLength = 10, IsNullable = true, MaskingFunction = "partial(1, \"a''''b\", 1)" },
             "collation" => new TableColumn { Name = "c", TypeName = "varchar", MaxLength = 10, IsNullable = true, Collation = "Latin1_General_BIN2" },
             "rowguid" => new TableColumn { Name = "c", TypeName = "uniqueidentifier", IsNullable = true, IsRowGuid = true },
             "typed xml" => new TableColumn { Name = "c", TypeName = "xml", IsNullable = true, XmlCollectionName = "x", XmlCollectionSchema = "dbo", IsXmlDocument = true },
@@ -142,6 +158,24 @@ public class SchemaDefinitionScriptTests
         var script = Script(new TableDefinition { DatabaseCollation = "SQL_Latin1_General_CP1_CI_AS", Columns = [column] });
 
         Assert.Contains("    " + expected + "\n", script);
+    }
+
+    /* What sys.masked_columns.masking_function held on SQL Server 2022 for a padding with a backslash
+       before a line break, and the literal that gave the same bytes back when it was run there. Written
+       as the catalog holds it, the first three came back as partial(1, "ab", 1) or "a<CR>b". */
+    [Theory]
+    [InlineData("partial(1, \"a\\\r\nb\", 1)", "partial(1, \"a\\\\\r\n\r\nb\", 1)")]
+    [InlineData("partial(1, \"a\\\nb\", 1)", "partial(1, \"a\\\\\n\nb\", 1)")]
+    [InlineData("partial(1, \"a\\\rb\", 1)", "partial(1, \"a\\\\\r\n\rb\", 1)")]
+    [InlineData("partial(1, \"c''d\\\r\ne\", 1)", "partial(1, \"c''d\\\\\r\n\r\ne\", 1)")]
+    public void AMaskWithABackslashBeforeALineBreakIsScriptedToReadBackTheSame(string catalog, string literal)
+    {
+        var column = new TableColumn { Name = "c", TypeName = "varchar", MaxLength = 100, IsNullable = true, MaskingFunction = catalog };
+
+        /* Not Script(): that rewrites every line break, the ones inside the literal too. */
+        var script = DdlScripter.FormatTable(T, new TableDefinition { Columns = [column] });
+
+        Assert.Contains("[c] varchar(100) MASKED WITH (FUNCTION = N'" + literal + "') NULL", script);
     }
 
     [Fact]
@@ -342,13 +376,154 @@ public class SchemaDefinitionScriptTests
 
     [Theory]
     [InlineData(null, "-- dbo.t does not exist in database db, or this login cannot see it.")]
-    [InlineData("SN", "-- dbo.t is a synonym for [dbo].[other].")]
     [InlineData("SO", "-- dbo.t is a sequence object. This script does not create it.")]
     [InlineData("PC", "-- dbo.t is a CLR or extended object. It has no T-SQL definition.")]
     [InlineData("P", "-- The definition of dbo.t could not be read. The login may be missing VIEW DEFINITION.")]
     public async Task AnObjectWithNoScriptSaysWhatItIs(string? type, string expected)
     {
         Assert.Equal(expected, await new FakeCatalog(Found(type)).ScriptAsync(T));
+    }
+
+    /// <summary>The parts of a synonym's base name, as PARSENAME gives them.</summary>
+    private static IReadOnlyList<IReadOnlyDictionary<string, object?>> BaseName(
+        string? database = null, string? server = null, string? name = "u") => Rows(new Dictionary<string, object?>
+        {
+            ["server_name"] = server,
+            ["database_name"] = database,
+            ["schema_name"] = name == null ? null : "dbo",
+            ["object_name"] = name
+        });
+
+    private static Dictionary<string, object?> FoundBase(string type, string? definition = null)
+    {
+        var row = Found(type, definition);
+        row["object_name"] = "u";
+        return row;
+    }
+
+    private const string SynonymLine = "-- dbo.t is a synonym for [dbo].[other].";
+
+    [Theory]
+    [InlineData("U", null)]
+    [InlineData("U", "other")]
+    [InlineData("V", null)]
+    [InlineData("P", "other")]
+    [InlineData("FN", null)]
+    public async Task ASynonymGetsItsBaseObjectsDefinitionUnderThatObjectsName(string type, string? database)
+    {
+        var definition = type switch
+        {
+            "U" => null,
+            "V" => "CREATE VIEW dbo.u AS SELECT x = 1;",
+            "P" => "CREATE PROCEDURE dbo.u AS SELECT 1;",
+            _ => "CREATE FUNCTION dbo.u() RETURNS int AS BEGIN RETURN 1; END;"
+        };
+        // A view reads its indexes and other objects too, and here has none.
+        var sets = type switch
+        {
+            "U" => TableSets(CatalogColumn("id")),
+            "V" => [Rows(), Rows()],
+            _ => []
+        };
+        var baseObject = new FakeCatalog(FoundBase(type, definition), sets);
+        var synonym = new FakeCatalog(Found("SN"), BaseName(database)) { Base = baseObject };
+
+        var script = (await synonym.ScriptAsync(T)).ReplaceLineEndings("\n");
+
+        Assert.Equal((database, "[dbo].[u]"), synonym.Opened);
+        Assert.StartsWith(SynonymLine + "\n\n", script);
+        var expected = definition
+            ?? (database == null ? "CREATE TABLE [dbo].[u]" : "CREATE TABLE [other].[dbo].[u]");
+        Assert.Contains(expected, script);
+        Assert.DoesNotContain("[dbo].[t]", script);
+    }
+
+    [Theory]
+    [InlineData(null, "[sales].[dbo].[u]")]
+    [InlineData("other", "[other].[dbo].[u]")]
+    public async Task ASynonymInAnotherDatabaseGetsABaseObjectNamedWithItsDatabase(string? baseDatabase, string expected)
+    {
+        var baseObject = new FakeCatalog(FoundBase("U"), TableSets(CatalogColumn("id")));
+        var synonym = new FakeCatalog(Found("SN"), BaseName(baseDatabase)) { Base = baseObject };
+
+        var script = await synonym.ScriptAsync(T with { Database = "sales" });
+
+        Assert.Equal((baseDatabase, "[dbo].[u]"), synonym.Opened);
+        Assert.Contains("CREATE TABLE " + expected, script);
+    }
+
+    /// <summary>With no schema, the table would go to the default schema of whoever runs the script.</summary>
+    [Theory]
+    [InlineData(null, "CREATE TABLE [dbo].[t]")]
+    [InlineData("sales", "CREATE TABLE [sales].[dbo].[t]")]
+    public async Task ANameWithNoSchemaIsScriptedInTheSchemaItWasFoundIn(string? database, string expected)
+    {
+        var catalog = new FakeCatalog(Found("U"), TableSets(CatalogColumn("id")));
+
+        var script = await catalog.ScriptAsync(new TableName(database, null, "t"));
+
+        Assert.Contains(expected, script);
+    }
+
+    [Fact]
+    public async Task ASynonymForAnObjectThatIsNotThereSaysSo()
+    {
+        var synonym = new FakeCatalog(Found("SN"), BaseName()) { Base = new FakeCatalog(Found(null)) };
+
+        var script = await synonym.ScriptAsync(T);
+
+        Assert.StartsWith(SynonymLine, script);
+        Assert.EndsWith("-- dbo.u does not exist in database db, or this login cannot see it.", script);
+    }
+
+    /// <summary>One made before the synonym that it names, which SQL Server does not run.</summary>
+    [Fact]
+    public async Task ASynonymForASynonymNamesBothAndGoesNoFurther()
+    {
+        var baseObject = new FakeCatalog(FoundBase("SN"));
+        var synonym = new FakeCatalog(Found("SN"), BaseName()) { Base = baseObject };
+
+        var script = await synonym.ScriptAsync(T);
+
+        Assert.EndsWith("-- dbo.u is a synonym for [dbo].[other].", script);
+        Assert.Single(baseObject.Batches);
+    }
+
+    [Theory]
+    [InlineData("database", "-- Its definition is in a database that could not be opened: Cannot open database. Login failed.")]
+    [InlineData("server", "-- Its definition is on another server, which is not read.")]
+    [InlineData("dropped", "-- The synonym was dropped while it was being read, so no definition is shown.")]
+    [InlineData("unreadable", "-- Its base object's name could not be read, so no definition is shown.")]
+    public async Task ASynonymWhoseBaseCannotBeReadSaysWhy(string why, string expected)
+    {
+        var rows = why switch
+        {
+            "database" => BaseName("other"),
+            "server" => BaseName("other", "linked"),
+            "dropped" => Rows(),
+            _ => BaseName(name: null)
+        };
+        // With no Base, opening one fails as a database that the login cannot open does.
+        var synonym = new FakeCatalog(Found("SN"), rows);
+
+        var script = (await synonym.ScriptAsync(T)).ReplaceLineEndings("\n");
+
+        Assert.Equal(SynonymLine + "\n" + expected, script);
+        if (why != "database")
+            Assert.Null(synonym.Opened);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task ASynonymWhoseBaseFailsToReadKeepsItsLine(int failingBatch)
+    {
+        var baseObject = new FakeCatalog(FoundBase("U"), TableSets(CatalogColumn("id"))) { FailingBatch = failingBatch };
+        var synonym = new FakeCatalog(Found("SN"), BaseName("other")) { Base = baseObject };
+
+        var script = (await synonym.ScriptAsync(T)).ReplaceLineEndings("\n");
+
+        Assert.Equal(SynonymLine + "\n-- Its definition is not shown, because the read failed: The server refused the query.", script);
     }
 
     [Fact]
@@ -379,6 +554,124 @@ public class SchemaDefinitionScriptTests
 
         Assert.Equal(renamed, script.StartsWith("-- The text below creates dbo.old, but the object is now dbo.t."));
         Assert.EndsWith(definition, script);
+    }
+
+    /// <summary>CREATE has to come first in its batch, so each SET ends its own.</summary>
+    [Theory]
+    [InlineData(true, false, "SET ANSI_NULLS ON;\nGO\nSET QUOTED_IDENTIFIER OFF;\nGO\n")]
+    [InlineData(false, true, "SET ANSI_NULLS OFF;\nGO\nSET QUOTED_IDENTIFIER ON;\nGO\n")]
+    public async Task AModuleIsScriptedWithTheSettingsStoredWithIt(bool ansiNulls, bool quotedIdentifier, string expected)
+    {
+        const string definition = "CREATE PROCEDURE dbo.old AS SELECT \"text\";";
+        var found = Found("P", definition);
+        found["uses_ansi_nulls"] = ansiNulls;
+        found["uses_quoted_identifier"] = quotedIdentifier;
+
+        var script = (await new FakeCatalog(found).ScriptAsync(T)).ReplaceLineEndings("\n");
+
+        Assert.StartsWith("-- The text below creates dbo.old", script);
+        Assert.EndsWith("\n" + expected + definition, script);
+
+        // The session keeps a setting that the script turns off, and a comment above the SET lines says so.
+        var comments = script[..script.IndexOf("SET ANSI_NULLS", StringComparison.Ordinal)];
+        Assert.Equal(!ansiNulls, comments.Contains("ANSI_NULLS OFF"));
+        Assert.Equal(!quotedIdentifier, comments.Contains("QUOTED_IDENTIFIER OFF"));
+    }
+
+    /// <summary>
+    /// A stored definition does not name its database. The comment that does is in a batch before the
+    /// CREATE, so SQL Server does not store it with the module.
+    /// </summary>
+    [Theory]
+    [InlineData("other\ndb", 1)]
+    [InlineData(null, 0)]
+    public async Task AModuleOfANamedDatabaseSaysWhichOneAboveTheSetLines(string? database, int lines)
+    {
+        const string definition = "CREATE VIEW dbo.t WITH SCHEMABINDING AS SELECT x FROM dbo.u;";
+        var found = Found("V", definition);
+        found["uses_ansi_nulls"] = true;
+        found["uses_quoted_identifier"] = true;
+        var catalog = new FakeCatalog(found, Rows(), Rows());
+
+        var script = (await catalog.ScriptAsync(T with { Database = database })).ReplaceLineEndings("\n");
+
+        var comments = script[..script.IndexOf("SET ANSI_NULLS", StringComparison.Ordinal)];
+        Assert.Equal(lines, comments.Split('\n').Count(l => l.StartsWith("--") && l.Contains("other db")));
+        Assert.EndsWith("GO\n" + definition, script);
+    }
+
+    /* An alias type gets the default collation of its database, also after that default was changed,
+       and COLLATE on such a column is error 452 (SQL Server 2016 and 2022). */
+    [Theory]
+    [InlineData("SQL_Latin1_General_CP1_CS_AS", false, true)]
+    [InlineData("SQL_Latin1_General_CP1_CS_AS", true, true)]
+    [InlineData("Latin1_General_BIN2", false, false)]
+    [InlineData("Latin1_General_BIN2", true, false)]
+    [InlineData(null, false, false)]
+    public void ATextColumnWithTheDefaultCollationGetsACommentThatNamesIt(string? collation, bool aliasType, bool named)
+    {
+        const string database = "SQL_Latin1_General_CP1_CS_AS";
+        TableColumn Text(string name) => new()
+        {
+            Name = name, TypeName = "varchar", TypeSchema = "dbo", MaxLength = 10, IsUserType = aliasType, Collation = collation
+        };
+
+        var script = Script(new TableDefinition { DatabaseCollation = database, Columns = [Text("a"), Text("b")] });
+
+        // One comment, however many columns there are.
+        Assert.Equal(named ? 1 : 0, script.Split('\n').Count(l => l.StartsWith("--") && l.Contains(database)));
+        Assert.DoesNotContain("COLLATE " + database, script);
+
+        // An alias type cannot be written with the collation that this column has.
+        var lost = aliasType && !named;
+        Assert.Equal(lost ? 2 : 0, script.Split('\n').Count(l => l.StartsWith("-- Not scripted: ") && l.Contains("Latin1_General_BIN2")));
+        Assert.Equal(!aliasType && collation == "Latin1_General_BIN2", script.Contains("] varchar(10) COLLATE Latin1_General_BIN2"));
+    }
+
+    /// <summary>
+    /// UPPER([a]) has the collation of a, wherever it is made. So the line that says a column gets the
+    /// default of its new database is not written for a computed column.
+    /// </summary>
+    [Theory]
+    [InlineData("SQL_Latin1_General_CP1_CS_AS", true)]
+    [InlineData("Latin1_General_BIN2", false)]
+    public void AComputedTextColumnGetsItsOwnCollationComment(string collation, bool named)
+    {
+        const string database = "SQL_Latin1_General_CP1_CS_AS";
+
+        var script = Script(new TableDefinition
+        {
+            DatabaseCollation = database,
+            Columns = [new() { Name = "u", TypeName = "varchar", MaxLength = 10, IsComputed = true, ComputedDefinition = "(upper([a]))", Collation = collation }]
+        });
+
+        Assert.Equal(named, script.Contains(database));
+        Assert.Equal(named, script.Contains("-- A computed text column"));
+        Assert.DoesNotContain("written without COLLATE", script);
+        Assert.DoesNotContain("Not scripted", script);
+    }
+
+    /* Each script was run on SQL Server 2022, which gave back the same state in sys.edge_constraints. */
+    [Theory]
+    [InlineData(false, false, false, null)]
+    [InlineData(false, true, false, "WITH NOCHECK\nADD CONSTRAINT [ec] CONNECTION ([dbo].[a] TO [dbo].[b]) ON DELETE CASCADE;")]
+    [InlineData(true, true, false, "WITH NOCHECK\nADD CONSTRAINT [ec] CONNECTION ([dbo].[a] TO [dbo].[b]) ON DELETE CASCADE;")]
+    [InlineData(false, true, true, "WITH NOCHECK\nADD CONNECTION ([dbo].[a] TO [dbo].[b]) ON DELETE CASCADE;")]
+    [InlineData(true, true, true, "WITH NOCHECK\nADD CONSTRAINT [ec] CONNECTION ([dbo].[a] TO [dbo].[b]) ON DELETE CASCADE;")]
+    public void AnEdgeConstraintKeepsItsState(bool disabled, bool notTrusted, bool systemNamed, string? added)
+    {
+        var script = Script(new TableDefinition
+        {
+            IsEdge = true,
+            EdgeConstraints = [new EdgeConstraint("ec", systemNamed,
+                [(new TableName(null, "dbo", "a"), new TableName(null, "dbo", "b"))], "CASCADE", disabled, notTrusted)]
+        });
+
+        var create = script[..script.IndexOf("AS EDGE;", StringComparison.Ordinal)];
+        Assert.Equal(added == null, create.Contains("CONNECTION ("));
+        if (added != null)
+            Assert.Contains("ALTER TABLE [dbo].[t] " + added, script);
+        Assert.Equal(disabled, script.Contains("ALTER TABLE [dbo].[t] NOCHECK CONSTRAINT [ec];"));
     }
 
     [Fact]

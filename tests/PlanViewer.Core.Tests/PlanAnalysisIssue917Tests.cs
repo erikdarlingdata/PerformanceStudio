@@ -54,8 +54,8 @@ public class PlanAnalysisIssue917Tests
     // 2. IO_COMPLETION from a spill
 
     /// <summary>The Sort at node 11 is the only operator that spills, and none read a page from disk.
-    /// Its longest thread waited 19,871 ms of 156,412 ms over all threads, so of the 27,534 ms of the
-    /// wait 3,498 ms is on the clock: 13.0 percent of 26,819 ms elapsed.</summary>
+    /// Less the scan below it and its CPU, its longest thread waited 18,577 ms of 146,060 ms over all threads, so of
+    /// the 27,534 ms of the wait 3,502 ms is on the clock: 13.1 percent of 26,819 ms elapsed.</summary>
     [Theory]
     [InlineData("IO_COMPLETION")]
     [InlineData("ASYNC_IO_COMPLETION")]
@@ -64,21 +64,22 @@ public class PlanAnalysisIssue917Tests
         var stmt = SpillStatement(waitType);
 
         var benefit = Assert.Single(stmt.WaitBenefits, b => b.WaitType == waitType);
-        Assert.Equal(13.0, benefit.MaxBenefitPercent);
+        Assert.Equal(13.1, benefit.MaxBenefitPercent);
 
         var warning = Assert.Single(stmt.PlanWarnings, w => w.WarningType == "Wait: " + waitType);
         Assert.Equal(PlanWarningSeverity.Warning, warning.Severity);
     }
 
-    /// <summary>PAGEIOLATCH is a read from disk, so a spill alone does not claim it: with no operator
-    /// reading a page, the wait keeps its share of elapsed time, 873 ms of 26,819 ms.</summary>
+    /// <summary>PAGEIOLATCH is a read from a table, and no operator here read one: the Sort's read-ahead
+    /// pages are its spill's. So the wait is split over every operator that is not an exchange, on
+    /// their worker threads, and 873 ms of it is 0.4 percent of 26,819 ms (#1003).</summary>
     [Fact]
     public void APageIoLatchWait_IsStillNotMatchedToASpill()
     {
         var stmt = SpillStatement("IO_COMPLETION");
 
         var benefit = Assert.Single(stmt.WaitBenefits, b => b.WaitType == "PAGEIOLATCH_EX");
-        Assert.Equal(3.3, benefit.MaxBenefitPercent);
+        Assert.Equal(0.4, benefit.MaxBenefitPercent);
     }
 
     // 3. One parallel efficiency
@@ -111,7 +112,10 @@ public class PlanAnalysisIssue917Tests
         HeadlessUi.Run(() =>
         {
             var advice = AllText(Show(AdviceContentBuilder.Build("", result)));
-            Assert.Contains("23% parallel efficiency (DOP 8)", advice);
+            // Below the threshold, so it has the warning sign. The DOP is on the header's chip.
+            Assert.Contains("\u26A0 23% parallel efficiency", advice);
+            Assert.Contains("DOP 8", advice);
+            Assert.DoesNotContain("(DOP 8)", advice);
 
             var viewer = new PlanViewerControl();
             var xml = File.ReadAllText(Path.Combine("Plans", "spill_plan.sqlplan"))
@@ -127,6 +131,7 @@ public class PlanAnalysisIssue917Tests
 
     // 4. Warnings and info findings in the Advice header
 
+    /// <summary>With one statement the counts are in its own header, not in the strip.</summary>
     [Fact]
     public void TheHeaderCountsInfoFindingsApartFromWarnings()
     {
@@ -135,17 +140,16 @@ public class PlanAnalysisIssue917Tests
         HeadlessUi.Run(() =>
         {
             var panel = Show(AdviceContentBuilder.Build("", result));
-            var header = Texts((Control)panel.Children[0]);
             var card = Texts((Control)panel.Children[1]);
-            var warnings = Assert.Single(card, t => Regex.IsMatch(t, "^\\d+ warnings?$"));
 
-            Assert.Contains(warnings, header);
-            Assert.Contains(header, t => Regex.IsMatch(t, "^\\d+ info$"));
+            Assert.Single(card, t => Regex.IsMatch(t, "^\\d+ warnings?$"));
+            Assert.Single(card, t => Regex.IsMatch(t, "^\\d+ info$"));
+            Assert.DoesNotContain(Texts((Control)panel.Children[0]), t => Regex.IsMatch(t, "^\\d+ (warnings?|info)$"));
         });
     }
 
     /// <summary>Three statements with statement and operator findings of every severity, a suppressed
-    /// one, and the generic Memory Grant warning beside the specific one, which the cards show once.</summary>
+    /// one, and SQL Server's Excessive Grant warning beside our finding on the same grant, which the cards show once.</summary>
     [Fact]
     public void TheHeaderCountsAddUpToTheStatementCards()
     {
@@ -157,7 +161,10 @@ public class PlanAnalysisIssue917Tests
         first.Warnings.Add(Finding("Warning", "B"));
         first.Warnings.Add(Finding("Info", "C"));
         first.Warnings.Add(Finding("Warning", "Excessive Memory Grant"));
-        first.Warnings.Add(Finding("Warning", "Memory Grant"));
+        first.Warnings.Add(new WarningResult
+        {
+            Severity = "Warning", Type = "Memory Grant", Message = "Excessive Grant: Granted 2,048 MB, Used 10 MB"
+        });
 
         var second = new StatementResult { StatementText = "SELECT 2;", OperatorTree = new OperatorResult { PhysicalOp = "Sort" } };
         second.OperatorTree.Warnings.Add(Finding("Info", "D"));
@@ -186,7 +193,9 @@ public class PlanAnalysisIssue917Tests
             var suppressed = new[] { first, second, third }
                 .SelectMany(s => s.Warnings.Concat(s.OperatorTree?.Warnings ?? new List<WarningResult>()))
                 .Count(w => w.IsSuppressed);
-            var info = Sum(cardText, "^(\\d+) findings?$") - critical - warning - suppressed;
+            /* One title to each finding row, so the rows that are neither critical, warning nor suppressed. */
+            var rows = cardText.Count(t => Regex.IsMatch(t, "^([A-H]|Excessive Memory Grant|Memory Grant)$"));
+            var info = rows - critical - warning - suppressed;
 
             Assert.Contains("1 critical", header);
             Assert.Contains("3 warnings", header);

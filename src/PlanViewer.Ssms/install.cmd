@@ -22,11 +22,10 @@ REM Try SSMS 22 first (per-machine install requires /admin)
 set SSMS22=C:\Program Files\Microsoft SQL Server Management Studio 22\Release\Common7\IDE\VSIXInstaller.exe
 if exist "%SSMS22%" (
     echo Found SSMS 22 — installing with /admin flag...
-    "%SSMS22%" /admin "%VSIX%"
-    if %errorlevel% equ 0 (
+    "%SSMS22%" /admin "%VSIX%" && (
         echo.
         echo Installed successfully into SSMS 22. Restart SSMS to activate.
-    ) else (
+    ) || (
         echo.
         echo SSMS 22 install failed. Make sure you are running as Administrator.
     )
@@ -37,11 +36,10 @@ REM Try SSMS 21 (per-user install, no admin needed)
 set SSMS21=C:\Program Files\Microsoft SQL Server Management Studio 21\Common7\IDE\VSIXInstaller.exe
 if exist "%SSMS21%" (
     echo Found SSMS 21 — installing...
-    "%SSMS21%" "%VSIX%"
-    if %errorlevel% equ 0 (
+    "%SSMS21%" "%VSIX%" && (
         echo.
         echo Installed successfully into SSMS 21. Restart SSMS to activate.
-    ) else (
+    ) || (
         echo.
         echo SSMS 21 install failed.
     )

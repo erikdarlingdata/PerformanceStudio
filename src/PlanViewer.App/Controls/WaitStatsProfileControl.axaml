@@ -6,7 +6,7 @@
     <Grid RowDefinitions="Auto,*">
         <!-- Header row: left controls + right-aligned legend button -->
         <Grid Grid.Row="0" ColumnDefinitions="Auto,Auto,*,Auto" Margin="4,2">
-            <Button x:Name="ToggleChartButton" Grid.Column="0" Content="&#x25A4;"
+            <Button AutomationProperties.Name="Toggle bar or ribbon chart" x:Name="ToggleChartButton" Grid.Column="0" Content="&#x25A4;"
                     Width="22" Height="22" Padding="0"
                     FontSize="12" Background="Transparent" BorderThickness="0"
                     Foreground="{DynamicResource ForegroundBrush}"

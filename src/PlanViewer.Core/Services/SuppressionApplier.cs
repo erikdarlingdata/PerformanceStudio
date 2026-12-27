@@ -77,7 +77,9 @@ internal static class SuppressionApplier
             return false;
 
         if (!string.IsNullOrWhiteSpace(entry.Type) &&
-            !string.Equals(warning.WarningType, entry.Type.Trim(), StringComparison.OrdinalIgnoreCase))
+            !string.Equals(warning.WarningType, entry.Type.Trim(), StringComparison.OrdinalIgnoreCase) &&
+            // Rule 20 gave both findings the type "Local Variables" when older suppressions were saved.
+            !(warning.WarningType == "Unsniffed Parameters" && entry.Type.Trim().Equals("Local Variables", StringComparison.OrdinalIgnoreCase)))
             return false;
 
         if (!string.IsNullOrWhiteSpace(entry.Operator))

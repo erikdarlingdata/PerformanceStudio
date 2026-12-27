@@ -1,7 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="PlanViewer.App.Controls.ColumnFilterPopup"
-             Width="300">
+             Width="340">
     <Border Background="{DynamicResource BackgroundDarkBrush}"
             BorderBrush="{DynamicResource BorderBrush}"
             BorderThickness="1" CornerRadius="6">
@@ -11,26 +11,27 @@
                        Foreground="{DynamicResource ForegroundBrush}"/>
             <TextBlock Text="Operator:" FontSize="11" Margin="0,0,0,2"
                        Foreground="{DynamicResource ForegroundBrush}"/>
-            <ComboBox x:Name="OperatorComboBox" HorizontalAlignment="Stretch"
+            <ComboBox AutomationProperties.Name="Filter operator" x:Name="OperatorComboBox" HorizontalAlignment="Stretch"
                       Height="28" FontSize="12" Margin="0,0,0,8"
                       SelectionChanged="OperatorComboBox_SelectionChanged"/>
             <TextBlock x:Name="ValueLabel" Text="Value:" FontSize="11" Margin="0,0,0,2"
                        Foreground="{DynamicResource ForegroundBrush}"/>
-            <TextBox x:Name="ValueTextBox" HorizontalAlignment="Stretch"
+            <TextBox AutomationProperties.Name="Filter value" x:Name="ValueTextBox" HorizontalAlignment="Stretch"
                      Height="28" FontSize="12" Margin="0,0,0,12"
                      TextChanged="ValueTextBox_TextChanged"
                      KeyDown="ValueTextBox_KeyDown"/>
             <TextBlock x:Name="ValueError" FontSize="11" Margin="0,-8,0,8"
                        TextWrapping="Wrap" IsVisible="False"
-                       Foreground="#E06C75"/>
+                       Foreground="{DynamicResource ErrorBrush}"/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
                 <Button x:Name="SearchServerButton" Content="Search server" IsVisible="False" Height="28"
                         Click="SearchServerButton_Click"
+                        ToolTip.Tip="Searches Query Store on the server. With no grouping, the filter is checked on each plan, so a query can come back with another of its plans."
                         Theme="{StaticResource AppButton}"/>
                 <Button Content="Clear" Width="65" Height="28"
                         Click="ClearButton_Click"
                         Theme="{StaticResource AppButton}"/>
-                <Button Content="Apply" Width="65" Height="28"
+                <Button Content="Apply Filter" Height="28"
                         Click="ApplyButton_Click"
                         Theme="{StaticResource AppButton}"/>
             </StackPanel>

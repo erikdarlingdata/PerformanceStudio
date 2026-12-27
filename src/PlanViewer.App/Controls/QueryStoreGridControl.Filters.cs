@@ -50,6 +50,18 @@ public partial class QueryStoreGridControl : UserControl
     }
 
     /// <summary>
+    /// What Fetch commits before it runs: the toolbar "Search by" entry and the panel's literal tick
+    /// box, which the toolbar's Query Text tooltip points to. False when the fetch must not go on.
+    /// </summary>
+    private bool CommitSearchByCriterion()
+    {
+        if (!CommitSearchByEntry())
+            return false;
+        _serverFilterState.SetEscapeBrackets(EscapeBracketsBox.IsChecked == true);
+        return true;
+    }
+
+    /// <summary>
     /// Commits the toolbar "Search by" selection into <see cref="_serverFilterState"/>.
     /// No-ops when no search type is chosen or the value is empty. A value that does not parse
     /// (an id that is not a whole number, a hash that is not 0x and 16 hex digits) is not committed:
@@ -58,7 +70,7 @@ public partial class QueryStoreGridControl : UserControl
     /// The value stays in the box to be corrected. On a successful commit the toolbar inputs are
     /// reset (the criterion now lives as a chip). Returns true when the fetch may go on.
     /// </summary>
-    private bool CommitSearchByCriterion()
+    private bool CommitSearchByEntry()
     {
         var searchType = (SearchTypeBox.SelectedItem as ComboBoxItem)?.Tag?.ToString();
 
@@ -102,7 +114,7 @@ public partial class QueryStoreGridControl : UserControl
                 _serverFilterState.SetModule(searchValue.Contains('.') ? searchValue : $"dbo.{searchValue}");
                 break;
             case "query-text":
-                _serverFilterState.SetQueryTextSearch(searchValue);
+                SetTextSearch(searchValue);
                 break;
             default:
                 return true;
@@ -190,9 +202,11 @@ public partial class QueryStoreGridControl : UserControl
             && header.Children.OfType<TextBlock>().LastOrDefault() is { } text)
         {
             text.Text = label;
+            if (header.Children.OfType<Button>().FirstOrDefault() is { } button)
+                Avalonia.Automation.AutomationProperties.SetName(button, "Filter " + label);
             // The new text has no arrow. It goes back in through the one method that writes it (#906).
             UpdateSortIndicators(ResultsGrid.Columns.FirstOrDefault(c =>
-                _sortedColumnTag != null && (c.Tag as string ?? c.SortMemberPath) == _sortedColumnTag));
+                _sortedColumnTag != null && SortTagOf(c) == _sortedColumnTag));
         }
     }
 
@@ -220,6 +234,7 @@ public partial class QueryStoreGridControl : UserControl
         };
         btn.Click += ColumnFilter_Click;
         ToolTip.SetTip(btn, "Click to filter");
+        Avalonia.Automation.AutomationProperties.SetName(btn, "Filter " + label);
 
         var text = HeaderLabel(label);
 
@@ -313,17 +328,14 @@ public partial class QueryStoreGridControl : UserControl
             {
                 var name = _columnLabels.TryGetValue(colId, out var columnLabel) ? columnLabel : colId;
                 tb.Text = "▽";
-                tb.ClearValue(TextBlock.ForegroundProperty);
+                tb.Classes.Set("filtered", false);
                 ToolTip.SetTip(btn, $"Group rows have no {name} to filter on. Use \"Search by\" above to filter on it on the server.");
                 continue;
             }
 
             bool hasFilter = _activeFilters.TryGetValue(colId, out var f) && f.IsActive;
             tb.Text = hasFilter ? "▼" : "▽";
-            if (hasFilter)
-                tb.Foreground = new SolidColorBrush(Color.FromRgb(0xFF, 0xD7, 0x00));
-            else
-                tb.ClearValue(TextBlock.ForegroundProperty);
+            tb.Classes.Set("filtered", hasFilter);
 
             ToolTip.SetTip(btn, hasFilter
                 ? $"Filter: {f!.DisplayText} (click to modify)"
@@ -360,6 +372,14 @@ public partial class QueryStoreGridControl : UserControl
                 var shown = row.LastExecutedShown.Ticks;
                 if (!MatchNumeric(shown - shown % precision.Ticks, state.Operator, date.Ticks)) return false;
             }
+            else if (colId == "ModuleName")
+            {
+                // A group over several modules is kept for any that matches, and goes for one that is excluded.
+                bool Matches(string module) => MatchText(module, state.Operator, state.Value);
+                if (!(state.Operator == FilterOperator.NotEquals
+                        ? row.ModulesToFilter.All(Matches)
+                        : row.ModulesToFilter.Any(Matches))) return false;
+            }
             else if (TextAccessors.TryGetValue(colId, out var textAcc))
             {
                 if (!MatchText(textAcc(row), state.Operator, state.Value)) return false;
@@ -370,16 +390,54 @@ public partial class QueryStoreGridControl : UserControl
                                or FilterOperator.EndsWith or FilterOperator.IsEmpty or FilterOperator.IsNotEmpty;
                 if (isTextOp)
                 {
-                    if (!MatchText(numAcc(row).ToString("G"), state.Operator, state.Value)) return false;
+                    if (!MatchShownNumber(ShownNumbers.TryGetValue(colId, out var shownText)
+                            ? shownText(row) : numAcc(row).ToString("G"), state.Operator, state.Value)) return false;
                 }
                 else
                 {
-                    if (!double.TryParse(state.Value, out var numVal)) continue;
-                    if (!MatchNumeric(numAcc(row), state.Operator, numVal)) return false;
+                    if (!ColumnFilterValue.TryReadNumber(state.Value, out var numVal)) continue;
+                    /* Equals is about the number in the cell: 12.3456 shows as "12.3", and is equal
+                       to 12.3. Ranges compare the value itself. */
+                    var data = state.Operator is FilterOperator.Equals or FilterOperator.NotEquals
+                               && ShownNumbers.TryGetValue(colId, out var cell)
+                               && double.TryParse(cell(row), out var shownNumber)
+                        ? shownNumber
+                        : numAcc(row);
+                    if (!MatchNumeric(data, state.Operator, numVal)) return false;
                 }
             }
         }
         return true;
+    }
+
+    /// <summary>
+    /// The text each number column's cell shows, so its format (decimals and unit) is the cell's own.
+    /// The id columns are not here: their value is what they show.
+    /// </summary>
+    private static readonly Dictionary<string, Func<QueryStoreRow, string>> ShownNumbers = new()
+    {
+        ["Executions"]     = r => r.ExecsDisplay,
+        ["TotalCpu"]       = r => r.TotalCpuDisplay,
+        ["AvgCpu"]         = r => r.AvgCpuDisplay,
+        ["TotalDuration"]  = r => r.TotalDurDisplay,
+        ["AvgDuration"]    = r => r.AvgDurDisplay,
+        ["TotalReads"]     = r => r.TotalReadsDisplay,
+        ["AvgReads"]       = r => r.AvgReadsDisplay,
+        ["TotalWrites"]    = r => r.TotalWritesDisplay,
+        ["AvgWrites"]      = r => r.AvgWritesDisplay,
+        ["TotalPhysReads"] = r => r.TotalPhysReadsDisplay,
+        ["AvgPhysReads"]   = r => r.AvgPhysReadsDisplay,
+        ["TotalMemory"]    = r => r.TotalMemDisplay,
+        ["AvgMemory"]      = r => r.AvgMemDisplay,
+    };
+
+    /// <summary>Matches the cell's text as it is and without its group separators, so "1,000" and
+    /// "1000" both find the cell that reads 1,000.</summary>
+    private static bool MatchShownNumber(string cell, FilterOperator op, string val)
+    {
+        var typed = ColumnFilterValue.CultureGroups(val);
+        return MatchText(ColumnFilterValue.CultureGroups(cell), op, typed)
+            || MatchText(ColumnFilterValue.WithoutGroups(cell), op, typed);
     }
 
     private static bool MatchText(string data, FilterOperator op, string val) => op switch

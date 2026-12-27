@@ -87,12 +87,52 @@ public static partial class PlanAnalyzer
         @"(?<![<>])([<>=!]{1,2})(?![<>=])|\s(like)\s",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    /* A string literal or a bracketed name in a ScalarString. A comparison sign, a parenthesis or
+       a function name inside one is text, not code (#1003). */
+    private static readonly Regex QuotedTextRegex = new(
+        @"'(?:[^']|'')*'|\[(?:[^\]]|\]\])*\]",
+        RegexOptions.NonBacktracking);
+
     /* What joins one comparison to the next in a compound predicate. String literals and
        bracketed identifiers are matched first, so an AND inside one of them (N'Tom AND Jerry',
        [Terms and Conditions]) is consumed whole and never reaches the capture group. Only a
        Groups[1] match is a real operator. */
     private static readonly Regex LogicalOperatorRegex = new(
         @"'(?:[^']|'')*'|\[(?:[^\]]|\]\])*\]|\s(AND|OR)\s",
+        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+
+    /* What nests and what joins the conditions of a predicate. Only for text with its literals and
+       names masked. */
+    private static readonly Regex PredicateStructureRegex = new(
+        @"(?<open>\(|\bCASE\b)|(?<close>\)|\bEND\b)|\sAND\s|(?<or>\sOR\s)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex NullTestRegex = new(
+        @"\sIS\s+(?<not>NOT\s+)?NULL\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+
+    // A LIKE pattern whose first character is the wildcard _ or a [set].
+    private static readonly Regex WildcardFirstRegex = new(
+        @"^[\s(]*N?'[_\[]",
+        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+
+    // The target type that opens the arguments of a conversion.
+    private static readonly Regex NumberTypeRegex = new(
+        @"^\s*(tinyint|smallint|int|bigint|decimal|numeric|smallmoney|money|real|float)\b",
+        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+
+    private static readonly Regex DateTypeRegex = new(
+        @"^\s*(date|datetime|datetime2|smalldatetime|datetimeoffset)\b",
+        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+
+    // One side of a comparison that is a name and nothing else, with or without its alias.
+    private static readonly Regex BareNameRegex = new(
+        @"^(@[\w@#$]+\.)?\[([^\]]|\]\])*\](\.\[([^\]]|\]\])*\])*(\s+as\s+\[([^\]]|\]\])*\](\.\[([^\]]|\]\])*\])*)?$",
+        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+
+    // NOT IN with a subquery, not with a list of values.
+    private static readonly Regex NotInSubqueryRegex = new(
+        @"\bNOT\s+IN\s*\([\s(]*SELECT\b",
         RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
     private static readonly Regex IsnullCoalesceRegex = new(
@@ -121,10 +161,11 @@ public static partial class PlanAnalyzer
             /* #455: every statement, including the ones inside a stored procedure or UDF body. This
                used to walk batch.Statements alone, so an EXEC <procedure> plan analyzed as a single
                statement with nothing to say about it. */
+            var suggestionsNameDatabase = SuggestionsNameSeveralDatabases(plan);
             foreach (var stmt in PlanStatements.EnumerateAll(plan))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                AnalyzeStatement(stmt, cfg, serverMetadata);
+                AnalyzeStatement(stmt, cfg, suggestionsNameDatabase, serverMetadata);
 
                 if (stmt.RootNode != null)
                     AnalyzeNodeTree(stmt.RootNode, stmt, cfg, cancellationToken);
@@ -152,6 +193,7 @@ public static partial class PlanAnalyzer
         "Large Memory Grant",
         "Compile Memory Exceeded",
         "Local Variables",
+        "Unsniffed Parameters",
         "Optimize For Unknown",
         "Low Impact Index",
         "Wide Index Suggestion",

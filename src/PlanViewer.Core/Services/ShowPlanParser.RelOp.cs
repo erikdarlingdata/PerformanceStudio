@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Xml.Linq;
 using PlanViewer.Core.Models;
 
@@ -19,6 +20,26 @@ public static partial class ShowPlanParser
             throw new InvalidOperationException("Plan operator nesting exceeds the supported depth limit.");
         CountOperator();
 
+        var node = ParseRelOpWithoutChildren(relOpEl);
+
+        // Recurse into child RelOps
+        foreach (var childRelOp in FindChildRelOps(relOpEl))
+        {
+            var childNode = ParseRelOp(childRelOp, depth + 1, cancellationToken);
+            childNode.Parent = node;
+            node.Children.Add(childNode);
+        }
+
+        return node;
+    }
+
+    /* One operator, all but its children. Apart from ParseRelOp, and never inlined into it, so that
+       the method that calls itself keeps a small stack frame. In Blazor WebAssembly the interpreter's
+       stack is 1 MB whatever the build asks for, and with these locals in the recursion the web
+       viewer's page died at about 290 nested operators. */
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static PlanNode ParseRelOpWithoutChildren(XElement relOpEl)
+    {
         var node = new PlanNode
         {
             NodeId = (int)ParseDouble(relOpEl.Attribute("NodeId")?.Value),
@@ -130,14 +151,6 @@ public static partial class ShowPlanParser
         // LogicalOp) can be routed to their specific icons.
         node.IconName = PlanIconMapper.GetIconName(node.PhysicalOp, node.StorageType, node.LogicalOp);
 
-        // Recurse into child RelOps
-        foreach (var childRelOp in FindChildRelOps(relOpEl))
-        {
-            var childNode = ParseRelOp(childRelOp, depth + 1, cancellationToken);
-            childNode.Parent = node;
-            node.Children.Add(childNode);
-        }
-
         return node;
     }
 
@@ -182,9 +195,10 @@ public static partial class ShowPlanParser
             node.TableReferenceId = (int)ParseDouble(objEl.Attribute("TableReferenceId")?.Value);
         }
 
-        // Nonclustered indexes maintained by modification operators (Update/SimpleUpdate)
+        // Nonclustered indexes maintained by modification operators. A single-row INSERT ... VALUES
+        // is a ScalarInsert, which lists them the same way Update does.
         var opName = physicalOpEl.Name.LocalName;
-        if (opName is "Update" or "SimpleUpdate" or "CreateIndex")
+        if (opName is "Update" or "SimpleUpdate" or "CreateIndex" or "ScalarInsert")
         {
             var ncObjects = ScopedDescendants(physicalOpEl, Ns + "Object")
                 .Where(o => string.Equals(o.Attribute("IndexKind")?.Value, "NonClustered", StringComparison.OrdinalIgnoreCase))
@@ -222,14 +236,29 @@ public static partial class ShowPlanParser
         // Seek predicates — scoped to stop at child RelOps
         var seekPreds = ScopedDescendants(physicalOpEl, Ns + "SeekPredicateNew")
             .Concat(ScopedDescendants(physicalOpEl, Ns + "SeekPredicate"));
-        var seekParts = new List<string>();
+        // Each element is one range: the seek returns the rows of any of them. The comparisons inside one,
+        // also across its SeekKeys, hold together.
+        var seekRange = 0;
         foreach (var sp in seekPreds)
         {
-            foreach (var seekKeys in sp.Elements(Ns + "SeekKeys"))
+            var seekParts = new List<SeekComparison>();
+            // SQL Server 2005 writes SeekPredicate, which holds the ranges itself. Later versions
+            // write SeekPredicateNew, which holds them in SeekKeys elements.
+            var keySets = sp.Name == Ns + "SeekPredicate"
+                ? new[] { sp }
+                : sp.Elements(Ns + "SeekKeys");
+            foreach (var seekKeys in keySets)
             {
-                // Each SeekKeys has Prefix, StartRange, EndRange with ScanType
+                // Prefix, StartRange and EndRange with a ScanType, or IsNotNull with just a column
                 foreach (var range in seekKeys.Elements())
                 {
+                    if (range.Name == Ns + "IsNotNull")
+                    {
+                        seekParts.AddRange(range.Elements(Ns + "ColumnReference")
+                            .Select(c => new SeekComparison(seekRange + 1, FormatColumnRef(c), "IS NOT NULL", null)));
+                        continue;
+                    }
+
                     var scanType = range.Attribute("ScanType")?.Value;
                     var cols = range.Element(Ns + "RangeColumns")?
                         .Elements(Ns + "ColumnReference")
@@ -252,13 +281,17 @@ public static partial class ShowPlanParser
                             _ => scanType ?? "="
                         };
                         for (int ci = 0; ci < cols.Count && ci < exprs.Count; ci++)
-                            seekParts.Add($"{cols[ci]} {op} {exprs[ci]}");
+                            seekParts.Add(new SeekComparison(seekRange + 1, cols[ci], op, exprs[ci]));
                     }
                 }
             }
+            if (seekParts.Count > 0)
+                seekRange++;
+            node.SeekComparisons.AddRange(seekParts);
         }
-        if (seekParts.Count > 0)
-            node.SeekPredicates = string.Join(", ", seekParts);
+        if (seekRange > 0)
+            node.SeekPredicates = string.Join("\n", node.SeekComparisons.GroupBy(c => c.Range)
+                .Select(range => (seekRange > 1 ? $"Range {range.Key}: " : "") + string.Join(", ", range)));
 
         // GuessedSelectivity — check if optimizer guessed selectivity on predicates
         if (ScopedDescendants(physicalOpEl, Ns + "GuessedSelectivity").Any())
@@ -331,6 +364,10 @@ public static partial class ShowPlanParser
             var refsStr = string.Join(", ", refs);
             if (!string.IsNullOrEmpty(refsStr))
                 node.OuterReferences = refsStr;
+            node.BareOuterReferences.AddRange(outerRefsEl.Elements(Ns + "ColumnReference")
+                .Where(c => UnbracketName(c.Attribute("Table")?.Value).Length == 0)
+                .Select(c => UnbracketName(c.Attribute("Column")?.Value))
+                .Where(s => s.Length > 0));
         }
 
         // Inner/Outer side join columns (Merge Join)
@@ -660,6 +697,15 @@ public static partial class ShowPlanParser
             // Whether any thread carries ActualRowsRead: older builds write none, and a sum of 0 cannot
             // say whether the scan read nothing or the plan never recorded it.
             var hasRowsRead = false;
+            // The same for the read counters: the last known actual plan of a query has none of them.
+            var recordedReads = ReadCounters.None;
+            long ParseReads(XElement thread, string name, ReadCounters counter)
+            {
+                var attribute = thread.Attribute(name);
+                if (attribute != null)
+                    recordedReads |= counter;
+                return ParseLong(attribute?.Value);
+            }
 
             foreach (var thread in runtimeEl.Elements(Ns + "RunTimeCountersPerThread"))
             {
@@ -671,17 +717,17 @@ public static partial class ShowPlanParser
                 totalRebinds += ParseLong(thread.Attribute("ActualRebinds")?.Value);
                 totalRewinds += ParseLong(thread.Attribute("ActualRewinds")?.Value);
                 totalCpu += ParseLong(thread.Attribute("ActualCPUms")?.Value);
-                totalLogicalReads += ParseLong(thread.Attribute("ActualLogicalReads")?.Value);
-                totalPhysicalReads += ParseLong(thread.Attribute("ActualPhysicalReads")?.Value);
+                totalLogicalReads += ParseReads(thread, "ActualLogicalReads", ReadCounters.Logical);
+                totalPhysicalReads += ParseReads(thread, "ActualPhysicalReads", ReadCounters.Physical);
                 totalScans += ParseLong(thread.Attribute("ActualScans")?.Value);
-                totalReadAheads += ParseLong(thread.Attribute("ActualReadAheads")?.Value);
-                totalLobLogicalReads += ParseLong(thread.Attribute("ActualLobLogicalReads")?.Value);
-                totalLobPhysicalReads += ParseLong(thread.Attribute("ActualLobPhysicalReads")?.Value);
-                totalLobReadAheads += ParseLong(thread.Attribute("ActualLobReadAheads")?.Value);
+                totalReadAheads += ParseReads(thread, "ActualReadAheads", ReadCounters.ReadAhead);
+                totalLobLogicalReads += ParseReads(thread, "ActualLobLogicalReads", ReadCounters.LobLogical);
+                totalLobPhysicalReads += ParseReads(thread, "ActualLobPhysicalReads", ReadCounters.LobPhysical);
+                totalLobReadAheads += ParseReads(thread, "ActualLobReadAheads", ReadCounters.LobReadAhead);
 
                 // Wave 3.10: Columnstore segment reads/skips
-                totalSegmentReads += ParseLong(thread.Attribute("ActualSegmentReads")?.Value);
-                totalSegmentSkips += ParseLong(thread.Attribute("ActualSegmentSkips")?.Value);
+                totalSegmentReads += ParseLong(thread.Attribute("SegmentReads")?.Value);
+                totalSegmentSkips += ParseLong(thread.Attribute("SegmentSkips")?.Value);
 
                 // Wave 3.11: UDF timing
                 totalUdfCpu += ParseLong(thread.Attribute("UdfCpuTime")?.Value);
@@ -718,6 +764,7 @@ public static partial class ShowPlanParser
             node.ActualExecutions = totalExecutions;
             node.ActualRowsRead = totalRowsRead;
             node.HasActualRowsRead = hasRowsRead;
+            node.RecordedReads = recordedReads;
             node.ActualRebinds = totalRebinds;
             node.ActualRewinds = totalRewinds;
             node.ActualElapsedMs = sawWorkerThread ? maxWorkerElapsed : maxElapsed;
@@ -808,14 +855,9 @@ public static partial class ShowPlanParser
             .ToList();
 
         // An identifier holds 128 characters.
-        var indexName = string.Join("_", keyColumns);
-        if (indexName.Length > 128) indexName = indexName[..128];
+        var indexName = TextCut.Head(string.Join("_", keyColumns), 128);
 
-        // A temp table keeps its schema: SQL Server ignores the schema name on one, so [dbo].[#t] runs
-        // in the session that owns the table (checked on SQL Server 2016 and 2022).
-        var target = string.IsNullOrEmpty(table.Schema)
-            ? BracketName(table.Table)
-            : $"{BracketName(table.Schema)}.{BracketName(table.Table)}";
+        var target = IndexTarget(table.Database, table.Schema, table.Table);
         var sql = $"CREATE INDEX {BracketName(indexName)} ON {target} ({string.Join(", ", keyColumns.Select(BracketName))})";
         if (includeColumns.Count > 0)
             sql += $" INCLUDE ({string.Join(", ", includeColumns.Select(BracketName))})";
@@ -849,7 +891,9 @@ public static partial class ShowPlanParser
             }
         }
 
-        if (found is not { } table || table.Table.Length == 0 || table.Table.StartsWith('@') || table.Schema == "sys")
+        // A table variable has no schema. A table in one can have a name that starts with @.
+        if (found is not { } table || table.Table.Length == 0 || table.Schema == "sys"
+            || (table.Schema.Length == 0 && table.Table.StartsWith('@')))
             return null;
 
         return table;

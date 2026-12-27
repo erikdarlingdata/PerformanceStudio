@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
@@ -19,6 +20,7 @@ using AvaloniaEdit.CodeCompletion;
 using AvaloniaEdit.TextMate;
 using Microsoft.Data.SqlClient;
 using PlanViewer.App.Dialogs;
+using PlanViewer.App.Helpers;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Interfaces;
 using PlanViewer.Core.Models;
@@ -53,19 +55,19 @@ public partial class QuerySessionControl : UserControl
                 case SchemaInfoKind.Indexes:
                     content = await SchemaQueryService.FetchIndexScriptAsync(
                         _connectionString, _contextMenuObject.ScriptName, lookupName, database);
-                    tabLabel = $"Indexes — {objectName}";
+                    tabLabel = $"Indexes for {objectName}";
                     break;
 
                 case SchemaInfoKind.TableDefinition:
                     content = await SchemaQueryService.FetchDefinitionScriptAsync(
                         _connectionString, _contextMenuObject.ScriptName, lookupName, database);
-                    tabLabel = $"Table — {objectName}";
+                    tabLabel = $"Table {objectName}";
                     break;
 
                 case SchemaInfoKind.ObjectDefinition:
                     content = await SchemaQueryService.FetchDefinitionScriptAsync(
                         _connectionString, _contextMenuObject.ScriptName, lookupName, database);
-                    tabLabel = $"Definition — {objectName}";
+                    tabLabel = $"Definition of {objectName}";
                     break;
 
                 default:
@@ -82,7 +84,7 @@ public partial class QuerySessionControl : UserControl
         }
     }
 
-    private void AddSchemaTab(string label, string content, bool isSql)
+    internal void AddSchemaTab(string label, string content, bool isSql)
     {
         var editor = new TextEditor
         {
@@ -116,7 +118,11 @@ public partial class QuerySessionControl : UserControl
                 tm?.Dispose();
                 tm = null;
             };
+            SqlColours.KeepOnResize(editor, () => tm);
         }
+
+        // The text area takes the focus, not the editor around it, so it has the tab's label.
+        Avalonia.Automation.AutomationProperties.SetName(editor.TextArea, label);
 
         // Context menu for read-only schema tabs
         var schemaCopy = new MenuItem { Header = "Copy" };
@@ -166,6 +172,7 @@ public partial class QuerySessionControl : UserControl
 
         var tab = new TabItem { Header = header, Content = editor };
         closeBtn.Tag = tab;
+        AutomationProperties.SetName(closeBtn, "Close tab");
         closeBtn.Click += (s, _) =>
         {
             if (s is Button btn && btn.Tag is TabItem t)

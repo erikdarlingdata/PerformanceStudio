@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using System.Text;
 using System.Xml;
 
 namespace PlanViewer.Core.Services;
@@ -54,15 +53,10 @@ internal static class PlanXmlPreflight
                 sha256,
                 CryptoStreamMode.Read,
                 leaveOpen: true);
-            /* Decode as the full read and the desktop app do: UTF-8 unless a byte order mark says
-               otherwise. XmlReader over text ignores the declared encoding, so a UTF-8 file that
-               still declares utf-16 is read. */
-            using var text = new StreamReader(
-                hashingStream,
-                Encoding.UTF8,
-                detectEncodingFromByteOrderMarks: true,
-                bufferSize: 64 * 1024,
-                leaveOpen: true);
+            /* Decode as the full read and the desktop app do (PlanXml.PlanReader). XmlReader over
+               text ignores the declared encoding, so a UTF-8 file that still declares utf-16 is
+               read. */
+            using var text = PlanXml.PlanReader(stream, hashingStream, leaveOpen: true);
             using var reader = XmlReader.Create(text, settings);
             while (await reader.ReadAsync().ConfigureAwait(false))
             {
@@ -110,7 +104,7 @@ internal static class PlanXmlPreflight
                 var isCursorOperation =
                     isShowPlanElement &&
                     reader.LocalName == "Operation" &&
-                    parent.LocalName == "CursorPlan" &&
+                    parent.LocalName is "CursorPlan" or "ReceivePlan" &&
                     parent.NamespaceUri == ShowPlanNamespace;
                 var isConditionalStatement =
                     isShowPlanElement &&

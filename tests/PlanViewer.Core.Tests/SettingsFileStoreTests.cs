@@ -67,13 +67,13 @@ public class SettingsFileStoreTests
     }
 
     [Fact]
-    public void UnreadableAppSettingsRefusesToSaveForTheRestOfTheProcess()
+    public void UnreadableAppSettingsAreNotSavedOverAndOnlyChangesGoOutOnceTheyRead()
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(),
             "Unix permissions don't reliably block a same-user read the way FileShare.None does on Windows.");
 
         var path = AppSettingsService.SettingsFilePath;
-        const string original = """{"query_store_slicer_days": 12}""";
+        const string original = """{"query_store_slicer_days": 12, "recent_plans": ["saved.sqlplan"]}""";
         File.WriteAllText(path, original);
         AppSettingsService.Invalidate();
 
@@ -84,31 +84,32 @@ public class SettingsFileStoreTests
             {
                 blocked = AppSettingsService.Load();
                 Assert.Equal(30, blocked.QueryStoreSlicerDays); // couldn't read the real 12 — defaults
+                AppSettingsService.Save(blocked);
+                Assert.True(AppSettingsService.SaveBlocked);
             }
 
-            /* The lock is released before the save on purpose. While it is held, the rename onto the
-               locked file fails by itself, so a refusal seen there proves nothing about the block.
-               Now the file is readable again but nothing has read it successfully since, so only the
-               block stops this save from replacing the user's 12 with a guess. */
-            blocked.QueryStoreSlicerDays = 999;
-            AppSettingsService.Save(blocked); // must not throw, and must not touch the file
             Assert.Equal(original, File.ReadAllText(path));
 
-            /* A later read succeeds, and callers that load now get the user's 12. Saves stay
-               refused: MainWindow still holds the defaults from the failed read, and saving them,
-               or the Settings window's clone of them, would replace the user's file. */
+            /* The Settings window holds a clone of the defaults. Its save, and one of the object the
+               failed read gave out, write what was changed and nothing else (#1048). */
+            var dialog = blocked.Clone();
+            dialog.QueryStoreTopLimit = 77;
+            blocked.QueryHistoryMaxPlans = 33;
+            AppSettingsService.Save(blocked);
+            Assert.False(AppSettingsService.SaveBlocked);
+            Assert.Equal(12, blocked.QueryStoreSlicerDays);
+
+            AppSettingsService.Save(dialog);
             AppSettingsService.Invalidate();
-            var reloaded = AppSettingsService.Load();
-            Assert.Equal(12, reloaded.QueryStoreSlicerDays);
-
-            AppSettingsService.Save(blocked.Clone());
-            reloaded.QueryStoreSlicerDays = 88;
-            AppSettingsService.Save(reloaded);
-            Assert.Equal(original, File.ReadAllText(path));
+            var onDisk = AppSettingsService.Load();
+            Assert.Equal(12, onDisk.QueryStoreSlicerDays);
+            Assert.Equal(77, onDisk.QueryStoreTopLimit);
+            Assert.Equal(33, onDisk.QueryHistoryMaxPlans);
+            Assert.Equal(new[] { "saved.sqlplan" }, onDisk.RecentPlans);
         }
         finally
         {
-            // The block lasts for the process on purpose; the tests after this one need it gone.
+            // A failed test leaves the block set, and the tests after this one need it gone.
             AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
         }
     }
@@ -172,7 +173,7 @@ public class SettingsFileStoreTests
            connection dialog) hear about it instead of silently losing the saved server. */
         var ex = Assert.Throws<IOException>(
             () => store.Save(new List<ServerConnection> { new() { ServerName = "guess" } }));
-        Assert.Contains("could not be read on the last load", ex.Message);
+        Assert.Equal(new IOException().HResult, ex.HResult); // not a sharing violation
         Assert.Contains(path, ex.Message);
         Assert.Equal(original, File.ReadAllText(path));
 
@@ -183,6 +184,41 @@ public class SettingsFileStoreTests
 
         store.Save(new List<ServerConnection> { new() { ServerName = "kept-server" }, new() { ServerName = "new-server" } });
         Assert.Equal(2, store.Load().Count);
+    }
+
+    [Fact]
+    public void AConnectionSaveWaitsForTheCopyThatHoldsTheLock()
+    {
+        using var wait = SaveLockWait.Of(TimeSpan.FromMinutes(1));
+        var path = ConnectionStore.ConfigFilePath;
+        File.WriteAllText(path, "[]");
+        var store = new ConnectionStore();
+
+        SaveLockWait.WhileHeld(
+            ConnectionStore.SaveLockPath,
+            () => store.AddOrUpdate(new ServerConnection { ServerName = "mine" }),
+            read: () => File.ReadAllText(path),
+            write: _ => File.WriteAllText(path, """[{"ServerName":"theirs"}]"""));
+
+        Assert.Equal(["mine", "theirs"], store.Load().Select(c => c.ServerName).Order());
+    }
+
+    [Fact]
+    public void AnIntegrationsSaveWaitsForTheCopyThatHoldsTheLock()
+    {
+        using var wait = SaveLockWait.Of(TimeSpan.FromMinutes(1));
+        var path = SettingsFile.Path;
+        File.WriteAllText(path, "{}");
+
+        SaveLockWait.WhileHeld(
+            SettingsFile.SaveLockPath,
+            () => SettingsFile.Update(o => o["mine"] = 1),
+            read: () => File.ReadAllText(path),
+            write: _ => File.WriteAllText(path, """{"theirs":2}"""));
+
+        var saved = SettingsFile.Read();
+        Assert.Equal(1, (int)saved["mine"]!);
+        Assert.Equal(2, (int)saved["theirs"]!);
     }
 
     // ── SettingsFile ─────────────────────────────────────────────────────
@@ -259,10 +295,10 @@ public class SettingsFileStoreTests
                file unreadable. Refusing here is what stops a blocked read from dropping every
                OTHER key (proxy settings included) on the next Update. Unlike the other two stores,
                this can only be seen under the lock: once it is released, Update's own read
-               succeeds and the write is rightly allowed. The message is what tells this refusal
+               succeeds and the write is rightly allowed. The HResult is what tells this refusal
                apart from the raw sharing violation the rename would hit anyway. */
             var ex = Assert.Throws<IOException>(() => SettingsFile.Update(o => o["mcp_port"] = 9999));
-            Assert.Contains("could not be read on the last load", ex.Message);
+            Assert.Equal(new IOException().HResult, ex.HResult);
             Assert.Contains(path, ex.Message);
         }
 

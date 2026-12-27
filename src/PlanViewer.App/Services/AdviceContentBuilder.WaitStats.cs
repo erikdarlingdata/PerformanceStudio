@@ -116,33 +116,9 @@ internal static partial class AdviceContentBuilder
         return double.TryParse(numStr, out var val) ? val : 0;
     }
 
-    private static SolidColorBrush GetWaitCategoryBrush(string waitType)
-    {
-        // CPU-related
-        if (waitType.StartsWith("SOS_SCHEDULER") || waitType.StartsWith("CXPACKET") ||
-            waitType.StartsWith("CXCONSUMER") || waitType == "THREADPOOL" ||
-            waitType.StartsWith("EXECSYNC"))
-            return new SolidColorBrush(Color.Parse("#FFB347")); // orange
-
-        // I/O-related
-        if (waitType.StartsWith("PAGEIOLATCH") || waitType.StartsWith("WRITELOG") ||
-            waitType.StartsWith("IO_COMPLETION") || waitType.StartsWith("ASYNC_IO"))
-            return new SolidColorBrush(Color.Parse("#E57373")); // red
-
-        // Lock/blocking
-        if (waitType.StartsWith("LCK_") || waitType.StartsWith("LOCK"))
-            return new SolidColorBrush(Color.Parse("#E57373")); // red
-
-        // Memory
-        if (waitType.StartsWith("RESOURCE_SEMAPHORE") || waitType.StartsWith("CMEMTHREAD"))
-            return new SolidColorBrush(Color.Parse("#C792EA")); // purple
-
-        // Network
-        if (waitType.StartsWith("ASYNC_NETWORK"))
-            return new SolidColorBrush(Color.Parse("#6BB5FF")); // blue
-
-        return LabelBrush; // default muted
-    }
+    /* The Query Store category's colour, as the Wait Stats card and the Query Store charts draw it. */
+    private static SolidColorBrush GetWaitCategoryBrush(string waitType) =>
+        FromTheme(QueryStoreWaitCategory.BrushKey(QueryStoreWaitCategory.Of(waitType)), "#676E73");
 
     /// <summary>
     /// The utilisation verdict on a memory grant: under a tenth of it used is waste worth calling
@@ -154,13 +130,96 @@ internal static partial class AdviceContentBuilder
         : InfoBrush;
 
     /// <summary>
-    /// Creates a per-statement triage summary card showing key findings at a glance.
-    ///
-    /// <para><paramref name="includeMemoryGrant"/> is off for the card view, which prints the
-    /// grant in full underneath — granted against used, and against max server memory — and would
-    /// otherwise say it twice in two different shapes.</para>
+    /// What took at least 30% of the wait time, largest first. Log writes are apart from the other
+    /// I/O because the fix differs, unless only the two together reach 30%. A wait type that has no
+    /// word here goes by its own name.
     /// </summary>
-    private static Border? CreateTriageSummaryCard(StatementResult stmt, bool includeMemoryGrant = true)
+    private static List<(string Word, long Ms)> WaitCauses(List<WaitStatResult> waits, long totalMs)
+    {
+        bool IsLarge(long ms) => ms * 100 / totalMs >= 30;
+
+        var causes = waits
+            .GroupBy(w => WaitCauseWord(w.WaitType) ?? w.WaitType)
+            .Select(g => (Word: g.Key, Ms: g.Sum(w => w.WaitTimeMs)))
+            .ToList();
+        var large = causes.Where(c => IsLarge(c.Ms)).ToList();
+
+        var allIoMs = causes.Where(c => c.Word is DataIo or LogIo).Sum(c => c.Ms);
+        if (IsLarge(allIoMs) && !large.Any(c => c.Word is DataIo or LogIo))
+            large.Add((DataIo, allIoMs));
+
+        return large.OrderByDescending(c => c.Ms).ToList();
+    }
+
+    /// <summary>
+    /// The least percentage of the run that the waits must be to be named as its cause: below it,
+    /// a query with no waits at all would hardly be faster.
+    /// </summary>
+    private const int MinWaitPercentOfRun = 10;
+
+    /// <summary>
+    /// Waits that add up to this percentage of the elapsed time are named too, whatever the DOP: one
+    /// thread that waits for the whole run is a small part of the run above DOP 10.
+    /// </summary>
+    private const int MinWaitPercentOfElapsed = 90;
+
+    /// <summary>The least percentage of the run that must be CPU time to call the query CPU bound.</summary>
+    private const int MinCpuPercentOfRun = 80;
+
+    /// <summary>
+    /// The line that says what the run spent its time on, or null when the plan does not show it. Each
+    /// thread of a parallel plan adds its own waits and CPU time, so the run is elapsed time times DOP.
+    /// CPU comes from the CPU time when the waits are short, because a query on CPU hardly waits. A plan
+    /// with no run time cannot say whether the waits were the cause, so there they are only the largest.
+    /// </summary>
+    private static string? WaitHeadline(StatementResult stmt)
+    {
+        var totalMs = stmt.WaitStats.Sum(w => w.WaitTimeMs);
+        var elapsedMs = stmt.QueryTime?.ElapsedTimeMs ?? 0;
+        var runMs = (double)elapsedMs * Math.Max(1, stmt.DegreeOfParallelism);
+
+        if (stmt.QueryTime is { } time && runMs > 0 && totalMs * 100.0 / runMs < MinWaitPercentOfRun)
+        {
+            if ((time.CpuTimeMs - time.ExternalWaitMs) * 100.0 / runMs >= MinCpuPercentOfRun)
+                return $"CPU bound ({time.CpuTimeMs:N0}ms CPU time)";
+            if (totalMs * 100.0 / elapsedMs < MinWaitPercentOfElapsed)
+                return null;
+        }
+
+        if (totalMs <= 0)
+            return null;
+
+        var causes = WaitCauses(stmt.WaitStats, totalMs);
+        if (causes.Count == 0)
+            return null;
+
+        var names = string.Join(" + ", causes.Select(c => c.Word));
+        return runMs > 0
+            ? $"{names} bound ({totalMs:N0}ms total wait time)"
+            : $"Largest wait{(causes.Count == 1 ? "" : "s")}: {names} ({causes.Sum(c => c.Ms):N0}ms of {totalMs:N0}ms)";
+    }
+
+    private const string DataIo = "I/O";
+    private const string LogIo = "log I/O";
+
+    private static string? WaitCauseWord(string waitType) => QueryStoreWaitCategory.Of(waitType) switch
+    {
+        "Buffer IO" or "Other Disk IO" => DataIo,
+        "Tran Log IO" => LogIo,
+        "CPU" => "CPU",
+        "Parallelism" => "parallelism",
+        "Lock" => "lock contention",
+        // Microsoft's table does not list every CX wait.
+        _ when waitType.StartsWith("CX", StringComparison.OrdinalIgnoreCase) => "parallelism",
+        _ => null
+    };
+
+    /// <summary>
+    /// The block under a statement card's SQL: parallel efficiency and the dominant wait, or null
+    /// when there is neither. The rest is said elsewhere on the card: the memory grant in full
+    /// below, the warning and missing index counts by the header's chips, each spill by its finding.
+    /// </summary>
+    private static Border? CreateTriageSummaryCard(StatementResult stmt)
     {
         var items = new List<(string text, SolidColorBrush brush)>();
 
@@ -171,85 +230,13 @@ internal static partial class AdviceContentBuilder
                 stmt.QueryTime.ElapsedTimeMs, dop) is { } efficiency)
         {
             var effBrush = efficiency < 50 ? CriticalBrush : (efficiency < 75 ? WarningBrush : InfoBrush);
-            items.Add(($"\u26A0 {efficiency:F0}% parallel efficiency (DOP {dop})", effBrush));
-        }
-
-        // Memory grant — color by utilization efficiency
-        if (includeMemoryGrant && stmt.MemoryGrant != null && stmt.MemoryGrant.GrantedKB > 0)
-        {
-            var grantedMB = stmt.MemoryGrant.GrantedKB / 1024.0;
-            var usedPct = stmt.MemoryGrant.MaxUsedKB > 0
-                ? (double)stmt.MemoryGrant.MaxUsedKB / stmt.MemoryGrant.GrantedKB * 100.0
-                : 0.0;
-            items.Add(($"Memory grant: {grantedMB:F1} MB ({usedPct:F0}% used)", MemoryGrantBrush(usedPct)));
+            var sign = efficiency < 75 ? "\u26A0 " : "";
+            items.Add(($"{sign}{efficiency:F0}% parallel efficiency", effBrush));
         }
 
         // Wait profile classification
-        if (stmt.WaitStats.Count > 0)
-        {
-            var totalMs = stmt.WaitStats.Sum(w => w.WaitTimeMs);
-            if (totalMs > 0)
-            {
-                long ioMs = 0, cpuMs = 0, parallelMs = 0, lockMs = 0;
-                foreach (var w in stmt.WaitStats)
-                {
-                    var wt = w.WaitType.ToUpperInvariant();
-                    if (wt.StartsWith("PAGEIOLATCH") || wt.Contains("IO_COMPLETION"))
-                        ioMs += w.WaitTimeMs;
-                    else if (wt == "SOS_SCHEDULER_YIELD")
-                        cpuMs += w.WaitTimeMs;
-                    else if (wt.StartsWith("CX"))
-                        parallelMs += w.WaitTimeMs;
-                    else if (wt.StartsWith("LCK_"))
-                        lockMs += w.WaitTimeMs;
-                }
-
-                // Pick the dominant category (>= 30% of total)
-                var categories = new List<(string label, long ms)>();
-                if (ioMs * 100 / totalMs >= 30) categories.Add(("I/O", ioMs));
-                if (cpuMs * 100 / totalMs >= 30) categories.Add(("CPU", cpuMs));
-                if (parallelMs * 100 / totalMs >= 30) categories.Add(("parallelism", parallelMs));
-                if (lockMs * 100 / totalMs >= 30) categories.Add(("lock contention", lockMs));
-
-                if (categories.Count > 0)
-                {
-                    var label = string.Join(" + ", categories.Select(c => c.label));
-                    items.Add(($"{label} bound ({totalMs:N0}ms total wait time)", InfoBrush));
-                }
-            }
-        }
-
-        /* Warning counts by severity, from the list the card header counts: the statement's own
-           warnings and every operator's, without the suppressed ones. */
-        var live = CollectFindings(stmt)
-            .Select(f => f.Warning)
-            .Where(w => !w.IsSuppressed)
-            .ToList();
-        var criticalCount = live.Count(w => IsSeverity(w.Severity, "Critical"));
-        var warningCount = live.Count(w => IsSeverity(w.Severity, "Warning"));
-        if (criticalCount > 0 || warningCount > 0)
-        {
-            var parts = new List<string>();
-            if (criticalCount > 0)
-                parts.Add($"{criticalCount} critical");
-            if (warningCount > 0)
-                parts.Add($"{warningCount} warning{(warningCount != 1 ? "s" : "")}");
-            var countBrush = criticalCount > 0 ? CriticalBrush : WarningBrush;
-            items.Add((string.Join(", ", parts), countBrush));
-        }
-
-        // Missing indexes
-        if (stmt.MissingIndexes.Count > 0)
-        {
-            items.Add(($"{stmt.MissingIndexes.Count} missing index suggestion{(stmt.MissingIndexes.Count != 1 ? "s" : "")}", InfoBrush));
-        }
-
-        // Spill warnings
-        var spillCount = live.Count(w => w.Type.Contains("Spill", StringComparison.OrdinalIgnoreCase));
-        if (spillCount > 0)
-        {
-            items.Add(($"{spillCount} spill warning{(spillCount != 1 ? "s" : "")}", CriticalBrush));
-        }
+        if (WaitHeadline(stmt) is { } waitHeadline)
+            items.Add((waitHeadline, InfoBrush));
 
         if (items.Count == 0)
             return null;

@@ -49,19 +49,17 @@ public partial class QuerySessionControl : UserControl
             return;
         }
 
-        /* The database the tab was opened against, else the one the plan's object references
-           name, else the one the plan was made on (#810, #819). */
-        var (planDatabase, databaseNote) = PlanDatabase.Find(planXml);
-        var database = viewer.SourceDatabase ?? planDatabase ?? viewer.Origin?.Database ?? _selectedDatabase;
+        /* The toolbar's database is not asked: a plan from no server did not run there. */
+        var database = PlanDatabase.Choose(viewer.CapturedDatabase, planXml, queryText);
 
         var reproScript = ReproScriptBuilder.BuildReproScript(
             queryText,
-            database,
+            database.Name,
             planXml,
             isolationLevel: null,
             source: "Performance Studio",
-            isAzureSqlDb: viewer.Origin is { } origin ? IsAzureServer(origin.Connection) : IsAzureConnection,
-            databaseNote: databaseNote);
+            isAzureSqlDb: viewer.Origin is { } origin && IsAzureSqlDatabase(origin),
+            databaseNote: database.Note);
 
         if (await ClipboardHelper.TrySetTextAsync(this, reproScript))
             SetStatus("Repro script copied to clipboard");
@@ -87,7 +85,10 @@ public partial class QuerySessionControl : UserControl
             if (errors != null && errors.Count > 0)
             {
                 await FormatErrorBox(errors).ShowDialog(GetParentWindow());
-                SetErrorStatus($"Format failed: {errors.Count} {(errors.Count == 1 ? "error" : "errors")}");
+                var failed = ParseErrorCount(errors);
+                SetErrorStatus(failed == 0
+                    ? "Format failed"
+                    : $"Format failed: {failed} {(failed == 1 ? "error" : "errors")}");
                 return;
             }
 
@@ -104,6 +105,11 @@ public partial class QuerySessionControl : UserControl
         }
     }
 
+    /* A text that was refused for its size has no error in it, so it is not counted as one */
+    private static bool Refused(ParseError error) => error.Message == SqlFormattingService.TooLongMessage;
+
+    private static int ParseErrorCount(IList<ParseError> errors) => errors.Count(error => !Refused(error));
+
     /// <summary>The message box that lists why a script could not be formatted.</summary>
     internal Window FormatErrorBox(IList<ParseError> errors)
     {
@@ -111,26 +117,34 @@ public partial class QuerySessionControl : UserControl
         {
             Title = "SQL Format Error",
             Width = 500,
-            Height = 250,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Icon = GetParentWindow().Icon,
             Background = (IBrush)this.FindResource("BackgroundBrush")!,
             Foreground = (IBrush)this.FindResource("ForegroundBrush")!
         };
+        /* A refusal has no line to look at unless it is one of several batches */
+        static string Line(ParseError error) =>
+            !Refused(error) ? $"Line {error.Line}: {error.Message}"
+            : error.Line > 1 ? $"From line {error.Line}: {error.Message}"
+            : error.Message;
+        var parseErrors = ParseErrorCount(errors);
+
         Helpers.DialogKeys.SetMessage(dialog, this, new StackPanel
         {
             Children =
             {
                 new TextBlock
                 {
-                    Text = $"Could not format: {errors.Count} parse {(errors.Count == 1 ? "error" : "errors")}",
+                    Text = parseErrors == 0
+                        ? "Could not format"
+                        : $"Could not format: {parseErrors} parse {(parseErrors == 1 ? "error" : "errors")}",
                     FontWeight = Avalonia.Media.FontWeight.Bold,
                     FontSize = 14,
                     Margin = new Avalonia.Thickness(0, 0, 0, 10)
                 },
                 new TextBlock
                 {
-                    Text = string.Join("\n", errors.Select(err => $"Line {err.Line}: {err.Message}")),
+                    Text = string.Join("\n", errors.Select(Line)),
                     TextWrapping = TextWrapping.Wrap,
                     FontSize = 12
                 }

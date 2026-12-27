@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -41,23 +42,14 @@ internal static class FocusReturn
                 last.SetTarget(control);
         }, RoutingStrategies.Bubble, handledEventsToo: true);
 
-        bool Stranded()
-        {
-            if (window.FocusManager?.GetFocusedElement() is not Control focused || ReferenceEquals(focused, window))
-                return true;
-
-            if (OnTheMenu(focused))
-                return menu is { IsOpen: false };
-
-            var home = TopLevel.GetTopLevel(focused);
-            return home == null || (ReferenceEquals(home, window) && !focused.IsEffectivelyVisible);
-        }
+        bool Stranded() =>
+            window.FocusManager?.GetFocusedElement() is Control focused && OnTheMenu(focused)
+                ? menu is { IsOpen: false }
+                : IsNowhere(window);
 
         void GiveBack()
         {
-            // A dialog that is still up has the keyboard, whatever it has focused. The advice,
-            // comparison and schema windows are owned as well, but stay open beside this one.
-            if (!window.IsActive || window.OwnedWindows.Any(owned => owned.IsDialog) || !Stranded())
+            if (!window.IsActive || DialogUp(window) || !Stranded())
                 return;
 
             if (last.TryGetTarget(out var had)
@@ -81,6 +73,16 @@ internal static class FocusReturn
                 if (ReferenceEquals(e.Source, menu))
                     Later();
             };
+
+            /* Tab walks the bar as well, and Avalonia selects each header it lands on. Nothing
+               unselects the last one when the focus goes on, so it stayed highlighted. An open
+               menu, or an arrow key along the bar, keeps the focus on it. */
+            menu.AddHandler(InputElement.LostFocusEvent, (_, _) => Dispatcher.UIThread.Post(() =>
+            {
+                if (!menu.IsOpen
+                    && !(window.FocusManager?.GetFocusedElement() is Control focused && OnTheMenu(focused)))
+                    menu.SelectedIndex = -1;
+            }, DispatcherPriority.Input), RoutingStrategies.Bubble, handledEventsToo: true);
         }
     }
 
@@ -99,9 +101,36 @@ internal static class FocusReturn
         }, DispatcherPriority.Background);
     }
 
+    /// <summary>
+    /// Whether a dialog of the window's is up. It has the keyboard, whatever it has focused, even
+    /// when the window says it is active: a plan sent to a running app activates the window behind
+    /// its dialog. The advice, comparison and schema windows are owned as well, but stay open
+    /// beside it.
+    /// </summary>
+    internal static bool DialogUp(Window window) => window.OwnedWindows.Any(owned => owned.IsDialog);
+
+    /// <summary>Whether no key press would reach anything in the window that has the focus.</summary>
+    internal static bool IsNowhere(Window window)
+    {
+        if (window.FocusManager?.GetFocusedElement() is not Visual focused || ReferenceEquals(focused, window))
+            return true;
+
+        /* Another window counts too: an activated window gives the focus back to what last had it
+           there, which may since have moved to a window of its own. A popup is no Window. */
+        var home = TopLevel.GetTopLevel(focused);
+        return home == null
+            || (ReferenceEquals(home, window) ? !focused.IsEffectivelyVisible : home is Window);
+    }
+
+    /// <summary>Whether the user got to the selected tab's header with the keys, and may press the
+    /// next arrow. The focus ring is what says it was not a click.</summary>
+    internal static bool OnWalkedTab(Window window) =>
+        window.FocusManager?.GetFocusedElement() is TabItem { IsSelected: true } tab
+        && tab.Classes.Contains(":focus-visible");
+
     /// <summary>Gives the focus to what a tab holds: a query session, a plan, or anything else
     /// as a whole.</summary>
-    private static void FocusContent(Control content)
+    internal static void FocusContent(Control content)
     {
         if (content is QuerySessionControl session)
             session.FocusShown();

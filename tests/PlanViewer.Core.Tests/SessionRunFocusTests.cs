@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -181,6 +182,48 @@ public partial class SessionPlanOriginTests
     }
 
     [Fact]
+    public void ACapturePanelHasANameWhenItTakesTheFocus()
+    {
+        WithSession(session =>
+        {
+            var answer = StartRunFromTheEditor(session);
+
+            var panel = LoadingPanel(session);
+            Assert.Same(panel, Focused(session));
+            Assert.Equal("Plan capture", ControlAutomationPeer.CreatePeerForElement(panel).GetName());
+
+            Land(answer);
+        });
+    }
+
+    /// <summary>Headless keeps the first window active with a dialog up, as a file sent to a
+    /// running app can on a desktop.</summary>
+    [Fact]
+    public void AResultThatLandsBehindADialogLeavesTheKeyboardOnTheDialog()
+    {
+        WithSession(session =>
+        {
+            var answer = StartRunFromTheEditor(session);
+            var window = (Window)TopLevel.GetTopLevel(session)!;
+            var button = new Button();
+            var dialog = new Window { Content = button };
+            _ = dialog.ShowDialog(window);
+            Dispatcher.UIThread.RunJobs();
+            button.Focus();
+            try
+            {
+                Land(answer);
+
+                Assert.Same(button, window.FocusManager!.GetFocusedElement());
+            }
+            finally
+            {
+                dialog.Close();
+            }
+        });
+    }
+
+    [Fact]
     public void AResultLeavesTheFocusOnAnotherTabOfTheWindow()
     {
         WithSession(session =>
@@ -281,6 +324,7 @@ public partial class SessionPlanOriginTests
             Dispatcher.UIThread.RunJobs();
 
             AssertFocusWithin(session, overview!);
+            Assert.Equal("Query Store overview", ControlAutomationPeer.CreatePeerForElement(overview!).GetName());
             Press(session, PhysicalKey.Digit1, RawInputModifiers.Control);
             AssertEditorFocused(session);
         });
@@ -337,6 +381,13 @@ public partial class SessionPlanOriginTests
         {
             Connect(session, ServerA, "loginA");
             var answer = HoldCapture(session, out var ran);
+            var held = session.CapturePlan;
+            var estimates = new System.Collections.Generic.List<bool>();
+            session.CapturePlan = (connection, database, query, plan, estimated, azure, connected, token) =>
+            {
+                estimates.Add(estimated);
+                return held(connection, database, query, plan, estimated, azure, connected, token);
+            };
             session.FindControl<TextEditor>("QueryEditor")!.Text = "select 1;";
             var window = (Window)TopLevel.GetTopLevel(session)!;
             window.Width = 640; // the window's own MinWidth
@@ -358,6 +409,7 @@ public partial class SessionPlanOriginTests
 
             Assert.False(menu.IsOpen);
             Assert.Single(ran);
+            Assert.True(Assert.Single(estimates), "the run was not the estimated one");
             AssertFocusWithin(session, LoadingPanel(session));
 
             Land(answer);

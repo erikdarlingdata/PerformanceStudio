@@ -26,8 +26,16 @@ namespace PlanViewer.Core.Services;
 /// </summary>
 public static class ActualPlanExecutor
 {
-    /// <summary>What the app and the CLI say when a script ends with a transaction still open.</summary>
-    public const string OpenTransactionRolledBack = "The script left a transaction open. It was rolled back.";
+    /// <summary>
+    /// What the app and the CLI say when a script ends with a transaction still open. It does not
+    /// say that the rollback is done: after a large change the server may still be rolling back,
+    /// and holding locks, for a while after the connection closes.
+    /// </summary>
+    public const string OpenTransactionRollsBack = "The script left a transaction open. Closing the connection rolls it back.";
+
+    /// <summary>What the app says when an actual plan run is cancelled.</summary>
+    public const string CancelledRun =
+        "The run was cancelled. Changes from finished batches and committed statements stay. An open transaction is rolled back.";
 
     /// <summary>
     /// Executes the given query text and captures the actual execution plan XML.
@@ -40,12 +48,16 @@ public static class ActualPlanExecutor
     /// <param name="isAzureSqlDb">If true, skips USE [database] in the repro script.</param>
     /// <param name="timeoutSeconds">Command timeout in seconds.</param>
     /// <param name="cancellationToken">Cancellation token for user abort.</param>
-    /// <param name="transactionRolledBack">Called when the script ran to its end with a transaction
+    /// <param name="transactionLeftOpen">Called when the script ran to its end with a transaction
     /// still open. The connection closes on return, which rolls it back.</param>
+    /// <param name="connected">Called when the connection is open, before anything is sent on it. A
+    /// run cancelled before that has changed nothing.</param>
     /// <returns>The actual execution plan XML, or null if no plan was captured.</returns>
-    /// <exception cref="CaptureFailedException">A batch failed. It carries the plans captured
-    /// before the failure.</exception>
-    public static async Task<string?> ExecuteForActualPlanAsync(
+    /// <exception cref="InvalidOperationException">No plan was captured, and a result shaped like
+    /// one was skipped because of its column name. The message gives the name.</exception>
+    /// <exception cref="CaptureFailedException">A batch failed, or the server answered a batch with
+    /// an estimated plan. It carries the actual plans captured.</exception>
+    public static Task<string?> ExecuteForActualPlanAsync(
         string connectionString,
         string? databaseName,
         string queryText,
@@ -54,39 +66,130 @@ public static class ActualPlanExecutor
         bool isAzureSqlDb,
         int timeoutSeconds,
         CancellationToken cancellationToken,
-        Action? transactionRolledBack = null)
+        Action? transactionLeftOpen = null,
+        Action? connected = null,
+        IReadOnlyList<IReadOnlyList<QueryParameter>>? batchValues = null) =>
+        ExecuteOnAsync(text => new SqlConnection(text), connectionString, databaseName, queryText, planXml,
+            isolationLevel, isAzureSqlDb, timeoutSeconds, cancellationToken, transactionLeftOpen, connected,
+            batchValues);
+
+    /// <summary>
+    /// <see cref="ExecuteForActualPlanAsync"/> on the connection that <paramref name="connect"/>
+    /// makes. A test passes one that records what it is sent.
+    /// </summary>
+    internal static async Task<string?> ExecuteOnAsync(
+        Func<string, DbConnection> connect,
+        string connectionString,
+        string? databaseName,
+        string queryText,
+        string? planXml,
+        string? isolationLevel,
+        bool isAzureSqlDb,
+        int timeoutSeconds,
+        CancellationToken cancellationToken,
+        Action? transactionLeftOpen,
+        Action? connected = null,
+        IReadOnlyList<IReadOnlyList<QueryParameter>>? batchValues = null)
     {
         /* The text is cut into batches at GO lines, because the server does not know GO. */
         var batches = BuildBatchScripts(queryText, databaseName, planXml, isolationLevel, isAzureSqlDb,
-            out var sessionSettings);
+            out var sessionSettings, batchValues);
         if (batches.Count == 0) return null; /* nothing but blanks and GO lines: nothing to run */
 
-        await using var connection = new SqlConnection(
+        await using var connection = connect(
             CaptureConnectionString(connectionString, databaseName, isAzureSqlDb));
         await connection.OpenAsync(cancellationToken);
+        connected?.Invoke();
 
-        return await CaptureAsync(
+        /* Column names of results that held showplan XML and were not taken for plans. */
+        var otherNames = new List<string>();
+        var estimatedPlans = 0;
+        var leftOpen = false;
+        var captured = await CaptureAsync(
             sessionSettings,
             batches,
             async text =>
             {
-                using var command = new SqlCommand(text, connection);
-                command.CommandTimeout = timeoutSeconds;
+                using var command = Command(connection, text, timeoutSeconds);
                 await command.ExecuteNonQueryAsync(cancellationToken);
             },
-            (script, plans) => RunBatchAsync(connection, script, timeoutSeconds, plans, cancellationToken),
-            async () =>
+            (script, plans) => RunBatchAsync(connection, script, timeoutSeconds, plans, otherNames,
+                () => estimatedPlans++, cancellationToken),
+            () => CountOpenTransactionsAsync(connection, cancellationToken),
+            () =>
             {
-                using var disableCmd = new SqlCommand("SET STATISTICS XML OFF;", connection);
-                disableCmd.CommandTimeout = 5;
-                await disableCmd.ExecuteNonQueryAsync(cancellationToken);
-
-                using var countCmd = new SqlCommand("SELECT @@TRANCOUNT;", connection);
-                countCmd.CommandTimeout = 5;
-                return await countCmd.ExecuteScalarAsync(cancellationToken) as int?;
+                leftOpen = true;
+                transactionLeftOpen?.Invoke();
             },
-            transactionRolledBack,
-            cancellationToken);
+            cancellationToken,
+            () => estimatedPlans);
+
+        if (estimatedPlans > 0)
+        {
+            var message = StatementsDidNotRun(estimatedPlans, leftOpen);
+            throw new CaptureFailedException(message, captured, new InvalidOperationException(message));
+        }
+
+        if (captured == null && otherNames.Count > 0)
+            throw new InvalidOperationException(NotTakenForAPlan(otherNames[0], leftOpen));
+
+        return captured;
+    }
+
+    /* SHOWPLAN is on for some or all of the script, so the server answered without running it. */
+    private static string StatementsDidNotRun(int estimatedPlans, bool leftOpen) =>
+        $"The server returned {estimatedPlans} estimated {(estimatedPlans == 1 ? "plan" : "plans")}, so not every "
+            + "statement ran. A SHOWPLAN setting in the script, such as SET SHOWPLAN_XML ON, does this. "
+            + "Take it out to get the actual plan."
+            + (leftOpen ? " " + OpenTransactionRollsBack : "");
+
+    /* Why there is no plan, when a result looked like one. A server that names the column of its
+       plans differently would otherwise give "no plan" with no reason. */
+    internal static string NotTakenForAPlan(string columnName, bool leftOpen)
+    {
+        var named = columnName.Length == 0 ? "has no name" : $"is named \"{columnName}\"";
+        return $"No plan captured. A result holding showplan XML was not taken for one: its column {named}, "
+            + $"and a plan's column is named \"{PlanColumnName}\"."
+            + (leftOpen ? " " + OpenTransactionRollsBack : "");
+    }
+
+    private static DbCommand Command(DbConnection connection, string text, int timeoutSeconds)
+    {
+        var command = connection.CreateCommand();
+        command.CommandText = text;
+        command.CommandTimeout = timeoutSeconds;
+        return command;
+    }
+
+    /* A script can leave the session showing plans instead of running (SHOWPLAN), or parsing,
+       compiling or describing only (PARSEONLY, NOEXEC, FMTONLY). A SELECT then answers with no
+       number, and an open transaction would go unsaid. Each SHOWPLAN setting has to be a batch
+       of its own. STATISTICS XML goes off with the last of them. */
+    private static readonly string[] BeforeTheCount =
+    [
+        "SET SHOWPLAN_XML OFF;",
+        "SET SHOWPLAN_TEXT OFF;",
+        "SET SHOWPLAN_ALL OFF;",
+        "SET PARSEONLY OFF; SET NOEXEC OFF; SET FMTONLY OFF; SET STATISTICS XML OFF;",
+    ];
+
+    /* How many transactions the script left open. */
+    private static async Task<int?> CountOpenTransactionsAsync(
+        DbConnection connection, CancellationToken cancellationToken)
+    {
+        foreach (var setting in BeforeTheCount)
+        {
+            /* A setting that fails must not cost the count, which has a try of its own. */
+            try
+            {
+                using var command = Command(connection, setting, 5);
+                await command.ExecuteNonQueryAsync(cancellationToken);
+            }
+            catch (DbException) { }
+        }
+
+        using var count = Command(connection, "SELECT @@TRANCOUNT;", 5);
+        return await count.ExecuteScalarAsync(cancellationToken) as int?;
     }
 
     /// <summary>
@@ -116,7 +219,8 @@ public static class ActualPlanExecutor
     /// A capture run on an open session: sends the scripts, then asks how many transactions are
     /// still open. <paramref name="run"/> sends a batch and adds its plans to the list it is given,
     /// if it is given one. Separate from the connection for the same reason as
-    /// <see cref="SendScriptsAsync"/>.
+    /// <see cref="SendScriptsAsync"/>. <paramref name="countEstimatedPlans"/> says how many estimated
+    /// plans the server has answered with so far.
     /// </summary>
     internal static async Task<string?> CaptureAsync(
         string sessionSettings,
@@ -124,8 +228,9 @@ public static class ActualPlanExecutor
         Func<string, Task> execute,
         Func<string, List<string>?, Task> run,
         Func<Task<int?>> countOpenTransactions,
-        Action? transactionRolledBack,
-        CancellationToken cancellationToken)
+        Action? transactionLeftOpen,
+        CancellationToken cancellationToken,
+        Func<int>? countEstimatedPlans = null)
     {
         var plans = new List<string>();
         var runs = 0;
@@ -157,22 +262,28 @@ public static class ActualPlanExecutor
                 },
                 cancellationToken);
         }
-        catch (Exception ex) when (ex is DbException or BatchExecutionException
+        /* Whatever ended the run, a connection that closed under the reader included, the plans
+           captured before it go with the failure. */
+        catch (Exception ex) when (ex is not (SessionSetupException or OperationCanceledException)
             && !cancellationToken.IsCancellationRequested)
         {
             var leftOpen = await LeftATransactionOpenAsync();
-            throw new CaptureFailedException(FailureMessage(ex, batches, runs, plans.Count > 0, leftOpen), Merged(), ex);
+            throw new CaptureFailedException(
+                FailureMessage(ex, batches, runs, plans.Count > 0, leftOpen, countEstimatedPlans?.Invoke() ?? 0),
+                Merged(), ex);
         }
 
         if (await LeftATransactionOpenAsync())
-            transactionRolledBack?.Invoke();
+            transactionLeftOpen?.Invoke();
 
         return Merged();
     }
 
-    /* The server's message, then what ran before the failure and what became of it. */
+    /* The server's message, then what ran before the failure and what became of it. With an
+       estimated plan among the answers, a batch that was sent did not always run, so none is counted. */
     private static string FailureMessage(
-        Exception error, IReadOnlyList<(SqlBatch Batch, string Script)> batches, int runs, bool hasPlans, bool leftOpen)
+        Exception error, IReadOnlyList<(SqlBatch Batch, string Script)> batches, int runs, bool hasPlans, bool leftOpen,
+        int estimatedPlans)
     {
         /* A script of one batch fails with the server's own exception. */
         var failed = error is BatchExecutionException batchError ? batchError.BatchNumber - 1 : 0;
@@ -184,15 +295,22 @@ public static class ActualPlanExecutor
         if (message.Length > 0 && message[^1] is not ('.' or '!' or '?'))
             message.Append('.');
 
-        if (batchesBefore > 0)
-            message.Append(batchesBefore == 1 ? " 1 batch ran before it." : $" {batchesBefore} batches ran before it.");
-        if (timesBefore > 0)
-            message.Append($" This batch ran {timesBefore} {(timesBefore == 1 ? "time" : "times")} before it failed.");
+        if (estimatedPlans > 0)
+        {
+            message.Append(' ').Append(StatementsDidNotRun(estimatedPlans, leftOpen: false));
+        }
+        else
+        {
+            if (batchesBefore > 0)
+                message.Append(batchesBefore == 1 ? " 1 batch ran before it." : $" {batchesBefore} batches ran before it.");
+            if (timesBefore > 0)
+                message.Append($" This batch ran {timesBefore} {(timesBefore == 1 ? "time" : "times")} before it failed.");
+        }
 
         /* "Committed": XACT_ABORT and a deadlock roll back by themselves. Nothing is said when no
            statement is known to have run, as with a misspelled name in a one-statement script. */
         if (leftOpen)
-            message.Append($" {OpenTransactionRolledBack} Changes committed outside it stay.");
+            message.Append($" {OpenTransactionRollsBack} Changes committed outside it stay.");
         else if (runs > 0 || hasPlans)
             message.Append(" Only changes that were already committed stay.");
 
@@ -239,7 +357,8 @@ public static class ActualPlanExecutor
                     await run(batches[b].Script, i == 0);
                 }
             }
-            catch (DbException ex) when (batches.Count > 1 && !cancellationToken.IsCancellationRequested)
+            catch (Exception ex) when (batches.Count > 1 && ex is not OperationCanceledException
+                && !cancellationToken.IsCancellationRequested)
             {
                 throw new BatchExecutionException(b + 1, batches.Count, batches[b].Batch, ex);
             }
@@ -248,36 +367,80 @@ public static class ActualPlanExecutor
 
     /// <summary>
     /// Cuts the text into GO-separated batches and builds the script each one runs, and the
-    /// <paramref name="sessionSettings"/> (USE, SET options) to send before them. The first batch
-    /// is wrapped in <c>sp_executesql</c> only when it needs parameters from the plan. The rest
-    /// run as written, less a PLAN PER VALUE hint, on the same connection, so SET options, temp tables and USE carry over
-    /// from the batches before. Every capture path, in the app and in the CLI, goes through here.
+    /// <paramref name="sessionSettings"/> (USE, SET options) to send before them. A batch
+    /// is wrapped in <c>sp_executesql</c> only when it needs parameters from the plan, and is sent
+    /// as written otherwise, apart from a PLAN PER VALUE hint, which is taken out. They run
+    /// on the same connection, so SET options, temp tables and USE carry over from the batches
+    /// before. Every batch keeps its line breaks, so that a line number from the server counts
+    /// from the batch's first line in the text. Every capture path, in the app and in the CLI,
+    /// goes through here. <paramref name="batchValues"/> are each batch's own values, for a text built from
+    /// the plan. Without them every batch is given the values of the whole plan.
     /// </summary>
     internal static List<(SqlBatch Batch, string Script)> BuildBatchScripts(
         string queryText, string? databaseName, string? planXml, string? isolationLevel, bool isAzureSqlDb,
-        out string sessionSettings)
+        out string sessionSettings, IReadOnlyList<IReadOnlyList<QueryParameter>>? batchValues = null)
     {
+        var batches = WithValues(queryText, planXml, batchValues);
+        if (RunValues(batches, planXml, batchValues).Problem is { } problem)
+            throw new InvalidOperationException(problem);
+
         sessionSettings = "";
         var result = new List<(SqlBatch, string)>();
-        foreach (var batch in SqlBatchSplitter.Split(queryText))
+        foreach (var (batch, values) in batches)
         {
-            var script = PlanPerValueHint.Remove(batch.Text, keepLines: true);
+            // Only the first batch's settings are used, and reading them parses the plan.
+            var scripts = ReproScriptBuilder.BuildExecutionScripts(
+                batch.Text, databaseName, result.Count == 0 ? planXml : null, isolationLevel, isAzureSqlDb, values);
             if (result.Count == 0)
-            {
-                (sessionSettings, script) = ReproScriptBuilder.BuildExecutionScripts(
-                    batch.Text, databaseName, planXml, isolationLevel, isAzureSqlDb);
-            }
-            result.Add((batch, script));
+                sessionSettings = scripts.SessionSettings;
+            result.Add((batch, scripts.Query));
         }
         return result;
     }
 
-    private static async Task RunBatchAsync(
-        SqlConnection connection, string script, int timeoutSeconds,
-        List<string>? capturedPlanXmls, CancellationToken cancellationToken)
+    private static List<(SqlBatch Batch, IReadOnlyList<QueryParameter> Values)> WithValues(
+        string queryText, string? planXml, IReadOnlyList<IReadOnlyList<QueryParameter>>? batchValues)
     {
-        using var command = new SqlCommand(script, connection);
-        command.CommandTimeout = timeoutSeconds;
+        var batches = SqlBatchSplitter.Split(queryText);
+        if (batchValues?.Count == batches.Count)
+            return batches.Select((batch, i) => (batch, batchValues[i])).ToList();
+
+        IReadOnlyList<QueryParameter> all = string.IsNullOrEmpty(planXml)
+            ? [] : ReproScriptBuilder.ExtractParametersFromPlan(planXml);
+        return batches.Select(batch => (batch, all)).ToList();
+    }
+
+    /// <summary>
+    /// Why a run of the text with the plan's values would be wrong or could not compile, and what to say about
+    /// the values it uses. Both null when there is nothing to say.
+    /// </summary>
+    internal static (string? Problem, string? Note) RunValues(
+        string queryText, string? planXml, IReadOnlyList<IReadOnlyList<QueryParameter>>? batchValues = null) =>
+        RunValues(WithValues(queryText, planXml, batchValues), planXml, batchValues);
+
+    private static (string? Problem, string? Note) RunValues(
+        List<(SqlBatch Batch, IReadOnlyList<QueryParameter> Values)> batches, string? planXml,
+        IReadOnlyList<IReadOnlyList<QueryParameter>>? batchValues)
+    {
+        // A script with no plan is the user's own, and is sent as it is.
+        if (string.IsNullOrEmpty(planXml) && batchValues == null)
+            return (null, null);
+
+        var ownValues = batches.Count < 2 || batchValues?.Count == batches.Count;
+        var scripts = batches
+            .Select(b => ReproScriptBuilder.BuildExecutionScripts(b.Batch.Text, null, null, null, false, b.Values).Parameters)
+            .ToList();
+        return ReproScriptBuilder.WhyNotToRun(scripts, ownValues) is { } problem
+            ? (problem, null)
+            : (null, ReproScriptBuilder.RunNote(scripts));
+    }
+
+    private static async Task RunBatchAsync(
+        DbConnection connection, string script, int timeoutSeconds,
+        List<string>? capturedPlanXmls, List<string> otherNames, Action estimatedPlan,
+        CancellationToken cancellationToken)
+    {
+        using var command = Command(connection, script, timeoutSeconds);
 
         /* Wire cancellation token to SqlCommand.Cancel() for clean abort */
         await using var registration = cancellationToken.Register(() =>
@@ -286,7 +449,9 @@ public static class ActualPlanExecutor
         });
 
         using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        await ReadResultSetsAsync(reader, capturedPlanXmls, cancellationToken);
+        /* A repeat has no plan list, and its estimated plan is the first run's again. */
+        await ReadResultSetsAsync(reader, capturedPlanXmls, cancellationToken, otherNames,
+            capturedPlanXmls == null ? null : estimatedPlan);
     }
 
     /* The names SqlClient gives the columns whose values are not text. Reading one of these can
@@ -302,31 +467,72 @@ public static class ActualPlanExecutor
             or "timestamp" or "tinyint" or "udt" or "uniqueidentifier" or "varbinary" or "vector");
 
     /// <summary>
+    /// The name the server gives the column of a plan result set, with SET STATISTICS XML as with
+    /// SET SHOWPLAN_XML. A query can return showplan XML of its own, such as one that reads
+    /// sys.dm_exec_query_plan, so the text alone does not say that a result is a plan of this run.
+    /// </summary>
+    internal const string PlanColumnName = "Microsoft SQL Server 2005 XML Showplan";
+
+    /* STATISTICS XML sends one plan for each statement that ran and had a plan, and its operators
+       always have runtime counters, at zero rows too. A DECLARE, a constant SELECT or a branch that
+       did not run sends no plan. So a plan without counters came from SHOWPLAN_XML. Either of the
+       two elements that PlanStatements.HasActualStats reads will do. An attribute value holds no
+       bare "<", so query text cannot match. */
+    private static bool HasRuntimeData(string planXml) =>
+        planXml.Contains("<RunTimeInformation", StringComparison.Ordinal)
+        || planXml.Contains("<QueryTimeStats", StringComparison.Ordinal);
+
+    /* SHOWPLAN_TEXT answers with one column named StmtText, SHOWPLAN_ALL with that and 17 more. */
+    private static bool IsTextPlan(DbDataReader reader) =>
+        reader.FieldCount > 0 && reader.GetName(0) == "StmtText"
+        && (reader.FieldCount == 1 || reader.GetName(1) == "StmtId");
+
+    /// <summary>
     /// Reads every result set of a batch, keeping the plan XML ones and discarding the data.
+    /// <paramref name="otherNames"/> gets the column name of each result that is shaped like a plan,
+    /// one row of showplan XML in one column, and has another name. <paramref name="estimatedPlan"/>
+    /// is called for each plan without runtime data, which is not kept, and once for a batch that
+    /// SHOWPLAN_ALL or SHOWPLAN_TEXT answered.
     /// </summary>
     internal static async Task ReadResultSetsAsync(
-        DbDataReader reader, List<string>? capturedPlanXmls, CancellationToken cancellationToken)
+        DbDataReader reader, List<string>? capturedPlanXmls, CancellationToken cancellationToken,
+        List<string>? otherNames = null, Action? estimatedPlan = null)
     {
+        /* A query of the user's own can have a column of that name, but its plan comes after it. */
+        var textPlan = false;
+        var xmlPlan = false;
+
         /* Iterate all result sets. SET STATISTICS XML ON causes SQL Server to
            append a plan XML result set after each statement's data result set.
            The plan result set has a single row with a single XML column. */
         do
         {
+            textPlan |= IsTextPlan(reader);
+
             /* Only a text column can hold plan XML. Reading any other value converts it,
                and a CLR type or a decimal beyond .NET's range throws (#829). */
             if (reader.FieldCount == 1 && CanHoldPlanXml(reader.GetDataTypeName(0))
                 && await reader.ReadAsync(cancellationToken))
             {
+                var name = reader.GetName(0);
                 var value = reader.GetValue(0)?.ToString();
-                if (value != null && value.TrimStart().StartsWith("<ShowPlanXML", StringComparison.Ordinal))
+                var isShowPlan = value != null && value.TrimStart().StartsWith("<ShowPlanXML", StringComparison.Ordinal);
+                if (isShowPlan && name == PlanColumnName)
                 {
-                    /* This is a plan XML result set — capture it */
-                    capturedPlanXmls?.Add(value);
+                    /* This is a plan XML result set: capture it */
+                    xmlPlan = true;
+                    if (HasRuntimeData(value!))
+                        capturedPlanXmls?.Add(value!);
+                    else
+                        estimatedPlan?.Invoke();
                 }
                 else
                 {
                     /* Data result set — consume and discard remaining rows */
-                    while (await reader.ReadAsync(cancellationToken)) { }
+                    var rows = 1;
+                    while (await reader.ReadAsync(cancellationToken)) rows++;
+                    if (isShowPlan && rows == 1)
+                        otherNames?.Add(name);
                 }
             }
             else
@@ -336,6 +542,9 @@ public static class ActualPlanExecutor
             }
         }
         while (await reader.NextResultAsync(cancellationToken));
+
+        if (textPlan && !xmlPlan)
+            estimatedPlan?.Invoke();
     }
 }
 

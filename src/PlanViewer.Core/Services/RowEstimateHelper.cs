@@ -55,7 +55,7 @@ public static class RowEstimateHelper
             return node.EstimateRows;
 
         var executions = GetActualExecutions(node);
-        return executions > 0 ? node.EstimateRows * executions : node.EstimateRows;
+        return executions > 0 ? FiniteNumber.Clamp(node.EstimateRows * executions) : node.EstimateRows;
     }
 
     /// <summary>
@@ -96,12 +96,28 @@ public static class RowEstimateHelper
     }
 
     /// <summary>
+    /// True when the plan has runtime counters for <paramref name="node"/> and they say that it was never
+    /// executed, such as the join input an Adaptive Join did not choose. It has no row count to hold against
+    /// its estimate. An operator that ran and returned no rows is not one of these.
+    /// </summary>
+    public static bool DidNotRun(PlanNode node) =>
+        node.HasActualStats && DidNotRun(node.ActualExecutions, node.ActualRows);
+
+    /// <summary>The same test on the counters of a mapped operator, which are null without runtime statistics.</summary>
+    public static bool DidNotRun(long? actualExecutions, long? actualRows) =>
+        actualExecutions == 0 && (actualRows ?? 0) == 0;
+
+    /// <summary>
     /// ActualRows / <see cref="GetExpectedRows"/>, with the same zero-estimate handling used
     /// throughout the viewer: no expected rows and no actual rows either is a match (1.0); no
-    /// expected rows but some actual rows is an unbounded miss (double.MaxValue).
+    /// expected rows but some actual rows is an unbounded miss (double.MaxValue). An operator that
+    /// did not run (<see cref="DidNotRun(PlanNode)"/>) is no miss either (1.0).
     /// </summary>
     public static double GetRowAccuracyRatio(PlanNode node)
     {
+        if (DidNotRun(node))
+            return 1.0;
+
         var expectedRows = GetExpectedRows(node);
         return expectedRows > 0
             ? node.ActualRows / expectedRows
@@ -118,7 +134,9 @@ public static class RowEstimateHelper
     /// fractional, so the count is too.
     /// </summary>
     public static double GetEstimatedExecutions(PlanNode node) =>
-        node.EstimateExecutions > 0 ? node.EstimateExecutions : 1 + node.EstimateRebinds + node.EstimateRewinds;
+        node.EstimateExecutions > 0
+            ? node.EstimateExecutions
+            : FiniteNumber.Clamp(1 + node.EstimateRebinds + node.EstimateRewinds);
 
     /// <summary>
     /// The rows the optimizer expects <paramref name="node"/> to return across every run:

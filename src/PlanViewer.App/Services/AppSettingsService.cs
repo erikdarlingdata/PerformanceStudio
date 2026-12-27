@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -23,30 +24,43 @@ internal sealed class AppSettingsService
     private static string SettingsPath;
     private static string OldFormatSettingsPath;
     private static string ScratchDir;
+    private static string PastedPlanDir;
 
     private static AppSettings? _cached;
+
+    /// <summary>
+    /// The settings file's last write time and length when this process last had its recent plans:
+    /// at a load, at a reload, and after a save that found no other write. Null when unknown.
+    /// </summary>
+    private static (DateTime Written, long Length)? _seen;
 
     /// <summary>
     /// Set by <see cref="Load"/> when <see cref="SettingsPath"/> exists but could not even be
     /// read (locked, permissions) — as opposed to missing, or present but unparseable, both of
     /// which are fine to overwrite. <see cref="Save"/> consults this so a transient read failure
-    /// can never cost the user their file: it skips quietly, the same way it already does for a
-    /// write failure.
+    /// can never cost the user their file.
     ///
-    /// <para>It stays set for the rest of the process, even after a later <see cref="Load"/>
-    /// reads the file. That failed Load handed out defaults, and callers keep what they are
-    /// given: MainWindow holds its copy for the whole session and passes it to the Settings
-    /// window, which saves a clone of it. Once the block lifted, either save would write those
-    /// defaults over the user's file. So the session runs without saving, and the next start
-    /// reads the file again.</para>
+    /// <para>It lifts at the first <see cref="Load"/> that reads the file, and a blocked
+    /// <see cref="Save"/> tries one. The callers still hold the defaults that the failed Load gave
+    /// them, so <see cref="TakeOver"/> first puts the file's values into every setting they did
+    /// not change (#1048).</para>
     /// </summary>
     private static bool _saveBlocked;
+
+    /// <summary>
+    /// The one object that every <see cref="Load"/> returns while the file cannot be read. The
+    /// Load that reads the file fills it in, so everyone who holds it has the user's settings.
+    /// </summary>
+    private static AppSettings? _unread;
+
+    /// <summary>The saved tabs of a file that was read only after the start, see <see cref="TakeTabsReadLate"/>.</summary>
+    private static (List<string> Tabs, Dictionary<string, string> Names)? _tabsReadLate;
 
     /// <summary>
     /// Set by <see cref="Load"/> when the settings file was there and could not be used: locked,
     /// or not parseable and moved aside. The open-tab list of that start is then empty because it
     /// is unknown, so nothing may be deleted for being absent from it (#813). It stays set for
-    /// the rest of the process, like <see cref="_saveBlocked"/>.
+    /// the rest of the process.
     /// </summary>
     private static bool _savedTabsUnknown;
 
@@ -69,6 +83,7 @@ internal sealed class AppSettingsService
         SettingsPath = Path.Combine(SettingsDir, "appsettings.json");
         OldFormatSettingsPath = Path.Combine(SettingsDir, "perfstudio_format_settings.json");
         ScratchDir = Path.Combine(SettingsDir, "scratch");
+        PastedPlanDir = Path.Combine(SettingsDir, "pasted");
     }
 
     /// <summary>
@@ -88,6 +103,9 @@ internal sealed class AppSettingsService
     /// </summary>
     internal static string ScratchDirectory => ScratchDir;
 
+    /// <summary>Where pasted plans are kept across a restart (#925), see <see cref="PastedPlanStore"/>.</summary>
+    internal static string PastedPlanDirectory => PastedPlanDir;
+
     /// <summary>
     /// Points every settings read and write at <paramref name="directory"/> instead of the
     /// real per-user profile. Exists for exactly one caller: the test harness (#451). Its
@@ -104,14 +122,18 @@ internal sealed class AppSettingsService
         SettingsPath = Path.Combine(directory, "appsettings.json");
         OldFormatSettingsPath = Path.Combine(directory, "perfstudio_format_settings.json");
         ScratchDir = Path.Combine(directory, "scratch");
+        PastedPlanDir = Path.Combine(directory, "pasted");
 
         // Anything cached was loaded from the old location; drop it so the first Load
         // after the redirect reads the new one. A block belongs to the old path too — the
         // new one hasn't been read yet, let alone failed to read.
         _cached = null;
         _baseline = null;
+        _seen = null;
         _saveBlocked = false;
         _savedTabsUnknown = false;
+        _unread = null;
+        _tabsReadLate = null;
     }
 
     /// <summary>
@@ -119,6 +141,10 @@ internal sealed class AppSettingsService
     /// <see cref="Save"/>, as JSON. Save writes only what differs from it.
     /// </summary>
     private static string? _baseline;
+
+    /// <summary>The recent plans of <see cref="_baseline"/>, kept so that
+    /// <see cref="ReloadRecentPlans"/> does not parse it to compare them.</summary>
+    private static List<string> _baselinePlans = new();
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -146,16 +172,26 @@ internal sealed class AppSettingsService
     /// the Settings dialog's Cancel button). A file that could not be read (as opposed to missing
     /// or unparseable — see <see cref="SettingsFileStore"/>) is never cached: every call keeps
     /// retrying the disk, so a caller that loads after a transient lock clears still gets the
-    /// user's settings. <see cref="Save"/> stays refused for the rest of the process, though;
-    /// see <see cref="_saveBlocked"/>.
+    /// user's settings. <see cref="Save"/> is refused until then; see <see cref="_saveBlocked"/>.
     /// </remarks>
     public static AppSettings Load()
     {
         if (_cached != null)
             return _cached;
 
+        var settings = LoadFile();
+        // Once the settings are in place, because what listens may load them.
+        if (settings.UnreadDefaults == null)
+            settings.TellReadLate();
+        return settings;
+    }
+
+    private static AppSettings LoadFile()
+    {
         try
         {
+            // Before the read, so that a write during it is read again.
+            var stamp = FileStamp();
             var outcome = SettingsFileStore.Read<AppSettings>(
                 SettingsPath,
                 nameof(AppSettingsService),
@@ -164,26 +200,13 @@ internal sealed class AppSettingsService
 
             if (outcome == SettingsFileStore.ReadOutcome.Unreadable)
             {
-                _saveBlocked = true;
-                _savedTabsUnknown = true;
-                return new AppSettings();
+                return Unread();
             }
 
             if (outcome == SettingsFileStore.ReadOutcome.Malformed)
                 _savedTabsUnknown = true;
 
             var settings = parsed ?? new AppSettings();
-
-            // Before the migrations and the clamps, so that what they change gets written.
-            _baseline = JsonSerializer.Serialize(settings, JsonOptions);
-
-            // Settings written before the open-tab list held queries use the old key.
-            // Ahead of MigrateFormatSettings, which can Save mid-load and would otherwise
-            // write the old key straight back out.
-            MigrateOpenTabs(settings);
-
-            // Migrate legacy format settings file into unified settings
-            MigrateFormatSettings(settings);
 
             // Clamp numeric values to valid ranges
             settings.QueryStoreSlicerDays = Math.Clamp(settings.QueryStoreSlicerDays, 1, 365);
@@ -199,6 +222,37 @@ internal sealed class AppSettingsService
                 settings.MultiQsTopDbColors = new List<string>(DefaultTopDbColors);
 
             ReplaceRepeatedTopDbColors(settings.MultiQsTopDbColors);
+            ReplaceRetiredTopDbColor(settings.MultiQsTopDbColors);
+
+            /* After the clamps and the colour repairs, so that a value only counts as this
+               process's change when its user changes it. Written by the next save otherwise,
+               it would go over what another copy saved since (#934). So a clamped value stays
+               as it is in the file until its user changes it, and the old palette is changed
+               over in memory at each start until a palette edit writes it. Before the
+               migrations, which move data to new places and have to be written. */
+            _baseline = JsonSerializer.Serialize(settings, JsonOptions);
+            _baselinePlans = [.. settings.RecentPlans];
+            _seen = stamp;
+
+            // Settings written before the open-tab list held queries use the old key.
+            // Ahead of MigrateFormatSettings, which can Save mid-load and would otherwise
+            // write the old key straight back out.
+            MigrateOpenTabs(settings);
+
+            if (_unread is { } held)
+            {
+                if (settings.OpenTabs.Count > 0)
+                    _tabsReadLate = ([.. settings.OpenTabs], new(settings.OpenTabNames));
+
+                TakeOver(held, settings);
+                settings = held;
+            }
+
+            _unread = null;
+            _saveBlocked = false;
+
+            // Migrate legacy format settings file into unified settings
+            MigrateFormatSettings(settings);
 
             _cached = settings;
             return settings;
@@ -206,9 +260,106 @@ internal sealed class AppSettingsService
         catch (Exception ex)
         {
             Debug.WriteLine($"AppSettings: failed to load settings: {ex.Message}");
-            _savedTabsUnknown = true;
-            return new AppSettings();
+            // The file is there and holds something, so it is no more to be saved over than a locked one.
+            return Unread();
         }
+    }
+
+    /// <summary>What <see cref="Load"/> returns while the file cannot be used, with the saves blocked.</summary>
+    private static AppSettings Unread()
+    {
+        _saveBlocked = true;
+        _savedTabsUnknown = true;
+        if (_unread == null)
+        {
+            _unread = new AppSettings();
+            _unread.UnreadDefaults = JsonSerializer.SerializeToNode(_unread, CloneOptions)!.AsObject();
+        }
+
+        return _unread;
+    }
+
+    /// <summary>
+    /// Fills <paramref name="mine"/>, which began as defaults because the file could not be read,
+    /// from what the file holds. A setting that is no longer its default was changed in this
+    /// session and stays, and so does one that was reset (<see cref="AppSettings.CountAsChanged"/>).
+    /// The format options and the colours count one by one. The other lists get the entries of
+    /// both, so that no save drops the file's. Does nothing for settings that came from the file.
+    /// </summary>
+    internal static void TakeOver(AppSettings mine, AppSettings saved)
+    {
+        if (mine.UnreadDefaults is not { } before)
+            return;
+
+        saved = saved.Clone(); // no list may be shared between the two
+        var now = JsonSerializer.SerializeToNode(mine, CloneOptions)!.AsObject();
+
+        var plans = mine.RecentPlans.Concat(saved.RecentPlans).Distinct(FilePaths.Comparer).ToList();
+        mine.RecentPlans = plans.Take(MaxRecentPlans).ToList();
+        mine.RecentPlanChanges.Trimmed.UnionWith(plans.Skip(MaxRecentPlans));
+        mine.OpenTabs = mine.OpenTabs.Union(saved.OpenTabs).ToList();
+        foreach (var (entry, name) in saved.OpenTabNames)
+            mine.OpenTabNames.TryAdd(entry, name);
+
+        foreach (var property in typeof(AppSettings).GetProperties())
+        {
+            if (property.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name is not { } name
+                || name is "recent_plans" or "open_tabs" or "open_tab_names"
+                || !before.TryGetPropertyValue(name, out var was))
+            {
+                continue;
+            }
+
+            if (JsonNode.DeepEquals(now[name], was))
+                property.SetValue(mine, property.GetValue(saved));
+            else if (name == "format_options" && mine.FormatOptions != null && saved.FormatOptions != null)
+                KeepChangedOptions(mine.FormatOptions, saved.FormatOptions);
+            else if (name == "multi_qs_top_db_colors")
+                mine.MultiQsTopDbColors = WithChangedColors(saved.MultiQsTopDbColors, mine.MultiQsTopDbColors);
+        }
+
+        mine.UnreadDefaults = null;
+    }
+
+    /// <summary>Takes <paramref name="saved"/>'s value for each option that has its default in <paramref name="mine"/>.</summary>
+    private static void KeepChangedOptions(SqlFormatSettings mine, SqlFormatSettings saved)
+    {
+        var defaults = new SqlFormatSettings();
+        foreach (var option in typeof(SqlFormatSettings).GetProperties().Where(p => p is { CanRead: true, CanWrite: true }))
+        {
+            if (Equals(option.GetValue(mine), option.GetValue(defaults)))
+                option.SetValue(mine, option.GetValue(saved));
+        }
+    }
+
+    /// <summary>
+    /// <paramref name="saved"/> with each colour of <paramref name="mine"/> that is not the default
+    /// of its place. A shorter saved list grows only as far as the last of those.
+    /// </summary>
+    private static List<string> WithChangedColors(List<string> saved, List<string> mine)
+    {
+        for (var i = 0; i < mine.Count; i++)
+        {
+            if (string.Equals(mine[i], DefaultTopDbColors.ElementAtOrDefault(i), StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            while (saved.Count <= i)
+                saved.Add(DefaultTopDbColors[saved.Count % DefaultTopDbColors.Count]);
+            saved[i] = mine[i];
+        }
+
+        return saved;
+    }
+
+    /// <summary>
+    /// The saved tabs of a file that could not be read at the start and was read since, null when
+    /// there are none. Given once: the caller has to keep them on the list it writes.
+    /// </summary>
+    internal static (List<string> Tabs, Dictionary<string, string> Names)? TakeTabsReadLate()
+    {
+        var tabs = _tabsReadLate;
+        _tabsReadLate = null;
+        return tabs;
     }
 
     /// <summary>
@@ -217,10 +368,9 @@ internal sealed class AppSettingsService
     public static void Invalidate() => _cached = null;
 
     /// <summary>
-    /// True once a <see cref="Load"/> has found the settings file unreadable, which blocks every
-    /// save for the rest of the process (see <see cref="_saveBlocked"/>). The Settings window
-    /// checks it after saving, so it can say the save did not happen instead of closing as if
-    /// it had.
+    /// True from a <see cref="Load"/> that found the settings file unreadable until one that reads
+    /// it, which blocks every save (see <see cref="_saveBlocked"/>). The main window checks it
+    /// to read the file again before it uses or writes the open-tab list.
     /// </summary>
     internal static bool SaveBlocked => _saveBlocked;
 
@@ -230,15 +380,15 @@ internal sealed class AppSettingsService
     /// </summary>
     internal static bool SavedTabsUnknown => _savedTabsUnknown;
 
-    /// <summary>What the Settings window shows when <see cref="SaveBlocked"/> is set.</summary>
+    /// <summary>What the Settings window shows when <see cref="_saveBlocked"/> is set.</summary>
     internal static string SaveBlockedMessage =>
-        $"Settings were not saved. {SettingsPath} could not be read earlier in this session, and saving now could replace it with default settings. Restart Performance Studio, then save again.";
+        $"Settings were not saved. {SettingsPath} could not be read, and saving now could replace it with default settings. Another program may be using the file. Try again in a moment.";
 
     /// <summary>
     /// Saves settings to disk. Silently ignores write failures — including a save attempted
     /// while <see cref="Load"/> found the file unreadable, which would otherwise overwrite
-    /// content this process has never actually seen. The Settings window reports that case
-    /// through <see cref="SaveBlocked"/>.
+    /// content this process has never actually seen. The Settings window uses
+    /// <see cref="TrySave"/>, which reports them.
     ///
     /// <para>Only the top-level settings this process changed since its last <see cref="Load"/>
     /// or save are written, over what is on disk now. Two instances share the file, and the whole
@@ -246,7 +396,8 @@ internal sealed class AppSettingsService
     /// does not know about, a newer version's settings, stays too. A list, such as the colours,
     /// and a nested object, such as format_options, each count as one setting: when both
     /// instances edit one, the last writer's stays, also when they edited different format
-    /// options. A running instance does not reload what the other one saved.</para>
+    /// options. Of what the other one saved, a running instance reads only the recent plans again
+    /// (<see cref="ReloadRecentPlans"/>).</para>
     ///
     /// <para>The recent plans are merged entry by entry: see <see cref="MergeRecentPlans"/>.</para>
     ///
@@ -254,37 +405,195 @@ internal sealed class AppSettingsService
     /// always writes its own, and a secondary instance
     /// (<see cref="SingleInstance.IsSecondaryInstance"/>) never writes them.</para>
     ///
-    /// <para>The file is read just before the write. A save by the other instance that lands
-    /// between the two is still lost; nothing locks the file across processes, and the gap is
-    /// milliseconds. With no file, or one that will not parse (it is moved aside), the whole
-    /// object is written. A file that stays unreadable for a few tries is left alone: what it
-    /// holds is unknown, and this process's changes go out with its next save.</para>
+    /// <para>The read, the merge and the write are done while this process holds the settings
+    /// lock (<see cref="SettingsFileStore.TryLockForSave"/>), so a save by another copy cannot land between them.
+    /// With no file, or one that will not parse (it is moved aside), the whole object is written.
+    /// A file that stays unreadable for a few tries is left alone: what it holds is unknown, and
+    /// this process's changes go out with its next save.</para>
     /// </summary>
-    public static void Save(AppSettings settings)
+    public static void Save(AppSettings settings) => TrySave(settings, out _);
+
+    /// <summary><see cref="Save"/> for the last save of the process, which waits longer for
+    /// another copy's: no later save would write its changes.</summary>
+    internal static void SaveAtExit(AppSettings settings) =>
+        TrySave(settings, out _, TimeSpan.FromSeconds(10));
+
+    /// <summary>Whether a setting other than the open tabs was changed and is not in the file yet.</summary>
+    internal static bool HasUnsavedChanges(AppSettings settings)
     {
+        if (settings.UnreadDefaults != null)
+            Load(); // the file may be free by now
         if (_saveBlocked)
-            return;
+            return false;
+        if (_baseline == null || settings.RecentPlanChanges.Opened.Count > 0)
+            return true;
+
+        return !JsonNode.DeepEquals(WithoutTabs(JsonSerializer.Serialize(settings, JsonOptions)), WithoutTabs(_baseline));
+
+        static JsonObject WithoutTabs(string json)
+        {
+            var values = JsonNode.Parse(json)!.AsObject();
+            values.Remove("open_tabs");
+            values.Remove("open_tab_names");
+            values.Remove("open_plans"); // the old key for the tabs, in the baseline of an older file
+            return values;
+        }
+    }
+
+    /// <summary>
+    /// <see cref="Save"/> for a caller that tells the user. False when nothing was written, with
+    /// the text to show in <paramref name="error"/>.
+    /// </summary>
+    /// <param name="lockWait">How long to wait for another copy's save, when not the usual time.</param>
+    internal static bool TrySave(AppSettings settings, out string error, TimeSpan? lockWait = null)
+    {
+        if (settings.UnreadDefaults != null)
+        {
+            // Fills in the object of the failed Load. A clone of it (the Settings window) is filled here.
+            var live = Load();
+            if (!_saveBlocked)
+                TakeOver(settings, live);
+        }
+
+        error = SaveBlockedMessage;
+        if (_saveBlocked)
+            return false;
+
+        error = $"Settings were not saved. {SettingsPath} could not be read.";
+        try
+        {
+            if (WriteChanges(settings, _baseline, out var seen, lockWait) is { } written)
+            {
+                _seen = seen;
+                // This process's own values, not the merged file: a value the other instance
+                // changed would otherwise look like a change of this one at the next save, and
+                // be put back.
+                _baseline = written;
+                _baselinePlans = [.. settings.RecentPlans ?? []];
+                _cached = settings;
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            // Best-effort persistence — don't crash the app
+            error = SettingsFileStore.NotSaved("Settings", SettingsPath, ex);
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The write of <see cref="Save"/>: what <paramref name="settings"/> has changed since
+    /// <paramref name="baseline"/> goes onto the file. Returns the baseline for the next save,
+    /// or null when nothing was written. The baseline is a parameter so that a test can be two
+    /// copies of the app at once.
+    /// </summary>
+    internal static string? WriteChanges(AppSettings settings, string? baseline) =>
+        WriteChanges(settings, baseline, out _);
+
+    /// <summary>
+    /// <paramref name="seen"/> is what <see cref="_seen"/> becomes when the writer is this process:
+    /// the written file's stamp, or null when another copy had written since, because what it wrote
+    /// is now in the file and not in <paramref name="settings"/>. Null too without the settings
+    /// lock, where another copy can write between the stamp and the read.
+    /// </summary>
+    private static string? WriteChanges(
+        AppSettings settings, string? baseline, out (DateTime, long)? seen, TimeSpan? lockWait = null)
+    {
+        seen = null;
+        var current = JsonSerializer.Serialize(settings, JsonOptions);
+        Directory.CreateDirectory(SettingsDir);
+
+        var sameFile = new RememberedComparer(SameFile);
+        CompareRecentPlans(current, baseline, settings.RecentPlanChanges, sameFile);
+
+        using var held = SettingsFileStore.TryLockForSave(SaveLockPath, nameof(AppSettingsService), lockWait);
+        var untouched = FileStamp() == _seen;
+        if (!TryReadForSave(out var onDisk))
+            return null;
+
+        AtomicFile.WriteAllText(
+            SettingsPath, ContentToWrite(onDisk, current, baseline, settings.RecentPlanChanges, sameFile));
+        settings.RecentPlanChanges.Clear();
+        if (untouched && held != null)
+            seen = FileStamp();
+        return current;
+    }
+
+    /// <summary>
+    /// Replaces the recent plans with the list on disk, which another instance may have changed.
+    /// A change of this process that no save has written yet is saved first; while it cannot be,
+    /// the list stays as it is. So does a list that cannot be read. A file with the last write time
+    /// and length it had when this process last had its list is not read: this runs on each
+    /// opening of the File menu and each filling of a query tab's empty state. True when the list
+    /// changed.
+    /// </summary>
+    public static bool ReloadRecentPlans(AppSettings settings)
+    {
+        if (_baseline == null)
+            return false;
+
+        bool Pending() => settings.RecentPlanChanges.Opened.Count > 0
+            || !settings.RecentPlans.SequenceEqual(_baselinePlans);
+
+        if (Pending())
+        {
+            Save(settings);
+            if (Pending())
+                return false;
+        }
+
+        var stamp = FileStamp();
+        if (stamp != null && stamp == _seen)
+            return false;
 
         try
         {
-            var current = JsonSerializer.Serialize(settings, JsonOptions);
-            if (!TryReadForSave(out var onDisk))
-                return;
+            if (ParseSettingsObject(File.ReadAllText(SettingsPath))?["recent_plans"] is not JsonArray onDisk)
+                return false;
 
-            Directory.CreateDirectory(SettingsDir);
-            AtomicFile.WriteAllText(SettingsPath, ContentToWrite(onDisk, current, settings.RecentPlanChanges));
-            settings.RecentPlanChanges.Clear();
+            var read = onDisk.Select(n => (string?)n).OfType<string>().ToList();
+            _seen = stamp;
+            if (read.SequenceEqual(settings.RecentPlans))
+                return false;
 
-            // This process's own values, not the merged file: a value the other instance changed
-            // would otherwise look like a change of this one at the next save, and be put back.
-            _baseline = current;
-            _cached = settings;
+            settings.RecentPlans.Clear();
+            settings.RecentPlans.AddRange(read);
+
+            // Seen now, so the next save does not take these for changes of its own.
+            var baseline = JsonNode.Parse(_baseline)!.AsObject();
+            baseline["recent_plans"] = JsonSerializer.SerializeToNode(read);
+            _baseline = baseline.ToJsonString(JsonOptions);
+            _baselinePlans = read;
+            return true;
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            // Best-effort persistence — don't crash the app
+            Debug.WriteLine($"AppSettings: failed to read the recent plans again: {ex.Message}");
+            return false;
         }
     }
+
+    /// <summary>The settings file's last write time and length, a link's from its target. Null
+    /// when there is no file to ask.</summary>
+    private static (DateTime, long)? FileStamp()
+    {
+        try
+        {
+            var file = new FileInfo(SettingsPath);
+            if (file.LinkTarget != null)
+                file = file.ResolveLinkTarget(returnFinalTarget: true) as FileInfo ?? file;
+            return file.Exists ? (file.LastWriteTimeUtc, file.Length) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The file whose open handle is the settings lock. It holds nothing and stays.</summary>
+    internal static string SaveLockPath => Path.Combine(SettingsDir, "appsettings.lock");
 
     /// <summary>
     /// Reads the settings file for <see cref="Save"/>, null when there is none to keep. Another
@@ -310,7 +619,9 @@ internal sealed class AppSettingsService
     /// What <see cref="Save"/> writes: <paramref name="onDisk"/> with this process's changes on
     /// it, or the whole of <paramref name="current"/> when there is nothing on disk to keep.
     /// </summary>
-    private static string ContentToWrite(JsonObject? onDisk, string current, RecentPlanChanges recent)
+    private static string ContentToWrite(
+        JsonObject? onDisk, string current, string? baseline, RecentPlanChanges recent,
+        IEqualityComparer<string> sameFile)
     {
         var mine = JsonNode.Parse(current)!.AsObject();
 
@@ -327,7 +638,7 @@ internal sealed class AppSettingsService
 
         MoveLegacyOpenTabs(onDisk);
 
-        var before = _baseline == null ? new JsonObject() : JsonNode.Parse(_baseline)!.AsObject();
+        var before = baseline == null ? new JsonObject() : JsonNode.Parse(baseline)!.AsObject();
         foreach (var name in mine.Select(p => p.Key).Union(before.Select(p => p.Key)).ToList())
         {
             if (name is not ("open_tabs" or "open_tab_names" or "recent_plans")
@@ -337,7 +648,7 @@ internal sealed class AppSettingsService
             }
         }
 
-        MergeRecentPlans(onDisk, mine["recent_plans"], before["recent_plans"], recent);
+        MergeRecentPlans(onDisk, mine["recent_plans"], before["recent_plans"], recent, sameFile);
 
         if (!SingleInstance.IsSecondaryInstance)
         {
@@ -357,6 +668,52 @@ internal sealed class AppSettingsService
         }
     }
 
+    /// <summary>Whether two recent plans are one file. Only tests set it.</summary>
+    internal static IEqualityComparer<string> SameFile { get; set; } = FilePaths.Comparer;
+
+    /// <summary>
+    /// Does the merge of <see cref="MergeRecentPlans"/> once before the save lock is taken, so that
+    /// <paramref name="sameFile"/> has its answers by then. Off Windows a comparison can list
+    /// folders, and a slow one would keep the lock from another copy. On Windows it only
+    /// compares text, and a read without the lock could stop another copy's write.
+    /// </summary>
+    private static void CompareRecentPlans(
+        string current, string? baseline, RecentPlanChanges changes, RememberedComparer sameFile)
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        try
+        {
+            if (ParseSettingsObject(File.ReadAllText(SettingsPath)) is { } onDisk)
+            {
+                MergeRecentPlans(onDisk, JsonNode.Parse(current)!["recent_plans"],
+                    baseline == null ? null : JsonNode.Parse(baseline)!["recent_plans"], changes, sameFile);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            // The save reads the file again and says what is wrong with it.
+        }
+    }
+
+    /// <summary>Asks <paramref name="inner"/> once for each pair.</summary>
+    private sealed class RememberedComparer(IEqualityComparer<string> inner) : IEqualityComparer<string>
+    {
+        private readonly Dictionary<(string?, string?), bool> _answers = new();
+
+        public bool Equals(string? x, string? y)
+        {
+            if (string.Equals(x, y, StringComparison.Ordinal))
+                return true;
+            if (!_answers.TryGetValue((x, y), out var same))
+                _answers[(x, y)] = _answers[(y, x)] = same = inner.Equals(x, y);
+            return same;
+        }
+
+        public int GetHashCode(string path) => inner.GetHashCode(path);
+    }
+
     /// <summary>
     /// Writes this process's changes to the recent plans onto the list on disk, which the other
     /// instance may have changed since (#957). What this one added or opened since its last load or
@@ -364,21 +721,21 @@ internal sealed class AppSettingsService
     /// on disk follows in its order. With no change of its own the list on disk is not touched.
     /// </summary>
     private static void MergeRecentPlans(
-        JsonObject onDisk, JsonNode? mine, JsonNode? before, RecentPlanChanges changes)
+        JsonObject onDisk, JsonNode? mine, JsonNode? before, RecentPlanChanges changes,
+        IEqualityComparer<string> sameFile)
     {
-        var ignoreCase = StringComparer.OrdinalIgnoreCase;
         var kept = Paths(mine);
         var was = Paths(before);
 
-        var first = kept.Where(p => changes.Opened.Contains(p) || !was.Contains(p, ignoreCase)).ToList();
+        var first = kept.Where(p => changes.Opened.Contains(p, sameFile) || !was.Contains(p, sameFile)).ToList();
         // An entry that fell off the end of the full list was not removed by the user.
-        var removed = was.Where(p => !kept.Contains(p, ignoreCase) && !changes.Trimmed.Contains(p)).ToList();
+        var removed = was.Where(p => !kept.Contains(p, sameFile) && !changes.Trimmed.Contains(p, sameFile)).ToList();
         if (first.Count == 0 && removed.Count == 0)
             return;
 
         var merged = first
-            .Concat(Paths(onDisk["recent_plans"]).Where(p => !removed.Contains(p, ignoreCase)))
-            .Distinct(ignoreCase)
+            .Concat(Paths(onDisk["recent_plans"]).Where(p => !removed.Contains(p, sameFile)))
+            .Distinct(sameFile)
             .Take(MaxRecentPlans);
         onDisk["recent_plans"] = new JsonArray(merged.Select(p => (JsonNode?)p).ToArray());
 
@@ -434,9 +791,9 @@ internal sealed class AppSettingsService
 
     /// <summary>
     /// If the old perfstudio_format_settings.json exists, migrate it into AppSettings
-    /// (when FormatOptions is not yet set) and delete the old file unconditionally.
-    /// Note: this intentionally calls <see cref="Save"/> inside <see cref="Load"/> as a
-    /// one-time migration step. If Save fails, the old file remains and migration retries
+    /// (when FormatOptions is not yet set) and delete the old file.
+    /// Note: this intentionally calls <see cref="TrySave"/> inside <see cref="Load"/> as a
+    /// one-time migration step. If it fails, the old file remains and migration retries
     /// on the next Load — acceptable because the window is small and self-healing.
     /// </summary>
     private static void MigrateFormatSettings(AppSettings settings)
@@ -452,8 +809,11 @@ internal sealed class AppSettingsService
                 var legacy = JsonSerializer.Deserialize<SqlFormatSettings>(json, JsonOptions);
                 if (legacy != null)
                 {
+                    // Before the save, so that a later clamp is not taken for the user's change.
+                    legacy.ClampNumbers();
                     settings.FormatOptions = legacy;
-                    Save(settings);
+                    if (!TrySave(settings, out _))
+                        return;
                 }
             }
 
@@ -468,15 +828,14 @@ internal sealed class AppSettingsService
 
     /// <summary>
     /// Adds a file path to the recent plans list (most recent first).
-    /// Deduplicates by full path (case-insensitive on Windows).
+    /// Deduplicates by file, see <see cref="FilePaths"/>.
     /// </summary>
     public static void AddRecentPlan(AppSettings settings, string filePath)
     {
         var fullPath = Path.GetFullPath(filePath);
 
         // Remove any existing entry for this path
-        settings.RecentPlans.RemoveAll(p =>
-            string.Equals(p, fullPath, StringComparison.OrdinalIgnoreCase));
+        settings.RecentPlans.RemoveAll(p => FilePaths.Comparer.Equals(p, fullPath));
 
         // Insert at the front
         settings.RecentPlans.Insert(0, fullPath);
@@ -499,15 +858,14 @@ internal sealed class AppSettingsService
     /// </summary>
     public static void RemoveRecentPlan(AppSettings settings, string filePath)
     {
-        settings.RecentPlans.RemoveAll(p =>
-            string.Equals(p, filePath, StringComparison.OrdinalIgnoreCase));
+        settings.RecentPlans.RemoveAll(p => FilePaths.Comparer.Equals(p, filePath));
     }
 
     /// <summary>How many of <see cref="DefaultTopDbColors"/> are the original ramp.</summary>
     private const int BaseTopDbColorCount = 8;
 
     /// <summary>
-    /// Default color palette for Multi QS Overview top databases, one for each database that
+    /// Default color palette for the Query Store Overview's top databases, one for each database that
     /// "Number of top databases" can name. The first eight are the validated colorblind-safe
     /// categorical ramp (dark surface), in fixed CVD order. The other twelve are picked to differ
     /// from those, from each other and from the grey of "Others" (#911); they are not all safe for
@@ -519,7 +877,7 @@ internal sealed class AppSettingsService
         "#9085E9", "#E66767", "#D55181", "#D95926",
         "#CCE442", "#7EEAFC", "#FCBAE4", "#00FC9C",
         "#FCD29C", "#0096A8", "#9C9C60", "#F06CEA",
-        "#5ABA30", "#96C0FC", "#FCAE9C", "#00D2BA",
+        "#5ABA30", "#96C0FC", "#B800FC", "#00D2BA",
     };
 
     /// <summary>
@@ -543,6 +901,19 @@ internal sealed class AppSettingsService
     }
 
     /// <summary>
+    /// The nineteenth default was a salmon that looked like the peach of the thirteenth (#920). A
+    /// saved list holds every default, so one that still has it there gets the colour that took its
+    /// place. The same colour in another slot was chosen, and stays.
+    /// </summary>
+    private static void ReplaceRetiredTopDbColor(List<string> colors)
+    {
+        const int slot = 18;
+        if (colors.Count > slot && string.Equals(colors[slot], "#FCAE9C", StringComparison.OrdinalIgnoreCase)
+            && !colors.Contains(DefaultTopDbColors[slot], StringComparer.OrdinalIgnoreCase))
+            colors[slot] = DefaultTopDbColors[slot];
+    }
+
+    /// <summary>
     /// The pre-dataviz default palette. Retained only so <see cref="Load"/> can
     /// detect an installation still on the old defaults and migrate it to
     /// <see cref="DefaultTopDbColors"/> without clobbering a user's custom colors.
@@ -556,15 +927,16 @@ internal sealed class AppSettingsService
 
 /// <summary>
 /// What adding recent plans did that the list itself does not show, kept for the next save's
-/// merge: see <see cref="AppSettingsService.Save"/>.
+/// merge: see <see cref="AppSettingsService.Save"/>. Two plain sets with no lock: the app uses
+/// them from the UI thread only.
 /// </summary>
 internal sealed class RecentPlanChanges
 {
     /// <summary>Added or opened again, so they go to the top of the list on disk.</summary>
-    public HashSet<string> Opened { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> Opened { get; } = new(FilePaths.Comparer);
 
     /// <summary>Fell off the end of the full list, which is not a removal by the user.</summary>
-    public HashSet<string> Trimmed { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> Trimmed { get; } = new(FilePaths.Comparer);
 
     public void Clear()
     {
@@ -581,18 +953,65 @@ internal sealed class AppSettings
     // ── App State ────────────────────────────────────────────────────
 
     [JsonPropertyName("recent_plans")]
-    public List<string> RecentPlans { get; set; } = new();
+    public List<string> RecentPlans
+    {
+        get => _recentPlans;
+        set => _recentPlans = value ?? new();
+    }
+
+    // The file can hold a null for any of the lists.
+    private List<string> _recentPlans = new();
 
     /// <summary>What <see cref="AppSettingsService.AddRecentPlan"/> did since the last save.</summary>
     [JsonIgnore]
     internal RecentPlanChanges RecentPlanChanges { get; set; } = new();
 
     /// <summary>
+    /// The defaults this object began as, as JSON, while it stands in for a settings file that
+    /// could not be read. Null for settings that came from the file.
+    /// </summary>
+    [JsonIgnore]
+    internal JsonObject? UnreadDefaults { get; set; }
+
+    /// <summary>
+    /// Raised once, when a stand-in for a file that could not be read has the file's settings. A
+    /// clone has listeners of its own and is not filled in with the original.
+    /// </summary>
+    internal event Action? ReadLate;
+
+    internal void TellReadLate()
+    {
+        var tell = ReadLate;
+        ReadLate = null;
+        tell?.Invoke();
+    }
+
+    /// <summary>
+    /// Makes these settings the user's own while the file cannot be read, also where they are the
+    /// default. For a reset, which otherwise looks like no change.
+    /// </summary>
+    /// <param name="properties">The names of the properties.</param>
+    internal void CountAsChanged(params string[] properties)
+    {
+        foreach (var property in properties)
+        {
+            UnreadDefaults?.Remove(
+                typeof(AppSettings).GetProperty(property)!.GetCustomAttribute<JsonPropertyNameAttribute>()!.Name);
+        }
+    }
+
+    /// <summary>
     /// Paths of the tabs that were open when the app last closed, reopened on the next start.
     /// Holds queries as well as plans, which is why it is no longer named for plans.
     /// </summary>
     [JsonPropertyName("open_tabs")]
-    public List<string> OpenTabs { get; set; } = new();
+    public List<string> OpenTabs
+    {
+        get => _openTabs;
+        set => _openTabs = value ?? new();
+    }
+
+    private List<string> _openTabs = new();
 
     /// <summary>
     /// The names the user gave tabs, keyed by their <see cref="OpenTabs"/> entry. A field of its
@@ -669,7 +1088,7 @@ internal sealed class AppSettings
     [JsonPropertyName("query_store_filter_panel_expanded")]
     public bool QueryStoreFilterPanelExpanded { get; set; }
 
-    // ── Multi QS Overview Settings ───────────────────────────────────
+    // ── Query Store Overview Settings ────────────────────────────────
 
     /// <summary>
     /// Number of top databases shown in the overview. Default 5, min 2, max 20.
@@ -681,7 +1100,13 @@ internal sealed class AppSettings
     /// Hex color codes for top databases in the overview chart.
     /// </summary>
     [JsonPropertyName("multi_qs_top_db_colors")]
-    public List<string> MultiQsTopDbColors { get; set; } = new(AppSettingsService.DefaultTopDbColors);
+    public List<string> MultiQsTopDbColors
+    {
+        get => _multiQsTopDbColors;
+        set => _multiQsTopDbColors = value ?? new(AppSettingsService.DefaultTopDbColors);
+    }
+
+    private List<string> _multiQsTopDbColors = new(AppSettingsService.DefaultTopDbColors);
 
     // ── Query History Settings ───────────────────────────────────────
 
@@ -708,6 +1133,8 @@ internal sealed class AppSettings
     internal AppSettings Clone()
     {
         var json = JsonSerializer.Serialize(this, AppSettingsService.CloneOptions);
-        return JsonSerializer.Deserialize<AppSettings>(json, AppSettingsService.CloneOptions) ?? new AppSettings();
+        var clone = JsonSerializer.Deserialize<AppSettings>(json, AppSettingsService.CloneOptions) ?? new AppSettings();
+        clone.UnreadDefaults = UnreadDefaults?.DeepClone().AsObject();
+        return clone;
     }
 }

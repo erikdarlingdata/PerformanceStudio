@@ -35,6 +35,7 @@
     <Compile Include="..\PlanViewer.Core\Services\PlanAnalyzer.Detection.cs" Link="Core\Services\PlanAnalyzer.Detection.cs" />
     <Compile Include="..\PlanViewer.Core\Services\PlanAnalyzer.Timing.cs" Link="Core\Services\PlanAnalyzer.Timing.cs" />
     <Compile Include="..\PlanViewer.Core\Services\PlanAnalyzer.Helpers.cs" Link="Core\Services\PlanAnalyzer.Helpers.cs" />
+    <Compile Include="..\PlanViewer.Core\Services\FiniteNumber.cs" Link="Core\Services\FiniteNumber.cs" />
     <Compile Include="..\PlanViewer.Core\Services\RowEstimateHelper.cs" Link="Core\Services\RowEstimateHelper.cs" />
     <Compile Include="..\PlanViewer.Core\Services\OperatorCostNote.cs" Link="Core\Services\OperatorCostNote.cs" />
     <Compile Include="..\PlanViewer.Core\Services\PlanRowAccuracy.cs" Link="Core\Services\PlanRowAccuracy.cs" />
@@ -43,6 +44,8 @@
     <Compile Include="..\PlanViewer.Core\Services\WaitStatsConfig.cs" Link="Core\Services\WaitStatsConfig.cs" />
     <Compile Include="..\PlanViewer.Core\Services\PlanIconMapper.cs" Link="Core\Services\PlanIconMapper.cs" />
     <Compile Include="..\PlanViewer.Core\Services\PlanLayoutEngine.cs" Link="Core\Services\PlanLayoutEngine.cs" />
+    <Compile Include="..\PlanViewer.Core\Services\SqlBatchSplitter.cs" Link="Core\Services\SqlBatchSplitter.cs" />
+    <Compile Include="..\PlanViewer.Core\Services\TextCut.cs" Link="Core\Services\TextCut.cs" />
     <Compile Include="..\PlanViewer.Core\Services\TimeDisplayHelper.cs" Link="Core\Services\TimeDisplayHelper.cs" />
     <Compile Include="..\PlanViewer.Core\Services\ParameterSubstitution.cs" Link="Core\Services\ParameterSubstitution.cs" />
     <Compile Include="..\PlanViewer.Core\Output\AnalysisResult.cs" Link="Core\Output\AnalysisResult.cs" />

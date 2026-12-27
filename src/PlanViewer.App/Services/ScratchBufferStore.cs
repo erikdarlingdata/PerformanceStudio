@@ -2,12 +2,24 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace PlanViewer.App.Services;
 
 /// <summary>
-/// The on-disk half of scratch buffer persistence (#496): one file per never-saved query tab
-/// under <see cref="AppSettingsService.ScratchDirectory"/>, named by the tab's stable buffer
+/// The file a buffer's edits were made to, and the hash of that file as the tab last loaded or
+/// saved it (#925). Kept in a second small file beside the buffer, so that the buffer itself
+/// holds the SQL and nothing else.
+/// </summary>
+internal sealed record FileOrigin(
+    [property: JsonPropertyName("path")] string Path,
+    [property: JsonPropertyName("sha256")] string? Sha256);
+
+/// <summary>
+/// The on-disk half of scratch buffer persistence (#496): one file per query tab with text that
+/// is in no file, under <see cref="AppSettingsService.ScratchDirectory"/>, named by the tab's stable buffer
 /// id, plus the <c>scratch:&lt;guid&gt;</c> entry format that puts those tabs on the same
 /// ordered <c>open_tabs</c> list the file-backed tabs use (#495).
 ///
@@ -22,6 +34,10 @@ namespace PlanViewer.App.Services;
 /// platform — so old builds skip these entries silently, exactly as they skip a file that
 /// was deleted. A new build reading an old list sees only plain paths and behaves exactly
 /// as before. No version field, no migration.</para>
+///
+/// <para><b>Unsaved edits to a file (#925)</b> use the same entry and the same buffer, plus
+/// <see cref="FileOrigin"/> in a file of its own. A release before #925 reads only the buffer,
+/// so it opens the edits as a never-saved tab and leaves the file alone.</para>
 ///
 /// <para><b>Privacy.</b> Scratch SQL can hold literals — names, ids, whatever the user was
 /// querying for. These buffers land in the user's local profile beside the settings file,
@@ -45,20 +61,34 @@ internal static class ScratchBufferStore
     private const string BufferExtension = ".sql";
 
     /// <summary>
-    /// What a buffer's marker file adds to the buffer's name. The marker's time is when a start
-    /// first found the buffer unreferenced, which is where its grace period starts.
+    /// What a buffer's marker file adds to the buffer's name. The marker says why no start opens
+    /// the buffer by itself: <see cref="SeenMark"/>, <see cref="OpeningMark"/> or
+    /// <see cref="NotOpenedMark"/>, and the hash of the text it is about. An empty one is
+    /// from an earlier release, which hid the buffer without showing it, and counts as none.
     /// </summary>
     private const string OrphanMarkerExtension = ".orphaned";
 
     /// <summary>
-    /// Present while a start is opening buffers that no list names (see
-    /// <see cref="TryBeginUnlistedRestore"/>).
+    /// The user has seen this text: a start opened a copy of it, or it was discarded and could not
+    /// be deleted. The marker's time is where the grace period starts.
     /// </summary>
-    private const string UnlistedRestoreFlagName = "restoring.flag";
+    internal const string SeenMark = "seen";
 
     /// <summary>
-    /// How long an unreferenced buffer survives the startup sweep, counted from the first start
-    /// that found it unreferenced. Three days spans a long weekend of not reopening Studio after
+    /// A start is opening this buffer. Left behind, it took the app down: it is not opened by
+    /// itself again, and as nobody has seen it, it is not deleted either.
+    /// </summary>
+    internal const string OpeningMark = "opening";
+
+    /// <summary>An <see cref="OpeningMark"/> the user was told about. The file is not opened or deleted either.</summary>
+    internal const string NotOpenedMark = "not-opened";
+
+    /// <summary>What the <see cref="FileOrigin"/> file of a buffer adds to the buffer's name.</summary>
+    private const string OriginExtension = ".origin";
+
+    /// <summary>
+    /// How long an unreferenced buffer survives the startup sweep, counted from when the user was
+    /// shown its text. Three days spans a long weekend of not reopening Studio after
     /// a crash — see the grace-period comment in <see cref="SweepAllExcept"/>. Internal so the
     /// sweep tests can backdate past it instead of hardcoding a sibling value that drifts.
     /// </summary>
@@ -88,18 +118,167 @@ internal static class ScratchBufferStore
     /// <summary>Where the marker of an unreferenced buffer lives, beside the buffer.</summary>
     internal static string OrphanMarkerPathFor(Guid id) => BufferPathFor(id) + OrphanMarkerExtension;
 
+    /// <summary>Where the <see cref="FileOrigin"/> of a buffer of file edits lives.</summary>
+    internal static string OriginPathFor(Guid id) => BufferPathFor(id) + OriginExtension;
+
     /// <summary>
     /// Every buffer in the scratch directory, oldest write first. For a start that does not know
-    /// the saved tab list and so opens them all (#813).
+    /// the saved tab list, and for the ones a list does not name (#813).
     /// </summary>
-    internal static List<Guid> ListBuffers()
+    internal static List<Guid> ListBuffers() => ListIds(AppSettingsService.ScratchDirectory, BufferExtension);
+
+    /// <summary>
+    /// The mark of a kept file, null when it has none or the file has other text than the mark was
+    /// made for. The hash in the mark says that. A mark without one counts until the file is
+    /// written again.
+    /// </summary>
+    private static string? ReadMark(string file)
+    {
+        var marker = file + OrphanMarkerExtension;
+        if (!File.Exists(marker))
+            return null;
+
+        var parts = File.ReadAllText(marker).Split(' ');
+        var isForThisText = parts.Length > 1
+            ? parts[1] == HashOf(file)
+            : File.GetLastWriteTimeUtc(marker) >= File.GetLastWriteTimeUtc(file);
+        return isForThisText ? parts[0] : null;
+    }
+
+    /// <param name="shown">The file with the text the mark is about, when that is a copy.</param>
+    private static void WriteMark(string file, string mark, string? shown = null)
+    {
+        string? hash = null;
+        try
+        {
+            hash = HashOf(shown ?? file);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // In use. The times decide then.
+        }
+
+        var marker = file + OrphanMarkerExtension;
+        File.WriteAllText(marker, hash == null ? mark : $"{mark} {hash}");
+
+        // The file's time is later than now when the clock was set back.
+        var written = File.GetLastWriteTimeUtc(file);
+        if (written > File.GetLastWriteTimeUtc(marker))
+            File.SetLastWriteTimeUtc(marker, written);
+    }
+
+    private static string HashOf(string file)
+    {
+        using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        return Convert.ToHexString(SHA256.HashData(stream));
+    }
+
+    /// <summary>
+    /// Whether an earlier start never finished opening this file and the user has not been told.
+    /// True once for each file.
+    /// </summary>
+    internal static bool TakeUnfinishedOpening(string file)
+    {
+        try
+        {
+            if (ReadMark(file) != OpeningMark)
+                return false;
+
+            WriteMark(file, NotOpenedMark);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false; // The next start tells.
+        }
+    }
+
+    /// <summary>Whether the user has yet to see a kept file, so that a start should open it.</summary>
+    internal static bool IsUnseen(string file)
+    {
+        try
+        {
+            return ReadMark(file) is not (SeenMark or OpeningMark or NotOpenedMark);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false; // A later start asks again, and the sweep leaves it alone too.
+        }
+    }
+
+    /// <summary>
+    /// Copies a kept file that no list names, with its origin, so that a start can open the copy
+    /// (#1048). A copy, because the file can belong to another running copy of the app: two
+    /// Windows sessions of one user share this folder and not the single-instance slot. The copy
+    /// is marked as being opened and the original as seen. False, with nothing changed, when that
+    /// cannot be done now.
+    /// </summary>
+    internal static bool TryCopyToOpen(string file, string copy)
+    {
+        try
+        {
+            File.Copy(file, copy);
+            if (File.Exists(file + OriginExtension))
+                File.Copy(file + OriginExtension, copy + OriginExtension);
+            WriteMark(copy, OpeningMark);
+            WriteMark(file, SeenMark, shown: copy);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            DeleteKept(copy);
+            return false;
+        }
+    }
+
+    /// <summary>Takes the mark of <see cref="TryCopyToOpen"/> off a copy that did open.</summary>
+    internal static void EndOpening(string copy)
+    {
+        try
+        {
+            File.Delete(copy + OrphanMarkerExtension);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The sweep removes it once the copy is on the list.
+        }
+    }
+
+    /// <summary>
+    /// Deletes a kept file the user has answered for. One that cannot be deleted now is marked as
+    /// seen, so that the next start does not open it again.
+    /// </summary>
+    internal static void DeleteKept(string file)
+    {
+        try
+        {
+            File.Delete(file);
+            File.Delete(file + OriginExtension);
+            File.Delete(file + OrphanMarkerExtension);
+        }
+        catch
+        {
+            try
+            {
+                if (File.Exists(file))
+                    WriteMark(file, SeenMark);
+            }
+            catch
+            {
+                // Best-effort, as every write of kept content is.
+            }
+        }
+    }
+
+    /// <summary>The ids of the <c>&lt;guid&gt;<paramref name="extension"/></c> files in a folder, oldest write first.</summary>
+    internal static List<Guid> ListIds(string directory, string extension)
     {
         var found = new List<(Guid Id, DateTime Written)>();
         try
         {
-            foreach (var file in new DirectoryInfo(AppSettingsService.ScratchDirectory).EnumerateFiles())
+            foreach (var file in new DirectoryInfo(directory).EnumerateFiles())
             {
-                if (file.Extension.Equals(BufferExtension, StringComparison.OrdinalIgnoreCase)
+                if (file.Extension.Equals(extension, StringComparison.OrdinalIgnoreCase)
                     && Guid.TryParseExact(Path.GetFileNameWithoutExtension(file.Name), "N", out var id))
                 {
                     found.Add((id, file.LastWriteTimeUtc));
@@ -115,52 +294,99 @@ internal static class ScratchBufferStore
     }
 
     /// <summary>
-    /// The crash-loop guard for opening unlisted buffers. A listed buffer is off the saved list
-    /// before it is read, but these are found on disk, and with a settings file that stays locked
-    /// nothing records that they were tried. False when an earlier start began this and never
-    /// finished, so that one buffer that takes the app down does so once.
-    /// </summary>
-    internal static bool TryBeginUnlistedRestore()
-    {
-        var flag = Path.Combine(AppSettingsService.ScratchDirectory, UnlistedRestoreFlagName);
-        try
-        {
-            if (File.Exists(flag))
-                return false;
-
-            if (Directory.Exists(AppSettingsService.ScratchDirectory))
-                File.WriteAllBytes(flag, []);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // No flag, no guard. Opening the buffers still matters more.
-        }
-
-        return true;
-    }
-
-    /// <summary>Removes the flag of <see cref="TryBeginUnlistedRestore"/>, if it is there.</summary>
-    internal static void EndUnlistedRestore()
-    {
-        try
-        {
-            File.Delete(Path.Combine(AppSettingsService.ScratchDirectory, UnlistedRestoreFlagName));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Nothing to remove, or stuck: the sweep collects it by age.
-        }
-    }
-
-    /// <summary>
     /// Writes a buffer's content. Atomic for the same reason every other write in this app's
     /// profile is (#495): the buffer may be the only copy of the user's typing, and a crash
     /// mid-write must leave the previous content rather than a truncated file.
     /// </summary>
     internal static void Write(Guid id, string text)
     {
-        Directory.CreateDirectory(AppSettingsService.ScratchDirectory);
-        AtomicFile.WriteAllText(BufferPathFor(id), text);
+        EnsurePrivateDirectory(AppSettingsService.ScratchDirectory);
+        AtomicFile.WriteAllText(BufferPathFor(id), text, ownerOnly: true);
+    }
+
+    /// <summary>Writes which file a buffer's edits belong to.</summary>
+    internal static void WriteOrigin(Guid id, FileOrigin origin)
+    {
+        EnsurePrivateDirectory(AppSettingsService.ScratchDirectory);
+        AtomicFile.WriteAllText(OriginPathFor(id), JsonSerializer.Serialize(origin), ownerOnly: true);
+    }
+
+    /// <summary>The file a buffer's edits belong to, or null for a never-saved tab's buffer.</summary>
+    internal static FileOrigin? ReadOrigin(Guid id) => ReadOrigin(id, out _);
+
+    /// <param name="unreadable">
+    /// True when the origin file is there and could not be read now. A damaged one is not: it
+    /// reads the same every time.
+    /// </param>
+    internal static FileOrigin? ReadOrigin(Guid id, out bool unreadable)
+    {
+        unreadable = false;
+        var path = OriginPathFor(id);
+        try
+        {
+            if (!File.Exists(path))
+                return null;
+
+            var origin = JsonSerializer.Deserialize<FileOrigin>(File.ReadAllText(path));
+            /* A relative path would open whatever the working directory holds under that name.
+               Any extension is allowed: Open Query and Save As both take all files. */
+            return origin?.Path is { } file && Path.IsPathFullyQualified(file) ? origin : null;
+        }
+        catch (JsonException)
+        {
+            // Without it the buffer opens as a never-saved tab, so the text is still there.
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            unreadable = File.Exists(path);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Cuts a buffer loose from its file, best-effort: from here it is a never-saved tab's.
+    /// False when the file may still be there, so that the next write of the buffer tries again.
+    /// </summary>
+    internal static bool TryDeleteOrigin(Guid id)
+    {
+        try
+        {
+            File.Delete(OriginPathFor(id));
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Creates a folder for the user's own text. On Windows it sits in the user's profile, which
+    /// only that user can read. Elsewhere the home folder can be open to other accounts, so the
+    /// folder is set to 0700.
+    /// </summary>
+    internal static void EnsurePrivateDirectory(string directory)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Directory.CreateDirectory(directory);
+            return;
+        }
+
+        const UnixFileMode ownerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+        Directory.CreateDirectory(directory, ownerOnly);
+
+        try
+        {
+            // A folder an earlier release made keeps its old mode until it is set here.
+            if (File.GetUnixFileMode(directory) != ownerOnly)
+                File.SetUnixFileMode(directory, ownerOnly);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Some mounted file systems refuse the change. Keeping the text matters more.
+        }
     }
 
     /// <summary>
@@ -168,18 +394,7 @@ internal static class ScratchBufferStore
     /// user (<see cref="AppSettingsService.Save"/> sets that precedent); a buffer that
     /// cannot be deleted right now is unreferenced garbage the startup sweep collects later.
     /// </summary>
-    internal static void TryDelete(Guid id)
-    {
-        try
-        {
-            File.Delete(BufferPathFor(id));
-            File.Delete(OrphanMarkerPathFor(id));
-        }
-        catch
-        {
-            // Best-effort — see doc comment.
-        }
-    }
+    internal static void TryDelete(Guid id) => DeleteKept(BufferPathFor(id));
 
     /// <summary>
     /// Clears the scratch directory of what nothing refers to any more. Run once at startup,
@@ -194,10 +409,25 @@ internal static class ScratchBufferStore
     /// </summary>
     internal static void SweepAllExcept(IReadOnlyCollection<Guid> referenced)
     {
+        Sweep(AppSettingsService.ScratchDirectory, BufferExtension, referenced);
+
+        foreach (var file in new[] { AppSettingsService.SettingsFilePath, SettingsFile.Path, ConnectionStore.ConfigFilePath })
+            AtomicFile.DeleteStranded(file);
+    }
+
+    /// <summary>
+    /// <see cref="SweepAllExcept"/> for any folder of <c>&lt;guid&gt;<paramref name="extension"/></c>
+    /// files. The kept pasted plans are swept by the same rules (#925).
+    /// </summary>
+    internal static void Sweep(string directory, string extension, IReadOnlyCollection<Guid> referenced)
+    {
         string[] files;
         try
         {
-            files = Directory.GetFiles(AppSettingsService.ScratchDirectory);
+            files = Directory.GetFiles(directory);
+
+            // A folder an earlier release made keeps its old mode until it is set, so set it at each start.
+            EnsurePrivateDirectory(directory);
         }
         catch
         {
@@ -207,19 +437,14 @@ internal static class ScratchBufferStore
         }
 
         var keep = referenced
-            .Select(id => id.ToString("N") + BufferExtension)
+            .Select(id => id.ToString("N") + extension)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        /* Grace period (#496 review, #813): an unreferenced buffer is USUALLY debris, but two
-           crash shapes make one innocent — a buffer written moments before a crash in the
-           buffer-then-list gap, and every bystander stranded when a mid-restore crash left the
-           poison-cleared list empty. A buffer is deleted only after it has stayed unreferenced
-           for the whole grace period, which turns "the sweep destroyed never-chosen content"
-           into "an orphan lingered a few days as a recognizable .sql a person can still recover
-           by hand" — the reason buffers carry that extension. The period starts when a start
-           first sees the buffer unreferenced, not at its last write: a buffer untouched for a
-           week can be an open tab that was lost a moment ago. Chosen deletions (Don't Save,
-           Save) delete directly and never come through here. */
+        /* An unreferenced buffer can hold text that was lost a moment ago: a crash came between
+           the buffer and the list, or the list could not be saved (#496, #813, #1048). So a buffer
+           is deleted only when it is marked as seen, and then only after the grace period. The
+           start that finds any other one opens it. Chosen deletions (Don't Save, Save) delete
+           directly and never come through here. */
         var cutoff = DateTime.UtcNow - OrphanGracePeriod;
 
         foreach (var file in files)
@@ -239,7 +464,13 @@ internal static class ScratchBufferStore
                 {
                     continue;
                 }
-                else if (name.EndsWith(BufferExtension, StringComparison.OrdinalIgnoreCase))
+                else if (name.EndsWith(OriginExtension, StringComparison.OrdinalIgnoreCase))
+                {
+                    // It goes with its buffer. Alone, it is what a crash left before the buffer was written.
+                    if (!File.Exists(file[..^OriginExtension.Length]) && File.GetLastWriteTimeUtc(file) < cutoff)
+                        File.Delete(file);
+                }
+                else if (name.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
                 {
                     SweepOrphanBuffer(file, cutoff);
                 }
@@ -257,25 +488,18 @@ internal static class ScratchBufferStore
     }
 
     /// <summary>
-    /// Starts the clock on an unreferenced buffer, or deletes it and its marker once the clock
-    /// has run out.
+    /// Deletes an unreferenced buffer and its marker once the user has seen it and the grace
+    /// period is over.
     /// </summary>
     private static void SweepOrphanBuffer(string buffer, DateTime cutoff)
     {
         var marker = buffer + OrphanMarkerExtension;
 
-        // A buffer written after its marker was in use since, so that marker's time is stale.
-        if (!File.Exists(marker) || File.GetLastWriteTimeUtc(marker) < File.GetLastWriteTimeUtc(buffer))
-        {
-            File.WriteAllBytes(marker, []);
-            File.SetLastWriteTimeUtc(marker, DateTime.UtcNow);
-            return;
-        }
-
-        if (File.GetLastWriteTimeUtc(marker) >= cutoff)
+        if (ReadMark(buffer) != SeenMark || File.GetLastWriteTimeUtc(marker) >= cutoff)
             return;
 
         File.Delete(buffer);
+        File.Delete(buffer + OriginExtension);
         File.Delete(marker);
     }
 }

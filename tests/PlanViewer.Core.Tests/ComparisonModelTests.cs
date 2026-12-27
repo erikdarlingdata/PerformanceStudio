@@ -306,6 +306,20 @@ public class ComparisonModelTests
         Assert.Equal("no change", metric.DeltaLabel);
     }
 
+    [Fact]
+    public void InfoFindingsHaveTheirOwnRow_AndAreNotCountedAsWarnings()
+    {
+        var informed = Statement(warnings: 1);
+        informed.Warnings.Add(new() { Type = "Note", Severity = "Info", Message = "x" });
+
+        var result = Compare(Plan(Statement(warnings: 1)), Plan(informed));
+
+        Assert.Equal("1", Metric(result, "Warnings").DisplayB);
+        Assert.Equal("no change", Metric(result, "Warnings").DeltaLabel);
+        Assert.Equal("0", Metric(result, "Info findings").DisplayA);
+        Assert.Equal("1", Metric(result, "Info findings").DisplayB);
+    }
+
     [Theory]
     [InlineData(1, 2)]
     [InlineData(2, 2)]
@@ -493,19 +507,19 @@ public class ComparisonModelTests
         var estimated = Plan(Statement());
 
         var forward = Assert.Single(Compare(actual, estimated).Statements.Single().Waits);
-        Assert.Equal("not measured", forward.DisplayB);
+        Assert.Equal("not recorded", forward.DisplayB);
         Assert.Null(forward.WaitTimeMsB);
         Assert.Null(forward.DeltaLabel);
         Assert.Null(forward.DeltaPercent);
         Assert.Equal(ComparisonDirection.Neutral, forward.Direction);
 
         var reversed = Assert.Single(Compare(estimated, actual).Statements.Single().Waits);
-        Assert.Equal("not measured", reversed.DisplayA);
+        Assert.Equal("not recorded", reversed.DisplayA);
         Assert.Null(reversed.DeltaLabel);
         Assert.Equal(ComparisonDirection.Neutral, reversed.Direction);
 
-        Assert.Contains("Plan B: not measured", ComparisonFormatter.Compare(actual, estimated, "A", "B"));
-        Assert.Contains("Plan A: not measured", ComparisonFormatter.Compare(estimated, actual, "A", "B"));
+        Assert.Contains("Plan B: not recorded", ComparisonFormatter.Compare(actual, estimated, "A", "B"));
+        Assert.Contains("Plan A: not recorded", ComparisonFormatter.Compare(estimated, actual, "A", "B"));
     }
 
     [Fact]
@@ -529,7 +543,7 @@ public class ComparisonModelTests
 
         var wait = Assert.Single(Compare(newer, older).Statements.Single().Waits);
 
-        Assert.Equal("not measured", wait.DisplayB);
+        Assert.Equal("not recorded", wait.DisplayB);
         Assert.Null(wait.DeltaLabel);
         Assert.Equal(ComparisonDirection.Neutral, wait.Direction);
     }
@@ -554,11 +568,11 @@ public class ComparisonModelTests
 
         var forward = Assert.Single(Compare(newer, other).Statements.Single().Waits);
         Assert.Equal(records ? "eliminated" : null, forward.DeltaLabel);
-        Assert.Equal(records, forward.DisplayB != "not measured");
+        Assert.Equal(records, forward.DisplayB != "not recorded");
 
         var reversed = Assert.Single(Compare(other, newer).Statements.Single().Waits);
         Assert.Equal(records ? "new" : null, reversed.DeltaLabel);
-        Assert.Equal(records, reversed.DisplayA != "not measured");
+        Assert.Equal(records, reversed.DisplayA != "not recorded");
     }
 
     [Theory]
@@ -580,7 +594,7 @@ public class ComparisonModelTests
         var waits = Compare(newer, other).Statements.Single().Waits;
         var parallelism = waits.Single(w => w.WaitType == "CXPACKET");
         Assert.Equal(records ? "eliminated" : null, parallelism.DeltaLabel);
-        Assert.Equal(records, parallelism.DisplayB != "not measured");
+        Assert.Equal(records, parallelism.DisplayB != "not recorded");
         Assert.Equal(records ? ComparisonDirection.Better : ComparisonDirection.Neutral, parallelism.Direction);
 
         // Only the types the build leaves out are unknown: the others are still compared.

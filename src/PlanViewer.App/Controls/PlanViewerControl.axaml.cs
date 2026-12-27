@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Shapes;
 using Avalonia.Input;
@@ -50,6 +51,9 @@ public class StatementRow
     public string ElapsedDisplay => HasTimes ? MetricFormatter.FormatDuration(ElapsedMs) : "";
     public string UdfDisplay => UdfMs > 0 ? MetricFormatter.FormatDuration(UdfMs) : "";
     public string CostDisplay => EstCost > 0 ? MetricFormatter.FormatCost(EstCost) : "";
+    // A count of none is an empty cell, so the statements that have findings stand out. It still sorts as 0.
+    public string CriticalDisplay => Critical > 0 ? Critical.ToString() : "";
+    public string WarningsDisplay => Warnings > 0 ? Warnings.ToString() : "";
 }
 
 public partial class PlanViewerControl : UserControl
@@ -70,6 +74,16 @@ public partial class PlanViewerControl : UserControl
     /// </summary>
     public string? SourceFilePath { get; set; }
 
+    /// <summary>The id a pasted plan is kept under across a restart (#925), or null when it is not kept.</summary>
+    internal Guid? PastedPlanId { get; set; }
+
+    /// <summary>The write of the kept copy, for a plan pasted in this run. Null for one a restore opened.</summary>
+    internal System.Threading.Tasks.Task<bool>? PastedPlanWrite { get; set; }
+
+    /// <summary>Whether the kept copy is on disk. The session list names the plan only then.</summary>
+    internal bool IsPastedPlanOnDisk =>
+        PastedPlanWrite is not { } write || (write.IsCompletedSuccessfully && write.Result);
+
     // Node selection
     private Border? _selectedNodeBorder;
     private IBrush? _selectedNodeOriginalBorder;
@@ -78,14 +92,19 @@ public partial class PlanViewerControl : UserControl
     // Border -> PlanNode mapping (replaces WPF Tag pattern)
     private readonly Dictionary<Border, PlanNode> _nodeBorderMap = new();
 
+    /// <summary>The box drawn for each operator of the statement on screen. For tests.</summary>
+    internal IReadOnlyDictionary<Border, PlanNode> NodeBorders => _nodeBorderMap;
+
     // Brushes
     private static readonly SolidColorBrush SelectionBrush = new(Color.FromRgb(0x4F, 0xA3, 0xFF));
     private static readonly SolidColorBrush TooltipBgBrush = new(Color.FromRgb(0x1A, 0x1D, 0x23));
     private static readonly SolidColorBrush TooltipBorderBrush = new(Color.FromRgb(0x3A, 0x3D, 0x45));
     private static readonly SolidColorBrush TooltipFgBrush = new(Color.FromRgb(0xE4, 0xE6, 0xEB));
     private static readonly SolidColorBrush EdgeBrush = new(Color.FromRgb(0x6B, 0x72, 0x80));
-    private static readonly SolidColorBrush SectionHeaderBrush = new(Color.FromRgb(0x4F, 0xA3, 0xFF));
-    private static readonly SolidColorBrush PropSeparatorBrush = new(Color.FromRgb(0x2A, 0x2D, 0x35));
+    private static readonly SolidColorBrush SectionHeaderBrush =
+        Services.AdviceContentBuilder.FromTheme("SectionHeaderBrush", "#4FA3FF");
+    private static readonly SolidColorBrush PropSeparatorBrush =
+        Services.AdviceContentBuilder.FromTheme("DividerBrush", "#2A2D35");
     private static readonly SolidColorBrush OrangeRedBrush = new(Colors.OrangeRed);
     private static readonly SolidColorBrush OrangeBrush = new(Colors.Orange);
     private static readonly SolidColorBrush MinimapExpensiveNodeBgBrush = new(Color.FromArgb(0x60, 0xE5, 0x73, 0x73));
@@ -114,6 +133,8 @@ public partial class PlanViewerControl : UserControl
     // The width the Statements panel asks for: 640 px as it opens, then the width its splitter left it at, from a drag or
     // from the arrow keys. The width it is given can be narrower (FitSidePanels).
     private double _statementsWidth = PlanPanelLayout.DefaultStatementsWidth;
+    // Whether that width was set with the splitter. One that was not narrows further beside the Properties panel.
+    private bool _statementsWidthChosen;
     // The width the last fit gave the Statements column. A column that is not that wide was moved by its splitter.
     private double _statementsFittedWidth = PlanPanelLayout.DefaultStatementsWidth;
     private bool _fittingSidePanels;
@@ -152,9 +173,13 @@ public partial class PlanViewerControl : UserControl
 
     // Pan state
     private bool _isPanning;
+    private IPointer? _panPointer;
     private Point _panStart;
     private double _panStartOffsetX;
     private double _panStartOffsetY;
+
+    /// <summary>Whether a press on the empty part of the plan is dragging it about.</summary>
+    internal bool IsPanning => _isPanning;
 
     /* Minimap state. The default is a corner overlay, not a window: at the old 400x400 it
        covered roughly a quarter of the canvas on a laptop and read as something you had to
@@ -234,7 +259,8 @@ public partial class PlanViewerControl : UserControl
     /// Bounds the insights grid's width: the strip's width, so in a wide window the star columns share it
     /// and the Wait Stats rows ellipsize as their column allows; or, when the strip is narrower than that,
     /// the two content-sized columns (Server Context and Runtime Summary, each capped at 360 px) plus the
-    /// star columns' minimums, so the grid keeps its minimums and the strip scrolls to the rest.
+    /// star columns' minimums, so the grid keeps its minimums and the strip scrolls to the rest. A hidden
+    /// card's column has no width and no minimum (ArrangeInsightCards), so only the shown cards count.
     /// </summary>
     private void BoundInsightsGridToStrip()
     {
@@ -253,6 +279,9 @@ public partial class PlanViewerControl : UserControl
             InsightsGrid.Width = width;
     }
 
+    /// <summary>What a screen reader calls the plan.</summary>
+    internal const string ScreenReaderName = "Query plan";
+
     public PlanViewerControl()
     {
         InitializeComponent();
@@ -265,6 +294,8 @@ public partial class PlanViewerControl : UserControl
             if (_insightsFitPending && e.NewSize.Height > 0)
                 ApplyInsightsFit(e.NewSize.Height);
         };
+        // The minimap is drawn to its canvas's size: when it first gets one, and as a drag resizes it.
+        MinimapCanvas.SizeChanged += (_, _) => RenderMinimap();
         InsightsExpander.PropertyChanged += (_, e) =>
         {
             if (e.Property == Expander.IsExpandedProperty && !_applyingInsightsFit)
@@ -313,6 +344,7 @@ public partial class PlanViewerControl : UserControl
         /* A click anywhere on the plan leaves the focus in it, so the keys reach what holds it
            (#952). Tab does not stop on the plan itself. */
         Focusable = true;
+        AutomationProperties.SetName(this, ScreenReaderName);
         KeyboardNavigation.SetIsTabStop(this, false);
 
         // Use Tunnel routing so Ctrl+wheel zoom fires before ScrollViewer consumes the event
@@ -321,6 +353,11 @@ public partial class PlanViewerControl : UserControl
         PlanScrollViewer.AddHandler(PointerPressedEvent, PlanScrollViewer_PointerPressed, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         PlanScrollViewer.AddHandler(PointerMovedEvent, PlanScrollViewer_PointerMoved, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         PlanScrollViewer.AddHandler(PointerReleasedEvent, PlanScrollViewer_PointerReleased, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        // Capture can go away without a release (alt-tab mid-drag, a touch cancel), as for the minimap below.
+        PlanScrollViewer.PointerCaptureLost += (_, e) =>
+        {
+            if (_isPanning && e.Pointer == _panPointer) EndPan();
+        };
         PlanScrollViewer.ScrollChanged += (_, _) => UpdateMinimapViewportBox();
 
         // Resolve ColumnDefinitions from the named 5-column layout Grid.
@@ -392,6 +429,7 @@ public partial class PlanViewerControl : UserControl
             && (plan.IsShowPlanXml || plan.RawXml.Length > PlanXml.MaxCharacters);
         SavePlanButton.IsEnabled = drawn || heldUndrawn;
         MinimapToggleButton.IsEnabled = drawn;
+        PlanShown?.Invoke();
     }
 
     /// <summary>
@@ -402,7 +440,8 @@ public partial class PlanViewerControl : UserControl
     /// from then on. A click on the splitter, a drag against the canvas minimum and a cancelled drag leave the column as
     /// it was, so they change nothing. A viewer too narrow for both panels at their minimums shows one, the one opened
     /// last, and closes the other; the panel closed that way comes back when the viewer is wide enough for both again, or
-    /// when the other panel closes. Before the first layout pass there is no width to fit to; the pass that gives one fits
+    /// when the other panel closes. A panel still at the width it opened with also narrows beside the Properties panel, to
+    /// leave the canvas <see cref="PlanPanelLayout.CanvasWidthBesideProperties"/> px. Before the first layout pass there is no width to fit to; the pass that gives one fits
     /// the panels.
     /// </summary>
     private void FitSidePanels()
@@ -416,7 +455,10 @@ public partial class PlanViewerControl : UserControl
 
         // Less than a pixel of difference is the layout's rounding of the fitted width, not a move of the splitter.
         if (statementsOpen && _statementsColumn.Width.IsAbsolute && Math.Abs(_statementsColumn.Width.Value - _statementsFittedWidth) >= 1)
+        {
             _statementsWidth = _statementsColumn.Width.Value;
+            _statementsWidthChosen = true;
+        }
 
         var propertiesWidth = Math.Clamp(_propertiesPanelWidth, MinPropertiesWidth, MaxPropertiesWidth);
         var holdsBoth = PlanPanelLayout.HoldsBoth(viewerWidth, _statementsWidth, propertiesWidth, MinPropertiesWidth, PropertiesSplitterWidth);
@@ -453,7 +495,8 @@ public partial class PlanViewerControl : UserControl
             statementsOpen ? _statementsWidth : null,
             propertiesOpen ? propertiesWidth : null,
             MinPropertiesWidth,
-            PropertiesSplitterWidth);
+            PropertiesSplitterWidth,
+            propertiesOpen && !_statementsWidthChosen ? PlanPanelLayout.CanvasWidthBesideProperties : PlanPanelLayout.MinCanvasWidth);
 
         _fittingSidePanels = true;
         try
@@ -491,10 +534,25 @@ public partial class PlanViewerControl : UserControl
     /// </summary>
     public string? LastLoadError { get; private set; }
 
+    /// <summary>What a request for advice on a plan that did not load is told.</summary>
+    internal const string NoAdviceText = "This plan could not be loaded, so there is no advice for it.";
+
+    /// <summary>
+    /// <see cref="CurrentPlan"/> when the last load succeeded. A failed load keeps its XML in
+    /// <see cref="RawXml"/>, but its empty plan is nothing to advise on or compare.
+    /// </summary>
+    public ParsedPlan? LoadedPlan => LastLoadError == null ? _currentPlan : null;
+
     /// <summary>
     /// Exposes the query text associated with this plan (if any).
     /// </summary>
     public string? QueryText => _queryText;
+
+    /// <summary>
+    /// The text that a Run Repro sent for this plan, with its note and values, set before <see cref="LoadPlan"/>.
+    /// Null for a plan that came another way.
+    /// </summary>
+    internal PlanQueryText? RunText { get; set; }
 
     /// <summary>
     /// Server metadata for advice generation and Plan Insights display.
@@ -520,7 +578,7 @@ public partial class PlanViewerControl : UserControl
     /// (or a History control opened from one) rather than the session's toolbar — null for every
     /// other plan tab, whose database is in <see cref="Origin"/>. A grid's picker is
     /// independent of the toolbar's, so a plan pulled from one can be sitting on a different
-    /// database than DatabaseBox shows (E1). Copy Repro names this database first; Get Actual Plan
+    /// database than DatabaseBox shows (E1). Copy Repro names this database first; Run Repro
     /// runs on <see cref="Origin"/>, and reads this only for a tab without one. Set once, in
     /// QuerySessionControl.AddPlanTab, from the grid's <c>Database</c> at the moment the plan was
     /// opened — not kept in sync with the grid afterward, the same way <see cref="ConnectionString"/>
@@ -538,6 +596,26 @@ public partial class PlanViewerControl : UserControl
     /// The database a run from a plan tab of its own ran in. Such a tab has no <see cref="Origin"/>.
     /// </summary>
     internal string? RunDatabase { get; set; }
+
+    /// <summary>The database this plan is known to have been captured in, or null, as for a file.</summary>
+    internal string? CapturedDatabase => SourceDatabase ?? Origin?.Database ?? RunDatabase;
+
+    /// <summary>
+    /// The server a plan was captured on by a run with no session, which has no
+    /// <see cref="Origin"/>. It stays when the tab's toolbar moves to another server.
+    /// </summary>
+    internal string? RunServer { get; set; }
+
+    /// <summary>The id this tab's plan has for the MCP tools.</summary>
+    internal string McpSessionId => _mcpSessionId;
+
+    /// <summary>
+    /// Whether the server this plan was captured on cannot <c>USE</c> another database. False for
+    /// a plan from no server.
+    /// </summary>
+    internal bool CapturedOnAzureSqlDatabase =>
+        (Origin?.Connection.ServerName ?? RunServer) is { } server
+        && AzureSql.IsAzureSqlDatabase(Metadata?.EngineEdition, server);
 
     /// <summary>
     /// The name the Compare Plans picker shows for this tab. The tabs belong to the UI thread and MCP
@@ -733,26 +811,23 @@ public partial class PlanViewerControl : UserControl
     /// </summary>
     internal bool IsInOpenWindow => this.FindLogicalAncestorOfType<Window>() is { IsVisible: true };
 
+    /// <summary>Raised when the tab or detached window that holds the plan has been closed.</summary>
+    internal event Action? ClosedForGood;
+
+    /// <summary>Raised when another plan or statement is shown, or none.</summary>
+    internal event Action? PlanShown;
+
+    /// <summary>Raised when the viewer is given a plan, so also when a changed file is loaded over the one it had.</summary>
+    internal event Action? PlanLoaded;
+
     /// <summary>
-    /// Selects each tab that holds the viewer, the window's and a query session's inside it, and
-    /// activates the window, out of the taskbar if it is minimized (#932). The logical tree,
-    /// because an unselected tab's content has no visual parent.
+    /// <see cref="Clear"/> for a plan whose tab is closing, and word of it to what is still open
+    /// about the plan. Clear alone is also the first half of a reload, where the tab stays.
     /// </summary>
-    private void BringForward()
+    internal void ReleaseOnClose()
     {
-        foreach (var tab in this.GetLogicalAncestors().OfType<TabItem>().Reverse().ToList())
-        {
-            if (tab.Parent is TabControl strip)
-                strip.SelectedItem = tab;
-        }
-
-        if (this.FindLogicalAncestorOfType<Window>() is { } window)
-        {
-            if (window.WindowState == WindowState.Minimized)
-                window.WindowState = WindowState.Normal;
-
-            window.Activate();
-        }
+        Clear();
+        ClosedForGood?.Invoke();
     }
 
     /// <summary>
@@ -778,7 +853,7 @@ public partial class PlanViewerControl : UserControl
             return;
 
         // The plan may be behind another tab or window.
-        BringForward();
+        Helpers.DetachedWindowHelper.BringContentForward(this);
 
         // Select the node (highlights it and shows properties)
         SelectNode(targetBorder, targetNode);
@@ -804,6 +879,8 @@ public partial class PlanViewerControl : UserControl
         _queryText = queryText;
         LastLoadError = null;
         RunMessageBanner.IsVisible = false;
+        // Before the plan is read: one that turns out empty has replaced the old one as well.
+        PlanLoaded?.Invoke();
 
         // Query text stored for copy/repro but no longer shown in a
         // separate expander — it's already visible in the Statements grid.
@@ -872,7 +949,7 @@ public partial class PlanViewerControl : UserControl
         if (allStatements.Count == 0)
         {
             LastLoadError = "The plan parsed but contains no statements to display.";
-            ShowEmptyState("No Plan Loaded", null);
+            ShowEmptyState("Couldn't Load Plan", LastLoadError);
             return false;
         }
 
@@ -893,8 +970,8 @@ public partial class PlanViewerControl : UserControl
         foreach (var entry in everyStatement)
         {
             var s = entry.Statement;
-            // Suppressed findings (#651) do not count, matching the analysis summary.
-            warningCount += s.PlanWarnings.Count(w => !w.IsSuppressed);
+            // Suppressed findings (#651) and info findings (#929) do not count, matching the analysis summary.
+            warningCount += s.PlanWarnings.Count(w => !w.IsSuppressed && w.Severity != PlanWarningSeverity.Info);
             criticalCount += s.PlanWarnings.Count(w => !w.IsSuppressed && w.Severity == PlanWarningSeverity.Critical);
             if (s.RootNode != null)
                 CountNodeWarnings(s.RootNode, ref warningCount, ref criticalCount);
@@ -914,8 +991,11 @@ public partial class PlanViewerControl : UserControl
             Source = PlanSource,
             ConnectionInfo = fromServer ? Origin?.Connection.ServerName ?? PlanConnection?.ServerName : null,
             OriginDatabase = fromServer ? Origin?.Database ?? RunDatabase : null,
+            CapturedOnAzureSqlDatabase = fromServer ? () => CapturedOnAzureSqlDatabase : null,
+            ServerFacts = () => Metadata,
             Plan = _currentPlan,
             QueryText = queryText,
+            RunText = RunText,
             DatabaseName = SourceDatabase,
             StatementCount = everyStatement.Count,
             HasActualStats = PlanStatements.HasActualStats(everyStatement.Select(e => e.Statement)),
@@ -952,7 +1032,7 @@ public partial class PlanViewerControl : UserControl
 
     /// <summary>
     /// Shows a message over the plan about the run that captured it: a failure after some plans
-    /// came back (red), or a transaction that was rolled back.
+    /// came back (red), or a transaction the script left open.
     /// </summary>
     internal void ShowRunMessage(string message, bool isError)
     {

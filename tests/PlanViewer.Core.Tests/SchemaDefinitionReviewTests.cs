@@ -17,7 +17,7 @@ public class SchemaDefinitionReviewTests
     private static readonly TableName T = new(null, "dbo", "t");
 
     private static readonly string[] Features =
-        ["graph", "retention", "ledger", "vector", "vector_base", "edge_constraints", "xml_compression", "sequential_key", "store_order"];
+        ["graph", "retention", "ledger", "dropped_ledger", "vector", "vector_base", "edge_constraints", "xml_compression", "sequential_key", "store_order"];
 
     private static Dictionary<string, object?> Found(
         string type, string typeDesc = "USER_TABLE", bool before2016 = false, string? definition = null)

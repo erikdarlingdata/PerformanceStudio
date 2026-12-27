@@ -46,22 +46,27 @@ public static class ResultMapper
            summary counted the EXEC and nothing else, so a procedure carrying dozens of statement
            plans reported total_statements 1 and max_estimated_cost 0. */
         var statements = new List<PlanStatement>();
-        foreach (var stmt in PlanStatements.EnumerateAll(plan))
+        var modulePaths = new List<string?>();
+        foreach (var entry in PlanStatements.EnumerateAllWithContainer(plan))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            statements.Add(stmt);
+            statements.Add(entry.Statement);
+            modulePaths.Add(entry.ContainerPath);
         }
 
         /* #502 follow-up: the plan's own copy of the statement stops at SQL Server's 4,000-character
-           showplan cap, and every advice surface — Advice for Humans, Advice for Robots, the MCP
+           showplan cap, and every advice surface — Human Advice, Robot Advice, the MCP
            tools — reads its statement text from this mapping, so this is where the query the session
            actually ran goes back in. */
         var recoveredFullText = RecoveredStatementText(statements, capturedQueryText);
 
-        foreach (var stmt in statements)
+        for (var i = 0; i < statements.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            result.Statements.Add(MapStatement(stmt, recoveredFullText, cancellationToken));
+            var mapped = MapStatement(statements[i], recoveredFullText, cancellationToken);
+            mapped.ModulePath = modulePaths[i];
+            mapped.ParentObjectId = statements[i].ParentObjectId;
+            result.Statements.Add(mapped);
         }
 
         result.Summary = BuildSummary(result, PlanStatements.HasActualStats(statements), cancellationToken);
@@ -75,15 +80,24 @@ public static class ResultMapper
                 ProductLevel = metadata.ProductLevel,
                 Edition = metadata.Edition,
                 IsAzure = metadata.IsAzure,
+                EngineEdition = metadata.IsAzure ? metadata.EngineEdition : null,
                 CpuCount = metadata.CpuCount,
                 PhysicalMemoryMB = metadata.PhysicalMemoryMB,
                 HardwareNote = metadata.HardwareUnavailable ? ServerMetadata.NotReadNote : null,
-                MaxDop = metadata.MaxDop,
-                CostThresholdForParallelism = metadata.CostThresholdForParallelism,
-                MaxServerMemoryMB = metadata.MaxServerMemoryMB
+                MaxDop = metadata.SettingsUnavailable ? null : metadata.MaxDop,
+                CostThresholdForParallelism =
+                    metadata.SettingsUnavailable ? null : metadata.CostThresholdForParallelism,
+                MaxServerMemoryMB = metadata.SettingsUnavailable ? null : metadata.MaxServerMemoryMB,
+                SettingsNote = metadata.SettingsUnavailable ? ServerMetadata.NotReadNote : null
             };
 
-            if (metadata.Database != null)
+            if (metadata.Database is { Unavailable: true } unread)
+            {
+                result.ServerContext.DatabaseNote = ServerMetadata.NotAvailableNote;
+                result.ServerContext.NonDefaultScopedConfigs = ScopedConfigs(unread);
+                result.ServerContext.ScopedConfigsNote = unread.ScopedConfigsUnavailable ? ServerMetadata.NotReadNote : null;
+            }
+            else if (metadata.Database != null)
             {
                 var dbm = metadata.Database;
                 result.ServerContext.Database = new DatabaseContextResult
@@ -97,18 +111,9 @@ public static class ResultMapper
                     AutoUpdateStats = dbm.IsAutoUpdateStatsOn,
                     AutoUpdateStatsAsync = dbm.IsAutoUpdateStatsAsyncOn,
                     ParameterizationForced = dbm.IsParameterizationForced,
-                    ScopedConfigsNote = dbm.ScopedConfigsUnavailable ? ServerMetadata.NotReadNote : null
+                    ScopedConfigsNote = dbm.ScopedConfigsUnavailable ? ServerMetadata.NotReadNote : null,
+                    NonDefaultScopedConfigs = ScopedConfigs(dbm)
                 };
-
-                foreach (var sc in dbm.NonDefaultScopedConfigs)
-                {
-                    result.ServerContext.Database.NonDefaultScopedConfigs.Add(new ScopedConfigResult
-                    {
-                        Name = sc.Name,
-                        Value = sc.Value,
-                        ValueForSecondary = sc.ValueForSecondary
-                    });
-                }
             }
         }
 
@@ -125,6 +130,8 @@ public static class ResultMapper
     /// belongs to which row, and a confidently wrong query is worse than a short one. And only when
     /// the captured text holds the plan's short copy: an actual plan of EXEC dbo.p can be just the
     /// one statement inside the procedure, and the caller's EXEC is not it.</para>
+    ///
+    /// <para>A text of one batch comes without its GO line, which is no part of the statement.</para>
     /// </summary>
     /// <param name="statements">Every statement of the plan, procedure and function bodies included.</param>
     /// <param name="capturedQueryText">The text the plan was captured from, when there is one.</param>
@@ -133,8 +140,13 @@ public static class ResultMapper
             && statements[0].IsTextTruncated
             && !string.IsNullOrEmpty(capturedQueryText)
             && HoldsStatement(capturedQueryText, statements[0])
-                ? capturedQueryText
+                ? WithoutGoLine(capturedQueryText)
                 : null;
+
+    private static string WithoutGoLine(string captured) =>
+        SqlBatchSplitter.GoLines(captured).Count > 0 && SqlBatchSplitter.Split(captured) is [var batch]
+            ? batch.Text
+            : captured;
 
     /// <summary>
     /// <paramref name="sourceText"/> with the parameter values put back, except for a name the text
@@ -233,6 +245,32 @@ public static class ResultMapper
         return names;
     }
 
+    /// <summary>
+    /// Whether the operator reads or writes a table or index, and so has read counters in every plan
+    /// that records them, run or not. A join or an aggregate does not always have them.
+    /// </summary>
+    private static bool ReadsData(PlanNode node) =>
+        DataOperators.Contains(node.PhysicalOp)
+        || node.PhysicalOp.StartsWith("Key Lookup", StringComparison.OrdinalIgnoreCase)
+        || node.PhysicalOp.StartsWith("RID Lookup", StringComparison.OrdinalIgnoreCase)
+        // A system function, such as a DMV or OPENJSON, has no counters and names no database.
+        || (node.PhysicalOp.Equals("Table-valued function", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrEmpty(node.DatabaseName));
+
+    private static readonly HashSet<string> DataOperators = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Table Scan", "Index Scan", "Index Seek", "Clustered Index Scan", "Clustered Index Seek",
+        "Columnstore Index Scan",
+        "Table Insert", "Table Update", "Table Delete", "Table Merge",
+        "Index Insert", "Index Update", "Index Delete",
+        "Clustered Index Insert", "Clustered Index Update", "Clustered Index Delete", "Clustered Index Merge"
+    };
+
+    private static List<ScopedConfigResult> ScopedConfigs(DatabaseMetadata database) =>
+        database.NonDefaultScopedConfigs
+            .Select(sc => new ScopedConfigResult { Name = sc.Name, Value = sc.Value, ValueForSecondary = sc.ValueForSecondary })
+            .ToList();
+
     private static StatementResult MapStatement(
         PlanStatement stmt,
         string? recoveredFullText,
@@ -288,6 +326,7 @@ public static class ResultMapper
                 GrantedKB = stmt.MemoryGrant.GrantedMemoryKB,
                 MaxUsedKB = stmt.MemoryGrant.MaxUsedMemoryKB,
                 GrantWaitMs = stmt.MemoryGrant.GrantWaitTimeMs,
+                GrantWaitNotRecorded = !stmt.MemoryGrant.HasGrantWaitTime && stmt.MemoryGrant.GrantedMemoryKB > 0,
                 FeedbackAdjusted = stmt.MemoryGrant.IsMemoryGrantFeedbackAdjusted,
                 EstimatedAvailableMemoryGrantKB = stmt.HardwareProperties?.EstimatedAvailableMemoryGrant ?? 0,
                 DesiredKB = stmt.MemoryGrant.EstimatedDesiredMemoryKB,
@@ -309,6 +348,7 @@ public static class ResultMapper
             {
                 CpuTimeMs = stmt.QueryTimeStats.CpuTimeMs,
                 ElapsedTimeMs = stmt.QueryTimeStats.ElapsedTimeMs,
+                WaitedMs = BenefitScorer.WaitedMs(stmt),
                 ExternalWaitMs = externalWaitMs
             };
         }
@@ -336,6 +376,9 @@ public static class ResultMapper
         }
 
         // Parameters — flag potential sniffing issues
+        var (hintText, hintsAreWhole) = ParameterSubstitution.HintText(stmt, recoveredFullText);
+        var givenUnknown = PlanAnalyzer.GivenUnknownByHint(PlanAnalyzer.WithQueryStoreHint(stmt, hintText));
+        var canBeSniffed = ParameterSubstitution.CanBeSniffed(hintText);
         foreach (var p in stmt.Parameters)
         {
             var pr = new ParameterResult
@@ -343,15 +386,15 @@ public static class ResultMapper
                 Name = p.Name,
                 DataType = p.DataType,
                 CompiledValue = p.CompiledValue,
-                RuntimeValue = p.RuntimeValue
+                RuntimeValue = p.RuntimeValue,
+                OptimizeForUnknown = p.CompiledValue == null && givenUnknown(p.Name)
             };
 
-            // Sniffing flag: compiled and runtime values both present but differ
-            if (!string.IsNullOrEmpty(p.CompiledValue) &&
-                !string.IsNullOrEmpty(p.RuntimeValue) &&
-                p.CompiledValue != p.RuntimeValue)
+            // Sniffing flag: compiled and runtime values both present but differ, and no hint gave the compiled one
+            if (p.RuntimeDiffers && canBeSniffed(p.Name))
             {
                 pr.SniffingIssue = true;
+                pr.SniffingDoubt = ParameterSubstitution.SniffingDoubt(stmt, p.Name, hintsAreWhole);
             }
 
             result.Parameters.Add(pr);
@@ -395,7 +438,7 @@ public static class ResultMapper
                 Database = mi.Database,
                 SchemaName = mi.Schema,
                 BareTable = mi.Table,
-                Table = $"{mi.Database}.{mi.Schema}.{mi.Table}",
+                Table = mi.FullTableName,
                 Impact = mi.Impact,
                 EqualityColumns = mi.EqualityColumns.ToList(),
                 InequalityColumns = mi.InequalityColumns.ToList(),
@@ -478,7 +521,9 @@ public static class ResultMapper
                 Statistic = item.StatisticsName,
                 ModificationCount = item.ModificationCount,
                 TableRows = tableRows,
-                ModifiedPercent = tableRows is > 0 ? Math.Round(item.ModificationCount * 100.0 / tableRows.Value, 1) : null,
+                ModifiedPercent = tableRows is > 0
+                    ? FiniteNumber.Clamp(Math.Round(item.ModificationCount * 100.0 / tableRows.Value, 1))
+                    : null,
                 StaleAtCompile = tableRows == null ? null : item.ModificationCount > AutoUpdateThreshold(tableRows.Value),
                 LastUpdate = item.LastUpdate,
                 SamplingPercent = item.SamplingPercent
@@ -594,6 +639,12 @@ public static class ResultMapper
             result.OwnCpuMs = PlanAnalyzer.GetOperatorOwnCpuMs(node);
             result.ActualLogicalReads = node.ActualLogicalReads;
             result.ActualPhysicalReads = node.ActualPhysicalReads;
+            result.ActualReadAheads = node.ActualReadAheads;
+            result.ActualLobLogicalReads = node.ActualLobLogicalReads;
+            result.ActualLobPhysicalReads = node.ActualLobPhysicalReads;
+            result.ActualLobReadAheads = node.ActualLobReadAheads;
+            if (ReadsData(node))
+                result.ReadsNotRecorded = ReadCounters.All & ~node.RecordedReads;
         }
 
         // Operator warnings
@@ -637,10 +688,14 @@ public static class ResultMapper
         // Suppressed findings (#651) stay in the output but do not count toward the totals.
         var activeWarnings = allWarnings.Where(w => !w.IsSuppressed).ToList();
 
+        /* Info findings are counted apart from critical and warning findings, as the plan viewer counts them (#929). */
+        var infoCount = activeWarnings.Count(w => w.Severity == "Info");
+
         return new AnalysisSummary
         {
             TotalStatements = result.Statements.Count,
-            TotalWarnings = activeWarnings.Count,
+            TotalWarnings = activeWarnings.Count - infoCount,
+            InfoFindings = infoCount,
             CriticalWarnings = activeWarnings.Count(w => w.Severity == "Critical"),
             SuppressedWarnings = allWarnings.Count - activeWarnings.Count,
             MissingIndexes = result.Statements.Sum(s => s.MissingIndexes.Count),

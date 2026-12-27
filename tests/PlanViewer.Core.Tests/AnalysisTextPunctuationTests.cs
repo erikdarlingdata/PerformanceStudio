@@ -69,7 +69,7 @@ public class AnalysisTextPunctuationTests
     [InlineData("key_lookup_plan.sqlplan", "Key Lookup", "SQL Server found rows via a nonclustered index")]
     [InlineData("spill_plan.sqlplan", "Sort Spill", "threads. Granted:")]
     [InlineData("row-count-spool-slow.sqlplan", "Hash Spill", "threads. Granted:")]
-    [InlineData("exchange_spill_plan.sqlplan", "Exchange Spill", "writes to TempDB. The parallel exchange")]
+    [InlineData("exchange_spill_plan.sqlplan", "Exchange Spill", "writes to TempDB. The buffers between parallel threads")]
     public void WarningText_ReadsWithPlainPunctuation(string fixture, string warningType, string expected)
     {
         var warnings = PlanTestHelper.WarningsOfType(PlanTestHelper.LoadAndAnalyze(fixture), warningType);
@@ -123,11 +123,11 @@ public class AnalysisTextPunctuationTests
         var localVariables = Export("local_variable_plan.sqlplan");
         Assert.Contains("title=\"Legacy rule: predates the benefit-scoring framework\"", localVariables, StringComparison.Ordinal);
 
-        // rid_lookup_plan has no runtime information, so the export renders the wait-stats card's estimated-plan line.
+        // rid_lookup_plan has no runtime information, so the export renders the predicted runtime card.
         var estimated = Export("rid_lookup_plan.sqlplan");
-        Assert.Contains("Estimated plan: no wait stats", estimated, StringComparison.Ordinal);
+        Assert.Contains("<h3>Predicted Runtime</h3>", estimated, StringComparison.Ordinal);
 
-        // The page <title> is a "Plan Analysis — source" label and keeps its separator; everything after it is prose.
+        // The page <title> is a "Plan Analysis: source" label; everything after it is prose.
         foreach (var html in new[] { keyLookup, localVariables, estimated })
         {
             var titleEnd = html.IndexOf("</title>", StringComparison.Ordinal);
@@ -141,9 +141,16 @@ public class AnalysisTextPunctuationTests
     {
         HeadlessUi.Run(() =>
         {
-            // optimize_for_unknown_plan has no parameter list and one @variable in its text.
-            var localVariables = Annotations(Show(Load(FixtureXml("optimize_for_unknown_plan.sqlplan"))));
-            Assert.Contains("Local variables detected (@rep): values not captured in plan XML", localVariables);
+            // optimize_for_unknown_plan has no parameter list and one @variable in its text, under the hint.
+            var unknown = FixtureXml("optimize_for_unknown_plan.sqlplan");
+            Assert.Contains(
+                "OPTIMIZE FOR UNKNOWN on @rep: optimizer used average density estimates instead of a sniffed value",
+                Annotations(Show(Load(unknown))));
+
+            const string hint = " OPTION (OPTIMIZE FOR UNKNOWN)";
+            Assert.Contains(hint, unknown, StringComparison.Ordinal);
+            var localVariables = Annotations(Show(Load(unknown.Replace(hint, ""))));
+            Assert.Contains("The plan has no compiled values for these parameters or local variables: @rep", localVariables);
 
             /* The other annotations need a parameter list in a particular state, which no committed fixture is in.
                Each variant below is convert_implicit_parameter_side_plan with one thing changed: its one parameter
@@ -158,11 +165,11 @@ public class AnalysisTextPunctuationTests
             var sniffed = Show(Load(xml.Replace(values, " ParameterCompiledValue=\"(1)\" ParameterRuntimeValue=\"(2)\"")));
             var tooltips = ParametersContent(sniffed).GetLogicalDescendants().OfType<TextBlock>()
                 .Select(ToolTip.GetTip).OfType<string>().ToList();
-            Assert.Contains("Runtime value differs from compiled: possible parameter sniffing", tooltips);
+            Assert.Contains("(2)\nRuntime value differs from compiled: possible parameter sniffing", tooltips);
 
-            // No compiled values at all, and no hint in the text: the plan was captured without them.
+            // No compiled values at all, and no hint in the text. Forced parameterization made @0.
             var notCaptured = Annotations(Show(Load(xml.Replace(values, ""))));
-            Assert.Contains("Parameter values not captured in the plan: no compiled values, so the values the optimizer sniffed are not known", notCaptured);
+            Assert.Contains("The plan has no compiled values for these parameters: @0", notCaptured);
 
             // No compiled values and OPTION (RECOMPILE) in the text.
             var recompile = Annotations(Show(Load(xml.Replace(values, "")
@@ -184,14 +191,10 @@ public class AnalysisTextPunctuationTests
     }
 
     [Fact]
-    public void RuntimeSummaryEmptyText_AndTheEmptyPlanError_ReadWithAColon()
+    public void TheEmptyPlanError_ReadsWithAColon()
     {
         HeadlessUi.Run(() =>
         {
-            var viewer = Show(Load(FixtureXml("key_lookup_plan.sqlplan")));
-            var empty = viewer.GetLogicalDescendants().OfType<TextBlock>().First(t => t.Name == "RuntimeSummaryEmpty");
-            Assert.Equal("Estimated plan: no runtime stats", empty.Text);
-
             var blank = new PlanViewerControl();
             Assert.False(blank.LoadPlan("   ", "empty.sqlplan"));
             Assert.Equal("The plan is empty: this source has no stored query plan XML.", blank.LastLoadError);
@@ -211,7 +214,7 @@ public class AnalysisTextPunctuationTests
             Assert.NotEmpty(waitTips);
             Assert.All(waitTips, t => Assert.Matches(@"^\S+: [A-Za-z/ ]+ wait$", t));
             var header = waits.GetLogicalDescendants().OfType<TextBlock>().First(t => t.Name == "WaitStatsHeader");
-            Assert.StartsWith("Wait Stats — ", header.Text, StringComparison.Ordinal);
+            Assert.StartsWith("Wait Stats (", header.Text, StringComparison.Ordinal);
 
             // A scored operator warning: its benefit reads as a clause on the node tooltip and on the Properties header.
             var (fixture, scored) = ScoredNode();

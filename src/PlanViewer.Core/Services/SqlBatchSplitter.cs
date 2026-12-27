@@ -42,7 +42,7 @@ public sealed record SqlBatch(
             {
                 var trimmed = line.Trim();
                 if (trimmed.Length == 0) continue;
-                return trimmed.Length <= 80 ? trimmed : trimmed[..80] + "...";
+                return trimmed.Length <= 80 ? trimmed : TextCut.Head(trimmed, 80) + "...";
             }
             return "";
         }
@@ -61,6 +61,11 @@ public sealed record SqlBatch(
 public static class SqlBatchSplitter
 {
     private enum Mode { Normal, LineComment, BlockComment, SingleQuote, DoubleQuote, Bracket }
+
+    private enum TokenKind { Word, QuotedName, Other, Go }
+
+    /* A piece of the script outside comments. Repeat is the count of a GO line. */
+    private readonly record struct Token(TokenKind Kind, int Start, int End, int Repeat = 1);
 
     public static IReadOnlyList<SqlBatch> Split(string? script) => Split(script, keepSkipped: false);
 
@@ -81,8 +86,57 @@ public static class SqlBatchSplitter
         return goLines;
     }
 
+    /// <summary>
+    /// The database that the last USE before <paramref name="offset"/> names, unquoted, or null
+    /// when there is none. A USE in a GO 0 block counts only inside that block, because the block
+    /// never runs. A USE in a branch (IF, WHILE, TRY) counts, though the run may not reach it.
+    /// </summary>
+    internal static string? DatabaseInUseAt(string script, int offset)
+    {
+        var tokens = new List<Token>();
+        Split(script, keepSkipped: false, tokens: tokens);
+
+        string? database = null, atBatchStart = null;
+        for (var i = 0; i < tokens.Count && tokens[i].End <= offset; i++)
+        {
+            var token = tokens[i];
+            if (token.Kind == TokenKind.Go)
+            {
+                if (token.Repeat < 1) database = atBatchStart;
+                else atBatchStart = database;
+                continue;
+            }
+
+            /* USE is a reserved word. Away from the start of a statement it is only in a hint list,
+               OPTION (USE HINT(...)) or OPTION (RECOMPILE, USE PLAN N'...'), or in a dotted name. */
+            if (token.Kind == TokenKind.Word
+                && script.AsSpan(token.Start, token.End - token.Start).Equals("USE", StringComparison.OrdinalIgnoreCase)
+                && !(i > 0 && tokens[i - 1].Kind == TokenKind.Other && script[tokens[i - 1].Start] is '(' or ',' or '.')
+                && i + 1 < tokens.Count && tokens[i + 1].End <= offset
+                && DatabaseName(script, tokens[i + 1]) is { } name)
+            {
+                database = name;
+            }
+        }
+        return database;
+    }
+
+    private static string? DatabaseName(string script, Token token)
+    {
+        var text = script[token.Start..token.End];
+        return token.Kind switch
+        {
+            TokenKind.Word when char.IsLetter(text[0]) || text[0] == '_' => text,
+            TokenKind.QuotedName when text.Length > 2 =>
+                text[0] == '[' ? text[1..^1].Replace("]]", "]") : text[1..^1].Replace("\"\"", "\""),
+            _ => null
+        };
+    }
+
+    private static bool IsWordCharacter(char c) => char.IsLetterOrDigit(c) || c is '_' or '@' or '#' or '$';
+
     private static IReadOnlyList<SqlBatch> Split(string? script, bool keepSkipped,
-        List<(int Start, int End, int Repeat)>? goLines = null)
+        List<(int Start, int End, int Repeat)>? goLines = null, List<Token>? tokens = null)
     {
         var batches = new List<SqlBatch>();
         if (string.IsNullOrEmpty(script)) return batches;
@@ -93,6 +147,7 @@ public static class SqlBatchSplitter
         var batchStartLine = 1;
         var line = 1;
         var atLineStart = true;
+        var quoteStart = 0;
         var i = 0;
 
         while (i < script.Length)
@@ -104,6 +159,7 @@ public static class SqlBatchSplitter
                 {
                     var next = SkipLineBreak(script, lineEnd);
                     goLines?.Add((i, lineEnd, repeat));
+                    tokens?.Add(new Token(TokenKind.Go, i, lineEnd, repeat));
                     Add(batches, script, batchStart, i, next, repeat, batchStartLine, keepSkipped);
                     if (next > lineEnd) line++;
                     batchStart = next;
@@ -136,6 +192,21 @@ public static class SqlBatchSplitter
                     if (c == '\'') mode = Mode.SingleQuote;
                     else if (c == '"') mode = Mode.DoubleQuote;
                     else if (c == '[') mode = Mode.Bracket;
+
+                    if (mode != Mode.Normal)
+                    {
+                        quoteStart = i;
+                    }
+                    else if (IsWordCharacter(c))
+                    {
+                        var wordStart = i;
+                        while (i + 1 < script.Length && IsWordCharacter(script[i + 1])) i++;
+                        tokens?.Add(new Token(TokenKind.Word, wordStart, i + 1));
+                    }
+                    else if (!char.IsWhiteSpace(c))
+                    {
+                        tokens?.Add(new Token(TokenKind.Other, i, i + 1));
+                    }
                     break;
                 case Mode.BlockComment:
                     if (c == '/' && peek == '*') { blockDepth++; i += 2; continue; }
@@ -148,15 +219,17 @@ public static class SqlBatchSplitter
                     }
                     break;
                 case Mode.SingleQuote:
-                    /* A doubled quote is an escaped quote: leaving and re-entering the
-                       string on consecutive characters gives the same result. */
-                    if (c == '\'') mode = Mode.Normal;
-                    break;
                 case Mode.DoubleQuote:
-                    if (c == '"') mode = Mode.Normal;
-                    break;
                 case Mode.Bracket:
-                    if (c == ']') mode = Mode.Normal;
+                    var close = mode switch { Mode.SingleQuote => '\'', Mode.DoubleQuote => '"', _ => ']' };
+                    if (c == close)
+                    {
+                        /* A doubled closing character is an escaped one: the text goes on. */
+                        if (peek == close) { i += 2; continue; }
+                        tokens?.Add(new Token(
+                            mode == Mode.SingleQuote ? TokenKind.Other : TokenKind.QuotedName, quoteStart, i + 1));
+                        mode = Mode.Normal;
+                    }
                     break;
             }
             i++;

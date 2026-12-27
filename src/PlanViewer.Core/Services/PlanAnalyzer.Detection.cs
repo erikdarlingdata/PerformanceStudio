@@ -51,10 +51,11 @@ public static partial class PlanAnalyzer
     /// <summary>
     /// True when a node scans or modifies a table variable rather than a real table. The scan's
     /// Object element renders a table variable's name as "[@tv]", where a real table always has a
-    /// schema: "[db].[dbo].[t]" — so the leading @ alone tells them apart.
+    /// schema: "[db].[dbo].[t]". A schema's name can start with @ too, so it takes both.
     /// </summary>
-    private static bool IsTableVariable(PlanNode node) =>
-        !string.IsNullOrEmpty(node.ObjectName) && node.ObjectName.StartsWith("@");
+    internal static bool IsTableVariable(PlanNode node) =>
+        string.IsNullOrEmpty(node.SchemaName)
+        && !string.IsNullOrEmpty(node.ObjectName) && node.ObjectName.StartsWith('@');
 
     /* #440: collects the operators it found, because this walk already knows exactly which ones
        touched a table variable and used to throw that away. Two lists rather than one, since the
@@ -88,6 +89,8 @@ public static partial class PlanAnalyzer
     /// and a nearby Nested Loops Anti Semi Join has an IS NULL residual predicate.
     /// Checks ancestors and their children (siblings of ancestors) since the IS NULL
     /// predicate may be on a sibling Anti Semi Join rather than a direct parent.
+    /// When the outer key is NOT NULL there is no such join, and the only IS NULL test is on the
+    /// subquery's column, below the spool: see <see cref="SpoolChecksNotInColumn"/>.
     /// </summary>
     private static bool HasNotInPattern(PlanNode spoolNode, PlanStatement stmt)
     {
@@ -114,7 +117,100 @@ public static partial class PlanAnalyzer
             parent = parent.Parent;
         }
 
+        return SpoolChecksNotInColumn(spoolNode, stmt);
+    }
+
+    /// <summary>
+    /// True when the IS NULL test below the spool is the one NOT IN adds. NOT IN compiles to two anti
+    /// semi joins that read the subquery's column: one looks for the match, and the spool's looks for a
+    /// NULL. NOT EXISTS (... WHERE col IS NULL) has the second alone, so the test counts only when
+    /// another anti semi join reads the same column of the same table as its subquery input.
+    /// </summary>
+    private static bool SpoolChecksNotInColumn(PlanNode spool, PlanStatement stmt)
+    {
+        if (!NotInSubqueryRegex.IsMatch(MaskCommentsAndLiterals(stmt.StatementText)))
+            return false;
+
+        var below = SubtreeNodes(spool).ToList();
+        var root = spool;
+        while (root.Parent != null)
+            root = root.Parent;
+
+        foreach (var join in SubtreeNodes(root))
+        {
+            if (join.Children.Count < 2 || !join.LogicalOp.Contains("Anti Semi", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            // A right anti semi join returns the rows of its second input, so its first is the subquery.
+            var isRight = join.LogicalOp.StartsWith("Right", StringComparison.OrdinalIgnoreCase);
+            var subquery = SubtreeNodes(join.Children[isRight ? 0 : 1]).ToList();
+            if (subquery.Contains(spool))
+                continue; // the spool's own join
+
+            foreach (var access in subquery)
+            {
+                if (string.IsNullOrEmpty(access.ObjectName) || string.IsNullOrEmpty(access.OutputColumns)
+                    || !below.Any(n => IsSameTableReference(n, access)))
+                    continue;
+
+                if (access.OutputColumns.Split(", ").Any(column => below.Any(n => TestsColumnForNull(n, access, column))))
+                    return true;
+            }
+        }
+
         return false;
+    }
+
+    private static bool IsSameTableReference(PlanNode a, PlanNode b) =>
+        string.Equals(a.DatabaseName, b.DatabaseName, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(a.ObjectName, b.ObjectName, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(a.ObjectAlias, b.ObjectAlias, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether <paramref name="node"/> tests a column for NULL, in its predicate or in a seek to NULL.
+    /// <paramref name="column"/> is written as the parser writes it, <c>table.col</c> or <c>col</c>.
+    /// </summary>
+    private static bool TestsColumnForNull(PlanNode node, PlanNode owner, string column)
+    {
+        if (node.SeekComparisons.Any(c => c is { Operator: "=", Value: "NULL" }
+            && c.Column.Equals(column, StringComparison.OrdinalIgnoreCase)))
+            return true;
+
+        if (string.IsNullOrEmpty(node.Predicate))
+            return false;
+
+        var name = "[" + column[(column.LastIndexOf('.') + 1)..] + "]";
+        if (!string.IsNullOrEmpty(owner.ObjectAlias))
+            name = "[" + owner.ObjectAlias + "]." + name;
+
+        var start = 0;
+        foreach (Match match in LogicalOperatorRegex.Matches(node.Predicate))
+        {
+            if (!match.Groups[1].Success)
+                continue;
+            if (IsNullTestOf(node.Predicate[start..match.Index], name))
+                return true;
+            start = match.Index + match.Length;
+        }
+
+        return IsNullTestOf(node.Predicate[start..], name);
+    }
+
+    private static bool IsNullTestOf(string comparison, string name) =>
+        comparison.Contains(name, StringComparison.OrdinalIgnoreCase)
+        && MaskQuotedText(comparison).Contains(" IS NULL", StringComparison.OrdinalIgnoreCase);
+
+    private static IEnumerable<PlanNode> SubtreeNodes(PlanNode root)
+    {
+        var pending = new Stack<PlanNode>();
+        pending.Push(root);
+        while (pending.Count > 0)
+        {
+            var node = pending.Pop();
+            yield return node;
+            foreach (var child in node.Children)
+                pending.Push(child);
+        }
     }
 
     private static bool IsAntiSemiJoinWithIsNull(PlanNode node) =>
@@ -210,11 +306,7 @@ public static partial class PlanAnalyzer
 
         // ObjectName is "schema.table" (a table variable's has no schema, so it's just "@tv");
         // the owner a predicate names is always the bare table, never schema-qualified (#564).
-        // Either part can have a dot in it, so the schema is cut off by its length.
-        var table = !string.IsNullOrEmpty(node.SchemaName)
-            && node.ObjectName.StartsWith(node.SchemaName + ".", StringComparison.Ordinal)
-                ? node.ObjectName[(node.SchemaName.Length + 1)..]
-                : node.ObjectName;
+        var table = ShowPlanParser.BareTableName(node.SchemaName, node.ObjectName);
 
         return new ScanIdentity(node.ObjectAlias, table, IsTableVariable(node), CollectBareOuterReferences(node));
     }
@@ -225,10 +317,9 @@ public static partial class PlanAnalyzer
     /// identical once rendered bare (#561), so a predicate can't tell them apart by text alone.
     ///
     /// <para>Walks up through every Nested Loops ancestor whose INNER input (second child) holds
-    /// node, the same as the plan diagram's own outer-vs-inner split, and keeps the OuterReferences
-    /// entries with no ".". FormatColumnRef (ShowPlanParser.Helpers.cs) renders a table-qualified
-    /// outer reference as "Table.Column" — that always names a different table than node's own bare
-    /// columns, so only a dot-free entry can ever collide with one. A Nested Loops whose OUTER input
+    /// node, the same as the plan diagram's own outer-vs-inner split, and keeps the outer references
+    /// that name no table. A table-qualified one always names a different table than node's own bare
+    /// columns, so only a bare one can ever collide with one. A Nested Loops whose OUTER input
     /// holds node contributes nothing: that input is where the reference comes from, not where it is
     /// consumed, so node is not the one reading it.</para>
     /// </summary>
@@ -241,15 +332,10 @@ public static partial class PlanAnalyzer
         while (ancestor != null)
         {
             if (ancestor.PhysicalOp == "Nested Loops" &&
-                !string.IsNullOrEmpty(ancestor.OuterReferences) &&
                 ancestor.Children.Count > 1 &&
                 ancestor.Children[1] == child)
             {
-                foreach (var reference in ancestor.OuterReferences.Split(", "))
-                {
-                    if (!reference.Contains('.'))
-                        names.Add(reference);
-                }
+                names.UnionWith(ancestor.BareOuterReferences);
             }
 
             child = ancestor;
@@ -277,9 +363,13 @@ public static partial class PlanAnalyzer
     /// </summary>
     internal static string? DetectNonSargablePattern(string predicate, ScanIdentity? identity = null)
     {
+        // The predicate with its quoted text blanked, the same length, so that a position in one is
+        // the same position in the other. Code is looked for here; names are read from predicate.
+        var code = MaskQuotedText(predicate);
+
         // CASE expression in predicate — check first because CASE bodies
         // often contain CONVERT_IMPLICIT that isn't the root cause
-        if (CaseReadsColumn(predicate, identity))
+        if (CaseReadsColumn(predicate, code, identity))
             return "CASE expression in predicate";
 
         // CONVERT_IMPLICIT — most common non-SARGable pattern, but only when it converts the
@@ -296,7 +386,7 @@ public static partial class PlanAnalyzer
         // parameter side is a runtime constant and seeks fine; flagging it contradicted this
         // warning's own "wrapping a column" message. col = ISNULL(@p, col) is still caught,
         // because the column sits inside the function, on its side of the comparison.
-        foreach (Match isnullMatch in IsnullCoalesceRegex.Matches(predicate))
+        foreach (Match isnullMatch in IsnullCoalesceRegex.Matches(code))
         {
             if (comparisons.IsFunctionOnColumnSide(isnullMatch.Index))
                 return "ISNULL/COALESCE wrapping column";
@@ -308,7 +398,7 @@ public static partial class PlanAnalyzer
         // Every match, not just the first: a parameter-side CONVERT_IMPLICIT now falls through to
         // here, and it is skipped below. Taking only the first match would let a benign conversion
         // sitting to the left of a real function-on-column hide it (#436).
-        foreach (Match funcMatch in FunctionInPredicateRegex.Matches(predicate))
+        foreach (Match funcMatch in FunctionInPredicateRegex.Matches(code))
         {
             var funcName = funcMatch.Groups[1].Value.ToUpperInvariant();
             if (funcName != "CONVERT_IMPLICIT" && comparisons.IsFunctionOnColumnSide(funcMatch.Index))
@@ -326,12 +416,12 @@ public static partial class PlanAnalyzer
     /// Whether any CASE in a predicate has a column inside it (#811). A CASE built only from
     /// parameters and constants is worked out once, and the column it is compared to still seeks.
     /// </summary>
-    private static bool CaseReadsColumn(string predicate, ScanIdentity? identity)
+    private static bool CaseReadsColumn(string predicate, string code, ScanIdentity? identity)
     {
         // Where the last CASE read ends: a CASE nested inside it was checked as part of it.
         var readUpTo = 0;
 
-        foreach (Match match in CaseInPredicateRegex.Matches(predicate))
+        foreach (Match match in CaseInPredicateRegex.Matches(code))
         {
             if (match.Index < readUpTo)
                 continue;
@@ -388,12 +478,20 @@ public static partial class PlanAnalyzer
     /// own bare columns apart from a bare outer reference off a different one (#564); see
     /// <see cref="IsColumnReference"/> (#561).</para>
     /// </summary>
-    internal static bool ConvertImplicitWrapsColumn(string predicate, ScanIdentity? identity = null)
+    internal static bool ConvertImplicitWrapsColumn(string predicate, ScanIdentity? identity = null) =>
+        ColumnConversions(predicate, identity).Any();
+
+    /// <summary>
+    /// The argument list of each CONVERT_IMPLICIT around a column, as in <c>int,[t].[a],0</c>, or null for one that
+    /// never closes: see <see cref="ConvertImplicitWrapsColumn"/>.
+    /// </summary>
+    private static IEnumerable<string?> ColumnConversions(string predicate, ScanIdentity? identity)
     {
         // Where the argument list of the last conversion read ends.
         var readUpTo = 0;
 
-        foreach (Match match in ConvertImplicitRegex.Matches(predicate))
+        var code = MaskQuotedText(predicate);
+        foreach (Match match in ConvertImplicitRegex.Matches(code))
         {
             // A conversion that starts inside the arguments of one already read is skipped. Those
             // arguments were checked for a column as a whole, and a conversion written inside a
@@ -405,17 +503,125 @@ public static partial class PlanAnalyzer
 
             // The regex ends at the opening paren, so its last character is where the args start.
             var openParenIndex = match.Index + match.Length - 1;
-            var arguments = ExtractBalancedArguments(predicate, openParenIndex);
+            var closeParenIndex = ClosingParenthesis(code, openParenIndex);
+            var arguments = closeParenIndex < 0 ? null : predicate[(openParenIndex + 1)..closeParenIndex];
 
             // Unparseable means we cannot tell what is being converted. Assume the worst, matching
             // IsFunctionOnColumnSide, rather than silently dropping a real conversion.
             if (arguments == null || IsColumnReference(arguments, identity))
-                return true;
+                yield return arguments;
+
+            if (arguments == null)
+                yield break;
 
             readUpTo = openParenIndex + arguments.Length + 1;
         }
+    }
 
-        return false;
+    /// <summary>
+    /// The scan's own columns that an index could seek on for this predicate, and whether the predicate requires one
+    /// value of the column. Each is compared bare, with nothing of the scan on the other side, in a condition that every
+    /// row must meet. An OR counts when all its branches compare the same column. The names keep their brackets.
+    /// </summary>
+    private static List<(string Name, bool OneValue)> SeekableColumns(PlanNode scan)
+    {
+        var predicate = scan.Predicate ?? "";
+        var code = MaskQuotedText(predicate);
+        var identity = BuildScanIdentity(scan);
+        var columns = new List<(string Name, bool OneValue)>();
+
+        var (conditions, _, isOr) = Split(0, code.Length);
+        if (isOr)
+            conditions = [(0, code.Length)];
+        foreach (var (from, to) in conditions)
+        {
+            var inside = Unwrap(from, to);
+            var (branches, hasAnd, _) = Split(inside.From, inside.To);
+            if (hasAnd)
+                continue;
+
+            var compared = branches.Select(branch => ComparedColumn(branch.From, branch.To)).ToList();
+            if (compared[0] is { } first
+                && compared.All(c => string.Equals(c?.Name, first.Name, StringComparison.OrdinalIgnoreCase)))
+                columns.Add((first.Name, first.OneValue && compared.Count == 1));
+        }
+
+        return columns;
+
+        // The parts between the ANDs and ORs that are outside every parenthesis and CASE.
+        (List<(int From, int To)> Parts, bool HasAnd, bool HasOr) Split(int from, int to)
+        {
+            var parts = new List<(int From, int To)>();
+            var depth = 0;
+            var start = from;
+            var hasAnd = false;
+            var hasOr = false;
+            foreach (Match token in PredicateStructureRegex.Matches(code[from..to]))
+            {
+                if (token.Groups["open"].Success)
+                    depth++;
+                else if (token.Groups["close"].Success)
+                    depth--;
+                else if (depth == 0)
+                {
+                    if (token.Groups["or"].Success)
+                        hasOr = true;
+                    else
+                        hasAnd = true;
+                    parts.Add((start, from + token.Index));
+                    start = from + token.Index + token.Length;
+                }
+            }
+
+            parts.Add((start, to));
+            return (parts, hasAnd, hasOr);
+        }
+
+        // Without the parentheses around the whole condition.
+        (int From, int To) Unwrap(int from, int to)
+        {
+            while (from < to && char.IsWhiteSpace(code[from]))
+                from++;
+            while (to > from && char.IsWhiteSpace(code[to - 1]))
+                to--;
+            return from < to && code[from] == '(' && ClosingParenthesis(code, from) == to - 1 ? (from + 1, to - 1) : (from, to);
+        }
+
+        (string Name, bool OneValue)? ComparedColumn(int from, int to)
+        {
+            var text = predicate[from..to];
+            var nullTest = NullTestRegex.Match(code[from..to]);
+            if (nullTest.Success)
+            {
+                var tested = IsColumnReference(text[..nullTest.Index], identity) ? BareColumn(text[..nullTest.Index]) : null;
+                return tested == null ? null : (tested, !nullTest.Groups["not"].Success);
+            }
+
+            var operators = ComparisonOperatorRegex.Matches(code[from..to]);
+            if (operators.Count != 1)
+                return null;
+
+            var left = text[..operators[0].Index];
+            var right = text[(operators[0].Index + operators[0].Length)..];
+            var isLeft = IsColumnReference(left, identity);
+            if (isLeft == IsColumnReference(right, identity) || BareColumn(isLeft ? left : right) is not { } column)
+                return null;
+
+            if (operators[0].Groups[2].Success)
+                return !isLeft || LeadingWildcardLikeRegex.IsMatch(text) || WildcardFirstRegex.IsMatch(right)
+                    ? null
+                    : (column, false);
+
+            var sign = operators[0].Groups[1].Value;
+            return sign is not ("=" or "<" or ">" or "<=" or ">=") ? null : (column, sign == "=");
+        }
+
+        // The column's name when the text is a name and nothing else.
+        static string? BareColumn(string text)
+        {
+            text = text.Trim();
+            return BareNameRegex.IsMatch(text) ? NamePartRegex.Matches(text)[^1].Value : null;
+        }
     }
 
     /// <summary>
@@ -537,11 +743,19 @@ public static partial class PlanAnalyzer
         index >= 4 && text.AsSpan(index - 4, 4).Equals(" as ", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Returns the text between the parenthesis at <paramref name="openParenIndex"/> and its match,
-    /// or null if the parentheses do not balance. Needed because the target type of a conversion can
-    /// carry its own parentheses — numeric(18,0), varchar(50) — so the first ')' is not the end.
+    /// <paramref name="text"/> with every string literal and bracketed name overwritten, the same
+    /// length, for finding the code around them.
     /// </summary>
-    private static string? ExtractBalancedArguments(string text, int openParenIndex)
+    private static string MaskQuotedText(string text) =>
+        QuotedTextRegex.Replace(text, m => new string('_', m.Length));
+
+    /// <summary>
+    /// Where the parenthesis at <paramref name="openParenIndex"/> closes, or -1 if the parentheses do
+    /// not balance. Needed because the target type of a conversion can carry its own parentheses —
+    /// numeric(18,0), varchar(50) — so the first ')' is not the end. Pass masked text, so that a
+    /// parenthesis inside a literal is not counted.
+    /// </summary>
+    private static int ClosingParenthesis(string text, int openParenIndex)
     {
         var depth = 0;
         for (var i = openParenIndex; i < text.Length; i++)
@@ -554,11 +768,11 @@ public static partial class PlanAnalyzer
             {
                 depth--;
                 if (depth == 0)
-                    return text[(openParenIndex + 1)..i];
+                    return i;
             }
         }
 
-        return null;
+        return -1;
     }
 
     /// <summary>
@@ -604,7 +818,7 @@ public static partial class PlanAnalyzer
             if (!_comparisons.TryGetValue(start, out var comparison))
             {
                 var text = predicate[start..end];
-                comparison = (text, ComparisonOperatorRegex.Match(text));
+                comparison = (text, ComparisonOperatorRegex.Match(MaskQuotedText(text)));
                 _comparisons.Add(start, comparison);
             }
 

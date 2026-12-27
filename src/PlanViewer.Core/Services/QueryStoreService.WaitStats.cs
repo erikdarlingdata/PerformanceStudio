@@ -46,32 +46,46 @@ SELECT CASE
     /// </summary>
     internal static bool IsMissingColumn(int errorNumber) => errorNumber == 207;
 
+    /// <summary>
+    /// Keeps a wait query, and the durations under it, to the execution types the grid's metrics are
+    /// filtered to. With none given it adds nothing: the metrics then cover every type.
+    /// </summary>
+    private static string ExecutionTypeClause(string alias, int executionTypeCount) =>
+        executionTypeCount == 0
+            ? ""
+            : $"\nAND   {alias}.execution_type_desc IN ({string.Join(", ", Enumerable.Range(0, executionTypeCount).Select(i => $"@executionType{i}"))})";
+
+    private static void AddExecutionTypes(SqlCommand cmd, IReadOnlyList<string>? executionTypeDescs)
+    {
+        for (var i = 0; i < (executionTypeDescs?.Count ?? 0); i++)
+            cmd.Parameters.Add(new SqlParameter($"@executionType{i}", executionTypeDescs![i]));
+    }
+
     /// <summary>The query of <see cref="FetchGlobalWaitStatsAsync"/>.</summary>
-    internal const string GlobalWaitStatsSql = @"
+    internal static string BuildGlobalWaitStatsSql(int executionTypeCount = 0) => @"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 SELECT
     ws.wait_category,
     ws.wait_category_desc,
-    1.0 * SUM(ws.total_query_wait_time_ms)
-        / (1000.0 * DATEDIFF(SECOND, @start, @end)) AS wait_ratio
+    wait_seconds = SUM(ws.total_query_wait_time_ms) / 1000.0
 FROM sys.query_store_wait_stats ws
 JOIN sys.query_store_runtime_stats_interval rsi
     ON ws.runtime_stats_interval_id = rsi.runtime_stats_interval_id
-WHERE rsi.end_time > @start AND rsi.start_time < @end
-AND   ws.execution_type = 0
+WHERE rsi.end_time > @start AND rsi.start_time < @end" + ExecutionTypeClause("ws", executionTypeCount) + @"
 " + WaitCategoryExclusion + @"
 GROUP BY ws.wait_category, ws.wait_category_desc
-ORDER BY wait_ratio DESC;";
+ORDER BY wait_seconds DESC;";
 
     /// <summary>
     /// Global wait stats aggregated across all plans for a time range, grouped by category.
-    /// WaitRatio = SUM(total_query_wait_time_ms) / interval_duration_ms.
+    /// Gives WaitSeconds. The rate needs the time that the intervals read cover: <see cref="WaitRate.TimeCovered"/>.
+    /// <paramref name="executionTypeDescs"/> is the filter's list; null or empty covers every type.
     /// </summary>
     public static async Task<List<WaitCategoryTotal>> FetchGlobalWaitStatsAsync(
         string connectionString, DateTime startUtc, DateTime endUtc,
-        CancellationToken ct = default)
+        CancellationToken ct = default, IReadOnlyList<string>? executionTypeDescs = null)
     {
-        const string sql = GlobalWaitStatsSql;
+        var sql = BuildGlobalWaitStatsSql(executionTypeDescs?.Count ?? 0);
 
         var rows = new List<WaitCategoryTotal>();
         await using var conn = new SqlConnection(connectionString);
@@ -79,6 +93,7 @@ ORDER BY wait_ratio DESC;";
         await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 120 };
         cmd.Parameters.Add(new SqlParameter("@start", startUtc));
         cmd.Parameters.Add(new SqlParameter("@end", endUtc));
+        AddExecutionTypes(cmd, executionTypeDescs);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
@@ -86,7 +101,7 @@ ORDER BY wait_ratio DESC;";
             {
                 WaitCategory = reader.GetInt16(0),
                 WaitCategoryDesc = reader.GetString(1),
-                WaitRatio = (double)reader.GetDecimal(2),
+                WaitSeconds = (double)reader.GetDecimal(2),
             });
         }
         return rows;
@@ -106,7 +121,8 @@ ORDER BY wait_ratio DESC;";
         string connectionString, DateTime startUtc, DateTime endUtc,
         IEnumerable<long>? planIds = null,
         CancellationToken ct = default,
-        IDictionary<long, double>? planDurationsMs = null)
+        IDictionary<long, double>? planDurationsMs = null,
+        IReadOnlyList<string>? executionTypeDescs = null)
     {
         var rows = new List<(long, WaitCategoryTotal)>();
         await using var conn = new SqlConnection(connectionString);
@@ -135,11 +151,13 @@ CREATE TABLE #plan_ids (plan_id bigint NOT NULL PRIMARY KEY);";
             }
         }
 
-        var sql = BuildPlanWaitStatsSql(planIds != null, includeDurations: planDurationsMs != null);
+        var sql = BuildPlanWaitStatsSql(planIds != null, includeDurations: planDurationsMs != null,
+            executionTypeCount: executionTypeDescs?.Count ?? 0);
 
         await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 120 };
         cmd.Parameters.Add(new SqlParameter("@start", startUtc));
         cmd.Parameters.Add(new SqlParameter("@end", endUtc));
+        AddExecutionTypes(cmd, executionTypeDescs);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
@@ -161,15 +179,16 @@ CREATE TABLE #plan_ids (plan_id bigint NOT NULL PRIMARY KEY);";
 
     /// <summary>
     /// Builds the per-plan wait ratio query. The duration denominator is computed once per plan
-    /// (a derived table over the regular-execution runtime stats in the range, in milliseconds)
-    /// and each category's wait sum is divided by that same figure, so the per-category ratios
-    /// add up to the plan's real wait fraction. Wait rows are regular executions only, and the
-    /// derived table filters runtime stats the same way, so aborted rows are neither joined to
-    /// the wait rows (no double count) nor added to the denominator.
+    /// (a derived table over the runtime stats in the range, in milliseconds) and each category's
+    /// wait sum is divided by that same figure, so the per-category ratios add up to the plan's real
+    /// wait fraction. Both sides cover the same execution types: every type, or the
+    /// <paramref name="executionTypeCount"/> of the filter. Each side is summed to the plan before
+    /// the join, so a plan with several types is not counted twice.
     /// With <paramref name="includeDurations"/>, a plan that never waited returns a row too, with no
     /// category, for its duration.
     /// </summary>
-    internal static string BuildPlanWaitStatsSql(bool filterByPlanIds, bool includeDurations = false)
+    internal static string BuildPlanWaitStatsSql(
+        bool filterByPlanIds, bool includeDurations = false, int executionTypeCount = 0)
     {
         var wsPlanFilter = filterByPlanIds
             ? "\nAND   EXISTS (SELECT 1 FROM #plan_ids pid WHERE pid.plan_id = ws.plan_id)"
@@ -195,8 +214,7 @@ FROM
     FROM sys.query_store_runtime_stats rs
     JOIN sys.query_store_runtime_stats_interval rsi2
         ON rs.runtime_stats_interval_id = rsi2.runtime_stats_interval_id
-    WHERE rsi2.end_time > @start AND rsi2.start_time < @end
-    AND   rs.execution_type = 0" + rsPlanFilter + @"
+    WHERE rsi2.end_time > @start AND rsi2.start_time < @end" + ExecutionTypeClause("rs", executionTypeCount) + rsPlanFilter + @"
     GROUP BY rs.plan_id
 ) d
 " + (includeDurations
@@ -211,8 +229,7 @@ FROM
     FROM sys.query_store_wait_stats ws
     JOIN sys.query_store_runtime_stats_interval rsi
         ON ws.runtime_stats_interval_id = rsi.runtime_stats_interval_id
-    WHERE rsi.end_time > @start AND rsi.start_time < @end
-    AND   ws.execution_type = 0
+    WHERE rsi.end_time > @start AND rsi.start_time < @end" + ExecutionTypeClause("ws", executionTypeCount) + @"
     " + WaitCategoryExclusion + wsPlanFilter + @"
     GROUP BY ws.plan_id, ws.wait_category, ws.wait_category_desc
 ) w
@@ -222,32 +239,56 @@ ORDER BY d.plan_id, wait_ratio DESC;";
     }
 
     /// <summary>The query of <see cref="FetchGlobalWaitStatsRibbonAsync"/>.</summary>
-    internal const string WaitRibbonSql = @"
+    internal static string BuildWaitRibbonSql(int executionTypeCount = 0) => @"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 SELECT
-    DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0) AS bucket_hour,
-    ws.wait_category,
-    ws.wait_category_desc,
-    1.0 * SUM(ws.total_query_wait_time_ms) / (3600.0 * 1000.0) AS wait_ratio
-FROM sys.query_store_wait_stats ws
-JOIN sys.query_store_runtime_stats_interval rsi
-    ON ws.runtime_stats_interval_id = rsi.runtime_stats_interval_id
-WHERE rsi.end_time > @start AND rsi.start_time < @end
-AND   ws.execution_type = 0
-" + WaitCategoryExclusion + @"
-GROUP BY DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0),
-         ws.wait_category, ws.wait_category_desc
-ORDER BY bucket_hour, wait_ratio DESC;";
+    w.bucket_hour,
+    w.wait_category,
+    w.wait_category_desc,
+    w.wait_ratio,
+    h.bucket_minutes
+FROM
+(
+    SELECT
+        bucket_hour = DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0),
+        ws.wait_category,
+        ws.wait_category_desc,
+        wait_ratio = 1.0 * SUM(ws.total_query_wait_time_ms) / (3600.0 * 1000.0)
+    FROM sys.query_store_wait_stats AS ws
+    JOIN sys.query_store_runtime_stats_interval AS rsi
+        ON ws.runtime_stats_interval_id = rsi.runtime_stats_interval_id
+    WHERE rsi.end_time > @start AND rsi.start_time < @end" + ExecutionTypeClause("ws", executionTypeCount) + @"
+    " + WaitCategoryExclusion + @"
+    GROUP BY
+        DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0),
+        ws.wait_category,
+        ws.wait_category_desc
+) AS w
+/* The hour's length comes from all of its intervals, as on the bar. A quiet one has no wait rows. */
+JOIN
+(
+    SELECT
+        bucket_hour = DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0),
+        bucket_minutes = " + BucketMinutes + @"
+    FROM sys.query_store_runtime_stats_interval AS rsi
+    WHERE rsi.end_time > @start AND rsi.start_time < @end
+    GROUP BY
+        DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0)
+) AS h
+    ON h.bucket_hour = w.bucket_hour
+ORDER BY w.bucket_hour, w.wait_ratio DESC;";
 
     /// <summary>
-    /// Hourly wait stats for the ribbon chart, grouped by hour + category.
-    /// WaitRatio = SUM(total_query_wait_time_ms) / 3_600_000 (one hour in ms).
+    /// Wait stats for the ribbon chart, grouped by the hour the interval started + category.
+    /// WaitRatio = SUM(total_query_wait_time_ms) / the bucket's length in ms: an hour, or up to where
+    /// the last of the hour's intervals ends when that is later (<see cref="BucketMinutes"/>). The
+    /// open interval counts at its full length, so the newest bar reads low until it closes.
     /// </summary>
     public static async Task<List<WaitCategoryTimeSlice>> FetchGlobalWaitStatsRibbonAsync(
         string connectionString, DateTime startUtc, DateTime endUtc,
-        CancellationToken ct = default)
+        CancellationToken ct = default, IReadOnlyList<string>? executionTypeDescs = null)
     {
-        const string sql = WaitRibbonSql;
+        var sql = BuildWaitRibbonSql(executionTypeDescs?.Count ?? 0);
 
         var rows = new List<WaitCategoryTimeSlice>();
         await using var conn = new SqlConnection(connectionString);
@@ -255,16 +296,19 @@ ORDER BY bucket_hour, wait_ratio DESC;";
         await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 120 };
         cmd.Parameters.Add(new SqlParameter("@start", startUtc));
         cmd.Parameters.Add(new SqlParameter("@end", endUtc));
+        AddExecutionTypes(cmd, executionTypeDescs);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
             var bucketHour = reader.GetDateTime(0);
+            int? minutes = reader.IsDBNull(4) ? null : reader.GetInt32(4);
             rows.Add(new WaitCategoryTimeSlice
             {
                 IntervalStartUtc = DateTime.SpecifyKind(bucketHour, DateTimeKind.Utc),
+                BucketMinutes = minutes,
                 WaitCategory = reader.GetInt16(1),
                 WaitCategoryDesc = reader.GetString(2),
-                WaitRatio = (double)reader.GetDecimal(3),
+                WaitRatio = (double)reader.GetDecimal(3) / Math.Max(1.0, (minutes ?? 60) / 60.0),
             });
         }
         return rows;
@@ -284,6 +328,10 @@ ORDER BY bucket_hour, wait_ratio DESC;";
         double othersRatio = 0;
         for (int i = 0; i < sorted.Count; i++)
         {
+            var category = sorted[i].WaitCategoryDesc;
+            profile.CategoryRatios[category] =
+                profile.CategoryRatios.GetValueOrDefault(category) + sorted[i].WaitRatio;
+
             if (i < 3)
             {
                 profile.Segments.Add(new WaitProfileSegment

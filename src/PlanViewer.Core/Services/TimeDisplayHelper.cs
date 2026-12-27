@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Linq;
 
 namespace PlanViewer.Core.Services;
@@ -17,9 +18,9 @@ public enum TimeDisplayMode
 /// <para>Each connect makes a new one, and every document opened on that connection keeps it. That
 /// is the point of it being an object rather than a number: the offset is fetched a moment after
 /// the connect lands, and the documents that read it must be reading the connection they got their
-/// data from, not whichever connection the process touched last. It used to be a process-wide
-/// static, so two sessions on servers in different time zones — or one session that reconnected —
-/// shifted each other's Query Store times by the wrong server's offset.</para>
+/// data from, not whichever connection the process touched last. One holder for the whole process
+/// would let two sessions on servers in different time zones, or one session that reconnected,
+/// shift each other's Query Store times by the wrong server's offset.</para>
 ///
 /// <para>Zero until the fetch lands, and zero if it fails, which reads as UTC in Server mode.
 /// Readers take the value each time they format a time, so a document opened before the fetch
@@ -28,6 +29,22 @@ public enum TimeDisplayMode
 public sealed class ServerUtcOffset
 {
     public int Minutes { get; set; }
+
+    /// <summary>
+    /// The server's engine edition, when the connect has already read it with the server's facts.
+    /// The time zone query depends on it.
+    /// </summary>
+    public int? EngineEdition { get; set; }
+
+    /// <summary>
+    /// How far the server's clock is ahead of this machine's, measured at the connect. Zero until
+    /// the fetch lands, and zero if it fails. It is not measured again, so a clock set on this
+    /// machine after the connect counts until the next one.
+    /// </summary>
+    public TimeSpan ClockAhead { get; set; }
+
+    /// <summary>The time now on the server's clock, in UTC: what "the last 24 hours" counts back from.</summary>
+    public DateTime UtcNow => DateTime.UtcNow + ClockAhead;
 
     /// <summary>
     /// The server's time zone, or null when it is not known. With it each time gets the offset that
@@ -152,7 +169,45 @@ public static class TimeDisplayHelper
 
     public static string FormatForDisplay(DateTime utcTime, ServerUtcOffset? server, string format = "yyyy-MM-dd HH:mm")
     {
-        return ConvertForDisplay(utcTime, server).ToString(format);
+        /* A year-first pattern is ISO style and reads the same everywhere. A short one, such as an
+           axis label's MM/dd, follows the user's culture. */
+        var culture = format.StartsWith("yyyy-", StringComparison.Ordinal) ? CultureInfo.InvariantCulture : Culture;
+        return ConvertForDisplay(utcTime, server).ToString(format, culture);
+    }
+
+    private static Tuple<CultureInfo, CultureInfo>? _gregorian;
+
+    /// <summary>
+    /// What a short date label (an axis, a tooltip) or a culture's own standard pattern is written
+    /// with: the user's culture, with the Gregorian calendar. Some cultures default to another one
+    /// (Thai, Persian, Umm al-Qura), which showed 2026 as 2569, or as another month and day
+    /// altogether. The separators and the culture's own patterns stay. A year-first pattern
+    /// (yyyy-MM-dd HH:mm) and a date a program reads take <see cref="CultureInfo.InvariantCulture"/>.
+    /// </summary>
+    public static CultureInfo Culture
+    {
+        get
+        {
+            var current = CultureInfo.CurrentCulture;
+            if (current.DateTimeFormat.Calendar is GregorianCalendar)
+                return current;
+
+            var cached = _gregorian;
+            if (cached == null || !ReferenceEquals(cached.Item1, current))
+                _gregorian = cached = Tuple.Create(current, WithGregorianCalendar(current));
+            return cached.Item2;
+        }
+    }
+
+    private static CultureInfo WithGregorianCalendar(CultureInfo culture)
+    {
+        var calendar = culture.OptionalCalendars.OfType<GregorianCalendar>().FirstOrDefault();
+        if (calendar == null)
+            return CultureInfo.InvariantCulture;
+
+        var copy = (CultureInfo)culture.Clone();
+        copy.DateTimeFormat.Calendar = calendar;
+        return copy;
     }
 
     public static string Suffix => Current switch

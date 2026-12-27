@@ -44,10 +44,10 @@ Hover any operator for a grouped tooltip with costs, rows, timing, and paralleli
 
 ![Operator Properties](screenshots/Operator%20Properties.png)
 
-### Advice for Humans
+### Human Advice
 Severity-scored cards for each statement: the warnings that fired, wait stats, memory grant, and missing indexes. Copy to clipboard gives you the plain-text version to paste into a ticket.
 
-![Advice for Humans](screenshots/Advice%20For%20Humans.png)
+![Human Advice](screenshots/Advice%20For%20Humans.png)
 
 ### Plan Comparison
 A real metric diff. Each statement is scored as regressed or improved, every metric carries its own delta chip, and the direction that counts as better is declared per metric rather than guessed from the sign.
@@ -248,7 +248,7 @@ planview analyze --query "SELECT * FROM Sales.SalesOrderHeader"
 planview analyze ./queries/ --output-dir ./results/
 ```
 
-CLI arguments override `.env` values when both are provided.
+CLI arguments override `.env` values when both are provided. `--trust-cert false` keeps certificate validation on when the file has `PLANVIEW_TRUST_CERT=true`.
 
 The `.env` file has one `KEY=value` setting on each line. These rules apply:
 
@@ -304,6 +304,12 @@ By default, batch mode writes two files per query:
 
 With `-o both` it writes a third file, `query_name.analysis.txt`, which is the text report. With `-o text` it writes the `.sqlplan` and `.txt` files.
 
+When a batch fails or times out after other batches ran, the plans captured before the failure are still written to these files. The file still counts as failed, and the exit code is 1.
+
+The `.json` and `.txt` files have the facts of the server that the plan came from, such as its name, version, CPU count and MAXDOP. Check them before you share a file.
+
+A new file replaces an old one only when it is complete. If the disk fills during a write, the old file stays as it was.
+
 ### Manage credentials
 
 ```bash
@@ -315,7 +321,7 @@ planview credential remove my-server                # delete credential
 
 To pipe the password in, put no space before the pipe: `echo hunter2| planview credential add my-server --user sa`. In cmd.exe, `echo` keeps a space that comes before the pipe, and the space becomes part of the password. The same applies to `--password-stdin`. A piped password is used as it is, and the CLI prints a warning if it ends with a space. A password typed in an `echo` command stays in your shell history. The prompt leaves no copy.
 
-Credentials are stored in the OS credential store: Windows Credential Manager on Windows, Apple Keychain on macOS. Nothing is written to disk in plaintext. Linux has no credential store, so `planview credential` exits with an error there. Pass `--login` and `--password-stdin`, or put `PLANVIEW_LOGIN` and `PLANVIEW_PASSWORD` in a `.env` file.
+Credentials are stored in the OS credential store: Windows Credential Manager on Windows, Apple Keychain on macOS. Nothing is written to disk in plaintext. Linux has no credential store, so `planview credential` exits with an error there. For a SQL login, pass `--login` and `--password-stdin`, or put `PLANVIEW_LOGIN` and `PLANVIEW_PASSWORD` in a `.env` file.
 
 ## Example Output
 
@@ -349,14 +355,15 @@ Statements: 1
 
   Missing indexes:
     StackOverflow2013.dbo.Posts (impact: 74%)
-      CREATE NONCLUSTERED INDEX [IX_Posts_PostTypeId]
-      ON dbo.Posts (PostTypeId) INCLUDE (Score, Title)
+      CREATE NONCLUSTERED INDEX [Posts_PostTypeId]
+      ON [StackOverflow2013].[dbo].[Posts] ([PostTypeId])
+      INCLUDE ([Score], [Title]);
     StackOverflow2013.dbo.Comments (impact: 19%)
-      CREATE NONCLUSTERED INDEX [IX_Comments_PostId]
-      ON dbo.Comments (PostId)
+      CREATE NONCLUSTERED INDEX [Comments_PostId]
+      ON [StackOverflow2013].[dbo].[Comments] ([PostId]);
 
 === Summary ===
-  Warnings: 8 (4 critical)
+  Warnings: 8 (4 critical), 2 info
   Missing indexes: 2
   Actual stats: yes
   Warning types: Filter Operator, Large Memory Grant, Parallel Skew,
@@ -401,15 +408,19 @@ Features:
 - Click any operator to see full properties (30 sections)
 - Statement grid with sortable columns (cost, rows, DOP, warnings)
 - Tooltips on hover with key operator metrics
-- **Advice for Humans** — one-click text analysis report you can read or share
-- **Advice for Robots** — one-click JSON export designed for LLMs and automation
+- **Human Advice** — one-click text analysis report you can read or share
+- **Robot Advice** — one-click JSON export designed for LLMs and automation
 - **Plan Comparison** — compare two plans side-by-side (cost, runtime, I/O, memory, wait stats)
-- **Copy Repro Script** — extracts parameters, SET options, and query text into a runnable `sp_executesql` script
-- **Get Actual Plan** — connect to a server and re-execute the query to capture runtime stats
+- **Copy Repro Script** — extracts parameters, SET options, and query text into a runnable `sp_executesql` script. An actual plan gives the parameters the values its execution used, and a comment names the compiled value where it differs
+- **Run Repro** — connect to a server and run the plan's query again to capture runtime stats
 - **Query Store Analysis** — connect to a server and analyze top queries by CPU, duration, or reads
 - **Query History** — view a history of executed queries with their plans along the timeline and metrics from query store
 - **MCP Server** — built-in Model Context Protocol server for AI-assisted plan analysis (opt-in)
 - Dark theme
+
+Starting Performance Studio again hands its files to the window that is already open. With `--new-instance` it opens another window instead, which does not restore or save the open tabs while the first one is running.
+
+**Going back to an older release on Linux or macOS:** close Performance Studio before you start v1.34.0 or older. An older release cannot hand its files to a newer one that is running, and opens a second copy that restores the same tabs. On Windows, do the same before you start v1.35.0 or older. The older release opens a second window, and that window does not save its tabs.
 
 ```bash
 dotnet run --project src/PlanViewer.App
@@ -544,6 +555,23 @@ With `--warnings-only`, JSON has no `operator_tree`. Each statement has `operato
 
 Some options do nothing in some commands, such as `--output-dir` without `--server`. planview prints one line on stderr for each of these, and the exit code does not change.
 
+### `planview query-store`
+
+```
+Usage: planview query-store --server <name> --database <name> [options]
+```
+
+This command analyzes the top queries in Query Store. Run `planview query-store --help` for all options.
+
+It writes `query_<id>_plan_<id>.sqlplan` and the analysis files for each plan, and one `summary.txt`. They go to the folder that `--output-dir` names, or to the current directory.
+
+- The end of `summary.txt` names the server and the database. When you export the same database again, a new file replaces the old one of the same name. Plans that the new run does not have stay, and the command names them.
+- Use one folder for each database. Two databases can have the same query and plan IDs. If the folder holds the plans of another server or database, or plans that no `summary.txt` names, the command writes nothing, prints a message and exits with code 1. A folder with no `query_*_plan_*` files is free. The names are compared as you type them, without case, so `localhost` and the real name of the same server count as two servers. On a case-sensitive server, two databases whose names differ only in case count as one, so give each its own folder.
+- A `summary.txt` from an older version names only the database, so only the database is compared, and the command prints a line about it.
+- When no data matches, the exit code is 0 and `summary.txt` has no rows.
+- While the command runs, `summary.txt` says that the run is not finished. It still says so if the run is stopped. Such a file of another database blocks the folder, also when the folder has no plan files. If no run is active, you can delete that `summary.txt`.
+- The analysis files have the facts of the server, such as its name and version.
+
 ### `planview credential`
 
 ```
@@ -594,7 +622,7 @@ The `rules.severity_overrides` map gives a rule number a new severity. The allow
 
 The `suppressions` list marks single findings as accepted. Use it when a finding is correct but you cannot or will not act on it. A suppressed finding is not removed. It stays in the output with `"suppressed": true` and its reason. The text output tags it as `[suppressed: <reason>]` and the HTML output shows a `suppressed: <reason>` badge. A suppressed finding keeps its severity, including one set by `severity_overrides`.
 
-A suppressed finding does not count toward `total_warnings`, `critical_warnings` or `warning_types`. The summary reports it in `suppressed_warnings` instead. The same rule applies to the counts in the desktop app.
+A suppressed finding does not count toward `total_warnings`, `critical_warnings`, `info_findings` or `warning_types`. The summary reports it in `suppressed_warnings` instead, and the MCP tool `get_plan_warnings` in `suppressed_count`. The same rule applies to the counts in the desktop app.
 
 Each suppression has these fields:
 
@@ -624,7 +652,7 @@ Override the auto-detection with `--auth windows`, `--auth sql`, or `--auth entr
 - `--auth sql` needs a login: `--login`, `PLANVIEW_LOGIN`, or a stored credential.
 - `--auth entra` uses a login only as the user hint for the sign-in, and no password.
 
-`--auth windows` and `--auth entra` need no credential store, so they also work on Linux.
+`--auth windows` and `--auth entra` need no credential store, so they also work on Linux. Linux has no credential store, so with no login the CLI uses Windows authentication there and prints a note.
 
 **macOS note:** Windows Authentication does not work on macOS (no Kerberos ticket by default). Use `--login`/`--password`, the credential store, or `--auth entra` instead.
 

@@ -28,6 +28,12 @@ internal static class SettingsFile
         Path = System.IO.Path.Combine(directory, "settings.json");
     }
 
+    /// <summary>The file whose open handle is the save lock. It holds nothing and stays.</summary>
+    internal static string SaveLockPath =>
+        System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Path)!, "settings.lock");
+
+    private static readonly JsonDocumentOptions ParseOptions = new() { AllowDuplicateProperties = false };
+
     public static JsonObject Read() => Read(out _);
 
     /// <param name="unreadable">True when <see cref="Path"/> exists but could not even be read
@@ -40,7 +46,8 @@ internal static class SettingsFile
             // A JsonArray (or any other non-object JSON value) casts to null here rather than
             // throwing, which is exactly the "valid JSON, wrong shape" case the shared helper
             // treats the same as a parse failure — see SettingsFileStore's doc comment.
-            json => JsonNode.Parse(json) as JsonObject,
+            // A repeated key is refused here: JsonNode would otherwise throw at the first lookup.
+            json => JsonNode.Parse(json, documentOptions: ParseOptions) as JsonObject,
             out var parsed);
 
         unreadable = outcome == SettingsFileStore.ReadOutcome.Unreadable;
@@ -50,19 +57,23 @@ internal static class SettingsFile
 
     /// <summary>
     /// Reads, mutates, and writes back. Throws <see cref="IOException"/>, rather than
-    /// overwriting the file, if the read here finds <see cref="Path"/> unreadable — callers
+    /// overwriting the file, if the read here finds <see cref="Path"/> unreadable or another copy
+    /// keeps the save lock — callers
     /// (Settings &gt; Integrations) must catch it and tell the user, not let it crash the app.
     /// Only this call's own read decides, so a read elsewhere can't let it write over the file,
-    /// and every Update is itself a retry.
+    /// and every Update is itself a retry. The read and the write are done under the save lock,
+    /// so another copy's save cannot land between them and be lost. <paramref name="mutate"/>
+    /// runs under the lock, so it must not wait for anything, such as a credential store.
     /// </summary>
     public static void Update(Action<JsonObject> mutate)
     {
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
+        using var held = SettingsFileStore.TryLockForSave(SaveLockPath, nameof(SettingsFile));
         var obj = Read(out var unreadable);
         if (unreadable)
             throw SettingsFileStore.UnreadableSaveRefused(Path);
 
         mutate(obj);
-        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
         var json = obj.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
         AtomicFile.WriteAllText(Path, json);
     }

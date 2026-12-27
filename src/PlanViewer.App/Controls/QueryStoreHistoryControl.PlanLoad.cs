@@ -17,8 +17,12 @@ namespace PlanViewer.App.Controls;
 
 public partial class QueryStoreHistoryControl : UserControl
 {
+	/// <summary>The plan of the dot or the grid row that the open menu was opened on, if any.</summary>
+	private string? _pointedChartPlan, _pointedGridPlan;
+
 	/// <summary>
-	/// Returns the plan hash of the selection on one surface, or null if that surface has none.
+	/// Returns the plan hash the menu of one surface acts on: that of the dot or row it was opened on,
+	/// or else that of the selection. Null when there is none, or when the selection holds several.
 	/// History has two selections, the grid's and the chart's, and they are not kept in step: a chart
 	/// click highlights grid rows but leaves the grid's own selected row alone. The menu therefore
 	/// reads only the surface it was opened on, so the plan loaded is the one the user is pointing at.
@@ -26,38 +30,52 @@ public partial class QueryStoreHistoryControl : UserControl
 	internal string? GetSelectedPlanHash(bool fromChart)
 	{
 		if (!fromChart)
-			return (HistoryDataGrid.SelectedItem as QueryStoreHistoryRow)?.QueryPlanHash;
+			return _pointedGridPlan ?? OnlyPlanOf(HistoryDataGrid.SelectedItems.OfType<QueryStoreHistoryRow>());
 
-		if (_selectedRowIndices.Count > 0)
-		{
-			var idx = _selectedRowIndices.Min();
-			if (idx >= 0 && idx < _historyData.Count)
-				return _historyData[idx].QueryPlanHash;
-		}
+		return _pointedChartPlan ?? OnlyPlanOf(_selectedRowIndices
+			.Where(i => i >= 0 && i < _historyData.Count)
+			.Select(i => _historyData[i]));
+	}
 
-		return null;
+	private static string? OnlyPlanOf(IEnumerable<QueryStoreHistoryRow> rows)
+	{
+		var plans = rows.Select(r => r.QueryPlanHash).Distinct().Take(2).ToList();
+		return plans.Count == 1 ? plans[0] : null;
 	}
 
 	private ContextMenu CreatePlanContextMenu(bool fromChart)
 	{
-		var loadFirstItem = new MenuItem { Header = "Load Oldest Plan for This Hash" };
-		var loadLastItem = new MenuItem { Header = "Load Newest Plan for This Hash" };
+		var loadFirstItem = new MenuItem();
+		var loadLastItem = new MenuItem();
 
-		loadFirstItem.Click += (_, _) => LoadPlanFromSelection(oldest: true, fromChart);
-		loadLastItem.Click += (_, _) => LoadPlanFromSelection(oldest: false, fromChart);
+		// The plan the items name. A reload can change the selection while the menu is open.
+		string? named = null;
+		loadFirstItem.Click += (_, _) => LoadPlan(named, oldest: true);
+		loadLastItem.Click += (_, _) => LoadPlan(named, oldest: false);
 
 		var menu = new ContextMenu
 		{
 			Items = { loadFirstItem, loadLastItem }
 		};
 
-		void EnableLoadItems() => loadFirstItem.IsEnabled = loadLastItem.IsEnabled =
-			_canLoadPlans && GetSelectedPlanHash(fromChart) != null;
+		void SetLoadItems()
+		{
+			named = GetSelectedPlanHash(fromChart);
+			loadFirstItem.Header = $"Load Oldest Plan for {named ?? "This Hash"}";
+			loadLastItem.Header = $"Load Newest Plan for {named ?? "This Hash"}";
+			loadFirstItem.IsEnabled = loadLastItem.IsEnabled = _canLoadPlans && named != null;
+		}
 
-		menu.Opening += (_, _) => EnableLoadItems();
+		SetLoadItems();
+		menu.Opening += (_, _) => SetLoadItems();
+		menu.Closed += (_, _) =>
+		{
+			if (fromChart) _pointedChartPlan = null;
+			else _pointedGridPlan = null;
+		};
 
 		if (fromChart)
-			UseAsChartMenu(menu, EnableLoadItems);
+			UseAsChartMenu(menu, SetLoadItems);
 
 		return menu;
 	}
@@ -92,9 +110,10 @@ public partial class QueryStoreHistoryControl : UserControl
 
 		HistoryChart.Menu = new ChartMenuHook(plotMenu, pixel =>
 		{
+			// The library passes the pointer's position in the chart's own units, whatever the display's scale.
+			_pointedChartPlan = DotAt(new Point(pixel.X, pixel.Y))?.PlanHash;
 			// Open() raises no Opening event, so the items are set here.
 			beforeOpen();
-			// The library passes the pointer's position in the chart's own units, whatever the display's scale.
 			menu.PlacementRect = new Rect(pixel.X, pixel.Y, 1, 1);
 			menu.Open(HistoryChart);
 		});
@@ -119,14 +138,17 @@ public partial class QueryStoreHistoryControl : UserControl
 
 	private void BuildContextMenu()
 	{
+		// Tunnel: before the grid opens its menu.
+		HistoryDataGrid.AddHandler(ContextRequestedEvent, (_, e) =>
+			_pointedGridPlan = ((e.Source as Visual)?.FindAncestorOfType<DataGridRow>(includeSelf: true)
+				?.DataContext as QueryStoreHistoryRow)?.QueryPlanHash, RoutingStrategies.Tunnel);
 		HistoryDataGrid.ContextMenu = CreatePlanContextMenu(fromChart: false);
 		HistoryChart.ContextMenu = CreatePlanContextMenu(fromChart: true);
 	}
 
-	private async void LoadPlanFromSelection(bool oldest, bool fromChart)
+	private async void LoadPlan(string? planHash, bool oldest)
 	{
 		if (_isLoadingPlan || !_canLoadPlans) return;
-		var planHash = GetSelectedPlanHash(fromChart);
 		if (string.IsNullOrEmpty(planHash)) return;
 
 		_isLoadingPlan = true;
@@ -140,7 +162,7 @@ public partial class QueryStoreHistoryControl : UserControl
 
 			if (plan == null || string.IsNullOrEmpty(plan.PlanXml))
 			{
-				StatusText.Text = "Plan not found";
+				StatusText.Text = plan == null ? "Plan not found" : "No plan stored in Query Store";
 				return;
 			}
 

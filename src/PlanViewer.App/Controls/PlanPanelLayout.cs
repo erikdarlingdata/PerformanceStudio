@@ -11,6 +11,8 @@ namespace PlanViewer.App.Controls;
 /// <see cref="MinStatementsWidth"/> px, and then the Properties panel, no further than its own minimum. A viewer narrower
 /// than the three minimums does not hold both panels (<see cref="HoldsBoth"/>): the viewer shows one of them at a time
 /// there, so the canvas keeps its minimum.
+/// Beside the open Properties panel, a Statements panel that is at the width it opened with narrows further, to leave the
+/// canvas <see cref="CanvasWidthBesideProperties"/> px (#919). A width set with its splitter is not narrowed for that.
 /// Ported from erikdarlingdata/PerformanceMonitor#8538.
 /// </summary>
 internal static class PlanPanelLayout
@@ -23,6 +25,10 @@ internal static class PlanPanelLayout
 
     /// <summary>The canvas width, in px, the panels make room for: an operator's box after the layout's padding, and a scroll bar.</summary>
     public const double MinCanvasWidth = 240;
+
+    /// <summary>The canvas width, in px, the Statements panel narrows to leave beside the open Properties panel, while it is at
+    /// the width it opened with: room for operators side by side.</summary>
+    public const double CanvasWidthBesideProperties = 480;
 
     /// <summary>The width, in px, of the splitter beside the open Statements panel.</summary>
     public const double StatementsSplitterWidth = 5;
@@ -39,23 +45,23 @@ internal static class PlanPanelLayout
     /// <summary>
     /// The widths the two panels take in a viewer <paramref name="viewerWidth"/> px wide, and the minimum the canvas column
     /// holds. A null width is a closed panel, which takes no width and has no splitter. A panel asked for at less than its
-    /// minimum keeps the width asked for.
+    /// minimum keeps the width asked for. The Statements panel narrows until the canvas has
+    /// <paramref name="canvasBesideStatements"/> px or the panel is at its minimum; the Properties panel narrows only to
+    /// keep the canvas at <see cref="MinCanvasWidth"/> px.
     /// </summary>
     public static PlanPanelWidths Fit(
-        double viewerWidth, double? statementsWidth, double? propertiesWidth, double minPropertiesWidth, double propertiesSplitterWidth)
+        double viewerWidth, double? statementsWidth, double? propertiesWidth, double minPropertiesWidth, double propertiesSplitterWidth,
+        double canvasBesideStatements = MinCanvasWidth)
     {
         var statements = statementsWidth ?? 0;
         var properties = propertiesWidth ?? 0;
         var splitters = (statementsWidth is null ? 0 : StatementsSplitterWidth) + (propertiesWidth is null ? 0 : propertiesSplitterWidth);
 
-        var over = statements + properties + splitters + MinCanvasWidth - viewerWidth;
+        var over = statements + properties + splitters + canvasBesideStatements - viewerWidth;
         if (over > 0)
-        {
-            var given = Math.Min(over, Math.Max(0, statements - MinStatementsWidth));
-            statements -= given;
-            over -= given;
-        }
+            statements -= Math.Min(over, Math.Max(0, statements - MinStatementsWidth));
 
+        over = statements + properties + splitters + MinCanvasWidth - viewerWidth;
         if (over > 0)
             properties -= Math.Min(over, Math.Max(0, properties - minPropertiesWidth));
 

@@ -42,7 +42,9 @@ public sealed class PlanReplModule(IPlanCatalog catalog, PlanOperations operatio
                     [Description("Open a .sqlplan file and enter its plan context")]
             (string path, CancellationToken cancellationToken, IMcpClientRoots? roots = null) =>
                         OpenAsync(path, roots, cancellationToken))
-                .WithDescription("Open a SQL Server execution plan");
+                .WithDescription(
+                    "Open a SQL Server execution plan. "
+                    + "If the client's roots list is empty or has no file root, every path is refused.");
 
             plan.Context(
                 "{id}",
@@ -88,16 +90,26 @@ public sealed class PlanReplModule(IPlanCatalog catalog, PlanOperations operatio
                 },
                 // An empty string passes. Any other text is the message the caller sees, and
                 // an unknown subcommand lands here too, read as a plan id.
-                validation: (string id) => catalog.GetSession(id) is not null
+                validation: (string id, IMcpClientRoots? roots = null) => catalog.GetSession(id) is not null
                     ? ""
-                    : $"'{id}' is not a plan command or the id of an open plan. {PlanUsage}");
+                    : UnknownPlanId(id, fromMcp: roots is not null));
         });
     }
 
-    private async Task<object> OpenAsync(
+    // An MCP client calls tools and cannot type a command, so it is told tool names.
+    private static string UnknownPlanId(string id, bool fromMcp) => fromMcp
+        ? $"'{id}' is not the id of an open plan. Call plan_list to see the open plans, or plan_open to open a .sqlplan file."
+        : $"'{id}' is not a plan command or the id of an open plan. {PlanUsage}";
+
+    // The answer to the client does not say why its roots could not be read. This does. Standard
+    // error, because standard output carries the protocol.
+    internal TextWriter ErrorLog { get; init; } = Console.Error;
+
+    internal async Task<object> OpenAsync(
         string path,
         IMcpClientRoots? roots,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeSpan? rootsTimeout = null)
     {
         try
         {
@@ -112,7 +124,7 @@ public sealed class PlanReplModule(IPlanCatalog catalog, PlanOperations operatio
                     async token =>
                     {
                         var authorized = await McpPlanPathPolicy
-                            .OpenAsync(path, roots, token)
+                            .OpenAsync(path, roots, token, rootsTimeout)
                             .ConfigureAwait(false);
                         return (authorized.Stream, authorized.Label, (IAsyncDisposable)authorized);
                     },
@@ -126,6 +138,15 @@ public sealed class PlanReplModule(IPlanCatalog catalog, PlanOperations operatio
             return roots is null
                 ? Results.Error("file_error", ex.Message)
                 : Results.Error("path_not_allowed", McpPlanPathPolicy.RefusedMessage);
+        }
+        catch (TimeoutException ex)
+        {
+            return Results.Error("roots_timeout", ex.Message);
+        }
+        catch (McpClientRootsUnavailableException ex)
+        {
+            ErrorLog.WriteLine(TerminalText.Safe(ex.ToString()));
+            return Results.Error("roots_unavailable", ex.Message);
         }
         catch (FileNotFoundException ex)
         {

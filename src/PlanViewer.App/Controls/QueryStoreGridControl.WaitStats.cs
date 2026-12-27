@@ -39,7 +39,7 @@ public partial class QueryStoreGridControl : UserControl
                 finally { _loadingSlicer = false; }
             }
             else
-                StatusText.Text = "No time-slicer data available.";
+                ShowNoTimeSlices();
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex) when (ct.IsCancellationRequested)
@@ -57,6 +57,14 @@ public partial class QueryStoreGridControl : UserControl
         }
     }
 
+    /// <summary>No range to fetch plans for, so no rows: the grid says why, as the strip does. The server
+    /// filters take no part in this read, so their note would mislead here.</summary>
+    private void ShowNoTimeSlices()
+    {
+        StatusText.Text = "No time-slicer data available.";
+        ShowGridMessage(StatusText.Text);
+    }
+
     private System.Threading.Tasks.Task<List<QueryStoreTimeSlice>> FetchTimeSlicesAsync(
         string metric, CancellationToken ct) =>
         TimeSliceFetcher?.Invoke(_connectionString, ct)
@@ -65,9 +73,33 @@ public partial class QueryStoreGridControl : UserControl
     private System.Threading.Tasks.Task<List<(long PlanId, WaitCategoryTotal Wait)>> FetchPlanWaitsAsync(
         DateTime startUtc, DateTime endUtc, IReadOnlyList<long> planIds,
         IDictionary<long, double>? planDurationsMs, CancellationToken ct) =>
-        PlanWaitsFetcher?.Invoke(planIds, planDurationsMs, ct)
+        PlanWaitsFetcher?.Invoke(planIds, planDurationsMs, WaitExecutionTypes, ct)
             ?? QueryStoreService.FetchPlanWaitStatsAsync(
-                _connectionString, startUtc, endUtc, planIds, ct, planDurationsMs);
+                _connectionString, startUtc, endUtc, planIds, ct, planDurationsMs, WaitExecutionTypes);
+
+    /// <summary>The execution types the rows on screen were fetched for. Null is every type. The waits,
+    /// those of the chart too, cover the same ones.</summary>
+    internal string[]? WaitExecutionTypes { get; private set; }
+
+    /// <summary>The range and execution types the chart is for.</summary>
+    private (DateTime? Start, DateTime? End, string Types) _chartScope;
+
+    /// <summary>
+    /// Called when a fetch begins. A chart of another range or of other execution types goes now, not
+    /// when the new one lands: that read can fail. A refresh of the same ones keeps it until then.
+    /// </summary>
+    private void TakeWaitScope(QueryStoreFilter? filter)
+    {
+        WaitExecutionTypes = filter?.ExecutionTypeDescs;
+        var scope = (_slicerStartUtc, _slicerEndUtc, string.Join(",", WaitExecutionTypes ?? []));
+        if (scope == _chartScope) return;
+
+        _chartScope = scope;
+        WaitStatsProfile.SetBarProfile(null);
+        ClearRibbon();
+    }
+
+    private void ClearRibbon() => WaitStatsProfile.SetRibbonData(new List<WaitCategoryTimeSlice>());
 
     /// <summary>
     /// Fetches global bar + ribbon wait stats (independent of grid plan IDs).
@@ -78,26 +110,43 @@ public partial class QueryStoreGridControl : UserControl
     {
         var read = ++_chartWaitReads;
         WaitStatsProfile.SetLoading(true);
+        var barRead = false;
+        // One time for both charts, so that they give one rate.
+        var buckets = SlicerBucketsIn(startUtc, endUtc);
+        var covered = WaitRate.TimeCovered(buckets, startUtc, endUtc, TimeRangeSlicer.ServerUtcNow());
         try
         {
             // Global (bar)
-            var globalWaits = await (GlobalWaitsFetcher?.Invoke(_connectionString, ct)
-                ?? QueryStoreService.FetchGlobalWaitStatsAsync(_connectionString, startUtc, endUtc, ct));
+            var globalWaits = await (GlobalWaitsFetcher?.Invoke(_connectionString, WaitExecutionTypes, ct)
+                ?? QueryStoreService.FetchGlobalWaitStatsAsync(
+                    _connectionString, startUtc, endUtc, ct, WaitExecutionTypes));
             if (ct.IsCancellationRequested) { return; }
+            foreach (var wait in globalWaits)
+                wait.WaitRatio = WaitRate.Average(wait.WaitSeconds, covered.Start, covered.End);
             var globalProfile = QueryStoreService.BuildWaitProfile(globalWaits);
             WaitStatsProfile.SetBarProfile(globalProfile);
+            barRead = true;
+            ReapplyOthers();
 
             // Global (ribbon) — fetched lazily, data ready for toggle
-            var ribbonData = await (RibbonFetcher?.Invoke(_connectionString, ct)
-                ?? QueryStoreService.FetchGlobalWaitStatsRibbonAsync(_connectionString, startUtc, endUtc, ct));
+            var ribbonData = await (RibbonFetcher?.Invoke(_connectionString, WaitExecutionTypes, ct)
+                ?? QueryStoreService.FetchGlobalWaitStatsRibbonAsync(
+                    _connectionString, startUtc, endUtc, ct, WaitExecutionTypes));
             if (ct.IsCancellationRequested) { return; }
-            WaitStatsProfile.SetRibbonData(ribbonData);
+            WaitStatsProfile.SetRibbonData(ribbonData, buckets, covered);
+            ReapplyOthers();
             if (read == _chartWaitReads) AddToStatus(ChartWaitsRead, null);
         }
         catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct)) { }
         catch (Exception ex)
         {
-            if (read == _chartWaitReads) AddToStatus(ChartWaitsRead, ex.Message);
+            if (read == _chartWaitReads)
+            {
+                if (!barRead) WaitStatsProfile.SetBarProfile(null);
+                ClearRibbon();
+                ReapplyOthers();
+                AddToStatus(ChartWaitsRead, ex.Message);
+            }
         }
         finally
         {
@@ -108,18 +157,44 @@ public partial class QueryStoreGridControl : UserControl
     }
 
     /// <summary>
+    /// The slicer's buckets that a range overlaps, whole and the quiet ones too, for the ribbon's axis
+    /// and the time that the waits are divided by.
+    /// </summary>
+    private List<(DateTime Start, TimeSpan Length)> SlicerBucketsIn(DateTime startUtc, DateTime endUtc)
+    {
+        var buckets = new List<(DateTime Start, TimeSpan Length)>();
+        if (TimeRangeSlicer.StepAt is not { } stepAt)
+            return buckets;
+
+        // The bucket after the range is read too: it can end the last one early.
+        var starts = TimeRangeSlicer.BucketStartsIn(DateTime.MinValue, DateTime.MaxValue).ToList();
+        var first = starts.Count - TimeRangeSlicer.BucketStartsIn(startUtc, DateTime.MaxValue).Count();
+        /* After a change of the interval length, the bucket before can hold an interval that ends in
+           the range's first hour. The wait queries read that interval whole. */
+        if (first > 0 && first < starts.Count
+            && starts[first - 1] + QueryStoreTimeline.Coverage(TimeRangeSlicer.BucketMinutesAt(starts[first - 1])) > startUtc)
+            first--;
+        for (var i = first; i < starts.Count && starts[i] < endUtc; i++)
+            buckets.Add((starts[i], QueryStoreTimeline.BucketLength(starts[i],
+                i + 1 < starts.Count ? starts[i + 1] : null, stepAt, TimeRangeSlicer.BucketMinutesAt(starts[i]))));
+        return buckets;
+    }
+
+    /// <summary>
     /// Fetches per-plan wait stats for the plan IDs currently in the grid.
     /// </summary>
     private async System.Threading.Tasks.Task FetchPerPlanWaitStatsAsync(
         DateTime startUtc, DateTime endUtc, CancellationToken ct)
     {
         var read = ++_planWaitReads;
+        var reading = PlanWaitsRead;
         try
         {
             var visiblePlanIds = _rows.Select(r => r.PlanId).ToList();
             var planWaits = await FetchPlanWaitsAsync(startUtc, endUtc, visiblePlanIds, null, ct);
             if (ct.IsCancellationRequested) { return; }
 
+            reading = WaitProfilesBuild;
             var byPlan = planWaits
                 .GroupBy(x => x.PlanId)
                 .ToDictionary(g => g.Key, g => g.Select(x => x.Wait).ToList());
@@ -132,12 +207,17 @@ public partial class QueryStoreGridControl : UserControl
                     row.WaitProfile = null;
             }
             UpdateWaitBarMode();
-            if (read == _planWaitReads) AddToStatus(PlanWaitsRead, null);
+            ResortForWaits();
+            if (read == _planWaitReads)
+            {
+                AddToStatus(PlanWaitsRead, null);
+                AddToStatus(WaitProfilesBuild, null);
+            }
         }
         catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct)) { }
         catch (Exception ex)
         {
-            if (read == _planWaitReads) AddToStatus(PlanWaitsRead, ex.Message);
+            if (read == _planWaitReads) AddToStatus(reading, ex.Message);
         }
     }
 
@@ -174,37 +254,45 @@ public partial class QueryStoreGridControl : UserControl
         _sortedColumnTag = null;
         UpdateSortIndicators(null);
 
-        if (_groupByMode != QueryStoreGroupBy.None)
-        {
-            /* A flat re-sort of the visible list would pull child rows away from their parents.
-               The grouped path sorts the root rows and puts each expanded root's children back under it. */
-            ApplySortAndFiltersGrouped(category);
-            return;
-        }
-
-        // Sort grid by this category's wait ratio (descending)
-        var sorted = _filteredRows
-            .OrderByDescending(r => WaitRatioOf(r, category))
-            .ToList();
-
-        _filteredRows.Clear();
-        foreach (var row in sorted)
-            _filteredRows.Add(row);
-
+        // Kept, so that waits which arrive later, and a column filter, sort by it too.
+        _waitSortCategory = category;
+        ShowRows(SortedRows());
         UpdateBarRatios();
     }
 
-    /// <summary>How much of a row's wait time is in one wait category (0 when it has no wait profile).</summary>
-    private static double WaitRatioOf(QueryStoreRow row, string category) =>
-        row.WaitProfile?.Segments
-            .Where(s => s.Category == category)
-            .Sum(s => s.WaitRatio) ?? 0;
+    /// <summary>
+    /// How much of a row's wait time is in one wait category (0 when it has none). The bar names only
+    /// a row's top three categories, so this reads the ratios of all of them. "Others" is not a
+    /// category of its own: it is every category the double-clicked chart does not name, or the row's own
+    /// segment for the rest while the chart is empty.
+    /// </summary>
+    private double WaitRatioOf(QueryStoreRow row, string category)
+    {
+        if (row.WaitProfile is not { } profile)
+            return 0;
+        if (category == "Others" && WaitStatsProfile.SortNames is { Count: > 0 } named)
+            return profile.CategoryRatios.Where(c => !named.Contains(c.Key)).Sum(c => c.Value);
+        return profile.CategoryRatios.TryGetValue(category, out var ratio)
+            ? ratio
+            : profile.Segments.Where(s => s.Category == category).Sum(s => s.WaitRatio);
+    }
 
     private void ApplyWaitHighlight()
     {
         WaitStatsProfile.SetHighlight(_waitHighlightCategory);
+        var named = WaitStatsProfile.HighlightNames;
         foreach (var row in _rows)
+        {
+            row.WaitChartCategories = named;
             row.WaitHighlightCategory = _waitHighlightCategory;
+        }
+    }
+
+    /// <summary>What "Others" covers changes with the chart, so its highlight and sort are applied again.</summary>
+    private void ReapplyOthers()
+    {
+        if (_waitHighlightCategory == "Others") ApplyWaitHighlight();
+        if (_waitSortCategory == "Others") ResortForWaits();
     }
 
     private void OnWaitStatsCollapsedChanged(object? sender, bool collapsed)

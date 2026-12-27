@@ -78,7 +78,8 @@ public sealed class ComparisonMetric
 
     public double? ValueB { get; init; }
 
-    /// <summary>Formatted for a human, or "N/A" when <see cref="ValueA"/> is null.</summary>
+    /// <summary>Formatted for a human. When <see cref="ValueA"/> is null it is "N/A", or "not
+    /// recorded" for a plan that ran and does not carry the figure.</summary>
     public required string DisplayA { get; init; }
 
     public required string DisplayB { get; init; }
@@ -87,7 +88,7 @@ public sealed class ComparisonMetric
     /// The change, without the parentheses the text report wraps it in: "99.3% cheaper", "new",
     /// "eliminated", "no change", "3 resolved", "more than 9,999% slower". Null when no change is
     /// printed at all, which is the case for DOP, for any metric present on only one side, and for
-    /// the warning count when only one side has runtime data.
+    /// the warning counts when only one side has runtime data or all of its read counters.
     /// </summary>
     public string? DeltaLabel { get; init; }
 
@@ -106,7 +107,8 @@ public sealed class ComparisonMetric
 /// <summary>
 /// One wait type, paired across the two plans. Waits the plans do not share still get a row, with
 /// the absent side null. A side that measured no waits at all (an estimated plan, or a server
-/// that records none) reads "not measured" and the row claims no change.
+/// that records none) reads "not recorded" and the row claims no change. So does the row of a wait
+/// that is missing from a full list: a plan keeps the ten longest waits of a statement.
 /// </summary>
 public sealed class ComparisonWait
 {
@@ -162,24 +164,33 @@ public sealed class ComparisonStatement
 
     public IReadOnlyList<WaitStatResult> OrderedWaitsB { get; init; } = [];
 
+    /// <summary>The line that says a wait can be missing from Plan A's list because the list is full,
+    /// or null when no wait of Plan B is missing from it for that reason.</summary>
+    public string? WaitsCutNoteA { get; init; }
+
+    public string? WaitsCutNoteB { get; init; }
+
     /// <summary>The same waits paired by type, for a side-by-side view.</summary>
     public IReadOnlyList<ComparisonWait> Waits { get; init; } = [];
 
     /// <summary>
     /// Whether this statement as a whole got better or worse, on <see cref="NetBasis"/>. Elapsed
     /// time decides it when both plans measured one; estimated cost decides it otherwise, which is
-    /// the optimizer's opinion rather than a measurement and is labelled as such.
+    /// the optimizer's opinion rather than a measurement and is labelled as such. A wait for a memory
+    /// grant is added to the elapsed time, which leaves it out.
     /// </summary>
     public ComparisonDirection NetDirection { get; init; }
 
-    /// <summary>"elapsed time" or "estimated cost"; null for a statement present in one plan only.</summary>
+    /// <summary>"elapsed time", "elapsed time and grant wait" or "estimated cost"; null for a
+    /// statement present in one plan only.</summary>
     public string? NetBasis { get; init; }
 }
 
 /// <summary>
 /// The one-line answer to "which plan is better", when there is an honest one. Null on the result
 /// when there is not — two plans with no runtime and no cost between them get no verdict rather
-/// than a manufactured one.
+/// than a manufactured one. So do two whose estimated cost goes against the elapsed time of the
+/// statements both plans timed.
 /// </summary>
 public sealed class ComparisonVerdict
 {
@@ -187,7 +198,7 @@ public sealed class ComparisonVerdict
 
     public required ComparisonDirection Direction { get; init; }
 
-    /// <summary>"elapsed time" or "estimated cost".</summary>
+    /// <summary>"elapsed time", "elapsed time and grant wait" or "estimated cost".</summary>
     public required string Basis { get; init; }
 }
 

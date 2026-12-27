@@ -211,10 +211,11 @@ public partial class PlanViewerControl : UserControl
         }
         else
         {
-            RuntimeSummaryEmpty.Text = isActual ? "No runtime stats in this plan" : "Estimated plan: no runtime stats";
             RuntimeSummaryEmpty.IsVisible = true;
         }
-        SetInsightQuiet(RuntimeSummaryTitle, RuntimeSummaryAccent, grid.Children.Count == 0);
+        // An estimated plan with no figures has nothing to say. An actual plan with none says so: the gap is not expected.
+        RuntimeSummaryCard.IsVisible = grid.Children.Count > 0 || isActual;
+        SetInsightQuiet(RuntimeSummaryTitle, grid.Children.Count == 0);
         ShowServerContext();
     }
 
@@ -225,12 +226,12 @@ public partial class PlanViewerControl : UserControl
         {
             ServerContextEmpty.IsVisible = true;
             ServerContextBorder.IsVisible = true;
-            SetInsightQuiet(ServerContextHeader, ServerContextAccent, true);
+            SetInsightQuiet(ServerContextHeader, true);
             return;
         }
 
         ServerContextEmpty.IsVisible = false;
-        SetInsightQuiet(ServerContextHeader, ServerContextAccent, false);
+        SetInsightQuiet(ServerContextHeader, false);
 
         var m = _serverMetadata;
         // Same split as Runtime Summary: muted labels, full-strength values.
@@ -287,12 +288,19 @@ public partial class PlanViewerControl : UserControl
             AddRow("Hardware", ServerMetadata.NotReadNote);
 
         // Instance settings
-        AddRow("MAXDOP", m.MaxDop.ToString());
-        AddRow("Cost threshold", m.CostThresholdForParallelism.ToString());
-        AddRow("Max memory", $"{m.MaxServerMemoryMB:N0} MB");
+        if (m.SettingsUnavailable)
+            AddRow("Instance settings", ServerMetadata.NotReadNote);
+        else
+        {
+            AddRow("MAXDOP", m.MaxDop.ToString());
+            AddRow("Cost threshold", m.CostThresholdForParallelism.ToString());
+            AddRow("Max memory", $"{m.MaxServerMemoryMB:N0} MB");
+        }
 
         // Database
-        if (m.Database != null)
+        if (m.Database is { Unavailable: true })
+            AddRow("Database", ServerMetadata.NotAvailableNote);
+        else if (m.Database != null)
             AddRow("Database", $"{m.Database.Name} (compat {m.Database.CompatibilityLevel})");
         if (m.Database?.ScopedConfigsUnavailable == true)
             AddRow("Scoped configs", ServerMetadata.NotReadNote);

@@ -74,6 +74,10 @@ public partial class QueryStoreGridControl : UserControl
     /// its plans: that is the same fetch, not one the user started.</summary>
     private bool _loadingSlicer;
     private string? _waitHighlightCategory;
+    /// <summary>The wait category the rows are sorted by (the chart's double-click), in place of a
+    /// column. Null when the sort is a column's, or there is none. A fetch of the same view keeps it:
+    /// a header click, or a change of Group By, Order by or database, ends it.</summary>
+    private string? _waitSortCategory;
     private const int AutoSelectTopN = 1; // number of rows auto-selected after each fetch
     private bool _waitStatsSupported;  // false until version + capture mode confirmed
     private bool _waitStatsEnabled = true;
@@ -96,10 +100,13 @@ public partial class QueryStoreGridControl : UserControl
     /// <summary>The flag says whether the plans behind the groups are asked for.</summary>
     internal Func<string, bool, CancellationToken, System.Threading.Tasks.Task<QueryStoreGroupedResult>>? GroupedFetcher { get; set; }
     internal Func<string, CancellationToken, System.Threading.Tasks.Task<List<QueryStoreTimeSlice>>>? TimeSliceFetcher { get; set; }
-    internal Func<string, CancellationToken, System.Threading.Tasks.Task<List<WaitCategoryTotal>>>? GlobalWaitsFetcher { get; set; }
-    internal Func<IReadOnlyList<long>, IDictionary<long, double>?, CancellationToken,
+    internal Func<string, string[]?, CancellationToken, System.Threading.Tasks.Task<List<WaitCategoryTotal>>>? GlobalWaitsFetcher { get; set; }
+    internal Func<IReadOnlyList<long>, IDictionary<long, double>?, string[]?, CancellationToken,
         System.Threading.Tasks.Task<List<(long PlanId, WaitCategoryTotal Wait)>>>? PlanWaitsFetcher { get; set; }
-    internal Func<string, CancellationToken, System.Threading.Tasks.Task<List<WaitCategoryTimeSlice>>>? RibbonFetcher { get; set; }
+    internal Func<string, string[]?, CancellationToken, System.Threading.Tasks.Task<List<WaitCategoryTimeSlice>>>? RibbonFetcher { get; set; }
+
+    /// <summary>What Top N stands for, also while its box is empty or holds a text it refuses.</summary>
+    private int _topN;
 
     public QueryStoreGridControl(ServerConnection serverConnection, ICredentialService credentialService,
         ServerUtcOffset serverOffset, string initialDatabase, List<string> databases, bool supportsWaitStats = false)
@@ -123,6 +130,10 @@ public partial class QueryStoreGridControl : UserControl
 
         // Apply user defaults to UI controls
         TopNBox.Value = userSettings.QueryStoreTopLimit;
+        _topN = userSettings.QueryStoreTopLimit;
+        NumberBoxInput.WatchWithTip(TopNBox, value => _topN = value);
+        foreach (var box in new[] { MinExecBox, MinCpuBox, MinDurBox })
+            NumberBoxInput.WatchWithTip(box, apply: null, optional: true, says: "Type a number, 0 or more.");
         SelectComboByTag(OrderByBox, userSettings.QueryStoreDefaultMetric);
         SelectComboByTag(GroupByBox, userSettings.QueryStoreDefaultGroupBy switch
         {
@@ -146,8 +157,7 @@ public partial class QueryStoreGridControl : UserControl
         ServerFilterExpander.Expanded += ServerFilterExpander_StateChanged;
         ServerFilterExpander.Collapsed += ServerFilterExpander_StateChanged;
 
-        /* #452's pattern, carried to this surface: the status strip is one line, so a long
-           message — an error, usually — is readable on hover or not at all. QuerySessionControl
+        /* #452's pattern, carried to this surface: the status on hover. QuerySessionControl
            funnels every status through SetStatus, which mirrors the text into the tooltip; this
            control writes StatusText.Text from a dozen sites across five partials, so the mirror
            is one subscription rather than a funnel every future site would have to remember —
@@ -158,6 +168,10 @@ public partial class QueryStoreGridControl : UserControl
             if (e.Property == TextBlock.TextProperty)
                 ToolTip.SetTip(StatusText, string.IsNullOrEmpty(StatusText.Text) ? null : StatusText.Text);
         };
+
+        // A message too wide for the toolbar goes whole to the line at the bottom.
+        LongStatus.Follow(StatusText, ToolbarWrap, () => Helpers.FocusReturn.FocusWhole(this));
+        KeepResultsHeightUnderLongStatus();
 
         ResultsGrid.ItemsSource = _filteredRows;
         WatchSelection();
@@ -319,15 +333,13 @@ public partial class QueryStoreGridControl : UserControl
 
         _database = db;
         _connectionString = newConnStr;
-        _rows.Clear();
-        _filteredRows.Clear();
-        _groupedRootRows.Clear();
+        ClearRows();
+        _waitSortCategory = null;
         /* A column filter on Query ID or Plan ID names another query or plan, or none, in the next
            database. Every other column filter means the same there and stays. */
         _activeFilters.Remove("QueryId");
         _activeFilters.Remove("PlanId");
         UpdateFilterButtonStyles();
-        LoadButton.IsEnabled = false;
 
         // Empty until the next fetch: a slicer with no buckets fires no range change.
         if (TimeRangeSlicer.SelectionStart != null)
@@ -553,12 +565,11 @@ public class QueryStoreRow : INotifyPropertyChanged
     }
 
     /// <summary>Constructor for grouped parent/intermediate rows (aggregated, no single plan).</summary>
-    public QueryStoreRow(QueryStorePlan syntheticPlan, int indentLevel, string groupLabel, List<QueryStoreRow> children,
+    public QueryStoreRow(QueryStorePlan syntheticPlan, int indentLevel, List<QueryStoreRow> children,
         ServerUtcOffset serverOffset)
     {
         Plan = syntheticPlan;
         _indentLevel = indentLevel;
-        GroupLabel = groupLabel;
         Children = children;
         _serverOffset = serverOffset;
     }
@@ -574,8 +585,13 @@ public class QueryStoreRow : INotifyPropertyChanged
         set { _indentLevel = value; OnPropertyChanged(); }
     }
 
-    /// <summary>Label shown for grouped rows (e.g. "0x1A2B3C" or "dbo.MyProc").</summary>
-    public string GroupLabel { get; set; } = "";
+    /// <summary>On a top group row, what its group is grouped by. None on a child and in the flat list.</summary>
+    public QueryStoreGroupBy GroupedBy { get; init; }
+
+    /// <summary>A top group row's own value is bold in its column.</summary>
+    public FontWeight QueryHashWeight => GroupedBy == QueryStoreGroupBy.QueryHash ? FontWeight.Bold : FontWeight.Normal;
+
+    public FontWeight ModuleWeight => GroupedBy == QueryStoreGroupBy.Module ? FontWeight.Bold : FontWeight.Normal;
 
     /// <summary>Direct children of this group row.</summary>
     public List<QueryStoreRow> Children { get; set; } = new();
@@ -610,11 +626,11 @@ public class QueryStoreRow : INotifyPropertyChanged
     /// <summary>Left margin that increases with indent level to visually show hierarchy.</summary>
     public Avalonia.Thickness IndentMargin => new(IndentLevel * 20, 0, 0, 0);
 
-    /// <summary>Text shown next to the chevron: the group label for parent rows, or QueryId/PlanId for leaves.</summary>
-    public string GroupDisplayText => !string.IsNullOrEmpty(GroupLabel) ? GroupLabel : "";
+    /// <summary>A leaf that is the top representative of its group.</summary>
+    public bool IsTopPlan { get; init; }
 
-    /// <summary>Bold for top-level groups, normal for children.</summary>
-    public Avalonia.Media.FontWeight GroupFontWeight => IndentLevel == 0 ? Avalonia.Media.FontWeight.Bold : Avalonia.Media.FontWeight.Normal;
+    /// <summary>The star of the top representative. No column of its own shows it.</summary>
+    public string TopPlanMark => IsTopPlan ? "★" : "";
 
     public bool IsSelected
     {
@@ -687,6 +703,15 @@ public class QueryStoreRow : INotifyPropertyChanged
         set { _waitHighlightCategory = value; OnPropertyChanged(); }
     }
 
+    private IReadOnlyList<string>? _waitChartCategories;
+
+    /// <summary>The categories the chart names, which say what its "Others" is.</summary>
+    public IReadOnlyList<string>? WaitChartCategories
+    {
+        get => _waitChartCategories;
+        set { _waitChartCategories = value; OnPropertyChanged(); }
+    }
+
     private bool _waitPercentMode;
     private double _waitMaxGrandTotal = 1.0;
 
@@ -721,23 +746,41 @@ public class QueryStoreRow : INotifyPropertyChanged
     public string QueryPlanHash => Plan.QueryPlanHash;
     public string ModuleName => Plan.ModuleName;
 
+    /// <summary>
+    /// On a query hash's group row whose totals cover more than one module, or a module and ad hoc
+    /// queries, the names known. <see cref="ModuleName"/> then says how many. Null on every other row.
+    /// </summary>
+    public IReadOnlyList<string>? CoveredModules { get; init; }
+
+    /// <summary>The Module cell's tooltip on such a row: one line for each module.</summary>
+    internal string? CoveredModulesTip { get; init; }
+
+    /// <summary>On such a row, the one name its Module cell gives. Null when it only counts.</summary>
+    internal string? ModuleNamed { get; init; }
+
+    /// <summary>What Copy Module copies. Empty when the row names no module.</summary>
+    internal string ModuleToCopy => CoveredModules is null ? ModuleName : ModuleNamed ?? "";
+
+    /// <summary>The names a Module filter reads.</summary>
+    internal IReadOnlyList<string> ModulesToFilter => CoveredModules ?? [ModuleName];
+
     /// <summary>The Module cell's tooltip: none for a row that is in no module.</summary>
-    public string? ModuleTip => string.IsNullOrEmpty(ModuleName) ? null : ModuleName;
+    public string? ModuleTip => CoveredModulesTip ?? (string.IsNullOrEmpty(ModuleName) ? null : ModuleName);
     public string ExecutionTypeDesc => Plan.ExecutionTypeDesc;
 
     public string ExecsDisplay => Plan.CountExecutions.ToString("N0");
-    public string TotalCpuDisplay => (Plan.TotalCpuTimeUs / 1000.0).ToString("N0");
-    public string AvgCpuDisplay => (Plan.AvgCpuTimeUs / 1000.0).ToString("N1");
-    public string TotalDurDisplay => (Plan.TotalDurationUs / 1000.0).ToString("N0");
-    public string AvgDurDisplay => (Plan.AvgDurationUs / 1000.0).ToString("N1");
+    public string TotalCpuDisplay => QueryStoreMetricFormat.FormatCell(Plan.TotalCpuTimeUs / 1000.0, 0);
+    public string AvgCpuDisplay => QueryStoreMetricFormat.FormatCell(Plan.AvgCpuTimeUs / 1000.0, 1);
+    public string TotalDurDisplay => QueryStoreMetricFormat.FormatCell(Plan.TotalDurationUs / 1000.0, 0);
+    public string AvgDurDisplay => QueryStoreMetricFormat.FormatCell(Plan.AvgDurationUs / 1000.0, 1);
     public string TotalReadsDisplay => Plan.TotalLogicalIoReads.ToString("N0");
-    public string AvgReadsDisplay => Plan.AvgLogicalIoReads.ToString("N0");
+    public string AvgReadsDisplay => QueryStoreMetricFormat.FormatCell(Plan.AvgLogicalIoReads, 0);
     public string TotalWritesDisplay => Plan.TotalLogicalIoWrites.ToString("N0");
-    public string AvgWritesDisplay => Plan.AvgLogicalIoWrites.ToString("N0");
+    public string AvgWritesDisplay => QueryStoreMetricFormat.FormatCell(Plan.AvgLogicalIoWrites, 0);
     public string TotalPhysReadsDisplay => Plan.TotalPhysicalIoReads.ToString("N0");
-    public string AvgPhysReadsDisplay => Plan.AvgPhysicalIoReads.ToString("N0");
-    public string TotalMemDisplay => (Plan.TotalMemoryGrantPages * 8.0 / 1024.0).ToString("N1");
-    public string AvgMemDisplay => (Plan.AvgMemoryGrantPages * 8.0 / 1024.0).ToString("N1");
+    public string AvgPhysReadsDisplay => QueryStoreMetricFormat.FormatCell(Plan.AvgPhysicalIoReads, 0);
+    public string TotalMemDisplay => QueryStoreMetricFormat.FormatCell(Plan.TotalMemoryGrantPages * 8.0 / 1024.0, 1);
+    public string AvgMemDisplay => QueryStoreMetricFormat.FormatCell(Plan.AvgMemoryGrantPages * 8.0 / 1024.0, 1);
 
     // Numeric sort properties (DataGrid SortMemberPath targets)
     public long ExecsSort => Plan.CountExecutions;
@@ -763,7 +806,7 @@ public class QueryStoreRow : INotifyPropertyChanged
     public void NotifyTimeDisplayChanged() => OnPropertyChanged(nameof(LastExecutedLocal));
 
     public string QueryPreview => Plan.QueryText.Length > 80
-        ? Plan.QueryText[..80].Replace("\n", " ").Replace("\r", "") + "..."
+        ? TextCut.Head(Plan.QueryText, 80).Replace("\n", " ").Replace("\r", "") + "..."
         : Plan.QueryText.Replace("\n", " ").Replace("\r", "");
     public string FullQueryText => Plan.QueryText;
 

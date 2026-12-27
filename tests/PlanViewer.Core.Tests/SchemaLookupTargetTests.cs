@@ -32,7 +32,7 @@ public class SchemaLookupTargetTests
     {
         Assert.Equal(Toolbar, SchemaQueryService.ConnectionStringFor(Toolbar, null));
         Assert.Equal(Toolbar, SchemaQueryService.ConnectionStringFor(Toolbar, ""));
-        Assert.Equal(Toolbar, SchemaQueryService.ConnectionStringFor(Toolbar, "currentdb"));
+        Assert.Same(Toolbar, SchemaQueryService.ConnectionStringFor(Toolbar, "CurrentDb"));
     }
 
     [Fact]
@@ -113,10 +113,12 @@ public class SchemaLookupTargetTests
         Assert.Equal(new SqlConnectionStringBuilder(Toolbar).Count, builder.Count);
     }
 
+    /// <summary>A case-sensitive server can hold both names, as two databases.</summary>
     [Fact]
-    public void ADatabaseThatDiffersOnlyInCaseKeepsTheConnectionStringByteForByte()
+    public void ADatabaseThatDiffersOnlyInCaseIsAnotherDatabase()
     {
-        Assert.Same(Toolbar, SchemaQueryService.ConnectionStringFor(Toolbar, "CURRENTDB"));
+        var target = SchemaQueryService.ConnectionStringFor(Toolbar, "CURRENTDB");
+        Assert.Equal("CURRENTDB", new SqlConnectionStringBuilder(target).InitialCatalog);
     }
 
     [Fact]

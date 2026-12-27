@@ -9,12 +9,13 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.VisualTree;
 using PlanViewer.Core.Output;
+using PlanViewer.Core.Services;
 
 namespace PlanViewer.App.Services;
 
 /// <summary>
 /// The card view of an <see cref="AnalysisResult"/>: a header strip — server line, labelled
-/// context facts, stat chips — over one card per statement, in place of the monospace report
+/// context facts, chips — over one card per statement, in place of the monospace report
 /// the pane used to print.
 ///
 /// <para>The report itself has not moved. <see cref="TextFormatter"/> still writes it from the same
@@ -24,10 +25,9 @@ namespace PlanViewer.App.Services;
 /// </summary>
 internal static partial class AdviceContentBuilder
 {
-    /* Every colour on the card path is a design token. The literals in AdviceContentBuilder.cs
-       belong to the text renderer and are deliberately not reused here. */
+    /* The card path's own colours. Those it shares with the text renderer are in
+       AdviceContentBuilder.cs. All of them are design tokens. */
     private static readonly SolidColorBrush CardSurfaceBrush = FromTheme("BackgroundLightBrush", "#22252D");
-    private static readonly SolidColorBrush CardEdgeQuietBrush = FromTheme("BorderBrush", "#3A3D45");
     private static readonly SolidColorBrush ChipGroundBrush = FromTheme("BackgroundDarkBrush", "#15171C");
     private static readonly SolidColorBrush AccentTokenBrush = FromTheme("AccentBrush", "#2eaef1");
     private static readonly SolidColorBrush MissingIndexTokenBrush = FromTheme("InsightIndexBrush", "#FFB347");
@@ -35,7 +35,9 @@ internal static partial class AdviceContentBuilder
 
     /// <summary>
     /// Statement count up to which every card opens expanded. Past it the reader is scrolling a
-    /// list, not reading a report, and wants the titles first.
+    /// list, not reading a report, and wants the titles first. The closed cards hide the finding
+    /// titles, so past it the header strip lists the finding types and each card counts its info
+    /// findings.
     /// </summary>
     private const int ExpandedByDefaultCeiling = 3;
 
@@ -43,15 +45,16 @@ internal static partial class AdviceContentBuilder
     {
         var panel = new StackPanel { Margin = new Avalonia.Thickness(4, 0) };
 
-        panel.Children.Add(BuildHeaderStrip(analysis));
+        var expanded = analysis.Statements.Count <= ExpandedByDefaultCeiling;
+        panel.Children.Add(BuildHeaderStrip(analysis, listFindingTypes: !expanded));
 
         /* Operator ids restart in every statement, so each card wires its own links and hands the
            statement's position along with the number. The header strip holds no node references,
            so it is left out rather than wired with a statement it cannot name. */
-        var expanded = analysis.Statements.Count <= ExpandedByDefaultCeiling;
         for (int i = 0; i < analysis.Statements.Count; i++)
         {
-            var card = BuildStatementCard(analysis, analysis.Statements[i], i + 1, expanded);
+            var card = BuildStatementCard(
+                analysis, analysis.Statements[i], i + 1, expanded, analysis.Statements.Count == 1);
             if (onNodeClick != null)
                 MakeNodeRefsClickable(card, i, onNodeClick);
             panel.Children.Add(card);
@@ -68,13 +71,14 @@ internal static partial class AdviceContentBuilder
 
     /// <summary>
     /// Server line, the context facts as labelled rows, the deviating settings as chips, then
-    /// the summary as chips. The counts used to be four lines of "Label: value" that had to be
-    /// read to be counted; as chips the critical count is the one red thing on the screen and
-    /// lands before the reader has finished the server name. The context facts went the other
-    /// way (#540): they started as chips too, and seven neutral facts in identical pills made a
-    /// row to decode where the old report had a block to scan.
+    /// whether the numbers are actual or estimated. With several statements the last row also
+    /// carries their totals. With one statement the totals are that statement's own counts, so its
+    /// card says them and the strip does not. The context facts are rows rather than chips (#540):
+    /// seven neutral facts in identical pills made a row to decode where the old report had a block
+    /// to scan. <paramref name="listFindingTypes"/> adds the finding types, for cards that start
+    /// closed.
     /// </summary>
-    private static Border BuildHeaderStrip(AnalysisResult analysis)
+    private static Border BuildHeaderStrip(AnalysisResult analysis, bool listFindingTypes)
     {
         var body = new StackPanel();
 
@@ -101,36 +105,29 @@ internal static partial class AdviceContentBuilder
             body.Children.Add(ChipRow(outliers));
 
         var summary = analysis.Summary;
-        var stats = new List<Border>
+        var stats = new List<Border>();
+        if (analysis.Statements.Count != 1)
         {
-            Chip(Plural(summary.TotalStatements, "statement"), AccentTokenBrush)
-        };
-        /* The counts the cards below are built from, so the strip is their sum: suppressed findings
-           out, info findings apart from warnings (#917). */
-        var live = analysis.Statements
-            .SelectMany(CollectFindings)
-            .Where(f => !f.Warning.IsSuppressed)
-            .ToList();
-        var critical = live.Count(f => IsSeverity(f.Warning.Severity, "Critical"));
-        var warning = live.Count(f => IsSeverity(f.Warning.Severity, "Warning"));
-        var info = live.Count - critical - warning;
-        if (critical > 0)
-            stats.Add(Chip($"{critical:N0} critical", CriticalBrush));
-        if (warning > 0)
-            stats.Add(Chip(Plural(warning, "warning"), WarningBrush));
-        if (info > 0)
-            stats.Add(Chip($"{info:N0} info", SeverityBrush("Info")));
-        if (summary.MissingIndexes > 0)
-            stats.Add(Chip(Plural(summary.MissingIndexes, "missing index", "missing indexes"), MissingIndexTokenBrush));
-        if (live.Count == 0 && summary.MissingIndexes == 0)
-            stats.Add(Chip("nothing flagged", QuietTextBrush));
+            stats.Add(Chip(Plural(summary.TotalStatements, "statement"), AccentTokenBrush));
+            /* The counts the cards below are built from, so the strip is their sum. */
+            stats.AddRange(FindingCountChips(
+                analysis.Statements.SelectMany(CollectFindings).ToList(), summary.MissingIndexes));
+        }
         stats.Add(Chip(summary.HasActualStats ? "actual stats" : "estimated plan", QuietTextBrush));
         body.Children.Add(ChipRow(stats));
 
-        /* The warning-type taxonomy. A flat list under "Warning types:" read as a second summary
-           to work through; as tags it is a legend for the cards below it. */
-        if (summary.WarningTypes.Count > 0)
-            body.Children.Add(ChipRow(summary.WarningTypes.Select(t => Chip(t, QuietTextBrush)).ToList()));
+        if (listFindingTypes && summary.WarningTypes.Count > 0)
+        {
+            var types = ChipRow(summary.WarningTypes.Select(t => Chip(t, QuietTextBrush)).ToList());
+            types.Children.Insert(0, new SelectableTextBlock
+            {
+                Text = "Finding types",
+                FontSize = 12,
+                Foreground = QuietTextBrush,
+                Margin = new Avalonia.Thickness(0, 0, 8, 4)
+            });
+            body.Children.Add(types);
+        }
 
         return new Border
         {
@@ -155,21 +152,13 @@ internal static partial class AdviceContentBuilder
         var name = string.IsNullOrWhiteSpace(ctx.ServerName) ? "SQL Server" : ctx.ServerName;
         var version = string.Join(" ", new[]
             {
-                ctx.IsAzure ? "Azure SQL" : TrimBitness(ctx.Edition),
+                ctx.EditionLabel(),
                 ctx.ProductVersion,
                 ctx.ProductLevel is null or "RTM" ? null : ctx.ProductLevel
             }
             .Where(p => !string.IsNullOrWhiteSpace(p))!);
 
-        return version.Length > 0 ? $"{name} — {version}" : name;
-    }
-
-    private static string? TrimBitness(string? edition)
-    {
-        if (edition == null)
-            return null;
-        var idx = edition.IndexOf(" (64-bit)", StringComparison.Ordinal);
-        return idx > 0 ? edition[..idx] : edition;
+        return version.Length > 0 ? $"{name}, {version}" : name;
     }
 
     /// <summary>
@@ -192,17 +181,21 @@ internal static partial class AdviceContentBuilder
         else if (ctx.HardwareNote != null)
             rows.Add(("Hardware", ctx.HardwareNote));
 
-        rows.Add(("Instance",
+        rows.Add(("Instance", ctx.SettingsNote ??
             $"MAXDOP {ctx.MaxDop}, cost threshold {ctx.CostThresholdForParallelism}, " +
             $"max memory {ctx.MaxServerMemoryMB:N0} MB"));
+
+        if (ctx.DatabaseNote != null)
+            rows.Add(("Database", ctx.DatabaseNote));
 
         if (ctx.Database is { } db)
         {
             var collation = string.IsNullOrWhiteSpace(db.CollationName) ? "" : $", {db.CollationName}";
             rows.Add(("Database", $"{db.Name} (compat {db.CompatibilityLevel}{collation})"));
-            if (db.ScopedConfigsNote != null)
-                rows.Add(("Scoped configs", db.ScopedConfigsNote));
         }
+
+        if ((ctx.Database?.ScopedConfigsNote ?? ctx.ScopedConfigsNote) is { } scopedConfigsNote)
+            rows.Add(("Scoped configs", scopedConfigsNote));
 
         var grid = new Grid
         {
@@ -251,23 +244,25 @@ internal static partial class AdviceContentBuilder
     private static List<Border> OutlierChips(ServerContextResult? ctx)
     {
         var chips = new List<Border>();
-        if (ctx?.Database is not { } db)
-            return chips;
 
-        if (db.SnapshotIsolationState > 0)
-            chips.Add(Chip("Snapshot isolation ON", WarningBrush));
-        if (db.ReadCommittedSnapshot)
-            chips.Add(Chip("RCSI ON", WarningBrush));
-        if (!db.AutoCreateStats)
-            chips.Add(Chip("Auto create stats OFF", CriticalBrush));
-        if (!db.AutoUpdateStats)
-            chips.Add(Chip("Auto update stats OFF", CriticalBrush));
-        if (db.AutoUpdateStatsAsync)
-            chips.Add(Chip("Auto update stats async ON", WarningBrush));
-        if (db.ParameterizationForced)
-            chips.Add(Chip("Forced parameterization ON", WarningBrush));
+        if (ctx?.Database is { } db)
+        {
+            if (db.SnapshotIsolationState > 0)
+                chips.Add(Chip("Snapshot isolation ON", WarningBrush));
+            if (db.ReadCommittedSnapshot)
+                chips.Add(Chip("RCSI ON", WarningBrush));
+            if (!db.AutoCreateStats)
+                chips.Add(Chip("Auto create stats OFF", CriticalBrush));
+            if (!db.AutoUpdateStats)
+                chips.Add(Chip("Auto update stats OFF", CriticalBrush));
+            if (db.AutoUpdateStatsAsync)
+                chips.Add(Chip("Auto update stats async ON", WarningBrush));
+            if (db.ParameterizationForced)
+                chips.Add(Chip("Forced parameterization ON", WarningBrush));
+        }
 
-        foreach (var sc in db.NonDefaultScopedConfigs)
+        /* Beside the database's facts when they could not be read. */
+        foreach (var sc in ctx?.Database?.NonDefaultScopedConfigs ?? ctx?.NonDefaultScopedConfigs ?? [])
             chips.Add(Chip(sc.Describe(), WarningBrush));
 
         return chips;
@@ -278,24 +273,18 @@ internal static partial class AdviceContentBuilder
     // -----------------------------------------------------------------------------------
 
     /// <summary>
-    /// One statement, as a card on the plan-insights visual system: neutral surface, 3px accent
-    /// edge carrying the verdict. Red edge when something critical is in there, amber when only
-    /// warnings are, neutral when the statement is clean — so the shape of the plan's trouble is
-    /// readable from the scrollbar without opening anything.
+    /// One statement, as a card on a neutral surface. The header's chips carry the verdict.
     /// </summary>
     private static Border BuildStatementCard(
         AnalysisResult analysis,
         StatementResult stmt,
         int ordinal,
-        bool expandedByDefault)
+        bool expandedByDefault,
+        bool onlyStatement)
     {
         var findings = CollectFindings(stmt);
-        /* #651: a suppressed finding still shows as a card, but it is not a verdict on the
-           statement, so neither the edge nor the header's counts see it. */
-        var live = findings.Where(f => !f.Warning.IsSuppressed).ToList();
-        var edge = live.Any(f => IsSeverity(f.Warning.Severity, "Critical")) ? CriticalBrush
-            : live.Any(f => IsSeverity(f.Warning.Severity, "Warning")) ? WarningBrush
-            : CardEdgeQuietBrush;
+        var header = StatementHeader(
+            stmt, ordinal, findings, onlyStatement, startsClosed: !expandedByDefault, out var preview);
 
         var expander = new Expander
         {
@@ -305,7 +294,7 @@ internal static partial class AdviceContentBuilder
                pointer-over and pressed fills are separate keys and stay, so the header still
                answers the mouse. */
             Resources = { ["ExpanderHeaderBackground"] = Brushes.Transparent },
-            Header = StatementHeader(stmt, ordinal, findings),
+            Header = header,
             Content = StatementBody(analysis, stmt, findings),
             Background = Brushes.Transparent,
             BorderThickness = new Avalonia.Thickness(0),
@@ -315,14 +304,18 @@ internal static partial class AdviceContentBuilder
             HorizontalContentAlignment = HorizontalAlignment.Stretch
         };
 
-        ToggleOnTextClick(expander, (Control)expander.Header);
+        ToggleOnTextClick(expander, header);
 
-        var accent = new Border { Width = 3, Background = edge };
-        DockPanel.SetDock(accent, Dock.Left);
-
-        var layout = new DockPanel();
-        layout.Children.Add(accent);
-        layout.Children.Add(expander);
+        /* An open card shows the statement in full right under the header. */
+        if (preview != null)
+        {
+            preview.IsVisible = !expander.IsExpanded;
+            expander.PropertyChanged += (_, e) =>
+            {
+                if (e.Property == Expander.IsExpandedProperty)
+                    preview.IsVisible = !expander.IsExpanded;
+            };
+        }
 
         return new Border
         {
@@ -330,7 +323,7 @@ internal static partial class AdviceContentBuilder
             CornerRadius = new Avalonia.CornerRadius(6),
             Margin = new Avalonia.Thickness(0, 8, 0, 0),
             ClipToBounds = true,
-            Child = layout
+            Child = expander
         };
     }
 
@@ -393,14 +386,46 @@ internal static partial class AdviceContentBuilder
     }
 
     /// <summary>
+    /// The counts of what was flagged, as chips: suppressed findings out (#651), info findings
+    /// apart from warnings (#917).
+    /// </summary>
+    private static IEnumerable<Border> FindingCountChips(
+        List<Finding> findings, int missingIndexes, bool includeInfo = true, bool includeNothingFlagged = true)
+    {
+        var live = findings.Where(f => !f.Warning.IsSuppressed).ToList();
+        var critical = live.Count(f => IsSeverity(f.Warning.Severity, "Critical"));
+        var warning = live.Count(f => IsSeverity(f.Warning.Severity, "Warning"));
+        var info = live.Count - critical - warning;
+
+        if (critical > 0)
+            yield return Chip($"{critical:N0} critical", CriticalBrush);
+        if (warning > 0)
+            yield return Chip(Plural(warning, "warning"), WarningBrush);
+        if (includeInfo && info > 0)
+            yield return Chip($"{info:N0} info", SeverityBrush("Info"));
+        if (missingIndexes > 0)
+            yield return Chip(Plural(missingIndexes, "missing index", "missing indexes"), MissingIndexTokenBrush);
+        if (includeNothingFlagged && live.Count == 0 && missingIndexes == 0)
+            yield return Chip("nothing flagged", QuietTextBrush);
+    }
+
+    /// <summary>
     /// The card title: which statement, and the numbers that say how big it is. The judgment
-    /// calls — parallel efficiency, where the waits went, the grant it actually used — stay in
-    /// the triage band inside, so the title never has to be read twice.
+    /// calls — parallel efficiency, where the waits went — stay in the triage band inside, so the
+    /// title never has to be read twice.
+    ///
+    /// <para><paramref name="preview"/> is the statement's first line, for a closed card; null when
+    /// the statement has no text. A plan's only statement also says here how many info findings it
+    /// has, or that nothing was flagged, because the header strip does not. A card that starts
+    /// closed counts its info findings too, to say which card holds them.</para>
     /// </summary>
     private static Control StatementHeader(
         StatementResult stmt,
         int ordinal,
-        List<Finding> findings)
+        List<Finding> findings,
+        bool onlyStatement,
+        bool startsClosed,
+        out SelectableTextBlock? preview)
     {
         var chips = new List<Border>();
 
@@ -413,16 +438,12 @@ internal static partial class AdviceContentBuilder
         if (stmt.DegreeOfParallelism > 0)
             chips.Add(Chip($"DOP {stmt.DegreeOfParallelism}", QuietTextBrush));
 
-        var critical = findings.Count(f => !f.Warning.IsSuppressed && IsSeverity(f.Warning.Severity, "Critical"));
-        var warning = findings.Count(f => !f.Warning.IsSuppressed && IsSeverity(f.Warning.Severity, "Warning"));
-        if (critical > 0)
-            chips.Add(Chip($"{critical:N0} critical", CriticalBrush));
-        if (warning > 0)
-            chips.Add(Chip(Plural(warning, "warning"), WarningBrush));
-        if (stmt.MissingIndexes.Count > 0)
-            chips.Add(Chip(Plural(stmt.MissingIndexes.Count, "missing index", "missing indexes"), MissingIndexTokenBrush));
+        chips.AddRange(FindingCountChips(findings, stmt.MissingIndexes.Count,
+            includeInfo: onlyStatement || startsClosed, includeNothingFlagged: onlyStatement));
 
-        var header = new StackPanel { Margin = new Avalonia.Thickness(4, 0, 0, 0) };
+        /* The Expander gives a short header its height and centres it, and a taller one no room at all:
+           the margin keeps the title off the card's edge. */
+        var header = new StackPanel { Margin = new Avalonia.Thickness(4, 8, 0, 8) };
         header.Children.Add(new SelectableTextBlock
         {
             Text = $"Statement {ordinal}",
@@ -432,31 +453,46 @@ internal static partial class AdviceContentBuilder
             TextWrapping = TextWrapping.Wrap
         });
         if (chips.Count > 0)
-            header.Children.Add(ChipRow(chips));
+        {
+            var row = ChipRow(chips);
+            // The last chips' own margin would be extra room under the title's card.
+            row.Margin = new Avalonia.Thickness(0, 4, 0, -4);
+            header.Children.Add(row);
+        }
 
         /* A collapsed card has to say what it is holding. The first line of the statement is the
            only thing in here that identifies it to the person who wrote the query. */
-        if (!string.IsNullOrWhiteSpace(stmt.StatementText))
+        preview = null;
+        var firstLine = FirstLine(stmt.StatementText);
+        if (firstLine.Length > 0)
         {
-            header.Children.Add(new SelectableTextBlock
+            preview = new SelectableTextBlock
             {
-                Text = FirstLine(stmt.StatementText),
+                Text = firstLine,
                 FontFamily = MonoFont,
                 FontSize = 11,
                 Foreground = QuietTextBrush,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                Margin = new Avalonia.Thickness(0, 4, 0, 0)
-            });
+                Margin = new Avalonia.Thickness(0, chips.Count > 0 ? 8 : 4, 0, 0)
+            };
+            header.Children.Add(preview);
         }
 
         return header;
     }
 
-    private static string FirstLine(string text)
+    /// <summary>
+    /// The first line that says something: the separators and blank lines the parser leaves in front
+    /// of a statement ("; then a new line") are skipped. Empty when there is nothing else.
+    /// </summary>
+    private static string FirstLine(string? text)
     {
-        var line = text.Replace('\r', '\n').Split('\n').FirstOrDefault(l => l.Trim().Length > 0) ?? "";
-        line = line.Trim();
-        return line.Length <= 120 ? line : line[..120] + "…";
+        var start = 0;
+        while (start < text?.Length && (text[start] == ';' || char.IsWhiteSpace(text[start])))
+            start++;
+
+        var line = (text?[start..] ?? "").Replace('\r', '\n').Split('\n')[0].Trim();
+        return line.Length <= 120 ? line : TextCut.Head(line, 120) + "…";
     }
 
     // -----------------------------------------------------------------------------------

@@ -165,7 +165,7 @@ public class TruncatedStatementTextTests
 
         Assert.Equal(CapturedLongQuery, Assert.Single(result.Statements).StatementText);
 
-        // The reported symptom, end to end: the Advice for Humans text carries the whole query.
+        // The reported symptom, end to end: the Human Advice text carries the whole query.
         Assert.Contains(CapturedLongQuery, TextFormatter.Format(result));
     }
 
@@ -280,6 +280,22 @@ public class TruncatedStatementTextTests
         });
         PlanAnalyzer.Analyze(plan);
         return plan;
+    }
+
+    /// <summary>The batch's GO line is not part of its statement (#1056).</summary>
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("\nGO", true)]
+    [InlineData("\nGO 5", true)]
+    [InlineData("\nGO\nSELECT 2;\nGO", false)]
+    public void ARecoveredStatementHasNoGoLine(string after, bool cut)
+    {
+        var captured = CapturedLongQuery + after;
+
+        var text = ResultMapper.RecoveredStatementText(
+            [StatementOfLength(PlanStatement.TruncationLengthThreshold)], captured);
+
+        Assert.Equal(cut ? CapturedLongQuery : captured, text);
     }
 
     private static PlanStatement StatementOfLength(int length) =>

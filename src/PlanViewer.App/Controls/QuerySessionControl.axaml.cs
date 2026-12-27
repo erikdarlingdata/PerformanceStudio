@@ -45,8 +45,14 @@ public partial class QuerySessionControl : UserControl
     public string? SourceFilePath { get; set; }
 
     /// <summary>
+    /// Opens a statement in a new query tab, connected as the session handed in is. Set by the
+    /// window that gives this session a tab.
+    /// </summary>
+    internal Action<QuerySessionControl, string>? OpenInNewSession { get; set; }
+
+    /// <summary>
     /// Identity of this session's persisted scratch buffer (#496), or null while it has
-    /// none. Assigned by MainWindow the first time a never-saved session's content is
+    /// none. Assigned by MainWindow the first time the session's unsaved content is
     /// actually written to the scratch store — not at construction, so an empty tab never
     /// mints a buffer — and carried back onto the restored session at the next start, which
     /// is what makes a restored scratch CONTINUE its buffer instead of forking a new one.
@@ -78,6 +84,15 @@ public partial class QuerySessionControl : UserControl
     /// the app: the bytes and not the time, so a file that was only touched does not count.
     /// </summary>
     internal byte[]? SourceFileHash { get; set; }
+
+    /// <summary>What the file beside this session's buffer says now, so it is only written when that changes.</summary>
+    internal Services.FileOrigin? PersistedOrigin { get; set; }
+
+    /// <summary>Set once a never-saved tab's buffer is known to have no origin file beside it.</summary>
+    internal bool OriginRemoved { get; set; }
+
+    /// <summary>Set once the tab has said that its file is too big to be kept.</summary>
+    internal bool SaidTooBigToKeep { get; set; }
 
     /// <summary>
     /// The editor text as of the last load or save. A new session starts empty, so a
@@ -128,6 +143,9 @@ public partial class QuerySessionControl : UserControl
     /// </summary>
     private ServerUtcOffset _serverOffset = new();
 
+    /// <summary>Set by <see cref="ReleaseOnClose"/>, for work that comes back after it.</summary>
+    private bool _closedForGood;
+
     private int _planCounter;
     /// <summary>
     /// The run in flight, or the last one that was: the source of the query or plan capture the
@@ -166,6 +184,7 @@ public partial class QuerySessionControl : UserControl
         _sessionCredentials = credentialService;
         _connectionStore = connectionStore;
         InitializeComponent();
+        LongStatus.Follow(StatusText, slot: null, FocusShown);
 
         /* Icon adoption for the XAML-declared toolbar. Set here rather than in the XAML
            because a bare PathIcon's stock theme overrides the inherited foreground;
@@ -197,7 +216,6 @@ public partial class QuerySessionControl : UserControl
         Collapsible(FormatButton, Helpers.AppIcons.Format, "Format", FormatGroupSeparator);
         Collapsible(GetActualPlanButton, Helpers.AppIcons.RunRepro, "Run Repro");
         Collapsible(CopyReproButton, Helpers.AppIcons.CopyRepro, "Copy Repro", ReproGroupSeparator);
-        Collapsible(QueryStoreOverviewButton, Helpers.AppIcons.Overview, "QS Overview");
         Collapsible(QueryStoreButton, Helpers.AppIcons.QueryStore, "Query Store", QueryStoreGroupSeparator);
         Collapsible(ComparePlansButton, Helpers.AppIcons.Compare, "Compare Plans");
         Collapsible(RobotAdviceButton, Helpers.AppIcons.RobotAdvice, "Robot Advice");
@@ -213,6 +231,18 @@ public partial class QuerySessionControl : UserControl
         // Initialize editor with empty text so the document is ready
         QueryEditor.Text = "";
         ZoomBox.SelectedIndex = 2; // 100%
+        /* Ahead of the box's own handling, which starts from the first preset when none is selected. */
+        ZoomBox.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, (_, e) =>
+        {
+            if (!ZoomBox.IsDropDownOpen && e.KeyModifiers == Avalonia.Input.KeyModifiers.None
+                && e.Key is Avalonia.Input.Key.Up or Avalonia.Input.Key.Down)
+                e.Handled = StepFromOffPresetZoom(e.Key == Avalonia.Input.Key.Down);
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        ZoomBox.AddHandler(Avalonia.Input.InputElement.PointerWheelChangedEvent, (_, e) =>
+        {
+            if (!ZoomBox.IsDropDownOpen && ZoomBox.IsKeyboardFocusWithin && e.Delta.Y != 0)
+                e.Handled = StepFromOffPresetZoom(e.Delta.Y < 0);
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         // The theme draws a placeholder at half strength. Here it is the editor's real size.
         ZoomBox.TemplateApplied += (_, e) =>
         {
@@ -248,15 +278,20 @@ public partial class QuerySessionControl : UserControl
         ToolbarScroll.AddHandler(Avalonia.Input.InputElement.PointerWheelChangedEvent, OnToolbarWheel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
 
         // Code completion
+        // The text area takes the focus, not the editor around it.
+        Avalonia.Automation.AutomationProperties.SetName(QueryEditor.TextArea, "Query editor");
         QueryEditor.TextArea.TextEntering += OnTextEntering;
         QueryEditor.TextArea.TextEntered += OnTextEntered;
         QueryEditor.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, OnEditorEnterPreview,
             Avalonia.Interactivity.RoutingStrategies.Tunnel);
         QueryEditor.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, OnEditorEscapePreview,
             Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        QueryEditor.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, OnEditorClipboardKeyPreview,
+            Avalonia.Interactivity.RoutingStrategies.Tunnel);
         RunCancelButton.Content = Helpers.AppIcons.MakeContent(Helpers.AppIcons.Stop, "Cancel");
 
         QueryEditor.Document.Changed += OnEditorDocumentChanged;
+        SqlColours.KeepOnResize(QueryEditor, () => _textMateInstallation);
 
         // #462: every edit is a chance for the tab's modified marker to change, in both
         // directions — an undo back to the saved text clears it again.
@@ -281,7 +316,7 @@ public partial class QuerySessionControl : UserControl
                same in a real window on Avalonia 11 and 12, invisible headlessly because no
                arbitration runs there). One Loaded-priority hop later the layout pass is done and
                the editor's claim sticks. */
-            Dispatcher.UIThread.Post(FocusShown, DispatcherPriority.Loaded);
+            Dispatcher.UIThread.Post(FocusAttached, DispatcherPriority.Loaded);
 
             /* The empty state's recent plans come off the owning window, which a session built
                moments ago cannot see yet. Attaching is when it can. */
@@ -345,6 +380,7 @@ public partial class QuerySessionControl : UserControl
     private MenuItem? _showIndexesItem;
     private MenuItem? _showTableDefItem;
     private MenuItem? _showObjectDefItem;
+    private MenuItem? _lookupRefusedItem;
     private Separator? _schemaSeparator;
     private ResolvedSqlObject? _contextMenuObject;
 
@@ -371,12 +407,16 @@ public partial class QuerySessionControl : UserControl
     }
 
 
-    private bool IsAzureConnection =>
-        _serverConnection != null && IsAzureServer(_serverConnection);
-
-    private static bool IsAzureServer(ServerConnection connection) =>
-        connection.ServerName.Contains(".database.windows.net", StringComparison.OrdinalIgnoreCase) ||
-        connection.ServerName.Contains(".database.azure.com", StringComparison.OrdinalIgnoreCase);
+    /// <summary>
+    /// Whether the server of <paramref name="origin"/> cannot <c>USE</c> another database. The
+    /// facts are that server's, whatever the toolbar is on by now.
+    /// </summary>
+    private bool IsAzureSqlDatabase(PlanOrigin origin)
+    {
+        var facts = origin.ServerFacts
+            ?? (ReferenceEquals(origin.Connection, _serverConnection) ? _serverMetadata : null);
+        return AzureSql.IsAzureSqlDatabase(facts?.EngineEdition, origin.Connection.ServerName);
+    }
 
 
     internal (AnalysisResult? Analysis, PlanViewerControl? Viewer) GetCurrentAnalysisWithViewer()
@@ -384,17 +424,19 @@ public partial class QuerySessionControl : UserControl
         // Find the currently selected plan tab's PlanViewerControl
         if (SelectedDocument is { Content: PlanViewerControl viewer } && viewer.CurrentPlan != null)
         {
-            return (ResultMapper.Map(viewer.CurrentPlan, "query editor", MetadataFor(viewer), viewer.QueryText), viewer);
+            // A plan that did not load has no advice, and another tab's must not stand in for it.
+            if (viewer.LoadedPlan == null) return (null, null);
+            return (ResultMapper.Map(viewer.LoadedPlan, "query editor", MetadataFor(viewer), viewer.QueryText), viewer);
         }
 
         // Fallback: find the most recent plan tab
         foreach (var planTab in DocumentTabs.Reverse())
         {
-            if (planTab.Content is PlanViewerControl v && v.CurrentPlan != null)
+            if (planTab.Content is PlanViewerControl v && v.LoadedPlan != null)
             {
                 /* The fallback tab's advice gets the Server Context section the selected-tab
                    path above already had, from the tab's own metadata, not the toolbar's. */
-                return (ResultMapper.Map(v.CurrentPlan, "query editor", MetadataFor(v), v.QueryText), v);
+                return (ResultMapper.Map(v.LoadedPlan, "query editor", MetadataFor(v), v.QueryText), v);
             }
         }
 
@@ -479,7 +521,7 @@ public partial class QuerySessionControl : UserControl
     {
         foreach (var tab in DocumentTabs)
         {
-            if (tab.Content is PlanViewerControl viewer && viewer.CurrentPlan != null)
+            if (tab.Content is PlanViewerControl viewer && viewer.LoadedPlan != null)
             {
                 yield return (GetTabLabel(tab), viewer);
             }

@@ -74,6 +74,7 @@ public partial class QuerySessionControl : UserControl
     private void PopulateEmptyStateRecentPlans(MainWindow? owner)
     {
         EmptyStateRecentPlans.Children.Clear();
+        owner?.ReadRecentPlansAgain();
 
         var recent = owner?.RecentPlans ?? (IReadOnlyList<string>)Array.Empty<string>();
         foreach (var path in recent.Take(EmptyStateRecentPlanLimit))

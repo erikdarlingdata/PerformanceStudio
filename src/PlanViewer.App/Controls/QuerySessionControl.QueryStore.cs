@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.LogicalTree;
 using Avalonia.Input;
@@ -42,6 +43,10 @@ public partial class QuerySessionControl : UserControl
     /// <summary>How the session asks whether Query Store is on. A seam for tests.</summary>
     internal Func<string, Task<(bool Enabled, string? State, bool ReadOnlyReplica)>> QueryStoreEnabledFetcher { get; set; }
         = connectionString => QueryStoreService.CheckEnabledAsync(connectionString);
+
+    /// <summary>How the session asks whether Query Store captures wait stats. A seam for tests.</summary>
+    internal Func<string, Task<bool>> WaitStatsCaptureFetcher { get; set; }
+        = connectionString => QueryStoreService.IsWaitStatsCaptureEnabledAsync(connectionString);
 
     /// <summary>
     /// Creates a sub-tab with a standard header (label + optional extra buttons + close button).
@@ -84,6 +89,7 @@ public partial class QuerySessionControl : UserControl
 
         var tab = new TabItem { Header = header, Content = content };
         closeBtn.Tag = tab;
+        AutomationProperties.SetName(closeBtn, "Close tab");
         closeBtn.Click += (s, _) =>
         {
             if (s is Button btn && btn.Tag is TabItem t)
@@ -101,27 +107,18 @@ public partial class QuerySessionControl : UserControl
         return null;
     }
 
-    /// <summary>
-    /// The toolbar's way in to the Overview. It is a view rather than a document now, so this and
-    /// the view bar's Overview segment are the same gesture and share one implementation — two
-    /// entry points that could disagree about what "open the Overview" means is exactly the bug
-    /// nobody finds.
-    /// </summary>
-    private async void QueryStoreOverview_Click(object? sender, RoutedEventArgs e)
+    /// <summary>Internal so a test can open it, with its own answer to the Query Store check.</summary>
+    internal async Task OpenQueryStoreForDatabaseAsync(string database, DateTime? initialStartUtc = null, DateTime? initialEndUtc = null)
     {
-        await ShowOverviewAsync();
-    }
-
-    private async Task OpenQueryStoreForDatabaseAsync(string database, DateTime? initialStartUtc = null, DateTime? initialEndUtc = null)
-    {
-        var connStr = TryBuildConnectionString(_serverConnection!, database);
+        var taken = TakeConnection();
+        var connStr = TryBuildConnectionString(taken.Server, database, taken.Credentials);
         if (connStr == null) return;
 
         // Check if Query Store is enabled
         SetStatus($"Checking Query Store on {database}...");
         try
         {
-            var (enabled, state, readOnlyReplica) = await QueryStoreService.CheckEnabledAsync(connStr);
+            var (enabled, state, readOnlyReplica) = await QueryStoreEnabledFetcher(connStr);
             if (!enabled)
             {
                 SetErrorStatus(Helpers.QueryStoreRefusalText.For(database, state, readOnlyReplica)
@@ -138,19 +135,21 @@ public partial class QuerySessionControl : UserControl
         ClearStatus();
 
         // Check if wait stats are supported
-        var supportsWaitStats = _serverMetadata?.SupportsQueryStoreWaitStats ?? false;
+        var facts = await FactsOfAsync(taken);
+        var supportsWaitStats = facts?.SupportsQueryStoreWaitStats ?? false;
         if (supportsWaitStats)
         {
             try
             {
-                supportsWaitStats = await QueryStoreService.IsWaitStatsCaptureEnabledAsync(connStr);
+                supportsWaitStats = await WaitStatsCaptureFetcher(connStr);
             }
             catch { supportsWaitStats = false; }
         }
 
-        var databases = DatabaseBox.Items.OfType<string>().ToList();
+        // The tab can have been closed while the server was asked.
+        if (_closedForGood) return;
 
-        var grid = NewQueryStoreGrid(database, databases, supportsWaitStats);
+        var grid = NewQueryStoreGrid(taken, facts, database, supportsWaitStats);
         if (initialStartUtc.HasValue && initialEndUtc.HasValue)
             grid.SetInitialTimeRange(initialStartUtc.Value, initialEndUtc.Value);
 
@@ -165,10 +164,45 @@ public partial class QuerySessionControl : UserControl
     /// check that comes before it in both callers.
     /// </summary>
     internal QueryStoreGridControl NewQueryStoreGrid(string database, List<string> databases, bool supportsWaitStats) =>
-        new(_serverConnection!, _sessionCredentials, _serverOffset, database, databases, supportsWaitStats)
+        NewQueryStoreGrid(TakeConnection() with { Databases = databases }, _serverMetadata, database, supportsWaitStats);
+
+    private static QueryStoreGridControl NewQueryStoreGrid(
+        TakenConnection taken, ServerMetadata? facts, string database, bool supportsWaitStats) =>
+        new(taken.Server, taken.Credentials, taken.Offset, database, taken.Databases, supportsWaitStats)
         {
-            ServerFacts = _serverMetadata?.Clone()
+            ServerFacts = facts?.Clone()
         };
+
+    /// <summary>
+    /// The connection a Query Store tab was asked on. Taken before the first await, because the
+    /// toolbar stays live while the server is asked: a pick or a reconnect must not move the tab to
+    /// a database that was not checked.
+    /// </summary>
+    private sealed record TakenConnection(
+        ServerConnection Server, ICredentialService Credentials, ServerUtcOffset Offset,
+        List<string> Databases, Task<ServerMetadata?> Read);
+
+    private TakenConnection TakeConnection() => new(
+        _serverConnection!, _sessionCredentials, _serverOffset,
+        DatabaseBox.Items.OfType<string>().ToList(), _connectRead);
+
+    /// <summary>
+    /// The server facts of <paramref name="taken"/>, once its connect has read them: the session's
+    /// own while it is still on that connection, else the ones that connect read. A wait is said on
+    /// the status line, as the Overview says it.
+    /// </summary>
+    private async Task<ServerMetadata?> FactsOfAsync(TakenConnection taken)
+    {
+        if (!taken.Read.IsCompleted)
+        {
+            SetStatus("Waiting for the connection...", autoClear: false);
+            await taken.Read;
+            ClearStatus();
+        }
+
+        var read = await taken.Read;
+        return ReferenceEquals(taken.Offset, _serverOffset) ? _serverMetadata : read;
+    }
 
     /// <summary>
     /// Puts a Query Store grid into the strip as a document and shows it.
@@ -181,12 +215,12 @@ public partial class QuerySessionControl : UserControl
     {
         grid.PlansSelected += OnQueryStorePlansSelected;
 
-        var tab = CreateSubTab($"Query Store — {database}", grid);
+        var tab = CreateSubTab($"Query Store for {database}", grid);
         // Update tab header when database is changed via the grid's picker
         grid.DatabaseChanged += (_, db) =>
         {
             if (GetSubTabHeaderText(tab) is TextBlock tb)
-                tb.Text = $"Query Store — {db}";
+                tb.Text = $"Query Store for {db}";
         };
 
         AddDocument(tab);
@@ -207,11 +241,16 @@ public partial class QuerySessionControl : UserControl
                 return;
         }
 
+        // What is checked is what the tab opens on, whatever the toolbar says by then.
+        var database = _selectedDatabase;
+        var connectionString = _connectionString;
+        var taken = TakeConnection();
+
         // Check if Query Store is enabled
         SetStatus("Checking Query Store...");
         try
         {
-            var (enabled, state, readOnlyReplica) = await QueryStoreEnabledFetcher(_connectionString);
+            var (enabled, state, readOnlyReplica) = await QueryStoreEnabledFetcher(connectionString);
             if (!enabled)
             {
                 SetErrorStatus(Helpers.QueryStoreRefusalText.For(null, state, readOnlyReplica)
@@ -233,13 +272,13 @@ public partial class QuerySessionControl : UserControl
         ClearStatus();
 
         // Check if wait stats are supported (SQL 2017+ / Azure) and capture is enabled
-        var supportsWaitStats = _serverMetadata?.SupportsQueryStoreWaitStats ?? false;
+        var facts = await FactsOfAsync(taken);
+        var supportsWaitStats = facts?.SupportsQueryStoreWaitStats ?? false;
         if (supportsWaitStats)
         {
             try
             {
-                var connStr = _serverConnection!.GetConnectionString(_sessionCredentials, _selectedDatabase!);
-                supportsWaitStats = await QueryStoreService.IsWaitStatsCaptureEnabledAsync(connStr);
+                supportsWaitStats = await WaitStatsCaptureFetcher(connectionString);
             }
             catch
             {
@@ -247,15 +286,15 @@ public partial class QuerySessionControl : UserControl
             }
         }
 
+        // The tab can have been closed while the server was asked.
+        if (_closedForGood) return;
+
         // The grid reads the login as it is built.
-        if (TryBuildConnectionString(_serverConnection!, _selectedDatabase) == null) return;
+        if (TryBuildConnectionString(taken.Server, database, taken.Credentials) == null) return;
 
-        // Build database list from the current DatabaseBox
-        var databases = DatabaseBox.Items.OfType<string>().ToList();
+        var grid = NewQueryStoreGrid(taken, facts, database, supportsWaitStats);
 
-        var grid = NewQueryStoreGrid(_selectedDatabase!, databases, supportsWaitStats);
-
-        AddQueryStoreDocument(grid, _selectedDatabase!);
+        AddQueryStoreDocument(grid, database);
     }
 
     /// <summary>
@@ -268,7 +307,7 @@ public partial class QuerySessionControl : UserControl
     internal void OnQueryStorePlansSelected(object? sender, List<QueryStorePlan> plans)
     {
         /* The grid has its own database picker, independent of the toolbar's (E1) — remembered
-           here, off the sender, so Get Actual Plan can later run a plan from this batch back
+           here, off the sender, so Run Repro can later run a plan from this batch back
            against the database it actually came from rather than whatever the toolbar shows. */
         var grid = sender as QueryStoreGridControl;
         var sourceDatabase = grid?.Database;
@@ -326,6 +365,7 @@ public partial class QuerySessionControl : UserControl
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center
         };
+        Avalonia.Automation.AutomationProperties.SetName(detachBtn, "Open in a window");
         Avalonia.Controls.ToolTip.SetTip(detachBtn, "Detach to Window");
 
         var tab = CreateSubTab(label, control, detachBtn);
@@ -354,6 +394,11 @@ public partial class QuerySessionControl : UserControl
         var history = sender as QueryStoreHistoryControl;
         AddPlanTab(plan.PlanXml, plan.QueryText, estimated: true, labelOverride: tabLabel,
             sourceDatabase: history?.Database, history?.Origin, out _);
+
+        // The plan, or the reason there is none, is in the session, which can be behind the History's own window.
+        if (history?.FindLogicalAncestorOfType<Window>() is { } asked
+            && asked != this.FindLogicalAncestorOfType<Window>())
+            DetachedWindowHelper.BringContentForward(this);
     }
 
     /// <summary>

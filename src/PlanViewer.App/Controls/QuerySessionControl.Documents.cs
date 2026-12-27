@@ -107,7 +107,12 @@ public partial class QuerySessionControl : UserControl
     /// exactly as though it worked. This is where the author of the next add site will look, which
     /// is why the requirement is written here rather than in the file's header.</para>
     /// </remarks>
-    private void AddDocument(TabItem tab) => SubTabControl.Items.Add(tab);
+    private void AddDocument(TabItem tab)
+    {
+        if (GetSubTabHeaderText(tab) is { } headerText)
+            Helpers.TabNames.Follow(tab, headerText);
+        SubTabControl.Items.Add(tab);
+    }
 
     /// <summary>
     /// Takes a document out of the strip, and lands the user somewhere real if it was the one they

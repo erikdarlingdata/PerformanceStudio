@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.ComponentModel;
 using System.Text;
 using PlanViewer.Core.Interfaces;
 using PlanViewer.Core.Services;
@@ -80,6 +81,10 @@ public static class CredentialCommand
             var user = parseResult.GetValue(userOption)!;
             var passwordArg = parseResult.GetValue(passwordOption);
 
+            // Before the prompt: nobody should type a password that will not be saved.
+            if (RefuseProxyId(server))
+                return;
+
             string password;
             if (!string.IsNullOrEmpty(passwordArg))
             {
@@ -108,16 +113,39 @@ public static class CredentialCommand
                 return;
             }
 
-            if (credentialService.SaveCredential(server, user, password))
+            var saved = false;
+            var reason = "";
+            try
+            {
+                saved = credentialService.SaveCredential(server, user, password);
+            }
+            catch (InvalidOperationException ex)
+            {
+                reason = ". " + ex.Message;
+            }
+
+            if (saved)
                 Console.WriteLine($"Credential saved for {server}");
             else
             {
-                Console.Error.WriteLine($"Failed to save credential for {server}");
+                Console.Error.WriteLine($"Failed to save credential for {server}{reason}");
                 Environment.ExitCode = 1;
             }
         });
 
         return cmd;
+    }
+
+    /// <summary>True, with the reason on stderr and exit code 1, when the name is the app's proxy login.</summary>
+    private static bool RefuseProxyId(string server)
+    {
+        if (!CredentialServiceFactory.IsProxyId(server))
+            return false;
+
+        Console.Error.WriteLine(
+            $"{CredentialServiceFactory.ProxyCredentialId} is the proxy login of the Performance Studio app. Change it in the app's settings.");
+        Environment.ExitCode = 1;
+        return true;
     }
 
     private static Command CreateListCommand(ICredentialService credentialService)
@@ -131,7 +159,19 @@ public static class CredentialCommand
             // .NET 10 won't run below Windows 10, so the underlying "windows5.1.2600" requirement is always met.
 #pragma warning disable CA1416
             if (OperatingSystem.IsWindows() && credentialService is WindowsCredentialService win)
-                creds = win.ListAll();
+            {
+                /* An SSH or other network logon has no Credential Manager: Windows refuses the listing. */
+                try
+                {
+                    creds = win.ListAll();
+                }
+                catch (Win32Exception ex)
+                {
+                    Console.Error.WriteLine(TerminalText.Safe($"Could not read the Windows Credential Manager: {ex.Message}"));
+                    Environment.ExitCode = 1;
+                    return;
+                }
+            }
 #pragma warning restore CA1416
             if (OperatingSystem.IsMacOS() && credentialService is KeychainCredentialService mac)
                 creds = mac.ListAll();
@@ -172,6 +212,9 @@ public static class CredentialCommand
         cmd.SetAction(parseResult =>
         {
             var server = parseResult.GetValue(serverArg)!;
+            if (RefuseProxyId(server))
+                return;
+
             if (!credentialService.CredentialExists(server))
             {
                 Console.Error.WriteLine($"No credential found for {server}");

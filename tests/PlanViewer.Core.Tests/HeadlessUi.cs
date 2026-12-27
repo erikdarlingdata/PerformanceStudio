@@ -1,11 +1,15 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Media;
 using Avalonia.Threading;
 using PlanViewer.App;
 using PlanViewer.App.Services;
@@ -128,6 +132,9 @@ internal static class HeadlessUi
         // connection would have rewritten the developer's own list.
         ConnectionStore.RedirectForTestHost(SettingsRedirectRoot);
 
+        // The crash log, which a test that makes a guarded call throw would otherwise write to.
+        CrashLogger.RedirectForTestHost(SettingsRedirectRoot);
+
         // And the credential store. Proxy passwords live in the OS credential manager, not in
         // any of the JSON files above, so redirecting those still left a test able to read — or
         // delete — the developer's real saved credential.
@@ -168,17 +175,62 @@ internal static class HeadlessUi
     /// <c>Application.Current</c> are the real App's and stay put, and a window a test leaves open
     /// stays in memory until the process exits. Nothing in this suite swaps App-level state between
     /// tests, which is what full-suite runs at this isolation level confirm.</para>
+    ///
+    /// <para><b>The app's shared brushes and icons are made here too.</b> A class makes its static
+    /// brushes when it is first used, and a brush belongs to the thread that made it. A plain test
+    /// that called a static method of <c>PlanViewerControl</c> before any UI test had used that
+    /// class made them on its own thread. Every later test that drew a plan then failed with "a
+    /// different thread owns it", or found a window that had stopped laying out, depending on the
+    /// order the tests ran in. In the app, only the UI thread uses these classes.</para>
     /// </summary>
     private static void ClaimUiThread()
     {
-        var failure = Dispatch(static () => { });
+        /* The list is built on this thread. The module initializer is still running, so code on the
+           session thread that reads a static of this assembly would wait for it for good. */
+        var owners = SharedObjectFields().Select(field => field.DeclaringType!.TypeHandle).Distinct().ToArray();
+
+        var failure = Dispatch(() =>
+        {
+            foreach (var owner in owners)
+            {
+                RuntimeHelpers.RunClassConstructor(owner);
+            }
+        });
 
         if (failure is not null)
         {
             throw new InvalidOperationException(
-                "The headless Avalonia session could not build the test Application, so no UI test " +
-                "in this assembly can run. See #544.",
+                "The headless Avalonia session could not build the test Application or run the class " +
+                "constructor of one of the app's classes with a shared brush, so no UI test in this " +
+                "assembly can run. See #544 and the error inside.",
                 failure);
+        }
+    }
+
+    /// <summary>The app's static fields that hold something only its own thread may use.</summary>
+    internal static IEnumerable<FieldInfo> SharedObjectFields() =>
+        typeof(PlanViewer.App.App).Assembly.GetTypes()
+            .Where(type => !type.ContainsGenericParameters)
+            .SelectMany(type => type.GetFields(
+                BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+            .Where(field => typeof(AvaloniaObject).IsAssignableFrom(field.FieldType)
+                || typeof(IBrush).IsAssignableFrom(field.FieldType)
+                || typeof(IPen).IsAssignableFrom(field.FieldType));
+
+    /// <summary>
+    /// Deletes the scratch buffers and pasted plans an earlier test left behind. A new window opens
+    /// the ones no list names (#1048), so they would be extra tabs in this test.
+    /// </summary>
+    private static void DeleteKeptContent()
+    {
+        PastedPlanStore.Flush();
+        foreach (var folder in new[] { "scratch", "pasted" }.Select(f => Path.Combine(SettingsRedirectRoot, f)))
+        {
+            if (!Directory.Exists(folder))
+                continue;
+
+            foreach (var file in Directory.GetFiles(folder))
+                File.Delete(file);
         }
     }
 
@@ -188,7 +240,11 @@ internal static class HeadlessUi
     /// </summary>
     internal static void Run(Action body)
     {
-        var failure = Dispatch(body);
+        var failure = Dispatch(() =>
+        {
+            DeleteKeptContent();
+            body();
+        });
         var sessionBroken = Dispatch(EnsureSessionSurvived);
 
         /* The body's own failure wins. A test that both failed its assertion and left the session
@@ -201,6 +257,35 @@ internal static class HeadlessUi
         if (sessionBroken is not null)
         {
             ExceptionDispatchInfo.Capture(sessionBroken).Throw();
+        }
+    }
+
+    /// <summary>
+    /// Runs the UI's work until <paramref name="task"/> ends, then throws what it threw. A task
+    /// that never ends fails the test here instead of hanging the run.
+    /// </summary>
+    internal static void WaitFor(Task task, TimeSpan? deadline = null)
+    {
+        WaitUntil(() => task.IsCompleted, "the task the test waits for did not finish", deadline);
+        task.GetAwaiter().GetResult();
+    }
+
+    /// <summary>
+    /// Runs the UI's work until <paramref name="condition"/> holds, and fails the test with
+    /// <paramref name="because"/> when it does not in time. It sleeps between the rounds: what is
+    /// waited for is often another thread's work, and a UI thread that spins takes its time away
+    /// on a loaded machine (#993).
+    /// </summary>
+    internal static void WaitUntil(Func<bool> condition, string because, TimeSpan? deadline = null)
+    {
+        var limit = deadline ?? TimeSpan.FromSeconds(30);
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (!condition())
+        {
+            if (waited.Elapsed > limit)
+                Assert.Fail($"After {limit.TotalSeconds} seconds, {because}.");
+            Dispatcher.UIThread.RunJobs();
+            System.Threading.Thread.Sleep(1);
         }
     }
 

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -221,10 +222,8 @@ public sealed class McpQueryStoreTools
             ServerMetadata? serverMetadata = null;
             try
             {
-                var isAzure = conn.ServerName.Contains(".database.windows.net", StringComparison.OrdinalIgnoreCase) ||
-                              conn.ServerName.Contains(".database.azure.com", StringComparison.OrdinalIgnoreCase);
                 serverMetadata = await ServerMetadataService
-                    .FetchServerMetadataAsync(connectionString, isAzure, cancellationToken)
+                    .FetchServerMetadataAsync(connectionString, cancellationToken)
                     .ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -243,59 +242,9 @@ public sealed class McpQueryStoreTools
             var evictedSessionIds = new List<string>();
 
             // Parse and register each plan with PlanSessionManager
-            var results = plans.Select(qsPlan =>
-            {
-                var sessionId = Guid.NewGuid().ToString();
-                var label = $"QS:{database} Q{qsPlan.QueryId} P{qsPlan.PlanId}";
-
-                try
-                {
-                    var xml = qsPlan.PlanXml
-                        .Replace("encoding=\"utf-16\"", "encoding=\"utf-8\"");
-                    /* Refuse a plan over the admission size limit before the parse and analysis
-                       spend time on it. */
-                    var sourceBytes = MeasurePlanXml(xml);
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var parsed = PlanAnalysisPipeline.Analyze(
-                        xml,
-                        AnalyzerConfig.Default,
-                        serverMetadata,
-                        cancellationToken);
-                    /* #589: a plan the parser refuses, such as one past the depth limit, comes
-                       back with ParseError set and no statements. Report it in load_error, not
-                       as a loaded plan with no warnings. */
-                    if (!string.IsNullOrWhiteSpace(parsed.ParseError))
-                        throw new InvalidOperationException($"Could not parse plan XML: {parsed.ParseError}");
-                    var session = CaptureSession(
-                        sessionId,
-                        label,
-                        parsed,
-                        qsPlan.QueryText,
-                        conn.ServerName, database);
-                    AdmitMcpSession(
-                        sessionManager,
-                        operations,
-                        session,
-                        sourceBytes,
-                        evictCeiling,
-                        evictedSessionIds,
-                        cancellationToken);
-
-                    return PlanRow(
-                        qsPlan, sessionId, label, session.WarningCount, session.MissingIndexCount, loadError: null);
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    // Return bounded failure context without exposing a stack trace.
-                    return PlanRow(
-                        qsPlan, "", label, warningCount: 0, missingIndexCount: 0,
-                        loadError: McpHelpers.Truncate(ex.Message, 512));
-                }
-            }).ToList();
+            var results = plans.Select(qsPlan => OpenPlan(
+                qsPlan, database, conn.ServerName, serverMetadata, sessionManager, operations,
+                evictCeiling, evictedSessionIds, cancellationToken)).ToList();
 
             return JsonSerializer.Serialize(new
             {
@@ -326,6 +275,76 @@ public sealed class McpQueryStoreTools
             return McpHelpers.FormatError("get_query_store_top", ex);
         }
     }
+
+    /// <summary>
+    /// Opens one fetched plan as an MCP session and gives its row of the answer. A plan that cannot
+    /// be opened gives a row that says why.
+    /// </summary>
+    internal static object OpenPlan(
+        QueryStorePlan qsPlan, string database, string serverName, ServerMetadata? serverMetadata,
+        PlanSessionManager sessionManager, PlanOperations operations, long evictCeiling,
+        List<string> evictedSessionIds, CancellationToken cancellationToken)
+    {
+        var sessionId = Guid.NewGuid().ToString();
+        var label = $"QS:{database} Q{qsPlan.QueryId} P{qsPlan.PlanId}";
+
+        if (string.IsNullOrEmpty(qsPlan.PlanXml))
+            return PlanRow(
+                qsPlan, "", label, warningCount: 0, missingIndexCount: 0,
+                loadError: NoStoredPlan);
+
+        try
+        {
+            var xml = qsPlan.PlanXml
+                .Replace("encoding=\"utf-16\"", "encoding=\"utf-8\"");
+            /* Refuse a plan over the admission size limit before the parse and analysis
+               spend time on it. */
+            var sourceBytes = MeasurePlanXml(xml);
+            cancellationToken.ThrowIfCancellationRequested();
+            var parsed = PlanAnalysisPipeline.Analyze(
+                xml,
+                AnalyzerConfig.Default,
+                serverMetadata,
+                cancellationToken);
+            /* #589: a plan the parser refuses, such as one past the depth limit, comes
+               back with ParseError set and no statements. Report it in load_error, not
+               as a loaded plan with no warnings. */
+            if (!string.IsNullOrWhiteSpace(parsed.ParseError))
+                throw new InvalidOperationException($"Could not parse plan XML: {parsed.ParseError}");
+            var session = CaptureSession(
+                sessionId,
+                label,
+                parsed,
+                qsPlan.QueryText,
+                serverName, database,
+                AzureSql.IsAzureSqlDatabase(serverMetadata?.EngineEdition, serverName),
+                serverMetadata);
+            AdmitMcpSession(
+                sessionManager,
+                operations,
+                session,
+                sourceBytes,
+                evictCeiling,
+                evictedSessionIds,
+                cancellationToken);
+
+            return PlanRow(
+                qsPlan, sessionId, label, session.WarningCount, session.MissingIndexCount, loadError: null);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // Return bounded failure context without exposing a stack trace.
+            return PlanRow(
+                qsPlan, "", label, warningCount: 0, missingIndexCount: 0,
+                loadError: McpHelpers.Truncate(ex.Message, 512));
+        }
+    }
+
+    internal const string NoStoredPlan = "No plan stored: Query Store has no plan XML for this plan.";
 
     /// <summary>
     /// One plan of the answer, opened (<paramref name="loadError"/> null) or not. It carries the total
@@ -363,7 +382,7 @@ public sealed class McpQueryStoreTools
         avg_memory_mb = qsPlan.AvgMemoryGrantPages * 8.0 / 1024.0,
         warning_count = warningCount,
         missing_index_count = missingIndexCount,
-        last_executed_utc = qsPlan.LastExecutedUtc.ToString("yyyy-MM-dd HH:mm:ss"),
+        last_executed_utc = qsPlan.LastExecutedUtc.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
         loaded = loadError is null,
         load_error = loadError
     };
@@ -523,11 +542,13 @@ public sealed class McpQueryStoreTools
         ParsedPlan parsed,
         string? queryText,
         string connectionInfo,
-        string? database = null)
+        string? database,
+        bool isAzureSqlDb,
+        ServerMetadata? serverMetadata = null)
     {
         /* Query Store keeps the full query_sql_text, so a statement past the showplan cap gets its
            complete text in the analysis the same way a session-captured plan does (#502). */
-        var analysis = ResultMapper.Map(parsed, "query-store", capturedQueryText: queryText);
+        var analysis = ResultMapper.Map(parsed, "query-store", serverMetadata, queryText);
 
         /* #456 follow-up: the counts used to come from a second walk over batch.Statements while
            the Analysis stored on this very session is mapped from PlanStatements.EnumerateAll —
@@ -546,6 +567,7 @@ public sealed class McpQueryStoreTools
             DatabaseName = database,
             QueryText = queryText,
             ConnectionInfo = connectionInfo,
+            CapturedOnAzureSqlDatabase = () => isAzureSqlDb,
             StatementCount = analysis.Summary.TotalStatements,
             HasActualStats = analysis.Summary.HasActualStats,
             WarningCount = analysis.Summary.TotalWarnings,

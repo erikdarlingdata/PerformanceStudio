@@ -22,11 +22,14 @@ public static class PlanPerValueHint
     /// </summary>
     public static string Remove(string queryText, bool keepLines = false)
     {
-        if (!queryText.Contains("VALUE", StringComparison.OrdinalIgnoreCase)) return queryText;
+        /* Only a text that holds all three words can hold the hint, and only that one is lexed. */
+        if (!queryText.Contains("PLAN", StringComparison.OrdinalIgnoreCase)
+            || !queryText.Contains("PER", StringComparison.OrdinalIgnoreCase)
+            || !queryText.Contains("VALUE", StringComparison.OrdinalIgnoreCase)) return queryText;
 
         /* The tokens keep string literals, comments and quoted names whole, so nothing inside one
            can look like the hint or unbalance a parenthesis. */
-        var tokens = new TSql160Parser(initialQuotedIdentifiers: true)
+        var tokens = new TSql170Parser(initialQuotedIdentifiers: true)
             .GetTokenStream(new StringReader(queryText), out var errors);
         if (errors.Count > 0) return queryText;
 
@@ -63,6 +66,8 @@ public static class PlanPerValueHint
 
             if (Is(end + 1, ",") || end + 1 == listEnd) hints.Add(c, end);
         }
+
+        if (hints.Count == 0) return queryText;
 
         /* A hint with an entry to keep after it takes the comma that follows it. One with only
            hints after it takes the comma before it, and the first entry takes the clause. Going

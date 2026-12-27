@@ -12,7 +12,7 @@ using CorePlanSession = PlanViewer.Core.Models.PlanSession;
 namespace PlanViewer.Core.Tests;
 
 /// <summary>
-/// #810: repro scripts and Get Actual Plan use the database the plan came from, and get_repro_script
+/// #810: repro scripts and Run Repro use the database the plan came from, and get_repro_script
 /// covers every statement of a plan.
 /// </summary>
 public class ReproScriptDatabaseTests
@@ -94,13 +94,17 @@ public class ReproScriptDatabaseTests
         HeadlessUi.Run(() =>
         {
             var dialog = new ConnectionDialog(new InMemoryCredentialService(), new ConnectionStore(), "Sales");
-            var box = dialog.FindControl<ComboBox>("DatabaseBox")!;
+            var box = dialog.FindControl<ListBox>("DatabaseList")!;
+            var shown = dialog.FindControl<TextBox>("DatabaseInputBox")!;
+            Assert.Equal("Sales", shown.Text);
 
             Show(new List<string> { "master", "Other" });
             Assert.Equal("master", box.SelectedItem);
+            Assert.Equal("", shown.Text);
 
             Show(new List<string> { "master", "Sales" });
             Assert.Equal("Sales", box.SelectedItem);
+            Assert.Equal("Sales", shown.Text);
 
             void Show(List<string> databases) =>
                 dialog.SelectPreferredDatabase(databases, "srv", typedDatabase: null, databaseEntered: false);
@@ -110,7 +114,8 @@ public class ReproScriptDatabaseTests
     [Fact]
     public void TheGetActualPlanConfirmationNamesTheDatabase()
     {
-        Assert.Equal("srv, database [Sales]", MainWindow.GetActualPlanTarget("srv", "Sales", "Sales"));
-        Assert.Contains("came from database [Sales]", MainWindow.GetActualPlanTarget("srv", "master", "Sales"));
+        var sales = new PlanDatabaseChoice("Sales", IsKnown: true, null);
+        Assert.Equal("srv, database [Sales]", MainWindow.GetActualPlanTarget("srv", "Sales", sales));
+        Assert.Contains("came from database [Sales]", MainWindow.GetActualPlanTarget("srv", "master", sales));
     }
 }

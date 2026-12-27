@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Automation;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -33,27 +35,35 @@ public class SmallWindowAndMenuTests
             {
                 window.Show();
                 var tabs = window.FindControl<TabControl>("MainTabControl")!;
-                var save = window.GetLogicalDescendants().OfType<MenuItem>()
-                    .Single(item => item.Header as string == "_Save Query...");
+                MenuItem Item(string header) => window.GetLogicalDescendants().OfType<MenuItem>()
+                    .Single(item => item.Header as string == header);
+                var save = Item("_Save Query");
+                var saveAs = Item("Save Query _As...");
                 // Start from no tab, whatever the window restored.
                 tabs.Items.Clear();
                 Assert.False(save.IsEnabled, "no tab is open");
+                Assert.False(saveAs.IsEnabled, "no tab is open");
 
                 window.NewQuery_Click(window, new RoutedEventArgs());
                 Assert.True(save.IsEnabled, "a query tab is in front");
+                Assert.True(saveAs.IsEnabled, "a query tab is in front");
                 var query = tabs.SelectedItem;
 
                 window.LoadPlanFile(PlanPath());
                 Assert.False(save.IsEnabled, "a plan tab is in front");
+                Assert.False(saveAs.IsEnabled, "a plan tab is in front");
 
                 tabs.SelectedItem = query;
                 Assert.True(save.IsEnabled, "back on the query tab");
+                Assert.True(saveAs.IsEnabled, "back on the query tab");
 
                 tabs.Items.Remove(query);
                 Assert.False(save.IsEnabled, "the query tab is gone and a plan tab is in front");
+                Assert.False(saveAs.IsEnabled, "the query tab is gone and a plan tab is in front");
 
                 tabs.Items.Clear();
                 Assert.False(save.IsEnabled, "no tab is left");
+                Assert.False(saveAs.IsEnabled, "no tab is left");
             }
             finally
             {
@@ -107,7 +117,10 @@ public class SmallWindowAndMenuTests
                 Assert.All(buttons, b => Assert.True(b.IsVisible));
                 Assert.Empty(MenuItems(row));
 
-                window.Width = 640; // the window's own MinWidth
+                // Narrower than a user can make it: headless text is wide, and this puts Compare
+                // and Copy Repro in the menu whatever the exact widths are.
+                window.MinWidth = 0;
+                window.Width = 400;
                 Settle(window);
 
                 var menu = MenuItems(row);
@@ -127,24 +140,66 @@ public class SmallWindowAndMenuTests
                     }
                 }
 
-                // One plan is open, so Compare is off wherever it is, and on in both places with two.
+                // One plan is open, so Compare is off, and it is in the menu at this width.
                 var compare = buttons[2];
+                Assert.False(compare.IsVisible);
                 Assert.False(compare.IsEnabled);
+                Assert.False(Assert.Single(menu, item => item.Header as string == "Compare Plans").IsEnabled);
                 var first = ((TabItem)window.FindControl<TabControl>("MainTabControl")!.SelectedItem!);
                 window.LoadPlanFile(PlanPath("key_lookup_plan.sqlplan"));
                 window.FindControl<TabControl>("MainTabControl")!.SelectedItem = first;
                 Settle(window);
                 Assert.True(compare.IsEnabled);
-                // It is in one place or the other at this width, and on there.
-                if (compare.IsVisible)
-                    Assert.DoesNotContain(MenuItems(row), item => item.Header as string == "Compare Plans");
-                else
-                    Assert.True(Assert.Single(MenuItems(row), item => item.Header as string == "Compare Plans").IsEnabled);
+                Assert.False(compare.IsVisible);
+                Assert.True(Assert.Single(MenuItems(row), item => item.Header as string == "Compare Plans").IsEnabled);
+
+                // The menu reads like the row.
+                Assert.Equal(Commands.Where((_, i) => !buttons[i].IsVisible),
+                    MenuItems(row).Select(item => item.Header as string));
 
                 window.Width = 1400;
                 Settle(window);
                 Assert.Empty(MenuItems(row));
                 Assert.Equal(wide, buttons.Select(b => Left(b, window)).ToList());
+
+                window.Width = 400;
+                Settle(window);
+
+                // Copy Repro from the menu says so, where it can be seen once the menu is gone.
+                Assert.False(buttons[3].IsVisible);
+                var said = row.GetLogicalDescendants().OfType<Avalonia.Controls.Primitives.Popup>()
+                    .Single(popup => popup.Child is Border { Child: TextBlock });
+                Assert.False(said.IsOpen);
+                // The word stays for as long as the test looks: no real timer to race.
+                var shown = new TaskCompletionSource();
+                window.CopiedShown = () => shown.Task;
+                var chevron = (Button)said.PlacementTarget!;
+                var heard = ScreenReaderTests.Heard(chevron);
+                MenuItems(row).Single(item => item.Header as string == "Copy Repro")
+                    .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                HeadlessUi.WaitUntil(() => said.IsOpen, "the copy did not say so");
+                Assert.Equal("Copied!", ((TextBlock)((Border)said.Child!).Child!).Text);
+                Assert.Equal(["Copied!"], heard);
+
+                shown.SetResult();
+                Dispatcher.UIThread.RunJobs();
+                Assert.False(said.IsOpen);
+                Assert.Equal("More commands", ControlAutomationPeer.CreatePeerForElement(chevron).GetName());
+                Assert.Equal(AutomationLiveSetting.Off, AutomationProperties.GetLiveSetting(chevron));
+
+                // With the button on the row, it says the word itself.
+                window.Width = 1400;
+                Settle(window);
+                shown = new TaskCompletionSource();
+                var fromButton = ScreenReaderTests.Heard(buttons[3]);
+                buttons[3].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                HeadlessUi.WaitUntil(() => fromButton.Count > 0, "the button did not say so");
+                Assert.False(said.IsOpen);
+                shown.SetResult();
+                Dispatcher.UIThread.RunJobs();
+                Assert.Equal(["Copied!"], fromButton);
+                Assert.Null(AutomationProperties.GetName(buttons[3]));
+                Assert.Equal(AutomationLiveSetting.Off, AutomationProperties.GetLiveSetting(buttons[3]));
             }
             finally
             {

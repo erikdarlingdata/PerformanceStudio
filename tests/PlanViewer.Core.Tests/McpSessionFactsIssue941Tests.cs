@@ -33,7 +33,8 @@ public class McpSessionFactsIssue941Tests
     private static readonly string[] ActualNumbers =
     [
         "actual_rows", "actual_elapsed_ms", "actual_cpu_ms", "own_elapsed_ms", "own_cpu_ms",
-        "logical_reads", "physical_reads",
+        "logical_reads", "physical_reads", "read_aheads",
+        "lob_logical_reads", "lob_physical_reads", "lob_read_aheads",
     ];
 
     [Fact]
@@ -56,6 +57,15 @@ public class McpSessionFactsIssue941Tests
 
         Assert.Contains(operators, op => op.GetProperty("physical_reads") is { ValueKind: JsonValueKind.Number } reads
             && reads.GetInt64() == 0);
+    }
+
+    [Fact]
+    public void ReadAheadsAreListedBesidePhysicalReads()
+    {
+        var operators = ExpensiveOperators("memory_grant_wait_plan.sqlplan");
+
+        Assert.Contains(operators, op => op.GetProperty("read_aheads") is { ValueKind: JsonValueKind.Number } reads
+            && reads.GetInt64() > 0);
     }
 
     [Fact]
@@ -108,7 +118,7 @@ public class McpSessionFactsIssue941Tests
             var rerun = (PlanViewerControl)session.FindControl<TabControl>("SubTabControl")!.SelectedContent!;
 
             Assert.NotSame(viewer, rerun);
-            AssertListed(rerun, "executed", Header((TabItem)window.MainTabControl.SelectedItem!) + " > Plan 2", Server, "StackOverflow2013");
+            AssertListed(rerun, "executed", Header((TabItem)window.MainTabControl.SelectedItem!) + " > Plan 2", Server, "SalesDb");
         }));
     }
 
@@ -121,7 +131,7 @@ public class McpSessionFactsIssue941Tests
             SessionHarness.PretendConnected(session, "SalesDb");
             var viewer = (PlanViewerControl)SessionHarness.OpenPlanDocuments(session)[0].Content!;
 
-            AssertListed(viewer, "query-store", Header((TabItem)window.MainTabControl.SelectedItem!) + " > QS 1 / 1", Server, "TestDB");
+            AssertListed(viewer, "query-store", Header((TabItem)window.MainTabControl.SelectedItem!) + " > QS 1 / 1", Server, "SalesDb");
         }));
     }
 
@@ -154,38 +164,44 @@ public class McpSessionFactsIssue941Tests
             SetHeader(tab, "Renamed");
 
             var call = Task.Run(() => McpPlanTools.ListPlans(PlanSessionManager.Instance));
-            while (!call.IsCompleted)
-                Dispatcher.UIThread.RunJobs();
+            HeadlessUi.WaitFor(call);
 
             Assert.Contains("\"Renamed\"", call.Result);
         }));
     }
 
     [Fact]
-    public void APlanThatNamesAnotherDatabaseIsListedUnderItAsTheReproScriptHasIt()
+    public void APlanThatNamesAnotherDatabaseIsListedUnderItsOwnAsTheReproScriptsHaveIt()
     {
         HeadlessUi.Run(() => WithWindow(window =>
         {
-            var (_, viewer) = Run(window, "Toolbar", Estimated, "ExecuteEstButton",
+            var (session, viewer) = Run(window, "Toolbar", Estimated, "ExecuteEstButton",
                 xml => xml.Replace("[TestDB]", "[Sales]"));
 
-            Assert.Equal("Sales", Listed(viewer).GetProperty("database").GetString());
-            Assert.Contains("USE [Sales]", McpPlanTools.GetReproScript(PlanSessionManager.Instance, Id(viewer)));
+            Assert.Equal("Toolbar", Listed(viewer).GetProperty("database").GetString());
+            Assert.Contains("USE [Toolbar]", McpPlanTools.GetReproScript(PlanSessionManager.Instance, Id(viewer)));
+
+            HeadlessUi.WaitFor(window.Clipboard!.ClearAsync());
+            session.FindControl<Button>("CopyReproButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            HeadlessUi.WaitUntil(() =>
+            {
+                var read = PlanViewer.App.Services.ClipboardHelper.TryGetTextAsync(window);
+                HeadlessUi.WaitFor(read);
+                return read.Result?.Contains("USE [Toolbar]") == true;
+            }, "the copied script does not use the database of the capture");
         }));
     }
 
     [Fact]
-    public void APlanThatNamesSeveralDatabasesHasNoneAsTheReproScriptHasNone()
+    public void APlanThatNamesSeveralDatabasesHasTheOneItWasCapturedIn()
     {
         HeadlessUi.Run(() => WithWindow(window =>
         {
             var (_, viewer) = Run(window, "Toolbar", Estimated, "ExecuteEstButton",
                 xml => new Regex(Regex.Escape("[TestDB]")).Replace(xml, "[Sales]", 1));
 
-            Assert.Equal(JsonValueKind.Null, Listed(viewer).GetProperty("database").ValueKind);
-            var script = McpPlanTools.GetReproScript(PlanSessionManager.Instance, Id(viewer));
-            Assert.DoesNotContain("USE [", script);
-            Assert.Contains("several databases", script);
+            Assert.Equal("Toolbar", Listed(viewer).GetProperty("database").GetString());
+            Assert.Contains("USE [Toolbar]", McpPlanTools.GetReproScript(PlanSessionManager.Instance, Id(viewer)));
         }));
     }
 
@@ -229,8 +245,7 @@ public class McpSessionFactsIssue941Tests
             var call = Task.Run(() => McpPlanTools.ListPlans(PlanSessionManager.Instance));
             window.MainTabControl.Items.Remove(tab);
             tab.Content = null;
-            while (!call.IsCompleted)
-                Dispatcher.UIThread.RunJobs();
+            HeadlessUi.WaitFor(call);
 
             Assert.Contains("\"Renamed\"", call.Result);
             Assert.Equal("Renamed", Listed(viewer).GetProperty("Label").GetString());
@@ -260,8 +275,7 @@ public class McpSessionFactsIssue941Tests
                 Assert.Equal("Bad before", Listed(bad).GetProperty("Label").GetString());
                 Assert.Equal("Good after", Listed(good).GetProperty("Label").GetString());
                 var call = Task.Run(() => McpPlanTools.ListPlans(PlanSessionManager.Instance));
-                while (!call.IsCompleted)
-                    Dispatcher.UIThread.RunJobs();
+                HeadlessUi.WaitFor(call);
                 Assert.Contains("\"Good after\"", call.Result);
                 Assert.Contains("\"Bad before\"", call.Result);
             }
@@ -302,8 +316,7 @@ public class McpSessionFactsIssue941Tests
             var call = Task.Run(() => compare
                 ? McpPlanTools.ComparePlans(PlanSessionManager.Instance, ids[0], ids[1])
                 : McpPlanTools.ListPlans(PlanSessionManager.Instance));
-            while (!call.IsCompleted)
-                Dispatcher.UIThread.RunJobs();
+            HeadlessUi.WaitFor(call);
 
             Assert.Equal(2, reads);
             Assert.False(readAfterAJob);
@@ -369,17 +382,56 @@ public class McpSessionFactsIssue941Tests
         return Listed(json, Id(viewer)).GetProperty("Label").GetString()!;
     }
 
+    [Fact]
+    public void AReadThatFailsOnTheUiThreadSaysSoWithoutThrowing()
+    {
+        HeadlessUi.Run(() => Assert.False(UiThreadRead.TryRead<int>(
+            () => throw new System.InvalidOperationException("no tab"), out _)));
+    }
+
+    /* list_plans reads the database from the whole plan, get_repro_script from the statement it writes */
+    [Fact]
+    public void APlanWhoseStatementsNameTwoDatabasesIsListedWithNone()
+    {
+        var xml = System.IO.File.ReadAllText(PlanPath(Estimated))
+            .Replace("encoding=\"utf-16\"", "encoding=\"utf-8\"");
+        var start = xml.IndexOf("<StmtSimple", System.StringComparison.Ordinal);
+        var end = xml.IndexOf("</StmtSimple>", System.StringComparison.Ordinal) + "</StmtSimple>".Length;
+        xml = xml.Insert(end, xml[start..end].Replace("[TestDB]", "[Sales]"));
+        var manager = new PlanSessionManager();
+        manager.Register(new PlanSession
+        {
+            SessionId = "two", Label = "two", Source = "file", RawPlanXml = xml,
+            Plan = PlanViewer.Core.Services.ShowPlanParser.Parse(xml)
+        });
+
+        Assert.Equal(JsonValueKind.Null,
+            Listed(McpPlanTools.ListPlans(manager), "two").GetProperty("database").ValueKind);
+        Assert.Contains("USE [TestDB]", McpPlanTools.GetReproScript(manager, "two", 1));
+        Assert.Contains("USE [Sales]", McpPlanTools.GetReproScript(manager, "two", 2));
+    }
+
+    /* The databases are read side by side, which wraps an error in an AggregateException */
+    [Fact]
+    public void AnErrorWhileTheDatabasesAreReadIsGivenAsItIs()
+    {
+        var manager = new PlanSessionManager();
+        manager.Register(new PlanSession { SessionId = "none", Label = "none", Source = "file", Plan = null! });
+
+        Assert.Throws<System.NullReferenceException>(() => manager.GetAllSessions());
+    }
+
     private static T WithNoWait<T>(System.Func<T> call)
     {
-        var wait = UiThreadRead.Wait;
-        UiThreadRead.Wait = System.TimeSpan.Zero;
+        var wait = UiThreadRead.WaitOverride.Value;
+        UiThreadRead.WaitOverride.Value = System.TimeSpan.Zero;
         try
         {
             return call();
         }
         finally
         {
-            UiThreadRead.Wait = wait;
+            UiThreadRead.WaitOverride.Value = wait;
         }
     }
 
@@ -433,7 +485,7 @@ public class McpSessionFactsIssue941Tests
         var xml = System.IO.File.ReadAllText(PlanPath(fixture))
             .Replace("encoding=\"utf-16\"", "encoding=\"utf-8\"");
         xml = edit?.Invoke(xml) ?? xml;
-        session.CapturePlan = (_, _, _, _, _, _, _) => Task.FromResult<string?>(xml);
+        session.CapturePlan = (_, _, _, _, _, _, _, _) => Task.FromResult<string?>(xml);
         session.FindControl<TextEditor>("QueryEditor")!.Text = "select 1;";
         session.FindControl<Button>(button)!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Dispatcher.UIThread.RunJobs();

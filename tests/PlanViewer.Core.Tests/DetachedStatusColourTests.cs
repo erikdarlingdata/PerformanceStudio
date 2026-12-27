@@ -179,7 +179,7 @@ public class DetachedStatusColourTests
     /// <summary>Connects with everything a connect asks a server replaced, so nothing is opened.</summary>
     private static void Connect(QuerySessionControl session)
     {
-        session.ServerMetadataFetcher = (_, _) => Task.FromResult(new ServerMetadata());
+        session.ServerMetadataFetcher = _ => Task.FromResult(new ServerMetadata());
         session.DatabaseMetadataFetcher = (_, _, _) => Task.FromResult(new DatabaseMetadata());
         session.ServerUtcOffsetFetcher = (_, _) => Task.CompletedTask;
         var server = new ServerConnection { Id = "alpha", ServerName = "alpha", DisplayName = "alpha" };

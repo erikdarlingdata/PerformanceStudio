@@ -155,8 +155,9 @@ public class PlanAnalyzerTests
         // 5M writes → Critical (threshold is 1M)
         Assert.Contains(exchangeSpills, w => w.Severity == PlanWarningSeverity.Critical);
 
-        // Should contain actionable message about memory buffers
-        Assert.Contains(exchangeSpills, w => w.Message.Contains("memory buffers"));
+        // An exchange spills from its own buffers: the text points at DOP, not at the memory grant (#1058)
+        Assert.All(exchangeSpills, w => Assert.Contains("MAXDOP", w.Message));
+        Assert.All(exchangeSpills, w => Assert.DoesNotContain("grant", w.Message, StringComparison.OrdinalIgnoreCase));
 
         // Actual plan → should surface operator time
         Assert.Contains(exchangeSpills, w => w.Message.Contains("Operator time:"));
@@ -2065,8 +2066,7 @@ public class PlanAnalyzerTests
     [Fact]
     public void Rule38_StandardEdition_Dop2_BatchMode_MaxDop0_UnknownCpus_EmitsInfo()
     {
-        // The hardware was not read, so nothing says whether the cap bites: the same message as
-        // with no server context.
+        // The hardware was not read, so nothing says whether the cap bites.
         var stmt = BuildBatchModeDop2Statement();
         var plan = BuildSyntheticPlan(stmt);
         var metadata = new ServerMetadata
@@ -2080,7 +2080,34 @@ public class PlanAnalyzerTests
         var warning = Assert.Single(
             stmt.PlanWarnings, w => w.WarningType == "Standard Edition DOP Limitation");
         Assert.Equal(PlanWarningSeverity.Info, warning.Severity);
-        Assert.Contains("If this server runs Standard Edition", warning.Message);
+        Assert.DoesNotContain("If this server runs", warning.Message);
+        Assert.Contains("the server's CPU count could not be read", warning.Message);
+    }
+
+    /* The settings were not read, so the 0 in MaxDop is not "no limit". With more than 2 CPUs, or a
+       CPU count not known either, the cap is only suspected. With 2 it cannot bite. */
+    [Theory]
+    [InlineData(8, true)]
+    [InlineData(0, true)]
+    [InlineData(2, false)]
+    public void Rule38_StandardEdition_Dop2_BatchMode_UnreadSettings_ClaimsNoMaxDop(int cpuCount, bool suspects)
+    {
+        var stmt = BuildBatchModeDop2Statement();
+        var plan = BuildSyntheticPlan(stmt);
+        var metadata = new ServerMetadata
+        {
+            Edition = "Standard Edition (64-bit)",
+            SettingsUnavailable = true,
+            CpuCount = cpuCount
+        };
+        PlanAnalyzer.Analyze(plan, serverMetadata: metadata);
+
+        var warnings = stmt.PlanWarnings
+            .Where(w => w.WarningType == "Standard Edition DOP Limitation").ToList();
+        Assert.Equal(suspects ? 1 : 0, warnings.Count);
+        Assert.All(warnings, w => Assert.Equal(PlanWarningSeverity.Info, w.Severity));
+        Assert.All(warnings, w => Assert.DoesNotContain("MAXDOP is", w.Message));
+        Assert.All(warnings, w => Assert.Contains("the server's MAXDOP setting could not be read", w.Message));
     }
 
     [Theory]

@@ -156,7 +156,7 @@ public class QueryStoreGridDatabaseSwitchTests
                 {
                     Assert.StartsWith("Query Store not enabled on B", status.Text);
                     if (!fetchLandsFirst)
-                        Assert.EndsWith("1 plan", status.Text);
+                        Assert.EndsWith(". 1 plan.", status.Text);
                 }
                 else
                 {
@@ -615,8 +615,8 @@ public class QueryStoreGridDatabaseSwitchTests
                     QueryHash = "0xAA", QueryPlanHash = "0x01", QueryId = 1, PlanId = 1, IsTopRepresentative = true,
                 });
                 grid.GroupedFetcher = (_, _, _) => Task.FromResult(grouped);
-                grid.GlobalWaitsFetcher = (_, _) => new TaskCompletionSource<List<WaitCategoryTotal>>().Task;
-                grid.PlanWaitsFetcher = (_, _, _) => waits.Task;
+                grid.GlobalWaitsFetcher = (_, _, _) => new TaskCompletionSource<List<WaitCategoryTotal>>().Task;
+                grid.PlanWaitsFetcher = (_, _, _, _) => waits.Task;
                 SetField(grid, "_groupByMode", QueryStoreGroupBy.QueryHash);
                 SetField(grid, "_slicerStartUtc", new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc));
                 SetField(grid, "_slicerEndUtc", new DateTime(2026, 12, 2, 0, 0, 0, DateTimeKind.Utc));
@@ -632,7 +632,7 @@ public class QueryStoreGridDatabaseSwitchTests
 
                 Box(grid).SelectedItem = "A";
                 Pump();
-                Assert.Equal($"{count} | Wait stats could not be read: Timeout expired.", status.Text);
+                Assert.Equal($"{count}. Wait stats could not be read: Timeout expired.", status.Text);
             }
             finally
             {
@@ -786,7 +786,7 @@ public class QueryStoreGridDatabaseSwitchTests
         SetField(grid, "_slicerStartUtc", Hour);
         SetField(grid, "_slicerEndUtc", Hour.AddHours(1));
         grid.TopPlansFetcher = (_, _) => new TaskCompletionSource<List<QueryStorePlan>>().Task;
-        grid.GlobalWaitsFetcher = (_, _) => waits();
+        grid.GlobalWaitsFetcher = (_, _, _) => waits();
         _ = Invoke(grid, "FetchPlansForRangeAsync");
     }
 

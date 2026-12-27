@@ -2,7 +2,9 @@
 			 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
 			 xmlns:scottplot="clr-namespace:ScottPlot.Avalonia;assembly=ScottPlot.Avalonia"
 			 xmlns:helpers="using:PlanViewer.App.Helpers"
+			 xmlns:controls="using:PlanViewer.App.Controls"
 			 x:Class="PlanViewer.App.Controls.QueryStoreHistoryControl"
+			 AutomationProperties.Name="Query Store history"
 			 Background="{DynamicResource BackgroundBrush}">
 
 	<!-- The chart and the table share what the fixed rows leave, 3:2, and each keeps a floor: the
@@ -36,7 +38,7 @@
 					 the last line. A query with no long line has no bar. -->
 				<ScrollViewer Grid.Column="0" HorizontalScrollBarVisibility="Auto"
 							  VerticalScrollBarVisibility="Auto" AllowAutoHide="False">
-					<TextBox x:Name="QueryTextBox" IsReadOnly="True"
+					<TextBox AutomationProperties.Name="Query text" x:Name="QueryTextBox" IsReadOnly="True"
 							 TextWrapping="Wrap" AcceptsReturn="True"
 							 FontFamily="Cascadia Mono,Consolas,monospace"
 							 FontSize="12" Padding="8,6"
@@ -50,52 +52,66 @@
 			</Grid>
 		</Border>
 
-		<!-- Row 2: Controls toolbar -->
-		<Border Grid.Row="2" Background="{DynamicResource BackgroundDarkBrush}" Padding="8,6"
-				BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="3"
-				Margin="0,0,0,8">
-			<Grid ColumnDefinitions="Auto,*,Auto">
-				<StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12">
-					<ComboBox x:Name="MetricSelector" Width="200" Height="32" FontSize="13"
-							  VerticalAlignment="Center"
-							  SelectionChanged="MetricSelector_SelectionChanged">
-						<ComboBoxItem Content="Avg CPU (ms)" Tag="AvgCpuMs" IsSelected="True"/>
-						<ComboBoxItem Content="Avg Duration (ms)" Tag="AvgDurationMs"/>
-						<ComboBoxItem Content="Avg Logical Reads" Tag="AvgLogicalReads"/>
-						<ComboBoxItem Content="Avg Logical Writes" Tag="AvgLogicalWrites"/>
-						<ComboBoxItem Content="Avg Physical Reads" Tag="AvgPhysicalReads"/>
-						<ComboBoxItem Content="Avg Memory (MB)" Tag="AvgMemoryMb"/>
-						<ComboBoxItem Content="Avg Rows" Tag="AvgRowcount"/>
-						<ComboBoxItem Content="Total CPU (ms)" Tag="TotalCpuMs"/>
-						<ComboBoxItem Content="Total Duration (ms)" Tag="TotalDurationMs"/>
-						<ComboBoxItem Content="Total Reads" Tag="TotalLogicalReads"/>
-						<ComboBoxItem Content="Total Writes" Tag="TotalLogicalWrites"/>
-						<ComboBoxItem Content="Total Physical Reads" Tag="TotalPhysicalReads"/>
-						<ComboBoxItem Content="Total Memory (MB)" Tag="TotalMemoryMb"/>
-						<ComboBoxItem Content="Executions" Tag="CountExecutions"/>
-					</ComboBox>
-					<StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-						<Button x:Name="RangePeriodButton" Content="Range Period" Click="RangePeriod_Click"
-								Height="28" Padding="16,0" FontSize="12"
-								Theme="{StaticResource AppButton}"/>
-						<Button x:Name="FullHistoryButton" Content="Full History" Click="FullHistory_Click"
-								Height="28" Padding="16,0" FontSize="12"
+		<!-- Row 2: Controls toolbar, and under it a status too wide for it, whole. That line is up
+		     here because the rows below keep their floors: at the bottom, a short window would cut it
+		     off (QueryStoreHistoryControl has no scroll bar of its own). -->
+		<StackPanel Grid.Row="2">
+			<Border Background="{DynamicResource BackgroundDarkBrush}" Padding="8,6"
+					BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="3"
+					Margin="0,0,0,8">
+				<Grid ColumnDefinitions="Auto,*,Auto">
+					<StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12">
+						<ComboBox AutomationProperties.Name="Metric" x:Name="MetricSelector" Width="200" Height="32" FontSize="13"
+								  VerticalAlignment="Center"
+								  SelectionChanged="MetricSelector_SelectionChanged">
+							<ComboBoxItem Content="Avg CPU (ms)" Tag="AvgCpuMs" IsSelected="True"/>
+							<ComboBoxItem Content="Avg Duration (ms)" Tag="AvgDurationMs"/>
+							<ComboBoxItem Content="Avg Logical Reads" Tag="AvgLogicalReads"/>
+							<ComboBoxItem Content="Avg Logical Writes" Tag="AvgLogicalWrites"/>
+							<ComboBoxItem Content="Avg Physical Reads" Tag="AvgPhysicalReads"/>
+							<ComboBoxItem Content="Avg Memory (MB)" Tag="AvgMemoryMb"/>
+							<ComboBoxItem Content="Avg Rows" Tag="AvgRowcount"/>
+							<ComboBoxItem Content="Total CPU (ms)" Tag="TotalCpuMs"/>
+							<ComboBoxItem Content="Total Duration (ms)" Tag="TotalDurationMs"/>
+							<ComboBoxItem Content="Total Reads" Tag="TotalLogicalReads"/>
+							<ComboBoxItem Content="Total Writes" Tag="TotalLogicalWrites"/>
+							<ComboBoxItem Content="Total Physical Reads" Tag="TotalPhysicalReads"/>
+							<ComboBoxItem Content="Total Memory (MB)" Tag="TotalMemoryMb"/>
+							<ComboBoxItem Content="Executions" Tag="CountExecutions"/>
+						</ComboBox>
+						<!-- No GroupName: an ungrouped pair is grouped by its parent, so two History
+							 views open at once do not clear each other's choice. -->
+						<Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+								CornerRadius="4" ClipToBounds="True" VerticalAlignment="Center">
+							<StackPanel Orientation="Horizontal">
+								<RadioButton x:Name="RangePeriodButton" Content="Range Period"
+											 IsCheckedChanged="Range_IsCheckedChanged"
+											 Height="26" Padding="12,0" FontSize="12"
+											 Theme="{StaticResource SegmentedButton}"/>
+								<RadioButton x:Name="FullHistoryButton" Content="Full History"
+											 IsCheckedChanged="Range_IsCheckedChanged"
+											 Height="26" Padding="12,0" FontSize="12"
+											 Theme="{StaticResource SegmentedButton}"/>
+							</StackPanel>
+						</Border>
+					</StackPanel>
+					<Panel Grid.Column="1" x:Name="StatusSlot">
+						<TextBlock x:Name="StatusText" VerticalAlignment="Center"
+							   HorizontalAlignment="Right"
+							   FontSize="12" Foreground="{DynamicResource ForegroundBrush}"/>
+					</Panel>
+					<StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
+								x:Name="LoadingPanel" IsVisible="False" Margin="8,0,0,0">
+						<ProgressBar IsIndeterminate="True" Width="80" Height="6" VerticalAlignment="Center"
+								 helpers:ProgressBarBehaviors.RestartOnReattach="True"/>
+						<Button x:Name="CancelButton" Content="Cancel" Click="Cancel_Click"
+								Height="24" Padding="10,0" FontSize="11"
 								Theme="{StaticResource AppButton}"/>
 					</StackPanel>
-				</StackPanel>
-				<TextBlock Grid.Column="1" x:Name="StatusText" VerticalAlignment="Center"
-						   HorizontalAlignment="Right"
-						   FontSize="12" Foreground="{DynamicResource ForegroundBrush}"/>
-				<StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
-							x:Name="LoadingPanel" IsVisible="False" Margin="8,0,0,0">
-					<ProgressBar IsIndeterminate="True" Width="80" Height="6" VerticalAlignment="Center"
-							 helpers:ProgressBarBehaviors.RestartOnReattach="True"/>
-					<Button x:Name="CancelButton" Content="Cancel" Click="Cancel_Click"
-							Height="24" Padding="10,0" FontSize="11"
-							Theme="{StaticResource AppButton}"/>
-				</StackPanel>
-			</Grid>
-		</Border>
+				</Grid>
+			</Border>
+			<controls:StatusLine x:Name="LongStatus" Margin="0,0,0,8"/>
+		</StackPanel>
 
 		<!-- Row 3: Chart with legend overlay -->
 		<Grid Grid.Row="3" Margin="0,0,0,8">
@@ -107,7 +123,7 @@
 			<Button x:Name="LegendToggleButton" Click="LegendToggle_Click"
 					HorizontalAlignment="Right" VerticalAlignment="Top"
 					Margin="0,26,18,10" Padding="8,3" FontSize="11"
-					Background="#33333333" Foreground="{DynamicResource ForegroundBrush}"
+					Background="{DynamicResource BackgroundLightBrush}" Foreground="{DynamicResource ForegroundBrush}"
 					BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}"
 					CornerRadius="3">
 				<StackPanel Orientation="Horizontal" Spacing="4">
@@ -150,22 +166,22 @@
 				</DataGridTemplateColumn>
 				<DataGridTextColumn Header="Plan Hash" Binding="{ReflectionBinding QueryPlanHash}" Width="205"/>
 				<DataGridTextColumn Header="Interval Start (Local)" Binding="{ReflectionBinding IntervalStartLocal}" Width="205"/>
-				<DataGridTextColumn Header="Executions" Binding="{ReflectionBinding CountExecutions}" Width="120"/>
-				<DataGridTextColumn Header="Avg Duration (ms)" Binding="{ReflectionBinding AvgDurationMs, StringFormat='{}{0:N2}'}" Width="165"/>
-				<DataGridTextColumn Header="Avg CPU (ms)" Binding="{ReflectionBinding AvgCpuMs, StringFormat='{}{0:N2}'}" Width="130"/>
-				<DataGridTextColumn Header="Avg Reads" Binding="{ReflectionBinding AvgLogicalReads, StringFormat='{}{0:N2}'}" Width="130"/>
-				<DataGridTextColumn Header="Avg Writes" Binding="{ReflectionBinding AvgLogicalWrites, StringFormat='{}{0:N2}'}" Width="130"/>
-				<DataGridTextColumn Header="Avg Phys Reads" Binding="{ReflectionBinding AvgPhysicalReads, StringFormat='{}{0:N2}'}" Width="145"/>
-				<DataGridTextColumn Header="Avg Memory (MB)" Binding="{ReflectionBinding AvgMemoryMb, StringFormat='{}{0:N2}'}" Width="150"/>
-				<DataGridTextColumn Header="Avg Rows" Binding="{ReflectionBinding AvgRowcount, StringFormat='{}{0:N2}'}" Width="130"/>
-				<DataGridTextColumn Header="Total Duration (ms)" Binding="{ReflectionBinding TotalDurationMs, StringFormat='{}{0:N2}'}" Width="180"/>
-				<DataGridTextColumn Header="Total CPU (ms)" Binding="{ReflectionBinding TotalCpuMs, StringFormat='{}{0:N2}'}" Width="145"/>
-				<DataGridTextColumn Header="Total Reads" Binding="{ReflectionBinding TotalLogicalReads, StringFormat='{}{0:N0}'}" Width="145"/>
-				<DataGridTextColumn Header="Total Writes" Binding="{ReflectionBinding TotalLogicalWrites, StringFormat='{}{0:N0}'}" Width="145"/>
-				<DataGridTextColumn Header="Total Phys Reads" Binding="{ReflectionBinding TotalPhysicalReads, StringFormat='{}{0:N0}'}" Width="160"/>
-				<DataGridTextColumn Header="Total Memory (MB)" Binding="{ReflectionBinding TotalMemoryMb, StringFormat='{}{0:N2}'}" Width="165"/>
-				<DataGridTextColumn Header="Min DOP" Binding="{ReflectionBinding MinDop}" Width="95"/>
-				<DataGridTextColumn Header="Max DOP" Binding="{ReflectionBinding MaxDop}" Width="95"/>
+				<DataGridTextColumn Header="Executions" Binding="{ReflectionBinding CountExecutionsDisplay}" SortMemberPath="CountExecutions" Width="120"/>
+				<DataGridTextColumn Header="Avg Duration (ms)" Binding="{ReflectionBinding AvgDurationMsDisplay}" SortMemberPath="AvgDurationMs" Width="165"/>
+				<DataGridTextColumn Header="Avg CPU (ms)" Binding="{ReflectionBinding AvgCpuMsDisplay}" SortMemberPath="AvgCpuMs" Width="130"/>
+				<DataGridTextColumn Header="Avg Reads" Binding="{ReflectionBinding AvgLogicalReadsDisplay}" SortMemberPath="AvgLogicalReads" Width="130"/>
+				<DataGridTextColumn Header="Avg Writes" Binding="{ReflectionBinding AvgLogicalWritesDisplay}" SortMemberPath="AvgLogicalWrites" Width="130"/>
+				<DataGridTextColumn Header="Avg Phys Reads" Binding="{ReflectionBinding AvgPhysicalReadsDisplay}" SortMemberPath="AvgPhysicalReads" Width="145"/>
+				<DataGridTextColumn Header="Avg Memory (MB)" Binding="{ReflectionBinding AvgMemoryMbDisplay}" SortMemberPath="AvgMemoryMb" Width="150"/>
+				<DataGridTextColumn Header="Avg Rows" Binding="{ReflectionBinding AvgRowcountDisplay}" SortMemberPath="AvgRowcount" Width="130"/>
+				<DataGridTextColumn Header="Total Duration (ms)" Binding="{ReflectionBinding TotalDurationMsDisplay}" SortMemberPath="TotalDurationMs" Width="180"/>
+				<DataGridTextColumn Header="Total CPU (ms)" Binding="{ReflectionBinding TotalCpuMsDisplay}" SortMemberPath="TotalCpuMs" Width="145"/>
+				<DataGridTextColumn Header="Total Reads" Binding="{ReflectionBinding TotalLogicalReadsDisplay}" SortMemberPath="TotalLogicalReads" Width="145"/>
+				<DataGridTextColumn Header="Total Writes" Binding="{ReflectionBinding TotalLogicalWritesDisplay}" SortMemberPath="TotalLogicalWrites" Width="145"/>
+				<DataGridTextColumn Header="Total Phys Reads" Binding="{ReflectionBinding TotalPhysicalReadsDisplay}" SortMemberPath="TotalPhysicalReads" Width="160"/>
+				<DataGridTextColumn Header="Total Memory (MB)" Binding="{ReflectionBinding TotalMemoryMbDisplay}" SortMemberPath="TotalMemoryMb" Width="165"/>
+				<DataGridTextColumn Header="Min DOP" Binding="{ReflectionBinding MinDop}" Width="105"/>
+				<DataGridTextColumn Header="Max DOP" Binding="{ReflectionBinding MaxDop}" Width="105"/>
 				<DataGridTextColumn Header="Last Execution (Local)" Binding="{ReflectionBinding LastExecutionLocal}" Width="205"/>
 				<DataGridTextColumn Header="Execution Type" Binding="{ReflectionBinding ExecutionTypeDesc}" Width="145"/>
 			</DataGrid.Columns>

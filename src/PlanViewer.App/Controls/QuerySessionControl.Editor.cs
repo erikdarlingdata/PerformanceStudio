@@ -14,6 +14,7 @@ using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using AvaloniaEdit;
 using AvaloniaEdit.CodeCompletion;
 using AvaloniaEdit.Document;
@@ -97,35 +98,124 @@ public partial class QuerySessionControl : UserControl
         return text.IndexOf('\n', first + 1) >= 0 || !string.IsNullOrWhiteSpace(text);
     }
 
+    /// <summary>How the editor's Cut and Copy write to the clipboard. A test replaces it to make it wait.</summary>
+    internal Func<Avalonia.Visual, string, Task<bool>> WriteClipboard { get; set; } = ClipboardHelper.TrySetTextAsync;
+
+    /// <summary>How the editor's Paste reads the clipboard. A test replaces it to make it wait.</summary>
+    internal Func<Avalonia.Visual, Task<string?>> ReadClipboard { get; set; } = ClipboardHelper.TryGetTextAsync;
+
+    /// <summary>
+    /// Remembers the editor's text, selection and caret. The result says whether all three are still
+    /// the same: a busy clipboard can make Cut and Paste wait while the editor stays live.
+    /// </summary>
+    private Func<bool> WatchEditor()
+    {
+        var version = QueryEditor.Document.Version;
+        var selection = QueryEditor.TextArea.Selection;
+        var caret = QueryEditor.CaretOffset;
+        return () => ReferenceEquals(QueryEditor.Document.Version, version)
+            && QueryEditor.TextArea.Selection.Equals(selection)
+            && QueryEditor.CaretOffset == caret;
+    }
+
+    /// <summary>Copies the selection, or the caret's whole line when there is none.</summary>
+    private async Task CopyInEditorAsync()
+    {
+        var area = QueryEditor.TextArea;
+        var document = QueryEditor.Document;
+        var line = document.GetLineByNumber(area.Caret.Line);
+        var text = area.Selection.IsEmpty
+            ? document.GetText(line.Offset, line.TotalLength)
+            : area.Selection.GetText();
+        if (!string.IsNullOrEmpty(text))
+            await WriteClipboard(this, TextUtilities.NormalizeNewLines(text, Environment.NewLine));
+    }
+
+    /// <summary>
+    /// Cuts the selection, or the caret's whole line when there is none. The text goes only once it
+    /// has reached the clipboard: a failed copy must not destroy it.
+    /// </summary>
+    private async Task CutInEditorAsync()
+    {
+        var area = QueryEditor.TextArea;
+        var document = QueryEditor.Document;
+        var selection = area.Selection;
+        var line = document.GetLineByNumber(area.Caret.Line);
+        var (lineStart, lineLength) = (line.Offset, line.TotalLength);
+
+        var text = selection.IsEmpty ? document.GetText(lineStart, lineLength) : selection.GetText();
+        if (string.IsNullOrEmpty(text)) return;
+
+        var unchanged = WatchEditor();
+        if (!await WriteClipboard(this, TextUtilities.NormalizeNewLines(text, Environment.NewLine)) || !unchanged())
+            return;
+
+        if (selection.IsEmpty)
+            document.Remove(lineStart, lineLength);
+        else
+            selection.ReplaceSelectionWithText("");
+        area.Caret.BringCaretToView();
+    }
+
+    /// <summary>
+    /// Pastes over the selection the command was given on, if it is still there. A paste at a caret
+    /// overwrites nothing, so it goes in wherever the caret is once the clipboard has answered.
+    /// </summary>
+    private async Task PasteInEditorAsync()
+    {
+        var area = QueryEditor.TextArea;
+        var atCaret = area.Selection.IsEmpty;
+        var unchanged = WatchEditor();
+
+        var text = await ReadClipboard(this);
+        if (string.IsNullOrEmpty(text) || !(atCaret ? area.Selection.IsEmpty : unchanged())) return;
+
+        var newLine = TextUtilities.GetNewLineFromDocument(QueryEditor.Document, area.Caret.Line);
+        area.Selection.ReplaceSelectionWithText(TextUtilities.NormalizeNewLines(text, newLine));
+        area.Caret.BringCaretToView();
+    }
+
+    /// <summary>
+    /// The Cut, Copy and Paste keys, ahead of the editor's own handling, which removes the text without
+    /// waiting for the clipboard and has no Ctrl+Insert. Not for the find box, which is inside the editor too.
+    /// </summary>
+    private void OnEditorClipboardKeyPreview(object? sender, KeyEventArgs e)
+    {
+        if (!ReferenceEquals(e.Source, QueryEditor.TextArea)
+            || this.GetPlatformSettings()?.HotkeyConfiguration is not { } keys)
+            return;
+
+        // Avalonia's list of Cut keys has no Shift+Delete, though its Paste keys have Shift+Insert.
+        if (keys.Cut.Any(k => k.Matches(e)) || e is { Key: Key.Delete, KeyModifiers: KeyModifiers.Shift })
+            _ = CutInEditorAsync();
+        else if (keys.Copy.Any(k => k.Matches(e)))
+            _ = CopyInEditorAsync();
+        else if (keys.Paste.Any(k => k.Matches(e)))
+            _ = PasteInEditorAsync();
+        else
+            return;
+
+        e.Handled = true;
+    }
+
     private void SetupEditorContextMenu()
     {
         var cutItem = new MenuItem { Header = "Cut" };
         cutItem.Click += async (_, _) =>
         {
-            var selection = QueryEditor.TextArea.Selection;
-            if (selection.IsEmpty) return;
-            var text = selection.GetText();
-            // Only remove the selection once the text has actually reached the
-            // clipboard; a failed copy must not destroy the user's text.
-            if (await ClipboardHelper.TrySetTextAsync(this, text))
-                selection.ReplaceSelectionWithText("");
+            if (!QueryEditor.TextArea.Selection.IsEmpty)
+                await CutInEditorAsync();
         };
 
         var copyItem = new MenuItem { Header = "Copy" };
         copyItem.Click += async (_, _) =>
         {
-            var selection = QueryEditor.TextArea.Selection;
-            if (selection.IsEmpty) return;
-            await ClipboardHelper.TrySetTextAsync(this, selection.GetText());
+            if (!QueryEditor.TextArea.Selection.IsEmpty)
+                await CopyInEditorAsync();
         };
 
         var pasteItem = new MenuItem { Header = "Paste" };
-        pasteItem.Click += async (_, _) =>
-        {
-            var text = await ClipboardHelper.TryGetTextAsync(this);
-            if (string.IsNullOrEmpty(text)) return;
-            QueryEditor.TextArea.PerformTextInput(text);
-        };
+        pasteItem.Click += async (_, _) => await PasteInEditorAsync();
 
         var selectAllItem = new MenuItem { Header = "Select All" };
         selectAllItem.Click += (_, _) =>
@@ -133,16 +223,16 @@ public partial class QuerySessionControl : UserControl
             QueryEditor.SelectAll();
         };
 
-        var executeFromCursorItem = new MenuItem { Header = "Execute from Cursor" };
-        executeFromCursorItem.Click += async (_, _) =>
+        _executeFromCursorItem = new MenuItem { Header = ExecuteFromCursorText };
+        _executeFromCursorItem.Click += async (_, _) =>
         {
             var text = GetTextFromCursor();
             if (!string.IsNullOrWhiteSpace(text))
                 await CaptureAndShowPlan(estimated: false, queryTextOverride: text);
         };
 
-        var executeCurrentBatchItem = new MenuItem { Header = "Execute Current Batch" };
-        executeCurrentBatchItem.Click += async (_, _) =>
+        _executeCurrentBatchItem = new MenuItem { Header = ExecuteCurrentBatchText };
+        _executeCurrentBatchItem.Click += async (_, _) =>
         {
             var text = GetCurrentBatch();
             if (!string.IsNullOrWhiteSpace(text))
@@ -163,15 +253,21 @@ public partial class QuerySessionControl : UserControl
         _showObjectDefItem = new MenuItem { Header = "Show Object Definition" };
         _showObjectDefItem.Click += async (_, _) => await ShowSchemaInfoAsync(SchemaInfoKind.ObjectDefinition);
 
+        _lookupRefusedItem = new MenuItem { Header = LookupRefusedText, IsEnabled = false };
+
+        // A greyed lookup says why on hover
+        foreach (var item in new MenuItem[] { _showIndexesItem, _showTableDefItem, _showObjectDefItem })
+            ToolTip.SetShowOnDisabled(item, true);
+
         var contextMenu = new ContextMenu
         {
             Items =
             {
                 cutItem, copyItem, pasteItem,
                 new Separator(), selectAllItem,
-                new Separator(), executeFromCursorItem, executeCurrentBatchItem,
+                new Separator(), _executeFromCursorItem, _executeCurrentBatchItem,
                 _schemaSeparator,
-                _showIndexesItem, _showTableDefItem, _showObjectDefItem
+                _showIndexesItem, _showTableDefItem, _showObjectDefItem, _lookupRefusedItem
             }
         };
 
@@ -193,29 +289,70 @@ public partial class QuerySessionControl : UserControl
         QueryEditor.TextArea.Caret.Position = pos.Value;
     }
 
+    internal const string LookupRefusedText =
+        "Script too long or nested for object lookup. Copy one statement to a new tab.";
+
+    private const string ExecuteFromCursorText = "Execute from Cursor";
+    private const string ExecuteCurrentBatchText = "Execute Current Batch";
+    private MenuItem? _executeFromCursorItem;
+    private MenuItem? _executeCurrentBatchItem;
+
+    /// <summary>
+    /// Names the database the two Execute items run in when the lookups below them read another one.
+    /// Both start in the toolbar's database, and only a USE in the text they send moves them.
+    /// Names that differ only in case count as two, as they are on a case-sensitive server.
+    /// </summary>
+    private void NameTheDatabaseOfExecute(string sqlText, int offset, bool followUse, string? lookupDatabase)
+    {
+        // No lookup to differ from, so the script is not read for a USE.
+        if (string.IsNullOrEmpty(lookupDatabase))
+        {
+            _executeFromCursorItem!.Header = ExecuteFromCursorText;
+            _executeCurrentBatchItem!.Header = ExecuteCurrentBatchText;
+            return;
+        }
+
+        string Named(string text, string? database) =>
+            string.IsNullOrEmpty(database) || database == lookupDatabase
+                ? text
+                : $"{text} in {SchemaQueryService.QuoteName(database).Replace("_", "__")}";
+
+        var batchStart = SqlBatchSplitter.GoLines(sqlText).LastOrDefault(go => go.End < offset).End;
+        var used = followUse
+            ? SqlBatchSplitter.DatabaseInUseAt(sqlText[batchStart..], offset - batchStart)
+            : null;
+        _executeFromCursorItem!.Header = Named(ExecuteFromCursorText, _selectedDatabase);
+        _executeCurrentBatchItem!.Header = Named(ExecuteCurrentBatchText, used ?? _selectedDatabase);
+    }
+
     private void OnContextMenuOpening(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         // Resolve what object is under the cursor
         var sqlText = QueryEditor.Text;
         var offset = QueryEditor.CaretOffset;
-        _contextMenuObject = SqlObjectResolver.Resolve(sqlText, offset);
+        var followUse = !AzureSql.IsAzureSqlDatabase(_serverMetadata?.EngineEdition, _serverConnection?.ServerName);
+        _contextMenuObject = SqlObjectResolver.Resolve(sqlText, offset, out var refused, followUse: followUse);
 
         var hasConnection = _connectionString != null;
         var hasObject = _contextMenuObject != null && hasConnection;
 
-        _schemaSeparator!.IsVisible = hasObject;
+        _lookupRefusedItem!.IsVisible = refused && hasConnection;
+        _schemaSeparator!.IsVisible = hasObject || _lookupRefusedItem.IsVisible;
         _showIndexesItem!.IsVisible = hasObject && _contextMenuObject!.Kind is SqlObjectKind.Table or SqlObjectKind.Unknown;
         _showTableDefItem!.IsVisible = hasObject && _contextMenuObject!.Kind is SqlObjectKind.Table or SqlObjectKind.Unknown;
         _showObjectDefItem!.IsVisible = hasObject && _contextMenuObject!.Kind is SqlObjectKind.Function or SqlObjectKind.Procedure;
+
+        NameTheDatabaseOfExecute(sqlText, offset, followUse,
+            hasObject && !_contextMenuObject!.IsLinkedServerObject ? _contextMenuObject.DatabaseName : null);
 
         // Update headers to show the object name
         if (hasObject)
         {
             // A header takes an underscore as an access key, so each one is doubled
             var name = _contextMenuObject!.FullName.Replace("_", "__");
-            _showIndexesItem.Header = $"Show Indexes — {name}";
-            _showTableDefItem.Header = $"Show Table Definition — {name}";
-            _showObjectDefItem.Header = $"Show Object Definition — {name}";
+            _showIndexesItem.Header = $"Show Indexes for {name}";
+            _showTableDefItem.Header = $"Show Table Definition for {name}";
+            _showObjectDefItem.Header = $"Show Object Definition for {name}";
 
             /* A four-part name is on a linked server. The lookups run on this connection, where
                its database part would name a local database, so they are off for it. */
@@ -257,6 +394,15 @@ public partial class QuerySessionControl : UserControl
         if (_replacePromptInFlight)
             return;
 
+        /* With a file behind the editor, the statement gets a session of its own. Put in this one it
+           would sit under the file's name, and the next Ctrl+S would write it over the file. Here the
+           file's text stays, with any unsaved edits and the undo history. */
+        if (SourceFilePath != null && OpenInNewSession is { } openInNewSession)
+        {
+            openInNewSession(this, queryText);
+            return;
+        }
+
         /* This used to assign unconditionally — the one wholesale overwrite in the app that
            skipped #462's dirty tracking, so a typed-but-unsaved query was replaced without a
            question. ConfirmationDialog rather than the three-button UnsavedChangesDialog:
@@ -272,7 +418,8 @@ public partial class QuerySessionControl : UserControl
                 replace = await ShowConfirmationDialog(
                     "Unsaved Changes",
                     "The query editor has unsaved changes.\n\nReplace them with this statement? Your current text will be lost.",
-                    confirmCaption: "Replace");
+                    confirmCaption: "Replace",
+                    destructive: true);
             }
             finally
             {
@@ -315,6 +462,9 @@ public partial class QuerySessionControl : UserControl
                 // Through the session, which reports the load on its status strip.
                 if (refresh && !overview.IsLoading)
                     _ = ShowOverviewAsync();
+                return true;
+            // An Overview that waits on a connect: the editor is covered, and there is nothing to read yet.
+            case null when _surface == SessionSurface.Overview:
                 return true;
             default:
                 return false;
@@ -441,6 +591,25 @@ public partial class QuerySessionControl : UserControl
         }
     }
 
+    /// <summary>
+    /// With no preset selected, goes to the next one above or below the editor's size. With none
+    /// that way it stays: the box itself would jump to the first preset, the other way from the
+    /// key. False when a preset is selected, and the box then steps on its own.
+    /// </summary>
+    private bool StepFromOffPresetZoom(bool larger)
+    {
+        if (ZoomBox.SelectedIndex >= 0) return false;
+
+        var sizes = ZoomBox.Items.OfType<ComboBoxItem>()
+            .Select(item => int.TryParse(item.Tag as string, out var size) ? size : 0).ToList();
+        var next = larger
+            ? sizes.FindIndex(size => size > QueryEditor.FontSize)
+            : sizes.FindLastIndex(size => size < QueryEditor.FontSize);
+        if (next >= 0)
+            ZoomBox.SelectedIndex = next;
+        return true;
+    }
+
     private void SyncZoomDropdown()
     {
         /* A preset is selected only when the font is at its size. Any other size shows its own
@@ -470,8 +639,9 @@ public partial class QuerySessionControl : UserControl
     /// <summary>
     /// Only Tab and Enter accept a suggestion, and the list takes those keys itself. A character that
     /// cannot be part of a word closes the list and is typed as it is: "ord" and a space is an alias,
-    /// not ORDER, and "sys." is a qualifier, not SYSDATETIME (#744, #823). AvaloniaEdit closes a list
-    /// that matches nothing by itself, so this is for a list that the character would leave open.
+    /// not ORDER, and "sys." is a qualifier, not SYSDATETIME (#744, #823). While its CloseAutomatically is
+    /// on, AvaloniaEdit closes a list that matches nothing by itself, so this is for a list that the
+    /// character would leave open.
     /// </summary>
     internal void OnTextEntering(object? sender, TextInputEventArgs e)
     {
@@ -571,6 +741,7 @@ public partial class QuerySessionControl : UserControl
     /// included. A caret on any line after a GO line, the empty last line too, belongs to the next
     /// batch. Null when that batch has nothing to run: nothing but blanks after the last GO, a
     /// GO 0 block, or the second of two GO lines. A neighbour never runs in its place (#829, #853).
+    /// A batch with a repeat count comes with its GO line, so that it runs as often as in the script.
     /// </summary>
     internal static string? CurrentBatchAt(string text, int caretOffset)
     {
@@ -587,7 +758,9 @@ public partial class QuerySessionControl : UserControl
             && text[batches[index].StartOffset - 1] is not ('\r' or '\n'))
             index--;
 
-        return batches[index].Text.Length == 0 ? null : batches[index].Text;
+        var batch = batches[index];
+        if (batch.Text.Length == 0) return null;
+        return batch.Repeat == 1 ? batch.Text : text[batch.StartOffset..batch.SeparatorEndOffset].TrimEnd();
     }
 
     /// <summary>How long an ordinary message — progress, or something that worked — stays up.</summary>
@@ -606,6 +779,9 @@ public partial class QuerySessionControl : UserControl
     /// <summary>A note about the session's file that the user should know about (an encoding change on save, a change on disk). Stays up as long as an error would.</summary>
     internal void ShowSaveNotice(string text) =>
         ShowStatus(text, isError: false, ErrorStatusClearDelay);
+
+    /// <summary>Why a tab came back at start as it did (#925). Stays up: nothing else says it.</summary>
+    internal void ShowRestoreNotice(string text) => ShowStatus(text, isError: false, clearAfter: null);
 
     /// <summary>
     /// Reports something the session could not do. Red, and gone on its own before long.
@@ -658,9 +834,8 @@ public partial class QuerySessionControl : UserControl
         StatusText[!TextBlock.ForegroundProperty] =
             new DynamicResourceExtension(isError ? "ErrorBrush" : "ForegroundBrush");
 
-        /* The bar is one line and trims with an ellipsis, so a long message - an error, usually -
-           is readable only on hover. Setting the tip to the same text costs nothing when it fits and
-           is the difference between a truncated error and a recoverable one when it does not. */
+        /* A message too wide for the toolbar goes whole to the line at the bottom (LongStatus,
+           which watches this text). The tip says the same on the one that stays. */
         ToolTip.SetTip(StatusText, string.IsNullOrEmpty(text) ? null : text);
 
         if (clearAfter is not { } delay || string.IsNullOrEmpty(text))

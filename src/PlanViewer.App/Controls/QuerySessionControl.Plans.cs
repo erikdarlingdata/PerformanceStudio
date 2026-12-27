@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
@@ -85,7 +86,8 @@ public partial class QuerySessionControl : UserControl
 
         var needsDatabaseFacts = snapshot != null
             && origin?.Database != null
-            && !string.Equals(snapshot.Database?.Name, origin.Database, StringComparison.OrdinalIgnoreCase);
+            // Exactly: a case-sensitive server can hold both Sales and sales.
+            && snapshot.Database?.Name != origin.Database;
         if (needsDatabaseFacts)
             snapshot!.Database = null;
 
@@ -149,10 +151,17 @@ public partial class QuerySessionControl : UserControl
     /// than the toolbar's — null for every other path. See <see cref="ConnectViewer"/> and
     /// <see cref="PlanViewerControl.SourceDatabase"/> for why (E1).
     /// </param>
-    private bool AddPlanTab(string planXml, string queryText, bool estimated, string? labelOverride,
+    internal bool AddPlanTab(string planXml, string queryText, bool estimated, string? labelOverride,
         string? sourceDatabase, PlanOrigin? origin, out string? failure)
     {
         failure = null;
+        /* A Query Store plan can have no XML stored. Its numbers are in the grid. */
+        if (string.IsNullOrWhiteSpace(planXml))
+        {
+            failure = $"Couldn't load {labelOverride ?? "the plan"}: no plan stored in Query Store.";
+            SetErrorStatus(failure);
+            return false;
+        }
         _planCounter++;
         var label = labelOverride ?? (estimated ? $"Est Plan {_planCounter}" : $"Plan {_planCounter}");
 
@@ -164,6 +173,7 @@ public partial class QuerySessionControl : UserControl
         // Only the Query Store grid and History add a tab this way.
         viewer.PlanSource = "query-store";
         viewer.OpenInEditorRequested += OnOpenInEditorRequested;
+        HearPlanMenu(viewer);
 
         if (!viewer.LoadPlan(planXml, label, queryText))
         {
@@ -234,6 +244,7 @@ public partial class QuerySessionControl : UserControl
 
         var tab = new TabItem { Header = header, Content = content };
         closeBtn.Tag = tab;
+        AutomationProperties.SetName(closeBtn, "Close tab");
         closeBtn.Click += ClosePlanTab_Click;
 
         var contextMenu = new ContextMenu
@@ -280,6 +291,7 @@ public partial class QuerySessionControl : UserControl
         };
 
         headerText.IsVisible = false;
+        AutomationProperties.SetName(textBox, "Tab name");
         header.Children.Insert(0, textBox);
         textBox.Focus();
         textBox.SelectAll();
@@ -302,6 +314,8 @@ public partial class QuerySessionControl : UserControl
                     textBox.Text = headerText.Text;
                 CommitRename();
                 ke.Handled = true;
+                // The box took the focus with it (#991).
+                FocusShown();
             }
         };
 
@@ -348,7 +362,7 @@ public partial class QuerySessionControl : UserControl
         switch (tab.Content)
         {
             case PlanViewerControl viewer:
-                viewer.Clear();
+                viewer.ReleaseOnClose();
                 break;
 
             case QueryStoreGridControl grid:
@@ -384,6 +398,7 @@ public partial class QuerySessionControl : UserControl
     /// </remarks>
     internal void ReleaseOnClose()
     {
+        _closedForGood = true;
         _executionCts?.Cancel();
         _databaseMetadataCts?.Cancel();
 
@@ -398,6 +413,10 @@ public partial class QuerySessionControl : UserControl
         if (sender is Button btn && btn.Tag is TabItem tab)
             CloseDocument(tab);
     }
+
+    /* A plan, or a capture that is running or ended without one: the tabs that have this menu. */
+    private bool IsPlanTab(TabItem tab) =>
+        tab.Content is PlanViewerControl || _tabRuns.TryGetValue(tab, out _);
 
     private void PlanTabContextMenu_Click(object? sender, RoutedEventArgs e)
     {
@@ -420,7 +439,7 @@ public partial class QuerySessionControl : UserControl
                 {
                     // Keep the selected tab; the editor is not this menu's to close
                     var others = DocumentTabs
-                        .Where(t => t != keepTab && t.Content is PlanViewerControl)
+                        .Where(t => t != keepTab && IsPlanTab(t))
                         .ToList();
                     foreach (var t in others)
                         CloseDocument(t);
@@ -430,7 +449,7 @@ public partial class QuerySessionControl : UserControl
 
             case "Close All Tabs":
                 var planTabs = DocumentTabs
-                    .Where(t => t.Content is PlanViewerControl)
+                    .Where(IsPlanTab)
                     .ToList();
                 foreach (var t in planTabs)
                     CloseDocument(t);
@@ -481,7 +500,7 @@ public partial class QuerySessionControl : UserControl
         int planCount = 0;
         foreach (var t in DocumentTabs)
         {
-            if (t.Content is PlanViewerControl v && v.CurrentPlan != null)
+            if (t.Content is PlanViewerControl v && v.LoadedPlan != null)
                 planCount++;
         }
         return planCount;
@@ -503,7 +522,7 @@ public partial class QuerySessionControl : UserControl
            is the whole complaint. */
         if (TopLevel.GetTopLevel(this) is MainWindow owner)
         {
-            owner.ShowCompareDialog();
+            owner.ShowCompareDialog(GetSelectedPlanViewer());
             return;
         }
 
@@ -519,12 +538,14 @@ public partial class QuerySessionControl : UserControl
 
     private void ShowComparePickerDialog(List<(string label, PlanViewerControl viewer)> planTabs)
     {
+        planTabs = PlanPickerLabels.Distinguish(planTabs);
         var items = planTabs.Select(t => t.label).ToList();
+        var first = Math.Max(0, planTabs.FindIndex(t => t.viewer == GetSelectedPlanViewer()));
 
         var comboA = new ComboBox
         {
             ItemsSource = items,
-            SelectedIndex = 0,
+            SelectedIndex = first,
             Height = 28,
             FontSize = 12
         };
@@ -532,20 +553,20 @@ public partial class QuerySessionControl : UserControl
         var comboB = new ComboBox
         {
             ItemsSource = items,
-            SelectedIndex = items.Count > 1 ? 1 : 0,
+            SelectedIndex = first == 0 ? 1 : 0,
             Height = 28,
             FontSize = 12
         };
 
         var compareBtn = new Button
         {
-            Content = "Compare",
+            Content = "Compare Plans",
             Height = 32,
             Padding = new Avalonia.Thickness(16, 0),
             FontSize = 12,
             HorizontalContentAlignment = HorizontalAlignment.Center,
             VerticalContentAlignment = VerticalAlignment.Center,
-            Theme = (Avalonia.Styling.ControlTheme)this.FindResource("AppButton")!
+            Theme = (Avalonia.Styling.ControlTheme)this.FindResource("AppPrimaryButton")!
         };
 
         var cancelBtn = new Button
@@ -587,7 +608,6 @@ public partial class QuerySessionControl : UserControl
             Margin = new Avalonia.Thickness(20),
             Children =
             {
-                new TextBlock { Text = "Select two plans to compare:", FontSize = 14, Margin = new Avalonia.Thickness(0, 0, 0, 12) },
                 rowA,
                 rowB,
                 buttonPanel
@@ -598,15 +618,15 @@ public partial class QuerySessionControl : UserControl
         {
             Title = "Compare Plans",
             Width = 520,
-            Height = 220,
             MinWidth = 380,
-            MinHeight = 220,
             Icon = GetParentWindow().Icon,
             Background = BackgroundToken,
             Foreground = ForegroundToken,
             Content = content,
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
+
+        DialogHeight.FitContent(dialog);
 
         compareBtn.Click += (_, _) =>
         {
@@ -661,7 +681,8 @@ public partial class QuerySessionControl : UserControl
         GetActualPlanButton.IsEnabled = hasPlanTab && hasConnection;
 
         // Advice buttons also depend on a plan being selected
-        HumanAdviceButton.IsEnabled = hasPlanTab;
-        RobotAdviceButton.IsEnabled = hasPlanTab;
+        var hasAdvice = viewer?.LoadedPlan != null;
+        HumanAdviceButton.IsEnabled = hasAdvice;
+        RobotAdviceButton.IsEnabled = hasAdvice;
     }
 }

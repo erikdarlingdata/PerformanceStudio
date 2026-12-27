@@ -98,7 +98,17 @@ internal static class SqlFormattingService
         return count;
     }
 
+    internal const string TooLongMessage =
+        "This is too long or too deeply nested to format. Put GO between its statements, or shorten the statement.";
+
+    /* The parse and the generator both call themselves for each level of a long expression */
     private static (string formattedText, IList<ParseError>? errors, int commentCount) FormatBatch(
+        string sql, SqlFormatSettings settings) =>
+        ScriptDomStack.TryRun(sql, () => FormatParsed(sql, settings), out var formatted)
+            ? formatted
+            : (sql, new List<ParseError> { new(0, 0, 1, 1, TooLongMessage) }, 0);
+
+    private static (string formattedText, IList<ParseError>? errors, int commentCount) FormatParsed(
         string sql, SqlFormatSettings settings)
     {
         var parser = GetParser(settings.SqlVersion);

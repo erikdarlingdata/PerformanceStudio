@@ -28,6 +28,8 @@ internal static class SqlFileText
 
     internal static (string Text, Encoding? AnsiEncoding) Decode(byte[] bytes, int ansiCodePage)
     {
+        bytes = WithoutDanglingByte(bytes);
+
         // UTF-16 without a mark is valid UTF-8 with a NUL between all letters, so it is asked first (#924).
         if (PlanXml.UnmarkedUtf16(bytes) is { } utf16)
             return (utf16.GetString(bytes), null);
@@ -53,6 +55,24 @@ internal static class SqlFileText
             // A byte the code page leaves undefined. Latin-1 maps every byte to a character.
             return (Encoding.Latin1.GetString(bytes), Encoding.Latin1);
         }
+    }
+
+    /// <summary>
+    /// UTF-16 text is a whole number of pairs of bytes. A file cut off after an odd one, with a
+    /// byte order mark or without, loses that byte, so it does not read as U+FFFD and a save does
+    /// not write two bytes where the file had one. Any other file comes back as it is.
+    /// </summary>
+    internal static byte[] WithoutDanglingByte(byte[] bytes)
+    {
+        if (bytes.Length % 2 == 0)
+            return bytes;
+
+        // FF FE 00 00 is UTF-32's mark, which starts as UTF-16's does.
+        var marked = (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+            || (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE
+                && !(bytes.Length >= 4 && bytes[2] == 0 && bytes[3] == 0));
+
+        return marked || PlanXml.UnmarkedUtf16(bytes) != null ? bytes[..^1] : bytes;
     }
 
     private static Encoding AnsiEncoding(int codePage)

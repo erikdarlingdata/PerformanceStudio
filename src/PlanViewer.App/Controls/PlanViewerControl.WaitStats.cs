@@ -31,6 +31,8 @@ public partial class PlanViewerControl : UserControl
         var benefits = statement.WaitBenefits;
         WaitStatsContent.Children.Clear();
         SetWaitStatsCardWidth(0);
+        // An estimated plan cannot have waits, so its card is hidden. An actual plan with none says why.
+        WaitStatsCard.IsVisible = waits.Count > 0 || PlanStatements.HasActualStats(statement);
 
         if (waits.Count == 0)
         {
@@ -40,21 +42,22 @@ public partial class PlanViewerControl : UserControl
             ToolTip.SetTip(WaitStatsHeader, null);
             /* An actual plan with no QueryTimeStats may come from a server that records no waits,
                so it does not say that none were recorded. */
-            WaitStatsEmpty.Text = !PlanStatements.HasActualStats(statement) ? "Estimated plan: no wait stats"
-                : statement.QueryTimeStats != null ? "No waits recorded"
-                : "No wait stats in this plan";
+            WaitStatsEmpty.Text = statement.QueryTimeStats != null ? "No waits recorded" : "No wait stats in this plan";
             WaitStatsEmpty.IsVisible = true;
-            SetInsightQuiet(WaitStatsHeader, WaitStatsAccent, true);
+            SetInsightQuiet(WaitStatsHeader, true);
             return;
         }
 
         WaitStatsEmpty.IsVisible = false;
-        SetInsightQuiet(WaitStatsHeader, WaitStatsAccent, false);
+        SetInsightQuiet(WaitStatsHeader, false);
 
         // Build benefit lookup
         var benefitLookup = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
         foreach (var wb in benefits)
             benefitLookup[wb.WaitType] = wb.MaxBenefitPercent;
+
+        // What every benefit percent is a share of
+        var waitedMs = BenefitScorer.WaitedMs(statement);
 
         var sorted = waits.OrderByDescending(w => w.WaitTimeMs).ToList();
         var maxWait = sorted[0].WaitTimeMs;
@@ -63,7 +66,7 @@ public partial class PlanViewerControl : UserControl
         // The header ellipsizes in a narrow card, so the total it carries goes on a tooltip too. A count
         // agrees with its noun ("1 wait type", "3 wait types"), and every number in a sentence that carries
         // a count is written in the invariant culture, so the sentence reads the same on every desktop.
-        WaitStatsHeader.Text = string.Create(CultureInfo.InvariantCulture, $"Wait Stats \u2014 {totalWait:N0}ms total");
+        WaitStatsHeader.Text = string.Create(CultureInfo.InvariantCulture, $"Wait Stats ({totalWait:N0}ms total)");
         ToolTip.SetTip(WaitStatsHeader, string.Create(CultureInfo.InvariantCulture, $"{totalWait:N0} ms of waits across {sorted.Count} {(sorted.Count == 1 ? "wait type" : "wait types")}"));
 
         /* One Grid for all rows so the columns align (round-1 finding V4: rows clipped mid-word and
@@ -93,8 +96,10 @@ public partial class PlanViewerControl : UserControl
         {
             var w = sorted[i];
             var barFraction = maxWait > 0 ? (double)w.WaitTimeMs / maxWait : 0;
-            var category = GetWaitCategory(w.WaitType);
-            var categoryBrush = FindBrushResource(GetWaitCategoryBrushKey(category));
+            /* The theme's wait palette is the one the Query Store charts use, and the category is Query Store's, so
+               a wait type has one name and one colour in both. */
+            var category = QueryStoreWaitCategory.Of(w.WaitType);
+            var categoryBrush = FindBrushResource(QueryStoreWaitCategory.BrushKey(category));
 
             // Wait type name, colored by category
             var nameText = new TextBlock
@@ -158,7 +163,7 @@ public partial class PlanViewerControl : UserControl
                     Background = Brushes.Transparent
                 };
                 ToolTip.SetTip(benefitText,
-                    string.Create(CultureInfo.InvariantCulture, $"Up to {benefitPct:N0}% of this statement's runtime could be recovered by removing {w.WaitType} waits"));
+                    string.Create(CultureInfo.InvariantCulture, $"Up to {benefitPct:N0}% of the {waitedMs:N0} ms waited for this statement could be recovered by removing {w.WaitType} waits"));
                 Grid.SetRow(benefitText, i);
                 Grid.SetColumn(benefitText, 3);
                 grid.Children.Add(benefitText);
@@ -177,14 +182,15 @@ public partial class PlanViewerControl : UserControl
         };
     }
 
-    /// <summary>The Wait Stats column's minimum, as the XAML sets it.</summary>
+    /// <summary>The Wait Stats column's minimum before its rows ask for more.</summary>
     private const double WaitStatsCardDefaultMinWidth = 280;
 
     /// <summary>The most a wait type name, or the header, adds to the width the card asks for. A longer name is cut with an
     /// ellipsis and has its text in a tooltip, so one name cannot take the strip.</summary>
     private const double WaitNameMaxWidth = 280;
 
-    private const int WaitStatsCardColumn = 4;
+    /// <summary>What the Wait Stats rows on show need of their card, in px; 0 when there are none.</summary>
+    private double _waitStatsCardNeeded;
 
     /// <summary>
     /// Sizes the Wait Stats card to its rows, as <see cref="SizeParametersCard"/> does for Parameters: the card's column
@@ -220,64 +226,7 @@ public partial class PlanViewerControl : UserControl
     /// <summary>Sets the Wait Stats column to hold at least <paramref name="needed"/> px (0 puts its minimum back).</summary>
     private void SetWaitStatsCardWidth(double needed)
     {
-        var minWidth = Math.Max(WaitStatsCardDefaultMinWidth, Math.Ceiling(needed));
-        var column = InsightsGrid.ColumnDefinitions[WaitStatsCardColumn];
-        if (column.MinWidth != minWidth)
-            column.MinWidth = minWidth;
-    }
-
-    private static string GetWaitCategory(string waitType)
-    {
-        if (waitType.StartsWith("SOS_SCHEDULER_YIELD") ||
-            waitType.StartsWith("CXPACKET") ||
-            waitType.StartsWith("CXCONSUMER") ||
-            waitType.StartsWith("CXSYNC_PORT") ||
-            waitType.StartsWith("CXSYNC_CONSUMER"))
-            return "CPU";
-
-        if (waitType.StartsWith("PAGEIOLATCH") ||
-            waitType.StartsWith("WRITELOG") ||
-            waitType.StartsWith("IO_COMPLETION") ||
-            waitType.StartsWith("ASYNC_IO_COMPLETION"))
-            return "I/O";
-
-        if (waitType.StartsWith("LCK_M_"))
-            return "Lock";
-
-        if (waitType == "RESOURCE_SEMAPHORE" || waitType == "CMEMTHREAD")
-            return "Memory";
-
-        if (waitType == "ASYNC_NETWORK_IO")
-            return "Network";
-
-        return "Other";
-    }
-
-    /// <summary>
-    /// The theme token each wait category is drawn in — the same identity palette the Query Store
-    /// charts use, so a wait type is one colour everywhere in the app.
-    /// </summary>
-    /// <remarks>
-    /// <para>These used to be the status triad: Lock drawn in the error brush, Network in the
-    /// success brush, I/O in the warning brush. Two things wrong with that. It judged — a lock wait
-    /// is not an error and a network wait is not a success, and the wait palette's own rule is that
-    /// these classify rather than judge. And it coupled a wait category to a token that means
-    /// something else entirely, so repainting "error" would have quietly repainted "Lock".</para>
-    ///
-    /// <para>It also put red and green on two categories in a tool for DBAs, which is the one pair
-    /// a red-green colour deficiency cannot separate. The identity palette spaces its categories by
-    /// lightness within each hue family for exactly that reason.</para>
-    /// </remarks>
-    private static string GetWaitCategoryBrushKey(string category)
-    {
-        return category switch
-        {
-            "CPU" => "WaitCategory.CPU",
-            "I/O" => "WaitCategory.Buffer IO",
-            "Lock" => "WaitCategory.Lock",
-            "Memory" => "WaitCategory.Memory",
-            "Network" => "WaitCategory.Network IO",
-            _ => "WaitCategory.Others"
-        };
+        _waitStatsCardNeeded = Math.Ceiling(needed);
+        ArrangeInsightCards();
     }
 }

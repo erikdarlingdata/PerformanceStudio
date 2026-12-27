@@ -2,12 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Shapes;
 using Avalonia.Controls.Templates;
@@ -17,6 +19,9 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
+using PlanViewer.App.Controls;
+using PlanViewer.App.Helpers;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Services;
 
@@ -49,7 +54,7 @@ internal partial class SettingsWindow : Window
 	   how long it is. These two hold the section that is on screen, or the last one that was —
 	   nothing depends on which, but do not read them as a picture of the current section. */
 
-	// Multi QS Overview controls
+	// Query Store Overview controls
 	private NumericUpDown? _topDbCountBox;
 	private readonly List<TextBox> _colorTextBoxes = new();
 	private readonly List<Rectangle> _colorPreviews = new();
@@ -75,6 +80,9 @@ internal partial class SettingsWindow : Window
 	private string _proxyTypedPassword = "";
 	private bool _hasStoredProxyPassword;
 
+	/// <summary>The stored password as last read, so Save can tell that another copy changed it. Never shown.</summary>
+	private string _storedProxyPasswordRead = "";
+
 	/// <summary>Set by Reset, the one gesture that means "remove the saved proxy password".</summary>
 	private bool _clearStoredProxyPassword;
 
@@ -98,12 +106,8 @@ internal partial class SettingsWindow : Window
 	   would mean editing a text box had already changed the app's settings in memory and Cancel
 	   had nothing left to undo. Clone() round-trips through JSON, so the collections come apart
 	   too, which matters because the colour list is edited in place. */
-	public SettingsWindow()
+	public SettingsWindow() : this(AppSettingsService.Load())
 	{
-		_settings = AppSettingsService.Load().Clone();
-		_appliedTimeDisplay = _settings.QueryStoreDefaultTimeDisplay;
-		InitializeComponent();
-		ShowSection(0);
 	}
 
 	internal SettingsWindow(AppSettings settings)
@@ -112,6 +116,34 @@ internal partial class SettingsWindow : Window
 		_appliedTimeDisplay = _settings.QueryStoreDefaultTimeDisplay;
 		InitializeComponent();
 		ShowSection(0);
+		if (settings.UnreadDefaults == null)
+			return;
+
+		void Take() => TakeSettingsReadLate(settings);
+		settings.ReadLate += Take;
+		Closed += (_, _) => settings.ReadLate -= Take;
+	}
+
+	/// <summary>
+	/// The settings file could not be read when this window opened and was read since: the draft
+	/// gets the user's saved values, and keeps what was changed in it.
+	/// </summary>
+	private void TakeSettingsReadLate(AppSettings live)
+	{
+		AppSettingsService.TakeOver(_settings, live);
+		// The main window has applied the saved one.
+		_appliedTimeDisplay = live.QueryStoreDefaultTimeDisplay;
+		ShowSection(SectionList.SelectedIndex);
+	}
+
+	/// <summary>
+	/// Starts the focus on the section list, so that the first Tab goes to the section's first
+	/// setting and not to the button bar, which comes first in the window (#970).
+	/// </summary>
+	protected override void OnOpened(EventArgs e)
+	{
+		base.OnOpened(e);
+		SectionList.ContainerFromIndex(SectionList.SelectedIndex)?.Focus();
 	}
 
 	private void SectionList_SelectionChanged(object? sender, SelectionChangedEventArgs e)
@@ -207,9 +239,9 @@ internal partial class SettingsWindow : Window
 		panel.Children.Add(CreateChapterHeader("Query Store"));
 
 		var slicerDays = CreateNumericUpDown(_settings.QueryStoreSlicerDays, 1, 365);
-		OnNumberChanged(slicerDays, value =>
+		var slicerDaysNote = NumberBoxInput.Watch(slicerDays, value =>
 			Commit(token, () => _settings.QueryStoreSlicerDays = value));
-		panel.Children.Add(CreateRow("Default history length (days)", slicerDays));
+		panel.Children.Add(CreateRow("Default history length (days)", BesideNote(slicerDays, slicerDaysNote)));
 
 		var defaultMetric = CreateTagComboBox(MetricOptions, _settings.QueryStoreDefaultMetric);
 		defaultMetric.SelectionChanged += (_, _) =>
@@ -217,9 +249,9 @@ internal partial class SettingsWindow : Window
 		panel.Children.Add(CreateRow("Default metric for top queries", defaultMetric));
 
 		var topLimit = CreateNumericUpDown(_settings.QueryStoreTopLimit, 1, 200);
-		OnNumberChanged(topLimit, value =>
+		var topLimitNote = NumberBoxInput.Watch(topLimit, value =>
 			Commit(token, () => _settings.QueryStoreTopLimit = value));
-		panel.Children.Add(CreateRow("Top elements limit", topLimit));
+		panel.Children.Add(CreateRow("Top elements limit", BesideNote(topLimit, topLimitNote)));
 
 		var timeRange = CreateTagComboBox(TimeRangeOptions, _settings.QueryStoreDefaultTimeRange);
 		timeRange.SelectionChanged += (_, _) =>
@@ -236,17 +268,17 @@ internal partial class SettingsWindow : Window
 			Commit(token, () => _settings.QueryStoreDefaultGroupBy = GetComboTag(groupBy));
 		panel.Children.Add(CreateRow("Default group by", groupBy));
 
-		// Chapter 2: Multi QS Overview
-		panel.Children.Add(CreateChapterHeader("Multi QS Overview"));
+		// Chapter 2: Query Store Overview
+		panel.Children.Add(CreateChapterHeader("Query Store Overview"));
 
 		var topDbCount = CreateNumericUpDown(_settings.MultiQsTopDbCount, 2, 20);
 		_topDbCountBox = topDbCount;
-		OnNumberChanged(topDbCount, value => Commit(token, () =>
+		var topDbCountNote = NumberBoxInput.Watch(topDbCount, value => Commit(token, () =>
 		{
 			_settings.MultiQsTopDbCount = value;
 			RebuildColorList(token);
 		}));
-		panel.Children.Add(CreateRow("Number of top databases", topDbCount));
+		panel.Children.Add(CreateRow("Number of top databases", BesideNote(topDbCount, topDbCountNote)));
 
 		_colorListPanel = new StackPanel { Spacing = 4 };
 		RebuildColorList(token);
@@ -291,6 +323,7 @@ internal partial class SettingsWindow : Window
 			};
 			var textBox = new TextBox
 			{
+				[AutomationProperties.NameProperty] = $"Top database color {i + 1}",
 				Text = hex, Width = 100, Height = 28, FontSize = 12,
 				Foreground = (IBrush?)this.FindResource("ForegroundBrush") ?? Brushes.White
 			};
@@ -351,12 +384,12 @@ internal partial class SettingsWindow : Window
 		var panel = new StackPanel { Spacing = 16 };
 		panel.Children.Add(CreateChapterHeader("Query History"));
 
-		/* Every plan is fetched and drawn. This only decides how many get their own colour and
-		   legend entry; the palette is the ceiling, and the rest are drawn grey. */
+		/* Every plan is fetched and drawn. This only decides how many get their own color and
+		   legend entry; the palette is the ceiling, and the rest are drawn gray. */
 		var maxPlans = CreateNumericUpDown(_settings.QueryHistoryMaxPlans, 1, PlanViewer.App.Controls.QueryStoreHistoryControl.MaxColoredPlans);
-		OnNumberChanged(maxPlans, value =>
+		var maxPlansNote = NumberBoxInput.Watch(maxPlans, value =>
 			Commit(token, () => _settings.QueryHistoryMaxPlans = value));
-		panel.Children.Add(CreateRow("Max plans shown in colour (the rest are grey)", maxPlans));
+		panel.Children.Add(CreateRow("Max plans shown in color (the rest are gray)", BesideNote(maxPlans, maxPlansNote)));
 
 		return panel;
 	}
@@ -384,6 +417,7 @@ internal partial class SettingsWindow : Window
 		_proxyAddress = proxy.Address;
 		_proxyUsername = proxy.Username;
 		_proxyTypedPassword = "";
+		_storedProxyPasswordRead = proxy.Password;
 
 		_integrationsOriginal = (_mcpEnabled, _mcpPort, _proxyMode, _proxyAddress, _proxyUsername);
 		_integrationsLoaded = true;
@@ -416,8 +450,9 @@ internal partial class SettingsWindow : Window
 		panel.Children.Add(enabledBox);
 
 		var portBox = CreateNumericUpDown(_mcpPort, 1024, 65535);
-		OnNumberChanged(portBox, value => Commit(token, () => _mcpPort = value));
-		panel.Children.Add(CreateRow("Port", portBox));
+		portBox.Width = 130; // five digits beside the two spinner buttons
+		var portBoxNote = NumberBoxInput.Watch(portBox, value => Commit(token, () => _mcpPort = value));
+		panel.Children.Add(CreateRow("Port", BesideNote(portBox, portBoxNote)));
 
 		panel.Children.Add(new TextBlock
 		{
@@ -488,7 +523,7 @@ internal partial class SettingsWindow : Window
 		usernameBox.TextChanged += (_, _) => Commit(token, () => _proxyUsername = usernameBox.Text ?? "");
 
 		var passwordBox = CreateProxyInput(_proxyTypedPassword,
-			_hasStoredProxyPassword ? "(saved — leave blank to keep)" : "");
+			_hasStoredProxyPassword ? "(saved, leave blank to keep)" : "");
 		passwordBox.PasswordChar = '•';
 		passwordBox.TextChanged += (_, _) => Commit(token, () => _proxyTypedPassword = passwordBox.Text ?? "");
 
@@ -505,6 +540,19 @@ internal partial class SettingsWindow : Window
 		AddProxyRow(_proxyManualPanel, 0, "Address", addressBox);
 		AddProxyRow(_proxyManualPanel, 1, "Username", usernameBox);
 		AddProxyRow(_proxyManualPanel, 2, "Password", passwordBox);
+		if (CredentialServiceFactory.Create() is InMemoryCredentialService)
+		{
+			var note = new TextBlock
+			{
+				Name = "ProxyPasswordNote",
+				Text = "This system has no password store the app can use. The password is kept until you close Performance Studio.",
+				FontSize = 12, Opacity = 0.75, TextWrapping = TextWrapping.Wrap
+			};
+			_proxyManualPanel.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+			Grid.SetRow(note, 3);
+			Grid.SetColumn(note, 1);
+			_proxyManualPanel.Children.Add(note);
+		}
 		panel.Children.Add(_proxyManualPanel);
 
 		return panel;
@@ -521,6 +569,7 @@ internal partial class SettingsWindow : Window
 
 	private static void AddProxyRow(Grid grid, int row, string label, Control input)
 	{
+		AutomationProperties.SetName(input, "Proxy " + label.ToLowerInvariant());
 		var text = new TextBlock { Text = label, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
 		Grid.SetRow(text, row);
 		Grid.SetColumn(text, 0);
@@ -531,16 +580,32 @@ internal partial class SettingsWindow : Window
 		grid.Children.Add(input);
 	}
 
+	/// <summary>How the MCP command reaches the clipboard. A test makes it fail.</summary>
+	internal Func<Visual, string, Task<bool>> CopyText { get; set; } = ClipboardHelper.TrySetTextAsync;
+
+	private int _mcpCopies;
+
+	/// <summary>Says the status on the button that was pressed, then gives it its name back.</summary>
+	private async Task SayCopyStatusAsync(Control button)
+	{
+		var copy = ++_mcpCopies;
+		ScreenReader.Say(button, _mcpCopyStatus!.Text!);
+		await Task.Delay(1500);
+		if (copy == _mcpCopies)
+			ScreenReader.Restore(button);
+	}
+
 	private async void CopyMcpCommand_Click(object? sender, RoutedEventArgs e)
 	{
-		var command = $"claude mcp add --transport streamable-http --scope user performance-studio http://localhost:{_mcpPort}/";
-		var copied = await ClipboardHelper.TrySetTextAsync(this, command);
+		var command = $"claude mcp add --transport http --scope user performance-studio http://localhost:{_mcpPort}/";
+		var copied = await CopyText(this, command);
 		if (_mcpCopyStatus == null)
 			return;
 
 		if (!copied)
 		{
-			_mcpCopyStatus.Text = "Clipboard busy — try again.";
+			_mcpCopyStatus.Text = "Clipboard busy. Try again.";
+			await SayCopyStatusAsync((Control)sender!);
 			return;
 		}
 
@@ -550,8 +615,9 @@ internal partial class SettingsWindow : Window
 		   someone a command for a port this app will never listen on. */
 		var portIsUnsaved = _mcpPort != _integrationsOriginal.Port;
 		_mcpCopyStatus.Text = portIsUnsaved
-			? $"Copied — save and restart for port {_mcpPort} to answer."
+			? $"Copied. Save and restart for port {_mcpPort} to answer."
 			: "Copied to clipboard.";
+		await SayCopyStatusAsync((Control)sender!);
 	}
 
 	/// <summary>
@@ -587,12 +653,16 @@ internal partial class SettingsWindow : Window
 		/* This is the only way to delete a stored proxy password, because an empty password box
 		   always means "keep what is there" — otherwise anyone who edited the proxy address would
 		   have to retype the password. Clearing the flag too stops the placeholder claiming a
-		   password is saved after the reset has taken it away. */
-		_clearStoredProxyPassword = _hasStoredProxyPassword;
+		   password is saved after the reset has taken it away. A second reset keeps the first
+		   one's request. */
+		_clearStoredProxyPassword |= _hasStoredProxyPassword;
 		_hasStoredProxyPassword = false;
 	}
 
-	/// <summary>Writes MCP and proxy settings, and only the ones that actually changed.</summary>
+	/// <summary>
+	/// Writes MCP and proxy settings, and only the ones that actually changed. Throws an
+	/// IOException that says what was not saved. What did save counts as loaded from then on.
+	/// </summary>
 	private void SaveIntegrations()
 	{
 		if (!_integrationsLoaded) return;
@@ -606,11 +676,25 @@ internal partial class SettingsWindow : Window
 
 		if (mcpChanged)
 		{
-			SettingsFile.Update(o =>
+			// Only what changed here, so the other one keeps what another copy saved since.
+			try
 			{
-				o["mcp_enabled"] = _mcpEnabled;
-				o["mcp_port"] = _mcpPort;
-			});
+				SettingsFile.Update(o =>
+				{
+					if (_mcpEnabled != _integrationsOriginal.Enabled)
+						o["mcp_enabled"] = _mcpEnabled;
+					if (_mcpPort != _integrationsOriginal.Port)
+						o["mcp_port"] = _mcpPort;
+				});
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+			{
+				// The proxy goes to the same file, so it is not tried after this.
+				throw new IOException(SettingsFileStore.NotSaved("The integrations", SettingsFile.Path, ex), ex);
+			}
+
+			_integrationsOriginal.Enabled = _mcpEnabled;
+			_integrationsOriginal.Port = _mcpPort;
 		}
 
 		/* Split from the MCP write on purpose. Saving the proxy reaches the OS credential store,
@@ -635,10 +719,20 @@ internal partial class SettingsWindow : Window
 				   empty, and the difference was a password nobody asked to delete. */
 				TouchCredential = passwordChanged
 			};
-			proxy.Save();
-
-			if (_proxyTypedPassword.Length > 0)
-				_hasStoredProxyPassword = true;
+			// Only what changed here, as for MCP. ProxySettings.Save says when a password changes that.
+			proxy.Save(new ProxySettings
+			{
+				Mode = _integrationsOriginal.Mode,
+				Address = _integrationsOriginal.Address,
+				Username = _integrationsOriginal.Username,
+				Password = _storedProxyPasswordRead
+			}, passwordSaved: () =>
+			{
+				// Now, because the file can still fail and the window then stays open.
+				_hasStoredProxyPassword = _proxyTypedPassword.Length > 0;
+				_storedProxyPasswordRead = _proxyTypedPassword;
+				_clearStoredProxyPassword = false;
+			});
 		}
 
 		_integrationsOriginal = (_mcpEnabled, _mcpPort, _proxyMode, _proxyAddress, _proxyUsername);
@@ -762,7 +856,8 @@ internal partial class SettingsWindow : Window
 		{
 			Header = "Value",
 			Width = new DataGridLength(1, DataGridLengthUnitType.Star),
-			MinWidth = 110,
+			// Room for the number of Indentation Size beside its two spinner buttons.
+			MinWidth = 124,
 		};
 		valueColumn.CellTemplate = new FuncDataTemplate<FormatOptionRow>((row, _) =>
 		{
@@ -773,6 +868,7 @@ internal partial class SettingsWindow : Window
 			{
 				var toggle = new ToggleSwitch
 				{
+					[AutomationProperties.NameProperty] = row.Name,
 					[!ToggleSwitch.IsCheckedProperty] = new Binding("BoolValue"),
 					Margin = new Thickness(4, 0),
 					VerticalAlignment = VerticalAlignment.Center,
@@ -783,6 +879,7 @@ internal partial class SettingsWindow : Window
 			{
 				var combo = new ComboBox
 				{
+					[AutomationProperties.NameProperty] = row.Name,
 					ItemsSource = row.ChoiceOptions,
 					[!ComboBox.SelectedItemProperty] = new Binding("CurrentValue"),
 					VerticalAlignment = VerticalAlignment.Center,
@@ -799,6 +896,7 @@ internal partial class SettingsWindow : Window
 			{
 				var tb = new TextBox
 				{
+					[AutomationProperties.NameProperty] = row.Name,
 					[!TextBox.TextProperty] = new Binding("CurrentValue"),
 					VerticalAlignment = VerticalAlignment.Center,
 					Margin = new Thickness(4, 0),
@@ -828,6 +926,7 @@ internal partial class SettingsWindow : Window
 				var toggle = new ToggleSwitch
 				{
 					IsChecked = row.DefaultBoolValue,
+					[AutomationProperties.NameProperty] = "Default for " + row.Name,
 					IsEnabled = false,
 					Margin = new Thickness(4, 0),
 					VerticalAlignment = VerticalAlignment.Center,
@@ -865,6 +964,10 @@ internal partial class SettingsWindow : Window
 				if (row.IsBool)
 					row.BoolValue = row.DefaultBoolValue;
 			}
+
+			// A box that went back to its default by itself has nothing to follow.
+			foreach (var box in formatGrid.GetVisualDescendants().OfType<NumericUpDown>())
+				NumberBoxInput.TakeDownNote(box);
 		};
 		panel.Children.Add(revertBtn);
 
@@ -878,7 +981,9 @@ internal partial class SettingsWindow : Window
 		box.Height = double.NaN;
 		box.HorizontalAlignment = HorizontalAlignment.Stretch;
 		box.Margin = new Thickness(4, 0);
-		OnNumberChanged(box, value => row.CurrentValue = value.ToString());
+		AutomationProperties.SetName(box, row.Name);
+		box.VerticalAlignment = VerticalAlignment.Center;
+		NumberBoxInput.WatchWithTip(box, value => row.CurrentValue = value.ToString());
 
 		// Revert Format to Defaults sets the row, so the box follows it.
 		void Follow(object? sender, PropertyChangedEventArgs e)
@@ -907,35 +1012,22 @@ internal partial class SettingsWindow : Window
 
 	// ── Helpers ──────────────────────────────────────────────────────
 
-	private static readonly SolidColorBrush ChapterHeaderBg = new(Color.Parse("#2A2D35"));
-	private static readonly SolidColorBrush ChapterHeaderFg = new(Color.Parse("#4FC3F7"));
-
-	private static Border CreateChapterHeader(string text) => new()
+	private static TextBlock CreateChapterHeader(string text) => new()
 	{
-		Background = ChapterHeaderBg,
-		CornerRadius = new CornerRadius(4),
-		Padding = new Thickness(12, 6),
-		Margin = new Thickness(0, 8, 0, 2),
-		Child = new TextBlock
-		{
-			Text = text,
-			FontSize = 15,
-			FontWeight = FontWeight.SemiBold,
-			Foreground = ChapterHeaderFg,
-		}
+		Text = text,
+		FontSize = 15,
+		FontWeight = FontWeight.SemiBold,
+		Margin = new Thickness(0, 8, 0, 2)
 	};
 
 	private static StackPanel CreateRow(string label, Control control)
 	{
-		return new StackPanel
-		{
-			Spacing = 4,
-			Children =
-			{
-				new TextBlock { Text = label, FontSize = 13 },
-				control
-			}
-		};
+		var text = new TextBlock { Text = label, FontSize = 13 };
+		// The label names the box or list under it for a screen reader; a number box has its note beside it.
+		var field = control is Panel { Children: [NumericUpDown number, ..] } ? number : control;
+		if (field is ComboBox or NumericUpDown)
+			AutomationProperties.SetLabeledBy(field, text);
+		return new StackPanel { Spacing = 4, Children = { text, control } };
 	}
 
 	private static ComboBox CreateTagComboBox((string Content, string Tag)[] options, string selectedTag)
@@ -956,42 +1048,17 @@ internal partial class SettingsWindow : Window
 	{
 		Value = value,
 		Minimum = min, Maximum = max, FormatString = "0",
+		// A number past a limit becomes the limit, not the digits of it that fitted (#970).
+		ClipValueToMinMax = true,
+		TextConverter = NumberBoxConverter.Whole,
 		Width = 120, Height = 32, FontSize = 13,
 		HorizontalAlignment = HorizontalAlignment.Left,
 		HorizontalContentAlignment = HorizontalAlignment.Left,
 		TextAlignment = TextAlignment.Left,
 	};
 
-	/// <summary>
-	/// Hands each number the box takes to <paramref name="apply"/>. An emptied box is not a value:
-	/// the setting goes back to the one it had when the box got the focus (a number backspaced
-	/// away digit by digit passes through shorter ones), and the box shows it again when the focus
-	/// leaves.
-	/// </summary>
-	private static void OnNumberChanged(NumericUpDown box, Action<int> apply)
-	{
-		var kept = box.Value;
-		box.ValueChanged += (_, _) =>
-		{
-			if (box.Value is { } value)
-			{
-				if (!box.IsKeyboardFocusWithin)
-					kept = value;
-				apply((int)value);
-			}
-			else if (kept is { } had)
-				apply((int)had);
-		};
-		box.PropertyChanged += (_, e) =>
-		{
-			if (e.Property != InputElement.IsKeyboardFocusWithinProperty) return;
-
-			if (box.IsKeyboardFocusWithin)
-				kept = box.Value ?? kept;
-			else if (box.Value == null)
-				box.Value = kept;
-		};
-	}
+	private static StackPanel BesideNote(NumericUpDown box, TextBlock note) =>
+		new() { Orientation = Orientation.Horizontal, Children = { box, note } };
 
 	private static string GetComboTag(ComboBox box) =>
 		(box.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "";
@@ -1081,8 +1148,18 @@ internal partial class SettingsWindow : Window
 				_colorTextBoxes[i].BorderBrush = Brushes.Red;
 
 		var numbers = string.Join(", ", bad.Select(i => $"#{i + 1}"));
+		// The box takes text of any length, and the line beside Save has room for a little.
+		const int shownLength = 20;
+		var first = colors[bad[0]];
+		if (first.Length > shownLength)
+		{
+			// Not between the two halves of one character.
+			var cut = char.IsHighSurrogate(first[shownLength - 1]) ? shownLength - 1 : shownLength;
+			first = first[..cut] + "…";
+		}
+
 		SaveErrorText.Text = (bad.Count == 1
-				? $"Top database color {numbers} is not a color: \"{colors[bad[0]]}\"."
+				? $"Top database color {numbers} is not a color: \"{first}\"."
 				: $"Top database colors {numbers} are not colors.")
 			+ " Use a value like #4E79A7.";
 		SaveErrorText.IsVisible = true;
@@ -1128,6 +1205,9 @@ internal partial class SettingsWindow : Window
 	{
 		SaveErrorText.IsVisible = false;
 
+		// First, because a settings file that can be read only now still changes the draft.
+		var live = AppSettingsService.Load();
+
 		/* Nothing is read back off the controls here. Every section writes its edits into
 		   _settings as they happen, so this method's job is to validate, apply and persist what
 		   is already there. Reading at save time was the shape that produced three separate bugs:
@@ -1136,45 +1216,48 @@ internal partial class SettingsWindow : Window
 		if (!ColorsAreValid() || !ProxyAddressIsValid())
 			return;
 
-		// Apply live settings
-		var timeDisplay = _settings.QueryStoreDefaultTimeDisplay;
-		if (!string.Equals(timeDisplay, _appliedTimeDisplay, StringComparison.OrdinalIgnoreCase)
-			&& Enum.TryParse<TimeDisplayMode>(timeDisplay, true, out var tdm))
-		{
-			TimeDisplayHelper.Current = tdm;
-			_appliedTimeDisplay = timeDisplay;
-		}
-
 		/* The recent plans, the open tabs and the Query Store filter panel's state are not edited
 		   here, but this window holds a copy from when it opened, and the app keeps changing them
 		   while the dialog is up (a plan handed over by a second launch or by SSMS, a detached
 		   window that closes or toggles its panel). Writing the copy would put the old values back
 		   on disk and drop those changes for good, so take the current ones from the live settings
 		   just before the write. */
-		var live = AppSettingsService.Load();
 		_settings.RecentPlans = [.. live.RecentPlans];
 		_settings.RecentPlanChanges = live.RecentPlanChanges;
 		_settings.OpenTabs = [.. live.OpenTabs];
 		_settings.OpenTabNames = new(live.OpenTabNames);
 		_settings.QueryStoreFilterPanelExpanded = live.QueryStoreFilterPanelExpanded;
 
-		AppSettingsService.Save(_settings);
+		string? error = null;
+		if (AppSettingsService.TrySave(_settings, out var notSaved))
+		{
+			// Apply live settings
+			var timeDisplay = _settings.QueryStoreDefaultTimeDisplay;
+			if (!string.Equals(timeDisplay, _appliedTimeDisplay, StringComparison.OrdinalIgnoreCase)
+				&& Enum.TryParse<TimeDisplayMode>(timeDisplay, true, out var tdm))
+			{
+				TimeDisplayHelper.Current = tdm;
+				_appliedTimeDisplay = timeDisplay;
+			}
 
-		/* Save skips the write, quietly, once the settings file could not be read earlier in
-		   this session (see AppSettingsService.SaveBlocked). Integrations live in a different
-		   file, so they are still saved below; then the window reports the skip and stays open
-		   and dirty, instead of closing as if the edits were kept. */
-		var error = AppSettingsService.SaveBlocked ? AppSettingsService.SaveBlockedMessage : null;
+			/* The app takes the saved object now, whatever the integrations below do: its next
+			   save would otherwise put the old values back. If this window stays open it goes on
+			   with a copy. */
+			SettingsSaved?.Invoke(_settings);
+			_settings = _settings.Clone();
+		}
+		else
+		{
+			error = notSaved;
+		}
 
+		// Integrations live in a different file, so they are saved whatever happened above.
 		try
 		{
 			SaveIntegrations();
 		}
-		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+		catch (IOException ex)
 		{
-			// SaveIntegrations writes through SettingsFile.Update (MCP, directly at line ~605,
-			// and the proxy fields via ProxySettings.Save), either of which throws when its own
-			// read finds the file unreadable rather than overwrite it — see SettingsFile.Update.
 			error = error == null ? ex.Message : $"{error}\n{ex.Message}";
 		}
 
@@ -1187,7 +1270,6 @@ internal partial class SettingsWindow : Window
 		}
 
 		_isDirty = false;
-		SettingsSaved?.Invoke(_settings);
 		Close();
 	}
 
@@ -1212,12 +1294,19 @@ internal partial class SettingsWindow : Window
 				_settings.QueryStoreDefaultGroupBy = fresh.QueryStoreDefaultGroupBy;
 				_settings.MultiQsTopDbCount = fresh.MultiQsTopDbCount;
 				_settings.MultiQsTopDbColors = [.. AppSettingsService.DefaultTopDbColors];
+				_settings.CountAsChanged(
+					nameof(AppSettings.QueryStoreSlicerDays), nameof(AppSettings.QueryStoreDefaultMetric),
+					nameof(AppSettings.QueryStoreTopLimit), nameof(AppSettings.QueryStoreDefaultTimeRange),
+					nameof(AppSettings.QueryStoreDefaultTimeDisplay), nameof(AppSettings.QueryStoreDefaultGroupBy),
+					nameof(AppSettings.MultiQsTopDbCount), nameof(AppSettings.MultiQsTopDbColors));
 				break;
 			case 1: // Query History
 				_settings.QueryHistoryMaxPlans = fresh.QueryHistoryMaxPlans;
+				_settings.CountAsChanged(nameof(AppSettings.QueryHistoryMaxPlans));
 				break;
 			case 2: // Script Options
 				_settings.FormatOptions = new SqlFormatSettings();
+				_settings.CountAsChanged(nameof(AppSettings.FormatOptions));
 				break;
 			case 3: // Integrations
 				// Pressed while looking at this section, so the saved proxy password goes too.
@@ -1236,8 +1325,16 @@ internal partial class SettingsWindow : Window
 			RecentPlans = _settings.RecentPlans,
 			OpenTabs = _settings.OpenTabs,
 			OpenTabNames = _settings.OpenTabNames,
-			AccuracyRatioDivergenceLimit = _settings.AccuracyRatioDivergenceLimit
+			AccuracyRatioDivergenceLimit = _settings.AccuracyRatioDivergenceLimit,
+			UnreadDefaults = _settings.UnreadDefaults
 		};
+		// All that this window shows. The divergence limit is not here, so the file's stays.
+		fresh.CountAsChanged(
+			nameof(AppSettings.QueryStoreSlicerDays), nameof(AppSettings.QueryStoreDefaultMetric),
+			nameof(AppSettings.QueryStoreTopLimit), nameof(AppSettings.QueryStoreDefaultTimeRange),
+			nameof(AppSettings.QueryStoreDefaultTimeDisplay), nameof(AppSettings.QueryStoreDefaultGroupBy),
+			nameof(AppSettings.MultiQsTopDbCount), nameof(AppSettings.MultiQsTopDbColors),
+			nameof(AppSettings.QueryHistoryMaxPlans), nameof(AppSettings.FormatOptions));
 		_settings = fresh;
 
 		/* Integrations live outside AppSettings, so replacing it above misses them, and a
@@ -1302,8 +1399,7 @@ internal partial class SettingsWindow : Window
 		var dialog = new Window
 		{
 			Title = "Unsaved Changes",
-			Width = 360, Height = 160,
-			MinWidth = 360, MinHeight = 160,
+			Width = 360, MinWidth = 360,
 			WindowStartupLocation = WindowStartupLocation.CenterOwner,
 			Background = (IBrush)this.FindResource("BackgroundBrush")!,
 			Foreground = (IBrush)this.FindResource("ForegroundBrush")!,
@@ -1354,6 +1450,7 @@ internal partial class SettingsWindow : Window
 		dialog.Closed += (_, _) => tcs.TrySetResult(false);
 		dialog.Opened += (_, _) => cancelBtn.Focus();
 
+		DialogHeight.FitContent(dialog);
 		await dialog.ShowDialog(this);
 		return await tcs.Task;
 	}

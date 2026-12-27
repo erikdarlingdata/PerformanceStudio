@@ -95,11 +95,14 @@ public static partial class PlanAnalyzer
                 isTrivial = childCost < 1.0;
             }
 
-            if (!isTrivial)
+            if (!isTrivial && FilterDiscardsEnough(node))
             {
                 var impact = QuantifyFilterImpact(node);
                 var predicate = Truncate(node.Predicate, 200);
-                var message = "Filter operator discarding rows late in the plan.";
+                var (rowsIn, rowsOut, withoutRowGoal) = EstimatedFilterRows(node);
+                var message = node.HasActualStats
+                    ? "Filter operator discarding rows late in the plan."
+                    : string.Create(CultureInfo.InvariantCulture, $"Filter operator tests rows late in the plan. Estimated rows{(withoutRowGoal ? " without the row goal" : "")}: {rowsIn:N0} in, {rowsOut:N0} out.");
                 if (!string.IsNullOrEmpty(impact))
                     message += $"\n{impact}";
                 message += $"\nPredicate: {predicate}";
@@ -115,6 +118,47 @@ public static partial class PlanAnalyzer
         }
 
     }
+
+    /// <summary>The least share of its rows that a Filter drops for rule 1 to report it.</summary>
+    private const double FilterMinDroppedShare = 0.1;
+
+    /// <summary>
+    /// Whether rule 1 reports the Filter: it dropped, or is estimated to drop, FilterMinDroppedShare of
+    /// its rows. With no counters below the Filter of an actual plan there is nothing to compare.
+    /// </summary>
+    private static bool FilterDiscardsEnough(PlanNode filter) =>
+        FilterDroppedShare(filter) is not { } dropped || dropped >= FilterMinDroppedShare;
+
+    /// <summary>
+    /// The share of its input rows that a Filter drops, 0 to 1, from the counters of an actual plan or the
+    /// estimates of any other. Null when an actual plan has no counters below the Filter.
+    /// </summary>
+    internal static double? FilterDroppedShare(PlanNode filter)
+    {
+        double rowsIn, rowsOut;
+        if (filter.HasActualStats)
+        {
+            var inputs = filter.Children.Select(FindFirstNodeWithStats).ToList();
+            if (inputs.Contains(null))
+                return null;
+            (rowsIn, rowsOut) = (inputs.Sum(c => c!.ActualRows), filter.ActualRows);
+        }
+        else
+        {
+            (rowsIn, rowsOut, _) = EstimatedFilterRows(filter);
+        }
+
+        return rowsIn > 0 ? Math.Max(0, (rowsIn - rowsOut) / rowsIn) : 0;
+    }
+
+    /// <summary>
+    /// A Filter's estimated rows in and out. A row goal can make the two alike, so the estimates without
+    /// it are used where every operator has one.
+    /// </summary>
+    private static (double In, double Out, bool WithoutRowGoal) EstimatedFilterRows(PlanNode filter) =>
+        filter.EstimateRowsWithoutRowGoal > 0 && filter.Children.All(c => c.EstimateRowsWithoutRowGoal > 0)
+            ? (filter.Children.Sum(c => c.EstimateRowsWithoutRowGoal), filter.EstimateRowsWithoutRowGoal, true)
+            : (filter.Children.Sum(c => c.EstimateRows), filter.EstimateRows, false);
 
     private static void Rule02_EagerIndexSpool(PlanNode node, PlanStatement stmt, AnalyzerConfig cfg)
     {
@@ -159,7 +203,7 @@ public static partial class PlanAnalyzer
         // Only warn when the bad estimate actually causes observable harm:
         // - The node itself spilled (Sort/Hash with bad memory grant)
         // - A parent join may have chosen the wrong strategy
-        // - Root nodes with no parent to harm are skipped
+        // - Root nodes that did not spill have no parent to harm and are skipped
         // - Nodes whose only parents are Parallelism/Top/Sort (no spill) are skipped
         /* #577: an operator that never executed returned zero rows because it never ran, so its
            zero is no evidence that the estimate was wrong. Rules 11, 12 and 29 skip such
@@ -262,35 +306,37 @@ public static partial class PlanAnalyzer
     private static void Rule07_SpillSeverity(PlanNode node, PlanStatement stmt, AnalyzerConfig cfg)
     {
         // Rule 7: Spill detection — calculate operator time and set severity
-        // based on what percentage of statement elapsed time the spill accounts for.
+        // based on what percentage of the time waited the spill accounts for.
         // Exchange spills on Parallelism operators get special handling since their
         // timing is unreliable but the write count tells the story.
         if (!cfg.IsRuleDisabled(7))
             foreach (var w in node.Warnings.ToList())
             {
-                if (w.SpillDetails == null)
+                if (!IsSpillWarning(w))
                     continue;
 
-                var isExchangeSpill = w.SpillDetails.SpillType == "Exchange";
-
-                if (isExchangeSpill)
+                if (IsExchangeSpill(w, node))
                 {
-                    // Exchange spills: severity based on write count since timing is unreliable
-                    var writes = w.SpillDetails.WritesToTempDb;
+                    // Exchange spills: severity based on write count since timing is unreliable.
+                    // A bare SpillToTempDb has no count of its own: it takes the one beside it.
+                    var writes = w.SpillDetails?.WritesToTempDb
+                        ?? node.Warnings.Max(x => x.SpillDetails?.SpillType == "Exchange" ? x.SpillDetails.WritesToTempDb : 0);
                     if (writes >= 1_000_000)
                         w.Severity = PlanWarningSeverity.Critical;
                     else if (writes >= 10_000)
                         w.Severity = PlanWarningSeverity.Warning;
 
                     // Surface Parallelism operator time when available (actual plans)
-                    if (node.ActualElapsedMs > 0)
+                    // A bare SpillToTempDb beside an Exchange Spill is the same spill, and that line says it.
+                    var saidBeside = w.SpillDetails == null
+                        && node.Warnings.Any(x => x.SpillDetails?.SpillType == "Exchange");
+                    if (!saidBeside && node.ActualElapsedMs > 0)
                     {
                         var operatorMs = GetParallelismOperatorElapsedMs(node);
-                        var stmtMs = stmt.QueryTimeStats?.ElapsedTimeMs ?? 0;
-                        if (stmtMs > 0 && operatorMs > 0)
+                        if (HasStatementElapsed(stmt) && operatorMs > 0)
                         {
-                            var pct = (double)operatorMs / stmtMs;
-                            w.Message += string.Create(CultureInfo.InvariantCulture, $" Operator time: {operatorMs:N0}ms ({pct * 100:N0}% of statement).");
+                            var pct = (double)operatorMs / BenefitScorer.WaitedMs(stmt);
+                            w.Message += string.Create(CultureInfo.InvariantCulture, $" Operator time: {operatorMs:N0}ms ({pct * 100:N0}% {ShareBase(stmt, "of statement")}).");
                         }
                     }
                 }
@@ -298,12 +344,11 @@ public static partial class PlanAnalyzer
                 {
                     // Sort/Hash spills: severity based on operator time percentage
                     var operatorMs = GetOperatorOwnElapsedMs(node);
-                    var stmtMs = stmt.QueryTimeStats?.ElapsedTimeMs ?? 0;
 
-                    if (stmtMs > 0)
+                    if (HasStatementElapsed(stmt))
                     {
-                        var pct = (double)operatorMs / stmtMs;
-                        w.Message += string.Create(CultureInfo.InvariantCulture, $" Operator time: {operatorMs:N0}ms ({pct * 100:N0}% of statement).");
+                        var pct = (double)operatorMs / BenefitScorer.WaitedMs(stmt);
+                        w.Message += string.Create(CultureInfo.InvariantCulture, $" Operator time: {operatorMs:N0}ms ({pct * 100:N0}% {ShareBase(stmt, "of statement")}).");
 
                         if (pct >= 0.5)
                             w.Severity = PlanWarningSeverity.Critical;
@@ -427,8 +472,8 @@ public static partial class PlanAnalyzer
 
     /// <summary>
     /// #678: a Key Lookup's severity follows what the lookup cost, not its presence. In an actual plan that
-    /// recorded statement time, the lookup's own time share of the statement is graded on the bands Rule 7 uses
-    /// for spills: half or more of the statement is Critical, a tenth or more is Warning, less is Info, so a
+    /// recorded statement time, the lookup's own share of the time waited is graded on the bands Rule 7 uses
+    /// for spills: half or more of it is Critical, a tenth or more is Warning, less is Info, so a
     /// lookup that fetched a dozen rows in no measurable time is Info and one that is most of a statement's
     /// time is Critical. When the plan has runtime data but no statement time (QueryTimeStats is absent from
     /// actual plans older than SQL Server 2016), the lookup's executions stand in, since a lookup runs once per
@@ -447,17 +492,16 @@ public static partial class PlanAnalyzer
         if (!node.HasActualStats)
             return (node.CostCapped || node.IsExpensive ? PlanWarningSeverity.Warning : PlanWarningSeverity.Info, null);
 
-        var stmtMs = stmt.QueryTimeStats?.ElapsedTimeMs ?? 0;
-        if (stmtMs > 0)
+        if (HasStatementElapsed(stmt))
         {
             var ownMs = GetOperatorOwnElapsedMs(node);
-            var pct = (double)ownMs / stmtMs;
+            var pct = (double)ownMs / BenefitScorer.WaitedMs(stmt);
             var severity = pct >= 0.5 ? PlanWarningSeverity.Critical
                 : pct >= 0.1 ? PlanWarningSeverity.Warning
                 : PlanWarningSeverity.Info;
             // Every number in the sentence is written in the invariant culture, so the text reads the same on
             // every desktop, in the CLI's output and in the MCP tools' output.
-            return (severity, string.Create(CultureInfo.InvariantCulture, $"Operator time: {ownMs:N0}ms ({pct * 100:N0}% of statement) over {node.ActualExecutions:N0} {(node.ActualExecutions == 1 ? "lookup" : "lookups")}."));
+            return (severity, string.Create(CultureInfo.InvariantCulture, $"Operator time: {ownMs:N0}ms ({pct * 100:N0}% {ShareBase(stmt, "of statement")}) over {node.ActualExecutions:N0} {(node.ActualExecutions == 1 ? "lookup" : "lookups")}."));
         }
 
         return (node.ActualExecutions >= KeyLookupWarningExecutions ? PlanWarningSeverity.Warning : PlanWarningSeverity.Info,
@@ -480,6 +524,20 @@ public static partial class PlanAnalyzer
         cfg.IsRuleDisabled(12) || (node.HasActualStats && node.ActualExecutions == 0)
             ? null : DetectNonSargablePredicate(node);
 
+    /* A text column read as a number or a date matches every spelling of it, so a text parameter can
+       return fewer rows. The plan does not carry the column's type, so the note says "if". Only a
+       conversion around the column counts, not one around a parameter beside it. */
+    private static string TextSpellingNote(string? expression, ScanIdentity? identity)
+    {
+        var conversions = ColumnConversions(expression ?? "", identity).OfType<string>().ToList();
+        if (conversions.Any(NumberTypeRegex.IsMatch))
+            return " If the column holds text, check its values first: '1' and '01' are the same number but not the same text.";
+
+        return conversions.Any(DateTypeRegex.IsMatch)
+            ? " If the column holds text, check its values first: '20240101' and '2024-01-01' are the same date but not the same text."
+            : "";
+    }
+
     private static void Rule12_NonSargablePredicate(PlanNode node, PlanStatement stmt, AnalyzerConfig cfg)
     {
         // Rule 12: Non-SARGable predicate on scan
@@ -490,7 +548,8 @@ public static partial class PlanAnalyzer
             var nonSargableAdvice = nonSargableReason switch
             {
                 "Implicit conversion (CONVERT_IMPLICIT)" =>
-                    "Implicit conversion (CONVERT_IMPLICIT) prevents an index seek. Match the parameter or variable data type to the column data type.",
+                    "Implicit conversion (CONVERT_IMPLICIT) prevents an index seek. Match the parameter or variable data type to the column data type."
+                    + TextSpellingNote(node.Predicate, BuildScanIdentity(node)),
                 /* #811: "OR col IS NULL" returns every NULL row, so it matches the ISNULL predicate only
                    when the compared value is the replacement value. */
                 "ISNULL/COALESCE wrapping column" =>
@@ -498,9 +557,9 @@ public static partial class PlanAnalyzer
                 "Leading wildcard LIKE pattern" =>
                     "Leading wildcard LIKE prevents an index seek: SQL Server must scan every row. If substring search performance is critical, consider a full-text index or a trigram-based approach.",
                 "CASE expression in predicate" =>
-                    "CASE expression in a predicate prevents an index seek. Rewrite using separate WHERE clauses combined with OR, or split into multiple queries.",
+                    "CASE expression in a predicate prevents an index seek. Rewrite as separate conditions combined with OR. CASE takes only the first branch that a row meets, so each condition must also leave out the rows of the branches before it.",
                 _ when nonSargableReason.StartsWith("Function call") =>
-                    $"{nonSargableReason} prevents an index seek. Remove the function from the column side: apply it to the parameter instead, or create a computed column with the expression and index that.",
+                    $"{nonSargableReason} prevents an index seek. Compare the bare column instead, with a predicate that returns the same rows: for \"YEAR(col) = 2024\" on a date or datetime column that is \"col >= '20240101' AND col < '20250101'\". Or create a computed column with the expression and index that. Moving the function to the other side is right only when it returns the same rows: \"ABS(col) = @val\" also finds negative values, and \"col = ABS(@val)\" does not.",
                 _ =>
                     $"{nonSargableReason} prevents an index seek, forcing a scan."
             };
@@ -528,7 +587,7 @@ public static partial class PlanAnalyzer
             var displayPredicate = StripProbeExpressions(node.Predicate);
             var severity = PlanWarningSeverity.Warning;
 
-            /* An actual plan's share is the scan's elapsed time. The cost share is the optimizer's
+            /* An actual plan's share is the scan's part of the time waited. The cost share is the optimizer's
                estimate, and the plans worth reading are the ones where that estimate was wrong. An
                estimated plan, or an actual plan that carries no statement time, has only the cost
                share. */
@@ -645,10 +704,93 @@ public static partial class PlanAnalyzer
 
     }
 
+    // A scan that read this share of the table's cardinality read the table: the cardinality is from
+    // compile time, so the rows read seldom match it exactly.
+    private const double FullTableReadShare = 0.9;
+
+    /// <summary>
+    /// The share of a full scan that an estimated plan expects one execution to do, or null when the
+    /// plan has no usable cost. A row goal lowers the scan's subtree cost to the part it expects to
+    /// read, and leaves EstimateIO and EstimateCPU at the full scan. When the scan repeats, its I/O is
+    /// counted once, because later passes find the pages in memory.
+    /// </summary>
+    private static double? EstimatedShareOfFullScan(PlanNode scan)
+    {
+        var fullCost = scan.EstimateIO + scan.EstimateCPU * RowEstimateHelper.GetEstimatedExecutions(scan);
+        return scan.CostCapped || fullCost <= 0
+            ? null
+            : Math.Min(1, scan.EstimatedTotalSubtreeCost / fullCost);
+    }
+
+    // What the optimizer charges a rowstore scan for each row.
+    private const double ScanCpuCostPerRow = 0.0000011;
+
+    /// <summary>
+    /// The rows that an estimated plan expects one execution to read, given the <paramref name="share"/>
+    /// of a full scan. EstimatedRowsRead is the full scan on SQL Server 2022 and already carries the row
+    /// goal on 2025, so the share is taken of the table's cardinality. A scan of partitions or of a filtered
+    /// index can read less than the table: there EstimateCPU, always the full scan, says which of the two the plan has.
+    /// </summary>
+    private static double EstimatedRowsReadPerExecution(PlanNode scan, double share)
+    {
+        if (HasKnownCardinality(scan) && !scan.Partitioned && !scan.FilteredIndex)
+            return scan.TableCardinality * share;
+
+        var carriesRowGoal = scan.EstimatedRowsRead * ScanCpuCostPerRow < scan.EstimateCPU * FullTableReadShare;
+        return carriesRowGoal ? scan.EstimatedRowsRead : scan.EstimatedRowsRead * share;
+    }
+
+    // A table variable before compatibility level 150 records 0, whatever it holds.
+    private static bool HasKnownCardinality(PlanNode node) => node.HasTableCardinality && node.TableCardinality > 0;
+
+    /// <summary>
+    /// What a scan with no predicate reads, as the words that follow the scan's name, and the rows it
+    /// reads across every execution (null when an estimated plan does not say).
+    /// </summary>
+    private static (string Words, double? TotalRows) DescribeBareScanRead(PlanNode node)
+    {
+        var fullRows = node.TableCardinality * FullTableReadShare;
+        double rows;
+        double executions;
+        string verb;
+        if (node.HasActualStats)
+        {
+            verb = "read";
+            executions = Math.Max(1, RowEstimateHelper.GetActualExecutions(node));
+            rows = Math.Max(node.ActualRowsRead, node.ActualRows) / executions;
+        }
+        else
+        {
+            verb = "is estimated to read";
+            executions = RowEstimateHelper.GetEstimatedExecutions(node);
+            var share = EstimatedShareOfFullScan(node);
+            // EstimatedRowsRead can carry the row goal, so the cardinality comes first.
+            var fullScanRows = HasKnownCardinality(node) && !node.Partitioned ? node.TableCardinality : node.EstimatedRowsRead;
+            if (share < FullTableReadShare
+                || (share == null && node.EstimateRows < fullScanRows * FullTableReadShare))
+                rows = node.EstimateRows; // no predicate, so every row read is returned
+            else if (node.Partitioned && node.EstimatedRowsRead > 0)
+                rows = node.EstimatedRowsRead;
+            else if (HasKnownCardinality(node) && node.EstimatedRowsRead >= fullRows)
+                rows = node.TableCardinality;
+            else
+                return ("reads the table with no predicate", null);
+        }
+
+        if (HasKnownCardinality(node) && rows >= fullRows)
+            return ("reads the full table with no predicate", rows * executions);
+
+        var ofTable = HasKnownCardinality(node)
+            ? string.Create(CultureInfo.InvariantCulture, $" of the table's {node.TableCardinality:N0}")
+            : "";
+        var each = executions > 1 ? " per execution" : "";
+        return (string.Create(CultureInfo.InvariantCulture, $"{verb} {rows:N0}{ofTable} rows{each} with no predicate"), rows * executions);
+    }
+
     private static void Rule34_BareScanNarrowOutput(PlanNode node, PlanStatement stmt, AnalyzerConfig cfg)
     {
         // Rule 34: Bare scan with narrow output — NC index or columnstore candidate.
-        // When a Clustered Index Scan or heap Table Scan reads the full table with no
+        // When a Clustered Index Scan or heap Table Scan reads a table with no
         // predicate but only outputs a few columns, a narrower nonclustered index could
         // cover the query with far less I/O. For analytical workloads, columnstore may
         // be a better fit.
@@ -660,12 +802,14 @@ public static partial class PlanAnalyzer
         if (!cfg.IsRuleDisabled(34) && isBareScanCandidate)
         {
             var colCount = node.OutputColumns!.Split(',').Length;
+            var (readWords, totalRowsRead) = DescribeBareScanRead(node);
 
             /* A scan under the rows floor is a few hundred pages at most, and a narrower index cannot
                make it cheaper. An actual plan is judged on the rows it read and the scan's own share of
-               the statement's time, with any own time at all standing in when the plan carries no
-               statement time. An estimated plan is judged on the table's cardinality, when the plan
-               carries it, and the scan's share of the plan's cost. */
+               the time waited, with any own time at all standing in when the plan carries no
+               statement time. An estimated plan is judged on the table's cardinality and the rows the
+               scan is expected to read, when the plan carries them, and the scan's share of the
+               plan's cost. */
             bool isSignificant;
             if (node.HasActualStats)
             {
@@ -676,6 +820,7 @@ public static partial class PlanAnalyzer
             else
             {
                 isSignificant = (!node.HasTableCardinality || node.TableCardinality >= ScanRuleMinRows)
+                    && !(totalRowsRead < ScanRuleMinRows)
                     && (node.CostCapped || node.CostPercent >= 20);
             }
 
@@ -696,7 +841,7 @@ public static partial class PlanAnalyzer
                     {
                         RuleNumber = 34,
                         WarningType = "Bare Scan",
-                        Message = $"{scanKind} reads the full table with no predicate, outputting {colCount} {(colCount == 1 ? "column" : "columns")}: {Truncate(node.OutputColumns, 200)}. {indexAdvice} For analytical workloads, a columnstore index may be a better fit.",
+                        Message = $"{scanKind} {readWords}, outputting {colCount} {(colCount == 1 ? "column" : "columns")}: {Truncate(node.OutputColumns, 200)}. {indexAdvice} For analytical workloads, a columnstore index may be a better fit.",
                         Severity = PlanWarningSeverity.Warning
                     });
                 }
@@ -709,7 +854,7 @@ public static partial class PlanAnalyzer
                     {
                         RuleNumber = 34,
                         WarningType = "Bare Scan",
-                        Message = $"{scanKind} reads the full table with no predicate, outputting {colCount} columns. A nonclustered rowstore index isn't a great fit for wide outputs, but if this is an analytical or aggregate-style query, a columnstore index (CCI or NCCI) can scan the same data far more cheaply: column count doesn't penalize columnstore the way it does rowstore indexes.",
+                        Message = $"{scanKind} {readWords}, outputting {colCount} columns. A nonclustered rowstore index isn't a great fit for wide outputs, but if this is an analytical or aggregate-style query, a columnstore index (CCI or NCCI) can scan the same data far more cheaply: column count doesn't penalize columnstore the way it does rowstore indexes.",
                         Severity = PlanWarningSeverity.Warning
                     });
                 }
@@ -753,23 +898,17 @@ public static partial class PlanAnalyzer
         // Rebinds = cache misses (child re-executes), rewinds = cache hits (reuse cached result)
         // Exclude Lazy Index Spools: they cache by correlated parameter value (like a hash table)
         // so rebind/rewind counts are unreliable. See https://www.sql.kiwi/2025/02/lazy-index-spool/
-        if (!cfg.IsRuleDisabled(14) && node.LogicalOp == "Lazy Spool"
+        // A secondary spool reads the rows of another spool and has no child to run again.
+        if (!cfg.IsRuleDisabled(14) && node.LogicalOp == "Lazy Spool" && node.Children.Count > 0
             && !node.PhysicalOp.Contains("Index", StringComparison.OrdinalIgnoreCase))
         {
             var rebinds = node.HasActualStats ? (double)node.ActualRebinds : node.EstimateRebinds;
             var rewinds = node.HasActualStats ? (double)node.ActualRewinds : node.EstimateRewinds;
             var source = node.HasActualStats ? "actual" : "estimated";
 
-            if (rebinds > 100 && rewinds < rebinds * 5)
+            // More misses than hits: most accesses ran the child again.
+            if (rebinds > 100 && rewinds < rebinds)
             {
-                var severity = rewinds < rebinds
-                    ? PlanWarningSeverity.Critical
-                    : PlanWarningSeverity.Warning;
-
-                var ratio = rewinds > 0
-                    ? string.Create(CultureInfo.InvariantCulture, $"{rewinds / rebinds:F1}x rewinds (cache hits) per rebind (cache miss)")
-                    : "no rewinds (cache hits) at all";
-
                 // An estimated plan carries fractional rewinds. The count is rounded once, the way N0 rounds (a
                 // midpoint to the even neighbour), and the noun follows the number shown, so 1.3 reads "1 rewind"
                 // and 1.5 "2 rewinds". Every number in the sentence is written in the invariant culture, so the
@@ -779,8 +918,8 @@ public static partial class PlanAnalyzer
                 {
                     RuleNumber = 14,
                     WarningType = "Lazy Spool Ineffective",
-                    Message = string.Create(CultureInfo.InvariantCulture, $"Lazy spool has low cache hit ratio ({source}): {rebinds:N0} rebinds (cache misses), {rewindsShown:N0} {(rewindsShown == 1 ? "rewind (cache hit)" : "rewinds (cache hits)")}, {ratio}. The spool is caching results but rarely reusing them, adding overhead for no benefit."),
-                    Severity = severity
+                    Message = string.Create(CultureInfo.InvariantCulture, $"Lazy spool ran its child again more often than it reused a result ({source}): {rebinds:N0} rebinds (cache misses), {rewindsShown:N0} {(rewindsShown == 1 ? "rewind (cache hit)" : "rewinds (cache hits)")}. It reused the stored result on {rewinds / (rebinds + rewinds) * 100:N1}% of accesses. Compare the time and reads of the spool with those below it to see whether storing the rows pays off."),
+                    Severity = PlanWarningSeverity.Critical
                 });
             }
         }
@@ -869,11 +1008,10 @@ public static partial class PlanAnalyzer
                 var innerElapsed = GetEffectiveChildElapsedMs(innerChild);
                 if (innerElapsed > 0)
                 {
-                    var stmtMs = stmt.QueryTimeStats?.ElapsedTimeMs ?? 0;
-                    if (stmtMs > 0)
+                    if (HasStatementElapsed(stmt))
                     {
-                        var pct = (double)innerElapsed / stmtMs * 100;
-                        details.Add(string.Create(CultureInfo.InvariantCulture, $"Inner side time: {innerElapsed:N0}ms ({pct:N0}% of statement)."));
+                        var pct = (double)innerElapsed / BenefitScorer.WaitedMs(stmt) * 100;
+                        details.Add(string.Create(CultureInfo.InvariantCulture, $"Inner side time: {innerElapsed:N0}ms ({pct:N0}% {ShareBase(stmt, "of statement")})."));
                     }
                     else
                     {
@@ -882,9 +1020,19 @@ public static partial class PlanAnalyzer
                 }
 
                 // Cause/recommendation
-                var hasParams = stmt.Parameters.Count > 0;
-                if (hasParams)
+                var canBeSniffed = ParameterSubstitution.CanBeSniffed(stmt.StatementText);
+                var changed = stmt.Parameters.Where(p => p.RuntimeDiffers).ToList();
+                var doubts = changed.Where(p => canBeSniffed(p.Name))
+                    .Select(p => ParameterSubstitution.SniffingDoubt(stmt, p.Name, hasFullText: false)).ToList();
+                if (doubts.Count > 0)
+                {
                     details.Add("This may be caused by parameter sniffing: the optimizer chose Nested Loops based on a sniffed value that produced far fewer outer rows.");
+                    // One parameter without a doubt is enough for the sentence above.
+                    if (!doubts.Contains(null))
+                        details.Add(doubts[0]!);
+                }
+                else if (changed.Count > 0)
+                    details.Add("The optimizer chose Nested Loops for the value in the OPTIMIZE FOR hint, which may have given far fewer outer rows than the value this run used.");
                 else
                     details.Add("Consider whether a hash or merge join would be more appropriate for this row count.");
 
@@ -948,6 +1096,68 @@ public static partial class PlanAnalyzer
 
     }
 
+    /// <summary>
+    /// Whether a Top over an ordered scan with a residual predicate left the scan to read a large part
+    /// of the table before it found its rows, and the sentence that says so. The Top stops the scan
+    /// after enough matching rows, so rare matches mean a long read. A plan that does not say how many
+    /// rows were read, or are expected to be, gets no finding. The rows are judged per execution as
+    /// well as in total: a scan that stops after five rows did stop early, however often it repeats.
+    /// </summary>
+    private static bool OrderedScanReadsManyRows(PlanNode scan, PlanStatement stmt, out string details)
+    {
+        details = "";
+        double readPerExecution;
+        if (scan.HasActualStats)
+        {
+            if (!scan.HasActualRowsRead || !ScanPredicateIsWorthReporting(scan, stmt, out _))
+                return false;
+
+            var executions = Math.Max(1, RowEstimateHelper.GetActualExecutions(scan));
+            readPerExecution = (double)scan.ActualRowsRead / executions;
+            var inTotal = executions > 1 ? " in total" : "";
+            details = string.Create(CultureInfo.InvariantCulture, $" The scan has a residual predicate, and read {scan.ActualRowsRead:N0} rows{inTotal} to return {scan.ActualRows:N0}.");
+        }
+        else
+        {
+            if (EstimatedShareOfFullScan(scan) is not { } share)
+                return false;
+
+            var executions = RowEstimateHelper.GetEstimatedExecutions(scan);
+            readPerExecution = EstimatedRowsReadPerExecution(scan, share);
+            if (readPerExecution * executions < ScanRuleMinRows
+                || scan.EstimateRows > readPerExecution * ScanPredicateMaxSelectivity)
+                return false;
+
+            var each = executions > 1 ? " per execution" : "";
+            details = string.Create(CultureInfo.InvariantCulture, $" The scan has a residual predicate, and is estimated to read about {readPerExecution:N0} rows{each} to return {Math.Max(1, scan.EstimateRows):N0}.");
+        }
+
+        return readPerExecution >= ScanRuleMinRows
+            || (HasKnownCardinality(scan) && readPerExecution >= scan.TableCardinality * TopScanMinTableShare);
+    }
+
+    /// <summary>
+    /// The index that a Top over a scan with a predicate asks for, or nothing when no index does what it says. An
+    /// index keeps the order only among rows that are equal on its leading columns, so a range gives none for an
+    /// ordered scan, and a predicate with no column to seek on gives none at all.
+    /// </summary>
+    private static string TopScanIndexAdvice(PlanNode scan, bool ordered)
+    {
+        var seekable = SeekableColumns(scan);
+        if (!ordered)
+            return seekable.Count == 0
+                ? ""
+                : " An index on the columns in that predicate could let SQL Server seek to the matching rows.";
+
+        var columns = seekable.Where(c => c.OneValue).Select(c => c.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return columns.Count == 0
+            ? ""
+            : $" An index on {string.Join(", ", columns)}, followed by the columns that order this scan, could let SQL Server seek to the rows with {(columns.Count == 1 ? "that value" : "those values")} and read them in order.";
+    }
+
+    // A Top that let its scan read less than this share of the table did stop it early.
+    private const double TopScanMinTableShare = 0.1;
+
     private static void Rule24_TopAboveScan(PlanNode node, PlanStatement stmt, AnalyzerConfig cfg)
     {
         // Rule 24: Top above a scan
@@ -968,18 +1178,21 @@ public static partial class PlanAnalyzer
                     scanCandidate = scanCandidate.Children[0];
 
                 /* A plain Top over an Ordered scan, reached through streaming operators only, is the
-                   shape SELECT TOP (n) ... ORDER BY <index key> compiles to. The Top stops the scan
-                   after n rows, so there is no scan and sort to index away. A Top N Sort reads the
-                   whole scan before it returns a row, and an unordered scan carries no such
-                   guarantee, so both keep the finding. */
-                var topStopsScanEarly = isTop && scanCandidate.Ordered;
+                   shape SELECT TOP (n) ... ORDER BY <index key> compiles to. With no predicate the Top
+                   stops the scan after n rows, so there is no scan and sort to index away. With one,
+                   it stops after n matching rows, and the plan's row counts say how far that was. A
+                   Top N Sort reads the whole scan before it returns a row, and an unordered scan
+                   carries no such guarantee, so both keep the finding. */
+                var topOverOrderedScan = isTop && scanCandidate.Ordered;
 
                 /* #811: a plain Top over an unordered scan has no ORDER BY to satisfy. It stops the scan
                    as soon as it has its rows, so an index helps only when the scan tests a predicate row
                    by row until then. */
                 var hasPredicate = !string.IsNullOrEmpty(scanCandidate.Predicate) && !IsProbeOnly(scanCandidate.Predicate);
 
-                if (IsScanOperator(scanCandidate) && !topStopsScanEarly && (isTopNSort || hasPredicate))
+                var orderedReadDetails = "";
+                if (IsScanOperator(scanCandidate) && (isTopNSort || hasPredicate)
+                    && (!topOverOrderedScan || OrderedScanReadsManyRows(scanCandidate, stmt, out orderedReadDetails)))
                 {
                     var topLabel = isTopNSort ? "Top N Sort" : "Top";
                     var onInner = node.Parent?.PhysicalOp == "Nested Loops" && node.Parent.Children.Count >= 2
@@ -987,17 +1200,18 @@ public static partial class PlanAnalyzer
                     var innerNote = onInner
                         ? $" This is on the inner side of Nested Loops (Node {node.Parent!.NodeId}), so the scan repeats for every outer row."
                         : "";
-                    var predInfo = hasPredicate
+                    var predInfo = topOverOrderedScan ? orderedReadDetails
+                        : hasPredicate
                         ? " The scan has a residual predicate, so it may read many rows before the Top is satisfied."
                         : "";
                     var advice = isTopNSort
-                        ? "An index on the ORDER BY columns could eliminate the scan and sort entirely."
-                        : "An index on the columns in that predicate could let SQL Server seek to the matching rows.";
+                        ? " An index on the ORDER BY columns could eliminate the scan and sort entirely."
+                        : TopScanIndexAdvice(scanCandidate, topOverOrderedScan);
                     node.Warnings.Add(new PlanWarning
                     {
                         RuleNumber = 24,
                         WarningType = "Top Above Scan",
-                        Message = $"{topLabel} reads from {FormatNodeRef(scanCandidate)}.{innerNote}{predInfo} {advice}",
+                        Message = $"{topLabel} reads from {FormatNodeRef(scanCandidate)}.{innerNote}{predInfo}{advice}",
                         Severity = onInner ? PlanWarningSeverity.Critical : PlanWarningSeverity.Warning
                     });
                 }
@@ -1054,8 +1268,8 @@ public static partial class PlanAnalyzer
     private static void Rule28_RowCountSpool(PlanNode node, PlanStatement stmt, AnalyzerConfig cfg)
     {
         // Rule 28: Row Count Spool — NOT IN with nullable column
-        // Pattern: Row Count Spool with high rewinds, child scan has IS NULL predicate,
-        // and statement text contains NOT IN
+        // Pattern: Row Count Spool with high rewinds, an IS NULL test on a join above it or on the
+        // subquery's column below it, and statement text contains NOT IN
         if (!cfg.IsRuleDisabled(28) && node.PhysicalOp?.Contains("Row Count Spool") == true)
         {
             var rewinds = node.HasActualStats ? (double)node.ActualRewinds : node.EstimateRewinds;
@@ -1065,7 +1279,7 @@ public static partial class PlanAnalyzer
                 {
                     RuleNumber = 28,
                     WarningType = "NOT IN with Nullable Column",
-                    Message = string.Create(CultureInfo.InvariantCulture, $"Row Count Spool with {rewinds:N0} rewinds. This pattern occurs when NOT IN is used with a nullable column: SQL Server cannot use an efficient Anti Semi Join because it must check for NULL values on every outer row. Rewrite as NOT EXISTS, or add WHERE column IS NOT NULL to the subquery."),
+                    Message = string.Create(CultureInfo.InvariantCulture, $"Row Count Spool with {rewinds:N0} rewinds. This pattern occurs when NOT IN is used with a nullable column: SQL Server cannot use an efficient Anti Semi Join because it must check for NULL values on every outer row. NOT EXISTS avoids that check but can change the result: when the subquery returns a NULL, NOT IN returns no rows, and NOT EXISTS returns the rows without a match. It also returns rows whose own outer column is NULL. WHERE column IS NOT NULL in the subquery removes only the check on that column, and changes the result in the same way when the subquery returns a NULL. Check which result you want."),
                     Severity = rewinds > 1_000_000 ? PlanWarningSeverity.Critical : PlanWarningSeverity.Warning
                 });
             }
@@ -1083,7 +1297,7 @@ public static partial class PlanAnalyzer
                 if (w.WarningType == "Implicit Conversion" && w.Message.StartsWith("Seek Plan"))
                 {
                     w.Severity = PlanWarningSeverity.Critical;
-                    w.Message = $"Implicit conversion prevented an index seek, forcing a scan instead. Fix the data type mismatch: ensure the parameter or variable type matches the column type exactly. {w.Message}";
+                    w.Message = $"Implicit conversion prevented an index seek, forcing a scan instead. Fix the data type mismatch: ensure the parameter or variable type matches the column type exactly.{TextSpellingNote(w.Message, null)} {w.Message}";
                 }
             }
 
@@ -1099,11 +1313,11 @@ public static partial class PlanAnalyzer
     private static void Rule35_ExpensiveOperator(PlanNode node, PlanStatement stmt, AnalyzerConfig cfg)
     {
         // Rule 35: Expensive Operator — always show operators that take a significant
-        // share of statement time even when no other rule has something to say. Joe
+        // share of the time waited even when no other rule has something to say. Joe
         // (#215 C8) wanted expensive scans that the tool had nothing to suggest on
-        // to still surface as top items. Threshold: self-time >= 20% of statement
-        // elapsed. Only emits if no other warning is already on the node to avoid
-        // doubling up. The benefit % is just the self-time share.
+        // to still surface as top items. Threshold: self-time >= 20% of
+        // it. Only emits if no other warning is already on the node to avoid
+        // doubling up. The benefit % is that same share.
         // Exchanges (Parallelism) are skipped: their self-time is mostly time spent waiting on the
         // operators that feed them and drain them, not work of their own. On a live plan an exchange
         // feeding a spilling sort showed 21 s of elapsed time on 2.4 s of CPU per thread, and was
@@ -1114,14 +1328,14 @@ public static partial class PlanAnalyzer
             && stmt.QueryTimeStats != null && stmt.QueryTimeStats.ElapsedTimeMs >= Rule35MinStatementElapsedMs)
         {
             var selfMs = GetOperatorOwnElapsedMs(node);
-            var pct = (double)selfMs / stmt.QueryTimeStats.ElapsedTimeMs * 100;
+            var pct = (double)selfMs / BenefitScorer.WaitedMs(stmt) * 100;
             if (pct >= 20.0)
             {
                 node.Warnings.Add(new PlanWarning
                 {
                     RuleNumber = 35,
                     WarningType = "Expensive Operator",
-                    Message = string.Create(CultureInfo.InvariantCulture, $"{node.PhysicalOp} took {selfMs:N0}ms ({pct:N1}% of statement elapsed) but no specific rule identified a fix. Worth investigating: is the row volume necessary? Are upstream estimates driving this operator harder than it should be?"),
+                    Message = string.Create(CultureInfo.InvariantCulture, $"{node.PhysicalOp} took {selfMs:N0}ms ({pct:N1}% {ShareBase(stmt, "of statement elapsed")}) but no specific rule identified a fix. Worth investigating: is the row volume necessary? Are upstream estimates driving this operator harder than it should be?"),
                     Severity = pct >= 50 ? PlanWarningSeverity.Critical : PlanWarningSeverity.Warning,
                     MaxBenefitPercent = Math.Round(Math.Min(100.0, pct), 1)
                 });

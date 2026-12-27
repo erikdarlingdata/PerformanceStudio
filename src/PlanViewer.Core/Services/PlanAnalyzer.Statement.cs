@@ -9,7 +9,8 @@ namespace PlanViewer.Core.Services;
 
 public static partial class PlanAnalyzer
 {
-    private static void AnalyzeStatement(PlanStatement stmt, AnalyzerConfig cfg, ServerMetadata? serverMetadata = null)
+    private static void AnalyzeStatement(
+        PlanStatement stmt, AnalyzerConfig cfg, bool suggestionsNameDatabase, ServerMetadata? serverMetadata = null)
     {
         Rule03_SerialPlan(stmt, cfg, serverMetadata);
         Rule09_MemoryGrant(stmt, cfg, serverMetadata);
@@ -21,7 +22,7 @@ public static partial class PlanAnalyzer
         Rule36_DynamicCursor(stmt, cfg, serverMetadata);
         Rule37_CursorWithoutLocal(stmt, cfg, serverMetadata);
         Rule38_StandardEditionDop(stmt, cfg, serverMetadata);
-        Rule30_MissingIndexQuality(stmt, cfg, serverMetadata);
+        Rule30_MissingIndexQuality(stmt, cfg, suggestionsNameDatabase);
         Rule22Stmt_TableVariable(stmt, cfg, serverMetadata);
         Rule39_TruncatedStatementText(stmt, cfg, serverMetadata);
     }
@@ -279,11 +280,23 @@ public static partial class PlanAnalyzer
         // Rule 19: High compile CPU
         if (!cfg.IsRuleDisabled(19) && stmt.CompileCPUMs >= 1000)
         {
+            /* RetrievedFromCache is true for every plan SQL Server put in the cache, the first run's
+               included, so an actual plan with it does not say whether this run compiled. Nor does one
+               without the attribute. Only a run that compiled gets a figure, from the elapsed time. */
+            var cpu = string.Create(CultureInfo.InvariantCulture, $"{stmt.CompileCPUMs:N0}ms of CPU");
+            var finding = stmt.QueryTimeStats == null
+                ? $"Query took {cpu} just to compile a plan (before any data was read)."
+                : stmt.RetrievedFromCache switch
+                {
+                    true => $"This plan took {cpu} just to compile. It is in the plan cache, so this run may have reused it without paying for that.",
+                    false => string.Create(CultureInfo.InvariantCulture, $"Query took {stmt.CompileTimeMs:N0}ms and {cpu} just to compile a plan (before any data was read)."),
+                    null => $"This plan took {cpu} just to compile. It does not say whether this run compiled it.",
+                };
             stmt.PlanWarnings.Add(new PlanWarning
             {
                 RuleNumber = 19,
                 WarningType = "High Compile CPU",
-                Message = string.Create(CultureInfo.InvariantCulture, $"Query took {stmt.CompileCPUMs:N0}ms of CPU just to compile a plan (before any data was read). Simplify the query by breaking it into smaller steps using #temp tables."),
+                Message = finding + " Simplify the query by breaking it into smaller steps using #temp tables.",
                 Severity = stmt.CompileCPUMs >= 5000 ? PlanWarningSeverity.Critical : PlanWarningSeverity.Warning
             });
         }
@@ -310,35 +323,25 @@ public static partial class PlanAnalyzer
     private static void Rule20_LocalVariablesNoRecompile(PlanStatement stmt, AnalyzerConfig cfg, ServerMetadata? serverMetadata)
     {
         // Rule 20: Local variables without RECOMPILE
-        // Parameters with no CompiledValue are likely local variables — the optimizer
-        // cannot sniff their values and uses density-based ("unknown") estimates.
+        // A name with no CompiledValue is a local variable, or a parameter compiled with sniffing
+        // off. The optimizer uses density-based ("unknown") estimates for both.
         // Skip statements with cost < 1 (can't go parallel, estimate quality rarely matters).
         // OPTIMIZE FOR UNKNOWN also leaves a parameter without a compiled value, and rule 27
         // reports the hint, so rule 20 leaves those statements to it. OPTIMIZE FOR (@p UNKNOWN)
         // does the same for the variables it names (#811).
         if (!cfg.IsRuleDisabled(20) && stmt.Parameters.Count > 0 && stmt.StatementSubTreeCost >= 1.0
-            && !HasStatementWideOptimizeForUnknown(stmt))
+            && WithQueryStoreHint(stmt, stmt.StatementText) is var hints
+            && !HasStatementWideOptimizeForUnknown(hints))
         {
-            var hinted = OptimizeForUnknownVariables(stmt);
+            var hinted = ParameterSubstitution.OptimizeForUnknownNames(hints);
             var unsnifffedParams = stmt.Parameters
-                .Where(p => string.IsNullOrEmpty(p.CompiledValue) && !hinted.Contains(p.Name))
+                .Where(p => string.IsNullOrEmpty(p.CompiledValue) && !hinted.Contains(p.Name, StringComparer.OrdinalIgnoreCase))
                 .ToList();
 
             if (unsnifffedParams.Count > 0)
             {
-                var hasRecompile = MaskCommentsAndLiterals(stmt.StatementText) // #579
-                    .Contains("RECOMPILE", StringComparison.OrdinalIgnoreCase);
-                if (!hasRecompile)
-                {
-                    var names = string.Join(", ", unsnifffedParams.Select(p => p.Name));
-                    stmt.PlanWarnings.Add(new PlanWarning
-                    {
-                        RuleNumber = 20,
-                        WarningType = "Local Variables",
-                        Message = $"Local variables detected: {names}. SQL Server cannot sniff local variable values at compile time, so it uses average density estimates instead of your actual values. Test with OPTION (RECOMPILE) to see if the plan improves. For a permanent fix, use dynamic SQL or a stored procedure to pass the values as parameters instead of local variables.",
-                        Severity = PlanWarningSeverity.Warning
-                    });
-                }
+                if (!HasRecompile(hints))
+                    ReportUnsniffed(stmt, unsnifffedParams);
             }
         }
 
@@ -349,32 +352,168 @@ public static partial class PlanAnalyzer
     }
 
     /// <summary>
-    /// Rule 27's test: the OPTIMIZE FOR UNKNOWN hint in the statement's code, for every variable or
+    /// Rule 20's findings. The parameter list holds local variables and parameters alike, so a name is
+    /// called a local variable only where the plan shows that it is one.
+    /// </summary>
+    private static void ReportUnsniffed(PlanStatement stmt, List<PlanParameter> unsniffed)
+    {
+        var kindOf = VariableKinds(stmt);
+        var byKind = unsniffed.ToLookup(p => kindOf(p.Name), p => p.Name);
+
+        if (byKind.Contains(VariableKind.LocalVariable))
+        {
+            // A statement of a module, or one that can be: the sentence for it is true in a batch too.
+            var permanentFix = stmt.ParentObjectId == 0 && ParameterSubstitution.FindModuleHeader(stmt.StatementText) == null
+                ? "For a permanent fix, use dynamic SQL or a stored procedure to pass the values as parameters instead of local variables."
+                : "For a permanent fix, pass the values as parameters to dynamic SQL with sp_executesql, or to a separate stored procedure that runs this statement.";
+            stmt.PlanWarnings.Add(new PlanWarning
+            {
+                RuleNumber = 20,
+                WarningType = "Local Variables",
+                Message = $"Local variables detected: {string.Join(", ", byKind[VariableKind.LocalVariable])}. SQL Server cannot sniff local variable values at compile time, so it uses average density estimates instead of your actual values. Test with OPTION (RECOMPILE) to see if the plan improves. {permanentFix}",
+                Severity = PlanWarningSeverity.Warning
+            });
+        }
+
+        AddUnsniffed(VariableKind.Parameter);
+        AddUnsniffed(VariableKind.NotKnown);
+
+        void AddUnsniffed(VariableKind kind)
+        {
+            if (!byKind.Contains(kind))
+                return;
+
+            var names = string.Join(", ", byKind[kind]);
+            var sniffingOff = ParameterSniffingTurnedOffBy(stmt);
+            var whereToLook = string.IsNullOrEmpty(stmt.PlanGuideName)
+                ? "check the PARAMETER_SNIFFING setting of the database."
+                : $"check the hints of the plan guide {stmt.PlanGuideName} and the PARAMETER_SNIFFING setting of the database.";
+            var message = (kind, sniffingOff) switch
+            {
+                (VariableKind.Parameter, not null) =>
+                    $"Parameters compiled without their values: {names}. {sniffingOff} turns parameter sniffing off, so the estimates come from average density. Test without it: the optimizer can then use the parameter values.",
+                (VariableKind.Parameter, null) =>
+                    $"Parameters compiled without their values: {names}. The estimates come from average density. The plan does not show why. To find what keeps the optimizer from using the values, {whereToLook}",
+                (_, not null) =>
+                    $"Compiled without their values: {names}. {sniffingOff} turns parameter sniffing off, so the estimates come from average density. Test without it: the optimizer can then use the value of a parameter. The plan does not show whether one of these is a local variable, which is never sniffed. For a local variable, test with OPTION (RECOMPILE).",
+                _ =>
+                    $"Compiled without their values: {names}. The estimates come from average density. The plan does not show whether these are local variables, which are never sniffed, or parameters. Test with OPTION (RECOMPILE) to see if the plan improves. For parameters, {whereToLook}",
+            };
+            stmt.PlanWarnings.Add(new PlanWarning
+            {
+                RuleNumber = 20,
+                WarningType = "Unsniffed Parameters",
+                Message = message,
+                Severity = PlanWarningSeverity.Warning
+            });
+        }
+    }
+
+    /// <summary>What a plan shows a name of a statement to be.</summary>
+    internal enum VariableKind { NotKnown, LocalVariable, Parameter }
+
+    /// <summary>
+    /// What each name that a statement uses with no compiled value is. Rule 20 and the plan viewer's
+    /// Parameters card both ask here.
+    /// </summary>
+    internal static Func<string, VariableKind> VariableKinds(PlanStatement stmt)
+    {
+        // Simple and forced parameterization leave a statement that uses a variable alone.
+        if (stmt.HasServerMadeParameters)
+            return _ => VariableKind.Parameter;
+
+        /* A compiled value shows that sniffing was on, unless OPTIMIZE FOR gave it. A plan guide can add
+           that hint, and the plan does not hold the guide's text. Text that was cut can have lost it. */
+        var sniffingWasOn = stmt.Parameters.Any(p => !string.IsNullOrEmpty(p.CompiledValue))
+            && string.IsNullOrEmpty(stmt.PlanGuideName)
+            && !stmt.IsTextTruncated
+            && !HintTexts(stmt).Any(t => Regex.IsMatch(MaskCommentsAndLiterals(t), @"OPTIMIZE\s+FOR", RegexOptions.IgnoreCase));
+
+        // A module's header, or the list in front of a cached sp_executesql statement, names the parameters.
+        var text = stmt.StatementText;
+        List<string>? declared = null;
+        var isCut = false;
+        if (ParameterSubstitution.DeclarationListEnd(text) is var listEnd && listEnd != 0)
+        {
+            isCut = listEnd < 0;
+            declared = ParameterSubstitution.FindVariableNames(isCut ? text : text[..listEnd]).ToList();
+        }
+        else if (ParameterSubstitution.FindModuleHeader(text) is { } header)
+        {
+            isCut = header.End < 0;
+            declared = header.Names;
+        }
+
+        // A batch that is not a module and was not parameterized has no parameters.
+        var isPlainBatch = declared == null && stmt.ParentObjectId == 0 && stmt.StatementParameterizationType == 0;
+        var others = sniffingWasOn || isPlainBatch || (declared != null && !isCut)
+            ? VariableKind.LocalVariable
+            : VariableKind.NotKnown;
+
+        return name => declared?.Contains(name, StringComparer.OrdinalIgnoreCase) == true ? VariableKind.Parameter : others;
+    }
+
+    /// <summary>The texts that can hold a statement's hints: its own and the one Query Store adds.</summary>
+    private static IEnumerable<string> HintTexts(PlanStatement stmt) =>
+        new[] { stmt.StatementText, stmt.QueryStoreStatementHintText }.Where(t => !string.IsNullOrEmpty(t)).Select(t => t!);
+
+    /// <summary>
+    /// <paramref name="text"/> with the statement's Query Store hint, for a reader of hints. The hint goes in
+    /// front: a text that was cut can end inside a literal or a comment.
+    /// </summary>
+    internal static string WithQueryStoreHint(PlanStatement stmt, string text) =>
+        string.IsNullOrEmpty(stmt.QueryStoreStatementHintText) ? text : $"{stmt.QueryStoreStatementHintText}\n{text}";
+
+    /// <summary>Whether the text's code (#579) says RECOMPILE.</summary>
+    internal static bool HasRecompile(string text) =>
+        MaskCommentsAndLiterals(text).Contains("RECOMPILE", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// What the plan shows to have turned parameter sniffing off for the statement, as the subject of a
+    /// sentence, or null. The PARAMETER_SNIFFING database option leaves no mark in a plan.
+    /// </summary>
+    internal static string? ParameterSniffingTurnedOffBy(PlanStatement stmt)
+    {
+        foreach (var text in HintTexts(stmt))
+        {
+            // The mask blanks literals and keeps every position, so the hint names are read from the text.
+            var code = MaskCommentsAndLiterals(text);
+            foreach (Match hint in Regex.Matches(code, @"USE\s+HINT\s*\(([^)]*)\)", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking))
+            {
+                var names = hint.Groups[1];
+                if (text.AsSpan(names.Index, names.Length).Contains("'DISABLE_PARAMETER_SNIFFING'", StringComparison.OrdinalIgnoreCase))
+                    return "The DISABLE_PARAMETER_SNIFFING hint";
+            }
+
+            if (Regex.IsMatch(code, @"QUERYTRACEON\s+4136\b", RegexOptions.IgnoreCase))
+                return "Trace flag 4136";
+        }
+
+        return stmt.TraceFlags.Any(f => f.Value == 4136 && f.IsCompileTime) ? "Trace flag 4136" : null;
+    }
+
+    /// <summary>
+    /// Rule 27's test: the OPTIMIZE FOR UNKNOWN hint in the statement's code or its Query Store hint, for every variable or
     /// for one named in a list, as in OPTIMIZE FOR (@p UNKNOWN) (#811).
     /// </summary>
     private static bool HasOptimizeForUnknown(PlanStatement stmt) =>
-        HasStatementWideOptimizeForUnknown(stmt) || OptimizeForUnknownVariables(stmt).Count > 0;
+        WithQueryStoreHint(stmt, stmt.StatementText) is var hints
+        && (HasStatementWideOptimizeForUnknown(hints) || ParameterSubstitution.OptimizeForUnknownNames(hints).Count > 0);
 
     /* The masked text (#579) keeps the phrase inside a comment or a string literal from counting. */
-    private static bool HasStatementWideOptimizeForUnknown(PlanStatement stmt) =>
-        !string.IsNullOrEmpty(stmt.StatementText) &&
-        Regex.IsMatch(MaskCommentsAndLiterals(stmt.StatementText), @"OPTIMIZE\s+FOR\s+UNKNOWN", RegexOptions.IgnoreCase);
+    internal static bool HasStatementWideOptimizeForUnknown(string? text) =>
+        !string.IsNullOrEmpty(text) &&
+        Regex.IsMatch(MaskCommentsAndLiterals(text), @"OPTIMIZE\s+FOR\s+UNKNOWN", RegexOptions.IgnoreCase);
 
-    private static HashSet<string> OptimizeForUnknownVariables(PlanStatement stmt)
+    /// <summary>Whether an OPTIMIZE FOR hint in the statement's text gives a variable UNKNOWN: every one, or
+    /// those its list names.</summary>
+    internal static Func<string, bool> GivenUnknownByHint(string? text)
     {
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (string.IsNullOrEmpty(stmt.StatementText))
-            return names;
+        if (HasStatementWideOptimizeForUnknown(text))
+            return _ => true;
 
-        foreach (Match list in Regex.Matches(MaskCommentsAndLiterals(stmt.StatementText),
-                     @"OPTIMIZE\s+FOR\s*\(([^)]*)\)", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking))
-        {
-            foreach (Match variable in Regex.Matches(list.Groups[1].Value,
-                         @"(@[\w@#$]+)\s+UNKNOWN\b", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking))
-                names.Add(variable.Groups[1].Value);
-        }
-
-        return names;
+        var names = ParameterSubstitution.OptimizeForUnknownNames(text);
+        return name => names.Contains(name, StringComparer.OrdinalIgnoreCase);
     }
 
     private static void Rule27_OptimizeForUnknown(PlanStatement stmt, AnalyzerConfig cfg, ServerMetadata? serverMetadata)
@@ -469,11 +608,14 @@ public static partial class PlanAnalyzer
                 var editionKnown = !string.IsNullOrEmpty(serverMetadata?.Edition);
                 var isStandard = editionKnown
                     && serverMetadata!.Edition!.Contains("Standard", StringComparison.OrdinalIgnoreCase);
-                // A MAXDOP of 0 leaves only the CPU count to say whether the cap bites.
-                var cpuCountMissing = isStandard
-                    && serverMetadata!.MaxDop == 0 && serverMetadata.CpuCount <= 0;
+                /* A MAXDOP of 0 leaves only the CPU count to say whether the cap bites, and so does a
+                   MAXDOP that was not read. With 1 or 2 CPUs it cannot bite, whatever the MAXDOP. */
+                var cannotTell = isStandard
+                    && (serverMetadata!.SettingsUnavailable
+                        ? serverMetadata.CpuCount is <= 0 or > 2
+                        : serverMetadata.MaxDop == 0 && serverMetadata.CpuCount <= 0);
 
-                if (isStandard && !cpuCountMissing)
+                if (isStandard && !serverMetadata!.SettingsUnavailable && !cannotTell)
                 {
                     // Server context confirms Standard Edition — check MAXDOP. A MAXDOP of 0 means no
                     // limit, so it caps parallelism at the CPU count: the limitation bites when there
@@ -494,15 +636,18 @@ public static partial class PlanAnalyzer
                         });
                     }
                 }
-                else if (!editionKnown || cpuCountMissing)
+                else if (!editionKnown || cannotTell)
                 {
-                    // No server context, edition unknown (e.g. collection failure), or a CPU count that
-                    // was needed and not read — suspect the limitation
+                    // No server context, edition unknown (e.g. collection failure), or a CPU count or
+                    // MAXDOP that was needed and not read — suspect the limitation
+                    var unread = serverMetadata?.SettingsUnavailable == true ? "MAXDOP setting" : "CPU count";
                     stmt.PlanWarnings.Add(new PlanWarning
                     {
                         RuleNumber = 38,
                         WarningType = "Standard Edition DOP Limitation",
-                        Message = "DOP is limited to 2 and the plan uses batch mode operators. This may be caused by the SQL Server Standard Edition limitation, which caps parallelism at 2 when batch mode is in use. If this server runs Standard Edition, Developer or Enterprise Edition would allow higher DOP.",
+                        Message = cannotTell
+                            ? $"DOP is limited to 2 and the plan uses batch mode operators. This server runs SQL Server Standard Edition, which caps parallelism at 2 when batch mode is in use. That may be the cause, but the server's {unread} could not be read. If it is, Developer or Enterprise Edition would allow higher DOP."
+                            : "DOP is limited to 2 and the plan uses batch mode operators. This may be caused by the SQL Server Standard Edition limitation, which caps parallelism at 2 when batch mode is in use. If this server runs Standard Edition, Developer or Enterprise Edition would allow higher DOP.",
                         Severity = PlanWarningSeverity.Info
                     });
                 }
@@ -515,7 +660,20 @@ public static partial class PlanAnalyzer
 
     }
 
-    private static void Rule30_MissingIndexQuality(PlanStatement stmt, AnalyzerConfig cfg, ServerMetadata? serverMetadata)
+    /// <summary>
+    /// Whether the plan's missing index suggestions are for tables in more than one database. Then a
+    /// table name alone can stand for two tables. A temp table is not counted: its name says where it is.
+    /// </summary>
+    private static bool SuggestionsNameSeveralDatabases(ParsedPlan plan) =>
+        PlanStatements.EnumerateAll(plan)
+            .SelectMany(stmt => stmt.MissingIndexes)
+            .Where(mi => !string.IsNullOrEmpty(mi.Database) && !mi.Table.StartsWith('#'))
+            .Select(mi => mi.Database)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Skip(1)
+            .Any();
+
+    private static void Rule30_MissingIndexQuality(PlanStatement stmt, AnalyzerConfig cfg, bool nameDatabase)
     {
         // Rule 30: Missing index quality evaluation
         if (!cfg.IsRuleDisabled(30))
@@ -533,6 +691,7 @@ public static partial class PlanAnalyzer
                 var keyCount = mi.EqualityColumns.Count + mi.InequalityColumns.Count;
                 var includeCount = mi.IncludeColumns.Count;
                 var tableKey = $"{mi.Database}.{mi.Schema}.{mi.Table}";
+                var table = nameDatabase ? mi.FullTableName : mi.Table;
 
                 // Low-impact suggestion (< 25% improvement)
                 if (mi.Impact < 25)
@@ -541,7 +700,7 @@ public static partial class PlanAnalyzer
                     {
                         RuleNumber = 30,
                         WarningType = "Low Impact Index",
-                        Message = string.Create(CultureInfo.InvariantCulture, $"Missing index suggestion for {mi.Table} has only {mi.Impact:F0}% estimated impact. Low-impact indexes add maintenance overhead (insert/update/delete cost) that may not justify the modest query improvement."),
+                        Message = string.Create(CultureInfo.InvariantCulture, $"Missing index suggestion for {table} has only {mi.Impact:F0}% estimated impact. Low-impact indexes add maintenance overhead (insert/update/delete cost) that may not justify the modest query improvement."),
                         Severity = PlanWarningSeverity.Info
                     });
                 }
@@ -553,7 +712,7 @@ public static partial class PlanAnalyzer
                     {
                         RuleNumber = 30,
                         WarningType = "Wide Index Suggestion",
-                        Message = $"Missing index suggestion for {mi.Table} has {includeCount} INCLUDE columns. This is a \"kitchen sink\" index: SQL Server suggests covering every column the query touches, but the resulting index would be very wide and expensive to maintain. Evaluate which columns are actually needed, or consider a narrower index with fewer includes.",
+                        Message = $"Missing index suggestion for {table} has {includeCount} INCLUDE columns. This is a \"kitchen sink\" index: SQL Server suggests covering every column the query touches, but the resulting index would be very wide and expensive to maintain. Evaluate which columns are actually needed, or consider a narrower index with fewer includes.",
                         Severity = PlanWarningSeverity.Warning
                     });
                 }
@@ -564,7 +723,7 @@ public static partial class PlanAnalyzer
                     {
                         RuleNumber = 30,
                         WarningType = "Wide Index Suggestion",
-                        Message = $"Missing index suggestion for {mi.Table} has {keyCount} key columns ({mi.EqualityColumns.Count} equality + {mi.InequalityColumns.Count} inequality). Wide key columns increase index size and maintenance cost. Evaluate whether all key columns are needed for seek predicates.",
+                        Message = $"Missing index suggestion for {table} has {keyCount} key columns ({mi.EqualityColumns.Count} equality + {mi.InequalityColumns.Count} inequality). Wide key columns increase index size and maintenance cost. Evaluate whether all key columns are needed for seek predicates.",
                         Severity = PlanWarningSeverity.Warning
                     });
                 }
@@ -576,7 +735,7 @@ public static partial class PlanAnalyzer
                     {
                         RuleNumber = 30,
                         WarningType = "Duplicate Index Suggestions",
-                        Message = $"{count} missing index suggestions target {mi.Table}. Multiple suggestions for the same table often overlap: consolidate into fewer, broader indexes rather than creating all of them.",
+                        Message = $"{count} missing index suggestions target {table}. Multiple suggestions for the same table often overlap: consolidate into fewer, broader indexes rather than creating all of them.",
                         Severity = PlanWarningSeverity.Warning
                     });
                     // Only warn once per table

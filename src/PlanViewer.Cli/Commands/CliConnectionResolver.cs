@@ -14,10 +14,6 @@ namespace PlanViewer.Cli.Commands;
 /// </summary>
 public static class CliConnectionResolver
 {
-    public static bool IsAzureSqlDb(string serverName) =>
-        serverName.Contains(".database.windows.net", StringComparison.OrdinalIgnoreCase) ||
-        serverName.Contains(".database.azure.com", StringComparison.OrdinalIgnoreCase);
-
     private static readonly string[] AuthTypes = ["windows", "sql", "entra"];
 
     /// <summary>The --auth option of both live commands. A value it does not know is a parse error.</summary>
@@ -32,6 +28,10 @@ public static class CliConnectionResolver
         });
         return option;
     }
+
+    /// <summary>The --trust-cert value, or null when the command line does not have the option.</summary>
+    public static bool? ReadTrustCert(ParseResult parseResult, Option<bool> option) =>
+        parseResult.GetResult(option) is { Implicit: false } ? parseResult.GetValue(option) : null;
 
     private static string UnknownAuthMessage(string auth) =>
         $"Unknown auth type: {TerminalText.Safe(auth)}. Use: {string.Join(", ", AuthTypes)}";
@@ -80,10 +80,21 @@ public static class CliConnectionResolver
     }
 
     /// <summary>
+    /// A line for stderr when Windows authentication is used because nothing else was given and this
+    /// operating system has no credential store, or null. Without a Kerberos ticket the sign-in fails
+    /// with an error that does not name the other ways to sign in.
+    /// </summary>
+    public static string? WindowsFallbackNote(string? auth, string? login, ICredentialService? credentialService) =>
+        auth is null && string.IsNullOrEmpty(login) && credentialService is null
+            ? "Note: no login was given, so Windows authentication is used. It needs a valid Kerberos ticket. " +
+              "For a SQL login, pass --login and --password-stdin, or put PLANVIEW_LOGIN and PLANVIEW_PASSWORD in a .env file."
+            : null;
+
+    /// <summary>
     /// The connection string for a live command. --auth decides the sign-in. Without it, a login
     /// means a SQL login, then a stored credential, then Windows authentication. The credential
-    /// store is null on an operating system that has none, and only a sign-in that needs a stored
-    /// credential is refused for that. Throws with a message for stderr.
+    /// store is null on an operating system that has none, and only --auth sql with no login is
+    /// refused for that. Throws with a message for stderr.
     /// </summary>
     public static string BuildConnectionString(
         string server, string database, string? auth, string? login, string? password,
@@ -98,7 +109,7 @@ public static class CliConnectionResolver
                 server, database, login!, password ?? "", trustCert, multipleActiveResultSets);
         }
 
-        if (credentialService == null && requested is null or AuthenticationTypes.SqlServer)
+        if (credentialService == null && requested == AuthenticationTypes.SqlServer)
             throw new InvalidOperationException("No credentials provided. " + CredentialCommand.NoStoreMessage);
 
         // Windows and Entra need no stored credential, so an empty store stands in where there is none.
@@ -178,11 +189,11 @@ public static class CliConnectionResolver
     /// Fetches server metadata for analysis (Rule 38 server context). Non-fatal:
     /// returns null if the fetch fails so analysis can continue without it.
     /// </summary>
-    public static async Task<ServerMetadata?> FetchServerMetadataAsync(string connectionString, string server)
+    public static async Task<ServerMetadata?> FetchServerMetadataAsync(string connectionString)
     {
         try
         {
-            return await ServerMetadataService.FetchServerMetadataAsync(connectionString, IsAzureSqlDb(server));
+            return await ServerMetadataService.FetchServerMetadataAsync(connectionString);
         }
         catch
         {

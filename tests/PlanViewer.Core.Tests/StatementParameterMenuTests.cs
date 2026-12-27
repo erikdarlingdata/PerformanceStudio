@@ -96,6 +96,28 @@ public class StatementParameterMenuTests
             Assert.NotNull(opened);
             Assert.DoesNotContain("OPTION", opened);
             Assert.Contains("[t].[StatusId] in (5,6,7,8,9)", opened);
+            Assert.Equal(
+                "Open in Query Editor (with values, without PLAN PER VALUE)",
+                MenuItemNamed(grid, "OpenStatementInEditorItem").Header);
+        });
+    }
+
+    /* With no values to substitute, the hint is the whole difference from the plan's text. */
+    [Fact]
+    public void WithAHintAndNoParameters_TheMenuSaysTheHintIsLeftOut()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = OpenStatementMenu(LoadPlan("isnull_plan.sqlplan", xml => xml.Replace(
+                "OPTION (MAXDOP 1)\"",
+                "OPTION (MAXDOP 1, PLAN PER VALUE(ObjectID = 1, QueryVariantID = 1))\"")));
+
+            Assert.Equal(
+                "Copy Query Text (without PLAN PER VALUE)",
+                MenuItemNamed(grid, "CopyStatementTextItem").Header);
+            Assert.Equal(
+                "Open in Query Editor (without PLAN PER VALUE)",
+                MenuItemNamed(grid, "OpenStatementInEditorItem").Header);
         });
     }
 

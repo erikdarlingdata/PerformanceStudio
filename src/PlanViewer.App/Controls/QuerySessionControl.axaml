@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ae="using:AvaloniaEdit"
              xmlns:helpers="using:PlanViewer.App.Helpers"
+             xmlns:controls="using:PlanViewer.App.Controls"
              x:Class="PlanViewer.App.Controls.QuerySessionControl"
              Background="{DynamicResource BackgroundBrush}">
     <UserControl.Resources>
@@ -19,20 +20,20 @@
         -->
     </UserControl.Resources>
 
-    <!-- Three rows: the toolbar, then the view bar and the document strip SHARING row 1, then the
-         surface. The bar and the strip share a row on purpose — they are one band, and giving each
+    <!-- Four rows: the toolbar, then the view bar and the document strip SHARING row 1, then the
+         surface, then the line for a status too wide for the toolbar. The bar and the strip share a row on purpose — they are one band, and giving each
          its own would add a band of chrome above every query for nothing.
 
          Two columns, and the toolbar and the surface span both, so that the strip stays a direct
          child of this grid: its Bounds.Y is what the toolbar-layout tests measure as "the row below
          the toolbar has not moved", and nesting it one level deeper would make that Y a constant 0
          and the assertion vacuous. -->
-    <Grid RowDefinitions="Auto,Auto,*" ColumnDefinitions="Auto,*">
+    <Grid RowDefinitions="Auto,Auto,*,Auto" ColumnDefinitions="Auto,*">
         <!-- Toolbar.
 
              One fixed row of slots, in an order that never changes with connection state:
              [Connect | server | database] [Actual Plan | Estimated Plan]
-             [Human Advice | Robot Advice | Compare Plans] [Query Store | QS Overview]
+             [Human Advice | Robot Advice | Compare Plans] [Query Store | Overview]
              [Copy Repro | Run Repro] [Format]. Buttons disable rather than vanish, and the
              two slots whose CONTENT changes on connect — the button's Connect/Reconnect and
              the server name — are width-pinned so nothing downstream of them moves either.
@@ -53,7 +54,8 @@
                      capped at 240 it trims to an ellipsis (with the full text on hover, set
                      alongside the text) instead of shoving the toolbar off-screen. That number
                      rather than something roomier because whatever it takes comes straight out
-                     of the buttons' visible width, and the hover carries the rest of an error. -->
+                     of the buttons' visible width. A message too wide for it is not shown here:
+                     it goes whole to the line at the bottom of the session (LongStatus). -->
                 <TextBlock x:Name="StatusText" DockPanel.Dock="Right"
                            HorizontalAlignment="Right" VerticalAlignment="Center"
                            MaxWidth="240"
@@ -88,15 +90,6 @@
                             <Style Selector="ComboBox">
                                 <Setter Property="Margin" Value="0,2,4,2"/>
                             </Style>
-                            <!-- Hairline group divider, replacing the old "|" glyphs. The gutters
-                                 are 3/6 rather than 4/8 because six dividers at the wider spacing
-                                 cost 18px of the row, and a hairline reads as a group break at
-                                 either number. -->
-                            <Style Selector="Border.separator">
-                                <Setter Property="Width" Value="1"/>
-                                <Setter Property="Margin" Value="3,3,6,3"/>
-                                <Setter Property="Background" Value="{DynamicResource BorderBrush}"/>
-                            </Style>
                         </StackPanel.Styles>
                         <Button x:Name="ConnectButton" Content="Connect" Click="Connect_Click"
                                 Height="28" Width="118" Padding="7,0" FontSize="12"
@@ -108,7 +101,7 @@
                                    Foreground="{DynamicResource ForegroundMutedBrush}"
                                    Margin="2,0,0,0"/>
                         <Border Classes="separator"/>
-                        <ComboBox x:Name="DatabaseBox" Width="180" Height="28" FontSize="12"
+                        <ComboBox AutomationProperties.Name="Database" x:Name="DatabaseBox" Width="180" Height="28" FontSize="12"
                                   IsEnabled="False" PlaceholderText="Database"
                                   SelectionChanged="Database_SelectionChanged"/>
                         <Border x:Name="ExecuteGroupSeparator" Classes="separator"/>
@@ -152,11 +145,6 @@
                                 Height="28" Padding="7,0" FontSize="12"
                                 Theme="{StaticResource AppButton}"
                                 ToolTip.Tip="Analyze top queries from Query Store"/>
-                        <Button x:Name="QueryStoreOverviewButton" Content="QS Overview"
-                                Click="QueryStoreOverview_Click"
-                                Height="28" Padding="7,0" FontSize="12"
-                                Theme="{StaticResource AppButton}"
-                                ToolTip.Tip="Query Stores Overview across all databases"/>
                         <Border x:Name="ReproGroupSeparator" Classes="separator"/>
                         <Button x:Name="CopyReproButton" Content="Copy Repro"
                                 Click="CopyRepro_Click"
@@ -216,7 +204,7 @@
                         <RadioButton x:Name="OverviewViewSegment"
                                      Theme="{StaticResource SegmentedButton}" Padding="12,0" Height="26" FontSize="12"
                                      Content="Overview"
-                                     ToolTip.Tip="Query Stores across all databases"/>
+                                     ToolTip.Tip="Query Store across all databases"/>
                     </StackPanel>
                 </Border>
                 <!-- "Aa" is doing real work. This picker and the plan canvas's zoom readout both
@@ -228,7 +216,7 @@
                            Foreground="{DynamicResource ForegroundMutedBrush}"
                            ToolTip.Tip="Editor font size (Ctrl+mousewheel)"/>
                 <!-- A size that is no preset is shown as the placeholder, in the colour of a selected value. -->
-                <ComboBox x:Name="ZoomBox" Width="72" Height="22" FontSize="11"
+                <ComboBox AutomationProperties.Name="Editor font size" x:Name="ZoomBox" Width="72" Height="22" FontSize="11"
                           VerticalAlignment="Center"
                           PlaceholderForeground="{Binding $self.Foreground}"
                           SelectionChanged="Zoom_SelectionChanged"
@@ -471,5 +459,8 @@
             <ContentControl x:Name="DocumentHost" IsVisible="False"
                             Content="{Binding #SubTabControl.SelectedContent}"/>
         </Grid>
+
+        <!-- Row 3: below the surface, so that nothing above it moves when the line comes or goes. -->
+        <controls:StatusLine x:Name="LongStatus" Grid.Row="3" Grid.ColumnSpan="2"/>
     </Grid>
 </UserControl>

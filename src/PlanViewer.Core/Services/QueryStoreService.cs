@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient;
@@ -116,8 +117,6 @@ FROM sys.database_query_store_options;";
     {
         var (sql, parameters) = BuildTopPlansSql(topN, orderBy, hoursBack, filter, startUtc, endUtc);
 
-        var plans = new List<QueryStorePlan>();
-
         await using var conn = new SqlConnection(connectionString);
         await conn.OpenAsync(ct);
         await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 120 };
@@ -125,11 +124,20 @@ FROM sys.database_query_store_options;";
             cmd.Parameters.Add(p);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
 
+        return await ReadTopPlansAsync(reader, ct);
+    }
+
+    /// <summary>
+    /// The rows of the top-plans batch. A row whose plan XML is NULL stays, with its numbers and an
+    /// empty <see cref="QueryStorePlan.PlanXml"/>: the server has already counted it in the top N.
+    /// </summary>
+    internal static async Task<List<QueryStorePlan>> ReadTopPlansAsync(DbDataReader reader, CancellationToken ct)
+    {
+        var plans = new List<QueryStorePlan>();
+
         while (await reader.ReadAsync(ct))
         {
-            var planXml = reader.IsDBNull(3) ? null : reader.GetString(3);
-            if (string.IsNullOrEmpty(planXml))
-                continue;
+            var planXml = reader.IsDBNull(3) ? "" : reader.GetString(3);
 
             plans.Add(new QueryStorePlan
             {
@@ -247,7 +255,7 @@ FROM sys.database_query_store_options;";
         {
             // Support wildcards (%) like sp_QuickieStore. If no wildcard, exact match.
             var moduleVal = filter.ModuleName.Trim();
-            if (moduleVal.Contains('%'))
+            if (!filter.ModuleNameIsExact && moduleVal.Contains('%'))
             {
                 filterClauses.Add($"AND OBJECT_SCHEMA_NAME({QueryObjectIdSql}) + N'.' + OBJECT_NAME({QueryObjectIdSql}) LIKE @filterModule");
             }
@@ -262,7 +270,18 @@ FROM sys.database_query_store_options;";
 
         var escapeBrackets = filter?.EscapeBrackets ?? false;
         var escapeSuffix = escapeBrackets ? " ESCAPE '\\'" : "";
-        var queryTextPattern = QueryStoreFilter.BuildQueryTextSearchPattern(filter?.QueryTextSearch, escapeBrackets);
+        /* A plain search has every wildcard escaped, whatever the literal mode says. */
+        var isPlainText = filter?.QueryTextSearchIsPlain ?? false;
+        var isExactText = filter?.QueryTextSearchIsExact == true && !string.IsNullOrWhiteSpace(filter.QueryTextSearch);
+        var queryTextPattern = isExactText
+            ? filter!.QueryTextSearch
+            : isPlainText
+            ? QueryStoreFilter.BuildPlainTextSearchPattern(filter?.QueryTextSearch)
+            : QueryStoreFilter.BuildQueryTextSearchPattern(filter?.QueryTextSearch, escapeBrackets);
+        // = pads the shorter side with spaces, so the lengths are compared too.
+        var queryTextMatch = isExactText
+            ? "= @filterQueryText AND DATALENGTH(qsqt.query_sql_text) = DATALENGTH(@filterQueryText)"
+            : $"LIKE @filterQueryText{(isPlainText ? " ESCAPE '\\'" : escapeSuffix)}";
         if (queryTextPattern != null)
         {
             filterClauses.Add($@"AND EXISTS (
@@ -271,7 +290,7 @@ FROM sys.database_query_store_options;";
             JOIN sys.query_store_query_text AS qsqt
                 ON qsqt.query_text_id = qsq.query_text_id
             WHERE qsq.query_id = p.query_id
-            AND qsqt.query_sql_text LIKE @filterQueryText{escapeSuffix})");
+            AND qsqt.query_sql_text {queryTextMatch})");
             parameters.Add(new SqlParameter("@filterQueryText", queryTextPattern));
         }
         var queryTextNotPattern = QueryStoreFilter.BuildQueryTextSearchPattern(filter?.QueryTextSearchNot, escapeBrackets);
@@ -301,6 +320,10 @@ FROM sys.database_query_store_options;";
             filterClauses.Add("AND ps.total_cpu_us >= (@minCpuMs * 1000e0 * ps.total_executions)");
             parameters.Add(new SqlParameter("@minCpuMs", filter.MinCpuMs.Value));
         }
+        /* The same arithmetic as the grid, so the server and the column filter agree on every row. */
+        AddNumberFilter(filterClauses, parameters, filter?.Executions, "ps.total_executions", "executions", "AND ");
+        AddNumberFilter(filterClauses, parameters, filter?.AvgCpuMs, "ps.total_cpu_us / NULLIF(ps.total_executions, 0) / 1000e0", "avgCpuMs", "AND ");
+        AddNumberFilter(filterClauses, parameters, filter?.AvgDurationMs, "ps.total_duration_us / NULLIF(ps.total_executions, 0) / 1000e0", "avgDurationMs", "AND ");
         if (filter?.IncludeQueryIds is { Length: > 0 })
         {
             var paramNames = filter.IncludeQueryIds
@@ -713,7 +736,7 @@ ORDER BY rsi.start_time, p.query_plan_hash;";
                 TotalPhysicalReads = reader.GetDouble(5),
                 TotalMemory = reader.GetDouble(6),
                 TotalExecutions = reader.GetInt64(7),
-                IntervalMinutes = reader.IsDBNull(8) ? null : reader.GetInt32(8),
+                BucketMinutes = reader.IsDBNull(8) ? null : reader.GetInt32(8),
             });
         }
 
@@ -721,6 +744,23 @@ ORDER BY rsi.start_time, p.query_plan_hash;";
         rows.Reverse();
         return rows;
     }
+
+    /// <summary>
+    /// The bucket_minutes of an hourly bucket, for the queries that group by the hour an interval
+    /// started in: the time from the start of that hour to where the last of its intervals ends.
+    /// A change of INTERVAL_LENGTH_MINUTES moves the end of the open interval to the next boundary
+    /// of the new length, so one hour can hold short intervals and then a daily one (#989). Only
+    /// the daily one reaches past the hour: the shortest length would call that hour hourly, and
+    /// the daily one's own length would end it too early when it started part way through.
+    /// <para>SQL Server starts an interval on the grid of the length set then, so a daily one ends
+    /// within a day of the hour it started in. One that started off that grid would reach further,
+    /// and counts as a day.</para>
+    /// </summary>
+    internal const string BucketMinutes =
+        "MAX(CASE WHEN " + MinutesFromHour + " > 1440 THEN 1440 ELSE " + MinutesFromHour + " END)";
+
+    private const string MinutesFromHour =
+        "DATEDIFF(MINUTE, DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0), rsi.end_time)";
 
     /// <summary>
     /// The slicer's hourly buckets. An interval that was open when the range began is in, under
@@ -739,7 +779,7 @@ SELECT
     SUM(rs.avg_physical_io_reads * rs.count_executions) AS total_physical_reads,
     SUM(rs.avg_query_max_used_memory * rs.count_executions) * 8.0 / 1024.0 AS total_memory_mb,
     SUM(rs.count_executions) AS total_executions,
-    MIN(DATEDIFF(MINUTE, rsi.start_time, rsi.end_time)) AS interval_minutes
+    " + BucketMinutes + @" AS bucket_minutes
 FROM sys.query_store_runtime_stats rs
 JOIN sys.query_store_runtime_stats_interval rsi
     ON rs.runtime_stats_interval_id = rsi.runtime_stats_interval_id

@@ -49,13 +49,16 @@ public partial class QueryStoreGridControl : UserControl
         MinDurBox.Value = minDurationMs;
         /* A promoted column filter goes with its threshold: once the box is empty, or says another
            number, it would hide rows nothing on screen explains. */
-        DropPromotedColumnFilterUnless("Executions", minExecutions);
-        DropPromotedColumnFilterUnless("AvgCpu", minCpuMs);
-        DropPromotedColumnFilterUnless("AvgDuration", minDurationMs);
-        _serverFilterState.SetMinExecutions(minExecutions);
-        _serverFilterState.SetMinCpuMs(minCpuMs);
-        _serverFilterState.SetMinDurationMs(minDurationMs);
-        _serverFilterState.SetQueryTextSearch(TextSearchBox.Text);
+        if (!KeepsPromotedColumnFilter("Executions", minExecutions))
+            _serverFilterState.SetMinExecutions(minExecutions);
+        if (!KeepsPromotedColumnFilter("AvgCpu", minCpuMs))
+            _serverFilterState.SetMinCpuMs(minCpuMs);
+        if (!KeepsPromotedColumnFilter("AvgDuration", minDurationMs))
+            _serverFilterState.SetMinDurationMs(minDurationMs);
+        /* The box shows a "Search server" value as it was typed. Left unchanged, it is still that
+           search, with no wildcards in it. Anything else in the box is read as a pattern. */
+        if ((TextSearchBox.Text ?? "").Trim() != (_serverFilterState.QueryTextSearch ?? "").Trim())
+            _serverFilterState.SetQueryTextSearch(TextSearchBox.Text);
         _serverFilterState.SetQueryTextSearchNot(TextExcludeBox.Text);
         _serverFilterState.SetEscapeBrackets(EscapeBracketsBox.IsChecked == true);
         _serverFilterState.SetIncludeQueryIds(includeQueryIds);
@@ -125,15 +128,25 @@ public partial class QueryStoreGridControl : UserControl
             DropPromotedColumnFilter(columnId);
     }
 
-    /// <summary>Drops the column filter promoted on this column unless the box still holds the
-    /// threshold it was promoted as ("&gt; 0.5" is a box saying 0).</summary>
-    private void DropPromotedColumnFilterUnless(string columnId, long? boxValue)
+    /// <summary>Whether the box still holds what the promotion on this column left in it, so the exact
+    /// condition stays. Otherwise the promoted column filter goes, and the box is what counts.</summary>
+    private bool KeepsPromotedColumnFilter(string columnId, long? boxValue)
     {
-        if (_promotedColumnFilters.TryGetValue(columnId, out var promoted)
-            && !(double.TryParse(promoted.Value, out var typed)
-                 && boxValue == QueryStoreServerFilterState.FloorThreshold(typed)))
-            DropPromotedColumnFilter(columnId);
+        if (!_promotedColumnFilters.TryGetValue(columnId, out var promoted))
+            return false;
+        if (ColumnFilterValue.TryReadNumber(promoted.Value, out var typed)
+            && boxValue == BoxValueFor(promoted.Operator, typed))
+            return true;
+        DropPromotedColumnFilter(columnId);
+        return false;
     }
+
+    /// <summary>What a "Min" box shows for a promoted condition: the whole number under a lower limit
+    /// ("&gt; 0.5" is 0), and nothing for the conditions that are no minimum.</summary>
+    private static long? BoxValueFor(FilterOperator op, double value) =>
+        op is FilterOperator.GreaterThan or FilterOperator.GreaterThanOrEqual
+            ? QueryStoreServerFilterState.FloorThreshold(value)
+            : null;
 
     /// <summary>Reprojects the active criteria to chips and shows the strip only when at least one is active.</summary>
     private void RebuildChips()
@@ -160,12 +173,18 @@ public partial class QueryStoreGridControl : UserControl
         AppSettingsService.Save(s);
     }
 
+    private static void SetMinBox(NumericUpDown box, long? value)
+    {
+        box.Value = value;
+        NumberBoxInput.TakeDownNote(box);
+    }
+
     /// <summary>Resets every input in the server-filter panel to its empty state.</summary>
     private void ResetServerFilterPanelInputs()
     {
-        MinExecBox.Value = null;
-        MinCpuBox.Value = null;
-        MinDurBox.Value = null;
+        SetMinBox(MinExecBox, null);
+        SetMinBox(MinCpuBox, null);
+        SetMinBox(MinDurBox, null);
         TextSearchBox.Text = "";
         TextExcludeBox.Text = "";
         EscapeBracketsBox.IsChecked = false;
@@ -180,9 +199,9 @@ public partial class QueryStoreGridControl : UserControl
     {
         switch (kind)
         {
-            case ServerFilterKind.MinExecutions: MinExecBox.Value = null; break;
-            case ServerFilterKind.MinCpuMs: MinCpuBox.Value = null; break;
-            case ServerFilterKind.MinDurationMs: MinDurBox.Value = null; break;
+            case ServerFilterKind.MinExecutions: SetMinBox(MinExecBox, null); break;
+            case ServerFilterKind.MinCpuMs: SetMinBox(MinCpuBox, null); break;
+            case ServerFilterKind.MinDurationMs: SetMinBox(MinDurBox, null); break;
             case ServerFilterKind.QueryTextSearch: TextSearchBox.Text = ""; break;
             case ServerFilterKind.QueryTextSearchNot: TextExcludeBox.Text = ""; break;
             case ServerFilterKind.IncludeQueryIds: IncludeQueryIdsBox.Text = ""; break;
@@ -229,30 +248,30 @@ public partial class QueryStoreGridControl : UserControl
 
         switch (kind)
         {
-            // Numeric thresholds: only > / >=. Floor to long so promoted rows always qualify.
+            // Numbers: every comparison, sent as it was typed.
             case ServerFilterKind.MinExecutions:
             case ServerFilterKind.MinCpuMs:
             case ServerFilterKind.MinDurationMs:
-                if (state.Operator is not (FilterOperator.GreaterThan or FilterOperator.GreaterThanOrEqual))
+                if (!ColumnFilterValue.IsComparison(state.Operator))
                 {
                     StatusText.Text = incompatibleMessage;
                     return;
                 }
-                if (!double.TryParse(state.Value, out var value))
+                if (!ColumnFilterValue.TryReadNumber(state.Value, out var value))
                     return;
-                var threshold = QueryStoreServerFilterState.FloorThreshold(value);
-                /* The panel box carries the same whole number as the chip. Left as it was, an
-                   "Apply & Fetch" afterwards read the stale box and dropped the promoted threshold. */
+                // The number formats of the three cells (see QueryStoreRow).
+                var condition = ColumnFilterValue.ToServerFilter(state.Operator, value,
+                    n => kind == ServerFilterKind.MinExecutions ? n.ToString("N0") : QueryStoreMetricFormat.FormatCell(n, 1));
+                /* The box shows what it can of the condition. While it is unchanged, "Apply & Fetch"
+                   keeps the exact one. */
+                var box = BoxValueFor(state.Operator, value);
                 switch (kind)
                 {
-                    case ServerFilterKind.MinExecutions: _serverFilterState.SetMinExecutions(threshold); MinExecBox.Value = threshold; break;
-                    case ServerFilterKind.MinCpuMs: _serverFilterState.SetMinCpuMs(threshold); MinCpuBox.Value = threshold; break;
-                    case ServerFilterKind.MinDurationMs: _serverFilterState.SetMinDurationMs(threshold); MinDurBox.Value = threshold; break;
+                    case ServerFilterKind.MinExecutions: _serverFilterState.SetExecutions(condition); SetMinBox(MinExecBox, box); break;
+                    case ServerFilterKind.MinCpuMs: _serverFilterState.SetAvgCpuMs(condition); SetMinBox(MinCpuBox, box); break;
+                    case ServerFilterKind.MinDurationMs: _serverFilterState.SetAvgDurationMs(condition); SetMinBox(MinDurBox, box); break;
                 }
-                /* The server only takes a whole-number ">=" threshold, so what was typed ("> 0.5",
-                   "> 5") is wider than what it sends: "> 0.5" floors to 0, which clears the
-                   criterion and fetched everything with no chip. Keep the typed filter on the grid as
-                   well: the fetch below applies it to the rows the server sends back. */
+                // The filter also stays on the column, whose button shows it. The chip takes both off.
                 _activeFilters[columnId] = state;
                 _promotedColumnFilters[columnId] = state;
                 UpdateFilterButtonStyles();
@@ -270,6 +289,7 @@ public partial class QueryStoreGridControl : UserControl
                     return;
                 if (kind == ServerFilterKind.QueryId) _serverFilterState.SetQueryId(id);
                 else _serverFilterState.SetPlanId(id);
+                DropColumnFilterReplacedBySearch(columnId);
                 break;
 
             // Hashes, module, and query text: equality or contains.
@@ -299,10 +319,14 @@ public partial class QueryStoreGridControl : UserControl
                         else _serverFilterState.SetQueryPlanHash(hash);
                         break;
                     case ServerFilterKind.Module:
-                        _serverFilterState.SetModule(ModuleSearchValue(state));
+                        if (state.Operator == FilterOperator.Equals)
+                            _serverFilterState.SetExactModule(ModuleSearchValue(state));
+                        else
+                            _serverFilterState.SetModule(ModuleSearchValue(state));
                         break;
-                    case ServerFilterKind.QueryTextSearch: _serverFilterState.SetQueryTextSearch(state.Value); break;
+                    case ServerFilterKind.QueryTextSearch: SetColumnTextSearch(state); break;
                 }
+                DropColumnFilterReplacedBySearch(columnId);
                 break;
 
             default:
@@ -314,24 +338,55 @@ public partial class QueryStoreGridControl : UserControl
     }
 
     /// <summary>
-    /// What the server gets for a module search. The server matches a module name exactly unless the
-    /// value holds a %, so "Contains" has to send the value wrapped in % (and no schema default: a
+    /// A column filter sent to the server as an id, hash, module or text search replaces the filter on
+    /// that column. The one applied earlier held another value, and hid the rows the search returned.
+    /// </summary>
+    private void DropColumnFilterReplacedBySearch(string columnId)
+    {
+        if (_activeFilters.Remove(columnId))
+            UpdateFilterButtonStyles();
+    }
+
+    /// <summary>
+    /// Commits a query text search from "Search by" or "Search server". The search lives in
+    /// <see cref="_serverFilterState"/> and the panel's box shows it, so a later "Apply &amp; Fetch"
+    /// sends it again. "Search by" text is a LIKE pattern.
+    /// </summary>
+    private void SetTextSearch(string text)
+    {
+        _serverFilterState.SetQueryTextSearch(text);
+        TextSearchBox.Text = _serverFilterState.QueryTextSearch ?? "";
+    }
+
+    /// <summary>
+    /// Commits a query text column filter the same way. Its value matched the grid with no wildcards,
+    /// anywhere in the text or as the whole of it, and the server matches it like that.
+    /// </summary>
+    private void SetColumnTextSearch(ColumnFilterState state)
+    {
+        if (state.Operator == FilterOperator.Equals)
+            _serverFilterState.SetExactQueryTextSearch(state.Value);
+        else
+            _serverFilterState.SetPlainQueryTextSearch(state.Value);
+        TextSearchBox.Text = _serverFilterState.QueryTextSearch ?? "";
+    }
+
+    /// <summary>
+    /// What the server gets for a module search. "Contains" has to send the value wrapped in % (and no schema default: a
     /// "dbo." in front turned a contains into a match on one schema). "Equals" keeps the dbo default
     /// the toolbar search uses.
     ///
-    /// <para>The server matches with LIKE (no ESCAPE clause) once the value holds a %, and in LIKE an
-    /// underscore stands for any one character and an opening square bracket starts a character set,
-    /// so "my_proc" also found "myXproc". In the Contains path both are wrapped in square brackets,
-    /// which makes each one match only itself. The bracket goes first: the underscore's own brackets
-    /// must not be escaped again. A % the user typed stays a wildcard.</para>
+    /// <para>"Contains" is a LIKE with no ESCAPE clause, and the grid matched its value with no
+    /// wildcards. Square brackets around [, _ and % make each one match only itself. The bracket goes
+    /// first: the brackets of the other two must not be escaped again.</para>
     /// </summary>
     internal static string ModuleSearchValue(ColumnFilterState state)
     {
         var value = state.Value.Trim();
         if (state.Operator == FilterOperator.Contains)
         {
-            value = value.Replace("[", "[[]").Replace("_", "[_]");
-            return value.Contains('%') ? value : $"%{value}%";
+            value = value.Replace("[", "[[]").Replace("_", "[_]").Replace("%", "[%]");
+            return $"%{value}%";
         }
         return value.Contains('.') ? value : $"dbo.{value}";
     }

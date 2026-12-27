@@ -55,6 +55,9 @@ public partial class QueryStoreHistoryControl : UserControl
 	internal Func<string, bool, System.Threading.Tasks.Task<QueryStorePlan?>>? PlanFetcher { get; set; }
 	/// <summary>Test seam: stands in for the history fetch, so a test can hold a load open.</summary>
 	internal Func<CancellationToken, System.Threading.Tasks.Task<List<QueryStoreHistoryRow>>>? HistoryFetcher { get; set; }
+
+	/// <summary>Takes the server's place for a fetch of a range. A test sets it to see the range.</summary>
+	internal Func<DateTime, DateTime, CancellationToken, System.Threading.Tasks.Task<List<QueryStoreHistoryRow>>>? RangeFetcher { get; set; }
 	private List<QueryStoreHistoryRow> _historyData = new();
 	private readonly List<(ScottPlot.Plottables.Scatter Scatter, string Label, string PlanHash)> _scatters = new();
 
@@ -102,13 +105,8 @@ public partial class QueryStoreHistoryControl : UserControl
 	private string? _highlightedPlanHash;
 	private ScottPlot.Plottables.HorizontalLine? _avgLine;
 
-	// Active button highlight brush
-	private static readonly SolidColorBrush ActiveButtonBg = new(Avalonia.Media.Color.FromRgb(0x4F, 0xC3, 0xF7));
-	private static readonly SolidColorBrush ActiveButtonFg = new(Avalonia.Media.Color.FromRgb(0x11, 0x12, 0x17));
-	private static readonly SolidColorBrush InactiveButtonFg = new(Avalonia.Media.Color.FromRgb(0x9D, 0xA5, 0xB4));
-
 	// Validated colorblind-safe categorical ramp (dark surface), in fixed CVD
-	// order — shared with the Multi QS Overview database palette so the two
+	// order — shared with the Query Store Overview database palette so the two
 	// Query Store views read as one system.
 	private static readonly ScottPlot.Color[] PlanColors =
 	{
@@ -190,6 +188,7 @@ public partial class QueryStoreHistoryControl : UserControl
 		_slicerEndUtc = slicerEndUtc;
 		_maxHoursBack = slicerDaysBack * 24;
 		InitializeComponent();
+		LongStatus.Follow(StatusText, StatusSlot, () => Helpers.FocusReturn.FocusWhole(this));
 
 		Helpers.DataGridBehaviors.Attach(HistoryDataGrid);
 		Helpers.DataGridBehaviors.AttachCopyGuard(HistoryDataGrid,
@@ -215,7 +214,7 @@ public partial class QueryStoreHistoryControl : UserControl
 
 		// Default to range period mode when slicer range is available
 		_useFullHistory = !(_slicerStartUtc.HasValue && _slicerEndUtc.HasValue);
-		UpdateRangeButtons();
+		ShowChosenRange();
 
 		// Build hover tooltip
 		_tooltipText = new TextBlock
@@ -252,7 +251,7 @@ public partial class QueryStoreHistoryControl : UserControl
 		BuildContextMenu();
 
 		/* A load cancelled by a detach is remembered, so coming back reloads it: the rows on screen
-		   may belong to the other range button, and "no data yet" alone would not catch that. */
+		   may belong to the other range, and "no data yet" alone would not catch that. */
 		AttachedToVisualTree += async (_, _) =>
 		{
 			var reload = _reloadOnAttach;
@@ -336,37 +335,32 @@ public partial class QueryStoreHistoryControl : UserControl
 		HistoryChart.Plot.Axes.Left.TickLabelStyle.ForeColor = text;
 	}
 
-	private void UpdateRangeButtons()
+	/// <summary>
+	/// Selects the segment of the range in <see cref="_useFullHistory"/>. The field is set first,
+	/// so this starts no load.
+	/// </summary>
+	private void ShowChosenRange()
 	{
-		if (_useFullHistory)
-		{
-			FullHistoryButton.Background = ActiveButtonBg;
-			FullHistoryButton.Foreground = ActiveButtonFg;
-			RangePeriodButton.Background = Brushes.Transparent;
-			RangePeriodButton.Foreground = InactiveButtonFg;
-		}
-		else
-		{
-			RangePeriodButton.Background = ActiveButtonBg;
-			RangePeriodButton.Foreground = ActiveButtonFg;
-			FullHistoryButton.Background = Brushes.Transparent;
-			FullHistoryButton.Foreground = InactiveButtonFg;
-		}
+		FullHistoryButton.IsChecked = _useFullHistory;
+		RangePeriodButton.IsChecked = !_useFullHistory;
 	}
 
-	private async void RangePeriod_Click(object? sender, RoutedEventArgs e)
+	/// <summary>
+	/// Loads the range the user chose. A click, a key and a screen reader all arrive here; a segment
+	/// the control selected itself matches the field already and does nothing.
+	/// </summary>
+	private async void Range_IsCheckedChanged(object? sender, RoutedEventArgs e)
 	{
-		if (!_useFullHistory) return;
-		_useFullHistory = false;
-		UpdateRangeButtons();
-		await LoadHistoryAsync();
-	}
+		if (sender is not RadioButton { IsChecked: true } chosen)
+			return;
+		var full = ReferenceEquals(chosen, FullHistoryButton);
+		if (full == _useFullHistory)
+			return;
+		_useFullHistory = full;
 
-	private async void FullHistory_Click(object? sender, RoutedEventArgs e)
-	{
-		if (_useFullHistory) return;
-		_useFullHistory = true;
-		UpdateRangeButtons();
+		// The pair is still changing here. The load starts after it, so that a load which fails at
+		// once can put the choice back.
+		await System.Threading.Tasks.Task.Yield();
 		await LoadHistoryAsync();
 	}
 
@@ -391,7 +385,7 @@ public partial class QueryStoreHistoryControl : UserControl
 		string.Join("\t",
 			row.QueryPlanHash,
 			row.IntervalStartLocal,
-			row.CountExecutions,
+			row.CountExecutionsDisplay,
 			row.AvgDurationMsDisplay,
 			row.AvgCpuMsDisplay,
 			row.AvgLogicalReadsDisplay,

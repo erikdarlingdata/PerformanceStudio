@@ -76,17 +76,20 @@ internal static class PlanXml
     /// U+00FF (ASCII and accented Latin letters) as UTF-16 writes them: every second byte is
     /// zero and the others are not, in either byte order. The encoding writes no byte order
     /// mark, so a file saved with it stays as it came.
-    /// The .sql readers and the plan readers all ask here.
+    /// The .sql readers and the plan readers all ask here, and only those first bytes count, so
+    /// the same file gets the same answer from both: a copy cut off after an odd byte is
+    /// still UTF-16 (#933).
     /// </summary>
     /// <param name="bytes">The whole file, or at least its first 256 bytes.</param>
     internal static System.Text.UnicodeEncoding? UnmarkedUtf16(ReadOnlySpan<byte> bytes)
     {
-        if (bytes.Length < 2 || bytes.Length % 2 != 0)
+        var start = bytes[..(Math.Min(bytes.Length, Utf16SniffBytes) & ~1)];
+        if (start.Length < 2)
             return null;
 
         var littleEndian = true;
         var bigEndian = true;
-        for (var i = 0; i < Math.Min(bytes.Length, Utf16SniffBytes); i += 2)
+        for (var i = 0; i < start.Length; i += 2)
         {
             littleEndian &= bytes[i] != 0 && bytes[i + 1] == 0;
             bigEndian &= bytes[i] == 0 && bytes[i + 1] != 0;
@@ -99,17 +102,85 @@ internal static class PlanXml
     }
 
     /// <summary>
-    /// A reader over a seekable stream of plan bytes, which it closes: the encoding a byte order
-    /// mark declares, else UTF-16 by <see cref="UnmarkedUtf16"/>, else UTF-8.
+    /// The one reader for the bytes of a plan: the encoding a byte order mark declares, else UTF-16
+    /// by <see cref="UnmarkedUtf16"/>, else UTF-8, and nothing for the odd last byte of a UTF-16
+    /// plan. The desktop app, the CLI, the MCP server, the REPL and the web page all read this way.
     /// </summary>
-    private static StreamReader PlanReader(Stream input)
+    /// <param name="input">The plan's bytes, seekable and at its start.</param>
+    /// <param name="through">A stream over <paramref name="input"/> to read through, such as one
+    /// that hashes the bytes. The encoding is still found in <paramref name="input"/>.</param>
+    /// <param name="leaveOpen">Whether closing the reader leaves the stream open.</param>
+    internal static TextReader PlanReader(Stream input, Stream? through = null, bool leaveOpen = false)
     {
         Span<byte> start = stackalloc byte[Utf16SniffBytes];
         var read = input.ReadAtLeast(start, start.Length, throwOnEndOfStream: false);
+        start = start[..read];
         input.Position = 0;
 
-        System.Text.Encoding encoding = UnmarkedUtf16(start[..read]) ?? System.Text.Encoding.UTF8;
-        return new StreamReader(input, encoding, detectEncodingFromByteOrderMarks: true);
+        var unmarked = UnmarkedUtf16(start);
+        var utf16 = unmarked != null
+            || start.StartsWith(System.Text.Encoding.Unicode.Preamble)
+            || start.StartsWith(System.Text.Encoding.BigEndianUnicode.Preamble);
+
+        var reader = new StreamReader(
+            through ?? input,
+            (System.Text.Encoding?)unmarked ?? System.Text.Encoding.UTF8,
+            detectEncodingFromByteOrderMarks: true,
+            bufferSize: 64 * 1024,
+            leaveOpen: leaveOpen);
+
+        return utf16 && input.Length % 2 == 1 ? new WithoutDanglingByteReader(reader) : reader;
+    }
+
+    /// <summary>
+    /// A StreamReader reads the odd last byte of a UTF-16 file as one U+FFFD. This reader leaves it
+    /// out, so a plan cut off there still parses, and reads the same as a query does (SqlFileText
+    /// does the same for a .sql file).
+    /// </summary>
+    private sealed class WithoutDanglingByteReader(StreamReader inner) : TextReader
+    {
+        private int? _next;
+
+        public override int Peek() => _next ??= Following();
+
+        public override int Read()
+        {
+            var current = Peek();
+            if (current >= 0)
+                _next = null;
+            return current;
+        }
+
+        public override int Read(char[] buffer, int index, int count) => Read(buffer.AsSpan(index, count));
+
+        public override int Read(Span<char> buffer)
+        {
+            var count = 0;
+            while (count < buffer.Length && Read() is var next && next >= 0)
+                buffer[count++] = (char)next;
+            return count;
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<char> buffer, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return new ValueTask<int>(Read(buffer.Span));
+        }
+
+        /* Peek answers -1 only at the end of the stream: .NET reads on after a short read (.NET Framework
+           did not), so a U+FFFD that the text holds is not taken for the odd byte. */
+        private int Following()
+        {
+            var next = inner.Read();
+            return next == '\uFFFD' && inner.Peek() < 0 ? -1 : next;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+                inner.Dispose();
+            base.Dispose(disposing);
+        }
     }
 
     /// <summary>

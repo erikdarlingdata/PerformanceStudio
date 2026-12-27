@@ -108,7 +108,7 @@ public class ServerUtcOffsetPerConnectionTests
 
             var leafOnBerlin = new QueryStoreRow(plan, berlin);
             var leafOnNewYork = new QueryStoreRow(plan, newYork);
-            var groupOnNewYork = new QueryStoreRow(plan, 0, "0x1", new List<QueryStoreRow> { leafOnNewYork }, newYork);
+            var groupOnNewYork = new QueryStoreRow(plan, 0, new List<QueryStoreRow> { leafOnNewYork }, newYork);
 
             Assert.Equal("2026-09-28 14:00", leafOnBerlin.LastExecutedLocal);
             Assert.Equal("2026-09-28 07:00", leafOnNewYork.LastExecutedLocal);

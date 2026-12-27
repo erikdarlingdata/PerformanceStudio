@@ -202,27 +202,28 @@ public class DdlScripterTests
     }
 
     [Theory]
-    [InlineData("SELECT * FROM [odd].[a]]b.c];", "[odd].[a]]b.c]")]
-    [InlineData("SELECT * FROM other..Users;", "[other]..[Users]")]
-    [InlineData("SELECT * FROM other.dbo.Users;", "[other].[dbo].[Users]")]
-    [InlineData("SELECT * FROM Users;", "[Users]")]
-    public void QueryEditorName_KeepsItsParts(string sql, string expected)
+    // A schema other than dbo has a "Needs" line above the statement. Nothing else comes first.
+    [InlineData("SELECT * FROM [odd].[a]]b.c];", "[odd].[a]]b.c]", "-- Needs: schema odd\n")]
+    [InlineData("SELECT * FROM other..Users;", "[other]..[Users]", "")]
+    [InlineData("SELECT * FROM other.dbo.Users;", "[other].[dbo].[Users]", "")]
+    [InlineData("SELECT * FROM Users;", "[Users]", "")]
+    public void QueryEditorName_KeepsItsParts(string sql, string expected, string above)
     {
         var resolved = SqlObjectResolver.Resolve(sql, sql.Length - 3)!;
 
         var script = Table(resolved.ScriptName);
 
-        Assert.StartsWith("CREATE TABLE " + expected + System.Environment.NewLine, script);
+        Assert.StartsWith(above + "CREATE TABLE " + expected + "\n", script.ReplaceLineEndings("\n"));
     }
 
     [Fact]
     public void PlanName_WithADotAndABracketInIt_StaysOnePart()
     {
-        var name = SchemaQueryService.TableNameFromPlan("dbo", "dbo.a.b]c");
+        var name = SchemaQueryService.TableNameFromPlan("d]b", "dbo", "dbo.a.b]c");
 
         var sql = DdlScripter.FormatIndexes(name, new[] { Index("IX", "NONCLUSTERED", "[A]") });
 
-        Assert.Contains("ON [dbo].[a.b]]c]", sql);
+        Assert.Contains("ON [d]]b].[dbo].[a.b]]c]", sql);
     }
 
     private static IndexInfo Special(
@@ -320,7 +321,7 @@ public class DdlScripterTests
     [InlineData("XML", 2, "-- ix is a selective XML index. This script does not create it.")]
     [InlineData("VECTOR", null, "-- ix is a VECTOR index. This script does not create it.")]
     // Details not read: a secondary XML index with no primary name or type, a spatial and a hash index.
-    [InlineData("XML", 1, "-- ix is a XML index. This script does not create it.")]
+    [InlineData("XML", 1, "-- ix is an XML index. This script does not create it.")]
     [InlineData("SPATIAL", null, "-- ix is a SPATIAL index. This script does not create it.")]
     [InlineData("NONCLUSTERED HASH", null, "-- ix is a NONCLUSTERED HASH index. This script does not create it.")]
     public void FormatIndexes_IndexItCannotScript_IsNamedAndNotCreated(string type, int? xmlType, string expected)

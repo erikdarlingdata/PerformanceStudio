@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
@@ -25,14 +26,8 @@ internal static partial class AdviceContentBuilder
 
     private static List<Finding> CollectFindings(StatementResult stmt)
     {
-        /* Same suppression the report applies: the generic "Memory Grant" warning is noise once a
-           specific one has named the grant, and a card showing it while the pasted text does not
-           would make the two views disagree about how many findings there are. */
-        var hasDetailedMemoryGrant = stmt.Warnings.Any(w =>
-            w.Type == "Excessive Memory Grant" || w.Type == "Large Memory Grant");
-
-        var findings = stmt.Warnings
-            .Where(w => !(w.Type == "Memory Grant" && hasDetailedMemoryGrant))
+        // The text report lists the same ones, so the two views agree on how many findings there are.
+        var findings = stmt.WarningsToList()
             .Select(w => new Finding(w, w.Operator))
             .ToList();
 
@@ -79,7 +74,7 @@ internal static partial class AdviceContentBuilder
         if (!string.IsNullOrWhiteSpace(stmt.StatementText))
             body.Children.Add(SqlBlock(stmt.StatementText));
 
-        var triage = CreateTriageSummaryCard(stmt, includeMemoryGrant: false);
+        var triage = CreateTriageSummaryCard(stmt);
         if (triage != null)
             body.Children.Add(triage);
 
@@ -87,7 +82,7 @@ internal static partial class AdviceContentBuilder
 
         if (findings.Count > 0)
         {
-            body.Children.Add(SectionLabel(Plural(findings.Count, "finding")));
+            body.Children.Add(SectionLabel("Findings"));
             foreach (var finding in findings)
                 body.Children.Add(FindingRow(finding));
         }
@@ -130,8 +125,7 @@ internal static partial class AdviceContentBuilder
     }
 
     /// <summary>
-    /// The two facts with nowhere better to live: why the statement went serial, and the grant
-    /// when the triage band did not already take it.
+    /// The two facts with nowhere better to live: why the statement went serial, and the grant.
     /// </summary>
     private static void AddDetailLines(StackPanel body, StatementResult stmt, AnalysisResult analysis)
     {
@@ -141,11 +135,12 @@ internal static partial class AdviceContentBuilder
         if (stmt.MemoryGrant is { GrantedKB: > 0 } grant)
         {
             var usedPct = (double)grant.MaxUsedKB / grant.GrantedKB * 100;
-            var context = analysis.ServerContext?.MaxServerMemoryMB > 0
-                ? $", {grant.GrantedKB / 1024.0 / analysis.ServerContext.MaxServerMemoryMB * 100:N1}% of max server memory"
-                : "";
-            /* The grant in full, coloured by the same utilisation verdict the triage band gives
-               it — which is why the band is told to leave it alone: one grant, said once. */
+            var share = analysis.ServerContext is { } server
+                ? MetricFormatter.FormatGrantShare(
+                    grant.GrantedKB, server.MaxServerMemoryMB ?? 0, server.PhysicalMemoryMB, server.IsAzure)
+                : null;
+            var context = share == null ? "" : $", {share}";
+            /* The grant in full, coloured by its utilisation. */
             body.Children.Add(DetailLine(
                 "Memory grant: ",
                 $"{TextFormatter.FormatMemoryGrantKB(grant.GrantedKB)} granted, "
@@ -187,7 +182,7 @@ internal static partial class AdviceContentBuilder
     /// No icons — the chip already carries the severity in colour and in a word, and a glyph in
     /// front of it would be a third encoding of the same fact.
     /// </summary>
-    private static Border FindingRow(Finding finding)
+    private static StackPanel FindingRow(Finding finding)
     {
         var w = finding.Warning;
         var brush = SeverityBrush(w.Severity);
@@ -219,19 +214,20 @@ internal static partial class AdviceContentBuilder
                 : $"suppressed: {w.SuppressionReason}");
         if (MetricFormatter.ShowsBenefit(w.MaxBenefitPercent))
             tags.Add($"up to {FormatBenefit(w.MaxBenefitPercent!.Value)}% benefit");
-        if (tags.Count > 0)
+        foreach (var tag in tags)
         {
             head.Children.Add(new SelectableTextBlock
             {
-                Text = string.Join("  ·  ", tags),
+                Text = tag,
                 FontSize = 11,
                 Foreground = QuietTextBrush,
                 TextWrapping = TextWrapping.Wrap,
-                Margin = new Avalonia.Thickness(0, 0, 0, 4)
+                Margin = new Avalonia.Thickness(0, 0, 12, 4)
             });
         }
 
-        var panel = new StackPanel();
+        /* The space above is what keeps one finding apart from the next. */
+        var panel = new StackPanel { Margin = new Avalonia.Thickness(0, 12, 0, 0) };
         panel.Children.Add(head);
 
         if (!string.IsNullOrWhiteSpace(w.Message))
@@ -251,14 +247,7 @@ internal static partial class AdviceContentBuilder
             panel.Children.Add(fix);
         }
 
-        return new Border
-        {
-            BorderBrush = brush,
-            BorderThickness = new Avalonia.Thickness(2, 0, 0, 0),
-            Padding = new Avalonia.Thickness(8, 2, 0, 2),
-            Margin = new Avalonia.Thickness(0, 6, 0, 0),
-            Child = panel
-        };
+        return panel;
     }
 
     /// <summary>
@@ -374,10 +363,24 @@ internal static partial class AdviceContentBuilder
             };
             tb.Inlines!.Add(new Run(p.Name) { Foreground = LabelBrush });
             tb.Inlines.Add(new Run(" " + p.DataType) { Foreground = QuietTextBrush });
-            tb.Inlines.Add(new Run(" = " + (p.CompiledValue ?? "?")) { Foreground = CodeBrush });
+            tb.Inlines.Add(new Run(" = " + p.ValueText) { Foreground = CodeBrush });
             if (p.SniffingIssue)
-                tb.Inlines.Add(new Run("  [SNIFFING]") { Foreground = CriticalBrush, FontWeight = FontWeight.SemiBold });
+                tb.Inlines.Add(new Run(p.SniffingDoubt == null ? "  parameter sniffing" : "  possible sniffing")
+                {
+                    Foreground = CriticalBrush, FontWeight = FontWeight.SemiBold
+                });
             body.Children.Add(tb);
+
+            if (p.SniffingDoubt != null)
+                body.Children.Add(new SelectableTextBlock
+                {
+                    Text = p.SniffingDoubt,
+                    FontFamily = MonoFont,
+                    FontSize = 12,
+                    Foreground = QuietTextBrush,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Avalonia.Thickness(24, 0, 0, 1)
+                });
         }
     }
 
@@ -413,7 +416,6 @@ internal static partial class AdviceContentBuilder
             .ToList();
 
         var totalCpu = stmt.QueryTime?.CpuTimeMs > 0 ? stmt.QueryTime.CpuTimeMs : 0;
-        var totalElapsed = stmt.QueryTime?.ElapsedTimeMs ?? 0;
 
         foreach (var (n, ownCpu, ownElapsed) in top)
         {
@@ -426,10 +428,7 @@ internal static partial class AdviceContentBuilder
                 timeParts.Add($"{ownCpu:N0}ms CPU{pct}");
             }
             if (ownElapsed > 0)
-            {
-                var pct = totalElapsed > 0 ? $" ({ownElapsed * 100.0 / totalElapsed:N0}%)" : "";
-                timeParts.Add($"{ownElapsed:N0}ms elapsed{pct}");
-            }
+                timeParts.Add($"{ownElapsed:N0}ms elapsed{TextFormatter.ElapsedShare(ownElapsed, stmt.QueryTime, CultureInfo.CurrentCulture)}");
 
             var details = new List<string>();
             if (n.ActualRows > 0)
@@ -438,6 +437,14 @@ internal static partial class AdviceContentBuilder
                 details.Add($"{n.ActualLogicalReads:N0} logical reads");
             if (n.ActualPhysicalReads > 0)
                 details.Add($"{n.ActualPhysicalReads:N0} physical reads");
+            if (n.ActualReadAheads > 0)
+                details.Add($"{n.ActualReadAheads:N0} read-ahead reads");
+            if (n.ActualLobLogicalReads > 0)
+                details.Add($"{n.ActualLobLogicalReads:N0} LOB logical reads");
+            if (n.ActualLobPhysicalReads > 0)
+                details.Add($"{n.ActualLobPhysicalReads:N0} LOB physical reads");
+            if (n.ActualLobReadAheads > 0)
+                details.Add($"{n.ActualLobReadAheads:N0} LOB read-ahead reads");
 
             lines.Add((
                 $"  {label} (Node {n.NodeId}):",

@@ -91,22 +91,22 @@ public class QueryStoreViewsIssue822Tests
     }
 
     /// <summary>
-    /// With a daily interval, a selection ends an hour after the start of its last bucket, not at
-    /// the start of the next day. The queries filter by the interval's start, so both take the same.
+    /// With a daily interval, a selection ends with the last day it covers. The queries take the
+    /// intervals that start before it, so the next day is not read.
     /// </summary>
     [Fact]
-    public void ABoxOverDailyBucketsEndsAnHourAfterItsLastBucketStarts()
+    public void ABoxOverDailyBucketsEndsWithItsLastDay()
     {
         HeadlessUi.Run(() =>
         {
             var days = Enumerable.Range(0, 4).Select(d => Bucket(d * 24)).ToList();
-            days.ForEach(b => b.IntervalMinutes = 1440);
+            days.ForEach(b => b.BucketMinutes = 1440);
             using var rig = new Rig(days);
             rig.Click("QF_3"); // moves the handles away from where the box starts
             rig.Drag(0.1 / 4, 1.5 / 4);
 
             AssertNear(Epoch, rig.Slicer.SelectionStart);
-            AssertNear(Epoch.AddHours(25), rig.Slicer.SelectionEnd);
+            AssertNear(Epoch.AddHours(48), rig.Slicer.SelectionEnd);
         });
     }
 
@@ -248,12 +248,12 @@ public class QueryStoreViewsIssue822Tests
             Show(history, Row("0xAAAA", 0)); // full history, the only range without a slicer range
             var loads = CountLoads(history);
 
-            Invoke(history, "RangePeriod_Click", null, new RoutedEventArgs());
+            ChooseRange(history, "RangePeriodButton");
 
             Assert.Equal(1, loads());
             AssertActive(history, "FullHistoryButton", "RangePeriodButton");
 
-            Invoke(history, "RangePeriod_Click", null, new RoutedEventArgs());
+            ChooseRange(history, "RangePeriodButton");
             Assert.Equal(2, loads());
         });
     }
@@ -272,7 +272,7 @@ public class QueryStoreViewsIssue822Tests
                     Invoke(history, "Cancel_Click", null, new RoutedEventArgs());
             };
 
-            Invoke(history, "RangePeriod_Click", null, new RoutedEventArgs());
+            ChooseRange(history, "RangePeriodButton");
 
             Assert.Equal("Cancelled.", status.Text);
             AssertActive(history, "FullHistoryButton", "RangePeriodButton");
@@ -300,7 +300,7 @@ public class QueryStoreViewsIssue822Tests
                         window.Content = null;
                 };
 
-                Invoke(history, "RangePeriod_Click", null, new RoutedEventArgs());
+                ChooseRange(history, "RangePeriodButton");
 
                 AssertActive(history, "RangePeriodButton", "FullHistoryButton");
             }
@@ -892,8 +892,15 @@ public class QueryStoreViewsIssue822Tests
 
     private static void AssertActive(QueryStoreHistoryControl history, string active, string inactive)
     {
-        Assert.NotEqual(Avalonia.Media.Brushes.Transparent, history.FindControl<Button>(active)!.Background);
-        Assert.Equal(Avalonia.Media.Brushes.Transparent, history.FindControl<Button>(inactive)!.Background);
+        Assert.True(history.FindControl<RadioButton>(active)!.IsChecked);
+        Assert.False(history.FindControl<RadioButton>(inactive)!.IsChecked);
+    }
+
+    /// <summary>What the user choosing a range segment does.</summary>
+    private static void ChooseRange(QueryStoreHistoryControl history, string segment)
+    {
+        history.FindControl<RadioButton>(segment)!.IsChecked = true;
+        Dispatcher.UIThread.RunJobs();
     }
 
     private static QueryStoreOverviewControl NewOverview(ServerUtcOffset? offset = null) =>

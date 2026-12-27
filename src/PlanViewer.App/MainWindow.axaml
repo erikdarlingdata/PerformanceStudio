@@ -2,7 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="using:PlanViewer.App.Controls"
         x:Class="PlanViewer.App.MainWindow"
-        Title="Performance Studio — SQL Server Execution Plan Analyzer"
+        Title="Performance Studio"
         Width="1280" Height="800"
         MinWidth="640" MinHeight="480"
         WindowState="Maximized"
@@ -13,13 +13,23 @@
     <DockPanel>
         <!-- Menu Bar -->
         <Menu x:Name="MainMenu" DockPanel.Dock="Top" Background="{DynamicResource BackgroundDarkBrush}">
+            <Menu.Styles>
+                <!-- Right or Left from an open menu onto Settings opens its popup, with nothing in it:
+                     Avalonia opens the next top-level item whatever it holds. The item still counts as
+                     open, so the arrow after it opens the next menu. -->
+                <Style Selector="Menu &gt; MenuItem:empty /template/ Popup#PART_Popup &gt; Border">
+                    <Setter Property="IsVisible" Value="False"/>
+                </Style>
+            </Menu.Styles>
             <MenuItem Header="_File">
                 <MenuItem Header="New _Query" Click="NewQuery_Click"
                           InputGesture="Ctrl+N"/>
                 <MenuItem Header="Open Q_uery..." Click="OpenQuery_Click"
                           InputGesture="Ctrl+Shift+O"/>
-                <MenuItem x:Name="SaveQueryMenuItem" Header="_Save Query..." Click="SaveQuery_Click" IsEnabled="False"
+                <MenuItem x:Name="SaveQueryMenuItem" Header="_Save Query" Click="SaveQuery_Click" IsEnabled="False"
                           InputGesture="Ctrl+S"/>
+                <MenuItem x:Name="SaveQueryAsMenuItem" Header="Save Query _As..." Click="SaveQueryAs_Click" IsEnabled="False"
+                          InputGesture="Ctrl+Shift+S"/>
                 <Separator/>
                 <!-- Named so a test can hold these gestures against the ones the query tab's
                      empty state prints beside the same two actions. -->

@@ -90,17 +90,14 @@ public partial class QueryStoreHistoryControl : UserControl
 		return new ScottPlot.Pixel((float)(pos.X * scaleX), (float)(pos.Y * scaleY));
 	}
 
-	private void HandleSingleClickSelection(Point clickPoint)
+	/// <summary>The dot at a point of the chart, for a click, the menu and the tooltip alike, or null.</summary>
+	private (ScottPlot.DataPoint Point, string PlanHash)? DotAt(Point clickPoint)
 	{
-		if (_scatters.Count == 0) return;
-
 		var pixel = PointToScaledPixel(clickPoint);
 		var mouseCoords = HistoryChart.Plot.GetCoordinates(pixel);
 
 		double bestDist = double.MaxValue;
-		ScottPlot.DataPoint bestPoint = default;
-		string bestPlanHash = "";
-		bool found = false;
+		(ScottPlot.DataPoint Point, string PlanHash)? best = null;
 
 		foreach (var (scatter, _, planHash) in _scatters)
 		{
@@ -114,15 +111,20 @@ public partial class QueryStoreHistoryControl : UserControl
 			if (d < 30 && d < bestDist)
 			{
 				bestDist = d;
-				bestPoint = nearest;
-				bestPlanHash = planHash;
-				found = true;
+				best = (nearest, planHash);
 			}
 		}
 
+		return best;
+	}
+
+	private void HandleSingleClickSelection(Point clickPoint)
+	{
+		if (_scatters.Count == 0) return;
+
 		_selectedRowIndices.Clear();
 
-		if (found)
+		if (DotAt(clickPoint) is var (bestPoint, bestPlanHash))
 		{
 			var clickedTime = DateTime.FromOADate(bestPoint.X);
 			for (int i = 0; i < _historyData.Count; i++)
@@ -208,40 +210,15 @@ public partial class QueryStoreHistoryControl : UserControl
 		try
 		{
 			var pos = e.GetPosition(HistoryChart);
-			var pixel = PointToScaledPixel(pos);
-			var mouseCoords = HistoryChart.Plot.GetCoordinates(pixel);
 
-			double bestDist = double.MaxValue;
-			ScottPlot.DataPoint bestPoint = default;
-			string bestLabel = "";
-			bool found = false;
-
-			foreach (var (scatter, chartLabel, _) in _scatters)
+			if (DotAt(pos) is var (bestPoint, planHash) && _tooltipText != null && _tooltip != null)
 			{
-				var nearest = scatter.Data.GetNearest(mouseCoords, HistoryChart.Plot.LastRender);
-				if (!nearest.IsReal) continue;
-
-				var nearestPixel = HistoryChart.Plot.GetPixel(
-					new ScottPlot.Coordinates(nearest.X, nearest.Y));
-				double ddx = Math.Abs(nearestPixel.X - pixel.X);
-				double ddy = Math.Abs(nearestPixel.Y - pixel.Y);
-
-				if (ddx < 80 && ddy < bestDist)
-				{
-					bestDist = ddy;
-					bestPoint = nearest;
-					bestLabel = chartLabel;
-					found = true;
-				}
-			}
-
-			if (found && _tooltipText != null && _tooltip != null)
-			{
+				var bestLabel = _scatters.First(s => s.PlanHash == planHash).Label;
 				var time = DateTime.FromOADate(bestPoint.X);
 				var metric = MetricSelector.SelectedItem as ComboBoxItem;
 				var metricLabel = metric?.Content?.ToString() ?? "";
-				var metricValue = FormatMetricValue(metric?.Tag?.ToString() ?? "", bestPoint.Y);
-				_tooltipText.Text = $"{bestLabel}\n{metricLabel}: {metricValue}\n{time:MM/dd HH:mm}{TimeDisplayHelper.Suffix}";
+				var metricValue = QueryStoreMetricFormat.Format(metric?.Tag?.ToString() ?? "", bestPoint.Y);
+				_tooltipText.Text = $"{bestLabel}\n{metricLabel}: {metricValue}\n{time.ToString("MM/dd HH:mm", TimeDisplayHelper.Culture)}{TimeDisplayHelper.Suffix}";
 				_tooltip.IsOpen = true;
 			}
 			else

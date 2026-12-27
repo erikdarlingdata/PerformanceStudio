@@ -41,9 +41,9 @@
 						<Button x:Name="ResetButton" Content="Reset Section" Click="Reset_Click"
 								Height="32" Padding="16,0" FontSize="12"
 								Theme="{StaticResource AppButton}"/>
-					<Button x:Name="SaveButton" Content="Save" Click="Save_Click" IsDefault="True"
+					<Button x:Name="SaveButton" Content="Save Settings" Click="Save_Click" IsDefault="True"
 							Height="32" Padding="16,0" FontSize="12"
-							Theme="{StaticResource AppButton}"/>
+							Theme="{StaticResource AppPrimaryButton}"/>
 					<Button x:Name="CancelButton" Content="Cancel" Click="Cancel_Click" IsCancel="True"
 							Height="32" Padding="16,0" FontSize="12"
 							Theme="{StaticResource AppButton}"/>
@@ -62,7 +62,7 @@
 			<!-- Sidebar -->
 			<Border Grid.Column="0" Background="{DynamicResource BackgroundDarkBrush}"
 					Padding="0,8">
-				<ListBox x:Name="SectionList" SelectionChanged="SectionList_SelectionChanged"
+				<ListBox AutomationProperties.Name="Settings sections" x:Name="SectionList" SelectionChanged="SectionList_SelectionChanged"
 						 Background="Transparent"
 						 Foreground="{DynamicResource ForegroundBrush}">
 					<ListBoxItem Content="Query Store" IsSelected="True"/>

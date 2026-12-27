@@ -19,11 +19,11 @@ public partial class PlanViewerControl : UserControl
     private void ShowMissingIndexes(List<MissingIndex> indexes)
     {
         MissingIndexContent.Children.Clear();
+        MissingIndexCard.IsVisible = indexes.Count > 0;
 
         if (indexes.Count > 0)
         {
-            MissingIndexHeader.Text = $"Missing Index Suggestions ({indexes.Count})";
-            SetInsightQuiet(MissingIndexHeader, MissingIndexAccent, false);
+            MissingIndexHeader.Text = $"Missing Indexes ({indexes.Count})";
 
             var textBrush = FindBrushResource("ForegroundBrush");
             var impactBrush = FindBrushResource("WarningBrush");
@@ -33,25 +33,26 @@ public partial class PlanViewerControl : UserControl
             {
                 var itemPanel = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
 
-                var headerRow = new StackPanel { Orientation = Orientation.Horizontal };
+                var headerRow = new WrapPanel();
                 headerRow.Children.Add(new TextBlock
                 {
-                    Text = mi.Table,
+                    Text = mi.FullTableName,
                     FontWeight = FontWeight.SemiBold,
                     Foreground = textBrush,
-                    FontSize = 12
+                    FontSize = 12,
+                    // The table is at the end of the name, so a long name wraps and is not cut.
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 0, 12, 0)
                 });
-                headerRow.Children.Add(new TextBlock
+                // One child, so that a long table name moves the word and its number down together.
+                headerRow.Children.Add(new StackPanel
                 {
-                    Text = $" \u2014 Impact: ",
-                    Foreground = textBrush,
-                    FontSize = 12
-                });
-                headerRow.Children.Add(new TextBlock
-                {
-                    Text = $"{mi.Impact:F1}%",
-                    Foreground = impactBrush,
-                    FontSize = 12
+                    Orientation = Orientation.Horizontal,
+                    Children =
+                    {
+                        new TextBlock { Text = "Impact ", Foreground = textBrush, FontSize = 12 },
+                        new TextBlock { Text = $"{mi.Impact:F1}%", Foreground = impactBrush, FontSize = 12 }
+                    }
                 });
                 itemPanel.Children.Add(headerRow);
 
@@ -74,14 +75,6 @@ public partial class PlanViewerControl : UserControl
 
                 MissingIndexContent.Children.Add(itemPanel);
             }
-
-            MissingIndexEmpty.IsVisible = false;
-        }
-        else
-        {
-            MissingIndexHeader.Text = "Missing Index Suggestions";
-            MissingIndexEmpty.IsVisible = true;
-            SetInsightQuiet(MissingIndexHeader, MissingIndexAccent, true);
         }
     }
 

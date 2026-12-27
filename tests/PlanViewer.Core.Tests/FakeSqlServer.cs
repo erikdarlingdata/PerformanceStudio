@@ -46,6 +46,26 @@ internal sealed class FakeSqlServer(string version) : DbConnection
 {
     public bool DeniesServerState { get; init; }
     public bool RefusesScopedConfigs { get; init; }
+    public bool RefusesConfigurations { get; init; }
+
+    /// <summary>The refused settings read also ends the connection, as a severe error does.</summary>
+    public bool ClosesOnRefusedConfigurations { get; init; }
+
+    private ConnectionState _state = ConnectionState.Open;
+
+    /// <summary>SERVERPROPERTY('EngineEdition'): 3 is Enterprise and Developer.</summary>
+    public int? EngineEdition { get; init; } = 3;
+
+    /// <summary>SERVERPROPERTY('ProductVersion').</summary>
+    public string ProductVersion { get; init; } = "16.0.4000.1";
+
+    /// <summary>The name the client connected to.</summary>
+    public string Host { get; init; } = "fake";
+
+    /// <summary>DB_ID() is not the database's sys.databases.database_id, as on Azure SQL Database.</summary>
+    public bool DatabaseIdsDiffer { get; init; }
+
+    public bool DatabaseRowMissing { get; init; }
 
     /// <summary>The error a query that reads the index usage numbers fails with, if any.</summary>
     public int? UsageError { get; init; }
@@ -72,11 +92,19 @@ internal sealed class FakeSqlServer(string version) : DbConnection
     public (string Text, CancellationTokenSource Source, int Number)? CancelOn { get; init; }
 
     public List<(string Name, string Value, string? Secondary)> ScopedRows { get; } = new();
+    /// <summary>The parts of the object's base name, when it is a synonym.</summary>
+    public (string? Database, string? Schema, string? Name) SynonymBase { get; init; }
+
+    /// <summary>The synonym is gone by the time its base name is read.</summary>
+    public bool SynonymDropped { get; init; }
+
     public List<string> Queries { get; } = new();
     public string LastQuery => Queries.Count > 0 ? Queries[^1] : "";
 
     public DbDataReader Run(string query)
     {
+        if (_state != ConnectionState.Open)
+            throw new InvalidOperationException("The connection is closed.");
         Queries.Add(query);
         var results = new List<DataTable>();
 
@@ -88,6 +116,10 @@ internal sealed class FakeSqlServer(string version) : DbConnection
 
         if (query.Contains("dm_os_sys_info") && DeniesServerState)
             throw SqlErrors.Create(300, "VIEW SERVER STATE permission was denied.");
+        if (query.Contains("sys.configurations") && ClosesOnRefusedConfigurations)
+            _state = ConnectionState.Closed;
+        if (query.Contains("sys.configurations") && (RefusesConfigurations || ClosesOnRefusedConfigurations))
+            throw SqlErrors.Create(229, "The SELECT permission was denied.");
         if (query.Contains("dm_db_index_usage_stats") && UsageError is { } usageError)
             throw SqlErrors.Create(usageError, "permission was denied");
         if (query.Contains("is_value_default") && version.StartsWith("13."))
@@ -97,10 +129,20 @@ internal sealed class FakeSqlServer(string version) : DbConnection
 
         /* The object's own row, which names the columns the feature query names too. */
         if (query.Contains("object_type = RTRIM(o.type)"))
-            return new DataTableReader(Named(("database_name", "db"), ("object_type", ObjectType)));
+            return new DataTableReader(Named(("database_name", "db"), ("object_type", ObjectType), ("schema_name", "dbo"),
+                ("synonym_base", ObjectType == "SN" ? "[base]" : null)));
+
+        if (query.Contains("PARSENAME(sn.base_object_name") && SynonymDropped)
+            return new DataTableReader(new DataTable());
+
+        if (query.Contains("PARSENAME(sn.base_object_name"))
+            return new DataTableReader(Named(("server_name", null), ("database_name", SynonymBase.Database),
+                ("schema_name", SynonymBase.Schema), ("object_name", SynonymBase.Name)));
 
         if (query.Contains("@@SERVERNAME"))
-            results.Add(Table(["TESTSERVER", "16.0.4000.1", "RTM", "Developer Edition (64-bit)"]));
+            results.Add(Table(
+                [typeof(string), typeof(string), typeof(string), typeof(string), typeof(int)],
+                [["TESTSERVER", ProductVersion, "RTM", "Developer Edition (64-bit)", EngineEdition]]));
         if (query.Contains("dm_os_sys_info"))
             results.Add(Table([16, 65536L * 1024]));
         if (query.Contains("sys.configurations"))
@@ -109,7 +151,12 @@ internal sealed class FakeSqlServer(string version) : DbConnection
                 ["cost threshold for parallelism", 50L],
                 ["max server memory (MB)", 4096L]));
         if (query.Contains("sys.databases"))
-            results.Add(Table(["db", (byte)130, "Latin1_General_CI_AS", (byte)0, true, true, true, false, false]));
+        {
+            var row = Table(["db", (byte)130, "Latin1_General_CI_AS", (byte)0, true, true, true, false, false]);
+            if (DatabaseRowMissing || (DatabaseIdsDiffer && query.Contains("DB_ID()")))
+                row.Rows.Clear();
+            results.Add(row);
+        }
         if (query.Contains("database_scoped_configurations"))
             results.Add(Table(
                 [typeof(string), typeof(string), typeof(string)],
@@ -118,7 +165,7 @@ internal sealed class FakeSqlServer(string version) : DbConnection
         {
             object? has = NewerIndexColumns ? 1 : null;
             results.Add(Named(("has_sequential_key", has), ("has_store_order", has), ("has_xml_compression", has), ("has_compression_delay", has),
-                ("has_graph", has)));
+                ("has_graph", has), ("schema_name", ObjectType == null ? null : "dbo")));
         }
         if (query.Contains("FROM sys.indexes AS i") && NoIndexes)
             results.AddRange([Rows(["index_name"]), Rows(["index_id"]), Rows(["index_id"])]);
@@ -142,7 +189,7 @@ internal sealed class FakeSqlServer(string version) : DbConnection
         return Named(
             ("index_name", "IX_T_A"), ("index_type", "NONCLUSTERED"), ("is_unique", false),
             ("is_primary_key", false), ("key_columns", "[A]"), ("include_columns", ""),
-            ("row_count", 1000L), ("size_mb", 1.5), ("user_seeks", Usage(5)), ("user_scans", Usage(6)),
+            ("row_count", 10L), ("table_row_count", 1000L), ("size_mb", 1.5), ("user_seeks", Usage(5)), ("user_scans", Usage(6)),
             ("user_lookups", Usage(7)), ("user_updates", Usage(8)), ("fill_factor", 0), ("is_padded", false),
             ("allow_row_locks", true), ("allow_page_locks", true), ("is_disabled", false), ("index_id", 2),
             ("ignore_dup_key", true), ("no_recompute", true), ("is_incremental", true), ("sequential_key", true),
@@ -207,8 +254,8 @@ internal sealed class FakeSqlServer(string version) : DbConnection
     [AllowNull]
     public override string ConnectionString { get; set; } = "";
     public override string Database => "db";
-    public override string DataSource => "fake";
-    public override ConnectionState State => ConnectionState.Open;
+    public override string DataSource => Host;
+    public override ConnectionState State => _state;
     public override void ChangeDatabase(string databaseName) => throw new NotSupportedException();
     public override void Close() { }
     public override void Open() { }

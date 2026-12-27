@@ -88,7 +88,6 @@ public class QueryStoreGroupedSqlTests
             QueryTextSearchNot = "noise",
             IgnorePlanIds = [5, 6],
             IgnoreQueryIds = [9],
-            MinExecutions = 3,
         };
         var sql = SqlFor(mode, filter);
         foreach (var step in Steps(sql))
@@ -97,7 +96,51 @@ public class QueryStoreGroupedSqlTests
             Assert.Contains("@filterQueryTextNot", step);
             Assert.Contains("AND ps.plan_id NOT IN (@ignorePlanId0, @ignorePlanId1)", step);
             Assert.Contains("AND q.query_id NOT IN (@ignoreQueryId0)", step);
-            Assert.Contains("AND ps.total_executions >= @minExecutions", step);
+        }
+    }
+
+    /// <summary>A plain search escapes its own wildcards in every step, and the excluded text stays a
+    /// pattern (#1018).</summary>
+    [Theory]
+    [MemberData(nameof(Modes))]
+    public void PlainTextSearch_IsEscapedInEveryStepAndTheExcludeIsNot(string mode)
+    {
+        var filter = new QueryStoreFilter
+        {
+            QueryTextSearch = "50%_off",
+            QueryTextSearchIsPlain = true,
+            QueryTextSearchNot = "temp[0-9]",
+        };
+        foreach (var step in Steps(SqlFor(mode, filter)))
+        {
+            Assert.Contains(@"LIKE @filterQueryText ESCAPE '\')", step);
+            Assert.Contains("LIKE @filterQueryTextNot)", step);
+        }
+    }
+
+    /// <summary>
+    /// A threshold is about the group row (#1018): 50 plans of 100 executions are a group of 5,000.
+    /// It is a HAVING on the ranking step, and the steps after it keep every plan of a group that passed.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Modes))]
+    public void Thresholds_AreOnTheGroupAndNotOnItsPlans(string mode)
+    {
+        var filter = new QueryStoreFilter { MinExecutions = 1000, MinCpuMs = 2, MinDurationMs = 3 };
+        var sql = SqlFor(mode, filter);
+        var steps = Steps(sql);
+
+        var having = steps[0][steps[0].IndexOf("GROUP BY", StringComparison.Ordinal)..];
+        Assert.Contains("HAVING SUM(ps.total_executions) >= @minExecutions", having);
+        Assert.Contains("AND SUM(ps.total_cpu_us) >= (@minCpuMs * 1000e0 * SUM(ps.total_executions))", having);
+        Assert.Contains("AND SUM(ps.total_duration_us) >= (@minDurationMs * 1000e0 * SUM(ps.total_executions))", having);
+        Assert.DoesNotContain("ps.total_executions >= @minExecutions", sql.Replace("SUM(ps.total_executions) >= @minExecutions", ""));
+
+        foreach (var name in new[] { "@minExecutions", "@minCpuMs", "@minDurationMs" })
+        {
+            Assert.Equal(1, Count(sql, name));
+            Assert.DoesNotContain(name, steps[1]);
+            Assert.DoesNotContain(name, steps[2]);
         }
     }
 
@@ -125,6 +168,7 @@ public class QueryStoreGroupedSqlTests
         Assert.DoesNotContain("@filterPlanHash", sql);
         Assert.DoesNotContain("@filterQueryId", sql);
         Assert.DoesNotContain("@filterQueryTextNot", sql);
+        Assert.DoesNotContain("HAVING", sql);
     }
 
     [Fact]
@@ -348,6 +392,36 @@ public class QueryStoreGroupedSqlTests
         await QueryStoreService.ReadPlanKeysAsync(reader, result, TestContext.Current.CancellationToken);
 
         Assert.Empty(result.PlanKeys);
+    }
+
+    /// <summary>The caller says whether the module columns are there, not the number of columns.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheGroupRowsReadTheModuleColumnsOnlyWhenAskedTo(bool withModules)
+    {
+        using var set = new DataSet();
+        set.Tables.Add(new DataTable("second"));
+        var third = set.Tables.Add("third");
+        third.Columns.Add("key", typeof(string));
+        for (var i = 1; i <= 7; i++)
+            third.Columns.Add($"total{i}", typeof(long));
+        third.Columns.Add("last", typeof(DateTimeOffset));
+        third.Columns.Add("type", typeof(string));
+        third.Columns.Add("extra1", typeof(int));
+        third.Columns.Add("extra2", typeof(int));
+        third.Rows.Add("k", 1L, 2L, 3L, 4L, 5L, 6L, 7L, DateTimeOffset.UtcNow, "Regular", 3, 1);
+        await using var reader = set.CreateDataReader();
+        var result = new QueryStoreGroupedResult();
+
+        await QueryStoreService.ReadGroupRowsAsync(
+            reader, result, withModules, (r, key) => r.ModuleName = key, TestContext.Current.CancellationToken);
+
+        var row = Assert.Single(result.GroupRows);
+        Assert.Equal(("k", 7L), (row.ModuleName, row.CountExecutions));
+        var unread = new QueryStoreGroupedPlanRow();
+        Assert.Equal(withModules ? 3 : unread.ModuleCount, row.ModuleCount);
+        Assert.Equal(withModules || unread.CoversAdHoc, row.CoversAdHoc);
     }
 
     private sealed class Collector<T> : TSqlFragmentVisitor where T : TSqlFragment

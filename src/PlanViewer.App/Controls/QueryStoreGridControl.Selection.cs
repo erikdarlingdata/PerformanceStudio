@@ -208,7 +208,7 @@ public partial class QueryStoreGridControl : UserControl
         CopyPlanIdItem.IsEnabled = hasRow && row!.PlanId > 0;
         CopyQueryHashItem.IsEnabled = hasRow && !string.IsNullOrEmpty(row!.QueryHash);
         CopyPlanHashItem.IsEnabled = hasRow && !string.IsNullOrEmpty(row!.QueryPlanHash);
-        CopyModuleItem.IsEnabled = hasRow && !string.IsNullOrEmpty(row!.ModuleName);
+        CopyModuleItem.IsEnabled = hasRow && !string.IsNullOrEmpty(row!.ModuleToCopy);
         CopyQueryTextItem.IsEnabled = hasRow;
         CopyRowItem.IsEnabled = hasRow;
 
@@ -227,7 +227,7 @@ public partial class QueryStoreGridControl : UserControl
         CopyPlanIdItem.Tag = row.PlanIdDisplay;
         CopyQueryHashItem.Tag = row.QueryHash;
         CopyPlanHashItem.Tag = row.QueryPlanHash;
-        CopyModuleItem.Tag = row.ModuleName;
+        CopyModuleItem.Tag = row.ModuleToCopy;
         CopyQueryTextItem.Tag = row.FullQueryText;
         CopyRowItem.Tag = FormatRowForClipboard(row);
 
@@ -246,15 +246,31 @@ public partial class QueryStoreGridControl : UserControl
             await SetClipboardTextAsync(text);
     }
 
-    /// <summary>One results row as a tab-separated line, shared by Copy Row and Ctrl+C.</summary>
-    private static string FormatRowForClipboard(QueryStoreRow row) => string.Join('\t', new[]
-    {
-        row.QueryIdDisplay, row.PlanIdDisplay, row.QueryHash, row.QueryPlanHash, row.ModuleName,
-        row.LastExecutedLocal, row.ExecsDisplay, row.TotalCpuDisplay, row.AvgCpuDisplay,
+    /// <summary>
+    /// A row's text for each grid column, by the column's place in the XAML, so there is one entry
+    /// per column. Null for the expand, tick and wait columns, which hold no text.
+    /// </summary>
+    private static string?[] ClipboardCells(QueryStoreRow row) =>
+    [
+        null, null, row.QueryIdDisplay, row.PlanIdDisplay, row.QueryHash, row.QueryPlanHash, row.ModuleName,
+        null, row.LastExecutedLocal, row.ExecsDisplay, row.TotalCpuDisplay, row.AvgCpuDisplay,
         row.TotalDurDisplay, row.AvgDurDisplay, row.TotalReadsDisplay, row.AvgReadsDisplay,
         row.TotalWritesDisplay, row.AvgWritesDisplay, row.TotalPhysReadsDisplay, row.AvgPhysReadsDisplay,
         row.TotalMemDisplay, row.AvgMemDisplay, row.FullQueryText, row.ExecutionTypeDesc,
-    }.Select(QuoteForClipboard));
+    ];
+
+    /// <summary>
+    /// One results row as a tab-separated line, shared by Copy Row and Ctrl+C, with the columns in
+    /// the order on screen: a grouped view and a dragged header move them (#970).
+    /// </summary>
+    private string FormatRowForClipboard(QueryStoreRow row)
+    {
+        return string.Join('\t', ClipboardCells(row)
+            .Select((cell, i) => (Cell: cell, Order: ResultsGrid.Columns[i].DisplayIndex))
+            .Where(c => c.Cell != null)
+            .OrderBy(c => c.Order)
+            .Select(c => QuoteForClipboard(c.Cell!)));
+    }
 
     /// <summary>
     /// A tab or a line break inside a value would start a new cell or row where it is pasted. Such a
@@ -269,12 +285,18 @@ public partial class QueryStoreGridControl : UserControl
 
     /// <summary>
     /// A spreadsheet reads a pasted cell that starts with one of <c>= + - @</c> as a formula, and
-    /// looks past leading white space. Query text often starts with a comment, so such a cell gets
-    /// the apostrophe that marks text there. A number stays a number.
+    /// looks past leading white space, control characters and a byte order mark. Query text often
+    /// starts with a comment, so such a cell gets the apostrophe that marks text there. A number
+    /// stays a number.
     /// </summary>
     private static string KeepAsText(string value)
     {
-        var start = value.AsSpan().TrimStart();
+        var skipped = 0;
+        while (skipped < value.Length
+            && (char.IsWhiteSpace(value[skipped]) || char.IsControl(value[skipped]) || value[skipped] == '\uFEFF'))
+            skipped++;
+
+        var start = value.AsSpan(skipped);
         return start.Length > 0 && start[0] is '=' or '+' or '-' or '@'
             && !double.TryParse(start, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.CurrentCulture, out _)
                 ? "'" + value

@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using PlanViewer.Core.Models;
 
 namespace PlanViewer.Core.Output;
 
@@ -33,15 +34,19 @@ public class AnalysisSummary
     [JsonPropertyName("total_statements")]
     public int TotalStatements { get; set; }
 
+    /// <summary>Critical and warning findings. Info findings are in info_findings.</summary>
     [JsonPropertyName("total_warnings")]
     public int TotalWarnings { get; set; }
 
     [JsonPropertyName("critical_warnings")]
     public int CriticalWarnings { get; set; }
 
+    [JsonPropertyName("info_findings")]
+    public int InfoFindings { get; set; }
+
     /// <summary>
     /// Findings a suppression in .planview.json matched (#651). They are left out of
-    /// total_warnings, critical_warnings and warning_types.
+    /// total_warnings, critical_warnings, info_findings and warning_types.
     /// </summary>
     [JsonPropertyName("suppressed_warnings")]
     public int SuppressedWarnings { get; set; }
@@ -88,6 +93,18 @@ public class StatementResult
 
     [JsonPropertyName("statement_type")]
     public string StatementType { get; set; } = "";
+
+    /// <summary>
+    /// The procedure or function the statement ran in, with its callers in front of it, or null for
+    /// a statement of the batch itself. The plan has each name as the caller typed it.
+    /// </summary>
+    [JsonIgnore]
+    public string? ModulePath { get; set; }
+
+    /// <summary>The object id of the procedure or function the statement is in, 0 for the batch
+    /// itself, or null when the plan does not say. An actual plan has this and no path.</summary>
+    [JsonIgnore]
+    public int? ParentObjectId { get; set; }
 
     [JsonPropertyName("estimated_cost")]
     public double EstimatedCost { get; set; }
@@ -143,6 +160,19 @@ public class StatementResult
     // Analysis results
     [JsonPropertyName("warnings")]
     public List<WarningResult> Warnings { get; set; } = new();
+
+    /// <summary>
+    /// <see cref="Warnings"/> as the text report and the advice cards list them: without SQL Server's
+    /// "Excessive Grant" warning when an "Excessive Memory Grant" finding gives the same grant and use.
+    /// Neither one of the two may be suppressed. The other kinds of grant warning say something no
+    /// finding of ours does, and "Large Memory Grant" does not say how much was used.
+    /// </summary>
+    public IEnumerable<WarningResult> WarningsToList()
+    {
+        var saysExcessive = Warnings.Any(w => w.Type == "Excessive Memory Grant" && !w.IsSuppressed);
+        return Warnings.Where(w => !(saysExcessive && !w.IsSuppressed && w.Type == "Memory Grant"
+            && w.Message.StartsWith("Excessive Grant:", StringComparison.Ordinal)));
+    }
 
     [JsonPropertyName("missing_indexes")]
     public List<MissingIndexResult> MissingIndexes { get; set; } = new();
@@ -280,6 +310,11 @@ public class MemoryGrantResult
     [JsonPropertyName("grant_wait_ms")]
     public long GrantWaitMs { get; set; }
 
+    /// <summary>True for a grant whose plan has no wait time, where <see cref="GrantWaitMs"/> is 0
+    /// only because nothing was recorded.</summary>
+    [JsonIgnore]
+    public bool GrantWaitNotRecorded { get; set; }
+
     [JsonPropertyName("feedback_adjusted")]
     public string? FeedbackAdjusted { get; set; }
 
@@ -311,6 +346,13 @@ public class QueryTimeResult
     public long ElapsedTimeMs { get; set; }
 
     /// <summary>
+    /// Elapsed time plus the memory grant wait and the compile of this run, which elapsed leaves out.
+    /// An operator's share of the time is a share of this. Null in a result saved before it was added.
+    /// </summary>
+    [JsonPropertyName("waited_ms")]
+    public long? WaitedMs { get; set; }
+
+    /// <summary>
     /// Sum of external/preemptive wait time (MEMORY_ALLOCATION_*, PREEMPTIVE_*) —
     /// these waits are CPU-busy in kernel and inflate CpuTimeMs vs real query CPU.
     /// Subtract from CpuTimeMs for a truer CPU:Elapsed ratio.
@@ -335,6 +377,40 @@ public class ParameterResult
 
     [JsonPropertyName("sniffing_issue")]
     public bool SniffingIssue { get; set; }
+
+    /// <summary>With <see cref="SniffingIssue"/>, why the compiled value may have come from a hint instead.
+    /// Written only when there is a reason.</summary>
+    [JsonPropertyName("sniffing_doubt")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SniffingDoubt { get; set; }
+
+    /// <summary>The statement's OPTIMIZE FOR hint gives this one UNKNOWN, so it has no compiled value.
+    /// Written only when true.</summary>
+    [JsonPropertyName("optimize_for_unknown")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool OptimizeForUnknown { get; set; }
+
+    /// <summary>The compiled value as the reports print it: "?" when the plan has none and no hint says why.</summary>
+    [JsonIgnore]
+    public string CompiledText => CompiledValue ?? (OptimizeForUnknown ? "UNKNOWN" : "?");
+
+    /// <summary>
+    /// The one value when the plan was compiled and run with it, or has only the compiled one. Otherwise
+    /// each value with its name: a local variable has only a runtime value, and a parameter that an
+    /// OPTIMIZE FOR hint gives UNKNOWN was compiled for that. "?" when the plan says nothing.
+    /// </summary>
+    [JsonIgnore]
+    public string ValueText
+    {
+        get
+        {
+            var compiled = !string.IsNullOrEmpty(CompiledValue) ? CompiledValue : OptimizeForUnknown ? "UNKNOWN" : null;
+            var runtime = string.IsNullOrEmpty(RuntimeValue) ? null : RuntimeValue;
+            if (runtime == null || runtime == compiled)
+                return compiled ?? "?";
+            return compiled == null ? $"runtime {runtime}" : $"compiled {compiled}, runtime {runtime}";
+        }
+    }
 }
 
 public class WarningResult
@@ -570,6 +646,27 @@ public class OperatorResult
     [JsonPropertyName("actual_physical_reads")]
     public long? ActualPhysicalReads { get; set; }
 
+    /// <summary>Pages read ahead of the operator asking for them. They came from disk, and
+    /// <see cref="ActualPhysicalReads"/> does not count them.</summary>
+    [JsonPropertyName("actual_read_aheads")]
+    public long? ActualReadAheads { get; set; }
+
+    /// <summary>Reads of large object pages, which the three figures above do not count. A
+    /// columnstore scan reads its segments this way, so all of its reads can be here.</summary>
+    [JsonPropertyName("actual_lob_logical_reads")]
+    public long? ActualLobLogicalReads { get; set; }
+
+    [JsonPropertyName("actual_lob_physical_reads")]
+    public long? ActualLobPhysicalReads { get; set; }
+
+    [JsonPropertyName("actual_lob_read_aheads")]
+    public long? ActualLobReadAheads { get; set; }
+
+    /// <summary>The counters above that this operator should have and the plan does not record, so
+    /// their 0 is not a measurement. None for an operator that reads no data itself.</summary>
+    [JsonIgnore]
+    public ReadCounters ReadsNotRecorded { get; set; }
+
     // Warnings on this operator
     [JsonPropertyName("warnings")]
     public List<WarningResult> Warnings { get; set; } = new();
@@ -638,6 +735,26 @@ public class ServerContextResult
     [JsonPropertyName("is_azure")]
     public bool IsAzure { get; set; }
 
+    /* Present only when is_azure, where it tells the services apart: 5 is Azure SQL Database,
+       which cannot USE another database, and 8 is Managed Instance, which can. */
+    [JsonPropertyName("engine_edition")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? EngineEdition { get; set; }
+
+    /// <summary>
+    /// What the reports call the edition. Azure SQL Database, Managed Instance and SQL database in
+    /// Fabric are "Azure SQL". Synapse and the Fabric warehouse (6 and 11) are not, so they read as
+    /// the server's own edition string, as a server of one's own does.
+    /// </summary>
+    public string? EditionLabel()
+    {
+        if (IsAzure && EngineEdition is not (6 or 11))
+            return "Azure SQL";
+
+        var bitness = Edition?.IndexOf(" (64-bit)", StringComparison.Ordinal) ?? -1;
+        return bitness > 0 ? Edition![..bitness] : Edition;
+    }
+
     /* 0 means unknown (sys.dm_os_sys_info needs VIEW SERVER STATE), so the key is left out. */
     [JsonPropertyName("cpu_count")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
@@ -652,17 +769,41 @@ public class ServerContextResult
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? HardwareNote { get; set; }
 
+    /* Null when the settings could not be read, so the keys are left out: 0 is a real MAXDOP. */
     [JsonPropertyName("max_dop")]
-    public int MaxDop { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? MaxDop { get; set; }
 
     [JsonPropertyName("cost_threshold_for_parallelism")]
-    public int CostThresholdForParallelism { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? CostThresholdForParallelism { get; set; }
 
     [JsonPropertyName("max_server_memory_mb")]
-    public long MaxServerMemoryMB { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? MaxServerMemoryMB { get; set; }
+
+    /* Present only when the settings read failed. */
+    [JsonPropertyName("settings_note")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SettingsNote { get; set; }
 
     [JsonPropertyName("database")]
     public DatabaseContextResult? Database { get; set; }
+
+    /// <summary>Why there is no <see cref="Database"/>, when the facts were asked for.</summary>
+    [JsonPropertyName("database_note")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DatabaseNote { get; set; }
+
+    /* With database_note only. The scoped settings are read on their own, so what was read stays
+       when the database has no row. Otherwise both are inside database. */
+    [JsonPropertyName("non_default_scoped_configs")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<ScopedConfigResult>? NonDefaultScopedConfigs { get; set; }
+
+    [JsonPropertyName("non_default_scoped_configs_note")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ScopedConfigsNote { get; set; }
 }
 
 public class DatabaseContextResult

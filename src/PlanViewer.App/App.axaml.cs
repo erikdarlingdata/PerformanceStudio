@@ -9,6 +9,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using System.Linq;
 using System.Threading.Tasks;
+using PlanViewer.App.Helpers;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Services;
 
@@ -16,6 +17,8 @@ namespace PlanViewer.App;
 
 public partial class App : Application
 {
+    static App() => DataGridBehaviors.KeepRowsAboveHorizontalBar();
+
     public override void Initialize()
     {
         AvaloniaXamlLoader.Load(this);

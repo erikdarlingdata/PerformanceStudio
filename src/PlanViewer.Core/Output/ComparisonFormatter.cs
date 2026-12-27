@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.IO;
+using PlanViewer.Core.Models;
+using PlanViewer.Core.Services;
 
 namespace PlanViewer.Core.Output;
 
@@ -64,7 +66,7 @@ public static class ComparisonFormatter
         }
 
         var statements = new List<ComparisonStatement>();
-        var matchedPairs = new List<(StatementResult A, StatementResult B)>();
+        var matchedPairs = new List<VerdictPair>();
 
         int index = 0;
         foreach (var match in MatchStatements(planA, planB))
@@ -73,10 +75,11 @@ public static class ComparisonFormatter
 
             if (match.A != null && match.B != null)
             {
-                statements.Add(BuildStatement(
+                var statement = BuildStatement(
                     match.A, match.B, match.By!.Value, index,
-                    planA.SqlServerBuild, planB.SqlServerBuild, provider));
-                matchedPairs.Add((match.A, match.B));
+                    planA.SqlServerBuild, planB.SqlServerBuild, provider);
+                statements.Add(statement);
+                matchedPairs.Add(new VerdictPair(match.A, match.B, statement.PairingNote != null));
             }
             else if (match.A != null)
             {
@@ -94,9 +97,7 @@ public static class ComparisonFormatter
             LabelB = labelB,
             EstimatedPlanNote = note,
             Statements = statements,
-            Verdict = BuildVerdict(
-                matchedPairs, statements.Count,
-                statements.Count(statement => statement.PairingNote != null), provider),
+            Verdict = BuildVerdict(matchedPairs, statements.Count, provider),
             FormatProvider = provider
         };
     }
@@ -168,9 +169,10 @@ public static class ComparisonFormatter
 
         foreach (var metric in statement.Metrics)
         {
-            // 22 columns puts the widest label ("Missing indexes:") two spaces clear of the values,
-            // so every "A -> B" in the block starts in the same column.
-            var label = $"  {metric.Label}:".PadRight(22);
+            // 22 columns puts "Missing indexes:" two spaces clear of the values, so every "A -> B"
+            // in the block starts in the same column. "LOB read-ahead reads:" is wider than that and
+            // keeps the one space.
+            var label = $"  {metric.Label}: ".PadRight(22);
             writer.WriteLine(metric.DeltaLabel == null
                 ? $"{label}{metric.DisplayA} -> {metric.DisplayB}"
                 : $"{label}{metric.DisplayA} -> {metric.DisplayB}  ({metric.DeltaLabel})");
@@ -182,31 +184,35 @@ public static class ComparisonFormatter
             writer.WriteLine("  Wait stats:");
 
             // A side that measured no waits says so. A missing list would read as "it did not wait".
-            var aNotMeasured = statement.Waits.Any(w => w.DisplayA == NotMeasuredValue);
-            var bNotMeasured = statement.Waits.Any(w => w.DisplayB == NotMeasuredValue);
+            var aNotRecorded = statement.Waits.Any(w => w.DisplayA == NotRecordedValue);
+            var bNotRecorded = statement.Waits.Any(w => w.DisplayB == NotRecordedValue);
 
             if (statement.OrderedWaitsA.Count > 0)
             {
                 writer.WriteLine("    Plan A:");
                 foreach (var wait in statement.OrderedWaitsA)
                     writer.WriteLine($"      - {wait.WaitType} {MetricFormatter.FormatDuration(wait.WaitTimeMs, provider)}");
+                if (statement.WaitsCutNoteA != null)
+                    writer.WriteLine($"      {statement.WaitsCutNoteA}");
             }
-            else if (aNotMeasured)
+            else if (aNotRecorded)
             {
-                writer.WriteLine($"    Plan A: {NotMeasuredValue}");
+                writer.WriteLine($"    Plan A: {NotRecordedValue}");
             }
-            if ((statement.OrderedWaitsA.Count > 0 || aNotMeasured) &&
-                (statement.OrderedWaitsB.Count > 0 || bNotMeasured))
+            if ((statement.OrderedWaitsA.Count > 0 || aNotRecorded) &&
+                (statement.OrderedWaitsB.Count > 0 || bNotRecorded))
                 writer.WriteLine();
             if (statement.OrderedWaitsB.Count > 0)
             {
                 writer.WriteLine("    Plan B:");
                 foreach (var wait in statement.OrderedWaitsB)
                     writer.WriteLine($"      - {wait.WaitType} {MetricFormatter.FormatDuration(wait.WaitTimeMs, provider)}");
+                if (statement.WaitsCutNoteB != null)
+                    writer.WriteLine($"      {statement.WaitsCutNoteB}");
             }
-            else if (bNotMeasured)
+            else if (bNotRecorded)
             {
-                writer.WriteLine($"    Plan B: {NotMeasuredValue}");
+                writer.WriteLine($"    Plan B: {NotRecordedValue}");
             }
         }
 
@@ -244,9 +250,11 @@ public static class ComparisonFormatter
         if (a.QueryTime != null || b.QueryTime != null)
         {
             AddMetric(metrics, "Runtime", a.QueryTime?.ElapsedTimeMs, b.QueryTime?.ElapsedTimeMs,
-                v => FormatDuration(v, provider), "faster", "slower", ComparisonPolarity.LowerIsBetter, provider);
+                v => FormatDuration(v, provider), "faster", "slower", ComparisonPolarity.LowerIsBetter, provider,
+                isDuration: true);
             AddMetric(metrics, "CPU time", a.QueryTime?.CpuTimeMs, b.QueryTime?.CpuTimeMs,
-                v => FormatDuration(v, provider), "faster", "slower", ComparisonPolarity.LowerIsBetter, provider);
+                v => FormatDuration(v, provider), "faster", "slower", ComparisonPolarity.LowerIsBetter, provider,
+                isDuration: true);
         }
 
         /* Reads and the memory grant are runtime figures. A side that carries none (an estimated
@@ -261,17 +269,55 @@ public static class ComparisonFormatter
         var aHasRuntime = HasOperatorRuntimeData(a.OperatorTree);
         var bHasRuntime = HasOperatorRuntimeData(b.OperatorTree);
 
+        /* A plan can have ActualRows and no read counters: the last known actual plan of a query has
+           none. One scan without its counter makes the whole sum unknown. */
+        var aNoReads = ReadsNotRecorded(a.OperatorTree);
+        var bNoReads = ReadsNotRecorded(b.OperatorTree);
+
         // I/O from operator tree
-        var (aLogical, aPhysical) = SumTreeIO(a.OperatorTree);
-        var (bLogical, bPhysical) = SumTreeIO(b.OperatorTree);
+        var (aLogical, aPhysical, aReadAhead, aLobLogical, aLobPhysical, aLobReadAhead) = SumTreeIO(a.OperatorTree);
+        var (bLogical, bPhysical, bReadAhead, bLobLogical, bLobPhysical, bLobReadAhead) = SumTreeIO(b.OperatorTree);
         if (aLogical > 0 || bLogical > 0)
             AddMetric(metrics, "Logical reads",
-                aHasRuntime ? (double?)aLogical : null, bHasRuntime ? (double?)bLogical : null,
-                v => FormatCount(v, provider), "fewer", "more", ComparisonPolarity.LowerIsBetter, provider);
+                ReadsOf(aLogical, aHasRuntime, aNoReads, ReadCounters.Logical),
+                ReadsOf(bLogical, bHasRuntime, bNoReads, ReadCounters.Logical),
+                v => FormatCount(v, provider), "fewer", "more", ComparisonPolarity.LowerIsBetter, provider,
+                missingA: Missing(aHasRuntime), missingB: Missing(bHasRuntime));
         if (aPhysical > 0 || bPhysical > 0)
             AddMetric(metrics, "Physical reads",
-                aHasRuntime ? (double?)aPhysical : null, bHasRuntime ? (double?)bPhysical : null,
-                v => FormatCount(v, provider), "fewer", "more", ComparisonPolarity.LowerIsBetter, provider);
+                ReadsOf(aPhysical, aHasRuntime, aNoReads, ReadCounters.Physical),
+                ReadsOf(bPhysical, bHasRuntime, bNoReads, ReadCounters.Physical),
+                v => FormatCount(v, provider), "fewer", "more", ComparisonPolarity.LowerIsBetter, provider,
+                missingA: Missing(aHasRuntime), missingB: Missing(bHasRuntime));
+        /* A row of its own: pages a scan reads ahead are read from disk and are not in the physical
+           figure, so a cold scan can show few or no physical reads. */
+        if (aReadAhead > 0 || bReadAhead > 0)
+            AddMetric(metrics, "Read-ahead reads",
+                ReadsOf(aReadAhead, aHasRuntime, aNoReads, ReadCounters.ReadAhead),
+                ReadsOf(bReadAhead, bHasRuntime, bNoReads, ReadCounters.ReadAhead),
+                v => FormatCount(v, provider), "fewer", "more", ComparisonPolarity.LowerIsBetter, provider,
+                missingA: Missing(aHasRuntime), missingB: Missing(bHasRuntime));
+        /* Large object reads are in none of the three figures above, and a columnstore scan can have
+           no other reads. A plan pair with none of them gets no rows. */
+        if (aLobLogical > 0 || bLobLogical > 0 || aLobPhysical > 0 || bLobPhysical > 0
+            || aLobReadAhead > 0 || bLobReadAhead > 0)
+        {
+            AddMetric(metrics, "LOB logical reads",
+                ReadsOf(aLobLogical, aHasRuntime, aNoReads, ReadCounters.LobLogical),
+                ReadsOf(bLobLogical, bHasRuntime, bNoReads, ReadCounters.LobLogical),
+                v => FormatCount(v, provider), "fewer", "more", ComparisonPolarity.LowerIsBetter, provider,
+                missingA: Missing(aHasRuntime), missingB: Missing(bHasRuntime));
+            AddMetric(metrics, "LOB physical reads",
+                ReadsOf(aLobPhysical, aHasRuntime, aNoReads, ReadCounters.LobPhysical),
+                ReadsOf(bLobPhysical, bHasRuntime, bNoReads, ReadCounters.LobPhysical),
+                v => FormatCount(v, provider), "fewer", "more", ComparisonPolarity.LowerIsBetter, provider,
+                missingA: Missing(aHasRuntime), missingB: Missing(bHasRuntime));
+            AddMetric(metrics, "LOB read-ahead reads",
+                ReadsOf(aLobReadAhead, aHasRuntime, aNoReads, ReadCounters.LobReadAhead),
+                ReadsOf(bLobReadAhead, bHasRuntime, bNoReads, ReadCounters.LobReadAhead),
+                v => FormatCount(v, provider), "fewer", "more", ComparisonPolarity.LowerIsBetter, provider,
+                missingA: Missing(aHasRuntime), missingB: Missing(bHasRuntime));
+        }
 
         // Memory grant
         if ((a.MemoryGrant != null && a.MemoryGrant.GrantedKB > 0) ||
@@ -285,10 +331,23 @@ public static class ComparisonFormatter
                 v => FormatMegabytes(v, provider), "less", "more", ComparisonPolarity.LowerIsBetter, provider);
         }
 
-        /* DOP — show raw values, no percentage. It is a runtime figure here, like the reads: a
-           side that did not run is N/A, whatever its plan XML carries. */
-        int? aDop = aHasRuntime ? a.DegreeOfParallelism : null;
-        int? bDop = bHasRuntime ? b.DegreeOfParallelism : null;
+        /* The wait for that grant. It is a row of its own because the elapsed time leaves it out. */
+        var aGrantWait = GrantWaitOf(a);
+        var bGrantWait = GrantWaitOf(b);
+        if (aGrantWait != 0 || bGrantWait != 0)
+        {
+            var aRan = aHasRuntime || a.QueryTime != null;
+            var bRan = bHasRuntime || b.QueryTime != null;
+            AddMetric(metrics, "Grant wait", aRan ? aGrantWait : null, bRan ? bGrantWait : null,
+                v => FormatDuration(v, provider), "less", "more", ComparisonPolarity.LowerIsBetter, provider,
+                missingA: Missing(aRan), missingB: Missing(bRan));
+        }
+
+        /* DOP — show raw values, no percentage. It is a runtime figure here: a side that did not
+           run is N/A, whatever its plan XML carries. A run time on the statement is a run too, with
+           or without operator figures. */
+        int? aDop = aHasRuntime || a.QueryTime != null ? a.DegreeOfParallelism : null;
+        int? bDop = bHasRuntime || b.QueryTime != null ? b.DegreeOfParallelism : null;
         if (aDop > 0 || bDop > 0)
         {
             metrics.Add(new ComparisonMetric
@@ -307,9 +366,12 @@ public static class ComparisonFormatter
            mismatches) and some are raised only without them, so between an actual and an estimated
            statement a difference in the warning count is not a change to claim. The findings need
            operator figures, so those are the test here, and not the query times that the waits
-           below and the page note go by. */
-        AddCount(metrics, "Warnings", CountWarnings(a), CountWarnings(b), provider,
-            comparable: aHasRuntime == bHasRuntime);
+           below and the page note go by. Some findings also need the read counters. */
+        var sameFindings = aHasRuntime == bHasRuntime && aNoReads == bNoReads;
+        AddCount(metrics, "Warnings", CountFindings(a, info: false), CountFindings(b, info: false), provider,
+            comparable: sameFindings);
+        AddCount(metrics, "Info findings", CountFindings(a, info: true), CountFindings(b, info: true), provider,
+            comparable: sameFindings);
         AddCount(metrics, "Missing indexes", a.MissingIndexes.Count, b.MissingIndexes.Count, provider);
 
         var orderedWaitsA = a.WaitStats.OrderByDescending(w => w.WaitTimeMs).ToList();
@@ -318,9 +380,18 @@ public static class ComparisonFormatter
         /* Waits are runtime figures too, but operator runtime data does not show that the server
            records them. A side that lists some has measured them. A side that lists none measured
            them only when it has the statement's query times and its build writes wait stats: the
-           plan XML leaves the element out when there is no wait to report. */
-        var aMeasuredWaits = orderedWaitsA.Count > 0 || (a.QueryTime != null && RecordsWaitStats(aBuild));
-        var bMeasuredWaits = orderedWaitsB.Count > 0 || (b.QueryTime != null && RecordsWaitStats(bBuild));
+           plan XML leaves the element out when there is no wait to report. The last known actual
+           plan of a query has query times on any build and never has waits. */
+        var aMeasuredWaits = orderedWaitsA.Count > 0
+            || (a.QueryTime != null && RecordsWaitStats(aBuild) && aNoReads == ReadCounters.None && aGrantWait != null);
+        var bMeasuredWaits = orderedWaitsB.Count > 0
+            || (b.QueryTime != null && RecordsWaitStats(bBuild) && bNoReads == ReadCounters.None && bGrantWait != null);
+
+        var aLimit = ShortestOfFullList(orderedWaitsA);
+        var bLimit = ShortestOfFullList(orderedWaitsB);
+        var waits = MergeWaits(orderedWaitsA, orderedWaitsB,
+            type => aMeasuredWaits && RecordsWaitType(aBuild, type),
+            type => bMeasuredWaits && RecordsWaitType(bBuild, type), aLimit, bLimit, provider);
 
         var (netDirection, netBasis) = NetOf(a, b);
 
@@ -343,9 +414,11 @@ public static class ComparisonFormatter
             Metrics = metrics,
             OrderedWaitsA = orderedWaitsA,
             OrderedWaitsB = orderedWaitsB,
-            Waits = MergeWaits(orderedWaitsA, orderedWaitsB,
-                type => aMeasuredWaits && RecordsWaitType(aBuild, type),
-                type => bMeasuredWaits && RecordsWaitType(bBuild, type), provider),
+            WaitsCutNoteA = waits.Any(w => w.WaitTimeMsA == null && w.DisplayA != NotRecordedValue)
+                ? WaitsCutNote(aLimit, provider) : null,
+            WaitsCutNoteB = waits.Any(w => w.WaitTimeMsB == null && w.DisplayB != NotRecordedValue)
+                ? WaitsCutNote(bLimit, provider) : null,
+            Waits = waits,
             NetDirection = netDirection,
             NetBasis = netBasis
         };
@@ -360,12 +433,56 @@ public static class ComparisonFormatter
     {
         if (a.QueryTime != null && b.QueryTime != null)
         {
+            var (timeA, timeB, grantWait) = TimesOf([new VerdictPair(a, b, ByPosition: false)]);
             return (
-                DirectionOf(a.QueryTime.ElapsedTimeMs, b.QueryTime.ElapsedTimeMs, ComparisonPolarity.LowerIsBetter),
-                "elapsed time");
+                DirectionOf(timeA, timeB, ComparisonPolarity.LowerIsBetter),
+                grantWait == GrantWaitUse.Added ? ElapsedAndGrantWait : "elapsed time");
         }
 
         return (DirectionOf(a.EstimatedCost, b.EstimatedCost, ComparisonPolarity.LowerIsBetter), "estimated cost");
+    }
+
+    private const string ElapsedAndGrantWait = "elapsed time and grant wait";
+
+    /// <summary>What the times of <see cref="TimesOf"/> do with the memory grant waits.</summary>
+    private enum GrantWaitUse
+    {
+        /// <summary>No statement waited for a grant.</summary>
+        None,
+        Added,
+
+        /// <summary>A plan has a grant and does not record how long the wait for it was.</summary>
+        LeftOut
+    }
+
+    /// <summary>
+    /// How long the user waited for the timed pairs. The elapsed time leaves out the wait for a memory
+    /// grant on every version from 2016 to 2025, so the wait is added to it. It is added to both sums
+    /// or to neither: with one plan's wait unknown, only the elapsed times compare.
+    /// </summary>
+    private static (double A, double B, GrantWaitUse GrantWait) TimesOf(IReadOnlyList<VerdictPair> timed)
+    {
+        double a = timed.Sum(pair => (double)pair.A.QueryTime!.ElapsedTimeMs);
+        double b = timed.Sum(pair => (double)pair.B.QueryTime!.ElapsedTimeMs);
+
+        var waits = timed
+            .Select(pair => (A: GrantWaitOf(pair.A), B: GrantWaitOf(pair.B)))
+            .ToList();
+        if (waits.Any(wait => wait.A == null || wait.B == null))
+            return (a, b, GrantWaitUse.LeftOut);
+        if (waits.All(wait => wait.A == 0 && wait.B == 0))
+            return (a, b, GrantWaitUse.None);
+
+        return (a + waits.Sum(wait => (double)wait.A!), b + waits.Sum(wait => (double)wait.B!), GrantWaitUse.Added);
+    }
+
+    /// <summary>The wait for a memory grant in ms as <see cref="BenefitScorer"/> reads it, 0 for a
+    /// statement that has none, or null when the plan does not record it.</summary>
+    private static long? GrantWaitOf(StatementResult statement)
+    {
+        var ms = BenefitScorer.MemoryGrantWaitMs(
+            statement.MemoryGrant?.GrantWaitMs, statement.WaitStats.Select(w => (w.WaitType, w.WaitTimeMs)));
+        return ms == 0 && statement.MemoryGrant is { GrantWaitNotRecorded: true } ? null : ms;
     }
 
     // --- Metric rows ---------------------------------------------------------------------------
@@ -375,6 +492,10 @@ public static class ComparisonFormatter
     /// <param name="higherWord">And when it is the larger. A change under
     /// <see cref="UnchangedBelowPercent"/>, equal values included, takes neither word and reads
     /// "no change".</param>
+    /// <param name="isDuration">A time in whole milliseconds, where 0 means under 1ms. Against a 0
+    /// the other side is only "faster" or "slower": "new" and "eliminated" would say that one of
+    /// them took no time at all.</param>
+    /// <param name="missingA">What Plan A shows when it has no value.</param>
     private static void AddMetric(
         List<ComparisonMetric> metrics,
         string label,
@@ -382,12 +503,14 @@ public static class ComparisonFormatter
         Func<double, string> formatValue,
         string lowerWord, string higherWord,
         ComparisonPolarity polarity,
-        IFormatProvider provider)
+        IFormatProvider provider,
+        bool isDuration = false,
+        string missingA = "N/A", string missingB = "N/A")
     {
         if (!valueA.HasValue && !valueB.HasValue) return;
 
-        var displayA = valueA.HasValue ? formatValue(valueA.Value) : "N/A";
-        var displayB = valueB.HasValue ? formatValue(valueB.Value) : "N/A";
+        var displayA = valueA.HasValue ? formatValue(valueA.Value) : missingA;
+        var displayB = valueB.HasValue ? formatValue(valueB.Value) : missingB;
 
         if (!valueA.HasValue || !valueB.HasValue)
         {
@@ -420,11 +543,11 @@ public static class ComparisonFormatter
 
         if (a == 0)
         {
-            deltaLabel = "new";
+            deltaLabel = isDuration ? higherWord : "new";
         }
         else if (b == 0)
         {
-            deltaLabel = "eliminated";
+            deltaLabel = isDuration ? lowerWord : "eliminated";
         }
         else
         {
@@ -512,11 +635,14 @@ public static class ComparisonFormatter
     /// <summary>
     /// Pairs the two plans' waits by type for a side-by-side view. Plan A's waits keep their order,
     /// longest first; types only Plan B waited on follow, in theirs. A side that did not measure a
-    /// type reads "not measured", and nothing is claimed to be new or eliminated against it.
+    /// type reads "not recorded", and nothing is claimed to be new or eliminated against it. Neither
+    /// is anything against a full list, where the type can have been cut.
     /// </summary>
+    /// <param name="aLimit">The shortest wait of Plan A's list when that list is full, else null.</param>
     private static List<ComparisonWait> MergeWaits(
         IReadOnlyList<WaitStatResult> orderedA, IReadOnlyList<WaitStatResult> orderedB,
-        Func<string, bool> aMeasured, Func<string, bool> bMeasured, IFormatProvider provider)
+        Func<string, bool> aMeasured, Func<string, bool> bMeasured,
+        long? aLimit, long? bLimit, IFormatProvider provider)
     {
         var totalsA = TotalsByType(orderedA);
         var totalsB = TotalsByType(orderedB);
@@ -528,7 +654,7 @@ public static class ComparisonFormatter
         {
             if (seen.Add(wait.WaitType))
                 waits.Add(BuildWait(wait.WaitType, totalsA, totalsB,
-                    aMeasured(wait.WaitType), bMeasured(wait.WaitType), provider));
+                    aMeasured(wait.WaitType), bMeasured(wait.WaitType), aLimit, bLimit, provider));
         }
 
         return waits;
@@ -541,7 +667,7 @@ public static class ComparisonFormatter
 
     private static ComparisonWait BuildWait(
         string waitType, Dictionary<string, long> totalsA, Dictionary<string, long> totalsB,
-        bool aMeasured, bool bMeasured, IFormatProvider provider)
+        bool aMeasured, bool bMeasured, long? aLimit, long? bLimit, IFormatProvider provider)
     {
         var hasA = totalsA.TryGetValue(waitType, out var msA);
         var hasB = totalsB.TryGetValue(waitType, out var msB);
@@ -556,6 +682,10 @@ public static class ComparisonFormatter
         if (!aMeasured || !bMeasured)
         {
             // Nothing to have changed from, as with the metric rows.
+        }
+        else if ((!hasA && aLimit != null) || (!hasB && bLimit != null))
+        {
+            // Cut from the other plan's list, or not waited on there: the plan does not say which.
         }
         else if (hasA && hasB)
         {
@@ -599,92 +729,116 @@ public static class ComparisonFormatter
             WaitTimeMsA = hasA ? msA : null,
             WaitTimeMsB = hasB ? msB : null,
             DisplayA = hasA ? MetricFormatter.FormatDuration(msA, provider)
-                : aMeasured ? AbsentValue : NotMeasuredValue,
+                : AbsentWait(aMeasured, aLimit, provider),
             DisplayB = hasB ? MetricFormatter.FormatDuration(msB, provider)
-                : bMeasured ? AbsentValue : NotMeasuredValue,
+                : AbsentWait(bMeasured, bLimit, provider),
             DeltaLabel = deltaLabel,
             DeltaPercent = deltaPercent,
             Direction = direction
         };
     }
 
+    private static string AbsentWait(bool measured, long? limit, IFormatProvider provider) =>
+        !measured ? NotRecordedValue
+            : limit is { } ms ? $"not in top {WaitListLimit}, max {MetricFormatter.FormatDuration(ms, provider)}"
+            : AbsentValue;
+
+    /// <summary>The most wait types a plan lists for one statement, the longest ones.</summary>
+    private const int WaitListLimit = 10;
+
+    /// <summary>The shortest wait of a full list. A type that was cut from it took no longer.</summary>
+    private static long? ShortestOfFullList(IReadOnlyList<WaitStatResult> ordered) =>
+        ordered.Count >= WaitListLimit ? ordered[^1].WaitTimeMs : null;
+
+    private static string? WaitsCutNote(long? limit, IFormatProvider provider) =>
+        limit is { } ms
+            ? $"(only the top {WaitListLimit} waits are recorded, any other took at most {MetricFormatter.FormatDuration(ms, provider)})"
+            : null;
+
     // --- Verdict -------------------------------------------------------------------------------
+
+    /// <summary>Two statements that were matched, and whether only their position matched them
+    /// (<see cref="ComparisonStatement.PairingNote"/>).</summary>
+    private readonly record struct VerdictPair(StatementResult A, StatementResult B, bool ByPosition);
 
     /// <summary>
     /// The headline, when the numbers honestly support one.
     ///
-    /// <para>Elapsed time is only used when every matched statement was timed on both sides, which
-    /// rules out comparing an actual plan against an estimated one — that pairing has no runtime to
-    /// compare and would otherwise produce a confident sentence out of half a measurement.
-    /// Estimated cost is the fallback and says so. Neither available, or Plan A summing to zero so
-    /// there is nothing to be a percentage of, and there is no verdict at all.</para>
+    /// <para>It compares elapsed time, and any wait for a memory grant with it, when no matched pair
+    /// was timed on one side only. A pair that
+    /// neither plan timed (a SELECT that only assigns a variable carries no query times) is left out
+    /// of the sum, and the sentence then says it covers the timed statements.</para>
+    ///
+    /// <para>A pair timed on one side only has no elapsed time to compare, so the sum is of
+    /// estimated cost and says so: an actual plan against an estimated one. Where other pairs were
+    /// timed on both sides, and their elapsed time does not go the way the cost does, there is no
+    /// headline: it would contradict the statements below it.</para>
+    ///
+    /// <para>No matched pair gives no verdict, and neither does estimated cost summing to zero in
+    /// Plan A. Elapsed time summing to zero in Plan A gives one without a percentage.</para>
     /// </summary>
-    /// <param name="positionPairs">How many of the pairs carry a
-    /// <see cref="ComparisonStatement.PairingNote"/>: two different statements matched by their
-    /// position. The sentence says so, because its figure compares those too.</param>
     private static ComparisonVerdict? BuildVerdict(
-        IReadOnlyList<(StatementResult A, StatementResult B)> matchedPairs, int totalStatements,
-        int positionPairs, IFormatProvider provider)
+        IReadOnlyList<VerdictPair> matchedPairs, int totalStatements, IFormatProvider provider)
     {
         if (matchedPairs.Count == 0) return null;
 
-        double elapsedA = 0, elapsedB = 0, costA = 0, costB = 0;
-        var everyPairTimed = true;
+        var timed = matchedPairs.Where(pair => pair.A.QueryTime != null && pair.B.QueryTime != null).ToList();
+        var (elapsedA, elapsedB, grantWait) = TimesOf(timed);
+        var timedOnOneSide = matchedPairs.Any(pair => (pair.A.QueryTime == null) != (pair.B.QueryTime == null));
 
-        foreach (var (a, b) in matchedPairs)
-        {
-            if (a.QueryTime != null && b.QueryTime != null)
-            {
-                elapsedA += a.QueryTime.ElapsedTimeMs;
-                elapsedB += b.QueryTime.ElapsedTimeMs;
-            }
-            else
-            {
-                everyPairTimed = false;
-            }
-
-            costA += a.EstimatedCost;
-            costB += b.EstimatedCost;
-        }
-
+        IReadOnlyList<VerdictPair> summed;
         string basis, betterWord, worseWord;
         double valueA, valueB;
 
-        if (everyPairTimed && elapsedA > 0)
+        if (timed.Count > 0 && !timedOnOneSide)
         {
-            (basis, betterWord, worseWord) = ("elapsed time", "faster", "slower");
+            summed = timed;
+            (basis, betterWord, worseWord) =
+                (grantWait == GrantWaitUse.Added ? ElapsedAndGrantWait : "elapsed time", "faster", "slower");
             (valueA, valueB) = (elapsedA, elapsedB);
-        }
-        else if (costA > 0)
-        {
-            (basis, betterWord, worseWord) = ("estimated cost", "cheaper", "costlier");
-            (valueA, valueB) = (costA, costB);
         }
         else
         {
-            return null;
+            summed = matchedPairs;
+            (basis, betterWord, worseWord) = ("estimated cost", "cheaper", "costlier");
+            valueA = matchedPairs.Sum(pair => pair.A.EstimatedCost);
+            valueB = matchedPairs.Sum(pair => pair.B.EstimatedCost);
+
+            if (valueA <= 0) return null;
+
+            if (timed.Count > 0
+                && DirectionOf(valueA, valueB, ComparisonPolarity.LowerIsBetter)
+                    != DirectionOf(elapsedA, elapsedB, ComparisonPolarity.LowerIsBetter))
+                return null;
         }
 
         /* "overall" is only true when nothing was left out of the sum. When the plans do not hold
-           the same statements, the sentence names what it actually covered. */
-        var everyStatementPaired = matchedPairs.Count == totalStatements;
-        var count = matchedPairs.Count.ToString(provider);
-        var statementWord = matchedPairs.Count == 1 ? "statement" : "statements";
-        var qualifier = basis == "estimated cost" ? " (estimated cost)" : "";
+           the same statements, or some were not timed, the sentence names what it covered. */
+        var everyStatementSummed = summed.Count == totalStatements;
+        var positionPairs = summed.Count(pair => pair.ByPosition);
+        var count = summed.Count.ToString(provider);
+        var statementWord = summed.Count == 1 ? "statement" : "statements";
+        var untimedLeftOut = summed.Count < matchedPairs.Count;
+        var qualifier = basis == "estimated cost" ? " (estimated cost)"
+            : grantWait == GrantWaitUse.Added ? " (memory grant wait included)"
+            : grantWait == GrantWaitUse.LeftOut ? " (memory grant wait not included)"
+            : "";
 
         string scope;
-        if (positionPairs == matchedPairs.Count)
+        if (positionPairs == summed.Count)
         {
-            scope = $"across the {count} {statementWord} paired by position{qualifier}";
+            var timedWord = untimedLeftOut ? "timed " : "";
+            scope = $"across the {count} {timedWord}{statementWord} paired by position{qualifier}";
         }
         else
         {
-            scope = (everyStatementPaired ? "overall" : $"across the {count} paired {statementWord}") + qualifier;
+            var coveredWord = untimedLeftOut ? "timed" : "paired";
+            scope = (everyStatementSummed ? "overall" : $"across the {count} {coveredWord} {statementWord}") + qualifier;
 
             // "overall" names no statements for "of them" to point back to.
             if (positionPairs > 0)
             {
-                var ofWhich = everyStatementPaired ? $"the {count} statements" : "them";
+                var ofWhich = everyStatementSummed ? $"the {count} statements" : "them";
                 scope += $", {positionPairs.ToString(provider)} of {ofWhich} paired by position";
             }
         }
@@ -699,11 +853,15 @@ public static class ComparisonFormatter
             };
         }
 
-        var pct = Math.Abs((valueB - valueA) / valueA) * 100;
         var improved = valueB < valueA;
+        /* A side at 0ms ran in under 1ms. It is still the faster of the two, but a Plan A of 0 has
+           nothing to be a percentage of, and "100% faster" would say that Plan B took no time. */
+        var size = valueA > 0 && valueB > 0
+            ? FormatChange(Math.Abs((valueB - valueA) / valueA) * 100, provider) + " "
+            : "";
         return new ComparisonVerdict
         {
-            Text = $"Plan B is {FormatChange(pct, provider)} {(improved ? betterWord : worseWord)} {scope}",
+            Text = $"Plan B is {size}{(improved ? betterWord : worseWord)} {scope}",
             Direction = improved ? ComparisonDirection.Better : ComparisonDirection.Worse,
             Basis = basis
         };
@@ -713,94 +871,180 @@ public static class ComparisonFormatter
 
     private record StatementMatch(StatementResult? A, StatementResult? B, StatementMatchBasis? By);
 
+    /// <summary>What a statement pairs on. <paramref name="Module"/> is the path of procedures it ran
+    /// in, <paramref name="ModuleInSchema"/> the last two names of the innermost one, and
+    /// <paramref name="ModuleName"/> the last. All three are the object id when that is what the
+    /// plans have.</summary>
+    private readonly record struct PairingKeys(
+        string Hash, string Text, string Type, string Module, string ModuleInSchema, string ModuleName);
+
+    /// <param name="paths">Whether both plans name procedures. In a plan that names none, a statement
+    /// without a path can be of any procedure. In the other one it is of the batch.</param>
+    /// <param name="ids">Whether an equal object id is one procedure (<see cref="IdsMatch"/>).</param>
+    private static PairingKeys KeysOf(StatementResult statement, bool paths, bool ids)
+    {
+        string module = "", inSchema = "", name = "";
+        if (paths && !string.IsNullOrEmpty(statement.ModulePath))
+        {
+            module = statement.ModulePath;
+            inSchema = ModuleNameOf(module, parts: 2);
+            name = ModuleNameOf(module, parts: 1);
+        }
+        else if (ids && statement.ParentObjectId is { } id)
+        {
+            module = inSchema = name = "#" + id.ToString(CultureInfo.InvariantCulture);
+        }
+
+        return new(statement.QueryHash ?? "",
+            NormalizeStatementText(statement.StatementText),
+            statement.StatementType.ToUpperInvariant(),
+            module, inSchema, name);
+    }
+
+    /// <summary>
+    /// "P" for "dbo.Outer > tempdb.dbo.[p]", and "DBO.P" with two parts. A plan has a procedure's name
+    /// as the caller typed it, so one procedure can be p in one plan and dbo.p in the other.
+    /// </summary>
+    private static string ModuleNameOf(string path, int parts)
+    {
+        var innermost = path[(path.LastIndexOf('>') + 1)..];
+        return string.Join('.', innermost.Split('.')
+            .TakeLast(parts)
+            .Select(part => part.Trim().Trim('[', ']', '"').ToUpperInvariant()));
+    }
+
+    /// <summary>
+    /// Whether the object ids of the two plans can be compared. Every database hands out ids in the
+    /// same steps from the same start, so an equal id in two databases is often another procedure.
+    /// The ids count only when both plans have the same set, and nothing says that the plans come
+    /// from two databases. Two databases with equal sets that nothing tells apart still pass.
+    /// </summary>
+    private static bool IdsMatch(AnalysisResult planA, AnalysisResult planB)
+    {
+        static HashSet<int> IdsOf(AnalysisResult plan) =>
+            plan.Statements.Select(statement => statement.ParentObjectId ?? 0).Where(id => id != 0).ToHashSet();
+
+        return IdsOf(planA).SetEquals(IdsOf(planB)) && !FromTwoDatabases(planA, planB);
+    }
+
+    private static bool FromTwoDatabases(AnalysisResult planA, AnalysisResult planB)
+    {
+        static bool Differ(string? a, string? b, StringComparison comparison) =>
+            !string.IsNullOrEmpty(a) && !string.IsNullOrEmpty(b) && !string.Equals(a, b, comparison);
+
+        // A case-sensitive server can hold both Sales and sales.
+        if (Differ(planA.ServerContext?.ServerName, planB.ServerContext?.ServerName, StringComparison.OrdinalIgnoreCase)
+            || Differ(planA.ServerContext?.Database?.Name, planB.ServerContext?.Database?.Name, StringComparison.Ordinal))
+            return true;
+
+        /* One plan can leave out a database that the other reads, so only a name on each side that the
+           other does not have tells them apart. */
+        var namesA = DatabasesOf(planA);
+        var namesB = DatabasesOf(planB);
+        return !namesA.IsSubsetOf(namesB) && !namesB.IsSubsetOf(namesA);
+    }
+
+    /// <summary>The databases of the objects the plan reads, without tempdb and the resource
+    /// database, which say nothing about where it ran.</summary>
+    private static HashSet<string> DatabasesOf(AnalysisResult plan) =>
+        plan.Statements
+            .SelectMany(statement => Operators(statement.OperatorTree))
+            .Select(node => node.DatabaseName ?? "")
+            .Where(name => name.Length > 0
+                && !name.Equals("tempdb", StringComparison.OrdinalIgnoreCase)
+                && !name.Equals("mssqlsystemresource", StringComparison.OrdinalIgnoreCase))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
     private static List<StatementMatch> MatchStatements(
         AnalysisResult planA, AnalysisResult planB)
     {
-        var matches = new List<StatementMatch>();
-        var usedA = new HashSet<int>();
-        var usedB = new HashSet<int>();
+        bool InBoth(Func<StatementResult, bool> has) => planA.Statements.Any(has) && planB.Statements.Any(has);
+        var paths = InBoth(statement => !string.IsNullOrEmpty(statement.ModulePath));
+        var ids = InBoth(statement => statement.ParentObjectId != null) && IdsMatch(planA, planB);
 
-        // Pass 1: match by QueryHash
-        for (int i = 0; i < planA.Statements.Count; i++)
+        var keysA = planA.Statements.Select(statement => KeysOf(statement, paths, ids)).ToArray();
+        var keysB = planB.Statements.Select(statement => KeysOf(statement, paths, ids)).ToArray();
+        var partners = new (int Index, StatementMatchBasis By)?[keysA.Length];
+        var usedB = new bool[keysB.Length];
+
+        /* Pairs in order what is left on both sides with an equal key. A null key pairs with nothing.
+           Queues keep each call linear in the number of statements. */
+        void Pair(StatementMatchBasis by, Func<PairingKeys, (string, string, string)?> keyOf)
         {
-            var a = planA.Statements[i];
-            if (string.IsNullOrEmpty(a.QueryHash)) continue;
-
-            for (int j = 0; j < planB.Statements.Count; j++)
+            var waiting = new Dictionary<(string, string, string), Queue<int>>();
+            for (int j = 0; j < keysB.Length; j++)
             {
-                if (usedB.Contains(j)) continue;
-                if (a.QueryHash == planB.Statements[j].QueryHash)
+                if (usedB[j] || keyOf(keysB[j]) is not { } key) continue;
+                if (!waiting.TryGetValue(key, out var queue))
+                    waiting[key] = queue = new Queue<int>();
+                queue.Enqueue(j);
+            }
+
+            for (int i = 0; i < keysA.Length; i++)
+            {
+                if (partners[i] == null && keyOf(keysA[i]) is { } key
+                    && waiting.TryGetValue(key, out var queue) && queue.TryDequeue(out var j))
                 {
-                    matches.Add(new StatementMatch(a, planB.Statements[j], StatementMatchBasis.QueryHash));
-                    usedA.Add(i);
-                    usedB.Add(j);
-                    break;
+                    partners[i] = (j, by);
+                    usedB[j] = true;
                 }
             }
         }
 
+        /* Each pass pairs within one procedure first, by its whole path, then by its name with
+           the schema and then without. It takes any other statement last, so a renamed procedure
+           still compares. Two procedures can
+           hold the same SELECT, and calls in another order would otherwise swap them.
+
+           Pass 1: match by QueryHash, equal text first. Statements that differ only in their
+           literals share a hash, and pairing them in order alone set "id = 1" against "id = 2"
+           while its own copy was listed as only in one plan. */
+        Pair(StatementMatchBasis.QueryHash, k => k.Hash == "" ? null : (k.Hash, k.Module, k.Text));
+        Pair(StatementMatchBasis.QueryHash, k => k.Hash == "" ? null : (k.Hash, k.Module, ""));
+        Pair(StatementMatchBasis.QueryHash, k => k.Hash == "" ? null : (k.Hash, k.ModuleInSchema, k.Text));
+        Pair(StatementMatchBasis.QueryHash, k => k.Hash == "" ? null : (k.Hash, k.ModuleInSchema, ""));
+        Pair(StatementMatchBasis.QueryHash, k => k.Hash == "" ? null : (k.Hash, k.ModuleName, k.Text));
+        Pair(StatementMatchBasis.QueryHash, k => k.Hash == "" ? null : (k.Hash, k.ModuleName, ""));
+        Pair(StatementMatchBasis.QueryHash, k => k.Hash == "" ? null : (k.Hash, k.Text, ""));
+        Pair(StatementMatchBasis.QueryHash, k => k.Hash == "" ? null : (k.Hash, "", ""));
+
         /* Pass 2: statements with no hash match (a statement that carries no QueryHash, such as a
-           SET, or one whose hash changed) pair on equal statement text, in order. Pairing them by
-           absolute index alone put a statement that moved in one batch against whatever sat at the
-           same index in the other, reporting a moved statement as one removed and one added. */
-        var textKeys = new Dictionary<string, Queue<int>>(StringComparer.Ordinal);
-        for (int j = 0; j < planB.Statements.Count; j++)
-        {
-            if (usedB.Contains(j)) continue;
-            var key = NormalizeStatementText(planB.Statements[j].StatementText);
-            if (key.Length == 0) continue;
-            if (!textKeys.TryGetValue(key, out var queue))
-                textKeys[key] = queue = new Queue<int>();
-            queue.Enqueue(j);
-        }
+           SET, or one whose hash changed) pair on equal statement text, in order. */
+        Pair(StatementMatchBasis.StatementText, k => k.Text == "" ? null : (k.Text, k.Module, ""));
+        Pair(StatementMatchBasis.StatementText, k => k.Text == "" ? null : (k.Text, k.ModuleInSchema, ""));
+        Pair(StatementMatchBasis.StatementText, k => k.Text == "" ? null : (k.Text, k.ModuleName, ""));
+        Pair(StatementMatchBasis.StatementText, k => k.Text == "" ? null : (k.Text, "", ""));
 
-        for (int i = 0; i < planA.Statements.Count; i++)
+        /* Pass 3: what is left of each list pairs in order. Only statements of one StatementType
+           pair: a SELECT against an UPDATE compares nothing. */
+        Pair(StatementMatchBasis.Position, k => (k.Type, k.Module, ""));
+        Pair(StatementMatchBasis.Position, k => (k.Type, k.ModuleInSchema, ""));
+        Pair(StatementMatchBasis.Position, k => (k.Type, k.ModuleName, ""));
+        Pair(StatementMatchBasis.Position, k => (k.Type, "", ""));
+
+        var matches = new List<StatementMatch>();
+        void AddPairs(StatementMatchBasis by)
         {
-            if (usedA.Contains(i)) continue;
-            var key = NormalizeStatementText(planA.Statements[i].StatementText);
-            if (key.Length == 0) continue;
-            if (textKeys.TryGetValue(key, out var queue) && queue.Count > 0)
+            for (int i = 0; i < partners.Length; i++)
             {
-                var j = queue.Dequeue();
-                matches.Add(new StatementMatch(
-                    planA.Statements[i], planB.Statements[j], StatementMatchBasis.StatementText));
-                usedA.Add(i);
-                usedB.Add(j);
+                if (partners[i] is { } partner && partner.By == by)
+                    matches.Add(new StatementMatch(planA.Statements[i], planB.Statements[partner.Index], by));
             }
         }
 
-        /* Pass 3: what is left of each list pairs in order. Pairing by absolute position left a
-           rewritten query as "only in" on both sides once the other plan had one added statement.
-           Only statements of one StatementType pair: a SELECT against an UPDATE compares nothing. */
-        var leftoversB = new Dictionary<string, Queue<int>>(StringComparer.OrdinalIgnoreCase);
-        for (int j = 0; j < planB.Statements.Count; j++)
+        AddPairs(StatementMatchBasis.QueryHash);
+        AddPairs(StatementMatchBasis.StatementText);
+        for (int i = 0; i < partners.Length; i++)
         {
-            if (usedB.Contains(j)) continue;
-            var type = planB.Statements[j].StatementType;
-            if (!leftoversB.TryGetValue(type, out var queue))
-                leftoversB[type] = queue = new Queue<int>();
-            queue.Enqueue(j);
+            if (partners[i] is not { } partner)
+                matches.Add(new StatementMatch(planA.Statements[i], null, null));
+            else if (partner.By == StatementMatchBasis.Position)
+                matches.Add(new StatementMatch(planA.Statements[i], planB.Statements[partner.Index], partner.By));
         }
 
-        for (int i = 0; i < planA.Statements.Count; i++)
+        for (int j = 0; j < usedB.Length; j++)
         {
-            if (usedA.Contains(i)) continue;
-            var a = planA.Statements[i];
-            if (leftoversB.TryGetValue(a.StatementType, out var queue) && queue.Count > 0)
-            {
-                var j = queue.Dequeue();
-                matches.Add(new StatementMatch(a, planB.Statements[j], StatementMatchBasis.Position));
-                usedB.Add(j);
-            }
-            else
-            {
-                matches.Add(new StatementMatch(a, null, null));
-            }
-        }
-
-        for (int j = 0; j < planB.Statements.Count; j++)
-        {
-            if (!usedB.Contains(j))
+            if (!usedB[j])
                 matches.Add(new StatementMatch(null, planB.Statements[j], null));
         }
 
@@ -849,9 +1093,11 @@ public static class ComparisonFormatter
     /// for the paired wait rows, which the report does not print.</summary>
     private const string AbsentValue = "—";
 
-    /// <summary>What a wait shows for a side that measured no waits at all, such as an estimated
-    /// plan.</summary>
-    private const string NotMeasuredValue = "not measured";
+    /// <summary>What a metric or a wait shows for a side whose plan does not have the figure.</summary>
+    private const string NotRecordedValue = "not recorded";
+
+    /// <summary>What a metric shows for a side without a value: a plan that ran did not record it.</summary>
+    private static string Missing(bool ran) => ran ? NotRecordedValue : "N/A";
 
     // The per-metric display shapes. Costs and durations go through the shared
     // MetricFormatter so a number reads the same here as it does in the properties
@@ -895,10 +1141,11 @@ public static class ComparisonFormatter
     /// (#651). The analysis summary also counts the "Wait: X" findings. They are left out here,
     /// because each wait has a row of its own, so the two counts differ for a plan with waits.
     /// </summary>
-    private static int CountWarnings(StatementResult statement) =>
+    private static int CountFindings(StatementResult statement, bool info) =>
         statement.Warnings
             .Concat(Operators(statement.OperatorTree).SelectMany(node => node.Warnings))
-            .Count(w => !w.IsSuppressed && !w.Type.StartsWith("Wait: ", StringComparison.Ordinal));
+            .Count(w => !w.IsSuppressed && (w.Severity == "Info") == info
+                && !w.Type.StartsWith("Wait: ", StringComparison.Ordinal));
 
     /// <summary>
     /// Whether a server of this build writes wait stats into an actual plan. SQL Server 2016 SP1
@@ -955,16 +1202,28 @@ public static class ComparisonFormatter
         }
     }
 
-    private static (long logicalReads, long physicalReads) SumTreeIO(OperatorResult? root)
+    /// <summary>The read counters that some operator should have and the plan does not record.</summary>
+    private static ReadCounters ReadsNotRecorded(OperatorResult? root) =>
+        Operators(root).Aggregate(ReadCounters.None, (missing, node) => missing | node.ReadsNotRecorded);
+
+    private static double? ReadsOf(long reads, bool ran, ReadCounters notRecorded, ReadCounters counter) =>
+        ran && !notRecorded.HasFlag(counter) ? reads : null;
+
+    private static (long logicalReads, long physicalReads, long readAheadReads,
+        long lobLogicalReads, long lobPhysicalReads, long lobReadAheadReads) SumTreeIO(OperatorResult? root)
     {
-        long logical = 0, physical = 0;
+        long logical = 0, physical = 0, readAhead = 0, lobLogical = 0, lobPhysical = 0, lobReadAhead = 0;
         foreach (var node in Operators(root))
         {
             logical += node.ActualLogicalReads ?? 0;
             physical += node.ActualPhysicalReads ?? 0;
+            readAhead += node.ActualReadAheads ?? 0;
+            lobLogical += node.ActualLobLogicalReads ?? 0;
+            lobPhysical += node.ActualLobPhysicalReads ?? 0;
+            lobReadAhead += node.ActualLobReadAheads ?? 0;
         }
 
-        return (logical, physical);
+        return (logical, physical, readAhead, lobLogical, lobPhysical, lobReadAhead);
     }
 
     /// <summary>

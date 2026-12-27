@@ -4,10 +4,12 @@ using System.IO;
 using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using PlanViewer.App.Controls;
 using PlanViewer.Core.Models;
 
@@ -15,7 +17,7 @@ namespace PlanViewer.Core.Tests;
 
 /// <summary>
 /// The Plan Insights panel in a window narrower and shorter than the plan viewer was drawn for: a
-/// 700 px window, and the main window's 640x480 minimum. The five insight cards stay reachable,
+/// 700 px window, and the main window's 640x480 minimum. The shown insight cards stay reachable,
 /// inside the viewer or by the strip's horizontal scroll bar; the Server Context card stops at its
 /// 360 px cap and wraps its text inside itself; and the panel starts collapsed in a viewer too short
 /// to leave the plan graph most of the height with the panel open, expanded in a tall one, and as
@@ -28,9 +30,10 @@ public class InsightsStripLayoutTests
 {
     private const double CardCap = 360;
 
-    /// <summary>The most the Missing Indexes, Parameters and Wait Stats columns may ask for with this fixture: 200 + 200,
-    /// and a Wait Stats card sized to its rows, which stops growing with its longest wait name (#918).</summary>
-    private const double StarColumnMinimumsLimit = 1300;
+    /// <summary>The most the Missing Indexes, Parameters and Wait Stats columns may ask for with this fixture: 200, nothing
+    /// for the hidden Parameters card, and a Wait Stats card sized to its rows, which stops growing with its longest wait
+    /// name (#918).</summary>
+    private const double StarColumnMinimumsLimit = 1100;
 
     /// <summary>At every width the grid is bounded: as wide as the strip, or as wide as its two content-sized
     /// cards plus the other three columns' minimums when the strip is narrower than that. The Wait Stats
@@ -76,7 +79,7 @@ public class InsightsStripLayoutTests
                when the strip is narrower than that. */
             var grid = Named<Grid>(viewer, "InsightsGrid");
             var starMinimums = grid.ColumnDefinitions.Skip(2).Sum(c => c.MinWidth);
-            Assert.InRange(starMinimums, 680, StarColumnMinimumsLimit);
+            Assert.InRange(starMinimums, 480, StarColumnMinimumsLimit);
             var contentColumns = grid.ColumnDefinitions[0].ActualWidth + grid.ColumnDefinitions[1].ActualWidth;
             var stripWidth = strip?.Viewport.Width ?? viewerWidth;
             var bound = Math.Max(stripWidth, contentColumns + starMinimums);
@@ -107,6 +110,31 @@ public class InsightsStripLayoutTests
                 problems.Add($"the edition row needs {oneLine.DesiredSize.Width:F0} px on one line in a {cardWidth:F0} px card and does not wrap (text {editionRow.Bounds.Width:F0}x{editionRow.Bounds.Height:F0} px): its tail is cut off");
 
             Assert.True(problems.Count == 0, $"At {width}x{height}:" + Environment.NewLine + string.Join(Environment.NewLine, problems));
+        });
+    }
+
+    /// <summary>The bar of a strip that scrolls sits under the cards, not on their last line of text.</summary>
+    [Fact]
+    public void TheStripsScrollBar_SitsUnderTheCards()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var viewer = LoadPlan();
+            var window = new Window { Content = viewer, Width = 700, Height = 600 };
+            window.Show();
+            Named<Expander>(viewer, "InsightsExpander").IsExpanded = true;
+            SettleLayout(window);
+
+            var strip = Named<ScrollViewer>(viewer, "InsightsStrip");
+            Assert.True(strip.Extent.Width > strip.Viewport.Width, "the strip has nothing to scroll, so it shows no bar");
+            var bar = strip.GetVisualDescendants().OfType<ScrollBar>()
+                .Single(b => b.TemplatedParent == strip && b.Orientation == Orientation.Horizontal);
+            Assert.True(bar.IsVisible && bar.Bounds.Height > 0, "the strip's horizontal bar does not show");
+
+            var grid = Named<Grid>(viewer, "InsightsGrid");
+            var barTop = bar.TranslatePoint(default, strip)!.Value.Y;
+            var cardsBottom = grid.TranslatePoint(new Point(0, grid.Bounds.Height), strip)!.Value.Y;
+            Assert.True(barTop >= cardsBottom - 0.5, $"the bar starts at {barTop:F1} px and the cards end at {cardsBottom:F1} px");
         });
     }
 

@@ -48,8 +48,8 @@ public static partial class ShowPlanParser
                 if (keyCols.Count > 0)
                 {
                     var quotedKeyCols = keyCols.Select(BracketName);
-                    var indexName = $"{mi.Table}_{string.Join("_", keyCols.Take(3))}";
-                    var create = $"CREATE NONCLUSTERED INDEX {BracketName(indexName)}\nON {BracketName(mi.Schema)}.{BracketName(mi.Table)} ({string.Join(", ", quotedKeyCols)})";
+                    var indexName = FitIdentifier($"{mi.Table}_{string.Join("_", keyCols.Take(3))}");
+                    var create = $"CREATE NONCLUSTERED INDEX {BracketName(indexName)}\nON {IndexTarget(mi.Database, mi.Schema, mi.Table)} ({string.Join(", ", quotedKeyCols)})";
                     if (mi.IncludeColumns.Count > 0)
                     {
                         var quotedIncludes = mi.IncludeColumns.Select(BracketName);
@@ -105,29 +105,28 @@ public static partial class ShowPlanParser
 
         if (warningsEl.Attribute("UnmatchedIndexes")?.Value is "true" or "1")
         {
-            // Parse child UnmatchedIndexes detail if present
+            // The index names are beside Warnings, under QueryPlan/UnmatchedIndexes/Parameterization.
             var unmatchedMsg = "Indexes could not be matched due to parameterization";
-            var unmatchedEl = warningsEl.Element(Ns + "UnmatchedIndexes");
-            if (unmatchedEl != null)
+            var unmatchedDetails = new List<string>();
+            var objects = warningsEl.Parent?
+                .Element(Ns + "UnmatchedIndexes")?
+                .Elements(Ns + "Parameterization")
+                .Elements(Ns + "Object") ?? Enumerable.Empty<XElement>();
+            foreach (var objEl in objects)
             {
-                var unmatchedDetails = new List<string>();
-                foreach (var paramEl in unmatchedEl.Elements(Ns + "Parameterization"))
+                var parts = new[]
                 {
-                    var db = UnbracketOptional(paramEl.Attribute("Database")?.Value);
-                    var schema = UnbracketOptional(paramEl.Attribute("Schema")?.Value);
-                    var table = UnbracketOptional(paramEl.Attribute("Table")?.Value);
-                    var index = UnbracketOptional(paramEl.Attribute("Index")?.Value);
-                    var parts = new List<string>();
-                    if (!string.IsNullOrEmpty(db)) parts.Add(db);
-                    if (!string.IsNullOrEmpty(schema)) parts.Add(schema);
-                    if (!string.IsNullOrEmpty(table)) parts.Add(table);
-                    if (!string.IsNullOrEmpty(index)) parts.Add(index);
-                    if (parts.Count > 0)
-                        unmatchedDetails.Add(string.Join(".", parts));
-                }
-                if (unmatchedDetails.Count > 0)
-                    unmatchedMsg += ": " + string.Join(", ", unmatchedDetails);
+                    UnbracketName(objEl.Attribute("Database")?.Value),
+                    UnbracketName(objEl.Attribute("Schema")?.Value),
+                    CleanTempTableName(UnbracketName(objEl.Attribute("Table")?.Value)),
+                    UnbracketName(objEl.Attribute("Index")?.Value)
+                };
+                var name = string.Join(".", parts.Where(part => !string.IsNullOrEmpty(part)));
+                if (name.Length > 0)
+                    unmatchedDetails.Add(name);
             }
+            if (unmatchedDetails.Count > 0)
+                unmatchedMsg += ": " + string.Join(", ", unmatchedDetails);
             result.Add(new PlanWarning
             {
                 WarningType = "Unmatched Indexes",
@@ -238,7 +237,7 @@ public static partial class ShowPlanParser
                 WarningType = "Exchange Spill",
                 // The count is written in the invariant culture, as every plan-analysis sentence that carries one is,
                 // so the text reads the same on every desktop, in the CLI's output and in the MCP tools' output.
-                Message = string.Create(CultureInfo.InvariantCulture, $"{writes:N0} {(writes == 1 ? "write" : "writes")} to TempDB. The parallel exchange operator ran out of memory buffers and spilled rows to disk. This typically means the memory grant was too small for the data volume flowing through this exchange."),
+                Message = string.Create(CultureInfo.InvariantCulture, $"{writes:N0} {(writes == 1 ? "write" : "writes")} to TempDB. The buffers between parallel threads were full and the query could not go on, so this exchange wrote rows to TempDB. This happens in plans that read several ranges of rows in order. Remove an ORDER BY that you do not need, or change the query or its indexes to get another plan. OPTION (MAXDOP 1) runs the query with no exchanges."),
                 Severity = PlanWarningSeverity.Warning,
                 SpillDetails = new SpillDetail
                 {

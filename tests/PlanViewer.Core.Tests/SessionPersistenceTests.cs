@@ -32,6 +32,9 @@ namespace PlanViewer.Core.Tests;
 /// </summary>
 public class SessionPersistenceTests
 {
+    // Another class's leftover scratch buffer would come back as a tab in a window built here.
+    public SessionPersistenceTests() => HeadlessUi.Run(ScratchBufferPersistenceTests.ResetScratchState);
+
     [Fact]
     public void OpeningATabIsPersistedWithoutClosingTheApp()
     {

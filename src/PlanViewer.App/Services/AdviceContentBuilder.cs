@@ -12,40 +12,32 @@ using PlanViewer.Core.Services;
 namespace PlanViewer.App.Services;
 
 /// <summary>
-/// Builds styled content for the Advice for Humans window.
+/// Builds styled content for the Human Advice window.
 /// Shared between MainWindow (file mode) and QuerySessionControl (query mode).
 /// </summary>
 internal static partial class AdviceContentBuilder
 {
-    /* Colours resolve from the design tokens (DarkTheme.axaml) wherever a token means the same
-       thing, so this window cannot drift from the app again; the fallbacks match the tokens byte
-       for byte. The card path adds no literals of its own — see AdviceContentBuilder.Cards.cs.
-
-       What is still literal below is this pane's own presentation palette — the SQL keyword blue,
-       the operator purple, the code green, the link blue, the triage card's ground and the section
-       rule — and none of them has a token to resolve to. Inventing one means editing
-       DarkTheme.axaml, which is a change to the app's palette rather than to this window. */
-    private static SolidColorBrush FromTheme(string key, string fallbackHex) =>
+    /* Colours resolve from the design tokens (DarkTheme.axaml), so this window cannot drift from
+       the app. The fallbacks match the tokens byte for byte. */
+    internal static SolidColorBrush FromTheme(string key, string fallbackHex) =>
         Avalonia.Application.Current?.TryGetResource(key, null, out var value) == true
             && value is SolidColorBrush brush
             ? brush
             : new SolidColorBrush(Color.Parse(fallbackHex));
 
-    private static readonly SolidColorBrush HeaderBrush = new(Color.Parse("#4FA3FF"));
+    private static readonly SolidColorBrush HeaderBrush = FromTheme("InsightWaitsBrush", "#4FA3FF");
     private static readonly SolidColorBrush CriticalBrush = FromTheme("ErrorBrush", "#E57373");
     private static readonly SolidColorBrush WarningBrush = FromTheme("WarningBrush", "#FFB347");
-    private static readonly SolidColorBrush InfoBrush = new(Color.Parse("#6BB5FF"));
+    private static readonly SolidColorBrush InfoBrush = FromTheme("InfoBrush", "#6BB5FF");
     private static readonly SolidColorBrush LabelBrush = FromTheme("ForegroundBrush", "#E4E6EB");
     private static readonly SolidColorBrush ValueBrush = FromTheme("ForegroundBrush", "#E4E6EB");
-    private static readonly SolidColorBrush CodeBrush = new(Color.Parse("#7BCF7B"));
-    /* Subordinate text: stats under an operator, the detail lines of a warning, a wait's label.
-       This was #E4E6EB — the full-strength foreground under a name promising the opposite, so
-       "muted" detail was painted in exactly the same ink as the value it sat under. */
+    private static readonly SolidColorBrush CodeBrush = FromTheme("InsightParamsBrush", "#7BCF7B");
+    /* Subordinate text: stats under an operator, the detail lines of a warning, a wait's label. */
     private static readonly SolidColorBrush MutedBrush = FromTheme("ForegroundMutedBrush", "#B0B6C0");
-    private static readonly SolidColorBrush OperatorBrush = new(Color.Parse("#C792EA"));
-    private static readonly SolidColorBrush SqlKeywordBrush = new(Color.Parse("#569CD6"));
-    private static readonly SolidColorBrush SeparatorBrush = new(Color.Parse("#2A2D35"));
-    private static readonly SolidColorBrush CardBackgroundBrush = new(Color.Parse("#1A2233"));
+    private static readonly SolidColorBrush OperatorBrush = FromTheme("PlanOperatorBrush", "#C792EA");
+    private static readonly SolidColorBrush SqlKeywordBrush = FromTheme("SqlKeywordBrush", "#569CD6");
+    private static readonly SolidColorBrush SeparatorBrush = FromTheme("DividerBrush", "#2A2D35");
+    private static readonly SolidColorBrush CardBackgroundBrush = FromTheme("TriageBackgroundBrush", "#1A2233");
     private static readonly FontFamily MonoFont = new("Consolas, Menlo, monospace");
 
     private const double MaxBarWidth = 200.0;
@@ -84,7 +76,7 @@ internal static partial class AdviceContentBuilder
     // Matches "Node N" or "(Node N)" references in text
     private static readonly Regex NodeRefRegex = new(@"(?<=\(?)\bNode\s+(\d+)\b(?=\)?)", RegexOptions.Compiled);
 
-    private static readonly SolidColorBrush LinkBrush = new(Color.Parse("#4FC3F7"));
+    private static readonly SolidColorBrush LinkBrush = FromTheme("LinkBrush", "#4FC3F7");
     private static readonly Avalonia.Input.Cursor HandCursor = new(Avalonia.Input.StandardCursorType.Hand);
 
     public static StackPanel Build(string content)
@@ -101,23 +93,23 @@ internal static partial class AdviceContentBuilder
     /// The advice pane's content.
     ///
     /// <para>Two views over one model. When the caller has the <see cref="AnalysisResult"/> —
-    /// which Advice for Humans always does — the pane is built from that model as structured
+    /// which Human Advice always does — the pane is built from that model as structured
     /// cards. The plain-text report the Copy button hands out is the other view of the same
     /// model, written by <see cref="TextFormatter"/>, and it is a frozen contract: people paste
     /// it into tickets. Nothing on the card path touches <paramref name="content"/>, so the two
     /// cannot drift.</para>
     ///
-    /// <para>With no model — Advice for Robots, whose content is raw JSON — the text is all
+    /// <para>With no model — Robot Advice, whose content is raw JSON — the text is all
     /// there is, and <see cref="BuildFromText"/> renders it line by line as before.</para>
     /// </summary>
     public static StackPanel Build(string content, AnalysisResult? analysis, Action<AdviceNodeLink>? onNodeClick)
     {
         return analysis != null
             ? BuildCards(analysis, onNodeClick)
-            : BuildFromText(content, analysis, onNodeClick);
+            : BuildFromText(content, onNodeClick);
     }
 
-    private static StackPanel BuildFromText(string content, AnalysisResult? analysis, Action<AdviceNodeLink>? onNodeClick)
+    private static StackPanel BuildFromText(string content, Action<AdviceNodeLink>? onNodeClick)
     {
         var panel = new StackPanel { Margin = new Avalonia.Thickness(4, 0) };
         var lines = content.Split('\n');
@@ -127,8 +119,6 @@ internal static partial class AdviceContentBuilder
         var codeBlockIndent = 0;
         var isStatementText = false;
         var inSubSection = false; // tracks sub-sections within a statement
-        var statementIndex = -1; // tracks which statement we're in (0-based)
-        var needsTriageCard = false; // inject card on next blank line after SQL text
 
         for (int i = 0; i < lines.Length; i++)
         {
@@ -137,19 +127,6 @@ internal static partial class AdviceContentBuilder
             // Empty lines — small spacer
             if (string.IsNullOrWhiteSpace(line))
             {
-                // Inject triage card on the blank line between SQL text and details
-                if (needsTriageCard && analysis != null && statementIndex >= 0
-                    && statementIndex < analysis.Statements.Count)
-                {
-                    var card = CreateTriageSummaryCard(analysis.Statements[statementIndex]);
-                    if (card != null)
-                    {
-                        body.Flush(panel);
-                        panel.Children.Add(card);
-                    }
-                    needsTriageCard = false;
-                }
-
                 // Kept inside the current block: a blank line between a section's lines belongs to
                 // that section, and breaking here would drop a selection boundary in the middle of
                 // what the user is dragging across.
@@ -198,8 +175,6 @@ internal static partial class AdviceContentBuilder
                 if (headerText.StartsWith("Statement"))
                 {
                     isStatementText = true;
-                    statementIndex++;
-                    needsTriageCard = true;
                 }
 
                 continue;
@@ -254,13 +229,14 @@ internal static partial class AdviceContentBuilder
             }
 
             // SNIFFING marker
-            if (line.Contains("[SNIFFING]"))
+            var marker = line.Contains("[POSSIBLE SNIFFING]") ? "[POSSIBLE SNIFFING]" : "[SNIFFING]";
+            if (line.Contains(marker))
             {
-                var sniffIdx = line.IndexOf("[SNIFFING]");
+                var sniffIdx = line.IndexOf(marker);
                 body.AddLine(
                     12,
                     new Run(line[..sniffIdx].TrimStart()) { Foreground = ValueBrush },
-                    new Run("[SNIFFING]") { Foreground = CriticalBrush, FontWeight = FontWeight.SemiBold });
+                    new Run(marker) { Foreground = CriticalBrush, FontWeight = FontWeight.SemiBold });
                 continue;
             }
 

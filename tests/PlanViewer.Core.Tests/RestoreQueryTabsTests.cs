@@ -28,6 +28,9 @@ namespace PlanViewer.Core.Tests;
 /// </summary>
 public class RestoreQueryTabsTests
 {
+    // Another class's leftover scratch buffer would come back as a tab in a window built here.
+    public RestoreQueryTabsTests() => HeadlessUi.Run(ScratchBufferPersistenceTests.ResetScratchState);
+
     [Fact]
     public void AQueryOpenedFromAFileIsWrittenDownForTheNextSession()
     {

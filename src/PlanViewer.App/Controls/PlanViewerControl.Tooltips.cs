@@ -54,7 +54,7 @@ public partial class PlanViewerControl : UserControl
                helpers as the operator box. The rows and words are the web viewer's (#886). */
             var expectedRows = RowEstimateHelper.GetExpectedRows(node);
             var (actualText, expectedText, _) = PlanRowAccuracy.PrintActualOfExpected(node.ActualRows, expectedRows);
-            AddTooltipRow(stack, "Actual Rows", actualText);
+            AddTooltipRow(stack, "Actual Rows", RowEstimateHelper.DidNotRun(node) ? PlanRowAccuracy.DidNotRunText : actualText);
             AddTooltipRow(stack, "Estimated Rows", expectedText);
             if (expectedRows != node.EstimateRows)
                 AddTooltipRow(stack, "Estimated Rows Per Execution", MetricFormatter.FormatEstimatedRows(node.EstimateRows));
@@ -89,7 +89,9 @@ public partial class PlanViewerControl : UserControl
         }
 
         // Actual I/O
-        if (node.HasActualStats && (node.ActualLogicalReads > 0 || node.ActualPhysicalReads > 0))
+        // A columnstore scan can have LOB reads and no others.
+        if (node.HasActualStats && (node.ActualLogicalReads > 0 || node.ActualPhysicalReads > 0
+            || node.ActualLobLogicalReads > 0 || node.ActualLobPhysicalReads > 0 || node.ActualLobReadAheads > 0))
         {
             AddTooltipSection(stack, "Actual I/O");
             AddTooltipRow(stack, "Logical Reads", $"{node.ActualLogicalReads:N0}");
@@ -99,6 +101,12 @@ public partial class PlanViewerControl : UserControl
                 AddTooltipRow(stack, "Scans", $"{node.ActualScans:N0}");
             if (node.ActualReadAheads > 0)
                 AddTooltipRow(stack, "Read-Aheads", $"{node.ActualReadAheads:N0}");
+            if (node.ActualLobLogicalReads > 0)
+                AddTooltipRow(stack, "LOB Logical Reads", $"{node.ActualLobLogicalReads:N0}");
+            if (node.ActualLobPhysicalReads > 0)
+                AddTooltipRow(stack, "LOB Physical Reads", $"{node.ActualLobPhysicalReads:N0}");
+            if (node.ActualLobReadAheads > 0)
+                AddTooltipRow(stack, "LOB Read-Aheads", $"{node.ActualLobReadAheads:N0}");
         }
 
         // Actual timing
@@ -228,16 +236,6 @@ public partial class PlanViewerControl : UserControl
                 }
             }
         }
-
-        // Footer hint
-        stack.Children.Add(new TextBlock
-        {
-            Text = "Click to view full properties",
-            FontSize = 10,
-            FontStyle = FontStyle.Italic,
-            Foreground = TooltipFgBrush,
-            Margin = new Thickness(0, 8, 0, 0)
-        });
 
         tipBorder.Child = stack;
         return tipBorder;

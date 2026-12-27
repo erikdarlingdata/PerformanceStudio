@@ -1,14 +1,14 @@
 SQL Server: 16.0.4222.2
 === Summary ===
 Statements: 1
-Warnings: 1 (0 critical)
+Warnings: 0 (0 critical), 1 info
 Missing indexes: 0
 Actual stats: yes
 Warning types:
   Key Lookup
 
 === Statement 1: ===
-SELECT [u].* FROM [dbo].[Users] [u] WHERE [u].[Reputation]=942 AND [u].[DisplayName]=N'Eggs McLaren'
+SELECT [u].* FROM [dbo].[Users] [u] WHERE [u].[Reputation]=CAST(942 AS smallint) AND [u].[DisplayName]=N'Eggs McLaren'
 
 Estimated cost: 0.34
 DOP: 1
