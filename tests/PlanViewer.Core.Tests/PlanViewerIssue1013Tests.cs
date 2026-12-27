@@ -143,7 +143,7 @@ public class PlanViewerIssue1013Tests
             Parameter("@p", "int", compiled: null, runtime: "(3)") + Parameter("@q", "int", compiled: null, runtime: "(1)"));
 
         Assert.Contains(notes, n => n.StartsWith("OPTIMIZE FOR UNKNOWN on @p:"));
-        Assert.Contains(notes, n => n.StartsWith("Parameter values not captured"));
+        Assert.Contains(notes, n => n.Contains("no compiled values") && n.EndsWith("@q"));
     }
 
     [Fact]
