@@ -104,12 +104,15 @@ public partial class ConnectionDialog : Window
 
     /// <summary>
     /// Opens a connection to the database Connect is about to hand over, to see that the login can
-    /// enter it. A test replaces it, as it does <see cref="ListDatabasesAsync"/>.
+    /// enter it. Returns the database's name as the server spells it. A test replaces it, as it
+    /// does <see cref="ListDatabasesAsync"/>.
     /// </summary>
-    internal Func<string, Task> OpenDatabaseAsync { get; set; } = async connectionString =>
+    internal Func<string, Task<string>> OpenDatabaseAsync { get; set; } = async connectionString =>
     {
         await using var conn = new SqlConnection(connectionString);
         await conn.OpenAsync();
+        await using var cmd = new SqlCommand("SELECT DB_NAME();", conn);
+        return (string)(await cmd.ExecuteScalarAsync())!;
     };
 
     private static async Task<List<string>> QueryDatabasesAsync(string connectionString)

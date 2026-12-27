@@ -154,6 +154,34 @@ public class PlanDatabaseContextTests
         });
     }
 
+    /// <summary>A case-sensitive server can hold both Sales and sales, with facts of their own.</summary>
+    [Fact]
+    public void APlanFromADatabaseThatDiffersInCaseGetsItsOwnFacts()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var (window, session) = SessionHarness.NewSession();
+            try
+            {
+                SessionHarness.PretendConnected(session, database: "Sales");
+                SessionHarness.SetServerMetadata(session, ServerFacts("Sales", 130));
+                session.DatabaseMetadataFetcher = (_, _, _) => Task.FromResult(DatabaseFacts("sales", 160));
+
+                var history = new QueryStoreHistoryControl(connectionString: "", queryHash: "0xABC",
+                    queryText: "select 1;", database: "sales", serverOffset: new ServerUtcOffset());
+                session.OnHistoryPlanLoadRequested(history, new HistoryPlanLoadEventArgs(SamplePlan()));
+                Dispatcher.UIThread.RunJobs();
+
+                var (analysis, _) = session.GetCurrentAnalysisWithViewer();
+                Assert.Equal(160, analysis!.ServerContext!.Database!.CompatibilityLevel);
+            }
+            finally
+            {
+                ChromeTestCleanup.PutAway(window);
+            }
+        });
+    }
+
     /// <summary>
     /// A plan whose source database is the toolbar's own costs no extra fetch.
     /// </summary>
@@ -176,7 +204,7 @@ public class PlanDatabaseContextTests
                 };
 
                 var history = new QueryStoreHistoryControl(connectionString: "", queryHash: "0xABC",
-                    queryText: "select 1;", database: "a", serverOffset: new ServerUtcOffset());
+                    queryText: "select 1;", database: "A", serverOffset: new ServerUtcOffset());
                 session.OnHistoryPlanLoadRequested(history, new HistoryPlanLoadEventArgs(SamplePlan()));
 
                 Assert.Equal(0, calls);

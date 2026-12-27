@@ -856,17 +856,26 @@ public class SingleInstanceTests
 
     /// <summary>#1056: a Studio in another desktop session does not get this session's file.</summary>
     [Fact]
-    public void OnWindowsAFileIsNotSentToTheStudioOfAnotherSession()
+    public async Task OnWindowsAFileIsNotSentToTheStudioOfAnotherSession()
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(), "only Windows has desktop sessions");
         var pipeName = $"{SingleInstance.PipeName}_{Guid.NewGuid().ToString("N")[..8]}";
+        var cancellationToken = TestContext.Current.CancellationToken;
         using var other = BareServer(
             SingleInstance.WindowsPipeName(pipeName, SingleInstance.WindowsSessionId + 1));
-        var received = ReceiveOneLineAsync(other, TestContext.Current.CancellationToken);
+        var receivedThere = ReceiveOneLineAsync(other, cancellationToken);
 
         Assert.False(PlanViewer.App.Program.TrySendToRunningInstance(
             "plan", maxAttempts: 1, slotIsHeld: true, pipeName));
-        Assert.False(received.IsCompleted);
+
+        // With both sessions' Studios running, the one here gets the file.
+        using var own = BareServer(
+            SingleInstance.WindowsPipeName(pipeName, SingleInstance.WindowsSessionId));
+        var receivedHere = ReceiveOneLineAsync(own, cancellationToken);
+        Assert.True(PlanViewer.App.Program.TrySendToRunningInstance(
+            "plan", maxAttempts: 1, slotIsHeld: true, pipeName));
+        Assert.Equal("plan", await receivedHere.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken));
+        Assert.False(receivedThere.IsCompleted);
     }
 
     /// <summary>

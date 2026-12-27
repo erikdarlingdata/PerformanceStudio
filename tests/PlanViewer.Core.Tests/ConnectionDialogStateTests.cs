@@ -543,22 +543,44 @@ public class ConnectionDialogStateTests
         }, currentDatabase: "Gone", currentServer: "srv");
     }
 
+    /// <summary>What opens is the name that was in the box, so no key can change it meanwhile.</summary>
     [Fact]
-    public void ABoxEmptiedBeforeConnectStillOpensMasterWhenTypedInWhileItConnects()
+    public void TheDatabaseBoxTakesNoKeysWhileConnectRuns()
     {
         WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
         {
-            var answer = new TaskCompletionSource<List<string>>();
-            dialog.ListDatabasesAsync = _ => answer.Task;
-            Box(dialog, "DatabaseInputBox").Text = "";
+            var list = new TaskCompletionSource<List<string>>();
+            var open = new TaskCompletionSource<string>();
+            dialog.ListDatabasesAsync = _ => list.Task;
+            dialog.OpenDatabaseAsync = _ => open.Task;
+            var box = Box(dialog, "DatabaseInputBox");
+            box.Focus();
+            dialog.KeyTextInput("Sales");
             Press(dialog, "ConnectButton");
 
-            Box(dialog, "DatabaseInputBox").Text = "Mine";
-            answer.SetResult(["master", "Other"]);
+            void TryToChange()
+            {
+                box.Focus();
+                box.CaretIndex = 0;
+                dialog.KeyTextInput("x");
+                dialog.KeyPressQwerty(PhysicalKey.Delete, RawInputModifiers.None);
+                dialog.KeyPressQwerty(PhysicalKey.Z, RawInputModifiers.Control);
+                Dispatcher.UIThread.RunJobs();
+                Assert.Equal("Sales", box.Text);
+            }
+
+            TryToChange();
+            list.SetResult(["master", "sales"]);
+            Dispatcher.UIThread.RunJobs();
+            TryToChange();
+            open.SetException(new InvalidOperationException("no"));
             Dispatcher.UIThread.RunJobs();
 
-            Assert.Equal("master", dialog.ResultDatabase);
-        }, currentDatabase: "Other", currentServer: "srv");
+            Assert.True(dialog.IsVisible);
+            box.CaretIndex = 0;
+            dialog.KeyTextInput("x");
+            Assert.Equal("xSales", box.Text);
+        });
     }
 
     [Theory]
@@ -814,15 +836,57 @@ public class ConnectionDialogStateTests
         }, currentDatabase: "sales", currentServer: "srv");
     }
 
+    /// <summary>
+    /// On a server that ignores case, the name in the box opens the listed database, and the
+    /// callers get the listed name, which their database boxes select.
+    /// </summary>
     [Fact]
     public void ATypedNameInAnotherCaseStillFindsTheOnlyMatch()
     {
         WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
         {
+            var asked = new List<string>();
+            dialog.OpenDatabaseAsync = async text =>
+            {
+                asked.Add(await Opens(text));
+                return "Sales";
+            };
             Box(dialog, "DatabaseInputBox").Text = "SALES";
             Press(dialog, "ConnectButton");
+            Assert.Equal(["SALES"], asked);
             Assert.Equal("Sales", dialog.ResultDatabase);
+            Assert.Equal(["master", "Other", "Sales"], dialog.ResultDatabases);
         });
+    }
+
+    /// <summary>
+    /// The session's database went offline, and the list still has the one whose name differs in
+    /// case. The server is asked for the name in the box, and its refusal is shown.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnOfflineDatabaseDoesNotGiveWayToTheOneInAnotherCase(bool testFirst)
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
+        {
+            var asked = new List<string>();
+            dialog.ListDatabasesAsync = _ => Task.FromResult(new List<string> { "master", "Sales" });
+            dialog.OpenDatabaseAsync = async text =>
+            {
+                asked.Add(await Opens(text));
+                return asked[^1] == "sales" ? throw new InvalidOperationException("reason 942") : asked[^1];
+            };
+            if (testFirst)
+                Press(dialog, "TestButton");
+            Press(dialog, "ConnectButton");
+
+            Assert.Equal(["sales"], asked);
+            Assert.True(dialog.IsVisible);
+            Assert.Null(dialog.ResultDatabase);
+            Assert.Equal("sales", Box(dialog, "DatabaseInputBox").Text);
+            Assert.Contains("reason 942", dialog.FindControl<TextBlock>("StatusText")!.Text);
+        }, currentDatabase: "sales", currentServer: "srv");
     }
 
     /// <summary>#1056: the server lists databases that the login cannot enter.</summary>
@@ -839,8 +903,8 @@ public class ConnectionDialogStateTests
                 Assert.Equal("password", opening.Password);
                 tried.Add(opening.InitialCatalog);
                 return tried[^1] == "Sales"
-                    ? Task.FromException(new InvalidOperationException("reason 916"))
-                    : Task.CompletedTask;
+                    ? Task.FromException<string>(new InvalidOperationException("reason 916"))
+                    : Opens(text);
             };
             Box(dialog, "ServerNameBox").Text = "srv";
             dialog.FindControl<ComboBox>("AuthTypeBox")!.SelectedIndex = 1;
@@ -884,7 +948,7 @@ public class ConnectionDialogStateTests
     {
         WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
         {
-            dialog.OpenDatabaseAsync = _ => Task.FromException(new InvalidOperationException("no"));
+            dialog.OpenDatabaseAsync = _ => Task.FromException<string>(new InvalidOperationException("no"));
             Box(dialog, "DatabaseInputBox").Text = typed;
             Press(dialog, "ConnectButton");
             Assert.Equal(typed.Length > 0 ? typed : "master", dialog.ResultDatabase);
@@ -898,7 +962,7 @@ public class ConnectionDialogStateTests
     {
         WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
         {
-            var answer = new TaskCompletionSource();
+            var answer = new TaskCompletionSource<string>();
             dialog.OpenDatabaseAsync = _ => answer.Task;
             Press(dialog, "TestButton");
             PickDatabase(dialog, "Sales");
@@ -908,7 +972,7 @@ public class ConnectionDialogStateTests
 
             if (leave)
                 Box(dialog, "ServerNameBox").Text = "another";
-            answer.SetResult();
+            answer.SetResult("Sales");
             Dispatcher.UIThread.RunJobs();
 
             Assert.Equal(leave, dialog.IsVisible);
@@ -979,7 +1043,7 @@ public class ConnectionDialogStateTests
                 var dialog = new ConnectionDialog(credentials, store, currentDatabase, currentServer)
                 {
                     ListDatabasesAsync = _ => Task.FromResult(new List<string> { "master", "Other", "Sales" }),
-                    OpenDatabaseAsync = _ => Task.CompletedTask,
+                    OpenDatabaseAsync = Opens,
                 };
                 dialog.Show();
                 Dispatcher.UIThread.RunJobs();
@@ -992,6 +1056,10 @@ public class ConnectionDialogStateTests
             }
         });
     }
+
+    /// <summary>A server that opens every database under the name it was asked for.</summary>
+    private static Task<string> Opens(string connectionString) =>
+        Task.FromResult(new SqlConnectionStringBuilder(connectionString).InitialCatalog);
 
     private static TextBox Box(ConnectionDialog dialog, string name) => dialog.FindControl<TextBox>(name)!;
 
