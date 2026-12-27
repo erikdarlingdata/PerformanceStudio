@@ -301,6 +301,34 @@ public class QueryStoreTimeWindowTests
     private static bool IsBucketMinutes(SelectScalarExpression element) =>
         element.ColumnName?.Value == "bucket_minutes" && element.Expression is FunctionCall;
 
+    /// <summary>
+    /// The Overview's cards take the part of an interval that is in the range, as the slicer above
+    /// them does: a day gives one hour a 24th, and the open day only shares the hours so far (#1054).
+    /// The range is 10:00 to 12:00 and the time now is 12:00.
+    /// </summary>
+    [Theory]
+    [InlineData(10, 11, 1.0)]
+    [InlineData(10, 12, 1.0)]
+    [InlineData(-13, 11, 1.0 / 24)] // yesterday 11:00 to today 11:00
+    [InlineData(8, 12, 0.5)]
+    [InlineData(9.5, 10.5, 0.5)]
+    [InlineData(11, 13, 0.5)]
+    [InlineData(0, 24, 2.0 / 13)] // open: 00:00 to the end of the current hour, 13:00
+    [InlineData(10, 34, 2.0 / 3)]
+    public void TheOverviewCountsThePartOfAnIntervalThatIsInTheRange(double start, double end, double expected)
+    {
+        var reader = ReaderFor("overview totals");
+        var columns = Collect<SelectScalarExpression>(Parse(reader.Sql));
+        reader.Variables["start_time"] = Now.Date.AddHours(start);
+        reader.Variables["end_time"] = Now.Date.AddHours(end);
+
+        // Each reads the ones before it.
+        foreach (var name in new[] { "current_hour_end", "covered_to", "share" })
+            reader.Variables[name] = Value(columns.Single(c => c.ColumnName?.Value == name).Expression, reader);
+
+        Assert.Equal(expected, (double)reader.Variables["share"], 9);
+    }
+
     // ── Reading the parsed SQL ──────────────────────────────────────────────
 
     internal static TSqlFragment Parse(string sql)
@@ -358,6 +386,23 @@ public class QueryStoreTimeWindowTests
     private static DateTime Date(object value) =>
         value is int days ? new DateTime(1900, 1, 1).AddDays(days) : (DateTime)value;
 
+    private static bool IsTrue(BooleanExpression expression, Reader reader)
+    {
+        if (expression is BooleanBinaryExpression { BinaryExpressionType: BooleanBinaryExpressionType.And } both)
+            return IsTrue(both.FirstExpression, reader) && IsTrue(both.SecondExpression, reader);
+
+        var test = (BooleanComparisonExpression)expression;
+        var order = ((IComparable)Value(test.FirstExpression, reader)).CompareTo(Value(test.SecondExpression, reader));
+        return test.ComparisonType switch
+        {
+            BooleanComparisonType.GreaterThan => order > 0,
+            BooleanComparisonType.GreaterThanOrEqualTo => order >= 0,
+            BooleanComparisonType.LessThan => order < 0,
+            BooleanComparisonType.LessThanOrEqualTo => order <= 0,
+            _ => throw new NotSupportedException(test.ComparisonType.ToString()),
+        };
+    }
+
     private static object Value(ScalarExpression expression, Reader reader)
     {
         switch (expression)
@@ -365,12 +410,7 @@ public class QueryStoreTimeWindowTests
             case ColumnReferenceExpression column:
                 return reader.Variables[ColumnName(column)];
             case SearchedCaseExpression choice:
-                var when = choice.WhenClauses.FirstOrDefault(clause =>
-                {
-                    var test = (BooleanComparisonExpression)clause.WhenExpression;
-                    Assert.Equal(BooleanComparisonType.GreaterThan, test.ComparisonType);
-                    return (int)Value(test.FirstExpression, reader) > (int)Value(test.SecondExpression, reader);
-                });
+                var when = choice.WhenClauses.FirstOrDefault(clause => IsTrue(clause.WhenExpression, reader));
                 return Value(when?.ThenExpression ?? choice.ElseExpression, reader);
             case FunctionCall call when call.FunctionName.Value.Equals("DATEDIFF", StringComparison.OrdinalIgnoreCase):
                 // DATEDIFF counts the boundaries crossed, so both ends are cut to the unit first.
@@ -378,6 +418,7 @@ public class QueryStoreTimeWindowTests
                 {
                     "HOUR" => TimeSpan.TicksPerHour,
                     "MINUTE" => TimeSpan.TicksPerMinute,
+                    "SECOND" => TimeSpan.TicksPerSecond,
                     var other => throw new NotSupportedException(other),
                 };
                 return (int)(Date(Value(call.Parameters[2], reader)).Ticks / unit
@@ -386,6 +427,14 @@ public class QueryStoreTimeWindowTests
                 return reader.Variables[variable.Name];
             case IntegerLiteral literal:
                 return int.Parse(literal.Value);
+            case RealLiteral real:
+                return double.Parse(real.Value, CultureInfo.InvariantCulture);
+            case BinaryExpression { BinaryExpressionType: BinaryExpressionType.Add } plus:
+                return (int)Value(plus.FirstExpression, reader) + (int)Value(plus.SecondExpression, reader);
+            case BinaryExpression { BinaryExpressionType: BinaryExpressionType.Multiply } times:
+                return (double)Value(times.FirstExpression, reader) * (int)Value(times.SecondExpression, reader);
+            case BinaryExpression { BinaryExpressionType: BinaryExpressionType.Divide } over:
+                return (double)Value(over.FirstExpression, reader) / (int)Value(over.SecondExpression, reader);
             case UnaryExpression { UnaryExpressionType: UnaryExpressionType.Negative } negative:
                 return -(int)Value(negative.Expression, reader);
             case BinaryExpression { BinaryExpressionType: BinaryExpressionType.Subtract } minus:

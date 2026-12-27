@@ -364,27 +364,89 @@ public class TimeRangeSlicerInteractionTests
         });
     }
 
-    // ---- Custom range floor ------------------------------------------------------------------------
+    // ---- A restored range on longer buckets ----------------------------------------------------------
 
+    /// <summary>
+    /// A range from the hourly Overview on a chart of three whole days. Shorter than a day, it is the
+    /// day that has the most of it, and the first or last day when it is outside all of them (#1054).
+    /// </summary>
     [Theory]
-    [InlineData(1.0, 1.0)]
-    [InlineData(0.0, 0.0)]
-    [InlineData(0.5, 0.5)]
-    public void AZeroWidthRangeIsWidenedToOneBucketInsideTheData(double start, double end)
+    [InlineData(10, 13, 0, 24)]
+    [InlineData(34, 37, 24, 48)]
+    [InlineData(22, 25, 0, 24)]
+    [InlineData(23, 26, 24, 48)]
+    [InlineData(-5, -2, 0, 24)]
+    [InlineData(80, 83, 48, 72)]
+    [InlineData(0, 48, 0, 48)]
+    [InlineData(12, 60, 12, 60)] // longer than a day: as it was
+    public void ARestoredRangeShorterThanABucketIsOneWholeBucket(int from, int to, int start, int end)
     {
-        const double bucket = 1.0 / 48;
+        HeadlessUi.Run(() =>
+        {
+            var slicer = new TimeRangeSlicerControl();
+            var days = Enumerable.Range(0, 3).Select(d => new QueryStoreTimeSlice
+                { IntervalStartUtc = Epoch.AddDays(d), BucketMinutes = 1440, TotalCpu = 100 }).ToList();
 
-        var (s, e) = TimeRangeSlicerControl.EnforceMinimumInterval(start, end, bucket);
+            slicer.LoadData(days, "cpu", Epoch.AddHours(from), Epoch.AddHours(to));
 
-        Assert.InRange(s, 0, 1);
-        Assert.InRange(e, 0, 1);
-        Assert.Equal(bucket, e - s, 9);
+            AssertNear(Epoch.AddHours(start), slicer.SelectionStart);
+            AssertNear(Epoch.AddHours(end), slicer.SelectionEnd);
+        });
     }
 
-    [Fact]
-    public void ARangeWiderThanOneBucketIsLeftAlone()
+    // ---- The handles of a narrow selection -----------------------------------------------------------
+
+    /// <summary>
+    /// One hour, or a day, of 60 days: both handles are in reach of a press at either edge, and the
+    /// nearer one moves (#1054).
+    /// </summary>
+    [Theory]
+    [InlineData(700, 701)]
+    [InlineData(700, 724)]
+    [InlineData(1416, 1440)] // ends at the right edge of the box
+    public void OnANarrowSelectionEachEdgeCanBeDragged(int from, int to)
     {
-        Assert.Equal((0.2, 0.6), TimeRangeSlicerControl.EnforceMinimumInterval(0.2, 0.6, 1.0 / 48));
+        HeadlessUi.Run(() =>
+        {
+            foreach (var right in new[] { false, true })
+            {
+                var slicer = new TimeRangeSlicerControl();
+                var window = new Window { Content = slicer, Width = 816, Height = 300 };
+                try
+                {
+                    window.Show();
+                    Settle(window);
+                    slicer.LoadData(Hours(1440), "cpu", Epoch.AddHours(from), Epoch.AddHours(to));
+                    Settle(window);
+                    var width = slicer.FindControl<Border>("SlicerBorder")!.Bounds.Width;
+                    Point At(double x) => slicer.FindControl<Canvas>("SlicerCanvas")!
+                        .TranslatePoint(new Point(x, 60), window)!.Value;
+
+                    // At the right edge of the box the end can only go left, so the press is inside there.
+                    var atBoxEdge = to == 1440;
+                    var x = right ? width * to / 1440 + (atBoxEdge ? -2 : 2) : width * from / 1440 - 2;
+                    var by = right && !atBoxEdge ? 50 : right ? -5 : -50;
+                    window.MouseDown(At(x), MouseButton.Left);
+                    window.MouseMove(At(x + by));
+                    window.MouseUp(At(x + by), MouseButton.Left);
+
+                    if (right)
+                    {
+                        AssertNear(Epoch.AddHours(from), slicer.SelectionStart);
+                        Assert.NotEqual(Epoch.AddHours(to), slicer.SelectionEnd);
+                    }
+                    else
+                    {
+                        Assert.True(slicer.SelectionStart < Epoch.AddHours(from));
+                        AssertNear(Epoch.AddHours(to), slicer.SelectionEnd);
+                    }
+                }
+                finally
+                {
+                    window.Close();
+                }
+            }
+        });
     }
 
     // ---- Day lines at midnight in the display zone -------------------------------------------------

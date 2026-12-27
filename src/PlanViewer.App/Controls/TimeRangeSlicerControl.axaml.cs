@@ -207,19 +207,16 @@ public partial class TimeRangeSlicerControl : UserControl
             _rangeStart = GetNormFromDateTime(selectionStart.Value);
             _rangeEnd = GetNormFromDateTime(selectionEnd.Value);
 
-            /* Same floor the custom-range popup enforces: each end clamps into [0,1] on its own,
-               so a preserved range lying entirely outside the new data window maps BOTH ends to
-               the same value, a zero-width selection with collapsed handles, refreshing over an
-               empty window. Reachable since the Overview re-applies its remembered range on every
-               reselect: leave a session open long enough and the old range ages off the FRONT of
-               the window (both ends at 0). The floor is two-sided because the other edge, both ends
-               at 1.0, is one where pushing the end out can do nothing. Normal aging never produces
-               it (Query Store ages data off the front, so the window's end only moves forward) but
-               a server-side Query Store purge or reset between reselects does, and so does a range
-               typed in the custom popup that lies after the last bucket. Nothing upstream rejects an
-               out-of-data range: DescribeRangeProblem only checks that both ends exist and are in
-               order. */
-            (_rangeStart, _rangeEnd) = EnforceMinimumInterval(_rangeStart, _rangeEnd, MinNormInterval);
+            /* A range shorter than a bucket, as a few hours from the Overview are on a daily axis,
+               becomes one whole bucket: the queries take every interval that the range overlaps, so
+               a bucket's width from inside a day would fetch the next day too. A range that lies
+               outside the data has no width here and gets the first or the last bucket. */
+            if ((_rangeEnd - _rangeStart) * _data.Count < 1 - BucketEdgeSlack)
+            {
+                var bucket = BucketOverlappedMost(selectionStart.Value, selectionEnd.Value);
+                _rangeStart = (double)bucket / _data.Count;
+                _rangeEnd = (double)(bucket + 1) / _data.Count;
+            }
 
             // A restored range is a custom one, whatever tag the settings default left lit.
             _activeFilterTag = "0";
@@ -322,19 +319,22 @@ public partial class TimeRangeSlicerControl : UserControl
     }
 
     /// <summary>
-    /// Widens a range narrower than <paramref name="minInterval"/> (one bucket) to exactly that
-    /// width, inside [0, 1]. Two-sided: pushing the end out does nothing when the start is already
-    /// at 1.0, so the start is pulled back from the end afterwards. Static and internal so the rule
-    /// can be pinned without a popup.
+    /// The place of the bucket that has the most of a range's time, the earlier one of two that have
+    /// the same. For a range that no bucket overlaps, the nearest place its start maps to.
     /// </summary>
-    internal static (double Start, double End) EnforceMinimumInterval(double start, double end, double minInterval)
+    private int BucketOverlappedMost(DateTime startUtc, DateTime endUtc)
     {
-        if (end - start < minInterval)
+        var most = Math.Clamp((int)(GetNormFromDateTime(startUtc) * _data.Count + BucketEdgeSlack), 0, _data.Count - 1);
+        var longest = TimeSpan.Zero;
+        for (var i = 0; i < _data.Count; i++)
         {
-            end = Math.Min(1, start + minInterval);
-            start = Math.Max(0, end - minInterval);
+            var from = _data[i].IntervalStartUtc > startUtc ? _data[i].IntervalStartUtc : startUtc;
+            var to = EndOf(i) < endUtc ? EndOf(i) : endUtc;
+            if (to - from <= longest) continue;
+            longest = to - from;
+            most = i;
         }
-        return (start, end);
+        return most;
     }
 
     /// <summary>
@@ -1054,19 +1054,12 @@ public partial class TimeRangeSlicerControl : UserControl
             return;
         }
 
-        // Check if near left handle
-        if (Math.Abs(pos.X - selLeft) <= HandleGripWidthPx)
+        // Near a handle. On a narrow selection a press is in reach of both: the nearer edge wins.
+        var toLeft = Math.Abs(pos.X - selLeft);
+        var toRight = Math.Abs(pos.X - selRight);
+        if (Math.Min(toLeft, toRight) <= HandleGripWidthPx)
         {
-            _dragMode = DragMode.DragStart;
-            e.Pointer.Capture(SlicerCanvas);
-            e.Handled = true;
-            return;
-        }
-
-        // Check if near right handle
-        if (Math.Abs(pos.X - selRight) <= HandleGripWidthPx)
-        {
-            _dragMode = DragMode.DragEnd;
+            _dragMode = toLeft <= toRight ? DragMode.DragStart : DragMode.DragEnd;
             e.Pointer.Capture(SlicerCanvas);
             e.Handled = true;
             return;

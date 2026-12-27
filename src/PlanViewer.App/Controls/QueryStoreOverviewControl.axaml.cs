@@ -85,6 +85,10 @@ public partial class QueryStoreOverviewControl : UserControl
     private List<DatabaseWaitAmountTimeSlice> _waitSlices = new();
     /// <summary>The time range <see cref="_waitSlices"/> were read for.</summary>
     private (DateTime Start, DateTime End) _waitRange;
+    /// <summary>The time on the server when <see cref="_waitSlices"/> were read, in UTC.</summary>
+    private DateTime _waitsReadAt;
+    /// <summary>The time range <see cref="_metrics"/> were read for. A drill-down from a bar opens this one.</summary>
+    private (DateTime Start, DateTime End) _metricsRange;
     private List<string> _activeDbs = new();
 
     /* Databases the last fetch could not read, by the phase that could not read them. */
@@ -436,10 +440,12 @@ public partial class QueryStoreOverviewControl : UserControl
 
         if (_supportsWaitStats)
         {
+            var readAt = _serverOffset.UtcNow;
             var (slices, errors) = await FetchWaits(_activeDbs, range.Start, range.End, ct);
             ct.ThrowIfCancellationRequested();
             _waitSlices = slices;
             _waitRange = range;
+            _waitsReadAt = readAt;
 
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
@@ -459,6 +465,7 @@ public partial class QueryStoreOverviewControl : UserControl
             ct.ThrowIfCancellationRequested();
             _unreadMetrics = unread;
             UpdateUnreadNotice();
+            _metricsRange = range;
             ApplyMetrics(metrics);
             DrawWaitStatsChart();
         });

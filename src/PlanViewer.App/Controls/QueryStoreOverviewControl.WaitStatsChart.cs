@@ -103,18 +103,36 @@ public partial class QueryStoreOverviewControl : UserControl
             .GroupBy(x => x.Slot, x => x.Item)
             .ToDictionary(g => g.Key, g => g.ToList());
 
-        // Find max stacked total for Y scaling
+        TimeSpan LengthAt(int i) => QueryStoreTimeline.BucketLength(
+            allHours[i], i + 1 < n ? allHours[i + 1] : null, stepAt, OverviewTimeSlicer.BucketMinutesAt(allHours[i]));
+
+        /* The largest stacked total, for the Y scale, and the average: the waits over the part of the
+           selected range that the axis covers, quiet hours included, up to when they were read. */
         double maxTotal = 0;
-        double totalWaitSum = 0;
-        int bucketsWithData = 0;
-        foreach (var hour in allHours)
+        double waitSeconds = 0;
+        double seconds = 0;
+        for (var i = 0; i < n; i++)
         {
-            if (!hourLookup.TryGetValue(hour, out var items)) continue;
-            var total = items.Sum(x => x.Total);
-            if (total > maxTotal) maxTotal = total;
-            totalWaitSum += total;
-            bucketsWithData++;
+            var from = Later(allHours[i], _waitRange.Start);
+            var to = Earlier(Earlier(allHours[i] + LengthAt(i), _waitRange.End), _waitsReadAt);
+            if (to > from) seconds += (to - from).TotalSeconds;
+
+            if (!hourLookup.TryGetValue(allHours[i], out var items)) continue;
+            maxTotal = Math.Max(maxTotal, items.Sum(x => x.Total));
+            foreach (var item in items)
+            {
+                /* The rate is over the bucket's full length. The waits of one that is still running
+                   all belong to the time that has passed. */
+                var full = QueryStoreTimeline.Coverage(item.Minutes);
+                var end = Earlier(item.Hour + full, _waitsReadAt);
+                var shared = Earlier(to, end) - Later(from, item.Hour);
+                if (shared > TimeSpan.Zero)
+                    waitSeconds += item.Total * full.TotalSeconds * (shared / (end - item.Hour));
+            }
         }
+        var avgWait = seconds > 0 ? waitSeconds / seconds : 0;
+        // A running bucket's own rate can be under the average, so the scale has room for both.
+        maxTotal = Math.Max(maxTotal, avgWait);
         if (maxTotal <= 0) maxTotal = 1;
 
         var stepX = w / n;
@@ -137,8 +155,7 @@ public partial class QueryStoreOverviewControl : UserControl
                     othersTotal += item.Total;
             }
 
-            var length = QueryStoreTimeline.BucketLength(
-                hour, i + 1 < n ? allHours[i + 1] : null, stepAt, OverviewTimeSlicer.BucketMinutesAt(hour));
+            var length = LengthAt(i);
             var hourText = TimeRangeSlicerControl.BucketRangeText(hour, length, _serverOffset);
             double y = paddingTop + chartH; // bottom
             var x = i * stepX;
@@ -217,41 +234,40 @@ public partial class QueryStoreOverviewControl : UserControl
         }
 
         // ── Horizontal dashed average line ─────────────────────────────────
-        if (bucketsWithData > 0)
+        if (avgWait > 0)
         {
-            // Held to the largest bucket: the average of equal ones can be a rounding step above it.
-            var avgWait = Math.Min(totalWaitSum / bucketsWithData, maxTotal);
-            if (avgWait > 0)
+            var avgY = paddingTop + chartH - (avgWait / maxTotal) * chartH;
+            var avgLine = new Line
             {
-                var avgY = paddingTop + chartH - (avgWait / maxTotal) * chartH;
-                var avgLine = new Line
-                {
-                    StartPoint = new Point(0, avgY),
-                    EndPoint = new Point(w, avgY),
-                    StrokeThickness = 1,
-                    StrokeDashArray = [6, 3],
-                    Opacity = 0.7,
-                };
-                avgLine[!Shape.StrokeProperty] = new DynamicResourceExtension("ForegroundBrush");
-                WaitStatsCanvas.Children.Add(avgLine);
+                StartPoint = new Point(0, avgY),
+                EndPoint = new Point(w, avgY),
+                StrokeThickness = 1,
+                StrokeDashArray = [6, 3],
+                Opacity = 0.7,
+            };
+            avgLine[!Shape.StrokeProperty] = new DynamicResourceExtension("ForegroundBrush");
+            WaitStatsCanvas.Children.Add(avgLine);
 
-                var avgLabel = new Border
+            var avgLabel = new Border
+            {
+                Background = new SolidColorBrush(Color.Parse("#B0D0D0D0")),
+                CornerRadius = new CornerRadius(3),
+                Padding = new Thickness(4, 1),
+                Child = new TextBlock
                 {
-                    Background = new SolidColorBrush(Color.Parse("#B0D0D0D0")),
-                    CornerRadius = new CornerRadius(3),
-                    Padding = new Thickness(4, 1),
-                    Child = new TextBlock
-                    {
-                        Text = $"avg: {WaitRatioFormatter.Format(avgWait)}",
-                        FontSize = 10,
-                        Foreground = Brushes.Black,
-                    },
-                };
-                Canvas.SetLeft(avgLabel, 2);
-                Canvas.SetTop(avgLabel, Math.Max(0, avgY - 16));
-                WaitStatsCanvas.Children.Add(avgLabel);
-            }
+                    Text = $"avg: {WaitRatioFormatter.Format(avgWait)}",
+                    FontSize = 10,
+                    Foreground = Brushes.Black,
+                },
+            };
+            Canvas.SetLeft(avgLabel, 2);
+            Canvas.SetTop(avgLabel, Math.Max(0, avgY - 16));
+            WaitStatsCanvas.Children.Add(avgLabel);
         }
     }
+
+    private static DateTime Earlier(DateTime a, DateTime b) => a < b ? a : b;
+
+    private static DateTime Later(DateTime a, DateTime b) => a > b ? a : b;
 
 }
