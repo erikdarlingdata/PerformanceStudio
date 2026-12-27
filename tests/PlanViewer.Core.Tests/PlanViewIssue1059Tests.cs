@@ -2,7 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -46,7 +49,7 @@ public class PlanViewIssue1059Tests
     public void TheGraphShowsAnOperatorThatNeverRanInTheNormalColor(int innerExecutions, bool neverRan)
     {
         var xml = LoopPlan(innerExecutions);
-        WithViewer(xml, (viewer, _) =>
+        WithViewer(xml, (viewer, window) =>
         {
             var canvas = viewer.FindControl<Canvas>("PlanCanvas")!;
             var texts = canvas.GetLogicalDescendants().OfType<TextBlock>().ToList();
@@ -60,6 +63,11 @@ public class PlanViewIssue1059Tests
             Assert.Equal(neverRan, ColorOf(edges[1].Stroke) == ColorOf(edges[2].Stroke));
             Assert.Equal(neverRan, ((Border)ToolTip.GetTip(edges[2])!).GetLogicalDescendants().OfType<TextBlock>()
                 .Any(t => t.Text == PlanRowAccuracy.DidNotRunText));
+
+            viewer.NavigateToNode(2);
+            Settle(window);
+            Assert.Equal(neverRan, viewer.FindControl<StackPanel>("PropertiesContent")!.GetLogicalDescendants()
+                .OfType<TextBlock>().Any(t => t.Text == PlanRowAccuracy.DidNotRunText));
         });
 
         var html = HtmlExporter.Export(ResultMapper.Map(ShowPlanParser.Parse(xml), "plan.sqlplan"), "");
@@ -94,6 +102,17 @@ public class PlanViewIssue1059Tests
             $"<SeekPredicatePart><SeekPredicateNew>{Keys("a", 1)}</SeekPredicateNew><SeekPredicateNew>{Keys("a", 2)}</SeekPredicateNew></SeekPredicatePart>"));
         Assert.Equal("Range 1: t.a = (1)\nRange 2: t.a = (2)", SeekText(
             $"<SeekPredicate>{Prefix("a", 1)}</SeekPredicate><SeekPredicate>{Prefix("a", 2)}</SeekPredicate>"));
+    }
+
+    [Fact]
+    public void TheComparisonsOfASeekAreKeptAsData()
+    {
+        var seek = Seek($"<SeekPredicateNew>{Keys("a", 1)}<SeekKeys><IsNotNull><ColumnReference Table=\"[t]\" Column=\"b\"/></IsNotNull></SeekKeys></SeekPredicateNew>"
+            + "<SeekPredicateNew><SeekKeys/></SeekPredicateNew>"
+            + $"<SeekPredicateNew>{Keys("a", 2)}</SeekPredicateNew>");
+
+        Assert.Equal([new(1, "t.a", "=", "(1)"), new(1, "t.b", "IS NOT NULL", null), new(2, "t.a", "=", "(2)")], seek.SeekComparisons);
+        Assert.Equal("Range 1: t.a = (1), t.b IS NOT NULL\nRange 2: t.a = (2)", seek.SeekPredicates);
     }
 
     // ---- cursor operations -------------------------------------------------------------------
@@ -153,6 +172,89 @@ public class PlanViewIssue1059Tests
         });
     }
 
+    /// <summary>OPTION comes last, so the plan's copy of a long query has lost it.</summary>
+    [Theory]
+    [InlineData("OPTION (OPTIMIZE FOR (@p = 4))", true, false, false)]
+    [InlineData("", true, true, false)]
+    [InlineData("OPTION (OPTIMIZE FOR (@p = 4))", false, true, true)]
+    public void TheHintOfALongQueryIsReadFromTheFullText(string hint, bool captured, bool sniffing, bool doubt)
+    {
+        var query = $"SELECT c FROM t WHERE c = @p AND d IN ({string.Join(", ", Enumerable.Range(1000, 900))}) {hint}";
+        var xml = ParameterPlan(query[..4000]);
+        var text = captured ? query : null;
+
+        var result = ResultMapper.Map(ShowPlanParser.Parse(xml), "p", capturedQueryText: text);
+        var parameter = result.Statements.Single().Parameters.Single();
+        Assert.Equal(sniffing, parameter.SniffingIssue);
+        Assert.Equal(doubt, parameter.SniffingDoubt != null);
+        Assert.Equal(sniffing && !doubt, TextFormatter.Format(result).Contains("[SNIFFING]"));
+        Assert.Equal(doubt, TextFormatter.Format(result).Contains("[POSSIBLE SNIFFING]"));
+        Assert.Equal(sniffing, RuntimeTip(xml, text).Contains("sniffing"));
+    }
+
+    [Fact]
+    public void AnUnknownHintOfALongQueryIsReadFromTheFullText()
+    {
+        var query = $"SELECT c FROM t WHERE c = @p AND d IN ({string.Join(", ", Enumerable.Range(1000, 900))}) OPTION (OPTIMIZE FOR (@p UNKNOWN))";
+        var xml = ParameterPlan(query[..4000]).Replace(" ParameterCompiledValue=\"(4)\"", "");
+
+        Assert.True(ResultMapper.Map(ShowPlanParser.Parse(xml), "p", capturedQueryText: query).Statements.Single().Parameters.Single().OptimizeForUnknown);
+        WithViewer(xml, (viewer, _) => Assert.Contains(viewer.FindControl<StackPanel>("ParametersContent")!
+            .GetLogicalDescendants().OfType<TextBlock>(), c => c.Text == "UNKNOWN"), query);
+    }
+
+    [Fact]
+    public void APlanGuideMayHaveGivenTheValue()
+    {
+        var xml = ParameterPlan("SELECT c FROM t WHERE c = @p", " PlanGuideDB=\"d\" PlanGuideName=\"PG_1\"");
+
+        var parameter = ResultMapper.Map(ShowPlanParser.Parse(xml), "p").Statements.Single().Parameters.Single();
+        Assert.True(parameter.SniffingIssue);
+        Assert.Contains("PG_1", parameter.SniffingDoubt);
+        Assert.Contains("PG_1", RuntimeTip(xml, null));
+    }
+
+    [Theory]
+    [InlineData("", "", true, false)]
+    [InlineData("OPTION (OPTIMIZE FOR (@p = 4))", "", false, true)]
+    [InlineData("OPTION (OPTIMIZE FOR (@p UNKNOWN))", "", false, false)]
+    [InlineData("OPTION (OPTIMIZE FOR UNKNOWN)", "", false, false)]
+    [InlineData("", "PG_1", true, false)]
+    public void TheNestedLoopsWarningBlamesASniffedValueOnlyWhenOneCanBeSniffed(string hint, string guide, bool sniffed, bool hinted)
+    {
+        var inner = new PlanNode
+        {
+            NodeId = 2, PhysicalOp = "Clustered Index Seek", LogicalOp = "Clustered Index Seek", HasActualStats = true,
+            EstimateRows = 1, ActualRows = 2_000_000, ActualExecutions = 2_000_000, ActualLogicalReads = 6_000_000, ActualElapsedMs = 900
+        };
+        var outer = new PlanNode
+        {
+            NodeId = 1, PhysicalOp = "Clustered Index Seek", LogicalOp = "Clustered Index Seek", HasActualStats = true,
+            EstimateRows = 10, ActualRows = 2_000_000, ActualExecutions = 1, ActualElapsedMs = 50
+        };
+        var loop = new PlanNode
+        {
+            NodeId = 0, PhysicalOp = "Nested Loops", LogicalOp = "Inner Join", HasActualStats = true,
+            EstimateRows = 10, ActualRows = 2_000_000, ActualExecutions = 1, ActualElapsedMs = 1000, Children = { outer, inner }
+        };
+        outer.Parent = inner.Parent = loop;
+        var plan = new ParsedPlan
+        {
+            Batches = [new PlanBatch { Statements = [new PlanStatement
+            {
+                StatementText = $"SELECT c FROM t JOIN u ON u.id = t.id WHERE t.c = @p {hint}", RootNode = loop, PlanGuideName = guide,
+                QueryTimeStats = new QueryTimeInfo { ElapsedTimeMs = 1000 },
+                Parameters = { new PlanParameter { Name = "@p", DataType = "int", CompiledValue = "(4)", RuntimeValue = "(1)" } }
+            }] }]
+        };
+        PlanAnalyzer.Analyze(plan);
+
+        var message = Assert.Single(PlanTestHelper.WarningsOfType(plan, "Nested Loops High Executions")).Message;
+        Assert.Equal(sniffed, message.Contains("sniff"));
+        Assert.Equal(hinted, message.Contains("OPTIMIZE FOR"));
+        Assert.Equal(guide != "", message.Contains("PG_1"));
+    }
+
     // ---- statistics names --------------------------------------------------------------------
 
     [Fact]
@@ -175,9 +277,32 @@ public class PlanViewIssue1059Tests
     [Fact]
     public void StatisticsOfTwoDatabasesNameTheDatabase()
     {
-        var stats = ShowPlanParser.Parse(StatisticsPlan(("d1", "dbo"), ("d2", "dbo"))).Batches[0].Statements[0].StatsUsage;
+        Assert.Equal(["d1.dbo.Orders.IX_Orders", "d2.dbo.Orders.IX_Orders"], StatisticNames(("d1", "dbo"), ("d2", "dbo")));
+        Assert.Equal(["Sales.dbo.Orders.IX_Orders", "SALES.dbo.Orders.IX_Orders"], StatisticNames(("Sales", "dbo"), ("SALES", "dbo")));
+        Assert.Equal(["dbo.Orders.IX_Orders"], StatisticNames(("d1", "dbo")));
+    }
 
-        Assert.Equal(["d1.dbo.Orders.IX_Orders", "d2.dbo.Orders.IX_Orders"], stats.Select(s => s.DisplayName(stats)));
+    [Fact]
+    public void TheDispatcherAndTheStatisticsUsedNameAStatisticTheSameWay()
+    {
+        var statement = ShowPlanParser.Parse(StatisticsPlan(("d1", "dbo"), ("d2", "dbo"))).Batches[0].Statements[0];
+        var used = statement.StatsUsage[0];
+        statement.Dispatcher = new DispatcherInfo
+        {
+            ParameterSensitivePredicates = { new ParameterSensitivePredicateInfo { Statistics = { used } } }
+        };
+        Assert.Equal("d1.dbo.Orders.IX_Orders", used.DisplayName(statement));
+
+        // The dispatcher alone brings the second database.
+        statement.Dispatcher.ParameterSensitivePredicates[0].Statistics.Add(statement.StatsUsage[1]);
+        statement.StatsUsage.RemoveAt(1);
+        Assert.Equal("d1.dbo.Orders.IX_Orders", used.DisplayName(statement));
+    }
+
+    private static List<string> StatisticNames(params (string Database, string Schema)[] tables)
+    {
+        var statement = ShowPlanParser.Parse(StatisticsPlan(tables)).Batches[0].Statements[0];
+        return statement.StatsUsage.Select(s => s.DisplayName(statement)).ToList();
     }
 
     // ---- the label column --------------------------------------------------------------------
@@ -198,7 +323,7 @@ public class PlanViewIssue1059Tests
                 Assert.All(Sections(), s =>
                 {
                     Assert.True(label(s.ColumnDefinitions[0].ActualWidth), $"label {s.ColumnDefinitions[0].ActualWidth}");
-                    Assert.True(s.ColumnDefinitions[2].ActualWidth >= 90, $"value {s.ColumnDefinitions[2].ActualWidth}");
+                    Assert.True(s.ColumnDefinitions[2].ActualWidth >= 99.5, $"value {s.ColumnDefinitions[2].ActualWidth}");
                     Assert.True(s.ColumnDefinitions.Sum(c => c.ActualWidth) <= s.Bounds.Width + 0.5, $"{s.ColumnDefinitions.Sum(c => c.ActualWidth)} in {s.Bounds.Width}, panel {viewer.FindControl<StackPanel>("PropertiesContent")!.Bounds.Width}");
                 });
             }
@@ -223,6 +348,23 @@ public class PlanViewIssue1059Tests
                 Settle(window);
                 AssertWidths(w => w is > 100 and < 200);
 
+                // The drag handle stops where the value column reaches its minimum.
+                var splitter = Sections()[0].Children.OfType<GridSplitter>().First();
+                var at = splitter.TranslatePoint(new Point(splitter.Bounds.Width / 2, splitter.Bounds.Height / 2), window)!.Value;
+                window.MouseDown(at, MouseButton.Left);
+                window.MouseMove(at - new Point(40, 0));
+                window.MouseUp(at - new Point(40, 0), MouseButton.Left);
+                Settle(window);
+                AssertWidths(w => w is > 60 and < 135);
+                at -= new Point(40, 0);
+                window.MouseDown(at, MouseButton.Left);
+                window.MouseMove(at + new Point(90, 0));
+                window.MouseUp(at + new Point(90, 0), MouseButton.Left);
+                Settle(window);
+                AssertWidths(w => w is > 135 and < 200);
+
+                Sections()[0].ColumnDefinitions[0].Width = new GridLength(350);
+                Settle(window);
                 panelColumn.Width = new GridLength(600);
                 Settle(window);
                 AssertWidths(w => w == 350);
@@ -243,11 +385,20 @@ public class PlanViewIssue1059Tests
     private static List<string> OnScreen(PlanViewerControl viewer) =>
         viewer.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible).Select(t => t.Text ?? "").ToList();
 
-    private static void WithViewer(string xml, Action<PlanViewerControl, Window> body) =>
+    /// <summary>What the Parameters card says over the runtime value of <see cref="ParameterPlan"/>.</summary>
+    private static string RuntimeTip(string xml, string? queryText)
+    {
+        var tip = "";
+        WithViewer(xml, (viewer, _) => tip = Assert.IsType<string>(ToolTip.GetTip(viewer.FindControl<StackPanel>("ParametersContent")!
+            .GetLogicalDescendants().OfType<TextBlock>().Single(c => c.Text == "(1)"))), queryText);
+        return tip;
+    }
+
+    private static void WithViewer(string xml, Action<PlanViewerControl, Window> body, string? queryText = null) =>
         HeadlessUi.Run(() =>
         {
             var viewer = new PlanViewerControl();
-            Assert.True(viewer.LoadPlan(xml, "plan.sqlplan"), viewer.LastLoadError);
+            Assert.True(viewer.LoadPlan(xml, "plan.sqlplan", queryText), viewer.LastLoadError);
             var window = new Window { Content = viewer, Width = 1600, Height = 1000 };
             window.Show();
             try
@@ -270,9 +421,11 @@ public class PlanViewIssue1059Tests
         }
     }
 
-    private static string? SeekText(string predicates) =>
+    private static string? SeekText(string predicates) => Seek(predicates).SeekPredicates;
+
+    private static PlanNode Seek(string predicates) =>
         ShowPlanParser.Parse(Plan("SELECT 1", Op(0, "Index Seek", 1, null, $"<IndexScan><SeekPredicates>{predicates}</SeekPredicates></IndexScan>")))
-            .Batches[0].Statements[0].RootNode!.Children[0].SeekPredicates;
+            .Batches[0].Statements[0].RootNode!.Children[0];
 
     private static string Prefix(string column, int value) =>
         $"<Prefix ScanType=\"EQ\"><RangeColumns><ColumnReference Table=\"[t]\" Column=\"{column}\"/></RangeColumns>"
@@ -296,9 +449,13 @@ public class PlanViewIssue1059Tests
         + (executions == null ? "" : $"<RunTimeInformation><RunTimeCountersPerThread Thread=\"0\" ActualRows=\"{rows}\" ActualExecutions=\"{executions}\" ActualElapsedms=\"0\" ActualCPUms=\"0\"/></RunTimeInformation>")
         + body + "</RelOp>";
 
-    private static string Plan(string statement, string queryPlan) =>
+    private static string ParameterPlan(string statement, string planAttributes = "") =>
+        Plan(statement, Op(0, "Constant Scan", 1, null, "<ConstantScan/>")
+            + "<ParameterList><ColumnReference Column=\"@p\" ParameterDataType=\"int\" ParameterCompiledValue=\"(4)\" ParameterRuntimeValue=\"(1)\"/></ParameterList>", planAttributes);
+
+    private static string Plan(string statement, string queryPlan, string planAttributes = "") =>
         $"<ShowPlanXML xmlns=\"{Ns}\" Version=\"1.564\" Build=\"16.0.4000.1\"><BatchSequence><Batch><Statements>"
         + $"<StmtSimple StatementText=\"{System.Security.SecurityElement.Escape(statement)}\" StatementId=\"1\" StatementCompId=\"1\" StatementType=\"SELECT\" StatementSubTreeCost=\"0.0032\" StatementEstRows=\"1\">"
-        + $"<QueryPlan CachedPlanSize=\"16\" CompileTime=\"1\" CompileCPU=\"1\" CompileMemory=\"100\">{queryPlan}</QueryPlan>"
+        + $"<QueryPlan CachedPlanSize=\"16\" CompileTime=\"1\" CompileCPU=\"1\" CompileMemory=\"100\"{planAttributes}>{queryPlan}</QueryPlan>"
         + "</StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>";
 }

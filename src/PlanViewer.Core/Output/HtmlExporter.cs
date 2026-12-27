@@ -429,7 +429,8 @@ pre.query-text, pre.text-output {
             if (hasRuntime)
             {
                 var valClass = p.SniffingIssue ? " class=\"sniffing-val\"" : "";
-                sb.AppendLine($"<td{valClass}>{Encode(p.RuntimeValue ?? "")}</td>");
+                var doubt = p.SniffingDoubt == null ? "" : $" title=\"Possible parameter sniffing. {Encode(p.SniffingDoubt)}\"";
+                sb.AppendLine($"<td{valClass}{doubt}>{Encode(p.RuntimeValue ?? "")}</td>");
             }
             sb.AppendLine("</tr>");
         }

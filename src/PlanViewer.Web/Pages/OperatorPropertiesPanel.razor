@@ -172,7 +172,7 @@
                     <details class="prop-section" open>
                         <summary>Actual Statistics</summary>
                         <div class="prop-grid">
-                            <div class="prop-row"><span class="prop-label">Actual Rows</span><span class="prop-value">@Node.ActualRows.ToString("N0")</span></div>
+                            <div class="prop-row"><span class="prop-label">Actual Rows</span><span class="prop-value">@(RowEstimateHelper.DidNotRun(Node) ? PlanRowAccuracy.DidNotRunText : Node.ActualRows.ToString("N0"))</span></div>
                             @if (Node.PerThreadStats.Count > 1)
                             {
                                 @foreach (var t in Node.PerThreadStats)
@@ -1142,7 +1142,7 @@
                                 <div class="prop-row indent"><span class="prop-label">Range</span><span class="prop-value">[@psp.LowBoundary.ToString("N0") — @psp.HighBoundary.ToString("N0")]</span></div>
                                 @foreach (var stat in psp.Statistics)
                                 {
-                                    <div class="prop-row indent"><span class="prop-label wrap">@stat.DisplayName(StmtPlan.Dispatcher.ParameterSensitivePredicates.SelectMany(p => p.Statistics))</span><span class="prop-value">Modified: @stat.ModificationCount.ToString("N0"), Sampled: @stat.SamplingPercent.ToString("F1")%</span></div>
+                                    <div class="prop-row indent"><span class="prop-label wrap">@stat.DisplayName(StmtPlan)</span><span class="prop-value">Modified: @stat.ModificationCount.ToString("N0"), Sampled: @stat.SamplingPercent.ToString("F1")%</span></div>
                                 }
                             }
                             @foreach (var opt in StmtPlan.Dispatcher.OptionalParameterPredicates)
@@ -1226,7 +1226,7 @@
                         <div class="prop-grid">
                             @foreach (var stat in StmtPlan.StatsUsage)
                             {
-                                <div class="prop-row"><span class="prop-label wrap">@stat.DisplayName(StmtPlan.StatsUsage)</span><span class="prop-value">Mod: @stat.ModificationCount.ToString("N0"), @stat.SamplingPercent.ToString("F1")%@(!string.IsNullOrEmpty(stat.LastUpdate) ? $", {stat.LastUpdate}" : "")</span></div>
+                                <div class="prop-row"><span class="prop-label wrap">@stat.DisplayName(StmtPlan)</span><span class="prop-value">Mod: @stat.ModificationCount.ToString("N0"), @stat.SamplingPercent.ToString("F1")%@(!string.IsNullOrEmpty(stat.LastUpdate) ? $", {stat.LastUpdate}" : "")</span></div>
                             }
                         </div>
                     </details>

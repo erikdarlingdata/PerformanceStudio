@@ -230,7 +230,8 @@ public sealed class McpPlanTools
                     data_type = parameter.DataType,
                     compiled_value = parameter.CompiledValue,
                     runtime_value = parameter.RuntimeValue,
-                    sniffing_mismatch = parameter.SniffingIssue
+                    sniffing_mismatch = parameter.SniffingIssue,
+                    sniffing_doubt = parameter.SniffingDoubt
                 })
             })
             .ToList();

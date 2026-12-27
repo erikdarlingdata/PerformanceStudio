@@ -399,7 +399,7 @@ public partial class PlanViewerControl : UserControl
         if (node.HasActualStats)
         {
             AddPropertySection("Actual Statistics");
-            AddPropertyRow("Actual Rows", $"{node.ActualRows:N0}");
+            AddPropertyRow("Actual Rows", RowEstimateHelper.DidNotRun(node) ? PlanRowAccuracy.DidNotRunText : $"{node.ActualRows:N0}");
             if (node.ActualRowsRead > 0)
                 AddPropertyRow("Actual Rows Read", $"{node.ActualRowsRead:N0}");
             AddPropertyRow("Actual Executions", $"{node.ActualExecutions:N0}");
@@ -661,7 +661,6 @@ public partial class PlanViewerControl : UserControl
                 AddPropertySection("PSP Dispatcher");
                 if (!string.IsNullOrEmpty(s.DispatcherPlanHandle))
                     AddPropertyRow("Plan Handle", s.DispatcherPlanHandle, isCode: true);
-                var dispatcherStats = s.Dispatcher.ParameterSensitivePredicates.SelectMany(p => p.Statistics).ToList();
                 foreach (var psp in s.Dispatcher.ParameterSensitivePredicates)
                 {
                     var range = $"[{psp.LowBoundary:N0} — {psp.HighBoundary:N0}]";
@@ -669,7 +668,7 @@ public partial class PlanViewerControl : UserControl
                     AddPropertyRow("Predicate", $"{predText} {range}", isCode: true);
                     foreach (var stat in psp.Statistics)
                     {
-                        AddPropertyRow($"  {stat.DisplayName(dispatcherStats)}", $"Modified: {stat.ModificationCount:N0}, Sampled: {stat.SamplingPercent:F1}%", indent: true);
+                        AddPropertyRow($"  {stat.DisplayName(s)}", $"Modified: {stat.ModificationCount:N0}, Sampled: {stat.SamplingPercent:F1}%", indent: true);
                     }
                 }
                 foreach (var opt in s.Dispatcher.OptionalParameterPredicates)
@@ -762,7 +761,7 @@ public partial class PlanViewerControl : UserControl
                     var statDetail = $"Modified: {stat.ModificationCount:N0}, Sampled: {stat.SamplingPercent:F1}%";
                     if (!string.IsNullOrEmpty(stat.LastUpdate))
                         statDetail += $", Updated: {FormatStatisticsUpdate(stat.LastUpdate)}";
-                    AddPropertyRow(stat.DisplayName(s.StatsUsage), statDetail);
+                    AddPropertyRow(stat.DisplayName(s), statDetail);
                 }
             }
 

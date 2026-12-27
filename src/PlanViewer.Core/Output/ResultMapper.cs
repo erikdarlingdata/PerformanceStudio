@@ -341,8 +341,9 @@ public static class ResultMapper
         }
 
         // Parameters — flag potential sniffing issues
-        var givenUnknown = PlanAnalyzer.GivenUnknownByHint(stmt);
-        var canBeSniffed = ParameterSubstitution.CanBeSniffed(stmt.StatementText);
+        var givenUnknown = PlanAnalyzer.GivenUnknownByHint(sourceText);
+        var canBeSniffed = ParameterSubstitution.CanBeSniffed(sourceText);
+        var sniffingDoubt = ParameterSubstitution.SniffingDoubt(stmt, hasFullText: recoveredFullText != null);
         foreach (var p in stmt.Parameters)
         {
             var pr = new ParameterResult
@@ -361,6 +362,7 @@ public static class ResultMapper
                 canBeSniffed(p.Name))
             {
                 pr.SniffingIssue = true;
+                pr.SniffingDoubt = sniffingDoubt;
             }
 
             result.Parameters.Add(pr);

@@ -27,9 +27,12 @@ public partial class PlanViewerControl : UserControl
 
         /* A variable that OPTIMIZE FOR gives UNKNOWN has no compiled value for that reason. The list form names the
            variables, and OPTIMIZE FOR UNKNOWN covers every one. */
-        var namedUnknown = ParameterSubstitution.OptimizeForUnknownNames(statement.StatementText);
-        var allUnknown = HasOptimizeForUnknownHint(statement.StatementText);
-        var canBeSniffed = ParameterSubstitution.CanBeSniffed(statement.StatementText);
+        // The hints come last, so they are read from the full query when the plan cut its copy.
+        var statementText = _recoveredStatementText ?? statement.StatementText;
+        var namedUnknown = ParameterSubstitution.OptimizeForUnknownNames(statementText);
+        var allUnknown = HasOptimizeForUnknownHint(statementText);
+        var canBeSniffed = ParameterSubstitution.CanBeSniffed(statementText);
+        var sniffingDoubt = ParameterSubstitution.SniffingDoubt(statement, hasFullText: _recoveredStatementText != null);
         bool GivenUnknown(string name) => allUnknown || namedUnknown.Contains(name, StringComparer.OrdinalIgnoreCase);
 
         if (parameters.Count == 0)
@@ -139,6 +142,7 @@ public partial class PlanViewerControl : UserControl
                 // The tooltip is the only place a cut value can be read in the card, so it carries the value too.
                 var tooltip = sniffed
                     ? $"{runtimeText}\nRuntime value differs from compiled: possible parameter sniffing"
+                        + (sniffingDoubt == null ? "" : $"\n{sniffingDoubt}")
                     : differs
                         ? $"{runtimeText}\nRuntime value differs from compiled: the query asked for the compiled value with OPTIMIZE FOR"
                         : null;
@@ -170,7 +174,7 @@ public partial class PlanViewerControl : UserControl
             // RECOMPILE is named only when the statement carries it. Compiled values are also absent
             // when the plan was captured without them, and the card says so rather than naming a
             // hint the statement does not have.
-            var hasRecompile = PlanAnalyzer.MaskCommentsAndLiterals(statement.StatementText) // #579
+            var hasRecompile = PlanAnalyzer.MaskCommentsAndLiterals(statementText) // #579
                 .Contains("RECOMPILE", StringComparison.OrdinalIgnoreCase);
 
             if (allUnknown)
