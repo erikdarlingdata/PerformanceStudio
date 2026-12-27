@@ -1041,7 +1041,8 @@ public partial class MainWindow : Window
     /// debounce, the final write in <see cref="OnClosed"/>, and the update restart — so the
     /// one guard covers all three.</para>
     /// </summary>
-    private void SaveOpenPlans()
+    /// <param name="atExit">No later save follows, so this one waits longer for another copy's.</param>
+    private void SaveOpenPlans(bool atExit = false)
     {
         if (SingleInstance.IsSecondaryInstance)
             return;
@@ -1052,7 +1053,10 @@ public partial class MainWindow : Window
         _appSettings.OpenTabs.AddRange(CollectOpenTabEntries());
         _appSettings.OpenTabNames = CollectOpenTabNames();
 
-        AppSettingsService.Save(_appSettings);
+        if (atExit)
+            AppSettingsService.SaveAtExit(_appSettings);
+        else
+            AppSettingsService.Save(_appSettings);
     }
 
     // ── Continuous session persistence (#490) ─────────────────────────────
@@ -1180,7 +1184,7 @@ public partial class MainWindow : Window
         FlushScratchBuffers();
         // Before the list, which names a pasted plan only once its file is written.
         PastedPlanStore.Flush();
-        SaveOpenPlans();
+        SaveOpenPlans(atExit: true);
     }
 
     /// <summary>

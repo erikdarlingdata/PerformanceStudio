@@ -173,7 +173,7 @@ public class SettingsFileStoreTests
            connection dialog) hear about it instead of silently losing the saved server. */
         var ex = Assert.Throws<IOException>(
             () => store.Save(new List<ServerConnection> { new() { ServerName = "guess" } }));
-        Assert.Contains("could not be read on the last load", ex.Message);
+        Assert.Equal(new IOException().HResult, ex.HResult); // not a sharing violation
         Assert.Contains(path, ex.Message);
         Assert.Equal(original, File.ReadAllText(path));
 
@@ -295,10 +295,10 @@ public class SettingsFileStoreTests
                file unreadable. Refusing here is what stops a blocked read from dropping every
                OTHER key (proxy settings included) on the next Update. Unlike the other two stores,
                this can only be seen under the lock: once it is released, Update's own read
-               succeeds and the write is rightly allowed. The message is what tells this refusal
+               succeeds and the write is rightly allowed. The HResult is what tells this refusal
                apart from the raw sharing violation the rename would hit anyway. */
             var ex = Assert.Throws<IOException>(() => SettingsFile.Update(o => o["mcp_port"] = 9999));
-            Assert.Contains("could not be read on the last load", ex.Message);
+            Assert.Equal(new IOException().HResult, ex.HResult);
             Assert.Contains(path, ex.Message);
         }
 

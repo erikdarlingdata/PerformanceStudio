@@ -40,7 +40,7 @@ public sealed class CredentialStoreTests
     [Fact]
     public void AKeychainItemThatStaysFailsTheDeleteAndTheSave()
     {
-        var keychain = new FakeKeychain(("sa", "one")) { RefuseDelete = true };
+        var keychain = new FakeKeychain(("sa", "one")) { KeepsAccount = "sa" };
         var service = new KeychainCredentialService(keychain.Run);
 
         Assert.False(service.DeleteCredential("srv"));
@@ -49,7 +49,74 @@ public sealed class CredentialStoreTests
     }
 
     [Fact]
-    public void AKeychainAddThatFailsPutsTheEarlierLoginBack()
+    public void ASaveThatCannotRemoveOneEarlierItemLeavesTheLoginInUse()
+    {
+        var keychain = new FakeKeychain(("sa", "one"), ("reader", "two")) { KeepsAccount = "reader" };
+        var service = new KeychainCredentialService(keychain.Run);
+
+        Assert.False(service.SaveCredential("srv", "app", "three"));
+
+        Assert.Equal(("sa", "one"), service.GetCredential("srv"));
+    }
+
+    /// <summary>A proxy login can have no user name, and changing it leaves one item.</summary>
+    [Fact]
+    public void ALoginWithNoUserNameIsReadAndReplaced()
+    {
+        var keychain = new FakeKeychain();
+        var service = new KeychainCredentialService(keychain.Run);
+
+        Assert.True(service.SaveCredential("srv", "", "one"));
+        Assert.Equal(("", "one"), service.GetCredential("srv"));
+        Assert.True(service.SaveCredential("srv", "sa", "two"));
+
+        Assert.Equal([("sa", "two")], keychain.Items);
+    }
+
+    /// <summary>With no list, a save removes only the item that a read finds first.</summary>
+    [Fact]
+    public void ASaveSaysYesOnlyWhenAReadFindsTheNewLogin()
+    {
+        var keychain = new FakeKeychain(("sa", "one"), ("reader", "two")) { RefusesTheList = true };
+        var service = new KeychainCredentialService(keychain.Run);
+
+        var saved = service.SaveCredential("srv", "app", "three");
+
+        Assert.Equal(service.GetCredential("srv") == ("app", "three"), saved);
+    }
+
+    /// <summary>The item is in an unlocked keychain and the default one refuses every write.</summary>
+    [Theory]
+    [InlineData("sa", true)]
+    [InlineData("app", false)]
+    public void ADefaultKeychainThatRefusesWritesCostsNoLogin(string account, bool saved)
+    {
+        var keychain = new FakeKeychain { RefusesAddsTo = FakeKeychain.Default };
+        keychain.Add("/other.keychain-db", "sa", "one");
+        var service = new KeychainCredentialService(keychain.Run);
+
+        Assert.Equal(saved, service.SaveCredential("srv", account, "two"));
+
+        Assert.Equal([("sa", saved ? "two" : "one")], keychain.Items);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void AServerWithMoreThanTwentyAccountsLosesNoneToAFailedSave(int addsToRefuse)
+    {
+        var accounts = Enumerable.Range(1, 25).Select(n => ($"user{n}", "old")).ToArray();
+        var keychain = new FakeKeychain(accounts) { AddsToRefuse = addsToRefuse };
+        var service = new KeychainCredentialService(keychain.Run);
+
+        var saved = service.SaveCredential("srv", "app", "new");
+
+        Assert.Equal(addsToRefuse == 0, saved);
+        Assert.Equal(saved ? [("app", "new")] : accounts, keychain.Items);
+    }
+
+    [Fact]
+    public void AKeychainAddThatFailsLeavesTheEarlierLogin()
     {
         var keychain = new FakeKeychain(("sa", "one")) { AddsToRefuse = 1 };
         var service = new KeychainCredentialService(keychain.Run);
@@ -103,14 +170,34 @@ public sealed class CredentialStoreTests
     }
 
     /// <summary>
-    /// The three <c>security</c> commands the service runs, for one server: find and delete act on
-    /// the first item of the service, and add updates only an item with the same account.
+    /// The <c>security</c> commands the service runs, for one server: find and delete act on the
+    /// first item that matches, and add updates only an item with the same account in the same
+    /// keychain. A command that names no keychain searches them all, and adds to the default one.
     /// </summary>
-    private sealed class FakeKeychain(params (string Account, string Password)[] items)
+    private sealed class FakeKeychain
     {
-        public List<(string Account, string Password)> Items { get; } = [.. items];
+        public const string Default = "/login.keychain-db";
 
-        public bool RefuseDelete { get; init; }
+        private readonly List<(string Keychain, string Account, string Password)> _items = [];
+
+        public FakeKeychain(params (string Account, string Password)[] items)
+        {
+            foreach (var (account, password) in items)
+                Add(Default, account, password);
+        }
+
+        public void Add(string keychain, string account, string password) =>
+            _items.Add((keychain, account, password));
+
+        public List<(string Account, string Password)> Items =>
+            _items.Select(i => (i.Account, i.Password)).ToList();
+
+        /// <summary>An account whose item cannot be deleted.</summary>
+        public string? KeepsAccount { get; init; }
+
+        public string? RefusesAddsTo { get; init; }
+
+        public bool RefusesTheList { get; init; }
 
         public int AddsToRefuse { get; set; }
 
@@ -119,28 +206,40 @@ public sealed class CredentialStoreTests
             if (stdin != null)
                 args = Regex.Matches(stdin, "\"([^\"]*)\"").Select(m => m.Groups[1].Value).ToArray();
 
-            string Option(string name) => args[Array.IndexOf(args, name) + 1];
+            string? Option(string name) => Array.IndexOf(args, name) is >= 0 and var at ? args[at + 1] : null;
+
+            var keychain = args.FirstOrDefault(a => a.EndsWith(".keychain-db", StringComparison.Ordinal));
+            var found = _items.FindIndex(i =>
+                (keychain == null || i.Keychain == keychain) && (Option("-a") is not { } a || i.Account == a));
 
             switch (args[0])
             {
-                case "find-generic-password" when Items.Count > 0:
-                    return (0, $"    \"acct\"<blob>=\"{Items[0].Account}\"\n", $"password: \"{Items[0].Password}\"\n");
-                case "delete-generic-password" when Items.Count > 0 && !RefuseDelete:
-                    Items.RemoveAt(0);
+                case "dump-keychain" when !RefusesTheList:
+                    return (0, string.Concat(_items.Select(Printed)), "");
+                case "find-generic-password" when found >= 0:
+                    return (0, Printed(_items[found]), $"password: \"{_items[found].Password}\"\n");
+                case "delete-generic-password" when found >= 0 && _items[found].Account != KeepsAccount:
+                    _items.RemoveAt(found);
                     return (0, "", "");
                 case "add-generic-password" when AddsToRefuse > 0:
                     AddsToRefuse--;
                     return (1, "", "");
-                case "add-generic-password":
-                    var item = (Option("-a"), Encoding.UTF8.GetString(Convert.FromHexString(Option("-X"))));
-                    var same = Items.FindIndex(i => i.Account == item.Item1);
-                    if (same < 0) Items.Add(item);
-                    else Items[same] = item;
+                case "add-generic-password" when (keychain ?? Default) != RefusesAddsTo:
+                    var item = (Keychain: keychain ?? Default, Account: Option("-a")!,
+                        Password: Encoding.UTF8.GetString(Convert.FromHexString(Option("-X")!)));
+                    var same = _items.FindIndex(i => i.Keychain == item.Keychain && i.Account == item.Account);
+                    if (same < 0) _items.Add(item);
+                    else _items[same] = item;
                     return (0, "", "");
                 default:
                     return (44, "", "");
             }
         }
+
+        private static string Printed((string Keychain, string Account, string Password) item) =>
+            $"keychain: \"{item.Keychain}\"\nclass: \"genp\"\nattributes:\n" +
+            $"    \"acct\"<blob>={(item.Account.Length > 0 ? $"\"{item.Account}\"" : "<NULL>")}\n" +
+            $"    \"svce\"<blob>=\"PlanViewer:srv\"\n";
     }
 }
 
