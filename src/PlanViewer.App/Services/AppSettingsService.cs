@@ -245,28 +245,20 @@ internal sealed class AppSettingsService
     public static void Invalidate() => _cached = null;
 
     /// <summary>
-    /// True once a <see cref="Load"/> has found the settings file unreadable, which blocks every
-    /// save for the rest of the process (see <see cref="_saveBlocked"/>). The Settings window
-    /// checks it after saving, so it can say the save did not happen instead of closing as if
-    /// it had.
-    /// </summary>
-    internal static bool SaveBlocked => _saveBlocked;
-
-    /// <summary>
     /// True once a <see cref="Load"/> could not use the settings file, so the saved open-tab list
     /// is not known. The startup sweep of scratch buffers must not run then.
     /// </summary>
     internal static bool SavedTabsUnknown => _savedTabsUnknown;
 
-    /// <summary>What the Settings window shows when <see cref="SaveBlocked"/> is set.</summary>
+    /// <summary>What the Settings window shows when <see cref="_saveBlocked"/> is set.</summary>
     internal static string SaveBlockedMessage =>
         $"Settings were not saved. {SettingsPath} could not be read earlier in this session, and saving now could replace it with default settings. Restart Performance Studio, then save again.";
 
     /// <summary>
     /// Saves settings to disk. Silently ignores write failures — including a save attempted
     /// while <see cref="Load"/> found the file unreadable, which would otherwise overwrite
-    /// content this process has never actually seen. The Settings window reports that case
-    /// through <see cref="SaveBlocked"/>.
+    /// content this process has never actually seen. The Settings window uses
+    /// <see cref="TrySave"/>, which reports them.
     ///
     /// <para>Only the top-level settings this process changed since its last <see cref="Load"/>
     /// or save are written, over what is on disk now. Two instances share the file, and the whole
@@ -284,19 +276,33 @@ internal sealed class AppSettingsService
     /// (<see cref="SingleInstance.IsSecondaryInstance"/>) never writes them.</para>
     ///
     /// <para>The read, the merge and the write are done while this process holds the settings
-    /// lock (<see cref="TryLockForSave"/>), so a save by another copy cannot land between them.
+    /// lock (<see cref="SettingsFileStore.TryLockForSave"/>), so a save by another copy cannot land between them.
     /// With no file, or one that will not parse (it is moved aside), the whole object is written.
     /// A file that stays unreadable for a few tries is left alone: what it holds is unknown, and
     /// this process's changes go out with its next save.</para>
     /// </summary>
-    public static void Save(AppSettings settings)
-    {
-        if (_saveBlocked)
-            return;
+    public static void Save(AppSettings settings) => TrySave(settings, out _);
 
+    /// <summary><see cref="Save"/> for the last save of the process, which waits longer for
+    /// another copy's: no later save would write its changes.</summary>
+    internal static void SaveAtExit(AppSettings settings) =>
+        TrySave(settings, out _, TimeSpan.FromSeconds(10));
+
+    /// <summary>
+    /// <see cref="Save"/> for a caller that tells the user. False when nothing was written, with
+    /// the text to show in <paramref name="error"/>.
+    /// </summary>
+    /// <param name="lockWait">How long to wait for another copy's save, when not the usual time.</param>
+    internal static bool TrySave(AppSettings settings, out string error, TimeSpan? lockWait = null)
+    {
+        error = SaveBlockedMessage;
+        if (_saveBlocked)
+            return false;
+
+        error = $"Settings were not saved. {SettingsPath} could not be read.";
         try
         {
-            if (WriteChanges(settings, _baseline, out var seen) is { } written)
+            if (WriteChanges(settings, _baseline, out var seen, lockWait) is { } written)
             {
                 _seen = seen;
                 // This process's own values, not the merged file: a value the other instance
@@ -305,12 +311,16 @@ internal sealed class AppSettingsService
                 _baseline = written;
                 _baselinePlans = [.. settings.RecentPlans ?? []];
                 _cached = settings;
+                return true;
             }
         }
-        catch
+        catch (Exception ex)
         {
             // Best-effort persistence — don't crash the app
+            error = SettingsFileStore.NotSaved("Settings", SettingsPath, ex);
         }
+
+        return false;
     }
 
     /// <summary>
@@ -328,19 +338,23 @@ internal sealed class AppSettingsService
     /// is now in the file and not in <paramref name="settings"/>. Null too without the settings
     /// lock, where another copy can write between the stamp and the read.
     /// </summary>
-    private static string? WriteChanges(AppSettings settings, string? baseline, out (DateTime, long)? seen)
+    private static string? WriteChanges(
+        AppSettings settings, string? baseline, out (DateTime, long)? seen, TimeSpan? lockWait = null)
     {
         seen = null;
         var current = JsonSerializer.Serialize(settings, JsonOptions);
         Directory.CreateDirectory(SettingsDir);
 
-        using var held = TryLockForSave();
+        var sameFile = new RememberedComparer(SameFile);
+        CompareRecentPlans(current, baseline, settings.RecentPlanChanges, sameFile);
+
+        using var held = SettingsFileStore.TryLockForSave(SaveLockPath, nameof(AppSettingsService), lockWait);
         var untouched = FileStamp() == _seen;
         if (!TryReadForSave(out var onDisk))
             return null;
 
         AtomicFile.WriteAllText(
-            SettingsPath, ContentToWrite(onDisk, current, baseline, settings.RecentPlanChanges));
+            SettingsPath, ContentToWrite(onDisk, current, baseline, settings.RecentPlanChanges, sameFile));
         settings.RecentPlanChanges.Clear();
         if (untouched && held != null)
             seen = FileStamp();
@@ -421,10 +435,6 @@ internal sealed class AppSettingsService
     /// <summary>The file whose open handle is the settings lock. It holds nothing and stays.</summary>
     internal static string SaveLockPath => Path.Combine(SettingsDir, "appsettings.lock");
 
-    /// <summary>The settings lock, see <see cref="SettingsFileStore.TryLockForSave"/>.</summary>
-    private static FileStream? TryLockForSave() =>
-        SettingsFileStore.TryLockForSave(SaveLockPath, nameof(AppSettingsService));
-
     /// <summary>
     /// Reads the settings file for <see cref="Save"/>, null when there is none to keep. Another
     /// program can hold the file for a moment (the other instance, antivirus), so a failed read
@@ -450,7 +460,8 @@ internal sealed class AppSettingsService
     /// it, or the whole of <paramref name="current"/> when there is nothing on disk to keep.
     /// </summary>
     private static string ContentToWrite(
-        JsonObject? onDisk, string current, string? baseline, RecentPlanChanges recent)
+        JsonObject? onDisk, string current, string? baseline, RecentPlanChanges recent,
+        IEqualityComparer<string> sameFile)
     {
         var mine = JsonNode.Parse(current)!.AsObject();
 
@@ -477,7 +488,7 @@ internal sealed class AppSettingsService
             }
         }
 
-        MergeRecentPlans(onDisk, mine["recent_plans"], before["recent_plans"], recent);
+        MergeRecentPlans(onDisk, mine["recent_plans"], before["recent_plans"], recent, sameFile);
 
         if (!SingleInstance.IsSecondaryInstance)
         {
@@ -497,6 +508,52 @@ internal sealed class AppSettingsService
         }
     }
 
+    /// <summary>Whether two recent plans are one file. Only tests set it.</summary>
+    internal static IEqualityComparer<string> SameFile { get; set; } = FilePaths.Comparer;
+
+    /// <summary>
+    /// Does the merge of <see cref="MergeRecentPlans"/> once before the save lock is taken, so that
+    /// <paramref name="sameFile"/> has its answers by then. Off Windows a comparison can list
+    /// folders, and a slow one would keep the lock from another copy. On Windows it only
+    /// compares text, and a read without the lock could stop another copy's write.
+    /// </summary>
+    private static void CompareRecentPlans(
+        string current, string? baseline, RecentPlanChanges changes, RememberedComparer sameFile)
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        try
+        {
+            if (ParseSettingsObject(File.ReadAllText(SettingsPath)) is { } onDisk)
+            {
+                MergeRecentPlans(onDisk, JsonNode.Parse(current)!["recent_plans"],
+                    baseline == null ? null : JsonNode.Parse(baseline)!["recent_plans"], changes, sameFile);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            // The save reads the file again and says what is wrong with it.
+        }
+    }
+
+    /// <summary>Asks <paramref name="inner"/> once for each pair.</summary>
+    private sealed class RememberedComparer(IEqualityComparer<string> inner) : IEqualityComparer<string>
+    {
+        private readonly Dictionary<(string?, string?), bool> _answers = new();
+
+        public bool Equals(string? x, string? y)
+        {
+            if (string.Equals(x, y, StringComparison.Ordinal))
+                return true;
+            if (!_answers.TryGetValue((x, y), out var same))
+                _answers[(x, y)] = _answers[(y, x)] = same = inner.Equals(x, y);
+            return same;
+        }
+
+        public int GetHashCode(string path) => inner.GetHashCode(path);
+    }
+
     /// <summary>
     /// Writes this process's changes to the recent plans onto the list on disk, which the other
     /// instance may have changed since (#957). What this one added or opened since its last load or
@@ -504,15 +561,15 @@ internal sealed class AppSettingsService
     /// on disk follows in its order. With no change of its own the list on disk is not touched.
     /// </summary>
     private static void MergeRecentPlans(
-        JsonObject onDisk, JsonNode? mine, JsonNode? before, RecentPlanChanges changes)
+        JsonObject onDisk, JsonNode? mine, JsonNode? before, RecentPlanChanges changes,
+        IEqualityComparer<string> sameFile)
     {
-        var sameFile = FilePaths.Comparer;
         var kept = Paths(mine);
         var was = Paths(before);
 
-        var first = kept.Where(p => changes.Opened.Contains(p) || !was.Contains(p, sameFile)).ToList();
+        var first = kept.Where(p => changes.Opened.Contains(p, sameFile) || !was.Contains(p, sameFile)).ToList();
         // An entry that fell off the end of the full list was not removed by the user.
-        var removed = was.Where(p => !kept.Contains(p, sameFile) && !changes.Trimmed.Contains(p)).ToList();
+        var removed = was.Where(p => !kept.Contains(p, sameFile) && !changes.Trimmed.Contains(p, sameFile)).ToList();
         if (first.Count == 0 && removed.Count == 0)
             return;
 
@@ -574,9 +631,9 @@ internal sealed class AppSettingsService
 
     /// <summary>
     /// If the old perfstudio_format_settings.json exists, migrate it into AppSettings
-    /// (when FormatOptions is not yet set) and delete the old file unconditionally.
-    /// Note: this intentionally calls <see cref="Save"/> inside <see cref="Load"/> as a
-    /// one-time migration step. If Save fails, the old file remains and migration retries
+    /// (when FormatOptions is not yet set) and delete the old file.
+    /// Note: this intentionally calls <see cref="TrySave"/> inside <see cref="Load"/> as a
+    /// one-time migration step. If it fails, the old file remains and migration retries
     /// on the next Load — acceptable because the window is small and self-healing.
     /// </summary>
     private static void MigrateFormatSettings(AppSettings settings)
@@ -595,7 +652,8 @@ internal sealed class AppSettingsService
                     // Before the save, so that a later clamp is not taken for the user's change.
                     legacy.ClampNumbers();
                     settings.FormatOptions = legacy;
-                    Save(settings);
+                    if (!TrySave(settings, out _))
+                        return;
                 }
             }
 

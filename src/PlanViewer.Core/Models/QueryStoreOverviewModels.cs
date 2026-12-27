@@ -46,7 +46,12 @@ public class DatabaseMetrics
     public string DatabaseName { get; set; } = "";
     public double TotalCpu { get; set; }
     public double TotalDuration { get; set; }
-    public long TotalExecutions { get; set; }
+
+    /// <summary>
+    /// A fraction where an interval is only partly in the range. Not rounded here: the averages
+    /// divide by it, and a small part would round to none.
+    /// </summary>
+    public double TotalExecutions { get; set; }
     public double TotalReads { get; set; }
     public double TotalWrites { get; set; }
     public double TotalPhysicalReads { get; set; }
