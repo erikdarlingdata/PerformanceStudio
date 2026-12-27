@@ -356,6 +356,8 @@ public class InsightCardsTests
                 .OfType<TextBlock>().Select(t => t.Text).Take(3).ToList();
             Assert.Equal(["d.dbo.t", "Impact ", "50.0%"], line);
 
+            // The statement at the root of the plan.
+            viewer.NavigateToNode(-1);
             var properties = Named<StackPanel>(viewer, "PropertiesContent").GetLogicalDescendants()
                 .OfType<TextBlock>().Select(t => t.Text).ToList();
             Assert.Contains("d.dbo.t", properties);
