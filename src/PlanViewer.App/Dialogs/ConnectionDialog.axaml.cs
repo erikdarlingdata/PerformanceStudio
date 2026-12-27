@@ -547,19 +547,14 @@ public partial class ConnectionDialog : Window
     }
 
     /// <summary>
-    /// Puts the dialog's choice in the box. A choice the box already holds leaves the box as it
-    /// is. So does one that differs in case, when the list shows that it is the same database.
+    /// Puts the dialog's choice in the box. A choice the box already holds leaves the box as it is.
     /// </summary>
     private void ShowDatabase(string database)
     {
-        var listed = DatabaseList.ItemsSource as IEnumerable<string>;
-        bool Same(string? text) => text == database
-            || (SameName(text, database) && listed != null && !listed.Contains(text));
-
-        if (Same(DatabaseInputBox.Text?.Trim())) return;
+        if (DatabaseInputBox.Text?.Trim() == database) return;
 
         var held = _heldDatabase ?? DatabaseInputBox.Text ?? "";
-        var backToIt = Same(held.Trim());
+        var backToIt = held.Trim() == database;
         _heldDatabase = backToIt ? null : held;
         WriteDatabaseList(() => DatabaseInputBox.Text = backToIt ? held : database);
     }
@@ -778,7 +773,7 @@ public partial class ConnectionDialog : Window
     /// selected when the connection opened, null when it did not or when another server is in
     /// the box by then. Missing is true when the box showed a database the server did not list.
     /// With <paramref name="openSelected"/>, the selected database must open too, unless Missing
-    /// keeps the dialog open anyway.
+    /// keeps the dialog open anyway. Selected is then the name the server gives it.
     /// </summary>
     private async Task<(List<string> Databases, string? Selected, bool Missing)?> ConnectAndLoadDatabasesAsync(
         bool openSelected)
@@ -805,12 +800,14 @@ public partial class ConnectionDialog : Window
         _usedServer = serverName;
         TestButton.IsEnabled = false;
         UpdateConnectEnabled();
+        // Connect opens the name that is in the box now. A name typed during a test stays.
+        DatabaseInputBox.IsReadOnly = openSelected;
         string? opening = null;
 
         try
         {
             var connection = BuildServerConnection();
-            // Read once: the fields stay editable, and both connections use the same login.
+            // Read once: the login fields stay editable, and both connections use the same login.
             var login = LoginBox.Text?.Trim();
             var password = PasswordBox.Text;
             var connectionString = connection.GetConnectionString(login, password, connectDatabase);
@@ -830,15 +827,19 @@ public partial class ConnectionDialog : Window
             var missing = !_typedWhileConnecting && selected != null && shown.Length > 0
                 && !databases.Contains(shown, StringComparer.OrdinalIgnoreCase);
 
-            /* The server also lists databases this login cannot enter. The string is the one the
-               session uses, so the session takes this connection from the pool. */
-            if (openSelected && !missing && !_closed && selected != null && selected != connectDatabase)
+            /* The server also lists databases this login cannot enter. A name that is in the list
+               in another case only is asked for too: the server knows whether it is that database. */
+            if (openSelected && !missing && !_closed && selected != null
+                && (selected != connectDatabase || !databases.Contains(selected)))
             {
                 opening = selected;
                 // A pick made now would not be the database that opens.
                 SetDatabaseListAvailable(false);
-                await OpenDatabaseAsync(connection.GetConnectionString(login, password, selected));
+                selected = await OpenDatabaseAsync(connection.GetConnectionString(login, password, selected));
                 if (LeftServer(serverName)) return null;
+                // The callers' database boxes select the name from this list.
+                if (!databases.Contains(selected))
+                    databases.Insert(0, selected);
             }
 
             if (missing)
@@ -867,6 +868,7 @@ public partial class ConnectionDialog : Window
         finally
         {
             _connecting = false;
+            DatabaseInputBox.IsReadOnly = false;
             if (opening != null)
                 SetDatabaseListAvailable(_listedServer != null);
             TestButton.IsEnabled = true;
@@ -900,6 +902,9 @@ public partial class ConnectionDialog : Window
     /// database a reconnecting session is on (or a plan came from), the entered database, then
     /// master. A saved database is a reachability hint for logins that can't open master, so a
     /// pre-filled one does not outrank the session's own database.
+    ///
+    /// <para>A name the list has in another case only is returned as it was asked for. On a
+    /// case-sensitive server the listed one is another database.</para>
     /// </summary>
     internal string? SelectPreferredDatabase(
         List<string> databases, string server, string? typedDatabase, bool databaseEntered,
@@ -915,6 +920,7 @@ public partial class ConnectionDialog : Window
         };
 
         var index = databases.Count > 0 ? 0 : -1;
+        var name = index < 0 ? null : databases[index];
         var picked = false;
         var byDefault = true;
         for (var i = 0; i < candidates.Length; i++)
@@ -925,6 +931,7 @@ public partial class ConnectionDialog : Window
             index = found;
             picked = i == 0;
             byDefault = i == candidates.Length - 1;
+            name = byDefault ? databases[found] : candidates[i];
             break;
         }
 
@@ -937,12 +944,12 @@ public partial class ConnectionDialog : Window
         _listedThrough = typedDatabase?.Trim() ?? "";
         SetDatabaseListAvailable(index >= 0);
 
-        if (index < 0) return null;
+        if (name == null) return null;
 
         // Master by default is what the empty box and its placeholder already say.
         if (!_typedWhileConnecting)
         {
-            if (byDefault && SameName(databases[index], "master") && string.IsNullOrWhiteSpace(EnteredDatabase))
+            if (byDefault && SameName(name, "master") && string.IsNullOrWhiteSpace(EnteredDatabase))
                 RestoreHeldDatabase();
             else if (picked)
             {
@@ -950,17 +957,17 @@ public partial class ConnectionDialog : Window
                 ShowPick();
             }
             else
-                ShowDatabase(databases[index]);
+                ShowDatabase(name);
         }
 
-        return databases[index];
+        return name;
     }
 
     private async void Connect_Click(object? sender, RoutedEventArgs e)
     {
         if (_connecting) return;
 
-        /* Capture what is about to be validated. The fields stay editable while the connection
+        /* Capture what is about to be validated. All but the database stay editable while the connection
            opens, and ConnectAndLoadDatabasesAsync reads them in this same synchronous block, so
            reading them again after the await could save a server that was never tested. */
         var connection = BuildServerConnection();

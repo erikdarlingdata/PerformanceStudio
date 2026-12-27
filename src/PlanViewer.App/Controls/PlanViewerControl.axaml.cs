@@ -819,12 +819,7 @@ public partial class PlanViewerControl : UserControl
         }
 
         if (this.FindLogicalAncestorOfType<Window>() is { } window)
-        {
-            if (window.WindowState == WindowState.Minimized)
-                window.WindowState = WindowState.Normal;
-
-            window.Activate();
-        }
+            Helpers.DetachedWindowHelper.BringForward(window);
     }
 
     /// <summary>

@@ -86,7 +86,8 @@ public partial class QuerySessionControl : UserControl
 
         var needsDatabaseFacts = snapshot != null
             && origin?.Database != null
-            && !string.Equals(snapshot.Database?.Name, origin.Database, StringComparison.OrdinalIgnoreCase);
+            // Exactly: a case-sensitive server can hold both Sales and sales.
+            && snapshot.Database?.Name != origin.Database;
         if (needsDatabaseFacts)
             snapshot!.Database = null;
 

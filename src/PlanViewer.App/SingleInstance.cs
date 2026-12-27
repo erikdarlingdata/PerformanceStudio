@@ -396,13 +396,14 @@ internal static class SingleInstance
     internal static string WindowsPipeName(string pipeName, int sessionId) => $"{pipeName}_{sessionId}";
 
     /// <summary>The Windows desktop session this process runs in.</summary>
-    internal static int WindowsSessionId { get; } = ReadSessionId();
+    internal static int WindowsSessionId => SessionId.Value;
 
-    private static int ReadSessionId()
+    // Lazy, so that macOS and Linux never read it.
+    private static readonly Lazy<int> SessionId = new(() =>
     {
         using var process = System.Diagnostics.Process.GetCurrentProcess();
         return process.SessionId;
-    }
+    });
 
     /// <summary>
     /// Whether the server that <paramref name="client"/> reached runs in the Windows desktop
