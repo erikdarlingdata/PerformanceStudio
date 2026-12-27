@@ -612,7 +612,7 @@ public partial class PlanViewerControl : UserControl
                 AddPropertyRow("SQL Handle", s.StatementSqlHandle, isCode: true);
             if (s.DatabaseContextSettingsId != 0)
                 AddPropertyRow("DB Settings Id", $"{s.DatabaseContextSettingsId}");
-            if (s.ParentObjectId != 0)
+            if (s.ParentObjectId is not (null or 0))
                 AddPropertyRow("Parent Object Id", $"{s.ParentObjectId}");
 
             // Plan Guide

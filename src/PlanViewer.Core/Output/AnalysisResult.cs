@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using PlanViewer.Core.Models;
 
 namespace PlanViewer.Core.Output;
 
@@ -92,6 +93,18 @@ public class StatementResult
 
     [JsonPropertyName("statement_type")]
     public string StatementType { get; set; } = "";
+
+    /// <summary>
+    /// The procedure or function the statement ran in, with its callers in front of it, or null for
+    /// a statement of the batch itself. The plan has each name as the caller typed it.
+    /// </summary>
+    [JsonIgnore]
+    public string? ModulePath { get; set; }
+
+    /// <summary>The object id of the procedure or function the statement is in, 0 for the batch
+    /// itself, or null when the plan does not say. An actual plan has this and no path.</summary>
+    [JsonIgnore]
+    public int? ParentObjectId { get; set; }
 
     [JsonPropertyName("estimated_cost")]
     public double EstimatedCost { get; set; }
@@ -283,6 +296,11 @@ public class MemoryGrantResult
 
     [JsonPropertyName("grant_wait_ms")]
     public long GrantWaitMs { get; set; }
+
+    /// <summary>True for a grant whose plan has no wait time, where <see cref="GrantWaitMs"/> is 0
+    /// only because nothing was recorded.</summary>
+    [JsonIgnore]
+    public bool GrantWaitNotRecorded { get; set; }
 
     [JsonPropertyName("feedback_adjusted")]
     public string? FeedbackAdjusted { get; set; }
@@ -605,6 +623,11 @@ public class OperatorResult
 
     [JsonPropertyName("actual_lob_read_aheads")]
     public long? ActualLobReadAheads { get; set; }
+
+    /// <summary>The counters above that this operator should have and the plan does not record, so
+    /// their 0 is not a measurement. None for an operator that reads no data itself.</summary>
+    [JsonIgnore]
+    public ReadCounters ReadsNotRecorded { get; set; }
 
     // Warnings on this operator
     [JsonPropertyName("warnings")]
