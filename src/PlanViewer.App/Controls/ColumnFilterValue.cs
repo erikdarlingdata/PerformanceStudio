@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.Linq;
+using Avalonia.Data.Converters;
 using PlanViewer.Core.Models;
 
 namespace PlanViewer.App.Controls;
@@ -52,14 +53,17 @@ internal static class ColumnFilterValue
     /// A number as the current culture writes it. Group separators count only where the culture puts
     /// them: double.TryParse takes them anywhere, so "1.5" under de-DE would read as 15.
     /// </summary>
-    public static bool TryReadNumber(string? value, out double number) =>
-        double.TryParse(value, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.CurrentCulture, out number)
-        && double.IsFinite(number)
-        && GroupsAreInPlace(PlainSpaces(value!.Trim()), CultureInfo.CurrentCulture.NumberFormat);
+    public static bool TryReadNumber(string? value, out double number)
+    {
+        var text = CultureGroups(value?.Trim() ?? "");
+        return double.TryParse(text, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.CurrentCulture, out number)
+            && double.IsFinite(number)
+            && GroupsAreInPlace(text, CultureInfo.CurrentCulture.NumberFormat);
+    }
 
     private static bool GroupsAreInPlace(string text, NumberFormatInfo format)
     {
-        var separator = PlainSpaces(format.NumberGroupSeparator);
+        var separator = format.NumberGroupSeparator;
         if (separator.Length == 0 || !text.Contains(separator, StringComparison.Ordinal))
             return true;
 
@@ -87,12 +91,25 @@ internal static class ColumnFilterValue
     /// <summary>The text without the culture's group separators: "1,000" is "1000".</summary>
     public static string WithoutGroups(string text)
     {
-        var separator = PlainSpaces(CultureInfo.CurrentCulture.NumberFormat.NumberGroupSeparator);
-        return separator.Length == 0 ? text : PlainSpaces(text).Replace(separator, "", StringComparison.Ordinal);
+        var separator = CultureInfo.CurrentCulture.NumberFormat.NumberGroupSeparator;
+        return separator.Length == 0 ? text : CultureGroups(text).Replace(separator, "", StringComparison.Ordinal);
     }
 
-    /// <summary>The no-break spaces some cultures group digits with, as the space a keyboard types.</summary>
-    public static string PlainSpaces(string text) => text.Replace('\u00A0', ' ').Replace('\u202F', ' ');
+    /// <summary>
+    /// The text with the look-alikes of the culture's group separator turned into it: any space where
+    /// it is a no-break space, and an apostrophe where it is a curly one.
+    /// </summary>
+    public static string CultureGroups(string text)
+    {
+        var separator = CultureInfo.CurrentCulture.NumberFormat.NumberGroupSeparator;
+        if (separator.Length != 1 || LookAlikes.FirstOrDefault(set => set.Contains(separator[0])) is not { } same)
+            return text;
+        foreach (var other in same)
+            text = text.Replace(other, separator[0]);
+        return text;
+    }
+
+    private static readonly string[] LookAlikes = [" \u00A0\u202F", "'\u2019"];
 
     /// <summary>
     /// The numbers a comparison keeps, for the server. Equals and Not Equals are about the number as
@@ -104,12 +121,14 @@ internal static class ColumnFilterValue
         FilterOperator op, double value, Func<double, string> shown)
     {
         var text = value.ToString(CultureInfo.CurrentCulture);
+        // SQL Server's float has no subnormals. No row holds one, so the nearest normal number says the same.
+        var end = double.IsSubnormal(value) ? Math.CopySign(SmallestNormal, value) : value;
         return op switch
         {
-            FilterOperator.GreaterThan => new($"> {text}", value, true, null, false),
-            FilterOperator.GreaterThanOrEqual => new($">= {text}", value, false, null, false),
-            FilterOperator.LessThan => new($"< {text}", null, false, value, true),
-            FilterOperator.LessThanOrEqual => new($"<= {text}", null, false, value, false),
+            FilterOperator.GreaterThan => new($"> {text}", end, true, null, false),
+            FilterOperator.GreaterThanOrEqual => new($">= {text}", end, false, null, false),
+            FilterOperator.LessThan => new($"< {text}", null, false, end, true),
+            FilterOperator.LessThanOrEqual => new($"<= {text}", null, false, end, false),
             FilterOperator.Equals => ShownAs($"= {text}", false),
             FilterOperator.NotEquals => ShownAs($"!= {text}", true),
             _ => null,
@@ -121,16 +140,18 @@ internal static class ColumnFilterValue
             var next = FirstAtLeast(n => n > value);
             return Shown(low) == value
                 ? new(label, low, false, next, true, outside)
-                : new(label, value, true, value, true, outside);
+                : new(label, end, true, end, true, outside);
         }
 
         double Shown(double candidate) => double.Parse(shown(candidate), CultureInfo.CurrentCulture);
 
         // The shown number never goes down as the value goes up, and positive doubles are in the order
-        // of their bits, so halving the bits finds the exact first value.
+        // of their bits, so halving the bits finds the exact first value. The numbers are 0 and the normal ones.
         double FirstAtLeast(Func<double, bool> reached)
         {
-            long from = 0, to = BitConverter.DoubleToInt64Bits(1e18);
+            if (reached(Shown(0)))
+                return 0;
+            long from = BitConverter.DoubleToInt64Bits(SmallestNormal), to = BitConverter.DoubleToInt64Bits(1e18);
             while (from < to)
             {
                 var middle = from + (to - from) / 2;
@@ -142,6 +163,8 @@ internal static class ColumnFilterValue
             return BitConverter.Int64BitsToDouble(from);
         }
     }
+
+    private const double SmallestNormal = 2.2250738585072014E-308;
 
     /// <summary>Why this value cannot be used with this operator on this kind of column, or null
     /// when it can. An empty value is not refused: it takes the filter off.</summary>
@@ -161,4 +184,21 @@ internal static class ColumnFilterValue
             _ => null,
         };
     }
+}
+
+/// <summary>
+/// Reads the text of a whole number box as a column filter's value is read, and writes the number as
+/// the box's "0" format does. The box keeps its last number when this throws.
+/// </summary>
+public sealed class NumberBoxConverter : IValueConverter
+{
+    public static readonly NumberBoxConverter Instance = new();
+
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        ColumnFilterValue.TryReadNumber(value as string, out var number)
+            ? (decimal)number
+            : throw new FormatException();
+
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        (value as decimal?)?.ToString("0", culture);
 }

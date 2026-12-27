@@ -1041,7 +1041,8 @@ internal partial class SettingsWindow : Window
 		Minimum = min, Maximum = max, FormatString = "0",
 		// A number past a limit becomes the limit, not the digits of it that fitted (#970).
 		ClipValueToMinMax = true,
-		ParsingNumberStyle = NumberStyles.Integer | NumberStyles.AllowThousands,
+		// With group separators allowed, "1.5" would be 15 under de-DE.
+		ParsingNumberStyle = NumberStyles.Integer,
 		Width = 120, Height = 32, FontSize = 13,
 		HorizontalAlignment = HorizontalAlignment.Left,
 		HorizontalContentAlignment = HorizontalAlignment.Left,

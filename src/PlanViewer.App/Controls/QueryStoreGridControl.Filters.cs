@@ -427,8 +427,8 @@ public partial class QueryStoreGridControl : UserControl
     /// "1000" both find the cell that reads 1,000.</summary>
     private static bool MatchShownNumber(string cell, FilterOperator op, string val)
     {
-        var typed = ColumnFilterValue.PlainSpaces(val);
-        return MatchText(ColumnFilterValue.PlainSpaces(cell), op, typed)
+        var typed = ColumnFilterValue.CultureGroups(val);
+        return MatchText(ColumnFilterValue.CultureGroups(cell), op, typed)
             || MatchText(ColumnFilterValue.WithoutGroups(cell), op, typed);
     }
 

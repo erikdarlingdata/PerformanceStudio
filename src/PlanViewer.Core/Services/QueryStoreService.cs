@@ -278,8 +278,9 @@ FROM sys.database_query_store_options;";
             : isPlainText
             ? QueryStoreFilter.BuildPlainTextSearchPattern(filter?.QueryTextSearch)
             : QueryStoreFilter.BuildQueryTextSearchPattern(filter?.QueryTextSearch, escapeBrackets);
+        // = pads the shorter side with spaces, so the lengths are compared too.
         var queryTextMatch = isExactText
-            ? "= @filterQueryText"
+            ? "= @filterQueryText AND DATALENGTH(qsqt.query_sql_text) = DATALENGTH(@filterQueryText)"
             : $"LIKE @filterQueryText{(isPlainText ? " ESCAPE '\\'" : escapeSuffix)}";
         if (queryTextPattern != null)
         {
