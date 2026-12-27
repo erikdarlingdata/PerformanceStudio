@@ -399,7 +399,7 @@ public partial class PlanViewerControl : UserControl
         if (node.HasActualStats)
         {
             AddPropertySection("Actual Statistics");
-            AddPropertyRow("Actual Rows", $"{node.ActualRows:N0}");
+            AddPropertyRow("Actual Rows", RowEstimateHelper.DidNotRun(node) ? PlanRowAccuracy.DidNotRunText : $"{node.ActualRows:N0}");
             if (node.ActualRowsRead > 0)
                 AddPropertyRow("Actual Rows Read", $"{node.ActualRowsRead:N0}");
             AddPropertyRow("Actual Executions", $"{node.ActualExecutions:N0}");
@@ -668,10 +668,7 @@ public partial class PlanViewerControl : UserControl
                     AddPropertyRow("Predicate", $"{predText} {range}", isCode: true);
                     foreach (var stat in psp.Statistics)
                     {
-                        var statLabel = !string.IsNullOrEmpty(stat.TableName)
-                            ? $"  {stat.TableName}.{stat.StatisticsName}"
-                            : $"  {stat.StatisticsName}";
-                        AddPropertyRow(statLabel, $"Modified: {stat.ModificationCount:N0}, Sampled: {stat.SamplingPercent:F1}%", indent: true);
+                        AddPropertyRow($"  {stat.DisplayName(s)}", $"Modified: {stat.ModificationCount:N0}, Sampled: {stat.SamplingPercent:F1}%", indent: true);
                     }
                 }
                 foreach (var opt in s.Dispatcher.OptionalParameterPredicates)
@@ -761,13 +758,10 @@ public partial class PlanViewerControl : UserControl
                 AddPropertySection("Statistics Used");
                 foreach (var stat in s.StatsUsage)
                 {
-                    var statLabel = !string.IsNullOrEmpty(stat.TableName)
-                        ? $"{stat.TableName}.{stat.StatisticsName}"
-                        : stat.StatisticsName;
                     var statDetail = $"Modified: {stat.ModificationCount:N0}, Sampled: {stat.SamplingPercent:F1}%";
                     if (!string.IsNullOrEmpty(stat.LastUpdate))
                         statDetail += $", Updated: {FormatStatisticsUpdate(stat.LastUpdate)}";
-                    AddPropertyRow(statLabel, statDetail);
+                    AddPropertyRow(stat.DisplayName(s), statDetail);
                 }
             }
 
@@ -1171,6 +1165,38 @@ public partial class PlanViewerControl : UserControl
             if (width.IsAbsolute && width.Value > 0)
                 _propertiesPanelWidth = width.Value;
         };
+
+        PropertiesContent.SizeChanged += (_, args) =>
+        {
+            if (args.WidthChanged)
+                FitLabelColumns();
+        };
+    }
+
+    /// <summary>The narrowest the value column of a property row gets, in px.</summary>
+    private const double PropertyValueMinWidth = 100;
+
+    /// <summary>What a property row's width holds besides its label and value, in px: the section's border and side
+    /// margins, and the drag handle.</summary>
+    private const double PropertyRowChrome = 18;
+
+    /// <summary>The label width the user chose, or less while the panel is too narrow to give the values room beside it.</summary>
+    private double FittedLabelWidth()
+    {
+        var panelWidth = PropertiesContent.Bounds.Width;
+        return panelWidth <= 0
+            ? _propertyLabelWidth
+            : Math.Min(_propertyLabelWidth, Math.Max(0, panelWidth - PropertyRowChrome - PropertyValueMinWidth));
+    }
+
+    /// <summary>Gives every section the fitted label width, and leaves the user's own choice as it is.</summary>
+    private void FitLabelColumns()
+    {
+        var width = new GridLength(FittedLabelWidth());
+        _isSyncingColumnWidth = true;
+        foreach (var column in _sectionLabelColumns)
+            column.Width = width;
+        _isSyncingColumnWidth = false;
     }
 
     /// <summary>
@@ -1376,7 +1402,7 @@ public partial class PlanViewerControl : UserControl
 
     private void AddPropertySection(string title)
     {
-        var labelCol = new ColumnDefinition { Width = new GridLength(_propertyLabelWidth) };
+        var labelCol = new ColumnDefinition { Width = new GridLength(FittedLabelWidth()) };
         _sectionLabelColumns.Add(labelCol);
 
         // Sync column widths across sections when user drags the GridSplitter
@@ -1399,7 +1425,12 @@ public partial class PlanViewerControl : UserControl
         };
         sectionGrid.ColumnDefinitions.Add(labelCol);
         sectionGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4) });
-        sectionGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        // The minimum stops the drag handle where the fit above would.
+        sectionGrid.ColumnDefinitions.Add(new ColumnDefinition
+        {
+            Width = new GridLength(1, GridUnitType.Star),
+            MinWidth = PropertyValueMinWidth
+        });
 
         /* The label/value drag handle, in the 4px gap column. It used to be created with the
            section's first row; it lives here now because a section can open with a full-width

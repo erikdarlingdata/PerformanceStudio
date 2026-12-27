@@ -1,18 +1,21 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.Win32.SafeHandles;
 
 namespace PlanViewer.App.Services;
 
 /// <summary>
-/// Helper for atomic text-file writes: write to a sibling .tmp and rename
-/// into place so a crash mid-write can't truncate the target file. Callers
+/// Helper for atomic text-file writes: write to a new file beside the target and
+/// rename it into place so a crash mid-write can't truncate the target file. Callers
 /// are responsible for creating the parent directory first.
 /// </summary>
-internal static class AtomicFile
+internal static partial class AtomicFile
 {
     /// <summary>
     /// Matches File.WriteAllText's own default encoding: UTF-8 with an empty preamble (unlike the
@@ -26,13 +29,14 @@ internal static class AtomicFile
     /// <summary>
     /// Writes <paramref name="contents"/> to <paramref name="path"/> atomically
     /// with respect to process crashes. If the process dies before the rename,
-    /// <paramref name="path"/> keeps its previous contents and a stray
-    /// <c>.tmp</c> sibling is left behind (cleaned up on the next call). A write or move
-    /// that fails with an exception removes the <c>.tmp</c> it created before rethrowing.
+    /// <paramref name="path"/> keeps its previous contents and the
+    /// staging file is left behind (see <see cref="DeleteStranded"/>). A write or move that
+    /// fails with an exception removes the staging file it created before rethrowing.
     ///
     /// <para>When <paramref name="path"/> is a symbolic link, the write lands on the file the
-    /// link points at (see <see cref="FinalTarget"/>) and the link stays a link. On Unix the
-    /// file keeps its permission bits, and a file the user cannot write is refused.</para>
+    /// link points at (see <see cref="FinalTarget"/>) and the link stays a link. A file the
+    /// user cannot write is refused. On Unix the file keeps its permission bits. On Windows it takes
+    /// the permissions of its folder.</para>
     /// </summary>
     /// <param name="encoding">
     /// Bytes to write the text as; null keeps File.WriteAllText's default, UTF-8
@@ -48,11 +52,11 @@ internal static class AtomicFile
     public static byte[] WriteAllText(string path, string contents, Encoding? encoding = null, bool ownerOnly = false)
     {
         var target = FinalTarget(path);
-        var tmp = target + ".tmp";
+        var tmp = StagingPathFor(target);
         var actualEncoding = encoding ?? DefaultEncoding;
 
         // Written by hand rather than through File.WriteAllText/StreamWriter so the flush
-        // below is reachable: crash-safety needs the .tmp's bytes durable on disk BEFORE the
+        // below is reachable: crash-safety needs the staging file's bytes durable on disk BEFORE the
         // rename, not just handed to the OS's write-behind cache, and neither of those helpers
         // exposes a way to ask for that. The preamble+bytes split is exactly what
         // File.WriteAllText(path, contents, encoding) does internally, so the bytes on disk
@@ -64,25 +68,22 @@ internal static class AtomicFile
         var textBytes = actualEncoding.GetBytes(contents);
 
         UnixFileMode? mode = null;
-        if (!OperatingSystem.IsWindows() && File.Exists(target))
+        if (File.Exists(target))
         {
-            /* rename(2) replaces a file whatever its permission bits say, so ask for write access
-               first: a file the user cannot write fails here, as it does on Windows. Opening it
-               changes nothing in it. */
-            using (new FileStream(target, FileMode.Open, FileAccess.Write, FileShare.ReadWrite)) { }
-            mode = File.GetUnixFileMode(target);
+            RefuseIfNotWritable(target);
+            if (!OperatingSystem.IsWindows())
+                mode = File.GetUnixFileMode(target);
         }
 
-        var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write, Share = FileShare.None };
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
         if (!OperatingSystem.IsWindows() && ownerOnly)
         {
             mode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
             options.UnixCreateMode = mode;
         }
 
-        // Set only once this call has the temp file open. A failure before that point (another
-        // writer holds the .tmp, or something that is not a file sits at that path) means the
-        // path is not ours, so the cleanup below must not touch it.
+        // Set only once this call has made the temp file. Before that point nothing at the path
+        // is ours, so the cleanup below must not touch it.
         var createdTmp = false;
         try
         {
@@ -128,6 +129,22 @@ internal static class AtomicFile
     }
 
     /// <summary>
+    /// A rename needs rights on the folder and not on the file it replaces, so ask for write access
+    /// to the file first. Opening it changes nothing in it.
+    /// </summary>
+    private static void RefuseIfNotWritable(string target)
+    {
+        try
+        {
+            using (new FileStream(target, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete)) { }
+        }
+        catch (IOException) when (OperatingSystem.IsWindows())
+        {
+            // Open in another program, which says nothing about rights. The move decides.
+        }
+    }
+
+    /// <summary>
     /// The file a write to <paramref name="path"/> has to land on: the path itself, or where it
     /// points when it is a symbolic link. Renaming over a link would replace the link and leave
     /// the file behind it unchanged (#813). A link whose target is missing gives the target, so
@@ -138,30 +155,105 @@ internal static class AtomicFile
         if (new FileInfo(path).LinkTarget == null)
             return path;
 
-        if (!OperatingSystem.IsWindows())
+        return OperatingSystem.IsWindows()
+            ? File.ResolveLinkTarget(path, returnFinalTarget: true)?.FullName ?? path
+            : RealPath(Path.GetFullPath(path));
+    }
+
+    /// <summary>The most links followed for one path, as on Linux. More than that is a loop.</summary>
+    private const int MaxLinks = 40;
+
+    /// <summary>
+    /// <paramref name="fullPath"/> with every link in it followed, one at a time, as Unix does. A
+    /// relative target counts from the real folder of its own link, and <c>..</c> from the real
+    /// folder reached so far. .NET works both out from the path as written, which is another file
+    /// when a folder on the way is a link.
+    /// </summary>
+    private static string RealPath(string fullPath)
+    {
+        var root = Path.GetPathRoot(fullPath)!;
+        var real = root;
+        var links = 0;
+        var left = new Stack<string>();
+        PushParts(fullPath);
+
+        while (left.TryPop(out var part))
         {
-            var fullPath = Path.GetFullPath(path);
-            path = Path.Combine(RealDirectory(Path.GetDirectoryName(fullPath)!), Path.GetFileName(fullPath));
+            if (part == ".")
+                continue;
+
+            if (part == "..")
+            {
+                real = Path.GetDirectoryName(real) ?? root;
+                continue;
+            }
+
+            var here = Path.Combine(real, part);
+            if (new FileInfo(here).LinkTarget is not { } target)
+            {
+                real = here;
+                continue;
+            }
+
+            if (++links > MaxLinks)
+                throw new IOException($"Too many symbolic links in {fullPath}");
+
+            if (Path.IsPathRooted(target))
+                real = root;
+            PushParts(target);
         }
 
-        return File.ResolveLinkTarget(path, returnFinalTarget: true)?.FullName ?? path;
+        return real;
+
+        void PushParts(string path)
+        {
+            foreach (var part in Enumerable.Reverse(path.Split('/', StringSplitOptions.RemoveEmptyEntries)))
+                left.Push(part);
+        }
     }
 
     /// <summary>
-    /// <paramref name="directory"/> with every folder in it that is a link replaced by its target.
-    /// A relative link target such as <c>../file.sql</c> counts from the link's real folder, while
-    /// .NET works it out from the path as written, so a link inside a linked folder would
-    /// otherwise resolve to the wrong file.
+    /// A new name beside the target, never one derived from it: any name of that kind can be a
+    /// file of the user's own, and a long one can pass the file system's limit.
     /// </summary>
-    private static string RealDirectory(string directory)
-    {
-        var parent = Path.GetDirectoryName(directory);
-        if (parent == null)
-            return directory;
+    private static string StagingPathFor(string target) => Path.Combine(
+        Path.GetDirectoryName(Path.GetFullPath(target)) ?? "", $"performancestudio-save-{Guid.NewGuid():N}.tmp");
 
-        var here = Path.Combine(RealDirectory(parent), Path.GetFileName(directory));
-        var target = Directory.ResolveLinkTarget(here, returnFinalTarget: true);
-        return target == null ? here : RealDirectory(target.FullName);
+    [GeneratedRegex(@"\Aperformancestudio-save-[0-9a-f]{32}\.tmp\z")]
+    private static partial Regex StagingName();
+
+    /// <summary>
+    /// Deletes the staging files that a crash left when it wrote <paramref name="ownFile"/>, one of
+    /// the app's own files: those beside the file it links to, and the <c>.tmp</c> of earlier
+    /// releases. A day old at least, so that a save another copy of the app is making is not
+    /// touched. Best effort.
+    /// </summary>
+    internal static void DeleteStranded(string ownFile)
+    {
+        string[] staged = [];
+        try
+        {
+            staged = Directory.GetFiles(
+                Path.GetDirectoryName(Path.GetFullPath(FinalTarget(ownFile)))!, "performancestudio-save-*.tmp");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // No such folder yet, or a link that leads nowhere.
+        }
+
+        var cutoff = DateTime.UtcNow.AddDays(-1);
+        foreach (var file in staged.Where(f => StagingName().IsMatch(Path.GetFileName(f))).Append(ownFile + ".tmp"))
+        {
+            try
+            {
+                if (File.Exists(file) && File.GetLastWriteTimeUtc(file) < cutoff)
+                    File.Delete(file);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // In use. The next start tries again.
+            }
+        }
     }
 
     [UnsupportedOSPlatform("windows")]

@@ -137,10 +137,11 @@ public static partial class PlanAnalyzer
             /* #455: every statement, including the ones inside a stored procedure or UDF body. This
                used to walk batch.Statements alone, so an EXEC <procedure> plan analyzed as a single
                statement with nothing to say about it. */
+            var suggestionsNameDatabase = SuggestionsNameSeveralDatabases(plan);
             foreach (var stmt in PlanStatements.EnumerateAll(plan))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                AnalyzeStatement(stmt, cfg, serverMetadata);
+                AnalyzeStatement(stmt, cfg, suggestionsNameDatabase, serverMetadata);
 
                 if (stmt.RootNode != null)
                     AnalyzeNodeTree(stmt.RootNode, stmt, cfg, cancellationToken);

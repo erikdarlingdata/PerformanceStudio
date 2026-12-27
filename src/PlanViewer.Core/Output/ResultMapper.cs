@@ -341,7 +341,9 @@ public static class ResultMapper
         }
 
         // Parameters — flag potential sniffing issues
-        var givenUnknown = PlanAnalyzer.GivenUnknownByHint(stmt);
+        var givenUnknown = PlanAnalyzer.GivenUnknownByHint(sourceText);
+        var canBeSniffed = ParameterSubstitution.CanBeSniffed(sourceText);
+        var sniffingDoubt = ParameterSubstitution.SniffingDoubt(stmt, hasFullText: recoveredFullText != null);
         foreach (var p in stmt.Parameters)
         {
             var pr = new ParameterResult
@@ -353,12 +355,14 @@ public static class ResultMapper
                 OptimizeForUnknown = p.CompiledValue == null && givenUnknown(p.Name)
             };
 
-            // Sniffing flag: compiled and runtime values both present but differ
+            // Sniffing flag: compiled and runtime values both present but differ, and no hint gave the compiled one
             if (!string.IsNullOrEmpty(p.CompiledValue) &&
                 !string.IsNullOrEmpty(p.RuntimeValue) &&
-                p.CompiledValue != p.RuntimeValue)
+                p.CompiledValue != p.RuntimeValue &&
+                canBeSniffed(p.Name))
             {
                 pr.SniffingIssue = true;
+                pr.SniffingDoubt = sniffingDoubt;
             }
 
             result.Parameters.Add(pr);
@@ -402,7 +406,7 @@ public static class ResultMapper
                 Database = mi.Database,
                 SchemaName = mi.Schema,
                 BareTable = mi.Table,
-                Table = $"{mi.Database}.{mi.Schema}.{mi.Table}",
+                Table = mi.FullTableName,
                 Impact = mi.Impact,
                 EqualityColumns = mi.EqualityColumns.ToList(),
                 InequalityColumns = mi.InequalityColumns.ToList(),

@@ -172,6 +172,12 @@ public class PlanStatement
     // Dispatcher/PSP
     public DispatcherInfo? Dispatcher { get; set; }
 
+    /// <summary>Whether the statistics the properties list, those of the dispatcher and those used, come from more than
+    /// one database. Names that differ only in case are two databases on a case-sensitive server.</summary>
+    public bool StatisticsSpanDatabases =>
+        StatsUsage.Concat(Dispatcher?.ParameterSensitivePredicates.SelectMany(p => p.Statistics) ?? [])
+            .Select(s => s.DatabaseName ?? "").Distinct(StringComparer.Ordinal).Skip(1).Any();
+
     // UDF/StoredProc sub-plans
     public List<FunctionPlanInfo> UdfPlans { get; set; } = new();
     public FunctionPlanInfo? StoredProcPlan { get; set; }
@@ -243,6 +249,10 @@ public class PlanNode
     public string? ObjectName { get; set; }
     public string? FullObjectName { get; set; }
     public string? IndexName { get; set; }
+    /// <summary>The comparisons of the seek, in the order the plan has them.</summary>
+    public List<SeekComparison> SeekComparisons { get; set; } = new();
+    /// <summary><see cref="SeekComparisons"/> as text, joined with commas. A seek of several ranges has one line for
+    /// each, marked "Range 1:" and so on.</summary>
     public string? SeekPredicates { get; set; }
     public string? Predicate { get; set; }
     public string? HashKeysProbe { get; set; }
@@ -431,9 +441,15 @@ public class MissingIndex
     public string Database { get; set; } = "";
     public string Schema { get; set; } = "";
     public string Table { get; set; } = "";
-    /// <summary>The table with its database and schema, as plain text.</summary>
+    /// <summary>
+    /// The table with its database and schema, as plain text. It has the parts that
+    /// <see cref="CreateStatement"/> names it with: no database for a temp table, and db..t when
+    /// only the schema is missing.
+    /// </summary>
     public string FullTableName =>
-        string.Join(".", new[] { Database, Schema, Table }.Where(part => !string.IsNullOrEmpty(part)));
+        !string.IsNullOrEmpty(Database) && !Table.StartsWith('#') ? $"{Database}.{Schema}.{Table}"
+        : string.IsNullOrEmpty(Schema) ? Table
+        : $"{Schema}.{Table}";
     public double Impact { get; set; }
     public List<string> EqualityColumns { get; set; } = new();
     public List<string> InequalityColumns { get; set; } = new();
@@ -574,6 +590,25 @@ public class OptimizerStatsUsageItem
     public long ModificationCount { get; set; }
     public double SamplingPercent { get; set; }
     public string? LastUpdate { get; set; }
+
+    /// <summary>
+    /// The statistic's name with its table and schema, and with its database when the statistics of
+    /// <paramref name="statement"/> come from more than one.
+    /// </summary>
+    public string DisplayName(PlanStatement statement) =>
+        string.Join(".", new[] { statement.StatisticsSpanDatabases ? DatabaseName : null, SchemaName, TableName, StatisticsName }
+            .Where(part => !string.IsNullOrEmpty(part)));
+}
+
+/// <summary>One comparison of a seek, such as <c>t.a = (1)</c>. The comparisons of one range hold together, and the
+/// seek returns the rows of any range.</summary>
+/// <param name="Range">The range the comparison belongs to, from 1.</param>
+/// <param name="Column">The column, written <c>table.col</c> or <c>col</c>.</param>
+/// <param name="Operator">=, a less than or greater than sign, or IS NOT NULL.</param>
+/// <param name="Value">The value as the plan writes it. Null for IS NOT NULL.</param>
+public sealed record SeekComparison(int Range, string Column, string Operator, string? Value)
+{
+    public override string ToString() => Value == null ? $"{Column} {Operator}" : $"{Column} {Operator} {Value}";
 }
 
 public class ThreadStatInfo
