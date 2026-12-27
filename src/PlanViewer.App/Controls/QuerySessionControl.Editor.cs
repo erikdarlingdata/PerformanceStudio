@@ -172,7 +172,8 @@ public partial class QuerySessionControl : UserControl
             || this.GetPlatformSettings()?.HotkeyConfiguration is not { } keys)
             return;
 
-        if (keys.Cut.Any(k => k.Matches(e)))
+        // Avalonia's list of Cut keys has no Shift+Delete, though its Paste keys have Shift+Insert.
+        if (keys.Cut.Any(k => k.Matches(e)) || e is { Key: Key.Delete, KeyModifiers: KeyModifiers.Shift })
             _ = CutInEditorAsync();
         else if (keys.Paste.Any(k => k.Matches(e)))
             _ = PasteInEditorAsync();

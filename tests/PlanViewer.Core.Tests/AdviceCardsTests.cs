@@ -593,6 +593,7 @@ public class AdviceCardsTests
         });
 
         stmt.WaitStats.Add(new WaitStatResult { WaitType = "PAGEIOLATCH_SH", WaitTimeMs = 500 });
+        stmt.QueryTime = new QueryTimeResult { ElapsedTimeMs = 1000, CpuTimeMs = 500 };
 
         HeadlessUi.Run(() =>
         {
