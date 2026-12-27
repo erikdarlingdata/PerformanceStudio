@@ -427,15 +427,16 @@ public class QueryStoreSearchServerTests
 
     /// <summary>A refused text goes back to the last number the box showed, not the one before it.</summary>
     [Theory]
-    [InlineData("Enter", 200)]
+    [InlineData("2000", 200)]
+    [InlineData("100", 100)]
     [InlineData("Spin", 8)]
     public void ARefusedTextGoesBackToWhatEnterOrASpinShowed(string how, int expected)
     {
         WithNumberBox("en-US", "TopNBox", (window, grid, box) =>
         {
-            if (how == "Enter")
+            if (how != "Spin")
             {
-                Type(window, box, "2000");
+                Type(window, box, how);
                 window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
             }
             else
@@ -453,6 +454,42 @@ public class QueryStoreSearchServerTests
             Assert.Equal(expected, box.Value);
             Assert.Equal(expected, Field(grid, "_topN"));
         }, ownLimits: true);
+    }
+
+    /// <summary>The user goes to another window with a refused text in the box, and comes back.</summary>
+    [Fact]
+    public void TheNoteIsStillThereAfterASwitchOfWindows()
+    {
+        WithNumberBox("en-US", "TopNBox", (window, _, box) =>
+        {
+            Raise(window, "Activated");
+            Type(window, box, "1,5");
+
+            Raise(window, "Deactivated");
+            Raise(window, "LostFocus");
+            Assert.False(box.IsKeyboardFocusWithin);
+            Assert.False(ToolTip.GetIsOpen(box), "the note floats over the other window");
+            Assert.Equal(7, box.Value);
+
+            Raise(window, "Activated");
+            Assert.True(box.IsKeyboardFocusWithin);
+            Assert.Same(box.FindResource("ErrorBrush"), box.BorderBrush);
+            Assert.True(ToolTip.GetIsOpen(box));
+
+            // Typing a good number takes it down as before.
+            Type(window, box, "9");
+            Assert.NotSame(box.FindResource("ErrorBrush"), box.BorderBrush);
+        }, ownLimits: true);
+    }
+
+    /// <summary>What the platform tells a window: Activated, Deactivated or LostFocus.</summary>
+    private static void Raise(Window window, string callback)
+    {
+        var platform = typeof(TopLevel)
+            .GetProperty("PlatformImpl", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!
+            .GetValue(window)!;
+        ((Action)platform.GetType().GetProperty(callback)!.GetValue(platform)!)();
+        Dispatcher.UIThread.RunJobs();
     }
 
     /// <summary>The Settings allow 200, so the box does.</summary>

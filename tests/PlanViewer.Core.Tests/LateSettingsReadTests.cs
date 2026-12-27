@@ -391,6 +391,22 @@ public class LateSettingsReadTests
         });
     }
 
+    /// <summary>The tabs of an older version, under their old key, are no setting that was changed.</summary>
+    [Fact]
+    public void TheOldKeyOfTheTabsIsNoUnsavedChange()
+    {
+        WithSettings("""{"open_plans":["a.sql"]}""", hold =>
+        {
+            hold.Dispose();
+            var settings = AppSettingsService.Load();
+
+            Assert.Equal(["a.sql"], settings.OpenTabs);
+            Assert.False(AppSettingsService.HasUnsavedChanges(settings));
+            settings.QueryStoreTopLimit = 77;
+            Assert.True(AppSettingsService.HasUnsavedChanges(settings));
+        });
+    }
+
     // ── plumbing ──────────────────────────────────────────────────────────
 
     /// <summary>Runs <paramref name="test"/> with this settings file, held so that nobody can read it until it is let go.</summary>

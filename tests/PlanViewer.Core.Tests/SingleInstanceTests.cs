@@ -613,6 +613,37 @@ public class SingleInstanceTests
         });
     }
 
+    /// <summary>A file taken just before the close opens no tab in the closed window, and the log names it.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AFileThatTheCloseOvertakesIsLogged(bool queuedBeforeTheClose)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var file = TempSql("SELECT 1 AS too_late;");
+            try
+            {
+                var window = new MainWindow();
+                var queryTabsBefore = QueryTabs(window).Count();
+
+                if (!queuedBeforeTheClose)
+                    window.StopPipeServer();
+                window.ReceivePipeLine(file);
+                Assert.True(window.PipeLinesQueued.Wait(TimeSpan.FromSeconds(30)));
+                window.StopPipeServer();
+                Dispatcher.UIThread.RunJobs();
+
+                Assert.Equal(queryTabsBefore, QueryTabs(window).Count());
+                Assert.Contains(file, File.ReadAllText(CrashLogger.LogPath));
+            }
+            finally
+            {
+                File.Delete(file);
+            }
+        });
+    }
+
     /// <summary>The window's own listener, on a pipe of the test's own.</summary>
     [Fact]
     public void TheWindowsListenerOpensAFileThatIsSentToIt()
