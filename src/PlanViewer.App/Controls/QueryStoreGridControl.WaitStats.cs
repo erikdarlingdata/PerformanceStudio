@@ -99,7 +99,7 @@ public partial class QueryStoreGridControl : UserControl
             var ribbonData = await (RibbonFetcher?.Invoke(_connectionString, ct)
                 ?? QueryStoreService.FetchGlobalWaitStatsRibbonAsync(_connectionString, startUtc, endUtc, ct));
             if (ct.IsCancellationRequested) { return; }
-            WaitStatsProfile.SetRibbonData(ribbonData);
+            WaitStatsProfile.SetRibbonData(ribbonData, SlicerBucketsIn(startUtc, endUtc));
             if (read == _chartWaitReads) AddToStatus(ChartWaitsRead, null);
         }
         catch (Exception ex) when (CancellationHelper.IsCancellation(ex, ct)) { }
@@ -113,6 +113,23 @@ public partial class QueryStoreGridControl : UserControl
             if (IsCurrentFetch(ct))
                 WaitStatsProfile.SetLoading(false);
         }
+    }
+
+    /// <summary>
+    /// The slicer's buckets that a range overlaps, whole and the quiet ones too, for the ribbon's axis.
+    /// </summary>
+    private List<(DateTime Start, TimeSpan Length)> SlicerBucketsIn(DateTime startUtc, DateTime endUtc)
+    {
+        var buckets = new List<(DateTime Start, TimeSpan Length)>();
+        if (TimeRangeSlicer.StepAt is not { } stepAt)
+            return buckets;
+
+        // The bucket after the range is read too: it can end the last one early.
+        var starts = TimeRangeSlicer.BucketStartsIn(startUtc, DateTime.MaxValue).ToList();
+        for (var i = 0; i < starts.Count && starts[i] < endUtc; i++)
+            buckets.Add((starts[i], QueryStoreTimeline.BucketLength(starts[i],
+                i + 1 < starts.Count ? starts[i + 1] : null, stepAt, TimeRangeSlicer.BucketMinutesAt(starts[i]))));
+        return buckets;
     }
 
     /// <summary>

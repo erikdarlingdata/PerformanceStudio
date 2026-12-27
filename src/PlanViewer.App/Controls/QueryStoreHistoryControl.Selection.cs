@@ -90,17 +90,14 @@ public partial class QueryStoreHistoryControl : UserControl
 		return new ScottPlot.Pixel((float)(pos.X * scaleX), (float)(pos.Y * scaleY));
 	}
 
-	private void HandleSingleClickSelection(Point clickPoint)
+	/// <summary>The dot at a point of the chart, for a left and a right click alike, or null.</summary>
+	private (ScottPlot.DataPoint Point, string PlanHash)? DotAt(Point clickPoint)
 	{
-		if (_scatters.Count == 0) return;
-
 		var pixel = PointToScaledPixel(clickPoint);
 		var mouseCoords = HistoryChart.Plot.GetCoordinates(pixel);
 
 		double bestDist = double.MaxValue;
-		ScottPlot.DataPoint bestPoint = default;
-		string bestPlanHash = "";
-		bool found = false;
+		(ScottPlot.DataPoint Point, string PlanHash)? best = null;
 
 		foreach (var (scatter, _, planHash) in _scatters)
 		{
@@ -114,15 +111,20 @@ public partial class QueryStoreHistoryControl : UserControl
 			if (d < 30 && d < bestDist)
 			{
 				bestDist = d;
-				bestPoint = nearest;
-				bestPlanHash = planHash;
-				found = true;
+				best = (nearest, planHash);
 			}
 		}
 
+		return best;
+	}
+
+	private void HandleSingleClickSelection(Point clickPoint)
+	{
+		if (_scatters.Count == 0) return;
+
 		_selectedRowIndices.Clear();
 
-		if (found)
+		if (DotAt(clickPoint) is var (bestPoint, bestPlanHash))
 		{
 			var clickedTime = DateTime.FromOADate(bestPoint.X);
 			for (int i = 0; i < _historyData.Count; i++)
