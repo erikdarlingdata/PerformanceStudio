@@ -598,11 +598,7 @@ public static class QueryStoreCommand
             }
         }
 
-        await OutputFile.WriteAsync(Path.Combine(outDir, SummaryFileName), writer =>
-        {
-            foreach (var line in WithRecord(summaryLines))
-                writer.WriteLine(line);
-        });
+        await QueryStoreExportFolder.FinishAsync(outDir, WithRecord(summaryLines));
 
         return failed;
     }

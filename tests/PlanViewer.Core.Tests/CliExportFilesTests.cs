@@ -1,3 +1,4 @@
+using PlanViewer.Core.Output;
 using System.Text;
 using PlanViewer.Cli;
 using PlanViewer.Cli.Commands;
@@ -218,6 +219,60 @@ public class CliExportFilesTests
             Assert.Contains("--output-dir", second.Message);
             Assert.Contains("Database: Sales", await File.ReadAllTextAsync(
                 Summary(directory), TestContext.Current.CancellationToken));
+        });
+    }
+
+    /// <summary>The check of another export, or a virus scanner, has the summary open at the last write.</summary>
+    [Fact]
+    public async Task ASummaryInUseAtTheEnd_IsWrittenWhenItIsFree()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "only Windows refuses to replace an open file");
+
+        await InTempDirectory(async directory =>
+        {
+            FileStream? held = null;
+            var log = new WatchingWriter(text =>
+            {
+                if (text.StartsWith("OK (", StringComparison.Ordinal))
+                    held = new FileStream(Summary(directory), FileMode.Open, FileAccess.Read, FileShare.None);
+            });
+            var refused = 0;
+            QueryStoreExportFolder.SummaryInUse = folder =>
+            {
+                if (folder == directory && ++refused == 1)
+                    held!.Dispose();
+            };
+            try
+            {
+                Assert.Equal(0, await Export(directory, "srv", "Sales", [Plan()], log));
+            }
+            finally
+            {
+                QueryStoreExportFolder.SummaryInUse = null;
+                held?.Dispose();
+            }
+
+            Assert.True(refused > 0);
+            Assert.DoesNotContain(QueryStoreExportFolder.NotFinished, await File.ReadAllLinesAsync(
+                Summary(directory), TestContext.Current.CancellationToken));
+        });
+    }
+
+    /// <summary>It is a link itself, to a pipe or a terminal that has no path.</summary>
+    [Fact]
+    public async Task ASummaryLinkedToStandardOutput_IsADevice()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "/dev/stdout");
+
+        await InTempDirectory(directory =>
+        {
+            File.CreateSymbolicLink(Summary(directory), "/dev/stdout");
+
+            var target = StagedFile.FinalTarget(Summary(directory));
+
+            Assert.Equal("/dev/stdout", target);
+            Assert.True(StagedFile.IsDevice(target));
+            return Task.CompletedTask;
         });
     }
 

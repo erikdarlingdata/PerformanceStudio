@@ -219,7 +219,7 @@ public static class PlanViewFormat
                too, printed by the same helpers as the operator box. */
             var expectedRows = RowEstimateHelper.GetExpectedRows(node);
             var (actualText, expectedText, _) = PlanRowAccuracy.PrintActualOfExpected(node.ActualRows, expectedRows);
-            parts.Add($"Actual rows: {actualText}");
+            parts.Add($"Actual rows: {(RowEstimateHelper.DidNotRun(node) ? PlanRowAccuracy.DidNotRunText : actualText)}");
             parts.Add($"Estimated rows: {expectedText}");
             if (expectedRows != node.EstimateRows)
                 parts.Add($"Estimated rows per execution: {MetricFormatter.FormatEstimatedRows(node.EstimateRows)}");

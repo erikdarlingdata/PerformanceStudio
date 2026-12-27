@@ -67,13 +67,13 @@ public class SettingsFileStoreTests
     }
 
     [Fact]
-    public void UnreadableAppSettingsRefusesToSaveForTheRestOfTheProcess()
+    public void UnreadableAppSettingsAreNotSavedOverAndOnlyChangesGoOutOnceTheyRead()
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(),
             "Unix permissions don't reliably block a same-user read the way FileShare.None does on Windows.");
 
         var path = AppSettingsService.SettingsFilePath;
-        const string original = """{"query_store_slicer_days": 12}""";
+        const string original = """{"query_store_slicer_days": 12, "recent_plans": ["saved.sqlplan"]}""";
         File.WriteAllText(path, original);
         AppSettingsService.Invalidate();
 
@@ -84,31 +84,32 @@ public class SettingsFileStoreTests
             {
                 blocked = AppSettingsService.Load();
                 Assert.Equal(30, blocked.QueryStoreSlicerDays); // couldn't read the real 12 — defaults
+                AppSettingsService.Save(blocked);
+                Assert.True(AppSettingsService.SaveBlocked);
             }
 
-            /* The lock is released before the save on purpose. While it is held, the rename onto the
-               locked file fails by itself, so a refusal seen there proves nothing about the block.
-               Now the file is readable again but nothing has read it successfully since, so only the
-               block stops this save from replacing the user's 12 with a guess. */
-            blocked.QueryStoreSlicerDays = 999;
-            AppSettingsService.Save(blocked); // must not throw, and must not touch the file
             Assert.Equal(original, File.ReadAllText(path));
 
-            /* A later read succeeds, and callers that load now get the user's 12. Saves stay
-               refused: MainWindow still holds the defaults from the failed read, and saving them,
-               or the Settings window's clone of them, would replace the user's file. */
+            /* The Settings window holds a clone of the defaults. Its save, and one of the object the
+               failed read gave out, write what was changed and nothing else (#1048). */
+            var dialog = blocked.Clone();
+            dialog.QueryStoreTopLimit = 77;
+            blocked.QueryHistoryMaxPlans = 33;
+            AppSettingsService.Save(blocked);
+            Assert.False(AppSettingsService.SaveBlocked);
+            Assert.Equal(12, blocked.QueryStoreSlicerDays);
+
+            AppSettingsService.Save(dialog);
             AppSettingsService.Invalidate();
-            var reloaded = AppSettingsService.Load();
-            Assert.Equal(12, reloaded.QueryStoreSlicerDays);
-
-            AppSettingsService.Save(blocked.Clone());
-            reloaded.QueryStoreSlicerDays = 88;
-            AppSettingsService.Save(reloaded);
-            Assert.Equal(original, File.ReadAllText(path));
+            var onDisk = AppSettingsService.Load();
+            Assert.Equal(12, onDisk.QueryStoreSlicerDays);
+            Assert.Equal(77, onDisk.QueryStoreTopLimit);
+            Assert.Equal(33, onDisk.QueryHistoryMaxPlans);
+            Assert.Equal(new[] { "saved.sqlplan" }, onDisk.RecentPlans);
         }
         finally
         {
-            // The block lasts for the process on purpose; the tests after this one need it gone.
+            // A failed test leaves the block set, and the tests after this one need it gone.
             AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
         }
     }

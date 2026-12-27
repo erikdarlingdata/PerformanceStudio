@@ -54,7 +54,7 @@ public partial class PlanViewerControl : UserControl
                helpers as the operator box. The rows and words are the web viewer's (#886). */
             var expectedRows = RowEstimateHelper.GetExpectedRows(node);
             var (actualText, expectedText, _) = PlanRowAccuracy.PrintActualOfExpected(node.ActualRows, expectedRows);
-            AddTooltipRow(stack, "Actual Rows", actualText);
+            AddTooltipRow(stack, "Actual Rows", RowEstimateHelper.DidNotRun(node) ? PlanRowAccuracy.DidNotRunText : actualText);
             AddTooltipRow(stack, "Estimated Rows", expectedText);
             if (expectedRows != node.EstimateRows)
                 AddTooltipRow(stack, "Estimated Rows Per Execution", MetricFormatter.FormatEstimatedRows(node.EstimateRows));

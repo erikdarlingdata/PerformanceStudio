@@ -353,6 +353,12 @@ public class ParameterResult
     [JsonPropertyName("sniffing_issue")]
     public bool SniffingIssue { get; set; }
 
+    /// <summary>With <see cref="SniffingIssue"/>, why the compiled value may have come from a hint instead.
+    /// Written only when there is a reason.</summary>
+    [JsonPropertyName("sniffing_doubt")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SniffingDoubt { get; set; }
+
     /// <summary>The statement's OPTIMIZE FOR hint gives this one UNKNOWN, so it has no compiled value.
     /// Written only when true.</summary>
     [JsonPropertyName("optimize_for_unknown")]

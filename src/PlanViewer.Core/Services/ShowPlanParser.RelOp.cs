@@ -236,9 +236,12 @@ public static partial class ShowPlanParser
         // Seek predicates — scoped to stop at child RelOps
         var seekPreds = ScopedDescendants(physicalOpEl, Ns + "SeekPredicateNew")
             .Concat(ScopedDescendants(physicalOpEl, Ns + "SeekPredicate"));
-        var seekParts = new List<string>();
+        // Each element is one range: the seek returns the rows of any of them. The comparisons inside one,
+        // also across its SeekKeys, hold together.
+        var seekRange = 0;
         foreach (var sp in seekPreds)
         {
+            var seekParts = new List<SeekComparison>();
             // SQL Server 2005 writes SeekPredicate, which holds the ranges itself. Later versions
             // write SeekPredicateNew, which holds them in SeekKeys elements.
             var keySets = sp.Name == Ns + "SeekPredicate"
@@ -252,7 +255,7 @@ public static partial class ShowPlanParser
                     if (range.Name == Ns + "IsNotNull")
                     {
                         seekParts.AddRange(range.Elements(Ns + "ColumnReference")
-                            .Select(c => $"{FormatColumnRef(c)} IS NOT NULL"));
+                            .Select(c => new SeekComparison(seekRange + 1, FormatColumnRef(c), "IS NOT NULL", null)));
                         continue;
                     }
 
@@ -278,13 +281,17 @@ public static partial class ShowPlanParser
                             _ => scanType ?? "="
                         };
                         for (int ci = 0; ci < cols.Count && ci < exprs.Count; ci++)
-                            seekParts.Add($"{cols[ci]} {op} {exprs[ci]}");
+                            seekParts.Add(new SeekComparison(seekRange + 1, cols[ci], op, exprs[ci]));
                     }
                 }
             }
+            if (seekParts.Count > 0)
+                seekRange++;
+            node.SeekComparisons.AddRange(seekParts);
         }
-        if (seekParts.Count > 0)
-            node.SeekPredicates = string.Join(", ", seekParts);
+        if (seekRange > 0)
+            node.SeekPredicates = string.Join("\n", node.SeekComparisons.GroupBy(c => c.Range)
+                .Select(range => (seekRange > 1 ? $"Range {range.Key}: " : "") + string.Join(", ", range)));
 
         // GuessedSelectivity — check if optimizer guessed selectivity on predicates
         if (ScopedDescendants(physicalOpEl, Ns + "GuessedSelectivity").Any())
