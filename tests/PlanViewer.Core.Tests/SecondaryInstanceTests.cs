@@ -152,6 +152,28 @@ public class SecondaryInstanceTests
         });
     }
 
+    /// <summary>A prompt blocks only its own window, and a secondary keeps no buffer of the text (#1048).</summary>
+    [Fact]
+    public void TextTypedInADetachedQueryDuringTheCloseWalkIsAskedAbout()
+    {
+        AsSecondaryOverOwnerSession((window, _) =>
+        {
+            var quiet = NewScratchTab(window, "");
+            var detached = window.DetachTabToWindow(
+                window.MainTabControl.Items.OfType<TabItem>().Single(t => t.Content == quiet))!;
+            NewScratchTab(window, "SELECT 1 AS dirty_tab;");
+
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            quiet.QueryEditor.Text = "SELECT 2 AS typed_during_the_walk;";
+            AnswerDontSave(window);
+
+            Assert.True(window.IsVisible, "the new text has not been asked about yet");
+            AnswerDontSave(detached);
+            Assert.False(window.IsVisible); // and the first tab was not asked about again
+        });
+    }
+
     [Fact]
     public void ASecondaryStillAsksAboutADirtyScratchTabWhenItCloses()
     {
@@ -432,7 +454,7 @@ public class SecondaryInstanceTests
             ScratchBufferStore.BufferPathFor(orphanId),
             DateTime.UtcNow - ScratchBufferStore.OrphanGracePeriod - TimeSpan.FromDays(1));
         // And an earlier start saw it unreferenced long enough ago: the grace period is over.
-        File.WriteAllText(ScratchBufferStore.OrphanMarkerPathFor(orphanId), "");
+        File.WriteAllText(ScratchBufferStore.OrphanMarkerPathFor(orphanId), ScratchBufferStore.SeenMark);
         File.SetLastWriteTimeUtc(
             ScratchBufferStore.OrphanMarkerPathFor(orphanId),
             DateTime.UtcNow - ScratchBufferStore.OrphanGracePeriod - TimeSpan.FromHours(1));
@@ -526,7 +548,7 @@ public class SecondaryInstanceTests
     }
 
     /// <summary>Clicks Don't Save on the one prompt the window is asking.</summary>
-    private static void AnswerDontSave(MainWindow window)
+    private static void AnswerDontSave(Window window)
     {
         PromptButton(Assert.Single(window.OwnedWindows), "Don't Save")
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

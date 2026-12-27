@@ -325,9 +325,10 @@ public class KeepUnsavedWorkTests
                 PastedPlanStore.Flush();
                 Seed();
 
-                _ = new MainWindow();
+                // Nobody has seen it, so it opens (#1048). The clock starts on the original.
+                Assert.Equal(Plan, Assert.Single(Plans(new MainWindow())).RawXml);
                 var marker = PastedPlanStore.PathFor(id) + ".orphaned";
-                Assert.True(File.Exists(marker), "unlisted: the clock starts");
+                Assert.True(File.Exists(marker));
 
                 var expired = DateTime.UtcNow - ScratchBufferStore.OrphanGracePeriod - TimeSpan.FromDays(1);
                 File.SetLastWriteTimeUtc(PastedPlanStore.PathFor(id), expired - TimeSpan.FromDays(1));
