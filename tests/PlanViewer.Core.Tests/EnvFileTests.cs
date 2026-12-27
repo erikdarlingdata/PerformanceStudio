@@ -326,7 +326,7 @@ public class EnvFileTests : IDisposable
 
         Assert.Null(env.FilePath);
         Assert.Null(env.Error);
-        Assert.Equal(commandLine, settings);
+        Assert.Equal(commandLine with { TrustCert = false }, settings);
         Assert.Null(env.PasswordFor(settings));
         Assert.Null(env.Notice);
     }

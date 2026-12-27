@@ -415,7 +415,7 @@ public class CliOutputFaultsTests
         lines.Select(l => ConnectionHelper.ParseEnvLine(l)!.Value)
             .ToDictionary(e => e.Key, e => e.Value, StringComparer.OrdinalIgnoreCase));
 
-    private static readonly ConnectionSettings NoSettings = new(null, null, null, false);
+    private static readonly ConnectionSettings NoSettings = new(null, null, null, null);
 
     [Fact]
     public void EmptyServerLoginAndPassword_CountAsNotSet()
