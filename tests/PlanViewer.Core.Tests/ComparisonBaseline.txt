@@ -399,7 +399,7 @@ SELECT * FROM dbo.Users WHERE DisplayName = @d
 Plan A: in_list_dynamic_seek_plan.sqlplan
 Plan B: in_list_dynamic_seek_plan.sqlplan
 
-Plan A and Plan B are effectively the same overall
+Plan A and Plan B are effectively the same overall (memory grant wait not included)
 
 --- Statement 1 ---
 SELECT t.Id, t.A FROM dbo.T AS t WHERE t.A IN (10, 20)
@@ -1632,7 +1632,7 @@ Plan B: SELECT E.EmployeeID, O.OrderID, O.OrderDate, O.CustomerID FROM dbo.Emplo
       - CXSYNC_PORT 114ms
       - HTREPARTITION 52ms
 
-    Plan B: not measured
+    Plan B: not recorded
 
 
 ##### capped-key-lookup-cost.sqlplan vs case_predicate_plan.sqlplan
@@ -1661,7 +1661,7 @@ Plan B: SELECT [u].* FROM [dbo].[Users] [u] WHERE [u].[DisplayName]=case when ge
   Missing indexes:    0 -> 1  (1 new)
 
   Wait stats:
-    Plan A: not measured
+    Plan A: not recorded
 
     Plan B:
       - CXSYNC_PORT 2ms
@@ -1699,7 +1699,7 @@ Plan B: SELECT @job_name = name,             @owner_sid = owner_sid      FROM ms
       - SOS_SCHEDULER_YIELD 1ms
       - LATCH_EX 1ms
 
-    Plan B: not measured
+    Plan B: not recorded
 
 
 ##### compile_memory_exceeded_plan.sqlplan vs convert_implicit_masking_function_plan.sqlplan
@@ -1862,7 +1862,7 @@ Plan B: BEGIN             SELECT TOP ( 5000 )                  @bmax = [Sequence
       - CXSYNC_PORT 41ms
       - MEMORY_ALLOCATION_EXT 9ms
 
-    Plan B: not measured
+    Plan B: not recorded
 
 --- Statement 2 (only in Plan B) ---
 DECLARE @hkey BIGINT = -1 ,      @bmax BIGINT,   @cur VARCHAR(20)
@@ -1930,7 +1930,7 @@ Plan B: WITH precheck AS (   SELECT TOP (2147483647)              u.Id,         
   Warnings:           1 -> 6
 
   Wait stats:
-    Plan A: not measured
+    Plan A: not recorded
 
     Plan B:
       - CXPACKET 37m 18s
@@ -1992,7 +1992,7 @@ Plan B: SELECT * FROM dbo.Test ORDER BY Col1
       - PAGELATCH_EX 17ms
       - PAGELATCH_UP 3ms
 
-    Plan B: not measured
+    Plan B: not recorded
 
 
 ##### exchange_spill_plan.sqlplan vs exec_stored_procedure_plan.sqlplan
@@ -2126,7 +2126,7 @@ Plan B: SELECT t.Id, t.A FROM dbo.T AS t WHERE t.A IN (10, 20)
 Plan A: in_list_dynamic_seek_plan.sqlplan
 Plan B: isnull_plan.sqlplan
 
-Plan B is more than 9,999% slower across the 1 statement paired by position
+Plan B is more than 9,999% slower across the 1 statement paired by position (memory grant wait not included)
 
 --- Statement 1 ---
 The statements differ and were paired by their position.
@@ -2141,11 +2141,12 @@ Plan B: SELECT COUNT(*) FROM dbo.Posts AS p WHERE ISNULL(p.LastEditorDisplayName
   Physical reads:     not recorded -> 404
   Read-ahead reads:   not recorded -> 259,039
   Memory grant:       1.0 MB -> 0.0 MB  (eliminated)
+  Grant wait:         not recorded -> 0ms
   DOP:                1 -> 0
   Warnings:           0 -> 2
 
   Wait stats:
-    Plan A: not measured
+    Plan A: not recorded
 
     Plan B:
       - PAGEIOLATCH_SH 500ms
@@ -2603,7 +2604,7 @@ Plan B: SELECT COUNT(*) FROM dbo.Posts WHERE YEAR(CreationDate) = 2013
   Warnings:           0 -> 1
 
   Wait stats:
-    Plan A: not measured
+    Plan A: not recorded
 
     Plan B:
       - LATCH_EX 22ms
@@ -2644,7 +2645,7 @@ Plan B: SELECT * FROM dbo.Users WHERE Reputation > @rep OPTION (OPTIMIZE FOR UNK
       - HTBUILD 2ms
       - HTDELETE 1ms
 
-    Plan B: not measured
+    Plan B: not recorded
 
 
 ##### optimize_for_unknown_plan.sqlplan vs outer_reference_function_aliased_plan.sqlplan
@@ -2933,7 +2934,7 @@ Plan B: SELECT 1;
       - MEMORY_ALLOCATION_EXT 1ms
       - HTBUILD 1ms
 
-    Plan B: not measured
+    Plan B: not recorded
 
 
 ##### parallel_row_over_batch_plan.sqlplan vs param-sniffing-posttypeid2.sqlplan
@@ -2961,7 +2962,7 @@ Plan B: SELECT          UserId =               ISNULL(v.UserId, 0),          Vot
   Info findings:      1 -> 0
 
   Wait stats:
-    Plan A: not measured
+    Plan A: not recorded
 
     Plan B:
       - RESERVED_MEMORY_ALLOCATION_EXT 1.1s
@@ -3034,7 +3035,7 @@ Plan B: SELECT * FROM dbo.HeapTable WHERE col1 = 42
       - RESERVED_MEMORY_ALLOCATION_EXT 8ms
       - MEMORY_ALLOCATION_EXT 4ms
 
-    Plan B: not measured
+    Plan B: not recorded
 
 
 ##### rid_lookup_plan.sqlplan vs row-count-spool-slow.sqlplan
@@ -3064,7 +3065,7 @@ Plan B: SELECT COUNT(*)  FROM #NewUsers AS nu  WHERE nu.UserId NOT IN (SELECT ou
   Missing indexes:    0 -> 1  (1 new)
 
   Wait stats:
-    Plan A: not measured
+    Plan A: not recorded
 
     Plan B:
       - CXPACKET 26m 13s
@@ -3113,7 +3114,7 @@ Plan B: SELECT TOP (1) * FROM dbo.Users u JOIN dbo.Posts p ON p.OwnerUserId = u.
       - SOS_PHYS_PAGE_CACHE 1ms
       - MEMORY_ALLOCATION_EXT 1ms
 
-    Plan B: not measured
+    Plan B: not recorded
 
 
 ##### row_goal_plan.sqlplan vs scan_gate_plan.sqlplan
@@ -3290,7 +3291,7 @@ Plan B: SELECT o.OrderId FROM dbo.Orders AS o JOIN #orders AS t ON t.OrderId = o
       - PAGEIOLATCH_SH 225ms
       - SOS_SCHEDULER_YIELD 83ms
 
-    Plan B: not measured
+    Plan B: not recorded
 
 --- Statement 2 (only in Plan B) ---
 DECLARE @i int
