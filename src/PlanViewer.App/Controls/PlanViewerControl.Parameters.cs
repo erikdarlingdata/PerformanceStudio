@@ -33,11 +33,10 @@ public partial class PlanViewerControl : UserControl
         if (parameters.Count == 0)
         {
             ParametersHeader.Text = "Parameters";
-            var (names, localVars) = UnresolvedVariables(statement);
+            var (names, undeclared) = UnresolvedVariables(statement);
             // A cached or an estimated plan writes no parameter list at all when every value is UNKNOWN.
             var givenUnknown = names.Where(GivenUnknown).ToList();
-            // A header can declare a parameter that the statement does not read. SQL Server makes only names that it reads.
-            var unexplained = (statement.HasServerMadeParameters ? names : localVars).Where(n => !GivenUnknown(n)).ToList();
+            var unexplained = undeclared.Where(n => !GivenUnknown(n)).ToList();
             // With no parameters, these names are the only thing the card has to say.
             ParametersCard.IsVisible = givenUnknown.Count > 0 || unexplained.Count > 0;
             if (ParametersCard.IsVisible)
@@ -176,7 +175,7 @@ public partial class PlanViewerControl : UserControl
             }
         }
 
-        var unresolved = UnresolvedVariables(statement).LocalVariables;
+        var unresolved = UnresolvedVariables(statement).Undeclared;
         if (unresolved.Count > 0)
         {
             AddParameterAnnotation(
@@ -350,8 +349,9 @@ public partial class PlanViewerControl : UserControl
 
     /// <summary>The names a statement reads that its parameter list does not hold.</summary>
     /// <param name="All">Every one.</param>
-    /// <param name="LocalVariables">Those that nothing in the statement's text declares as a parameter.</param>
-    private sealed record UnresolvedNames(List<string> All, List<string> LocalVariables);
+    /// <param name="Undeclared">Those that no header or list in the statement's text declares as a parameter, and every
+    /// one that SQL Server made: a header can declare a parameter the statement does not read, and SQL Server does not.</param>
+    private sealed record UnresolvedNames(List<string> All, List<string> Undeclared);
 
     private static UnresolvedNames UnresolvedVariables(PlanStatement statement) =>
         UnresolvedByStatement.GetValue(statement, s =>
@@ -359,7 +359,7 @@ public partial class PlanViewerControl : UserControl
             var all = FindUnresolvedVariables(s.StatementText, s.Parameters, s.RootNode);
             // A cached plan's text can carry a header or a declaration list, and its names are parameters.
             var kindOf = PlanAnalyzer.VariableKinds(s);
-            return new UnresolvedNames(all, all.Count == 0
+            return new UnresolvedNames(all, all.Count == 0 || s.HasServerMadeParameters
                 ? all
                 : all.Where(n => kindOf(n) != PlanAnalyzer.VariableKind.Parameter).ToList());
         });

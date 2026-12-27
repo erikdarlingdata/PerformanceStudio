@@ -149,7 +149,7 @@ public class AnalysisRulesIssue1058Tests
     [Fact]
     public void Rule5_AMisestimatedJoinBelowAJoin_GivesItsOwnBenefit()
     {
-        var inner = Node(1, "Hash Match", "Inner Join", 100_000, 1);
+        var inner = Node(1, "Merge Join", "Inner Join", 100_000, 1);
         inner.ActualElapsedMs = 300;
         var outer = Node(0, "Hash Match", "Inner Join", 10, 1, inner);
         outer.ActualElapsedMs = 900;
