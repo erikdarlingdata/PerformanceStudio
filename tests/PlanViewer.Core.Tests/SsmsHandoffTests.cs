@@ -8,7 +8,7 @@ using PlanViewer.App.Services;
 namespace PlanViewer.Core.Tests;
 
 /// <summary>
-/// The SSMS extension hands a plan to the app as a temp file, ssms_plan_*.sqlplan, holding
+/// The SSMS extension hands a plan to the app as a temp file that it names, holding
 /// the query text and any parameter values. The app deletes that file once it has read it and
 /// treats the tab like a pasted plan: no file behind it, not on the recent list, not restored
 /// at the next start. A file of the user's own is never deleted.
@@ -22,7 +22,7 @@ public class SsmsHandoffTests
 
         HeadlessUi.Run(() =>
         {
-            var path = Path.Combine(Path.GetTempPath(), $"ssms_plan_{Path.GetRandomFileName()}.sqlplan");
+            var path = Path.Combine(Path.GetTempPath(), PlanViewer.Ssms.HandoffFileName.Create());
             File.Copy(PlanPath("key_lookup_plan.sqlplan"), path);
             try
             {
@@ -37,6 +37,39 @@ public class SsmsHandoffTests
             }
             finally
             {
+                File.Delete(path);
+            }
+        });
+    }
+
+    /// <summary>#1049: a plan the user saved in the temp folder under a name of their own stays.</summary>
+    [Theory]
+    [InlineData("before")]
+    [InlineData("baseline")]
+    [InlineData("version2")]
+    [InlineData("before_and_after")]
+    [InlineData("20250304")]
+    [InlineData("ab12cd34 (2)")]
+    public void AUsersOwnPlanInTheTempFolderIsKept(string name)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var path = Path.Combine(Path.GetTempPath(), $"ssms_plan_{name}.sqlplan");
+            Assert.False(File.Exists(path), "a file of this name is in the temp folder already");
+            File.Copy(PlanPath("key_lookup_plan.sqlplan"), path);
+            try
+            {
+                var window = new MainWindow();
+                window.LoadPlanFile(path);
+
+                Assert.True(File.Exists(path));
+                Assert.Equal(path, OpenedViewer(window).SourceFilePath);
+            }
+            finally
+            {
+                var settings = AppSettingsService.Load();
+                AppSettingsService.RemoveRecentPlan(settings, path);
+                AppSettingsService.Save(settings);
                 File.Delete(path);
             }
         });
@@ -78,7 +111,7 @@ public class SsmsHandoffTests
         var temp = Path.GetTempPath();
 
         Assert.True(MainWindow.IsSsmsHandoffFile(Path.Combine(temp, "ssms_plan_ab12cd34.sqlplan")));
-        Assert.True(MainWindow.IsSsmsHandoffFile(Path.Combine(temp, "SSMS_PLAN_AB12CD34.SQLPLAN")));
+        Assert.True(MainWindow.IsSsmsHandoffFile(Path.Combine(temp, "ssms_plan_20250304_101530.sqlplan")));
         Assert.False(MainWindow.IsSsmsHandoffFile(Path.Combine(temp, "sub", "ssms_plan_ab12cd34.sqlplan")));
         Assert.False(MainWindow.IsSsmsHandoffFile(Path.Combine(temp, "my_plan.sqlplan")));
         Assert.False(MainWindow.IsSsmsHandoffFile(Path.Combine(temp, "ssms_plan_ab12cd34.sql")));

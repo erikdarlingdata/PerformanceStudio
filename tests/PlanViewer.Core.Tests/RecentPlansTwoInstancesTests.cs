@@ -121,6 +121,8 @@ public class RecentPlansTwoInstancesTests
     [Fact]
     public void APathWrittenInAnotherCaseIsTheSamePlan()
     {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "elsewhere the disk decides, and these files are not on it");
+
         WithRecentPlans([], mine =>
         {
             Write([Plan("a").ToUpperInvariant(), Plan("x")]);
@@ -211,14 +213,16 @@ public class RecentPlansTwoInstancesTests
 
     /// <summary>
     /// A save that cannot write keeps its changes, and they go out with the next one (#963). A
-    /// folder where the temporary file goes is what stops the write here.
+    /// read-only settings file is what stops the write here.
     /// </summary>
     [Fact]
     public void ASaveThatFailsGoesOutWithTheNextOne()
     {
+        Assert.SkipWhen(!OperatingSystem.IsWindows() && Environment.UserName == "root", "root can write any file");
+
         WithRecentPlans([Plan("a")], mine =>
         {
-            var blocker = Directory.CreateDirectory(AppSettingsService.SettingsFilePath + ".tmp");
+            File.SetAttributes(AppSettingsService.SettingsFilePath, FileAttributes.ReadOnly);
             try
             {
                 mine.QueryStoreTopLimit = 50;
@@ -231,7 +235,7 @@ public class RecentPlansTwoInstancesTests
             }
             finally
             {
-                blocker.Delete();
+                File.SetAttributes(AppSettingsService.SettingsFilePath, FileAttributes.Normal);
             }
 
             OtherOpens("x");

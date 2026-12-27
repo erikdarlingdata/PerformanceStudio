@@ -234,17 +234,15 @@ public class SecondaryInstanceTests
             }
             SingleInstance.IsSecondaryInstance = false;
 
-            /* Not written, and not even attempted: an attempt would have staged a .tmp
-               sibling and then failed on the rename. With no way to see the list there is no
+            /* Not written, and not even attempted: an attempt would have staged a file
+               beside it and then failed on the rename. With no way to see the list there is no
                list to keep, and a guess is not written. */
             Assert.True(before.AsSpan().SequenceEqual(File.ReadAllBytes(path)));
-            Assert.False(File.Exists(path + ".tmp"));
         }
         finally
         {
             SingleInstance.IsSecondaryInstance = false;
             settings.QueryStoreSlicerDays = originalDays;
-            File.Delete(path + ".tmp");
             ResetState(owner);
         }
     }

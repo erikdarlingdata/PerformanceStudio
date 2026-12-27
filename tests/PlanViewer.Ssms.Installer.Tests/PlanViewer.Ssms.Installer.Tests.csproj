@@ -36,8 +36,9 @@
 
   <ItemGroup>
     <!-- The extension's launcher, for LocateAppTests. PlanViewer.Ssms is a legacy VSIX project that
-         dotnet cannot build, so this project compiles the one file. -->
+         dotnet cannot build, so this project compiles the launcher and the file it needs. -->
     <Compile Include="..\..\src\PlanViewer.Ssms\AppLauncher.cs" Link="Ssms\AppLauncher.cs" />
+    <Compile Include="..\..\src\PlanViewer.Ssms\HandoffFileName.cs" Link="Ssms\HandoffFileName.cs" />
   </ItemGroup>
 
   <ItemGroup>

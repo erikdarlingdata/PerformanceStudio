@@ -46,6 +46,7 @@
     <Compile Include="AnalyzePlanCommand.cs" />
     <Compile Include="AnalyzePlanPackage.cs" />
     <Compile Include="AppLauncher.cs" />
+    <Compile Include="HandoffFileName.cs" />
     <Compile Include="ShowPlanHelper.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>

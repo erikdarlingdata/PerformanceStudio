@@ -412,7 +412,6 @@ public class SettingsIssue928Tests
                 AppSettingsService.Save(mine);
 
             Assert.Equal(before, File.ReadAllText(path));
-            Assert.False(File.Exists(path + ".tmp"), "the write must not be tried");
 
             AppSettingsService.Save(mine);
             Assert.Equal(50, (int)OnDisk()["query_store_top_limit"]!);
