@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Avalonia.Controls;
@@ -62,12 +63,69 @@ public class AdviceIssue1059Tests
         Assert.Equal(named, CardTexts(stmt).Any(t => t.Contains("LATCH_EX bound (", StringComparison.Ordinal)));
     }
 
+    /// <summary>One thread that waits for the whole run is only 100/DOP percent of it.</summary>
+    [Theory]
+    [InlineData(1000, 1050, 16, 100, "LATCH_EX")]
+    [InlineData(500, 1050, 16, 100, null)]
+    // The other threads were busy all the time, so the one that waited is not what the run was for.
+    [InlineData(1000, 1050, 16, 15000, "CPU")]
+    public void OneThreadThatWaitedForTheWholeRunIsNamedAtAnyDop(long waitMs, long elapsedMs, int dop, long cpuMs, string? cause)
+    {
+        var stmt = Waited(("LATCH_EX", waitMs));
+        stmt.DegreeOfParallelism = dop;
+        stmt.QueryTime = new QueryTimeResult { ElapsedTimeMs = elapsedMs, CpuTimeMs = cpuMs };
+
+        Assert.Equal(cause, BoundBy(stmt));
+    }
+
+    /// <summary>A query on CPU hardly waits, so CPU is read from the CPU time, and external waits are not CPU.</summary>
+    [Theory]
+    [InlineData(1000, 800, 0, 1, "CPU")]
+    [InlineData(1000, 790, 0, 1, null)]
+    [InlineData(1000, 850, 60, 1, null)]
+    [InlineData(1000, 1000, 0, 8, null)]
+    [InlineData(1000, 6400, 0, 8, "CPU")]
+    public void CpuIsNamedFromTheCpuTimeWhenTheWaitsAreShort(long elapsedMs, long cpuMs, long externalMs, int dop, string? cause)
+    {
+        var stmt = Waited(("LATCH_EX", 5));
+        stmt.DegreeOfParallelism = dop;
+        stmt.QueryTime = new QueryTimeResult { ElapsedTimeMs = elapsedMs, CpuTimeMs = cpuMs, ExternalWaitMs = externalMs };
+
+        Assert.Equal(cause, BoundBy(stmt));
+    }
+
+    /// <summary>The first five are serial. The sixth ran at DOP 8, and so did the last, on one thread at a time.</summary>
+    [Theory]
+    [InlineData("lazy_spool_plan.sqlplan", "CPU", "41,834")]
+    [InlineData("many_to_many_merge_plan.sqlplan", "CPU", "42,125")]
+    [InlineData("top_above_scan_plan.sqlplan", "CPU", "5,119")]
+    [InlineData("mismatched_data_type_plan.sqlplan", "CPU", "4,678")]
+    [InlineData("udf_plan.sqlplan", "CPU", "2,899")]
+    [InlineData("slow-multi-seek.sqlplan", "CPU", "151,188")]
+    [InlineData("serially-parallel.sqlplan", "parallelism", "17,201")]
+    public void APlansHeadlineSaysWhatTheRunSpentItsTimeOn(string file, string cause, string ms)
+    {
+        var stmt = Assert.Single(ResultMapper.Map(PlanTestHelper.LoadAndAnalyze(file), "file").Statements, s => s.QueryTime != null);
+
+        Assert.Equal(cause, BoundBy(stmt));
+        Assert.Contains(CardTexts(stmt), t => t.StartsWith($"{cause} bound ({ms.Replace(",", NumberFormatInfo.CurrentInfo.NumberGroupSeparator)}ms", StringComparison.Ordinal));
+    }
+
+    /// <summary>What the headline says the run was bound by, or null when there is no such line.</summary>
+    private static string? BoundBy(StatementResult stmt)
+    {
+        var line = CardTexts(stmt).SingleOrDefault(t => t.Contains(" bound (", StringComparison.Ordinal));
+        return line?[..line.IndexOf(" bound (", StringComparison.Ordinal)];
+    }
+
     [Fact]
     public void WithNoRunTimeTheLargestWaitIsNamedButNotAsTheCause()
     {
         var texts = CardTexts(Waited(("LATCH_EX", 80), ("SOS_SCHEDULER_YIELD", 20)));
 
-        Assert.Contains(texts, t => t.StartsWith("Largest wait: LATCH_EX", StringComparison.Ordinal));
+        // The named wait's own time comes before the total.
+        Assert.Contains(texts, t => t.StartsWith("Largest wait: LATCH_EX", StringComparison.Ordinal)
+            && t.IndexOf("80ms", StringComparison.Ordinal) is > 0 and var own && own < t.IndexOf("100ms", StringComparison.Ordinal));
         Assert.DoesNotContain(texts, t => t.Contains(" bound (", StringComparison.Ordinal));
     }
 
@@ -335,6 +393,29 @@ public class AdviceIssue1059Tests
             left = editor.Text;
         });
         return left;
+    }
+
+    [Theory]
+    [InlineData(PhysicalKey.C, RawInputModifiers.Control)]
+    [InlineData(PhysicalKey.Insert, RawInputModifiers.Control)]
+    public void ACopyByKeyTakesTheSelectionOrTheWholeLine(PhysicalKey key, RawInputModifiers modifiers)
+    {
+        WithEditor("a\nb\nc", (window, session) =>
+        {
+            string? written = null;
+            session.WriteClipboard = (_, text) => { written = text; return Task.FromResult(true); };
+
+            session.QueryEditor.Select(0, 1);
+            window.KeyPressQwerty(key, modifiers);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("a", written);
+
+            session.QueryEditor.Select(3, 0);
+            window.KeyPressQwerty(key, modifiers);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("b" + Environment.NewLine, written);
+            Assert.Equal("a\nb\nc", session.QueryEditor.Text);
+        });
     }
 
     [Theory]

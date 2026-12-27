@@ -166,10 +166,13 @@ public class AdviceCardsTests
 
     /// <summary>
     /// The card says in words what the report marks "[SNIFFING]". The two values are beside it, so
-    /// the note does not say again that they differ. The report keeps its mark.
+    /// the note does not say again that they differ. The report keeps its mark. When a hint or the
+    /// like makes it doubtful, the note says "possible" and the reason is under it.
     /// </summary>
-    [Fact]
-    public void AParameterThatMayBeSniffedSaysSoInWords()
+    [Theory]
+    [InlineData(null, "parameter sniffing", "[SNIFFING]")]
+    [InlineData("The reason for the doubt.", "possible sniffing", "[POSSIBLE SNIFFING]")]
+    public void AParameterThatMayBeSniffedSaysSoInWords(string? doubt, string note, string mark)
     {
         var stmt = new StatementResult { StatementText = "SELECT 1;" };
         stmt.Parameters.Add(new ParameterResult
@@ -178,7 +181,8 @@ public class AdviceCardsTests
             DataType = "int",
             CompiledValue = "(1)",
             RuntimeValue = "(2)",
-            SniffingIssue = true
+            SniffingIssue = true,
+            SniffingDoubt = doubt
         });
         var result = Result(stmt);
 
@@ -186,12 +190,14 @@ public class AdviceCardsTests
         {
             var text = AllText(Show(AdviceContentBuilder.Build("", result)));
 
-            Assert.Contains("possible sniffing", text);
+            Assert.Contains(note, text);
+            Assert.Equal(doubt == null, !text.Contains("possible", StringComparison.Ordinal));
+            Assert.Equal(doubt != null, text.Contains("The reason for the doubt.", StringComparison.Ordinal));
             Assert.DoesNotContain("differs", text);
-            Assert.DoesNotContain("[SNIFFING]", text);
+            Assert.DoesNotContain(mark, text);
         });
 
-        Assert.Contains("[SNIFFING]", TextFormatter.Format(result));
+        Assert.Contains(mark, TextFormatter.Format(result));
     }
 
     /// <summary>Efficiency at or above the threshold its colour uses has no warning sign.</summary>
