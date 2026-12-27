@@ -208,7 +208,7 @@ public partial class QueryStoreGridControl : UserControl
         CopyPlanIdItem.IsEnabled = hasRow && row!.PlanId > 0;
         CopyQueryHashItem.IsEnabled = hasRow && !string.IsNullOrEmpty(row!.QueryHash);
         CopyPlanHashItem.IsEnabled = hasRow && !string.IsNullOrEmpty(row!.QueryPlanHash);
-        CopyModuleItem.IsEnabled = hasRow && !string.IsNullOrEmpty(row!.ModuleName);
+        CopyModuleItem.IsEnabled = hasRow && !string.IsNullOrEmpty(row!.ModuleName) && row.CoveredModules is null;
         CopyQueryTextItem.IsEnabled = hasRow;
         CopyRowItem.IsEnabled = hasRow;
 

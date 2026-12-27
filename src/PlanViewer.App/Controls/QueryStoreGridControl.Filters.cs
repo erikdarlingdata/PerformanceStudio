@@ -372,6 +372,10 @@ public partial class QueryStoreGridControl : UserControl
                 var shown = row.LastExecutedShown.Ticks;
                 if (!MatchNumeric(shown - shown % precision.Ticks, state.Operator, date.Ticks)) return false;
             }
+            else if (colId == "ModuleName")
+            {
+                if (!row.ModulesToFilter.Any(m => MatchText(m, state.Operator, state.Value))) return false;
+            }
             else if (TextAccessors.TryGetValue(colId, out var textAcc))
             {
                 if (!MatchText(textAcc(row), state.Operator, state.Value)) return false;

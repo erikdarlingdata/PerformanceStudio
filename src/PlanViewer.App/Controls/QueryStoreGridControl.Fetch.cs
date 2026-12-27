@@ -103,6 +103,7 @@ public partial class QueryStoreGridControl : UserControl
         StatusText.Text = "Loading time slicer...";
         GridEmptyMessage.IsVisible = false;
         ClearRows();
+        TakeWaitScope(_serverFilterState.BuildFilter());
 
         try
         {
@@ -185,6 +186,12 @@ public partial class QueryStoreGridControl : UserControl
         GridLoadingText.Text = "Fetching plans...";
         GridEmptyMessage.IsVisible = false;
         ClearRows();
+        TakeWaitScope(filter);
+
+        /* A range change replaces the slicer read of a new Order by. The buckets it has hold every
+           metric, so it only has to be told which one the grid is ranked by. */
+        if (TimeRangeSlicer.Metric != orderBy)
+            TimeRangeSlicer.SetMetric(orderBy);
 
         // Start global + ribbon wait stats early (they don't depend on plan results)
         if (_waitStatsSupported && _waitStatsEnabled && _slicerStartUtc.HasValue && _slicerEndUtc.HasValue)
@@ -512,7 +519,7 @@ public partial class QueryStoreGridControl : UserControl
     /// summed wait time over their summed duration. A plan's ratio has that plan's duration
     /// underneath, so the ratios cannot be added: each is turned back into wait time with that
     /// duration first. A plan that never waited has no categories, and its duration still counts.
-    /// Both figures cover regular executions only, as the wait query does.
+    /// Both figures cover the same execution types, as the wait query does.
     /// </summary>
     private static void ConsolidateWaitProfileUpward(
         QueryStoreRow parent, IReadOnlyDictionary<long, double> planDurationsMs,
@@ -585,6 +592,8 @@ public partial class QueryStoreGridControl : UserControl
 
         if (_groupByMode == QueryStoreGroupBy.QueryHash)
         {
+            var modulesOfHash = grouped.PlanKeys.ToLookup(k => k.QueryHash, k => k.ModuleName);
+
             // Level 0: QueryHash groups
             var queryHashGroups = grouped.IntermediateRows
                 .GroupBy(r => r.QueryHash)
@@ -635,20 +644,16 @@ public partial class QueryStoreGridControl : UserControl
                 // QueryHash level: the server's totals over every plan hash, not only the children
                 var total = groupTotals.GetValueOrDefault(qhKey)
                     ?? SumOfLeaves(grouped.LeafRows.Where(l => l.QueryHash == qhKey).ToList());
-                var aggPlan = AggregateGroupedRows(total,
-                    qhKey, intermediateRows.FirstOrDefault()?.ModuleName ?? "");
-                // Populate QueryText from the top representative leaf across all leaves in this query hash group
-                var topLeafForRoot = grouped.LeafRows
-                    .Where(l => l.QueryHash == qhKey && l.IsTopRepresentative && !string.IsNullOrEmpty(l.QueryText))
-                    .FirstOrDefault()
-                    ?? grouped.LeafRows.FirstOrDefault(l => l.QueryHash == qhKey && !string.IsNullOrEmpty(l.QueryText));
-                if (topLeafForRoot != null)
-                    aggPlan.QueryText = topLeafForRoot.QueryText;
+                var (moduleLabel, coveredModules) = ModulesOfHash(total, intermediateRows,
+                    modulesOfHash[qhKey]);
+                var aggPlan = AggregateGroupedRows(total, qhKey, moduleLabel);
+                aggPlan.QueryText = TextOfTopChild(midChildren);
                 roots.Add(new QueryStoreRow(aggPlan, 0, midChildren, _serverOffset)
                 {
                     GroupedBy = QueryStoreGroupBy.QueryHash,
                     ChildTotal = intermediateRows.Max(r => r.GroupChildCount),
                     PlanIdsBehindTotals = plansOfGroup[qhKey].ToList(),
+                    CoveredModules = coveredModules,
                 });
             }
         }
@@ -704,13 +709,7 @@ public partial class QueryStoreGridControl : UserControl
                 var total = groupTotals.GetValueOrDefault(modKey)
                     ?? SumOfLeaves(grouped.LeafRows.Where(l => l.ModuleName == modKey).ToList());
                 var aggPlan = AggregateGroupedRows(total, "", modKey);
-                // Populate QueryText from the top representative leaf across all leaves in this module group
-                var topLeafForRoot = grouped.LeafRows
-                    .Where(l => l.ModuleName == modKey && l.IsTopRepresentative && !string.IsNullOrEmpty(l.QueryText))
-                    .FirstOrDefault()
-                    ?? grouped.LeafRows.FirstOrDefault(l => l.ModuleName == modKey && !string.IsNullOrEmpty(l.QueryText));
-                if (topLeafForRoot != null)
-                    aggPlan.QueryText = topLeafForRoot.QueryText;
+                aggPlan.QueryText = TextOfTopChild(midChildren);
                 roots.Add(new QueryStoreRow(aggPlan, 0, midChildren, _serverOffset)
                 {
                     GroupedBy = QueryStoreGroupBy.Module,
@@ -721,6 +720,28 @@ public partial class QueryStoreGridControl : UserControl
         }
 
         return roots;
+    }
+
+    /// <summary>A group row's text: that of its first child, which leads it by the ranking metric.</summary>
+    private static string TextOfTopChild(List<QueryStoreRow> children) =>
+        children.Select(c => c.FullQueryText).FirstOrDefault(t => t.Length > 0) ?? "";
+
+    /// <summary>
+    /// What a query hash's group row says in its Module cell: the name when its totals are all of one
+    /// module, else how many modules they cover. The server counts them, since only the top 5 children
+    /// are sent. In the second case the names known come back too, for the Module filter.
+    /// </summary>
+    private static (string Label, IReadOnlyList<string>? Covered) ModulesOfHash(
+        QueryStoreGroupedPlanRow total, List<QueryStoreGroupedPlanRow> children, IEnumerable<string> planModules)
+    {
+        var known = children.Select(c => c.ModuleName).Union(planModules, StringComparer.Ordinal).ToList();
+        var names = known.Where(m => m.Length > 0).ToList();
+        var count = total.ModuleCount ?? names.Count;
+        var adHoc = total.ModuleCount is null ? names.Count < known.Count : total.CoversAdHoc;
+
+        if (count == 0 || (count == 1 && !adHoc))
+            return (names.FirstOrDefault() ?? "", null);
+        return ($"{count:N0} {(count == 1 ? "module" : "modules")}{(adHoc ? " and ad hoc" : "")}", known);
     }
 
     private static QueryStorePlan GroupedRowToPlan(QueryStoreGroupedPlanRow row)

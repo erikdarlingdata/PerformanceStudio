@@ -696,6 +696,15 @@ public class QueryStoreRow : INotifyPropertyChanged
         set { _waitHighlightCategory = value; OnPropertyChanged(); }
     }
 
+    private IReadOnlyList<string>? _waitChartCategories;
+
+    /// <summary>The categories the chart names, which say what its "Others" is.</summary>
+    public IReadOnlyList<string>? WaitChartCategories
+    {
+        get => _waitChartCategories;
+        set { _waitChartCategories = value; OnPropertyChanged(); }
+    }
+
     private bool _waitPercentMode;
     private double _waitMaxGrandTotal = 1.0;
 
@@ -729,6 +738,15 @@ public class QueryStoreRow : INotifyPropertyChanged
     public string QueryHash => Plan.QueryHash;
     public string QueryPlanHash => Plan.QueryPlanHash;
     public string ModuleName => Plan.ModuleName;
+
+    /// <summary>
+    /// On a query hash's group row whose totals cover more than one module, or a module and ad hoc
+    /// queries, the names known. <see cref="ModuleName"/> is then a count. Null on every other row.
+    /// </summary>
+    public IReadOnlyList<string>? CoveredModules { get; init; }
+
+    /// <summary>What a Module filter reads: the row is kept when any of these match.</summary>
+    internal IReadOnlyList<string> ModulesToFilter => CoveredModules ?? [ModuleName];
 
     /// <summary>The Module cell's tooltip: none for a row that is in no module.</summary>
     public string? ModuleTip => string.IsNullOrEmpty(ModuleName) ? null : ModuleName;
