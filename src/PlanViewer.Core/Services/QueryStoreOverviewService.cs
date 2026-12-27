@@ -400,8 +400,9 @@ ORDER BY bucket_hour;";
     /// <summary>
     /// Wait amount for one database, by the hour an interval started in. Idle and User Wait are left
     /// out, the same exclusion the per-database wait ribbon uses, so the overview and the ribbon
-    /// count the same waits. Every execution type counts, as in the overview's other figures. The wait_ratio is per hour: <see cref="ReadWaitAmount"/> divides it by
-    /// the hours the bucket covers, which come from all of its intervals, as on the ribbon.
+    /// count the same waits. Every execution type counts, as in the overview's other figures. The
+    /// wait_ratio is per hour: <see cref="ReadWaitAmount"/> divides it by the hours the bucket
+    /// covers, which come from all of its intervals, as on the ribbon.
     /// </summary>
     internal const string DatabaseWaitAmountSql = @"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;

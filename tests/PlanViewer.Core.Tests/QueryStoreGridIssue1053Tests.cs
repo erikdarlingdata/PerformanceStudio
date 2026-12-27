@@ -51,12 +51,12 @@ public class QueryStoreGridIssue1053Tests
     {
         SetField(grid, "_groupByMode", mode);
         var asked = new List<(string Read, string Types)>();
-        void Note(string read) => asked.Add((read, string.Join(",", grid.WaitExecutionTypes ?? [])));
-        grid.GlobalWaitsFetcher = (_, _) => { Note("bar"); return Task.FromResult(Bar("CPU")); };
-        grid.RibbonFetcher = (_, _) => { Note("ribbon"); return Task.FromResult(Ribbon("CPU")); };
-        grid.PlanWaitsFetcher = (_, _, _) =>
+        void Note(string read, string[]? types) => asked.Add((read, string.Join(",", types ?? [])));
+        grid.GlobalWaitsFetcher = (_, types, _) => { Note("bar", types); return Task.FromResult(Bar("CPU")); };
+        grid.RibbonFetcher = (_, types, _) => { Note("ribbon", types); return Task.FromResult(Ribbon("CPU")); };
+        grid.PlanWaitsFetcher = (_, _, types, _) =>
         {
-            Note("plans");
+            Note("plans", types);
             return Task.FromResult(new List<(long PlanId, WaitCategoryTotal Wait)>());
         };
 
@@ -82,7 +82,7 @@ public class QueryStoreGridIssue1053Tests
         Assert.Equal(new[] { "Lock" }, RibbonOf(grid));
 
         var bar = new TaskCompletionSource<List<WaitCategoryTotal>>();
-        grid.GlobalWaitsFetcher = (_, _) => bar.Task;
+        grid.GlobalWaitsFetcher = (_, _, _) => bar.Task;
         if (change == "range")
             SetField(grid, "_slicerEndUtc", Hour.AddHours(9));
         else
@@ -103,7 +103,7 @@ public class QueryStoreGridIssue1053Tests
     {
         Fetch(grid);
         var bar = new TaskCompletionSource<List<WaitCategoryTotal>>();
-        grid.GlobalWaitsFetcher = (_, _) => bar.Task;
+        grid.GlobalWaitsFetcher = (_, _, _) => bar.Task;
         Fetch(grid);
         Assert.NotNull(BarOf(grid));
         Assert.NotEmpty(RibbonOf(grid));
@@ -116,11 +116,53 @@ public class QueryStoreGridIssue1053Tests
     });
 
     [Fact]
+    public void AChartThatFailsTakesItsNamesFromTheOthersHighlightAndSort() => OnGrid(grid =>
+    {
+        TwoPlansWithOthers(grid);
+        grid.RibbonFetcher = (_, _, _) => Task.FromResult(Ribbon("CPU", "Lock", "Latch", "Memory"));
+        Fetch(grid);
+        Invoke(Chart(grid), "OnCategoryDoubleClicked", true, "Others");
+        Assert.All(Visible(grid), r => Assert.Equal(3, r.WaitChartCategories!.Count));
+        Assert.Equal(new long[] { 2, 1 }, Visible(grid).Select(r => r.PlanId));
+
+        // The rows are kept, so only the failed read can tell them that the ribbon is gone.
+        grid.RibbonFetcher = (_, _, _) =>
+            Task.FromException<List<WaitCategoryTimeSlice>>(new InvalidOperationException("Timeout expired."));
+        Invoke(grid, "FetchGlobalWaitStatsOnlyAsync", Hour, Hour.AddHours(1), System.Threading.CancellationToken.None);
+        Pump();
+
+        Assert.Empty(RibbonOf(grid));
+        Assert.All(Visible(grid), r => Assert.Empty(r.WaitChartCategories!));
+        // Only plan 1 has an "Others" of its own.
+        Assert.Equal(new long[] { 1, 2 }, Visible(grid).Select(r => r.PlanId));
+    });
+
+    [Fact]
+    public void ASingleClickInTheOtherChartLeavesTheOthersSortAlone() => OnGrid(grid =>
+    {
+        TwoPlansWithOthers(grid);
+        grid.RibbonFetcher = (_, _, _) => Task.FromResult(Ribbon("CPU", "Lock", "Latch", "Memory"));
+        // The bar names Memory, so its Others would put plan 1 first.
+        grid.GlobalWaitsFetcher = (_, _, _) => Task.FromResult(Bar("Memory"));
+        Fetch(grid);
+        Invoke(Chart(grid), "OnCategoryDoubleClicked", true, "Others");
+        Assert.Equal(new long[] { 2, 1 }, Visible(grid).Select(r => r.PlanId));
+
+        Invoke(Chart(grid), "OnCategoryClicked", false, "Memory");
+        Invoke(grid, "ApplyFilters");
+        Invoke(grid, "ResortForWaits");
+        Assert.Equal(new long[] { 2, 1 }, Visible(grid).Select(r => r.PlanId));
+
+        Invoke(Chart(grid), "OnCategoryDoubleClicked", false, "Others");
+        Assert.Equal(new long[] { 1, 2 }, Visible(grid).Select(r => r.PlanId));
+    });
+
+    [Fact]
     public void ARibbonThatFailsIsEmptyBesideTheBarThatWasRead() => OnGrid(grid =>
     {
         Fetch(grid);
-        grid.GlobalWaitsFetcher = (_, _) => Task.FromResult(Bar("Memory"));
-        grid.RibbonFetcher = (_, _) =>
+        grid.GlobalWaitsFetcher = (_, _, _) => Task.FromResult(Bar("Memory"));
+        grid.RibbonFetcher = (_, _, _) =>
             Task.FromException<List<WaitCategoryTimeSlice>>(new InvalidOperationException("Timeout expired."));
         Fetch(grid);
 
@@ -209,15 +251,81 @@ public class QueryStoreGridIssue1053Tests
         Assert.Contains("dbo.big", root.CoveredModules!);
     });
 
+    /// <summary>A procedure dropped and created again: the old one has an object id and no name.</summary>
+    [Fact]
+    public void AModuleThatWasDroppedIsCountedBesideTheOneWithAName() => OnGrid(grid =>
+    {
+        ShowGroup(grid, (3, false), ("dbo.big", 90), ("", 10));
+        var root = Assert.Single(Visible(grid));
+        Assert.StartsWith("dbo.big ", root.ModuleName);
+        Assert.Contains(" 2 ", root.ModuleName);
+        Assert.Equal("dbo.big", CopiedModule(grid, root));
+        Assert.Equal(2, root.ModuleTip!.Split('\n').Length);
+    });
+
+    /// <summary>Six children, one sent: the server's other modules may well have names.</summary>
+    [Fact]
+    public void AModuleThatWasNotSentIsNotSaidToBeMissing() => OnGrid(grid =>
+    {
+        ShowGroup(grid, (2, false), 6, ("dbo.big", 90));
+        var root = Assert.Single(Visible(grid));
+        Assert.StartsWith("2 ", root.ModuleName);
+        Assert.Null(CopiedModule(grid, root));
+    });
+
+    [Fact]
+    public void TheModuleTooltipListsTheNames() => OnGrid(grid =>
+    {
+        ShowGroup(grid, (3, true), ("dbo.small", 10), ("dbo.big", 90), ("", 5));
+        var root = Assert.Single(Visible(grid));
+        var lines = root.ModuleTip!.Split('\n');
+        Assert.Contains("dbo.small", lines);
+        Assert.Contains("dbo.big", lines);
+        Assert.Equal(4, lines.Length);
+        Assert.Null(CopiedModule(grid, root));
+        Assert.Equal("dbo.big", root.Children[0].ModuleTip);
+    });
+
+    [Theory]
+    [InlineData("dbo.big", 0)]
+    [InlineData("dbo.small", 0)]
+    [InlineData("dbo.other", 1)]
+    public void NotEqualsOnModuleDropsAGroupThatHoldsTheModule(string typed, int kept) => OnGrid(grid =>
+    {
+        ShowGroup(grid, null, ("dbo.small", 10), ("dbo.big", 90));
+        Invoke(grid, "OnFilterApplied", null, new FilterAppliedEventArgs
+        {
+            FilterState = new ColumnFilterState
+            {
+                ColumnName = "ModuleName", Operator = FilterOperator.NotEquals, Value = typed,
+            },
+        });
+        Assert.Equal(kept, Visible(grid).Count);
+    });
+
+    /// <summary>What Copy Module would copy from the row, null when it is off.</summary>
+    private static string? CopiedModule(QueryStoreGridControl grid, QueryStoreRow row)
+    {
+        grid.FindControl<DataGrid>("ResultsGrid")!.SelectedItem = row;
+        Invoke(grid, "ContextMenu_Opening", null, new System.ComponentModel.CancelEventArgs());
+        var item = (MenuItem)GetField(grid, "CopyModuleItem")!;
+        return item.IsEnabled ? (string?)item.Tag : null;
+    }
+
     private static void ShowGroup(
-        QueryStoreGridControl grid, (int Modules, bool AdHoc)? counted, params (string Module, long Cpu)[] children)
+        QueryStoreGridControl grid, (int Modules, bool AdHoc)? counted, params (string Module, long Cpu)[] children) =>
+        ShowGroup(grid, counted, children.Length, children);
+
+    private static void ShowGroup(
+        QueryStoreGridControl grid, (int Modules, bool AdHoc)? counted, int childrenOnServer,
+        params (string Module, long Cpu)[] children)
     {
         SetField(grid, "_groupByMode", QueryStoreGroupBy.QueryHash);
         var result = new QueryStoreGroupedResult();
         QueryStoreGroupedPlanRow Row(string module, long cpu, long id) => new()
         {
             QueryHash = "0xAA", QueryPlanHash = "0x01", ModuleName = module, QueryId = id, PlanId = id,
-            CountExecutions = 1, TotalCpuTimeUs = cpu, IsTopRepresentative = id > 0,
+            GroupChildCount = childrenOnServer, CountExecutions = 1, TotalCpuTimeUs = cpu, IsTopRepresentative = id > 0,
             QueryText = id > 0 ? $"select 1 /* {module} */;" : "",
         };
         if (counted is { } c)
@@ -245,14 +353,8 @@ public class QueryStoreGridIssue1053Tests
     public void TheRibbonsOthersCoversTheWaitsOutsideItsOwnTopThree(bool ribbonLandsLast) => OnGrid(grid =>
     {
         var ribbon = new TaskCompletionSource<List<WaitCategoryTimeSlice>>();
-        grid.RibbonFetcher = (_, _) => ribbon.Task;
-        grid.TopPlansFetcher = (_, _) => Task.FromResult(new List<QueryStorePlan> { Plan(1), Plan(2) });
-        // Plan 1 folds Lock, one of the ribbon's three, into an "Others" of its own.
-        grid.PlanWaitsFetcher = (_, _, _) => Task.FromResult(new List<(long PlanId, WaitCategoryTotal Wait)>
-        {
-            (1, Total("CPU", 9)), (1, Total("Latch", 8)), (1, Total("Memory", 0.1)), (1, Total("Lock", 0.05)),
-            (2, Total("Memory", 0.5)),
-        });
+        grid.RibbonFetcher = (_, _, _) => ribbon.Task;
+        TwoPlansWithOthers(grid);
         Fetch(grid);
 
         void Land() { ribbon.SetResult(Ribbon("CPU", "Lock", "Latch", "Memory")); Pump(); }
@@ -269,6 +371,17 @@ public class QueryStoreGridIssue1053Tests
         Assert.Equal(new[] { "Memory" }, Lit(Visible(grid)[1]));
     });
 
+    /// <summary>Plan 1 folds Lock, one of the ribbon's three, into an "Others" of its own.</summary>
+    private static void TwoPlansWithOthers(QueryStoreGridControl grid)
+    {
+        grid.TopPlansFetcher = (_, _) => Task.FromResult(new List<QueryStorePlan> { Plan(1), Plan(2) });
+        grid.PlanWaitsFetcher = (_, _, _, _) => Task.FromResult(new List<(long PlanId, WaitCategoryTotal Wait)>
+        {
+            (1, Total("CPU", 9)), (1, Total("Latch", 8)), (1, Total("Memory", 0.1)), (1, Total("Lock", 0.05)),
+            (2, Total("Memory", 0.5)),
+        });
+    }
+
     // ---- plumbing ---------------------------------------------------------------------------
 
     private static void OnGrid(Action<QueryStoreGridControl> test) => HeadlessUi.Run(() =>
@@ -282,9 +395,9 @@ public class QueryStoreGridIssue1053Tests
         Pump();
         SetField(grid, "_slicerStartUtc", Hour);
         SetField(grid, "_slicerEndUtc", Hour.AddHours(1));
-        grid.GlobalWaitsFetcher = (_, _) => Task.FromResult(Bar("Lock"));
-        grid.RibbonFetcher = (_, _) => Task.FromResult(Ribbon("Lock"));
-        grid.PlanWaitsFetcher = (_, _, _) => Task.FromResult(new List<(long PlanId, WaitCategoryTotal Wait)>());
+        grid.GlobalWaitsFetcher = (_, _, _) => Task.FromResult(Bar("Lock"));
+        grid.RibbonFetcher = (_, _, _) => Task.FromResult(Ribbon("Lock"));
+        grid.PlanWaitsFetcher = (_, _, _, _) => Task.FromResult(new List<(long PlanId, WaitCategoryTotal Wait)>());
         grid.TopPlansFetcher = (_, _) => Task.FromResult(new List<QueryStorePlan> { Plan(1) });
         grid.GroupedFetcher = (_, _, _) =>
         {

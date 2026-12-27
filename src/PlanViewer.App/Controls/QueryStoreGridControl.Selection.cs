@@ -208,7 +208,7 @@ public partial class QueryStoreGridControl : UserControl
         CopyPlanIdItem.IsEnabled = hasRow && row!.PlanId > 0;
         CopyQueryHashItem.IsEnabled = hasRow && !string.IsNullOrEmpty(row!.QueryHash);
         CopyPlanHashItem.IsEnabled = hasRow && !string.IsNullOrEmpty(row!.QueryPlanHash);
-        CopyModuleItem.IsEnabled = hasRow && !string.IsNullOrEmpty(row!.ModuleName) && row.CoveredModules is null;
+        CopyModuleItem.IsEnabled = hasRow && !string.IsNullOrEmpty(row!.ModuleToCopy);
         CopyQueryTextItem.IsEnabled = hasRow;
         CopyRowItem.IsEnabled = hasRow;
 
@@ -227,7 +227,7 @@ public partial class QueryStoreGridControl : UserControl
         CopyPlanIdItem.Tag = row.PlanIdDisplay;
         CopyQueryHashItem.Tag = row.QueryHash;
         CopyPlanHashItem.Tag = row.QueryPlanHash;
-        CopyModuleItem.Tag = row.ModuleName;
+        CopyModuleItem.Tag = row.ModuleToCopy;
         CopyQueryTextItem.Tag = row.FullQueryText;
         CopyRowItem.Tag = FormatRowForClipboard(row);
 

@@ -73,7 +73,7 @@ public partial class QueryStoreGridControl : UserControl
     private System.Threading.Tasks.Task<List<(long PlanId, WaitCategoryTotal Wait)>> FetchPlanWaitsAsync(
         DateTime startUtc, DateTime endUtc, IReadOnlyList<long> planIds,
         IDictionary<long, double>? planDurationsMs, CancellationToken ct) =>
-        PlanWaitsFetcher?.Invoke(planIds, planDurationsMs, ct)
+        PlanWaitsFetcher?.Invoke(planIds, planDurationsMs, WaitExecutionTypes, ct)
             ?? QueryStoreService.FetchPlanWaitStatsAsync(
                 _connectionString, startUtc, endUtc, planIds, ct, planDurationsMs, WaitExecutionTypes);
 
@@ -114,7 +114,7 @@ public partial class QueryStoreGridControl : UserControl
         try
         {
             // Global (bar)
-            var globalWaits = await (GlobalWaitsFetcher?.Invoke(_connectionString, ct)
+            var globalWaits = await (GlobalWaitsFetcher?.Invoke(_connectionString, WaitExecutionTypes, ct)
                 ?? QueryStoreService.FetchGlobalWaitStatsAsync(
                     _connectionString, startUtc, endUtc, ct, WaitExecutionTypes));
             if (ct.IsCancellationRequested) { return; }
@@ -124,7 +124,7 @@ public partial class QueryStoreGridControl : UserControl
             ReapplyOthers();
 
             // Global (ribbon) — fetched lazily, data ready for toggle
-            var ribbonData = await (RibbonFetcher?.Invoke(_connectionString, ct)
+            var ribbonData = await (RibbonFetcher?.Invoke(_connectionString, WaitExecutionTypes, ct)
                 ?? QueryStoreService.FetchGlobalWaitStatsRibbonAsync(
                     _connectionString, startUtc, endUtc, ct, WaitExecutionTypes));
             if (ct.IsCancellationRequested) { return; }
@@ -139,6 +139,7 @@ public partial class QueryStoreGridControl : UserControl
             {
                 if (!barRead) WaitStatsProfile.SetBarProfile(null);
                 ClearRibbon();
+                ReapplyOthers();
                 AddToStatus(ChartWaitsRead, ex.Message);
             }
         }
@@ -233,14 +234,14 @@ public partial class QueryStoreGridControl : UserControl
     /// <summary>
     /// How much of a row's wait time is in one wait category (0 when it has none). The bar names only
     /// a row's top three categories, so this reads the ratios of all of them. "Others" is not a
-    /// category of its own: it is every category the clicked chart does not name, or the row's own
+    /// category of its own: it is every category the double-clicked chart does not name, or the row's own
     /// segment for the rest while the chart is empty.
     /// </summary>
     private double WaitRatioOf(QueryStoreRow row, string category)
     {
         if (row.WaitProfile is not { } profile)
             return 0;
-        if (category == "Others" && WaitStatsProfile.NamedCategories is { Count: > 0 } named)
+        if (category == "Others" && WaitStatsProfile.SortNames is { Count: > 0 } named)
             return profile.CategoryRatios.Where(c => !named.Contains(c.Key)).Sum(c => c.Value);
         return profile.CategoryRatios.TryGetValue(category, out var ratio)
             ? ratio
@@ -250,7 +251,7 @@ public partial class QueryStoreGridControl : UserControl
     private void ApplyWaitHighlight()
     {
         WaitStatsProfile.SetHighlight(_waitHighlightCategory);
-        var named = WaitStatsProfile.NamedCategories;
+        var named = WaitStatsProfile.HighlightNames;
         foreach (var row in _rows)
         {
             row.WaitChartCategories = named;

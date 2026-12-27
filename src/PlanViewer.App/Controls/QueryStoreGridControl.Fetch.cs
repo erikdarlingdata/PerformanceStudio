@@ -644,16 +644,17 @@ public partial class QueryStoreGridControl : UserControl
                 // QueryHash level: the server's totals over every plan hash, not only the children
                 var total = groupTotals.GetValueOrDefault(qhKey)
                     ?? SumOfLeaves(grouped.LeafRows.Where(l => l.QueryHash == qhKey).ToList());
-                var (moduleLabel, coveredModules) = ModulesOfHash(total, intermediateRows,
-                    modulesOfHash[qhKey]);
-                var aggPlan = AggregateGroupedRows(total, qhKey, moduleLabel);
+                var modules = ModulesOfHash(total, intermediateRows, modulesOfHash[qhKey].ToList());
+                var aggPlan = AggregateGroupedRows(total, qhKey, modules.Label);
                 aggPlan.QueryText = TextOfTopChild(midChildren);
                 roots.Add(new QueryStoreRow(aggPlan, 0, midChildren, _serverOffset)
                 {
                     GroupedBy = QueryStoreGroupBy.QueryHash,
                     ChildTotal = intermediateRows.Max(r => r.GroupChildCount),
                     PlanIdsBehindTotals = plansOfGroup[qhKey].ToList(),
-                    CoveredModules = coveredModules,
+                    CoveredModules = modules.Covered,
+                    CoveredModulesTip = modules.Tip,
+                    ModuleNamed = modules.Named,
                 });
             }
         }
@@ -726,13 +727,17 @@ public partial class QueryStoreGridControl : UserControl
     private static string TextOfTopChild(List<QueryStoreRow> children) =>
         children.Select(c => c.FullQueryText).FirstOrDefault(t => t.Length > 0) ?? "";
 
+    /// <summary>How many module names the Module cell's tooltip lists, so that it fits the screen.</summary>
+    private const int ModulesInTip = 20;
+
     /// <summary>
     /// What a query hash's group row says in its Module cell: the name when its totals are all of one
     /// module, else how many modules they cover. The server counts them, since only the top 5 children
-    /// are sent. In the second case the names known come back too, for the Module filter.
+    /// are sent. In the second case the names known come back too, for the Module filter. A module that
+    /// was dropped has no name: beside one that has, the label gives the name and counts the others.
     /// </summary>
-    private static (string Label, IReadOnlyList<string>? Covered) ModulesOfHash(
-        QueryStoreGroupedPlanRow total, List<QueryStoreGroupedPlanRow> children, IEnumerable<string> planModules)
+    private static (string Label, IReadOnlyList<string>? Covered, string? Tip, string? Named) ModulesOfHash(
+        QueryStoreGroupedPlanRow total, List<QueryStoreGroupedPlanRow> children, List<string> planModules)
     {
         var known = children.Select(c => c.ModuleName).Union(planModules, StringComparer.Ordinal).ToList();
         var names = known.Where(m => m.Length > 0).ToList();
@@ -740,8 +745,21 @@ public partial class QueryStoreGridControl : UserControl
         var adHoc = total.ModuleCount is null ? names.Count < known.Count : total.CoversAdHoc;
 
         if (count == 0 || (count == 1 && !adHoc))
-            return (names.FirstOrDefault() ?? "", null);
-        return ($"{count:N0} {(count == 1 ? "module" : "modules")}{(adHoc ? " and ad hoc" : "")}", known);
+            return (names.FirstOrDefault() ?? "", null, null, null);
+
+        // Every name is here when the plans were read, or when no child was left out.
+        var allRead = planModules.Count > 0 || children.Count >= children.Max(c => c.GroupChildCount);
+        var unnamed = Math.Max(0, count - names.Count);
+        var tip = names.Take(ModulesInTip).ToList();
+        if (names.Count > ModulesInTip) tip.Add($"{names.Count - ModulesInTip:N0} more");
+        if (unnamed > 0) tip.Add(allRead ? $"{unnamed:N0} not found" : $"{unnamed:N0} more");
+        if (adHoc) tip.Add("ad hoc");
+
+        var oneFound = allRead && names.Count == 1 && unnamed > 0;
+        var label = oneFound
+            ? $"{names[0]} and {unnamed:N0} not found"
+            : $"{count:N0} {(count == 1 ? "module" : "modules")}";
+        return (label + (adHoc ? " and ad hoc" : ""), known, string.Join("\n", tip), oneFound ? names[0] : null);
     }
 
     private static QueryStorePlan GroupedRowToPlan(QueryStoreGroupedPlanRow row)

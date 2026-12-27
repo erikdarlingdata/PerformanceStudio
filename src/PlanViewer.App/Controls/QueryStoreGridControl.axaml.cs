@@ -100,10 +100,10 @@ public partial class QueryStoreGridControl : UserControl
     /// <summary>The flag says whether the plans behind the groups are asked for.</summary>
     internal Func<string, bool, CancellationToken, System.Threading.Tasks.Task<QueryStoreGroupedResult>>? GroupedFetcher { get; set; }
     internal Func<string, CancellationToken, System.Threading.Tasks.Task<List<QueryStoreTimeSlice>>>? TimeSliceFetcher { get; set; }
-    internal Func<string, CancellationToken, System.Threading.Tasks.Task<List<WaitCategoryTotal>>>? GlobalWaitsFetcher { get; set; }
-    internal Func<IReadOnlyList<long>, IDictionary<long, double>?, CancellationToken,
+    internal Func<string, string[]?, CancellationToken, System.Threading.Tasks.Task<List<WaitCategoryTotal>>>? GlobalWaitsFetcher { get; set; }
+    internal Func<IReadOnlyList<long>, IDictionary<long, double>?, string[]?, CancellationToken,
         System.Threading.Tasks.Task<List<(long PlanId, WaitCategoryTotal Wait)>>>? PlanWaitsFetcher { get; set; }
-    internal Func<string, CancellationToken, System.Threading.Tasks.Task<List<WaitCategoryTimeSlice>>>? RibbonFetcher { get; set; }
+    internal Func<string, string[]?, CancellationToken, System.Threading.Tasks.Task<List<WaitCategoryTimeSlice>>>? RibbonFetcher { get; set; }
 
     public QueryStoreGridControl(ServerConnection serverConnection, ICredentialService credentialService,
         ServerUtcOffset serverOffset, string initialDatabase, List<string> databases, bool supportsWaitStats = false)
@@ -741,15 +741,24 @@ public class QueryStoreRow : INotifyPropertyChanged
 
     /// <summary>
     /// On a query hash's group row whose totals cover more than one module, or a module and ad hoc
-    /// queries, the names known. <see cref="ModuleName"/> is then a count. Null on every other row.
+    /// queries, the names known. <see cref="ModuleName"/> then says how many. Null on every other row.
     /// </summary>
     public IReadOnlyList<string>? CoveredModules { get; init; }
 
-    /// <summary>What a Module filter reads: the row is kept when any of these match.</summary>
+    /// <summary>The Module cell's tooltip on such a row: one line for each module.</summary>
+    internal string? CoveredModulesTip { get; init; }
+
+    /// <summary>On such a row, the one name its Module cell gives. Null when it only counts.</summary>
+    internal string? ModuleNamed { get; init; }
+
+    /// <summary>What Copy Module copies. Empty when the row names no module.</summary>
+    internal string ModuleToCopy => CoveredModules is null ? ModuleName : ModuleNamed ?? "";
+
+    /// <summary>The names a Module filter reads.</summary>
     internal IReadOnlyList<string> ModulesToFilter => CoveredModules ?? [ModuleName];
 
     /// <summary>The Module cell's tooltip: none for a row that is in no module.</summary>
-    public string? ModuleTip => string.IsNullOrEmpty(ModuleName) ? null : ModuleName;
+    public string? ModuleTip => CoveredModulesTip ?? (string.IsNullOrEmpty(ModuleName) ? null : ModuleName);
     public string ExecutionTypeDesc => Plan.ExecutionTypeDesc;
 
     public string ExecsDisplay => Plan.CountExecutions.ToString("N0");

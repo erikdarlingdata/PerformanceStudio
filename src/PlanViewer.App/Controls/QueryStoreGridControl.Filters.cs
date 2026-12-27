@@ -374,7 +374,11 @@ public partial class QueryStoreGridControl : UserControl
             }
             else if (colId == "ModuleName")
             {
-                if (!row.ModulesToFilter.Any(m => MatchText(m, state.Operator, state.Value))) return false;
+                // A group over several modules is kept for any that matches, and goes for one that is excluded.
+                bool Matches(string module) => MatchText(module, state.Operator, state.Value);
+                if (!(state.Operator == FilterOperator.NotEquals
+                        ? row.ModulesToFilter.All(Matches)
+                        : row.ModulesToFilter.Any(Matches))) return false;
             }
             else if (TextAccessors.TryGetValue(colId, out var textAcc))
             {

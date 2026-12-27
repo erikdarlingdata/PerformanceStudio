@@ -27,14 +27,22 @@ public partial class WaitStatsProfileControl : UserControl
 
     public bool IsCollapsed => _isCollapsed;
 
-    /// <summary>Whether the last category clicked was one of the ribbon's, not one of the bar's.</summary>
+    /// <summary>Whether the last click was in the ribbon, not in the bar. The highlight follows it.</summary>
     private bool _clickedInRibbon;
 
+    /// <summary>Whether the last double click was in the ribbon. The sort follows it.</summary>
+    private bool _doubleClickedInRibbon;
+
     /// <summary>
-    /// The categories the chart last clicked names, so that its "Others" is every category but these.
-    /// Empty while that chart has no data.
+    /// The categories named by the chart last clicked, so that its "Others" is every category but
+    /// these. Empty while that chart has no data.
     /// </summary>
-    internal IReadOnlyList<string> NamedCategories => _clickedInRibbon
+    internal IReadOnlyList<string> HighlightNames => NamesOf(_clickedInRibbon);
+
+    /// <summary>The same for the chart last double-clicked.</summary>
+    internal IReadOnlyList<string> SortNames => NamesOf(_doubleClickedInRibbon);
+
+    private IReadOnlyList<string> NamesOf(bool ribbon) => ribbon
         ? GlobalRibbon.TopCategories
         : _currentProfile?.Segments.Where(s => s.IsNamed).Select(s => s.Category).ToList() ?? [];
 
@@ -46,7 +54,7 @@ public partial class WaitStatsProfileControl : UserControl
 
     private void OnCategoryDoubleClicked(bool ribbon, string category)
     {
-        _clickedInRibbon = ribbon;
+        _clickedInRibbon = _doubleClickedInRibbon = ribbon;
         CategoryDoubleClicked?.Invoke(this, category);
     }
 
