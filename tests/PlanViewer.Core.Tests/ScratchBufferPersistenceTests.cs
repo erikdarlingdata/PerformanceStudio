@@ -413,7 +413,7 @@ public class ScratchBufferPersistenceTests
     }
 
     [Fact]
-    public void AStartWhoseSettingsWereLockedOpensTheBuffersAndLeavesTheFileAlone()
+    public void AStartWhoseSettingsWereLockedSavesItsTabsOnceTheFileReads()
     {
         Assert.SkipUnless(OperatingSystem.IsWindows(),
             "Unix permissions don't reliably block a same-user read the way FileShare.None does on Windows.");
@@ -425,23 +425,38 @@ public class ScratchBufferPersistenceTests
             {
                 AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
                 WriteExpiredOrphan(id);
-                const string saved = "{ \"open_tabs\": [\"a-tab-only-this-file-knows.sql\"] }";
+                const string onlyThere = "a-tab-only-this-file-knows.sql";
+                const string saved = "{ \"query_store_slicer_days\": 12, \"open_tabs\": [\"" + onlyThere + "\"], \"open_tab_names\": { \"" + onlyThere + "\": \"Mine\" } }";
                 File.WriteAllText(AppSettingsService.SettingsFilePath, saved);
 
                 MainWindow window;
                 using (new FileStream(AppSettingsService.SettingsFilePath, FileMode.Open, FileAccess.Read, FileShare.None))
                 {
                     window = new MainWindow();
+                    NewScratchTab(window, "SELECT 5 AS typed_while_locked;");
+                    window.FlushPendingScratchPersistForTests();
                 }
 
                 Assert.True(File.Exists(ScratchBufferStore.BufferPathFor(id)));
-                Assert.Equal(new Guid?[] { id }, Sessions(window).Select(s => s.ScratchBufferId));
-                window.FlushPendingSessionPersistForTests();
+                Assert.Equal(id, Sessions(window).First().ScratchBufferId);
                 Assert.Equal(saved, File.ReadAllText(AppSettingsService.SettingsFilePath));
+
+                // The list write that was refused is still pending, so nothing has to change (#1048).
+                window.FlushPendingSessionPersistForTests();
+                var typed = Sessions(window).Last().ScratchBufferId!.Value;
+                Assert.Equal(
+                    new[] { ScratchBufferStore.EntryFor(id), ScratchBufferStore.EntryFor(typed), onlyThere },
+                    PersistedOpenTabs());
+
+                // The app dies here. The next start has the text and the user's settings.
+                AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
+                Assert.Equal(12, AppSettingsService.Load().QueryStoreSlicerDays);
+                Assert.Equal("Mine", AppSettingsService.Load().OpenTabNames[onlyThere]);
+                var next = new MainWindow();
+                Assert.Contains(Sessions(next), s => s.QueryEditor.Text == "SELECT 5 AS typed_while_locked;");
             }
             finally
             {
-                // The save block lasts for the process on purpose; the tests after this one need it gone.
                 AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
                 ResetScratchState();
             }
@@ -536,8 +551,8 @@ public class ScratchBufferPersistenceTests
 
     /// <summary>
     /// A marker older than the buffer it times is stale: the buffer was written, so it was in use,
-    /// after the start that left the marker (#813). However old the marker is, the buffer stays and
-    /// the grace period starts again.
+    /// after the start that left the marker (#813). However old the marker is, the buffer stays, its
+    /// text opens, and the grace period starts again.
     /// </summary>
     [Fact]
     public void AMarkerOlderThanItsBufferStartsTheGracePeriodAgain()
@@ -548,13 +563,14 @@ public class ScratchBufferPersistenceTests
             try
             {
                 AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
-                WriteExpiredOrphan(id);
+                WriteExpiredOrphan(id, ScratchBufferStore.SeenMark);
                 File.SetLastWriteTimeUtc(ScratchBufferStore.BufferPathFor(id), DateTime.UtcNow - TimeSpan.FromHours(1));
 
                 Seed();
                 var before = DateTime.UtcNow - TimeSpan.FromMinutes(1);
-                _ = new MainWindow();
+                var window = new MainWindow();
 
+                Assert.Contains(Sessions(window), s => s.QueryEditor.Text == "SELECT 1 AS only_copy;");
                 Assert.True(File.Exists(ScratchBufferStore.BufferPathFor(id)));
                 Assert.True(File.GetLastWriteTimeUtc(ScratchBufferStore.OrphanMarkerPathFor(id)) > before);
             }
@@ -565,11 +581,151 @@ public class ScratchBufferPersistenceTests
         });
     }
 
-    /// <summary>An unreferenced buffer that any start which sweeps would delete.</summary>
-    private static void WriteExpiredOrphan(Guid id)
+    /// <summary>
+    /// Text that no list names and nobody has seen comes back at the next start, once, however long
+    /// ago an earlier release began its countdown (#1048). The original stays where it is, since
+    /// another running copy of the app may own it.
+    /// </summary>
+    [Fact]
+    public void AnUnlistedBufferNobodyHasSeenOpensAsACopyOnce()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var id = Guid.NewGuid();
+            try
+            {
+                AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
+                WriteExpiredOrphan(id);
+                Seed();
+
+                var first = Assert.Single(Sessions(new MainWindow()));
+                Assert.Equal("SELECT 1 AS only_copy;", first.QueryEditor.Text);
+                Assert.True(first.IsDirty);
+                Assert.NotEqual(id, first.ScratchBufferId);
+                Assert.True(File.Exists(ScratchBufferStore.BufferPathFor(id)));
+                Assert.Equal(new[] { ScratchBufferStore.EntryFor(first.ScratchBufferId!.Value) }, PersistedOpenTabs());
+
+                var second = Assert.Single(Sessions(new MainWindow()));
+                Assert.Equal(first.ScratchBufferId, second.ScratchBufferId);
+            }
+            finally
+            {
+                ResetScratchState();
+            }
+        });
+    }
+
+    /// <summary>A buffer that took the app down as it opened is not tried again, and is not deleted unseen.</summary>
+    [Fact]
+    public void ABufferWhoseOpeningNeverFinishedIsNeitherOpenedNorDeleted()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var id = Guid.NewGuid();
+            try
+            {
+                AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
+                WriteExpiredOrphan(id, ScratchBufferStore.OpeningMark);
+                Seed();
+
+                var window = new MainWindow();
+
+                Assert.DoesNotContain(Sessions(window), s => s.QueryEditor.Text == "SELECT 1 AS only_copy;");
+                Assert.True(File.Exists(ScratchBufferStore.BufferPathFor(id)));
+            }
+            finally
+            {
+                ResetScratchState();
+            }
+        });
+    }
+
+    /// <summary>A discarded buffer that was locked against its delete does not come back as a tab.</summary>
+    [Fact]
+    public void ADiscardedBufferThatCouldNotBeDeletedStaysDiscarded()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Elsewhere an open file can be deleted.");
+
+        HeadlessUi.Run(() =>
+        {
+            var id = Guid.NewGuid();
+            try
+            {
+                AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
+                ScratchBufferStore.Write(id, "SELECT 1 AS discarded;");
+                using (new FileStream(ScratchBufferStore.BufferPathFor(id), FileMode.Open, FileAccess.Read, FileShare.Read))
+                    ScratchBufferStore.TryDelete(id);
+                Seed();
+
+                var window = new MainWindow();
+
+                Assert.True(File.Exists(ScratchBufferStore.BufferPathFor(id)));
+                Assert.DoesNotContain(Sessions(window), s => s.QueryEditor.Text == "SELECT 1 AS discarded;");
+            }
+            finally
+            {
+                ResetScratchState();
+            }
+        });
+    }
+
+    /// <summary>
+    /// A buffer that is locked for a moment gets the text at a later flush, with no further edit
+    /// (#1048), unless its tab was closed first.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AFailedBufferWriteIsTriedAgainUntilTheTabCloses(bool closed)
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Elsewhere an open file can be replaced.");
+
+        HeadlessUi.Run(() =>
+        {
+            MainWindow? window = null;
+            QuerySessionControl? session = null;
+            try
+            {
+                window = new MainWindow();
+                window.Show();
+                session = NewScratchTab(window, "SELECT 1 AS older;");
+                window.FlushPendingScratchPersistForTests();
+                var path = ScratchBufferStore.BufferPathFor(session.ScratchBufferId!.Value);
+
+                using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    session.QueryEditor.Text = "SELECT 2 AS newer;";
+                    window.FlushPendingScratchPersistForTests();
+                }
+
+                Assert.Equal("SELECT 1 AS older;", File.ReadAllText(path));
+                if (closed)
+                {
+                    ((StackPanel)TabOf(window, session).Header!).Children.OfType<Button>().Single()
+                        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Answer(window, "Don't Save");
+                }
+
+                window.FlushPendingScratchPersistForTests();
+
+                if (closed)
+                    Assert.False(File.Exists(path));
+                else
+                    Assert.Equal("SELECT 2 AS newer;", File.ReadAllText(path));
+            }
+            finally
+            {
+                PutAwayMainWindow(window, session);
+                ResetScratchState();
+            }
+        });
+    }
+
+    /// <summary>An unreferenced buffer whose marker says its grace period is over.</summary>
+    private static void WriteExpiredOrphan(Guid id, string mark = "")
     {
         ScratchBufferStore.Write(id, "SELECT 1 AS only_copy;");
-        File.WriteAllText(ScratchBufferStore.OrphanMarkerPathFor(id), "");
+        File.WriteAllText(ScratchBufferStore.OrphanMarkerPathFor(id), mark);
         var expired = DateTime.UtcNow - ScratchBufferStore.OrphanGracePeriod - TimeSpan.FromDays(1);
         File.SetLastWriteTimeUtc(ScratchBufferStore.BufferPathFor(id), expired - TimeSpan.FromDays(1));
         File.SetLastWriteTimeUtc(ScratchBufferStore.OrphanMarkerPathFor(id), expired);
@@ -618,11 +774,11 @@ public class ScratchBufferPersistenceTests
     }
 
     /// <summary>
-    /// A walk that succeeds does drop what was answered Don't Save — but not text typed after the
-    /// answer, which the answer was never about.
+    /// A Don't Save is not about text typed after it, so the walk asks about that tab again, and
+    /// not about the one that did not change (#1048).
     /// </summary>
     [Fact]
-    public void ACompletedCloseWalkDropsWhatWasDiscardedAndKeepsTextTypedAfterTheAnswer()
+    public void ACompletedCloseWalkAsksAgainAboutTextTypedAfterTheAnswer()
     {
         HeadlessUi.Run(() =>
         {
@@ -645,9 +801,13 @@ public class ScratchBufferPersistenceTests
                 first.QueryEditor.Text += " -- more";
                 Answer(window, "Don't Save");
 
+                Assert.False(walk.IsCompleted);
+                Assert.True(File.Exists(ScratchBufferStore.BufferPathFor(firstId)));
+                Answer(window, "Don't Save");
+
                 Assert.True(walk.IsCompleted);
                 Assert.True(walk.Result);
-                Assert.True(File.Exists(ScratchBufferStore.BufferPathFor(firstId)));
+                Assert.False(File.Exists(ScratchBufferStore.BufferPathFor(firstId)));
                 Assert.False(File.Exists(ScratchBufferStore.BufferPathFor(secondId)));
                 Assert.Null(second.ScratchBufferId);
             }

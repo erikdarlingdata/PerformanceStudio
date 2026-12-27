@@ -60,6 +60,9 @@ public partial class MainWindow : Window
     /// </summary>
     private static readonly TimeSpan ScratchPersistMaxLatency = TimeSpan.FromSeconds(10);
 
+    /// <summary>How long a write that failed waits for its next try, of a buffer or of the list.</summary>
+    private static readonly TimeSpan PersistRetryDelay = TimeSpan.FromSeconds(10);
+
     /// <summary>When the oldest currently-unflushed content change arrived; null when drained.</summary>
     private DateTime? _scratchPersistOldestPending;
 
@@ -162,6 +165,12 @@ public partial class MainWindow : Window
             return;
         }
 
+        StartScratchPersistTimer(ScratchPersistDebounce);
+    }
+
+    /// <summary>Flushes after <paramref name="delay"/>, counted again from each call.</summary>
+    private void StartScratchPersistTimer(TimeSpan delay)
+    {
         /* No real timer under the test host — read RequestSessionPersist's comment for the
            full #451/#495 story: the suite shares one dispatcher, so a timer armed here would
            tick during some LATER test and write THIS window's scratch buffers over whatever
@@ -172,12 +181,11 @@ public partial class MainWindow : Window
 
         if (_scratchPersistTimer == null)
         {
-            _scratchPersistTimer = new DispatcherTimer { Interval = ScratchPersistDebounce };
+            _scratchPersistTimer = new DispatcherTimer();
             /* The membership flush is chained on so a buffer and its scratch:<guid> entry
                reach disk in the same breath: the first write for a session assigns its id
                and requests a membership persist, and without the chained flush that entry
-               would trail the buffer by a debounce — a crash in that gap would strand a
-               buffer the startup sweep then deletes as unreferenced. */
+               would trail the buffer by a debounce. */
             _scratchPersistTimer.Tick += (_, _) =>
             {
                 FlushScratchBuffers();
@@ -187,6 +195,7 @@ public partial class MainWindow : Window
 
         // Stop-then-start restarts the interval, which is what makes it a debounce.
         _scratchPersistTimer.Stop();
+        _scratchPersistTimer.Interval = delay;
         _scratchPersistTimer.Start();
     }
 
@@ -215,6 +224,10 @@ public partial class MainWindow : Window
 
         foreach (var session in pending)
             PersistScratchBuffer(session);
+
+        // What is queued again now is what could not be written.
+        if (_scratchPersistPending.Count > 0 && !IsShuttingDown)
+            StartScratchPersistTimer(PersistRetryDelay);
     }
 
     /// <summary>
@@ -280,10 +293,11 @@ public partial class MainWindow : Window
         catch
         {
             /* Best-effort, same stance as AppSettingsService.Save: persistence must never
-               crash the editor it exists to protect. A failed write self-heals — either a
-               later flush succeeds, or restore finds no readable buffer and skips the
-               entry. A file tab whose first write failed stays listed by its path instead,
-               so that the file still opens at the next start. */
+               crash the editor it exists to protect. The session is queued again, since the
+               user may not type in it any more (#1048). Closing the tab takes it off the queue
+               (DropScratchBuffer). A file tab whose first write failed stays listed by its path
+               until then, so that the file still opens at the next start. */
+            _scratchPersistPending.Add(session);
             if (firstPersist && session.SourceFilePath != null)
             {
                 ScratchBufferStore.TryDelete(id);

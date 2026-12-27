@@ -1050,6 +1050,8 @@ public partial class MainWindow : Window
         if (SingleInstance.IsSecondaryInstance)
             return;
 
+        KeepTabsReadLate();
+
         _appSettings.OpenTabs.Clear();
         _appSettings.OpenTabs.AddRange(CollectOpenTabEntries());
         _appSettings.OpenTabNames = CollectOpenTabNames();
@@ -1084,7 +1086,8 @@ public partial class MainWindow : Window
     /// everything visible on the strip, and explicitly by the detached register and
     /// <see cref="SaveQueryToPath"/> for the two changes the strip cannot show.
     /// </summary>
-    private void RequestSessionPersist()
+    /// <param name="delay">How long to wait, <see cref="SessionPersistDebounce"/> when null.</param>
+    private void RequestSessionPersist(TimeSpan? delay = null)
     {
         /* OnClosed is already writing the final authoritative list (and force-closing the
            detached windows, whose Forget calls land right back here). Nothing may re-arm the
@@ -1111,12 +1114,13 @@ public partial class MainWindow : Window
 
         if (_sessionPersistTimer == null)
         {
-            _sessionPersistTimer = new DispatcherTimer { Interval = SessionPersistDebounce };
+            _sessionPersistTimer = new DispatcherTimer();
             _sessionPersistTimer.Tick += (_, _) => FlushSessionPersist();
         }
 
         // Stop-then-start restarts the interval, which is what makes it a debounce.
         _sessionPersistTimer.Stop();
+        _sessionPersistTimer.Interval = delay ?? SessionPersistDebounce;
         _sessionPersistTimer.Start();
     }
 
@@ -1148,6 +1152,10 @@ public partial class MainWindow : Window
 
         _sessionPersistPending = false;
         SaveOpenPlans();
+
+        // Not written while the settings file cannot be read. The buffers need their list (#1048).
+        if (AppSettingsService.SaveBlocked)
+            RequestSessionPersist(PersistRetryDelay);
     }
 
     /// <summary>
@@ -1232,6 +1240,13 @@ public partial class MainWindow : Window
     /// </param>
     private void RestoreOpenPlans(bool createFallbackTab = true)
     {
+        // The window read the settings a moment ago. When that failed, this may give the list in time.
+        if (AppSettingsService.SaveBlocked)
+        {
+            AppSettingsService.Load();
+            AppSettingsService.TakeTabsReadLate();
+        }
+
         /* Snapshot first: SaveOpenPlans and this method share the live list, and the clear
            below would otherwise empty the very thing being iterated. */
         var savedTabs = _appSettings.OpenTabs.ToList();
@@ -1242,11 +1257,9 @@ public partial class MainWindow : Window
         AppSettingsService.Save(_appSettings);
 
         /* #496 orphan sweep, from the just-read snapshot and independent of the poison
-           clear above: buffers are deleted the moment the user chooses their fate, so a
-           file no entry references is debris by definition — a buffer stranded by a crash
-           in the write-buffer-then-write-list gap, an AtomicFile .tmp, a buffer whose entry
-           a previous poisoned restore dropped. Before the restore loop, so what the loop is
-           about to read (the referenced set) is exactly what the sweep keeps. */
+           clear above. It deletes what nothing references and the user has seen, and an
+           AtomicFile .tmp. Before the restore loop, so what the loop is about to read (the
+           referenced set) is exactly what the sweep keeps. */
         var referencedScratch = new HashSet<Guid>();
         var referencedPlans = new HashSet<Guid>();
         foreach (var entry in savedTabs)
@@ -1301,22 +1314,40 @@ public partial class MainWindow : Window
 
         /* With the list unknown, every buffer on disk opens (#813). Left without a tab, it would
            not be on the list this start writes, and a later sweep would delete text the user never
-           saw again. A settings file that was only locked is not written over (saves are blocked
-           for the whole process), so its list is still there at the next start. */
+           saw again. A settings file that was only locked is not written over: once it can be read,
+           its list joins this session's (KeepTabsReadLate). */
         var openingUnlisted = tabsUnknown && ScratchBufferStore.TryBeginUnlistedRestore();
         if (openingUnlisted)
         {
             foreach (var id in ScratchBufferStore.ListBuffers())
             {
-                if (restoredScratch.Add(id) && TryRestoreScratchTab(id, listed: false))
+                if (ScratchBufferStore.IsUnseen(ScratchBufferStore.BufferPathFor(id))
+                    && restoredScratch.Add(id)
+                    && TryRestoreScratchTab(id, listed: false))
+                {
                     restored = true;
+                }
             }
 
             foreach (var id in PastedPlanStore.List())
             {
-                if (restoredPlans.Add(id) && TryRestorePastedPlan(id, listed: false))
+                if (ScratchBufferStore.IsUnseen(PastedPlanStore.PathFor(id))
+                    && restoredPlans.Add(id)
+                    && TryRestorePastedPlan(id, listed: false))
+                {
                     restored = true;
+                }
             }
+        }
+        else if (!tabsUnknown)
+        {
+            /* Text that the list does not name and nobody has seen: the app went down before the
+               list was written, or while the list could not be saved (#1048). */
+            foreach (var id in ScratchBufferStore.ListBuffers().Except(referencedScratch))
+                restored |= OpenUnseen(id, ScratchBufferStore.BufferPathFor, copy => TryRestoreScratchTab(copy));
+
+            foreach (var id in PastedPlanStore.List().Except(referencedPlans))
+                restored |= OpenUnseen(id, PastedPlanStore.PathFor, copy => TryRestorePastedPlan(copy));
         }
 
         /* Each successful open armed the debounced writer through the tab watcher; write it
@@ -1330,6 +1361,51 @@ public partial class MainWindow : Window
         {
             // Nothing to restore — open a fresh query editor like before
             NewQuery_Click(this, new RoutedEventArgs());
+        }
+    }
+
+    /// <summary>
+    /// Opens a copy of a kept file that no list names, if the user has not seen it yet. False when
+    /// no tab came of it.
+    /// </summary>
+    private static bool OpenUnseen(Guid id, Func<Guid, string> pathFor, Func<Guid, bool> open)
+    {
+        var copy = Guid.NewGuid();
+        if (!ScratchBufferStore.IsUnseen(pathFor(id))
+            || !ScratchBufferStore.TryCopyToOpen(pathFor(id), pathFor(copy)))
+        {
+            return false;
+        }
+
+        var opened = open(copy);
+        ScratchBufferStore.EndOpening(pathFor(copy));
+        return opened;
+    }
+
+    /// <summary>
+    /// Keeps the previous session's tabs when the settings file could not be read at the start and
+    /// can be now (#1048). They are not opened in the middle of this session: like the entries of
+    /// <see cref="_unreadEntries"/>, they stay on the list for the next start.
+    /// </summary>
+    private void KeepTabsReadLate()
+    {
+        if (AppSettingsService.SaveBlocked)
+            AppSettingsService.Load();
+
+        if (AppSettingsService.TakeTabsReadLate() is not { } late)
+            return;
+
+        var open = CollectOpenTabEntries();
+        foreach (var entry in late.Tabs.Except(open))
+        {
+            var isFile = !ScratchBufferStore.TryParseEntry(entry, out _) && !PastedPlanStore.TryParseEntry(entry, out _);
+            var path = !isFile ? null
+                : entry.StartsWith(QueryEntryPrefix, StringComparison.Ordinal) ? entry[QueryEntryPrefix.Length..]
+                : entry;
+
+            // A file with unsaved edits is open under its buffer's entry.
+            if (path == null || FindOpenQuerySession(path) == null)
+                _unreadEntries.Add((entry, late.Names.GetValueOrDefault(entry), path));
         }
     }
 
