@@ -175,6 +175,8 @@ public sealed class SettingsSaveIssue1050Tests : IDisposable
     [Fact]
     public void RecentPlansAreNotComparedUnderTheSaveLock()
     {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "a comparison only reads the disk off Windows");
+
         File.WriteAllText(AppSettingsService.SettingsFilePath, """{"recent_plans":["/a/x.sqlplan","/a/y.sqlplan"]}""");
         AppSettingsService.Invalidate();
         var settings = AppSettingsService.Load();

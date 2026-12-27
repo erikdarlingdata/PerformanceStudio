@@ -524,6 +524,19 @@ internal partial class SettingsWindow : Window
 		AddProxyRow(_proxyManualPanel, 0, "Address", addressBox);
 		AddProxyRow(_proxyManualPanel, 1, "Username", usernameBox);
 		AddProxyRow(_proxyManualPanel, 2, "Password", passwordBox);
+		if (CredentialServiceFactory.Create() is InMemoryCredentialService)
+		{
+			var note = new TextBlock
+			{
+				Name = "ProxyPasswordNote",
+				Text = "This system has no password store the app can use. The password is kept until you close Performance Studio.",
+				FontSize = 12, Opacity = 0.75, TextWrapping = TextWrapping.Wrap
+			};
+			_proxyManualPanel.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+			Grid.SetRow(note, 3);
+			Grid.SetColumn(note, 1);
+			_proxyManualPanel.Children.Add(note);
+		}
 		panel.Children.Add(_proxyManualPanel);
 
 		return panel;
@@ -661,7 +674,7 @@ internal partial class SettingsWindow : Window
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 			{
 				// The proxy goes to the same file, so it is not tried after this.
-				throw new IOException($"The integrations were not saved to {SettingsFile.Path}. {ex.Message}", ex);
+				throw new IOException(SettingsFileStore.NotSaved("The integrations", SettingsFile.Path, ex), ex);
 			}
 
 			_integrationsOriginal.Enabled = _mcpEnabled;
@@ -697,12 +710,13 @@ internal partial class SettingsWindow : Window
 				Address = _integrationsOriginal.Address,
 				Username = _integrationsOriginal.Username,
 				Password = _storedProxyPasswordRead
-			});
-
-			if (_proxyTypedPassword.Length > 0)
-				_hasStoredProxyPassword = true;
-			if (passwordChanged)
+			}, passwordSaved: () =>
+			{
+				// Now, because the file can still fail and the window then stays open.
+				_hasStoredProxyPassword = _proxyTypedPassword.Length > 0;
 				_storedProxyPasswordRead = _proxyTypedPassword;
+				_clearStoredProxyPassword = false;
+			});
 		}
 
 		_integrationsOriginal = (_mcpEnabled, _mcpPort, _proxyMode, _proxyAddress, _proxyUsername);

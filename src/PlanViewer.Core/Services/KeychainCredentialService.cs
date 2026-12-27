@@ -70,14 +70,14 @@ public class KeychainCredentialService : ICredentialService
         foreach (var item in earlier.Where(i => i != same).Reverse())
         {
             if (RemoveItem(serverId, item)) continue;
-
-            if (same != null) return GetCredential(serverId) == (username, password);
+            if (same != null) break;
 
             RemoveItem(serverId, new KeychainItem(_keychainPath, username));
             return false;
         }
 
-        return true;
+        // An item that stayed, or one that the list did not show, can still be the one in use.
+        return GetCredential(serverId) == (username, password);
     }
 
     /// <summary>One item of a server. The keychain is null for the user's default one.</summary>

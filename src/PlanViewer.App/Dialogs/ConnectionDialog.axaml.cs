@@ -982,7 +982,7 @@ public partial class ConnectionDialog : Window
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            ShowError(ex.Message);
+            ShowError("The connection was not saved, so it was not opened. " + ex.Message);
             return false;
         }
     }

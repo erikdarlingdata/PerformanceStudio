@@ -64,7 +64,8 @@ internal sealed class ProxySettings
     ///
     /// <para>The stored password goes to whatever address is in the file, so the two are kept
     /// together. A password is written with all three keys, the ones it was typed beside, and
-    /// first: a refused one leaves the file as it was. An address is not changed under a password
+    /// first: a refused one leaves the file as it was. The save lock and the file are tried before
+    /// it, so a file that cannot be written leaves the stored password as it was. An address is not changed under a password
     /// that was saved after <paramref name="loaded"/> was read. The credential store can wait on
     /// a prompt, so it is never used under the settings save lock.</para>
     /// </summary>
@@ -72,8 +73,12 @@ internal sealed class ProxySettings
     /// What the caller read before its changes. Only the keys that differ from it are written, so
     /// the others keep what another copy saved since. Null writes all three.
     /// </param>
+    /// <param name="passwordSaved">
+    /// Called once the stored password is written or removed, before the file is written, which
+    /// can still fail.
+    /// </param>
     /// <exception cref="IOException">Something was not saved. The message says which part.</exception>
-    public void Save(ProxySettings? loaded = null)
+    public void Save(ProxySettings? loaded = null, Action? passwordSaved = null)
     {
         var from = TouchCredential ? null : loaded;
 
@@ -85,27 +90,38 @@ internal sealed class ProxySettings
                 "and change the address.");
         }
 
+        var password = "";
         if (TouchCredential)
+        {
+            UpdateFile(_ => { });
             SaveCredential();
-
-        try
-        {
-            SettingsFile.Update(o =>
-            {
-                if (from == null || Mode != from.Mode)
-                    o["proxy_mode"] = Mode.ToString().ToLowerInvariant();
-                if (from == null || Address != from.Address)
-                    o["proxy_address"] = Address;
-                if (from == null || Username != from.Username)
-                    o["proxy_username"] = Username;
-            });
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            var password = !TouchCredential ? ""
-                : Password.Length > 0 ? "The proxy password was saved, but the address was not. "
+            passwordSaved?.Invoke();
+            password = Password.Length > 0
+                ? "The proxy password was saved, but the address was not. "
                 : "The proxy password was removed, but the address was not changed. ";
-            throw new IOException($"The proxy settings were not saved to {SettingsFile.Path}. {password}{ex.Message}", ex);
+        }
+
+        UpdateFile(o =>
+        {
+            if (from == null || Mode != from.Mode)
+                o["proxy_mode"] = Mode.ToString().ToLowerInvariant();
+            if (from == null || Address != from.Address)
+                o["proxy_address"] = Address;
+            if (from == null || Username != from.Username)
+                o["proxy_username"] = Username;
+        });
+
+        void UpdateFile(Action<JsonObject> change)
+        {
+            try
+            {
+                SettingsFile.Update(change);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                throw new IOException(
+                    password + SettingsFileStore.NotSaved("The proxy settings", SettingsFile.Path, ex), ex);
+            }
         }
     }
 

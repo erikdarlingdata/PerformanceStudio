@@ -150,9 +150,11 @@ internal static class SettingsFileStore
     /// not open, a file system that refuses it); no wait changes that, and the save goes ahead
     /// without it.
     /// </summary>
+    /// <param name="wait">How long to try, when that is not <see cref="LockWait"/>.</param>
     /// <exception cref="IOException">Another copy still held the lock after the wait.</exception>
-    internal static FileStream? TryLockForSave(string lockPath, string logSource)
+    internal static FileStream? TryLockForSave(string lockPath, string logSource, TimeSpan? wait = null)
     {
+        var longest = wait ?? LockWait;
         var waited = Stopwatch.StartNew();
         var refused = false;
         while (true)
@@ -163,7 +165,7 @@ internal static class SettingsFileStore
             }
             catch (IOException ex) when (IsHeld(ex))
             {
-                if (waited.Elapsed >= LockWait)
+                if (waited.Elapsed >= longest)
                 {
                     throw new IOException("Another copy of Performance Studio is saving. Try again. " +
                         $"The lock file is {lockPath}.", ex);
@@ -196,5 +198,11 @@ internal static class SettingsFileStore
     /// their callers need to hear why the save did not happen rather than have it swallowed.
     /// </summary>
     internal static IOException UnreadableSaveRefused(string path) => new(
-        $"Not saving {path}: it could not be read on the last load, so its on-disk content might not match what is about to be written. Try again once the file is readable.");
+        $"{path} could not be read, so nothing was written to it. Try again once the file is readable.");
+
+    /// <summary>What to show for a save that failed: what was not saved, the file once, and why.</summary>
+    internal static string NotSaved(string what, string path, Exception ex) =>
+        ex.Message.Contains(path, StringComparison.Ordinal)
+            ? $"{what} were not saved. {ex.Message}"
+            : $"{what} were not saved to {path}. {ex.Message}";
 }

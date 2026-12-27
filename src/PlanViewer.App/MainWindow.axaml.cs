@@ -523,7 +523,7 @@ public partial class MainWindow : Window
             PastedPlanStore.Flush();
 
             // Save the list of currently open tabs (paths, scratch and plan entries) for session restore
-            SaveOpenPlans();
+            SaveOpenPlans(atExit: true);
 
             StopPipeServer();
 
