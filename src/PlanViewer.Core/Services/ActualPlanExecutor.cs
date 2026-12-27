@@ -352,7 +352,7 @@ public static class ActualPlanExecutor
         out string sessionSettings, IReadOnlyList<IReadOnlyList<QueryParameter>>? batchValues = null)
     {
         var batches = WithValues(queryText, planXml, batchValues);
-        if (RunValues(batches).Problem is { } problem)
+        if (RunValues(batches, batchValues).Problem is { } problem)
             throw new InvalidOperationException(problem);
 
         sessionSettings = "";
@@ -387,15 +387,17 @@ public static class ActualPlanExecutor
     /// </summary>
     internal static (string? Problem, string? Note) RunValues(
         string queryText, string? planXml, IReadOnlyList<IReadOnlyList<QueryParameter>>? batchValues = null) =>
-        RunValues(WithValues(queryText, planXml, batchValues));
+        RunValues(WithValues(queryText, planXml, batchValues), batchValues);
 
     private static (string? Problem, string? Note) RunValues(
-        List<(SqlBatch Batch, IReadOnlyList<QueryParameter> Values)> batches)
+        List<(SqlBatch Batch, IReadOnlyList<QueryParameter> Values)> batches,
+        IReadOnlyList<IReadOnlyList<QueryParameter>>? batchValues)
     {
+        var ownValues = batches.Count < 2 || batchValues?.Count == batches.Count;
         var scripts = batches.Where(b => b.Values.Count > 0)
             .Select(b => ReproScriptBuilder.BuildExecutionScripts(b.Batch.Text, null, null, null, false, b.Values).Parameters)
             .ToList();
-        return ReproScriptBuilder.WhyNotToRun(scripts) is { } problem
+        return ReproScriptBuilder.WhyNotToRun(scripts, ownValues) is { } problem
             ? (problem, null)
             : (null, ReproScriptBuilder.RunNote(scripts));
     }

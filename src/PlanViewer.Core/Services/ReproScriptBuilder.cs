@@ -286,12 +286,13 @@ public static class ReproScriptBuilder
     internal sealed record ExecutionScripts(string SessionSettings, string Query, ParameterSelection Parameters);
 
     /// <summary>Why a run of batches with these parameters would be wrong or could not compile, or null.</summary>
-    internal static string? WhyNotToRun(IReadOnlyList<ParameterSelection> selections)
+    /// <param name="ownValues">Whether each batch has only its own values, so that no value can be another batch's.</param>
+    internal static string? WhyNotToRun(IReadOnlyList<ParameterSelection> selections, bool ownValues)
     {
-        /* Without a runtime value, a parameter of the user's own has one value for the whole batch, and only a
+        /* Without a runtime value, a parameter of the user's own has one value for its whole batch, and only a
            recompile made the compiled ones differ. */
         var differing = selections
-            .SelectMany(s => s.DifferingValueNames.Where(n => ShowPlanParser.HasServerMadeName(n)
+            .SelectMany(s => s.DifferingValueNames.Where(n => !ownValues || ShowPlanParser.HasServerMadeName(n)
                 || s.Declared.Exists(p => p.Name.Equals(n, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(p.RuntimeValue))))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (differing.Count > 0)
