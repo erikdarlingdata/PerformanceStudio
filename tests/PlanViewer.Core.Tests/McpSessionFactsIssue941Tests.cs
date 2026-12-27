@@ -118,7 +118,7 @@ public class McpSessionFactsIssue941Tests
             var rerun = (PlanViewerControl)session.FindControl<TabControl>("SubTabControl")!.SelectedContent!;
 
             Assert.NotSame(viewer, rerun);
-            AssertListed(rerun, "executed", Header((TabItem)window.MainTabControl.SelectedItem!) + " > Plan 2", Server, "StackOverflow2013");
+            AssertListed(rerun, "executed", Header((TabItem)window.MainTabControl.SelectedItem!) + " > Plan 2", Server, "SalesDb");
         }));
     }
 
@@ -131,7 +131,7 @@ public class McpSessionFactsIssue941Tests
             SessionHarness.PretendConnected(session, "SalesDb");
             var viewer = (PlanViewerControl)SessionHarness.OpenPlanDocuments(session)[0].Content!;
 
-            AssertListed(viewer, "query-store", Header((TabItem)window.MainTabControl.SelectedItem!) + " > QS 1 / 1", Server, "TestDB");
+            AssertListed(viewer, "query-store", Header((TabItem)window.MainTabControl.SelectedItem!) + " > QS 1 / 1", Server, "SalesDb");
         }));
     }
 

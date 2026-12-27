@@ -342,7 +342,7 @@ public class ReproSourceTests
             Assert.DoesNotContain("@new", ran.Xml);
 
             // The plan that came back is known to be from the database the run used.
-            var actual = (DockPanel)((TabItem)window.FindControl<TabControl>("MainTabControl")!.SelectedItem!).Content!;
+            var actual = (DockPanel)((TabItem)window.FindControl<TabControl>("MainTabControl")!.Items[^1]!).Content!;
             Assert.Contains("USE [Ran];", CopyRepro(window, actual));
         });
     }
