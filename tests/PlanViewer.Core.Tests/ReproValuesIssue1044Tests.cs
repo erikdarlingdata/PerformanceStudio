@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
 using PlanViewer.Core.Models;
 using PlanViewer.Core.Output;
@@ -159,6 +160,45 @@ public class ReproValuesIssue1044Tests
     }
 
     [Theory]
+    [InlineData("SELECT Id, @p AS s INTO #work FROM dbo.t", true)]
+    [InlineData("WITH c AS (SELECT a FROM dbo.t) SELECT a, @p AS s INTO #work FROM c", true)]
+    [InlineData("SELECT a FROM (SELECT x = @p, y FROM dbo.t) AS t UNPIVOT (a FOR b IN (x, y)) AS u", true)]
+    [InlineData("INSERT INTO dbo.t SELECT @p", false)]
+    [InlineData("WITH c AS (SELECT a FROM dbo.t) MERGE INTO dbo.t AS t USING c ON t.a = @p WHEN MATCHED THEN DELETE OUTPUT deleted.a INTO dbo.u", false)]
+    public void AStringsLength_IsKeptWhereANewColumnTakesIt(string text, bool cast)
+    {
+        Assert.Contains(cast ? "CAST('new' AS varchar(20))" : " 'new'", Copy(text, "varchar(20)", "'new'"));
+        Assert.Equal(cast, Copy(text, "varchar(20)", "'new'").Contains("CAST"));
+    }
+
+    [Fact]
+    public async Task ARun_WhoseStatementsHaveDifferentValues_IsRefusedByName()
+    {
+        const string query = "UPDATE dbo.t SET a = @1 WHERE id = @2 UPDATE dbo.t SET a = @1 WHERE id = @2";
+        var plan = Plan(
+            Column("int", "(7)", "(7)", "@1") + Column("int", "(1)", "(1)", "@2"),
+            Column("int", "(7)", "(7)", "@1") + Column("int", "(2)", "(2)", "@2"));
+
+        var problem = ActualPlanExecutor.RunValues(query, plan).Problem;
+        Assert.Contains("@2", problem);
+        Assert.DoesNotContain("@1", problem);
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => ActualPlanExecutor.ExecuteOnAsync(
+            _ => throw new NotSupportedException("connected"), "Server=x", "db", query, plan, null, false, 1, default, null));
+        Assert.Equal(problem, refused.Message);
+    }
+
+    [Fact]
+    public void TheConfirmation_SaysWhichValueRuns()
+    {
+        const string query = "UPDATE dbo.t SET a = @q WHERE id = @p";
+        var note = ActualPlanExecutor.RunValues(query, Plan(Column("int", "(11)", "(22)") + Column("int", "(33)", "(33)", "@q"))).Note;
+        Assert.Matches("@p.*22.*11", note);
+        Assert.DoesNotContain("@q", note);
+        Assert.Null(ActualPlanExecutor.RunValues(query, Plan(Column("int", "(11)"))).Note);
+    }
+
+    [Theory]
     [InlineData("EXEC dbo.p @p, @q = @p", "EXEC dbo.p 5, @q = 5")]
     [InlineData("-- note\nEXEC dbo.p @p = @p", "-- note\nEXEC dbo.p @p = 5")]
     [InlineData("dbo.p @p", "dbo.p 5")]
@@ -170,6 +210,13 @@ public class ReproValuesIssue1044Tests
     [InlineData("SELECT 1 FROM dbo.t FOR SYSTEM_TIME AS OF @p WHERE a = @p", "SELECT 1 FROM dbo.t FOR SYSTEM_TIME AS OF 5 WHERE a = CAST(5 AS bigint)")]
     [InlineData("SELECT 1 FROM dbo.t FOR SYSTEM_TIME BETWEEN @p AND @p WHERE a = @p", "SELECT 1 FROM dbo.t FOR SYSTEM_TIME BETWEEN 5 AND 5 WHERE a = CAST(5 AS bigint)")]
     [InlineData("SELECT 1 FROM dbo.t FOR SYSTEM_TIME CONTAINED IN (@p, @p) WHERE a = @p", "SELECT 1 FROM dbo.t FOR SYSTEM_TIME CONTAINED IN (5, 5) WHERE a = CAST(5 AS bigint)")]
+    [InlineData("SELECT 1 FROM dbo.t FOR SYSTEM_TIME ALL WHERE @p = a", "SELECT 1 FROM dbo.t FOR SYSTEM_TIME ALL WHERE CAST(5 AS bigint) = a")]
+    [InlineData("; RECEIVE TOP (1) a FROM dbo.q WHERE conversation_handle = @p", "; RECEIVE TOP (1) a FROM dbo.q WHERE conversation_handle = 5")]
+    [InlineData(";dbo.p @p = @p", ";dbo.p @p = 5")]
+    [InlineData("sp_foo @p", "sp_foo 5")]
+    [InlineData("sp_foo N'x', @p", "sp_foo N'x', 5")]
+    [InlineData("SELECT value FROM OPENJSON(CONCAT(a, @p), @p) WHERE value = @p", "SELECT value FROM OPENJSON(CONCAT(a, CAST(5 AS bigint)), 5) WHERE value = CAST(5 AS bigint)")]
+    [InlineData("SELECT value FROM OPENJSON(@p)", "SELECT value FROM OPENJSON(CAST(5 AS bigint))")]
     [InlineData("FETCH ABSOLUTE @p FROM c", "FETCH ABSOLUTE 5 FROM c")]
     [InlineData("SELECT TOP (@p) a FROM dbo.t", "SELECT TOP (CAST(5 AS bigint)) a FROM dbo.t")]
     public void WhereOnlyALiteralIsLegal_ThereIsNoCast(string text, string expected)
@@ -182,6 +229,12 @@ public class ReproValuesIssue1044Tests
     [InlineData("CREATE OR ALTER PROCEDURE dbo.p (@id AS int, @s nvarchar(50) = N'as') WITH EXECUTE AS OWNER AS\n-- lead\nBEGIN\n  /* hi */ SELECT @id", "/* hi */ SELECT 5")]
     [InlineData("CREATE PROC dbo.p @id int AS -- why\nSELECT @id", "-- why\nSELECT 5")]
     [InlineData("CREATE PROC dbo.p @id int, @x int AS SELECT @id OPTION (OPTIMIZE FOR (@x = 1))", "SELECT 5 /* OPTION (OPTIMIZE FOR (@x = 1)) */")]
+    [InlineData("CREATE PROC dbo.p @id int AS BEGIN TRY SELECT @id", "SELECT 5")]
+    [InlineData("CREATE PROC dbo.p @id int AS BEGIN BEGIN TRAN; SELECT @id", "BEGIN TRAN; SELECT 5")]
+    [InlineData("CREATE PROC dbo.p @id int WITH NATIVE_COMPILATION, SCHEMABINDING AS BEGIN ATOMIC WITH (TRANSACTION ISOLATION LEVEL = SNAPSHOT, LANGUAGE = N'x') SELECT @id", "SELECT 5")]
+    [InlineData("END ELSE BEGIN UPDATE dbo.t SET a = CASE WHEN b = 1 THEN 2 END WHERE id = @id", "UPDATE dbo.t SET a = CASE WHEN b = 1 THEN 2 END WHERE id = 5")]
+    [InlineData("END TRY BEGIN CATCH SELECT @id", "SELECT 5")]
+    [InlineData("BEGIN SELECT @id END", "BEGIN SELECT 5 END")]
     public void AProceduresFirstStatement_IsCopiedWithoutItsHeader(string text, string expected)
     {
         Assert.Equal(expected, Copy(text, "int", "(5)", "@id"));

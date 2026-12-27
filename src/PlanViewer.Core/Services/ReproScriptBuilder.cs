@@ -213,9 +213,10 @@ public static class ReproScriptBuilder
     /// What a capture run sends for a batch: the session settings, to go as a batch of their
     /// own on the same connection, and the query, wrapped in <c>sp_executesql</c> only when it
     /// needs a parameter from the plan and as typed otherwise (#829). The query keeps the line
-    /// breaks of what is taken out of it, so the server's line numbers match the text.
+    /// breaks of what is taken out of it, so the server's line numbers match the text. It must not be
+    /// sent when <see cref="ExecutionScripts.DifferingValueNames"/> has a name.
     /// </summary>
-    internal static (string SessionSettings, string Query) BuildExecutionScripts(
+    internal static ExecutionScripts BuildExecutionScripts(
         string queryText,
         string? databaseName,
         string? planXml,
@@ -227,11 +228,38 @@ public static class ReproScriptBuilder
             : ExtractParametersFromPlan(planXml);
         var selection = SelectParameters(queryText, parameters, keepLines: true);
 
-        return (
+        return new ExecutionScripts(
             BuildSessionSettings(databaseName, planXml, isolationLevel, isAzureSqlDb),
             selection.Declared.Count > 0
                 ? BuildWrapper(selection.Query, selection.Declared)
-                : selection.Query);
+                : selection.Query,
+            selection.DifferingValueNames,
+            selection.Declared);
+    }
+
+    /// <summary>What <see cref="BuildExecutionScripts"/> gives a capture run.</summary>
+    /// <param name="DifferingValueNames">The names that the plan's statements have different values for, so that no one value is right.</param>
+    /// <param name="Declared">The parameters that the query is sent with.</param>
+    internal sealed record ExecutionScripts(
+        string SessionSettings, string Query, IReadOnlyList<string> DifferingValueNames, IReadOnlyList<QueryParameter> Declared);
+
+    /// <summary>Which value each parameter runs with when it was compiled with another one, or null when none was.</summary>
+    internal static string? ValuesThatDifferFromCompiled(IReadOnlyList<QueryParameter> declared)
+    {
+        const int shown = 5;
+        var lines = declared
+            .Where(p => !string.IsNullOrEmpty(p.CompiledValue) && p.CompiledValue != p.BoundValue && IsSafeLiteral(p.BoundValue!))
+            .Select(p => $"{p.Name} runs with {Short(p.BoundValue!)}, the value of the recorded run. The plan was compiled with {Short(p.CompiledValue!)}.")
+            .ToList();
+        if (lines.Count > shown)
+            lines = [.. lines.Take(shown), $"{lines.Count - shown} more parameters also run with the value of the recorded run."];
+        return lines.Count == 0 ? null : string.Join("\n", lines);
+
+        static string Short(string value)
+        {
+            var line = CommentSafe(value);
+            return line.Length <= 60 ? line : line[..60] + "...";
+        }
     }
 
     /// <summary>Which of the plan's parameters the wrapper declares for a query text.</summary>

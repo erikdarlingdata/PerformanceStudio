@@ -26,7 +26,7 @@ public class BackslashLiteralTests
             "DELETE dbo.t", "WHERE a = @p", "-- load from \\\\share\\in\\", "AND b = 'x\\", "y' -- two\\\\", "", "-- end C:\\");
 
         var script = ReproScriptBuilder.BuildReproScript(query, "db", Plan(nl), null);
-        var (_, sent) = ReproScriptBuilder.BuildExecutionScripts(query, "db", Plan(nl), null, false);
+        var sent = ReproScriptBuilder.BuildExecutionScripts(query, "db", Plan(nl), null, false).Query;
 
         foreach (var text in new[] { script[script.IndexOf("EXECUTE", StringComparison.Ordinal)..], sent })
         {
