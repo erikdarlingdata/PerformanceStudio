@@ -680,7 +680,7 @@ public partial class MainWindow : Window
                    and the windows are being force-closed around a main window that is going away. */
                 if (!IsShuttingDown)
                 {
-                    // The text of the advice is still worth reading, so it stays open and says the plan is closed.
+                    // The text of the advice is still worth reading, so it stays open.
                     if (c.FindLogicalAncestorOfType<Window>() is { } closing)
                         Services.AdviceWindowHelper.MoveAdviceWindows(closing, this);
                     ReleaseTabContent(c);
