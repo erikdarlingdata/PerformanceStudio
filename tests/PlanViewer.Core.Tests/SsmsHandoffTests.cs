@@ -47,6 +47,8 @@ public class SsmsHandoffTests
     [InlineData("before")]
     [InlineData("baseline")]
     [InlineData("version2")]
+    [InlineData("q1report")]
+    [InlineData("20250304_101530")]
     [InlineData("before_and_after")]
     [InlineData("20250304")]
     [InlineData("ab12cd34 (2)")]
@@ -57,6 +59,7 @@ public class SsmsHandoffTests
             var path = Path.Combine(Path.GetTempPath(), $"ssms_plan_{name}.sqlplan");
             Assert.False(File.Exists(path), "a file of this name is in the temp folder already");
             File.Copy(PlanPath("key_lookup_plan.sqlplan"), path);
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddHours(-2));
             try
             {
                 var window = new MainWindow();
@@ -73,6 +76,18 @@ public class SsmsHandoffTests
                 File.Delete(path);
             }
         });
+    }
+
+    /// <summary>The names themselves, on every platform.</summary>
+    [Theory]
+    [InlineData("q1report")]
+    [InlineData("20250304_101530")]
+    [InlineData("baseline")]
+    [InlineData("0123456789ABCDEF0123456789ABCDEF")]
+    public void ANameAUserCanTypeIsNotTheExtensionsOwn(string name)
+    {
+        Assert.False(PlanViewer.Ssms.HandoffFileName.IsMatch($"ssms_plan_{name}.sqlplan"));
+        Assert.True(PlanViewer.Ssms.HandoffFileName.IsMatch(PlanViewer.Ssms.HandoffFileName.Create()));
     }
 
     [Fact]

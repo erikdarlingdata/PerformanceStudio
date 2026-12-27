@@ -149,9 +149,15 @@ public class OpenSaveQueryTests
 
         HeadlessUi.Run(() =>
         {
-            var opened = TempSql("SELECT 1;");
-            // A read-only file (source control, not checked out) is one a save cannot replace.
-            File.SetAttributes(opened, FileAttributes.ReadOnly);
+            // The file can be written in each case, so a write in place would go through.
+            var folder = Directory.CreateTempSubdirectory("failedsavetest-").FullName;
+            var opened = Path.Combine(folder, "query.sql");
+            File.WriteAllText(opened, "SELECT 1;");
+            FileStream? reader = null;
+            if (OperatingSystem.IsWindows())
+                reader = new FileStream(opened, FileMode.Open, FileAccess.Read, FileShare.ReadWrite); // no Delete
+            else
+                File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
             try
             {
                 var window = new MainWindow();
@@ -168,8 +174,10 @@ public class OpenSaveQueryTests
             }
             finally
             {
-                File.SetAttributes(opened, FileAttributes.Normal);
-                File.Delete(opened);
+                reader?.Dispose();
+                if (!OperatingSystem.IsWindows())
+                    File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                Directory.Delete(folder, recursive: true);
             }
         });
     }

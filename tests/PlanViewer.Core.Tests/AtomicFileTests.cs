@@ -212,6 +212,33 @@ public class AtomicFileTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// On Windows a rename needs delete rights, which the owner of the folder has, and not write
+    /// rights on the file. A file the user may only read is refused all the same.
+    /// </summary>
+    [Fact]
+    public void AFileTheUserMayOnlyReadIsNotReplaced()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Windows permissions");
+            return;
+        }
+
+        var path = TempPath();
+        File.WriteAllText(path, "original");
+        using var user = System.Security.Principal.WindowsIdentity.GetCurrent();
+        var readOnly = new System.Security.AccessControl.FileSecurity();
+        readOnly.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        readOnly.AddAccessRule(new(user.User!, System.Security.AccessControl.FileSystemRights.Read,
+            System.Security.AccessControl.AccessControlType.Allow));
+        new FileInfo(path).SetAccessControl(readOnly);
+
+        Assert.Throws<UnauthorizedAccessException>(() => AtomicFile.WriteAllText(path, Contents));
+        Assert.Equal("original", File.ReadAllText(path));
+        Assert.Empty(Staged());
+    }
+
     /// <summary>A file of the user's own named as the old staging file was stays as it is (#1047).</summary>
     [Fact]
     public void AUsersOwnTmpFileBesideTheTargetIsKept()
