@@ -281,7 +281,11 @@ public class QueryStoreSearchServerTests
     {
         WithGrid(grid => InCulture("de-DE", () =>
         {
+            // The box reads its text only once it is in a window.
+            var window = new Window { Content = grid, Width = 1200, Height = 800 };
+            window.Show();
             var box = grid.FindControl<NumericUpDown>(name)!;
+            Assert.True(box.IsInitialized);
             box.NumberFormat = CultureInfo.CurrentCulture.NumberFormat;
             box.Maximum = 5000;
             box.Value = 7;
@@ -296,6 +300,7 @@ public class QueryStoreSearchServerTests
             Assert.Null(box.Value);
             box.Value = 1234;
             Assert.Equal("1234", box.Text);
+            window.Close();
         }));
     }
 
