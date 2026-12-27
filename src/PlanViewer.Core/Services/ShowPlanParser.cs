@@ -345,7 +345,8 @@ public static partial class ShowPlanParser
             plans.Exists(p => p.Element(Ns + "QueryTimeStats") != null || p.Descendants(Ns + "RunTimeInformation").Any()),
             parameters,
             Number("StatementId"),
-            statement.Attribute("ParentObjectId")?.Value);
+            statement.Attribute("ParentObjectId")?.Value,
+            statement.Attribute("StatementType")?.Value ?? "");
 
         int Number(string attribute) =>
             int.TryParse(statement.Attribute(attribute)?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var id) ? id : 0;

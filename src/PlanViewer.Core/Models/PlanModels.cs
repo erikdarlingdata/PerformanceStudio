@@ -51,8 +51,10 @@ public class ParsedPlan
 /// client starts at 1 again, a procedure or an sp_executesql inside a batch does not. 0 when the plan has none.</param>
 /// <param name="Module">The object id of the procedure or trigger that the statement is in, "0" for none, or null when
 /// the plan does not say, as in a database without Query Store.</param>
+/// <param name="Type">The StatementType, as INSERT.</param>
 public sealed record PlanStatementText(string Text, int CompId, bool IsCondition, bool HoldsBranches,
-    int ParameterizationType, bool Ran, IReadOnlyList<PlanParameter> Parameters, int StatementId, string? Module)
+    int ParameterizationType, bool Ran, IReadOnlyList<PlanParameter> Parameters, int StatementId, string? Module,
+    string Type = "")
 {
     /// <summary>Whether the server made the parameters, @1 or @0 and so on, from the literals of the query.</summary>
     public bool HasServerMadeParameters => ParameterizationType is 2 or 3;

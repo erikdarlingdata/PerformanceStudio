@@ -35,8 +35,11 @@ public static class ReproStatements
             .ToList();
 
         var statements = new List<ReproStatement>();
-        foreach (var statement in all)
+        var texts = all.ConvertAll(ShowPlanParser.ToText);
+        var places = TriggerStatements.Find(texts);
+        for (var i = 0; i < all.Count; i++)
         {
+            var statement = all[i];
             /* A statement's own plans: not the ones of a statement nested inside it. */
             var plans = statement.Descendants(Ns + "QueryPlan")
                 .Where(plan => plan.Ancestors().First(a => a.Attribute("StatementText") != null) == statement)
@@ -49,10 +52,12 @@ public static class ReproStatements
 
             var text = statement.Attribute("StatementText")!.Value;
             var note = text.Length >= PlanStatement.TruncationLengthThreshold ? PlanQueryText.Truncated
-                : statement.Name == Ns + "StmtCond" || ShowPlanParser.ToText(statement).IsCondition ? OnlyCondition
+                : statement.Name == Ns + "StmtCond" || texts[i].IsCondition ? OnlyCondition
                 : IsConditional(statement) ? RunsOnCondition
                 : MissesStatements(statement) ? PlanQueryText.StatementsBefore
                 : null;
+            if (places[i] != TriggerStatements.Place.OnItsOwn)
+                note = note == null ? RanInAnother : $"{note} {RanInAnother}";
             statements.Add(new ReproStatement(
                 ParameterSubstitution.WithoutBlockWords(text), document.ToString(SaveOptions.DisableFormatting), note,
                 InModule: statement.Ancestors(Ns + "StoredProc").Any()
@@ -64,6 +69,9 @@ public static class ReproStatements
 
     internal const string RunsOnCondition =
         "In its batch this statement runs only when an IF or WHILE allows it, and this script does not hold that condition.";
+
+    internal const string RanInAnother =
+        "A trigger or an INSERT ... EXECUTE can have run this statement as part of another one in this plan. Run only one of the two, or its work is done twice.";
 
     internal const string OnlyCondition =
         "This is the condition of an IF or WHILE. The script does not hold the statements it controls, and it does not run without one.";

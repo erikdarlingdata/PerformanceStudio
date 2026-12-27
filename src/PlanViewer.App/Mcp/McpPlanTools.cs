@@ -372,7 +372,8 @@ public sealed class McpPlanTools
                statement too, and the plan can have that one cut off. */
             if (session.QueryText is not null && (statementNumber is null || total == 1))
             {
-                var script = BuildScript(session, session.QueryText, planXml, clock, session.QueryTextNote);
+                var script = BuildScript(session, session.QueryText, planXml, clock, session.RunText?.Note,
+                    batchValues: session.RunText?.Values);
                 return total <= 1
                     ? script
                     : $"{count} The script is for the whole query text.{Environment.NewLine}{script}";
@@ -417,14 +418,16 @@ public sealed class McpPlanTools
             keepsOrigin: !statement.InModule && !PlanDatabase.ChangesDatabase(session.QueryText));
 
     private static string BuildScript(PlanSession session, string queryText, string? planXml, TimeProvider clock,
-        string? textNote = null, bool keepsOrigin = true)
+        string? textNote = null, bool keepsOrigin = true,
+        IReadOnlyList<IReadOnlyList<QueryParameter>>? batchValues = null)
     {
         var database = PlanDatabase.Choose(
             session.DatabaseName ?? (keepsOrigin ? session.OriginDatabase : null), planXml, queryText);
         return ReproScriptBuilder.BuildReproScript(
             queryText, database.Name, planXml, null,
             isAzureSqlDb: session.CapturedOnAzureSqlDatabase?.Invoke() ?? false,
-            clock: clock, databaseNote: database.Note, textNote: textNote);
+            clock: clock, databaseNote: database.Note, textNote: textNote,
+            batchValues: batchValues);
     }
 
     private static AnalysisResult GetAnalysisSnapshot(PlanSession session) =>

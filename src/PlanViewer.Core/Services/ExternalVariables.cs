@@ -137,6 +137,9 @@ internal static class ExternalVariables
         }
     }
 
+    /// <summary>The words and signs of a text, without its comments.</summary>
+    internal static List<string> Words(string text) => Tokenize(text).ConvertAll(t => t.Text);
+
     private static List<TSqlParserToken> Tokenize(string text) =>
         new TSql170Parser(initialQuotedIdentifiers: true)
             .GetTokenStream(new StringReader(text), out _)

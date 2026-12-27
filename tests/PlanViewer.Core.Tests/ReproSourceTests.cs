@@ -402,7 +402,128 @@ public class ReproSourceTests
 
         Assert.Equal(2, SqlBatchSplitter.Split(query.Text).Count);
         Assert.NotNull(query.Note);
-        Assert.Equal(2, Sent(query, plan).Length);
+        var sent = Sent(query, plan);
+        Assert.Equal(2, sent.Length);
+        Assert.Contains("@p = 2;", sent[0]);
+        Assert.Contains("@p = 99;", sent[1]);
+    }
+
+    /* A procedure's last statement, then one of the batch that called it. */
+    [Theory]
+    [InlineData("5", "0", 2)]
+    [InlineData("5", "5", 1)]
+    public void AStatementOfAnotherModuleStartsABatch(string first, string second, int batches)
+    {
+        var read = Read(Plan(
+            Statement("SELECT a FROM dbo.t", 1, type: "SELECT", attributes: $"StatementId=\"1\" ParentObjectId=\"{first}\""),
+            Statement("SELECT b FROM dbo.t", 2, type: "SELECT", attributes: $"StatementId=\"2\" ParentObjectId=\"{second}\"")));
+
+        Assert.Equal(batches, SqlBatchSplitter.Split(read.Text).Count);
+    }
+
+    [Fact]
+    public void APlanWithNoStatementIdsIsCutByTheNumbers()
+    {
+        var read = Read(Plan(Statement("SELECT a INTO #t FROM dbo.t", 1, type: "SELECT INTO"),
+            Statement("SELECT a FROM #t", 2, type: "SELECT"), Statement("SELECT b FROM dbo.t", 1, type: "SELECT")));
+
+        Assert.Equal([2, 1], Parsed(read.Text).Batches.Select(b => b.Statements.Count));
+    }
+
+    /* Query Store is on, so each statement has the object id of its module. The trigger of trigins reads inserted, the
+       one of trigupd updates another table, trigmany has both and an IF, and the one of trignested fires a second
+       trigger, runs dynamic SQL and calls a procedure. In insexec the procedure's SELECT comes before the INSERT. */
+    [Theory]
+    [InlineData("trigins", "dbo.orl", 1)]
+    [InlineData("trigupd", "UPDATE", 1)]
+    [InlineData("trigmany", "UPDATE", 3)]
+    [InlineData("trignested", "inserted", 3)]
+    [InlineData("insexec", "SELECT", 1)]
+    public void AStatementThatAnotherOneRunsIsNotSentAgain(string name, string absent, int statements)
+    {
+        var plan = Captured(name);
+        var query = Read(plan);
+
+        Assert.Null(query.Problem);
+        Assert.NotNull(query.Note);
+        Assert.Equal(1, query.Text.Split("INSERT ").Length - 1);
+        Assert.DoesNotContain(absent, query.Text);
+        Assert.Equal(statements, Parsed(query.Text).Batches.Sum(b => b.Statements.Count));
+        Assert.Single(Sent(query, plan), s => s.Contains("INSERT "));
+        Assert.Contains(ReproStatements.RanInAnother, Script(plan, name == "insexec" ? 1 : name == "trigmany" ? 4 : 2));
+    }
+
+    /* The dynamic SQL of a trigger has no object id, so its UPDATE is named. */
+    [Fact]
+    public void AWriteThatATriggerMayHaveRunIsNamed()
+    {
+        Assert.Contains("UPDATE [dbo].[orc]", Read(Captured("trignested")).Note);
+        Assert.Contains("UPDATE dbo.orc", Read(Captured("trigupdnoid")).Note);
+        Assert.Null(Read(Captured("trigupdnoid")).Problem);
+        Assert.DoesNotContain("UPDATE", Read(Captured("trigupd")).Text);
+    }
+
+    /* Without Query Store nothing shows where a trigger ends. */
+    [Theory]
+    [InlineData("triginsnoid")]
+    [InlineData("trigmanynoid")]
+    public void APlanThatReadsInsertedAndHasNoObjectIdsIsNotRun(string name)
+    {
+        var plan = Captured(name);
+
+        Assert.Equal(PlanQueryText.TriggerUnknown, Read(plan).Problem);
+        Assert.Contains(PlanQueryText.TriggerUnknown,
+            ReproScriptBuilder.BuildReproScript(Read(plan).Text, "db", plan, null, textNote: Read(plan).Problem));
+    }
+
+    /* An actual plan has no EXECUTE, so the procedure's own statements are the only record of its work. */
+    [Fact]
+    public void TheStatementsOfACalledProcedureStay()
+    {
+        var query = Read(Captured("procmid"));
+
+        Assert.Null(query.Problem);
+        Assert.Equal(4, Parsed(query.Text).Batches.Sum(b => b.Statements.Count));
+        Assert.Equal(2, query.Text.Split("UPDATE ").Length);
+    }
+
+    [Theory]
+    [InlineData("INSERT dbo.a (a) SELECT i.a FROM inserted AS i", true)]
+    [InlineData("IF NOT EXISTS (SELECT 1/0 FROM Inserted)", true)]
+    [InlineData("SELECT 1 FROM dbo.t AS t, [deleted] AS d WHERE t.id = d.id", true)]
+    [InlineData("SELECT 1 FROM (dbo.t AS t JOIN deleted AS d ON t.id = d.id)", true)]
+    [InlineData("MERGE dbo.t AS t USING inserted AS i ON t.id = i.id WHEN MATCHED THEN DELETE;", true)]
+    [InlineData("INSERT dbo.t (a) OUTPUT inserted.a VALUES (1)", false)]
+    [InlineData("SELECT id, deleted FROM dbo.t WHERE deleted = 0 ORDER BY id, deleted", false)]
+    [InlineData("SELECT f.a FROM dbo.t AS t CROSS APPLY dbo.f(t.id, deleted) AS f", false)]
+    [InlineData("SELECT a FROM dbo.inserted -- FROM inserted", false)]
+    [InlineData("WITH deleted AS (SELECT a FROM dbo.t) SELECT a FROM deleted", false)]
+    public void OnlyTheTablesOfATriggerCount(string text, bool reads) =>
+        Assert.Equal(reads, TriggerStatements.ReadsTriggerTable(text));
+
+    /* The plan has no DECLARE and no value for it, so only the server would refuse, after the batch before it ran. */
+    [Fact]
+    public void ANameWithNoValueAnywhereIsRefusedByName()
+    {
+        var plan = Plan(Statement("DELETE dbo.t WHERE id = 1"), Statement("DELETE dbo.t WHERE id = @local"));
+        var query = Read(plan);
+
+        Assert.Contains("@local", ActualPlanExecutor.RunValues(query.Text, plan, query.Values).Problem);
+        Assert.Contains("@local", ActualPlanExecutor.RunValues(query.Text, plan).Problem);
+        Assert.Throws<InvalidOperationException>(() => Sent(query, plan));
+        // A script with no plan is the user's own.
+        Assert.Null(ActualPlanExecutor.RunValues(query.Text, null).Problem);
+    }
+
+    [Fact]
+    public void AnOmittedParameterIsCountedOnceAndValuesNeedNoPlanXml()
+    {
+        QueryParameter[] batch = [new() { Name = "@p", DataType = "int", CompiledValue = "1" }, new() { Name = "@x y", DataType = "int" }];
+        var script = ReproScriptBuilder.BuildReproScript("SELECT @p\r\nGO\r\nSELECT @p", "db", null, null, batchValues: [batch, batch]);
+
+        Assert.Contains(" - 1 parameter omitted", script);
+        Assert.DoesNotContain("XML not available", script);
+        Assert.Contains("@p = 1;", script);
     }
 
     /* The server made @0 or @1 from the literals. A database without Query Store writes no
@@ -489,6 +610,35 @@ public class ReproSourceTests
             Assert.Contains(PlanQueryText.StatementsBefore, CopyRepro(window, tab));
             Assert.Contains(PlanQueryText.StatementsBefore,
                 McpPlanTools.GetReproScript(PlanSessionManager.Instance, ran.McpSessionId));
+        });
+    }
+
+    /* Two GO batches that delete WHERE id = @p, with 1 and with 2. */
+    [Fact]
+    public void ARunAndTheScriptsOfItsTabGiveEachBatchItsOwnValue()
+    {
+        static void InOrder(string text) => Assert.Matches("(?s)^(?:(?!@p = 2;).)*@p = 1;(?:(?!@p = 1;).)*@p = 2;", text);
+        var plan = Captured("twovalues");
+
+        WithPlanFile(plan, (window, content, viewer, _) =>
+        {
+            InOrder(CopyRepro(window, content));
+            PlanQueryText? ran = null;
+            window.ReproFactsFetcher = _ => Task.FromResult<ServerMetadata?>(null);
+            window.CaptureRepro = (_, _, query, _, _, _, _, _) =>
+            {
+                ran = query;
+                return Task.FromResult<string?>(plan);
+            };
+            var confirmed = MainWindow.ReproSource.Of(viewer);
+            HeadlessUi.WaitFor(window.RunReproAsync(confirmed.Query, confirmed.PlanXml,
+                new ServerConnection { ServerName = "srv" }, CredentialServiceFactory.Create(), "Ran", ["Ran"], "Server=unused"));
+
+            InOrder(string.Join("\n", Sent(ran!, plan)));
+            var tab = (DockPanel)((TabItem)window.FindControl<TabControl>("MainTabControl")!.Items[^1]!).Content!;
+            InOrder(CopyRepro(window, tab));
+            InOrder(McpPlanTools.GetReproScript(PlanSessionManager.Instance,
+                tab.Children.OfType<PlanViewerControl>().Single().McpSessionId));
         });
     }
 

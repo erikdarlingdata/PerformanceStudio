@@ -69,9 +69,13 @@ public static class ReproScriptBuilder
 
         /* Extract parameters from plan XML if available */
         var parameters = new List<QueryParameter>();
-        if (!string.IsNullOrEmpty(planXml))
+        if (batchValues != null)
         {
-            parameters = batchValues?.SelectMany(values => values).ToList() ?? ExtractParametersFromPlan(planXml);
+            parameters = batchValues.SelectMany(values => values).ToList();
+        }
+        else if (!string.IsNullOrEmpty(planXml))
+        {
+            parameters = ExtractParametersFromPlan(planXml);
         }
         else
         {
@@ -125,7 +129,8 @@ public static class ReproScriptBuilder
 
         /* Parameters dropped entirely because the plan's name or data type wasn't a
            plain T-SQL token — the script would be incomplete, so don't stay silent. */
-        var droppedCount = parameters.Count(p => !IsValid(p));
+        var droppedCount = parameters.Where(p => !IsValid(p))
+            .Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count();
         if (droppedCount > 0)
         {
             warnings.Add($"{droppedCount} {(droppedCount == 1 ? "parameter" : "parameters")} omitted: the plan's parameter name or data type was not a valid T-SQL identifier. Declare {(droppedCount == 1 ? "it" : "them")} manually before executing.");
@@ -220,11 +225,11 @@ public static class ReproScriptBuilder
         }
         else
         {
-            if (string.IsNullOrEmpty(planXml))
+            if (string.IsNullOrEmpty(planXml) && batchValues == null)
             {
                 sb.AppendLine("/* Parameters unknown — plan XML not available */");
             }
-            else if (parameters.Count == 0 && batchValues != null
+            else if (parameters.Count == 0 && batchValues != null && !string.IsNullOrEmpty(planXml)
                 && ExtractParametersFromPlan(planXml).Exists(p => ShowPlanParser.HasServerMadeName(p.Name)))
             {
                 sb.AppendLine("/* No parameters declared: the plan's values are in the query text as literals */");
@@ -289,8 +294,8 @@ public static class ReproScriptBuilder
     /// <param name="ownValues">Whether each batch has only its own values, so that no value can be another batch's.</param>
     internal static string? WhyNotToRun(IReadOnlyList<ParameterSelection> selections, bool ownValues)
     {
-        /* Without a runtime value, a parameter of the user's own has one value for its whole batch, and only a
-           recompile made the compiled ones differ. */
+        /* Compiled values of a user's own parameter differ after a recompile, or because the batch called
+           sp_executesql more than once. Neither is a run's value, so RunNote names them and the run goes on. */
         var differing = selections
             .SelectMany(s => s.DifferingValueNames.Where(n => !ownValues || ShowPlanParser.HasServerMadeName(n)
                 || s.Declared.Exists(p => p.Name.Equals(n, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(p.RuntimeValue))))
@@ -310,7 +315,10 @@ public static class ReproScriptBuilder
 
         var missing = selections.SelectMany(s => s.Declared)
             .Where(p => string.IsNullOrEmpty(p.BoundValue) || !IsSafeLiteral(p.BoundValue))
-            .Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            .Select(p => p.Name)
+            .Concat(selections.SelectMany(s => s.ExternalNames
+                .Where(n => !s.Declared.Exists(p => p.Name.Equals(n, StringComparison.OrdinalIgnoreCase)))))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         return missing.Count == 0 ? null
             : $"The plan has no value that can be used for {Listed(missing)}. Copy the repro script and set the values there.";
 
@@ -345,7 +353,7 @@ public static class ReproScriptBuilder
     private static string NoRecordedValue(List<string> names) =>
         $"The plan has no value for {string.Join(", ", names)} in a statement that reads {(names.Count == 1 ? "it" : "them")}. The value comes from another statement and can be wrong.";
 
-    private static string Short(string value)
+    internal static string Short(string value)
     {
         var line = CommentSafe(value);
         return line.Length <= 60 ? line : line[..60] + "...";

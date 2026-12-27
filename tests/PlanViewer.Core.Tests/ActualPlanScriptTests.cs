@@ -54,7 +54,7 @@ public class ActualPlanScriptTests
     [InlineData("SELECT '@1', [@1] FROM dbo.T -- @1\n/* @1 /* @1 */ */")]
     /* An argument name of EXEC names the procedure's parameter. */
     [InlineData("EXEC dbo.p @1 = 5")]
-    [InlineData("EXECUTE @rc = dbo.p 2, @1 = 5")]
+    [InlineData("DECLARE @rc int; EXECUTE @rc = dbo.p 2, @1 = 5")]
     [InlineData("dbo.p @1 = 5")]
     /* A module's parameters are its own. */
     [InlineData("CREATE PROCEDURE dbo.p @1 int AS SELECT @1")]

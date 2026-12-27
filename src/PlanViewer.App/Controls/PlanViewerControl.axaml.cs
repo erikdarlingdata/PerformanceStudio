@@ -1007,7 +1007,7 @@ public partial class PlanViewerControl : UserControl
             ServerFacts = () => Metadata,
             Plan = _currentPlan,
             QueryText = queryText,
-            QueryTextNote = RunText?.Note,
+            RunText = RunText,
             DatabaseName = SourceDatabase,
             StatementCount = everyStatement.Count,
             HasActualStats = PlanStatements.HasActualStats(everyStatement.Select(e => e.Statement)),
