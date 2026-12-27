@@ -546,7 +546,7 @@ public static partial class SchemaQueryService
 
     /// <summary>
     /// The reads of <see cref="FetchIndexScriptAsync"/>. What the object is, is read only when no
-    /// index came back. <paramref name="openBase"/> gives the commands for a synonym's base object,
+    /// index came back or the name has no schema. <paramref name="openBase"/> gives the commands for a synonym's base object,
     /// from its database (null for the synonym's own) and the name OBJECT_ID reads there.
     /// </summary>
     internal static async Task<string> ReadIndexScriptAsync(
@@ -571,6 +571,12 @@ public static partial class SchemaQueryService
                     (commands, baseName) => ReadIndexScriptAsync(commands, baseName, ct),
                     "Its indexes are", "no indexes are shown", ct);
             }
+
+            scriptName = WithFoundSchema(scriptName, found);
+        }
+        else if (string.IsNullOrEmpty(scriptName.Schema))
+        {
+            scriptName = WithFoundSchema(scriptName, await ReadObjectAsync(createCommand, ct));
         }
 
         return DdlScripter.FormatIndexes(scriptName, indexes);
@@ -658,6 +664,13 @@ public static partial class SchemaQueryService
     private static async Task<CatalogRow> ReadObjectAsync(
         Func<string, DbCommand> createCommand, CancellationToken ct) =>
         (await ReadSetsAsync(createCommand, ObjectQuery, ct))[0][0];
+
+    /// <summary>
+    /// The name with the schema the object was found in. The script of a name with no schema would
+    /// go to the default schema of whoever runs it.
+    /// </summary>
+    private static TableName WithFoundSchema(TableName name, CatalogRow found) =>
+        name with { Schema = found.Text("schema_name") ?? name.Schema };
 
     /// <summary>What a name with no object behind it gets, or null when there is one.</summary>
     private static string? MissingObjectAnswer(TableName name, CatalogRow found) =>
@@ -750,7 +763,7 @@ public static partial class SchemaQueryService
             notChecked = [$"triggers, statistics, extended properties, permissions, full-text index, change tracking and security policies. The query for them failed: {ex.Message}"];
         }
 
-        return DdlScripter.FormatTable(scriptName, ToTableDefinition(
+        return DdlScripter.FormatTable(WithFoundSchema(scriptName, found), ToTableDefinition(
             sets, others, found.Value("can_view_definition") == null || found.Flag("can_view_definition"),
             seesAll, notChecked));
     }

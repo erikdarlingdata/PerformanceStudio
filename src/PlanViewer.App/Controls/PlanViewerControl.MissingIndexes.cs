@@ -36,11 +36,12 @@ public partial class PlanViewerControl : UserControl
                 var headerRow = new WrapPanel();
                 headerRow.Children.Add(new TextBlock
                 {
-                    Text = mi.Table,
+                    Text = mi.FullTableName,
                     FontWeight = FontWeight.SemiBold,
                     Foreground = textBrush,
                     FontSize = 12,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    // The table is at the end of the name, so a long name wraps and is not cut.
+                    TextWrapping = TextWrapping.Wrap,
                     Margin = new Thickness(0, 0, 12, 0)
                 });
                 // One child, so that a long table name moves the word and its number down together.

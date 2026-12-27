@@ -92,9 +92,38 @@ public class PlanObjectNameTests
         Assert.Equal(new[] { "c.d]" }, index.IncludeColumns);
         Assert.Equal(
             "CREATE NONCLUSTERED INDEX [my ]]table.x's_a]]b_select]\n" +
-            "ON [odd.sch].[my ]]table.x's] ([a]]b], [select])\n" +
+            "ON [odd]]db].[odd.sch].[my ]]table.x's] ([a]]b], [select])\n" +
             "INCLUDE ([c.d]]]);",
             index.CreateStatement);
+    }
+
+    /// <summary>A temp table is found in tempdb from any database. A table that was made there is not.</summary>
+    [Theory]
+    [InlineData("#t", "ON [dbo].[#t] ([a])")]
+    [InlineData("##t", "ON [dbo].[##t] ([a])")]
+    [InlineData("t", "ON [tempdb].[dbo].[t] ([a])")]
+    public void AMissingIndexInTempdbNamesTheDatabaseOnlyForAPermanentTable(string table, string expected)
+    {
+        var missing =
+            "<MissingIndexes><MissingIndexGroup Impact=\"90\">" +
+            $"<MissingIndex Database=\"[tempdb]\" Schema=\"[dbo]\" Table=\"[{table}]\">" +
+            "<ColumnGroup Usage=\"EQUALITY\"><Column Name=\"[a]\" ColumnId=\"1\" /></ColumnGroup>" +
+            "</MissingIndex></MissingIndexGroup></MissingIndexes>";
+
+        var index = Parse(Scan(OddObject), missing).MissingIndexes.Single();
+
+        Assert.Contains(expected, index.CreateStatement);
+    }
+
+    /// <summary>The scripts of an operator's menu, for an object in another database than the connection's.</summary>
+    [Fact]
+    public void AnOperatorsSchemaScriptNamesTheDatabaseItWasReadFrom()
+    {
+        var name = PlanViewerControl.ScriptName(Node(Parse(Scan(OddObject))));
+
+        Assert.Equal(new TableName("odd]db", "odd.sch", "my ]table.x's"), name);
+        Assert.Contains("CREATE TABLE [odd]]db].[odd.sch].[my ]]table.x's]",
+            DdlScripter.FormatTable(name, new TableDefinition()));
     }
 
     [Fact]

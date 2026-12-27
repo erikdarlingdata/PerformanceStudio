@@ -354,7 +354,11 @@ public class InsightCardsTests
 
             var line = Named<StackPanel>(viewer, "MissingIndexContent").GetLogicalDescendants()
                 .OfType<TextBlock>().Select(t => t.Text).Take(3).ToList();
-            Assert.Equal(["t", "Impact ", "50.0%"], line);
+            Assert.Equal(["d.dbo.t", "Impact ", "50.0%"], line);
+
+            var properties = Named<StackPanel>(viewer, "PropertiesContent").GetLogicalDescendants()
+                .OfType<TextBlock>().Select(t => t.Text).ToList();
+            Assert.Contains("d.dbo.t", properties);
             window.Close();
         });
     }
@@ -384,6 +388,7 @@ public class InsightCardsTests
                 double Top(TextBlock t) => t.TranslatePoint(default, content)!.Value.Y;
                 Assert.Equal("Impact ", texts[1].Text);
                 Assert.True(Top(texts[1]) == Top(texts[2]), $"{length} letters: Impact and its number are on two lines");
+                Assert.DoesNotContain(texts[0].TextLayout.TextLines, line => line.HasCollapsed);
                 window.Close();
             }
         });
