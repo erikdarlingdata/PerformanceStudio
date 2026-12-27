@@ -64,11 +64,11 @@ Wait: MEMORY_ALLOCATION_EXT | Info | MEMORY_ALLOCATION_EXT Observed 871 ms acros
 Wait: PAGEIOLATCH_EX | Info | PAGEIOLATCH_EX Observed 40,801 ms across 347,915 waits. Effective latency: 117 µs per wait.
 Wait: CXPACKET | Critical | CXPACKET Observed 2,238,553 ms across 14,203 waits.
 Spill to TempDb | Warning | Spill level 0, 1 thread
-Exchange Spill | Warning | 4 writes to TempDB. The parallel exchange operator ran out of memory buffers and spilled rows to disk. This typically means the memory grant was too small for the data volume flowing through this exchange. Operator time: 95,717ms (42% of statement).
+Exchange Spill | Warning | 4 writes to TempDB. The parallel exchange operator ran out of memory buffers and spilled rows to disk. This typically means the memory grant was too small for the data volume flowing through this exchange. Operator time: 95,717ms (42% of the 225,875ms waited).
 Spill to TempDb | Critical | Spill level 0, 4 threads
-Exchange Spill | Critical | 5,786,565 writes to TempDB. The parallel exchange operator ran out of memory buffers and spilled rows to disk. This typically means the memory grant was too small for the data volume flowing through this exchange. Operator time: 114,331ms (51% of statement).
+Exchange Spill | Critical | 5,786,565 writes to TempDB. The parallel exchange operator ran out of memory buffers and spilled rows to disk. This typically means the memory grant was too small for the data volume flowing through this exchange. Operator time: 114,331ms (51% of the 225,875ms waited).
 Spill to TempDb | Warning | Spill level 0, 1 thread
-Exchange Spill | Warning | 8,890 writes to TempDB. The parallel exchange operator ran out of memory buffers and spilled rows to disk. This typically means the memory grant was too small for the data volume flowing through this exchange. Operator time: 12,939ms (6% of statement).
+Exchange Spill | Warning | 8,890 writes to TempDB. The parallel exchange operator ran out of memory buffers and spilled rows to disk. This typically means the memory grant was too small for the data volume flowing through this exchange. Operator time: 12,939ms (6% of the 225,875ms waited).
 
 ### exchange_spill_plan.sqlplan
 Exchange Spill | Critical | 5,000,000 writes to TempDB. The parallel exchange operator ran out of memory buffers and spilled rows to disk. This typically means the memory grant was too small for the data volume flowing through this exchange. Operator time: 10,000ms (12% of statement).
@@ -176,7 +176,7 @@ Wait: SOS_SCHEDULER_YIELD | Info | SOS_SCHEDULER_YIELD Observed 83 ms across 1,2
 Row Estimate Mismatch | Critical | Estimated 8,820,150 vs Actual 5,723: 1541x overestimated. The overestimate may have caused the optimizer to make poor choices.
 Filter Operator | Warning | Filter operator discarding rows late in the plan.\n• 6,816,589 of 7,385,957 rows discarded (92%)\n• 4,184,508 logical reads below\n• 26,364ms elapsed below\nPredicate: [Expr1002]=(1)
 Row Estimate Mismatch | Warning | Estimated 8,820,150 vs Actual 569,368: 15x overestimated. The overestimate may have caused the optimizer to make poor choices.
-Sort Spill | Critical | Sort spill level 1, 8 threads. Granted: 10,815,552 KB, Used: 10,220,984 KB, Writes: 1,512,936, Reads: 1,512,936 Operator time: 24,938ms (93% of statement).
+Sort Spill | Critical | Sort spill level 1, 8 threads. Granted: 10,815,552 KB, Used: 10,220,984 KB, Writes: 1,512,936, Reads: 1,512,936 Operator time: 24,938ms (90% of the 27,819ms waited).
 
 ### mismatched_data_type_plan.sqlplan
 Wait: SOS_SCHEDULER_YIELD | Info | SOS_SCHEDULER_YIELD Observed 2 ms across 1,168 waits.
@@ -329,8 +329,8 @@ Row Estimate Mismatch | Critical | Estimated 1 vs Actual 21 over 27,026 executio
 Wait: SOS_SCHEDULER_YIELD | Info | SOS_SCHEDULER_YIELD Observed 199 ms across 37,744 waits.
 Wait: CXSYNC_PORT | Info | CXSYNC_PORT Observed 1 ms across 9 waits.
 Filter Operator | Warning | Filter operator discarding rows late in the plan.\n• 28,425,793 of 28,425,793 rows discarded (100%)\n• 133,228,207 logical reads below\n• 19,811ms elapsed below\nPredicate: [Expr1002]=(0)
-Nested Loops High Executions | Critical | Nested Loops inner side executed 11,091,349 times (DOP 8). Inner side total: 133,212,966 logical reads. Inner side time: 19,039ms (95% of statement). Consider whether a hash or merge join would be more appropriate for this row count.
-Expensive Operator | Critical | Index Seek took 17,805ms (89.2% of statement elapsed) but no specific rule identified a fix. Worth investigating: is the row volume necessary? Are upstream estimates driving this operator harder than it should be?
+Nested Loops High Executions | Critical | Nested Loops inner side executed 11,091,349 times (DOP 8). Inner side total: 133,212,966 logical reads. Inner side time: 19,039ms (94% of the 20,150ms waited). Consider whether a hash or merge join would be more appropriate for this row count.
+Expensive Operator | Critical | Index Seek took 17,805ms (88.4% of the 20,150ms waited) but no specific rule identified a fix. Worth investigating: is the row volume necessary? Are upstream estimates driving this operator harder than it should be?
 
 ### spill_plan.sqlplan
 Large Memory Grant | Critical | Query granted 10597 MB of memory. Largest consumers: Sort (Node 11, 7,385,957 actual input rows), Sort (Node 1, 5,829 actual input rows), Hash Match (Node 2, 5,829 actual build rows).
