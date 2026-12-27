@@ -110,12 +110,13 @@ public sealed class SettingsSaveIssue1050Tests : IDisposable
     [Fact]
     public void AFailedSaveLeavesTheTimeDisplayAsItIs()
     {
-        var was = TimeDisplayHelper.Current;
-        try
+        // The mode is set inside, because the controls that follow it belong to the UI thread.
+        WithWindow((window, _) =>
         {
-            TimeDisplayHelper.Current = TimeDisplayMode.Local;
-            WithWindow((window, _) =>
+            var was = TimeDisplayHelper.Current;
+            try
             {
+                TimeDisplayHelper.Current = TimeDisplayMode.Local;
                 var box = Section(window, 0).OfType<ComboBox>()
                     .Single(c => c.Items.OfType<ComboBoxItem>().Any(i => (string?)i.Tag == "Utc"));
                 box.SelectedItem = box.Items.OfType<ComboBoxItem>().Single(i => (string?)i.Tag == "Utc");
@@ -128,12 +129,12 @@ public sealed class SettingsSaveIssue1050Tests : IDisposable
                 Click(window, "SaveButton");
                 Assert.False(window.IsVisible);
                 Assert.Equal(TimeDisplayMode.Utc, TimeDisplayHelper.Current);
-            });
-        }
-        finally
-        {
-            TimeDisplayHelper.Current = was;
-        }
+            }
+            finally
+            {
+                TimeDisplayHelper.Current = was;
+            }
+        });
     }
 
     [Fact]
