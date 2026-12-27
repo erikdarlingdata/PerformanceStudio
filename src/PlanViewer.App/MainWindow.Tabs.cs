@@ -14,6 +14,7 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
@@ -678,14 +679,18 @@ public partial class MainWindow : Window
                    too. Not during shutdown, when the process is about to take everything with it
                    and the windows are being force-closed around a main window that is going away. */
                 if (!IsShuttingDown)
+                {
+                    // The text of the advice is still worth reading, so it stays open and says the plan is closed.
+                    if (c.FindLogicalAncestorOfType<Window>() is { } closing)
+                        Services.AdviceWindowHelper.MoveAdviceWindows(closing, this);
                     ReleaseTabContent(c);
+                }
 
                 if (c is QueryStoreHistoryControl hc)
                     hc.CancelFetch();
             },
             closeGuard: DetachedQueryCloseGuard,
-            /* Advice asked for in a detached session is owned by that window, and would close with it.
-               A detached window that is closed, not re-docked, still takes them with it. */
+            // Advice asked for in a detached window is owned by it, and would close with it.
             onRedocking: window => Services.AdviceWindowHelper.MoveAdviceWindows(window, this));
 
         RememberDetachedTabContent(detachedWindow, content);

@@ -210,13 +210,22 @@ public partial class QuerySessionControl : UserControl
     /// <summary>
     /// Names the database the two Execute items run in when the lookups below them read another one.
     /// Both start in the toolbar's database, and only a USE in the text they send moves them.
+    /// Names that differ only in case count as two, as they are on a case-sensitive server.
     /// </summary>
     private void NameTheDatabaseOfExecute(string sqlText, int offset, bool followUse, string? lookupDatabase)
     {
+        // No lookup to differ from, so the script is not read for a USE.
+        if (string.IsNullOrEmpty(lookupDatabase))
+        {
+            _executeFromCursorItem!.Header = ExecuteFromCursorText;
+            _executeCurrentBatchItem!.Header = ExecuteCurrentBatchText;
+            return;
+        }
+
         string Named(string text, string? database) =>
-            string.IsNullOrEmpty(lookupDatabase) || string.IsNullOrEmpty(database) || database == lookupDatabase
+            string.IsNullOrEmpty(database) || database == lookupDatabase
                 ? text
-                : $"{text} in [{database.Replace("_", "__")}]";
+                : $"{text} in {SchemaQueryService.QuoteName(database).Replace("_", "__")}";
 
         var batchStart = SqlBatchSplitter.GoLines(sqlText).LastOrDefault(go => go.End < offset).End;
         var used = followUse

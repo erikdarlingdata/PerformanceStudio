@@ -14,6 +14,7 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
@@ -81,18 +82,19 @@ public partial class MainWindow : Window
         {
             if (viewer.LoadedPlan == null)
             {
-                if (viewer.LastLoadError != null) ShowError(PlanViewerControl.NoAdviceText);
+                if (viewer.LastLoadError != null) ShowError(PlanViewerControl.NoAdviceText, WindowOf(viewer));
                 return;
             }
             var analysis = ResultMapper.Map(viewer.LoadedPlan, "file", viewer.Metadata, viewer.QueryText);
-            ShowAdviceWindow("Human Advice", TextFormatter.Format(analysis, System.Globalization.CultureInfo.CurrentCulture), analysis, viewer);
+            AdviceWindowHelper.Show(WindowOf(viewer), "Human Advice",
+                TextFormatter.Format(analysis, System.Globalization.CultureInfo.CurrentCulture), analysis, viewer);
         };
 
         Action showRobotAdvice = () =>
         {
             if (viewer.LoadedPlan == null)
             {
-                if (viewer.LastLoadError != null) ShowError(PlanViewerControl.NoAdviceText);
+                if (viewer.LastLoadError != null) ShowError(PlanViewerControl.NoAdviceText, WindowOf(viewer));
                 return;
             }
             var analysis = ResultMapper.Map(viewer.LoadedPlan, "file", viewer.Metadata, viewer.QueryText);
@@ -108,11 +110,11 @@ public partial class MainWindow : Window
                    depth ceiling and the same guard. */
                 ShowError(ex is JsonException
                     ? $"Could not build robot advice for this plan. {AnalysisJson.TooDeepMessage}"
-                    : $"Could not build robot advice for this plan: {ex.Message}");
+                    : $"Could not build robot advice for this plan: {ex.Message}", WindowOf(viewer));
                 return;
             }
 
-            ShowAdviceWindow("Robot Advice", json);
+            AdviceWindowHelper.Show(WindowOf(viewer), "Robot Advice", json);
         };
 
         humanBtn.Click += (_, _) => showHumanAdvice();
@@ -370,10 +372,8 @@ public partial class MainWindow : Window
             session.TriggerQueryStore();
     }
 
-    private void ShowAdviceWindow(string title, string content, AnalysisResult? analysis = null, PlanViewerControl? sourceViewer = null)
-    {
-        AdviceWindowHelper.Show(this, title, content, analysis, sourceViewer);
-    }
+    /// <summary>The window that holds a plan: this one, or the plan's own when it is detached.</summary>
+    private Window WindowOf(PlanViewerControl viewer) => viewer.FindLogicalAncestorOfType<Window>() ?? this;
 
     /// <param name="from">The plan of the tab Compare Plans was opened from, picked as Plan A.</param>
     internal void ShowCompareDialog(PlanViewerControl? from = null)

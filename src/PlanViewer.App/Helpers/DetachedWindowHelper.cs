@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Threading;
 using PlanViewer.App.Services;
@@ -36,6 +37,22 @@ internal static class DetachedWindowHelper
 		if (window.WindowState == WindowState.Minimized)
 			window.WindowState = WindowState.Normal;
 		window.Activate();
+	}
+
+	/// <summary>
+	/// Selects each tab that holds <paramref name="content"/> and brings its window forward. The
+	/// logical tree, because an unselected tab's content has no visual parent.
+	/// </summary>
+	public static void BringContentForward(Control content)
+	{
+		foreach (var tab in content.GetLogicalAncestors().OfType<TabItem>().Reverse().ToList())
+		{
+			if (tab.Parent is TabControl strip)
+				strip.SelectedItem = tab;
+		}
+
+		if (content.FindLogicalAncestorOfType<Window>() is { } window)
+			BringForward(window);
 	}
 
 	/// <summary>
