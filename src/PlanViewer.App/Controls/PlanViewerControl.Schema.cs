@@ -20,9 +20,13 @@ namespace PlanViewer.App.Controls;
 
 public partial class PlanViewerControl : UserControl
 {
+    /// <summary>The name of an operator's object in the schema scripts.</summary>
+    internal static TableName ScriptName(PlanNode node) =>
+        SchemaQueryService.TableNameFromPlan(node.DatabaseName, node.SchemaName, node.ObjectName!);
+
     private static bool IsTempObject(PlanNode node)
     {
-        var table = SchemaQueryService.TableNameFromPlan(node.SchemaName, node.ObjectName!).Name;
+        var table = ScriptName(node).Name;
 
         // #temp tables, ##global temp, @table variables (which have no schema)
         if (table.StartsWith('#') || PlanAnalyzer.IsTableVariable(node))
@@ -64,7 +68,7 @@ public partial class PlanViewerControl : UserControl
            with a quoted schema.table name and no database part. */
         var lookupName = SchemaQueryService.LookupNameFromPlan(node.SchemaName, objectName);
         var lookupDatabase = node.DatabaseName;
-        var scriptName = SchemaQueryService.TableNameFromPlan(node.SchemaName, objectName);
+        var scriptName = ScriptName(node);
 
         menu.Items.Add(new Separator());
 

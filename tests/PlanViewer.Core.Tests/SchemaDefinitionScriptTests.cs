@@ -452,6 +452,19 @@ public class SchemaDefinitionScriptTests
         Assert.Contains("CREATE TABLE " + expected, script);
     }
 
+    /// <summary>With no schema, the table would go to the default schema of whoever runs the script.</summary>
+    [Theory]
+    [InlineData(null, "CREATE TABLE [dbo].[t]")]
+    [InlineData("sales", "CREATE TABLE [sales].[dbo].[t]")]
+    public async Task ANameWithNoSchemaIsScriptedInTheSchemaItWasFoundIn(string? database, string expected)
+    {
+        var catalog = new FakeCatalog(Found("U"), TableSets(CatalogColumn("id")));
+
+        var script = await catalog.ScriptAsync(new TableName(database, null, "t"));
+
+        Assert.Contains(expected, script);
+    }
+
     [Fact]
     public async Task ASynonymForAnObjectThatIsNotThereSaysSo()
     {
@@ -541,6 +554,124 @@ public class SchemaDefinitionScriptTests
 
         Assert.Equal(renamed, script.StartsWith("-- The text below creates dbo.old, but the object is now dbo.t."));
         Assert.EndsWith(definition, script);
+    }
+
+    /// <summary>CREATE has to come first in its batch, so each SET ends its own.</summary>
+    [Theory]
+    [InlineData(true, false, "SET ANSI_NULLS ON;\nGO\nSET QUOTED_IDENTIFIER OFF;\nGO\n")]
+    [InlineData(false, true, "SET ANSI_NULLS OFF;\nGO\nSET QUOTED_IDENTIFIER ON;\nGO\n")]
+    public async Task AModuleIsScriptedWithTheSettingsStoredWithIt(bool ansiNulls, bool quotedIdentifier, string expected)
+    {
+        const string definition = "CREATE PROCEDURE dbo.old AS SELECT \"text\";";
+        var found = Found("P", definition);
+        found["uses_ansi_nulls"] = ansiNulls;
+        found["uses_quoted_identifier"] = quotedIdentifier;
+
+        var script = (await new FakeCatalog(found).ScriptAsync(T)).ReplaceLineEndings("\n");
+
+        Assert.StartsWith("-- The text below creates dbo.old", script);
+        Assert.EndsWith("\n" + expected + definition, script);
+
+        // The session keeps a setting that the script turns off, and a comment above the SET lines says so.
+        var comments = script[..script.IndexOf("SET ANSI_NULLS", StringComparison.Ordinal)];
+        Assert.Equal(!ansiNulls, comments.Contains("ANSI_NULLS OFF"));
+        Assert.Equal(!quotedIdentifier, comments.Contains("QUOTED_IDENTIFIER OFF"));
+    }
+
+    /// <summary>
+    /// A stored definition does not name its database. The comment that does is in a batch before the
+    /// CREATE, so SQL Server does not store it with the module.
+    /// </summary>
+    [Theory]
+    [InlineData("other\ndb", 1)]
+    [InlineData(null, 0)]
+    public async Task AModuleOfANamedDatabaseSaysWhichOneAboveTheSetLines(string? database, int lines)
+    {
+        const string definition = "CREATE VIEW dbo.t WITH SCHEMABINDING AS SELECT x FROM dbo.u;";
+        var found = Found("V", definition);
+        found["uses_ansi_nulls"] = true;
+        found["uses_quoted_identifier"] = true;
+        var catalog = new FakeCatalog(found, Rows(), Rows());
+
+        var script = (await catalog.ScriptAsync(T with { Database = database })).ReplaceLineEndings("\n");
+
+        var comments = script[..script.IndexOf("SET ANSI_NULLS", StringComparison.Ordinal)];
+        Assert.Equal(lines, comments.Split('\n').Count(l => l.StartsWith("--") && l.Contains("other db")));
+        Assert.EndsWith("GO\n" + definition, script);
+    }
+
+    /* An alias type gets the default collation of its database, also after that default was changed,
+       and COLLATE on such a column is error 452 (SQL Server 2016 and 2022). */
+    [Theory]
+    [InlineData("SQL_Latin1_General_CP1_CS_AS", false, true)]
+    [InlineData("SQL_Latin1_General_CP1_CS_AS", true, true)]
+    [InlineData("Latin1_General_BIN2", false, false)]
+    [InlineData("Latin1_General_BIN2", true, false)]
+    [InlineData(null, false, false)]
+    public void ATextColumnWithTheDefaultCollationGetsACommentThatNamesIt(string? collation, bool aliasType, bool named)
+    {
+        const string database = "SQL_Latin1_General_CP1_CS_AS";
+        TableColumn Text(string name) => new()
+        {
+            Name = name, TypeName = "varchar", TypeSchema = "dbo", MaxLength = 10, IsUserType = aliasType, Collation = collation
+        };
+
+        var script = Script(new TableDefinition { DatabaseCollation = database, Columns = [Text("a"), Text("b")] });
+
+        // One comment, however many columns there are.
+        Assert.Equal(named ? 1 : 0, script.Split('\n').Count(l => l.StartsWith("--") && l.Contains(database)));
+        Assert.DoesNotContain("COLLATE " + database, script);
+
+        // An alias type cannot be written with the collation that this column has.
+        var lost = aliasType && !named;
+        Assert.Equal(lost ? 2 : 0, script.Split('\n').Count(l => l.StartsWith("-- Not scripted: ") && l.Contains("Latin1_General_BIN2")));
+        Assert.Equal(!aliasType && collation == "Latin1_General_BIN2", script.Contains("] varchar(10) COLLATE Latin1_General_BIN2"));
+    }
+
+    /// <summary>
+    /// UPPER([a]) has the collation of a, wherever it is made. So the line that says a column gets the
+    /// default of its new database is not written for a computed column.
+    /// </summary>
+    [Theory]
+    [InlineData("SQL_Latin1_General_CP1_CS_AS", true)]
+    [InlineData("Latin1_General_BIN2", false)]
+    public void AComputedTextColumnGetsItsOwnCollationComment(string collation, bool named)
+    {
+        const string database = "SQL_Latin1_General_CP1_CS_AS";
+
+        var script = Script(new TableDefinition
+        {
+            DatabaseCollation = database,
+            Columns = [new() { Name = "u", TypeName = "varchar", MaxLength = 10, IsComputed = true, ComputedDefinition = "(upper([a]))", Collation = collation }]
+        });
+
+        Assert.Equal(named, script.Contains(database));
+        Assert.Equal(named, script.Contains("-- A computed text column"));
+        Assert.DoesNotContain("written without COLLATE", script);
+        Assert.DoesNotContain("Not scripted", script);
+    }
+
+    /* Each script was run on SQL Server 2022, which gave back the same state in sys.edge_constraints. */
+    [Theory]
+    [InlineData(false, false, false, null)]
+    [InlineData(false, true, false, "WITH NOCHECK\nADD CONSTRAINT [ec] CONNECTION ([dbo].[a] TO [dbo].[b]) ON DELETE CASCADE;")]
+    [InlineData(true, true, false, "WITH NOCHECK\nADD CONSTRAINT [ec] CONNECTION ([dbo].[a] TO [dbo].[b]) ON DELETE CASCADE;")]
+    [InlineData(false, true, true, "WITH NOCHECK\nADD CONNECTION ([dbo].[a] TO [dbo].[b]) ON DELETE CASCADE;")]
+    [InlineData(true, true, true, "WITH NOCHECK\nADD CONSTRAINT [ec] CONNECTION ([dbo].[a] TO [dbo].[b]) ON DELETE CASCADE;")]
+    public void AnEdgeConstraintKeepsItsState(bool disabled, bool notTrusted, bool systemNamed, string? added)
+    {
+        var script = Script(new TableDefinition
+        {
+            IsEdge = true,
+            EdgeConstraints = [new EdgeConstraint("ec", systemNamed,
+                [(new TableName(null, "dbo", "a"), new TableName(null, "dbo", "b"))], "CASCADE", disabled, notTrusted)]
+        });
+
+        var create = script[..script.IndexOf("AS EDGE;", StringComparison.Ordinal)];
+        Assert.Equal(added == null, create.Contains("CONNECTION ("));
+        if (added != null)
+            Assert.Contains("ALTER TABLE [dbo].[t] " + added, script);
+        Assert.Equal(disabled, script.Contains("ALTER TABLE [dbo].[t] NOCHECK CONSTRAINT [ec];"));
     }
 
     [Fact]

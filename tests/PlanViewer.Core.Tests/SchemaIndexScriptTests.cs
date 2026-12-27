@@ -149,13 +149,25 @@ public class SchemaIndexScriptTests
         Assert.DoesNotContain("another server", script);
     }
 
-    /// <summary>Whether the object is there is asked only when no index came back.</summary>
+    /// <summary>With no schema, the script would go to the default schema of whoever runs it.</summary>
     [Fact]
-    public async Task IndexesThatAreFoundCostNoExtraRead()
+    public async Task ANameWithNoSchemaGetsTheSchemaItsIndexesWereReadFrom()
+    {
+        var script = await Script(new FakeSqlServer("16.00.4000"), new TableName(null, null, "t"));
+
+        Assert.Contains("ON [dbo].[t]", script);
+        Assert.DoesNotContain("ON [t]", script);
+    }
+
+    /// <summary>Whether the object is there is asked only when no index came back.</summary>
+    [Theory]
+    [InlineData("dbo")]
+    [InlineData(null)]
+    public async Task IndexesThatAreFoundCostNoExtraRead(string? schema)
     {
         var server = new FakeSqlServer("16.00.4000");
 
-        Assert.Contains("CREATE NONCLUSTERED INDEX [IX_T_A]", await Script(server, Table));
+        Assert.Contains("CREATE NONCLUSTERED INDEX [IX_T_A]", await Script(server, Table with { Schema = schema }));
         // The one that says which columns there are, and the indexes.
         Assert.Equal(2, server.Queries.Count);
     }

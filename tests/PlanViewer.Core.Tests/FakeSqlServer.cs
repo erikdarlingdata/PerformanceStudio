@@ -129,7 +129,7 @@ internal sealed class FakeSqlServer(string version) : DbConnection
 
         /* The object's own row, which names the columns the feature query names too. */
         if (query.Contains("object_type = RTRIM(o.type)"))
-            return new DataTableReader(Named(("database_name", "db"), ("object_type", ObjectType),
+            return new DataTableReader(Named(("database_name", "db"), ("object_type", ObjectType), ("schema_name", "dbo"),
                 ("synonym_base", ObjectType == "SN" ? "[base]" : null)));
 
         if (query.Contains("PARSENAME(sn.base_object_name") && SynonymDropped)
@@ -165,7 +165,7 @@ internal sealed class FakeSqlServer(string version) : DbConnection
         {
             object? has = NewerIndexColumns ? 1 : null;
             results.Add(Named(("has_sequential_key", has), ("has_store_order", has), ("has_xml_compression", has), ("has_compression_delay", has),
-                ("has_graph", has)));
+                ("has_graph", has), ("schema_name", ObjectType == null ? null : "dbo")));
         }
         if (query.Contains("FROM sys.indexes AS i") && NoIndexes)
             results.AddRange([Rows(["index_name"]), Rows(["index_id"]), Rows(["index_id"])]);
@@ -189,7 +189,7 @@ internal sealed class FakeSqlServer(string version) : DbConnection
         return Named(
             ("index_name", "IX_T_A"), ("index_type", "NONCLUSTERED"), ("is_unique", false),
             ("is_primary_key", false), ("key_columns", "[A]"), ("include_columns", ""),
-            ("row_count", 1000L), ("size_mb", 1.5), ("user_seeks", Usage(5)), ("user_scans", Usage(6)),
+            ("row_count", 10L), ("table_row_count", 1000L), ("size_mb", 1.5), ("user_seeks", Usage(5)), ("user_scans", Usage(6)),
             ("user_lookups", Usage(7)), ("user_updates", Usage(8)), ("fill_factor", 0), ("is_padded", false),
             ("allow_row_locks", true), ("allow_page_locks", true), ("is_disabled", false), ("index_id", 2),
             ("ignore_dup_key", true), ("no_recompute", true), ("is_incremental", true), ("sequential_key", true),
