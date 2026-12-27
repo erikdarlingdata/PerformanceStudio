@@ -324,6 +324,29 @@ public static class ParameterSubstitution
     }
 
     /// <summary>
+    /// Whether every BEGIN and CASE of a batch has its END, and no END or ELSE stands without its own. The END
+    /// that closes the last block of a batch belongs to no statement, so a plan does not hold it.
+    /// </summary>
+    internal static bool BlocksClose(string batch)
+    {
+        var tokens = Tokenize(batch);
+        var first = tokens.FindIndex(t => t.Text != ";");
+        if (first >= 0 && tokens[first].Is("ELSE"))
+            return false;
+
+        var open = 0;
+        for (var t = 0; t < tokens.Count; t++)
+        {
+            if (tokens[t].Is("CASE") || IsBlockWord(tokens, t, "BEGIN"))
+                open++;
+            else if (IsBlockWord(tokens, t, "END") && --open < 0)
+                return false;
+        }
+
+        return open == 0;
+    }
+
+    /// <summary>
     /// Whether the statement holds something that reads a string's declared length: ISNULL, UNION, UNPIVOT, or
     /// SELECT ... INTO, which gives it to the new column. The INTO of any other statement does not.
     /// </summary>

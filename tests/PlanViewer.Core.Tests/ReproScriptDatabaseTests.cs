@@ -114,7 +114,8 @@ public class ReproScriptDatabaseTests
     [Fact]
     public void TheGetActualPlanConfirmationNamesTheDatabase()
     {
-        Assert.Equal("srv, database [Sales]", MainWindow.GetActualPlanTarget("srv", "Sales", "Sales"));
-        Assert.Contains("came from database [Sales]", MainWindow.GetActualPlanTarget("srv", "master", "Sales"));
+        var sales = new PlanDatabaseChoice("Sales", IsKnown: true, null);
+        Assert.Equal("srv, database [Sales]", MainWindow.GetActualPlanTarget("srv", "Sales", sales));
+        Assert.Contains("came from database [Sales]", MainWindow.GetActualPlanTarget("srv", "master", sales));
     }
 }

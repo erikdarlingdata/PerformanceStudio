@@ -208,6 +208,7 @@ public static partial class ShowPlanParser
                 }
                 if (batch.Statements.Count > 0)
                     plan.Batches.Add(batch);
+                plan.BatchTexts.Add(StatementTexts(batchEl.Elements(Ns + "Statements"), cancellationToken));
             }
 
             // Fallback: some plan XML has StmtSimple directly under QueryPlan.
@@ -225,6 +226,8 @@ public static partial class ShowPlanParser
                 }
                 if (batch.Statements.Count > 0)
                     plan.Batches.Add(batch);
+                if (plan.BatchTexts.Count == 0)
+                    plan.BatchTexts.Add(OutermostStatements(root).Select(ToText).ToList());
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -279,6 +282,79 @@ public static partial class ShowPlanParser
             node = node?.NextNode;
         }
     }
+
+    /// <summary>
+    /// The text of each statement of a batch in document order, those inside IF, ELSE and WHILE
+    /// included. The bodies of the procedures and functions it calls are not the batch's text. A loop
+    /// with its own stack, as <see cref="ParsePending"/> is.
+    /// </summary>
+    private static List<PlanStatementText> StatementTexts(
+        IEnumerable<XElement> statementsElements, CancellationToken cancellationToken)
+    {
+        var texts = new List<PlanStatementText>();
+        var pending = new Stack<XElement>(statementsElements.Reverse());
+        while (pending.TryPop(out var element))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var name = element.Name.LocalName;
+            if (name is not ("Statements" or "Then" or "Else"))
+                texts.Add(ToText(element));
+            if (name is not ("Statements" or "Then" or "Else" or "StmtCond"))
+                continue;
+
+            foreach (var child in element.Elements().Reverse())
+            {
+                if (name == "Statements" || child.Name.LocalName is "Statements" or "Then" or "Else")
+                    pending.Push(child);
+            }
+        }
+        return texts;
+    }
+
+    internal static PlanStatementText ToText(XElement statement)
+    {
+        // Its own plans: not those of its branches or of a module it calls.
+        var plans = statement.Elements()
+            .SelectMany(e => e.Name == Ns + "QueryPlan" ? [e]
+                : e.Name == Ns + "Condition" || e.Name == Ns + "CursorPlan" ? e.Descendants(Ns + "QueryPlan")
+                : Enumerable.Empty<XElement>())
+            .ToList();
+        var parameters = plans.Elements(Ns + "ParameterList").Elements(Ns + "ColumnReference")
+            .Select(p => new PlanParameter
+            {
+                Name = p.Attribute("Column")?.Value ?? "",
+                DataType = p.Attribute("ParameterDataType")?.Value ?? "",
+                CompiledValue = p.Attribute("ParameterCompiledValue")?.Value,
+                RuntimeValue = p.Attribute("ParameterRuntimeValue")?.Value
+            })
+            .Where(p => p.Name.Length > 0 && p.DataType.Length > 0)
+            .ToList();
+        var holdsBranches = statement.Name.LocalName == "StmtCond";
+        var text = statement.Attribute("StatementText")?.Value ?? "";
+        /* Only a database with Query Store writes the type. Without it, the names tell. */
+        var type = statement.Attribute("StatementParameterizationType")?.Value is { } written
+            ? (int)ParseDouble(written)
+            : parameters.Count > 0 && parameters.TrueForAll(p => HasServerMadeName(p.Name) && text.Contains(p.Name, StringComparison.Ordinal))
+                ? 2 : 0;
+        return new PlanStatementText(
+            text,
+            Number("StatementCompId"),
+            holdsBranches || statement.Attribute("StatementType")?.Value.StartsWith("COND", StringComparison.Ordinal) == true,
+            holdsBranches,
+            type,
+            plans.Exists(p => p.Element(Ns + "QueryTimeStats") != null || p.Descendants(Ns + "RunTimeInformation").Any()),
+            parameters,
+            Number("StatementId"),
+            statement.Attribute("ParentObjectId")?.Value,
+            statement.Attribute("StatementType")?.Value ?? "");
+
+        int Number(string attribute) =>
+            int.TryParse(statement.Attribute(attribute)?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var id) ? id : 0;
+    }
+
+    /// <summary>Whether a name is one that the server gives a literal it made a parameter of: @0, @1 and so on.</summary>
+    internal static bool HasServerMadeName(string name) =>
+        name.Length > 1 && name[0] == '@' && name.AsSpan(1).IndexOfAnyExceptInRange('0', '9') < 0;
 
     /* One statement still to read: its element, how deep it is, and the list it goes into. */
     private readonly record struct PendingStatement(XElement Element, int Depth, List<PlanStatement> Into);
