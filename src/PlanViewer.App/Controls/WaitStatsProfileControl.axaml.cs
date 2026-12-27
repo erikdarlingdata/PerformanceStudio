@@ -27,6 +27,37 @@ public partial class WaitStatsProfileControl : UserControl
 
     public bool IsCollapsed => _isCollapsed;
 
+    /// <summary>Whether the last click was in the ribbon, not in the bar. The highlight follows it.</summary>
+    private bool _clickedInRibbon;
+
+    /// <summary>Whether the last double click was in the ribbon. The sort follows it.</summary>
+    private bool _doubleClickedInRibbon;
+
+    /// <summary>
+    /// The categories named by the chart last clicked, so that its "Others" is every category but
+    /// these. Empty while that chart has no data.
+    /// </summary>
+    internal IReadOnlyList<string> HighlightNames => NamesOf(_clickedInRibbon);
+
+    /// <summary>The same for the chart last double-clicked.</summary>
+    internal IReadOnlyList<string> SortNames => NamesOf(_doubleClickedInRibbon);
+
+    private IReadOnlyList<string> NamesOf(bool ribbon) => ribbon
+        ? GlobalRibbon.TopCategories
+        : _currentProfile?.Segments.Where(s => s.IsNamed).Select(s => s.Category).ToList() ?? [];
+
+    private void OnCategoryClicked(bool ribbon, string category)
+    {
+        _clickedInRibbon = ribbon;
+        CategoryClicked?.Invoke(this, category);
+    }
+
+    private void OnCategoryDoubleClicked(bool ribbon, string category)
+    {
+        _clickedInRibbon = _doubleClickedInRibbon = ribbon;
+        CategoryDoubleClicked?.Invoke(this, category);
+    }
+
     /// <summary>
     /// The offset holder of the connection whose data this profile shows, handed on to the ribbon
     /// that draws the times (E5). Assigned by the owning grid right after InitializeComponent.
@@ -50,10 +81,10 @@ public partial class WaitStatsProfileControl : UserControl
     public WaitStatsProfileControl()
     {
         InitializeComponent();
-        GlobalBar.CategoryClicked += (_, cat) => CategoryClicked?.Invoke(this, cat);
-        GlobalBar.CategoryDoubleClicked += (_, cat) => CategoryDoubleClicked?.Invoke(this, cat);
-        GlobalRibbon.CategoryClicked += (_, cat) => CategoryClicked?.Invoke(this, cat);
-        GlobalRibbon.CategoryDoubleClicked += (_, cat) => CategoryDoubleClicked?.Invoke(this, cat);
+        GlobalBar.CategoryClicked += (_, cat) => OnCategoryClicked(ribbon: false, cat);
+        GlobalBar.CategoryDoubleClicked += (_, cat) => OnCategoryDoubleClicked(ribbon: false, cat);
+        GlobalRibbon.CategoryClicked += (_, cat) => OnCategoryClicked(ribbon: true, cat);
+        GlobalRibbon.CategoryDoubleClicked += (_, cat) => OnCategoryDoubleClicked(ribbon: true, cat);
     }
 
     public void SetBarProfile(WaitProfile? profile)
@@ -62,9 +93,10 @@ public partial class WaitStatsProfileControl : UserControl
         GlobalBar.SetProfile(profile);
     }
 
-    public void SetRibbonData(List<WaitCategoryTimeSlice> data)
+    public void SetRibbonData(List<WaitCategoryTimeSlice> data,
+        IReadOnlyList<(DateTime Start, TimeSpan Length)>? buckets = null, (DateTime Start, DateTime End)? covered = null)
     {
-        GlobalRibbon.SetData(data);
+        GlobalRibbon.SetData(data, buckets, covered);
     }
 
     /// <summary>Redraws the ribbon with the data it has, after the time display mode changes.</summary>

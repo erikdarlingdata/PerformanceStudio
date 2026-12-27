@@ -132,8 +132,11 @@ internal static class SettingsFileStore
         }
     }
 
-    /// <summary>How long a save waits for another copy's save to finish. Only tests set it.</summary>
-    internal static TimeSpan LockWait { get; set; } = TimeSpan.FromMilliseconds(500);
+    /// <summary>
+    /// How long a save waits for another copy's save to finish. The lock is held only for a file
+    /// read and a file write, and a save can run on the UI thread. Only tests set it.
+    /// </summary>
+    internal static TimeSpan LockWait { get; set; } = TimeSpan.FromSeconds(2);
 
     /// <summary>Called on a save's own thread when it first finds the lock held. Only tests set it.</summary>
     internal static Action? LockRefused { get; set; }
@@ -141,13 +144,17 @@ internal static class SettingsFileStore
     /// <summary>
     /// Takes a store's save lock: <paramref name="lockPath"/> open with no sharing, which is an
     /// flock off Windows. The system closes the handle of a process that dies, so a crash does
-    /// not keep the lock. Null when it cannot be had; the save then goes ahead without it. Only a
-    /// plain IOException, which is what a held file gives, is tried again for up to
-    /// <see cref="LockWait"/>. A missing folder or drive, or a path too long, is one of its
-    /// subclasses and stays as it is however long the wait.
+    /// not keep the lock. A file another copy holds is tried again for up to
+    /// <see cref="LockWait"/>, and then the save must not go ahead: it would write over what the
+    /// other copy is saving. Null when no lock can be had here at all (a lock file the user may
+    /// not open, a file system that refuses it); no wait changes that, and the save goes ahead
+    /// without it.
     /// </summary>
-    internal static FileStream? TryLockForSave(string lockPath, string logSource)
+    /// <param name="wait">How long to try, when that is not <see cref="LockWait"/>.</param>
+    /// <exception cref="IOException">Another copy still held the lock after the wait.</exception>
+    internal static FileStream? TryLockForSave(string lockPath, string logSource, TimeSpan? wait = null)
     {
+        var longest = wait ?? LockWait;
         var waited = Stopwatch.StartNew();
         var refused = false;
         while (true)
@@ -156,8 +163,14 @@ internal static class SettingsFileStore
             {
                 return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             }
-            catch (IOException ex) when (ex.GetType() == typeof(IOException) && waited.Elapsed < LockWait)
+            catch (IOException ex) when (IsHeld(ex))
             {
+                if (waited.Elapsed >= longest)
+                {
+                    throw new IOException("Another copy of Performance Studio is saving. Try again. " +
+                        $"The lock file is {lockPath}.", ex);
+                }
+
                 if (!refused)
                     LockRefused?.Invoke();
                 refused = true;
@@ -172,10 +185,24 @@ internal static class SettingsFileStore
     }
 
     /// <summary>
+    /// Whether opening a file failed because another handle has it: a sharing or lock violation
+    /// on Windows, EWOULDBLOCK from flock elsewhere (11 on Linux, 35 on macOS).
+    /// </summary>
+    private static bool IsHeld(IOException ex) => OperatingSystem.IsWindows()
+        ? ex.HResult is unchecked((int)0x80070020) or unchecked((int)0x80070021)
+        : ex.HResult is 11 or 35;
+
+    /// <summary>
     /// An IOException naming <paramref name="path"/>, for the stores whose save methods must
     /// refuse to write instead of silently skipping (ConnectionStore.Save, SettingsFile.Update) —
     /// their callers need to hear why the save did not happen rather than have it swallowed.
     /// </summary>
     internal static IOException UnreadableSaveRefused(string path) => new(
-        $"Not saving {path}: it could not be read on the last load, so its on-disk content might not match what is about to be written. Try again once the file is readable.");
+        $"{path} could not be read, so nothing was written to it. Try again once the file is readable.");
+
+    /// <summary>What to show for a save that failed: what was not saved, the file once, and why.</summary>
+    internal static string NotSaved(string what, string path, Exception ex) =>
+        ex.Message.Contains(path, StringComparison.Ordinal)
+            ? $"{what} were not saved. {ex.Message}"
+            : $"{what} were not saved to {path}. {ex.Message}";
 }

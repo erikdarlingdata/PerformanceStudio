@@ -391,6 +391,7 @@
                             <local:WaitProfileBarControl Height="14" Margin="2,1"
                                                          Profile="{Binding WaitProfile}"
                                                          HighlightCategory="{Binding WaitHighlightCategory}"
+                                                         ChartCategories="{Binding WaitChartCategories}"
                                                          PercentMode="{Binding WaitPercentMode}"
                                                          MaxGrandTotalRatio="{Binding WaitMaxGrandTotal}"/>
                         </DataTemplate>

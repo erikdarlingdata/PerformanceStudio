@@ -100,10 +100,10 @@ public partial class QueryStoreGridControl : UserControl
     /// <summary>The flag says whether the plans behind the groups are asked for.</summary>
     internal Func<string, bool, CancellationToken, System.Threading.Tasks.Task<QueryStoreGroupedResult>>? GroupedFetcher { get; set; }
     internal Func<string, CancellationToken, System.Threading.Tasks.Task<List<QueryStoreTimeSlice>>>? TimeSliceFetcher { get; set; }
-    internal Func<string, CancellationToken, System.Threading.Tasks.Task<List<WaitCategoryTotal>>>? GlobalWaitsFetcher { get; set; }
-    internal Func<IReadOnlyList<long>, IDictionary<long, double>?, CancellationToken,
+    internal Func<string, string[]?, CancellationToken, System.Threading.Tasks.Task<List<WaitCategoryTotal>>>? GlobalWaitsFetcher { get; set; }
+    internal Func<IReadOnlyList<long>, IDictionary<long, double>?, string[]?, CancellationToken,
         System.Threading.Tasks.Task<List<(long PlanId, WaitCategoryTotal Wait)>>>? PlanWaitsFetcher { get; set; }
-    internal Func<string, CancellationToken, System.Threading.Tasks.Task<List<WaitCategoryTimeSlice>>>? RibbonFetcher { get; set; }
+    internal Func<string, string[]?, CancellationToken, System.Threading.Tasks.Task<List<WaitCategoryTimeSlice>>>? RibbonFetcher { get; set; }
 
     /// <summary>What Top N stands for, also while its box is empty or holds a text it refuses.</summary>
     private int _topN;
@@ -703,6 +703,15 @@ public class QueryStoreRow : INotifyPropertyChanged
         set { _waitHighlightCategory = value; OnPropertyChanged(); }
     }
 
+    private IReadOnlyList<string>? _waitChartCategories;
+
+    /// <summary>The categories the chart names, which say what its "Others" is.</summary>
+    public IReadOnlyList<string>? WaitChartCategories
+    {
+        get => _waitChartCategories;
+        set { _waitChartCategories = value; OnPropertyChanged(); }
+    }
+
     private bool _waitPercentMode;
     private double _waitMaxGrandTotal = 1.0;
 
@@ -737,8 +746,26 @@ public class QueryStoreRow : INotifyPropertyChanged
     public string QueryPlanHash => Plan.QueryPlanHash;
     public string ModuleName => Plan.ModuleName;
 
+    /// <summary>
+    /// On a query hash's group row whose totals cover more than one module, or a module and ad hoc
+    /// queries, the names known. <see cref="ModuleName"/> then says how many. Null on every other row.
+    /// </summary>
+    public IReadOnlyList<string>? CoveredModules { get; init; }
+
+    /// <summary>The Module cell's tooltip on such a row: one line for each module.</summary>
+    internal string? CoveredModulesTip { get; init; }
+
+    /// <summary>On such a row, the one name its Module cell gives. Null when it only counts.</summary>
+    internal string? ModuleNamed { get; init; }
+
+    /// <summary>What Copy Module copies. Empty when the row names no module.</summary>
+    internal string ModuleToCopy => CoveredModules is null ? ModuleName : ModuleNamed ?? "";
+
+    /// <summary>The names a Module filter reads.</summary>
+    internal IReadOnlyList<string> ModulesToFilter => CoveredModules ?? [ModuleName];
+
     /// <summary>The Module cell's tooltip: none for a row that is in no module.</summary>
-    public string? ModuleTip => string.IsNullOrEmpty(ModuleName) ? null : ModuleName;
+    public string? ModuleTip => CoveredModulesTip ?? (string.IsNullOrEmpty(ModuleName) ? null : ModuleName);
     public string ExecutionTypeDesc => Plan.ExecutionTypeDesc;
 
     public string ExecsDisplay => Plan.CountExecutions.ToString("N0");

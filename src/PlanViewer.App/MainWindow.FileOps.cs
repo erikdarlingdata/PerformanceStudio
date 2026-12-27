@@ -483,8 +483,8 @@ public partial class MainWindow : Window
             {
                 if (open.Tab != null)
                     MainTabControl.SelectedItem = open.Tab;
-                else
-                    open.Window?.Activate();
+                else if (open.Window != null)
+                    Helpers.DetachedWindowHelper.BringForward(open.Window);
                 RefreshFromDisk(open.Session);
                 return null;
             }
@@ -796,7 +796,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            /* Reopening a plan that is already open selects its tab instead of stacking a
+            /* Reopening a plan that is already open shows its tab, or its own window, instead of stacking a
                duplicate: three tabs all named another-parallel-spill.sqlplan cannot be told
                apart, and the strip starts wrapping rows for no new information. Session
                restore comes through here too, so a restore list that accumulated duplicates
@@ -811,6 +811,19 @@ public partial class MainWindow : Window
                     && SamePath(openPath, fullPath))
                 {
                     MainTabControl.SelectedItem = existing;
+                    ReloadPlanIfChanged(open, filePath);
+                    TrackRecentPlan(filePath);
+                    return null;
+                }
+            }
+
+            foreach (var dock in _detachedTabContents.OfType<DockPanel>())
+            {
+                if (dock.Children.OfType<PlanViewerControl>().FirstOrDefault() is { SourceFilePath: { } openPath } open
+                    && SamePath(openPath, fullPath)
+                    && TopLevel.GetTopLevel(dock) is Window window)
+                {
+                    Helpers.DetachedWindowHelper.BringForward(window);
                     ReloadPlanIfChanged(open, filePath);
                     TrackRecentPlan(filePath);
                     return null;
@@ -901,11 +914,14 @@ public partial class MainWindow : Window
         }
 
         var fileName = Path.GetFileName(filePath);
-        if (string.Equals(xml, viewer.RawXml, StringComparison.Ordinal) || !ValidatePlanXml(xml, fileName))
+        if (string.Equals(xml, viewer.RawXml, StringComparison.Ordinal) || !ValidatePlanXml(xml, fileName, TopLevel.GetTopLevel(viewer) as Window))
             return;
 
         viewer.Clear();
         viewer.LoadPlan(xml, fileName);
+
+        /* Whether the plan loads can change here, and the tabs did not, so nothing else counts again. */
+        RefreshComparePlanAvailability();
     }
 
     /// <summary>
@@ -941,7 +957,8 @@ public partial class MainWindow : Window
         AddPastedPlanTab(xml);
     }
 
-    private bool ValidatePlanXml(string xml, string label)
+    /// <param name="owner">The window of the plan the XML is for, when that is not this one.</param>
+    private bool ValidatePlanXml(string xml, string label, Window? owner = null)
     {
         try
         {
@@ -950,14 +967,14 @@ public partial class MainWindow : Window
             if (doc.Root?.Name.LocalName != "ShowPlanXML" &&
                 doc.Descendants(ns + "ShowPlanXML").FirstOrDefault() == null)
             {
-                ShowError($"{label}: XML is valid but does not appear to be a SQL Server execution plan.\n\nExpected root element: ShowPlanXML");
+                ShowError($"{label}: XML is valid but does not appear to be a SQL Server execution plan.\n\nExpected root element: ShowPlanXML", owner);
                 return false;
             }
             return true;
         }
         catch (System.Xml.XmlException ex)
         {
-            ShowError($"{label}: The XML is not valid.\n\n{ex.Message}");
+            ShowError($"{label}: The XML is not valid.\n\n{ex.Message}", owner);
             return false;
         }
     }
@@ -1041,7 +1058,8 @@ public partial class MainWindow : Window
     /// debounce, the final write in <see cref="OnClosed"/>, and the update restart — so the
     /// one guard covers all three.</para>
     /// </summary>
-    private void SaveOpenPlans()
+    /// <param name="atExit">No later save follows, so this one waits longer for another copy's.</param>
+    private void SaveOpenPlans(bool atExit = false)
     {
         if (SingleInstance.IsSecondaryInstance)
             return;
@@ -1050,7 +1068,10 @@ public partial class MainWindow : Window
         _appSettings.OpenTabs.AddRange(CollectOpenTabEntries());
         _appSettings.OpenTabNames = CollectOpenTabNames();
 
-        AppSettingsService.Save(_appSettings);
+        if (atExit)
+            AppSettingsService.SaveAtExit(_appSettings);
+        else
+            AppSettingsService.Save(_appSettings);
     }
 
     // ── Continuous session persistence (#490) ─────────────────────────────
@@ -1172,7 +1193,7 @@ public partial class MainWindow : Window
         FlushScratchBuffers();
         // Before the list, which names a pasted plan only once its file is written.
         PastedPlanStore.Flush();
-        SaveOpenPlans();
+        SaveOpenPlans(atExit: true);
     }
 
     /// <summary>

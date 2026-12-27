@@ -86,7 +86,8 @@ public partial class QuerySessionControl : UserControl
 
         var needsDatabaseFacts = snapshot != null
             && origin?.Database != null
-            && !string.Equals(snapshot.Database?.Name, origin.Database, StringComparison.OrdinalIgnoreCase);
+            // Exactly: a case-sensitive server can hold both Sales and sales.
+            && snapshot.Database?.Name != origin.Database;
         if (needsDatabaseFacts)
             snapshot!.Database = null;
 
@@ -413,6 +414,10 @@ public partial class QuerySessionControl : UserControl
             CloseDocument(tab);
     }
 
+    /* A plan, or a capture that is running or ended without one: the tabs that have this menu. */
+    private bool IsPlanTab(TabItem tab) =>
+        tab.Content is PlanViewerControl || _tabRuns.TryGetValue(tab, out _);
+
     private void PlanTabContextMenu_Click(object? sender, RoutedEventArgs e)
     {
         if (sender is not MenuItem item) return;
@@ -434,7 +439,7 @@ public partial class QuerySessionControl : UserControl
                 {
                     // Keep the selected tab; the editor is not this menu's to close
                     var others = DocumentTabs
-                        .Where(t => t != keepTab && t.Content is PlanViewerControl)
+                        .Where(t => t != keepTab && IsPlanTab(t))
                         .ToList();
                     foreach (var t in others)
                         CloseDocument(t);
@@ -444,7 +449,7 @@ public partial class QuerySessionControl : UserControl
 
             case "Close All Tabs":
                 var planTabs = DocumentTabs
-                    .Where(t => t.Content is PlanViewerControl)
+                    .Where(IsPlanTab)
                     .ToList();
                 foreach (var t in planTabs)
                     CloseDocument(t);
@@ -495,7 +500,7 @@ public partial class QuerySessionControl : UserControl
         int planCount = 0;
         foreach (var t in DocumentTabs)
         {
-            if (t.Content is PlanViewerControl v && v.CurrentPlan != null)
+            if (t.Content is PlanViewerControl v && v.LoadedPlan != null)
                 planCount++;
         }
         return planCount;
@@ -675,7 +680,8 @@ public partial class QuerySessionControl : UserControl
         GetActualPlanButton.IsEnabled = hasPlanTab && hasConnection;
 
         // Advice buttons also depend on a plan being selected
-        HumanAdviceButton.IsEnabled = hasPlanTab;
-        RobotAdviceButton.IsEnabled = hasPlanTab;
+        var hasAdvice = viewer?.LoadedPlan != null;
+        HumanAdviceButton.IsEnabled = hasAdvice;
+        RobotAdviceButton.IsEnabled = hasAdvice;
     }
 }

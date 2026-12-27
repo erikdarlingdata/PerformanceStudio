@@ -15,8 +15,9 @@ namespace PlanViewer.Core.Tests;
 /// </summary>
 public class ParameterSubstitutionTests
 {
+    /// <summary>An int for an integer or NULL. Any other value has no type here, so it is written as it is.</summary>
     private static PlanParameter Param(string name, string? compiled, string? runtime = null) =>
-        new() { Name = name, DataType = "int", CompiledValue = compiled, RuntimeValue = runtime };
+        new() { Name = name, DataType = int.TryParse((runtime ?? compiled)?.Trim('(', ')'), out _) || compiled == "NULL" ? "int" : "", CompiledValue = compiled, RuntimeValue = runtime };
 
     [Fact]
     public void NumericValue_LosesItsParentheses()
@@ -283,7 +284,7 @@ public class ParameterSubstitutionTests
             "WHERE a = @p",
             new List<PlanParameter> { Param("@p", "NULL") });
 
-        Assert.Equal("WHERE a = NULL", result.Text);
+        Assert.Equal("WHERE a = CAST(NULL AS int)", result.Text);
         Assert.Equal(1, result.SubstitutionCount);
     }
 
@@ -404,7 +405,7 @@ public class ParameterSubstitutionTests
 
     [Theory]
     [InlineData("(5)", "5")]
-    [InlineData("NULL", "NULL")]
+    [InlineData("NULL", "CAST(NULL AS int)")]
     [InlineData("'it''s'", "'it''s'")]
     [InlineData("N'abc'", "N'abc'")]
     [InlineData("0x1F", "0x1F")]
@@ -534,7 +535,7 @@ public class ParameterSubstitutionTests
 
         var result = ParameterSubstitution.Apply(statement.StatementText, statement.Parameters);
 
-        Assert.StartsWith("SELECT COUNT(*) FROM [dbo].[T] [t] WHERE [t].[A]=52", result.Text);
+        Assert.StartsWith("SELECT COUNT(*) FROM [dbo].[T] [t] WHERE [t].[A]=CAST(52 AS tinyint)", result.Text);
         Assert.DoesNotContain("@", result.Text);
     }
 

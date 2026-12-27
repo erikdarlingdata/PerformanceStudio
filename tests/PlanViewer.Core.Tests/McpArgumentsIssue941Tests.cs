@@ -297,8 +297,8 @@ public class McpArgumentsIssue941Tests
     [Fact]
     public void TheScriptThatGetsRun_IsNotChangedByTheStatementsParameterList()
     {
-        var (_, query) = ReproScriptBuilder.BuildExecutionScripts(
-            "(@n bigint,@a int)" + Posts, "db", planXml: null, isolationLevel: null, isAzureSqlDb: false);
+        var query = ReproScriptBuilder.BuildExecutionScripts(
+            "(@n bigint,@a int)" + Posts, "db", planXml: null, isolationLevel: null, isAzureSqlDb: false).Query;
 
         Assert.Equal(Posts, query);
     }
