@@ -365,7 +365,7 @@ public partial class MainWindow : Window
     /// <param name="from">The plan of the tab Compare Plans was opened from, picked as Plan A.</param>
     internal void ShowCompareDialog(PlanViewerControl? from = null)
     {
-        var planTabs = CollectAllPlanTabs();
+        var planTabs = Helpers.PlanPickerLabels.Distinguish(CollectAllPlanTabs());
         if (planTabs.Count < 2)
         {
             /* Belt and braces: every Compare button in the window is disabled while this is
@@ -662,6 +662,7 @@ public partial class MainWindow : Window
             actualViewer.PlanSource = "executed";
             actualViewer.RunDatabase = database;
             actualViewer.RunServer = connection.ServerName;
+            actualViewer.CapturedAt = DateTime.Now;
             actualViewer.LoadPlan(actualPlanXml, "Actual Plan", queryText);
             if (failure != null)
                 actualViewer.ShowRunMessage(failure, isError: true);

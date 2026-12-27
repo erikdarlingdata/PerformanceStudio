@@ -46,10 +46,12 @@ public static class ResultMapper
            summary counted the EXEC and nothing else, so a procedure carrying dozens of statement
            plans reported total_statements 1 and max_estimated_cost 0. */
         var statements = new List<PlanStatement>();
-        foreach (var stmt in PlanStatements.EnumerateAll(plan))
+        var modulePaths = new List<string?>();
+        foreach (var entry in PlanStatements.EnumerateAllWithContainer(plan))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            statements.Add(stmt);
+            statements.Add(entry.Statement);
+            modulePaths.Add(entry.ContainerPath);
         }
 
         /* #502 follow-up: the plan's own copy of the statement stops at SQL Server's 4,000-character
@@ -58,10 +60,12 @@ public static class ResultMapper
            actually ran goes back in. */
         var recoveredFullText = RecoveredStatementText(statements, capturedQueryText);
 
-        foreach (var stmt in statements)
+        for (var i = 0; i < statements.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            result.Statements.Add(MapStatement(stmt, recoveredFullText, cancellationToken));
+            var mapped = MapStatement(statements[i], recoveredFullText, cancellationToken);
+            mapped.ModulePath = modulePaths[i];
+            result.Statements.Add(mapped);
         }
 
         result.Summary = BuildSummary(result, PlanStatements.HasActualStats(statements), cancellationToken);
@@ -233,6 +237,24 @@ public static class ResultMapper
         return names;
     }
 
+    /// <summary>
+    /// Whether the operator reads or writes a table or index, and so has read counters in every plan
+    /// that records them, run or not. A join or an aggregate has none in any plan.
+    /// </summary>
+    private static bool ReadsData(PlanNode node) =>
+        DataOperators.Contains(node.PhysicalOp)
+        || node.PhysicalOp.StartsWith("Key Lookup", StringComparison.OrdinalIgnoreCase)
+        || node.PhysicalOp.StartsWith("RID Lookup", StringComparison.OrdinalIgnoreCase);
+
+    private static readonly HashSet<string> DataOperators = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Table Scan", "Index Scan", "Index Seek", "Clustered Index Scan", "Clustered Index Seek",
+        "Columnstore Index Scan",
+        "Table Insert", "Table Update", "Table Delete", "Table Merge",
+        "Index Insert", "Index Update", "Index Delete",
+        "Clustered Index Insert", "Clustered Index Update", "Clustered Index Delete", "Clustered Index Merge"
+    };
+
     private static List<ScopedConfigResult> ScopedConfigs(DatabaseMetadata database) =>
         database.NonDefaultScopedConfigs
             .Select(sc => new ScopedConfigResult { Name = sc.Name, Value = sc.Value, ValueForSecondary = sc.ValueForSecondary })
@@ -293,6 +315,7 @@ public static class ResultMapper
                 GrantedKB = stmt.MemoryGrant.GrantedMemoryKB,
                 MaxUsedKB = stmt.MemoryGrant.MaxUsedMemoryKB,
                 GrantWaitMs = stmt.MemoryGrant.GrantWaitTimeMs,
+                GrantWaitNotRecorded = !stmt.MemoryGrant.HasGrantWaitTime && stmt.MemoryGrant.GrantedMemoryKB > 0,
                 FeedbackAdjusted = stmt.MemoryGrant.IsMemoryGrantFeedbackAdjusted,
                 EstimatedAvailableMemoryGrantKB = stmt.HardwareProperties?.EstimatedAvailableMemoryGrant ?? 0,
                 DesiredKB = stmt.MemoryGrant.EstimatedDesiredMemoryKB,
@@ -607,6 +630,8 @@ public static class ResultMapper
             result.ActualLobLogicalReads = node.ActualLobLogicalReads;
             result.ActualLobPhysicalReads = node.ActualLobPhysicalReads;
             result.ActualLobReadAheads = node.ActualLobReadAheads;
+            if (ReadsData(node))
+                result.ReadsNotRecorded = ReadCounters.All & ~node.RecordedReads;
         }
 
         // Operator warnings

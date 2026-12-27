@@ -35,6 +35,9 @@ public partial class QueryStoreHistoryControl
 
 public partial class PlanViewerControl
 {
+    /// <summary>When this app captured the plan, in local time. Null for a plan it did not capture.</summary>
+    internal System.DateTime? CapturedAt { get; set; }
+
     /// <summary>
     /// Where this tab's plan came from. Null for a standalone tab, and in a session only for a
     /// plan opened while the session had no connection.

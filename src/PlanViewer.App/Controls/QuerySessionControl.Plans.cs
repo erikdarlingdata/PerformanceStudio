@@ -533,6 +533,7 @@ public partial class QuerySessionControl : UserControl
 
     private void ShowComparePickerDialog(List<(string label, PlanViewerControl viewer)> planTabs)
     {
+        planTabs = PlanPickerLabels.Distinguish(planTabs);
         var items = planTabs.Select(t => t.label).ToList();
         var first = Math.Max(0, planTabs.FindIndex(t => t.viewer == GetSelectedPlanViewer()));
 

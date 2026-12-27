@@ -763,6 +763,7 @@ public static partial class ShowPlanParser
                 // WaitTime="26" (that one is seconds), with a 3.7 second statement elapsed time. The
                 // showplan schema's note on this attribute reads as seconds; do not follow it.
                 GrantWaitTimeMs = ParseLong(memEl.Attribute("GrantWaitTime")?.Value),
+                HasGrantWaitTime = memEl.Attribute("GrantWaitTime") != null,
                 LastRequestedMemoryKB = ParseLong(memEl.Attribute("LastRequestedMemory")?.Value),
                 IsMemoryGrantFeedbackAdjusted = memEl.Attribute("IsMemoryGrantFeedbackAdjusted")?.Value
             };

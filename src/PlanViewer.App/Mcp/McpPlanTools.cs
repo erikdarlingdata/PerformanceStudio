@@ -319,6 +319,9 @@ public sealed class McpPlanTools
             var resultA = GetAnalysisSnapshot(sessionA);
             var resultB = GetAnalysisSnapshot(sessionB);
             var labels = PlanSessionManager.ReadLabels([sessionA, sessionB]);
+            // Two plans can have one name. The session ids are what the caller knows them by.
+            if (labels[0] == labels[1] && session_id_a != session_id_b)
+                labels = [$"{labels[0]} ({session_id_a})", $"{labels[1]} ({session_id_b})"];
             return ComparisonFormatter.Compare(resultA, resultB, labels[0], labels[1]);
         }
         catch (Exception ex)

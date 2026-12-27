@@ -189,6 +189,7 @@ public partial class QuerySessionControl : UserControl
         viewer.OpenInEditorRequested += OnOpenInEditorRequested;
         HearPlanMenu(viewer);
         viewer.PlanSource = estimated ? "estimated" : "executed";
+        viewer.CapturedAt = DateTime.Now;
         viewer.LoadPlan(planXml, tabLabel, queryText);
         var held = (planTab.Content as InputElement)?.IsKeyboardFocusWithin == true;
         planTab.Content = viewer;
