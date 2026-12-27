@@ -470,8 +470,8 @@ public class ReproSourceTests
     [InlineData("trigdyn", 2, new[] { 2 })]
     [InlineData("trigdynread", 3, new[] { 3 })]
     [InlineData("trigcallagain", 3, new[] { 2, 3 })]
-    [InlineData("insexecdyn", 3, new[] { 1 })]
-    [InlineData("insexectext", 3, new[] { 1 })]
+    [InlineData("insexecdyn", 3, new[] { 1, 3 })]
+    [InlineData("insexectext", 3, new[] { 1, 3 })]
     public void AWriteThatDynamicSqlHidesIsNamed(string name, int count, int[] unsure)
     {
         var plan = Captured(name);
@@ -480,7 +480,7 @@ public class ReproSourceTests
         Assert.Equal(count, places.Length);
         Assert.Equal(unsure, Enumerable.Range(1, count).Where(i => places[i - 1] == TriggerStatements.Place.Unsure));
         Assert.Matches(@"UPDATE \[?dbo", Read(plan).Note);
-        Assert.Contains(ReproStatements.RanInAnother, Script(plan, unsure[^1]));
+        Assert.All(unsure, i => Assert.Contains(ReproStatements.RanInAnother, Script(plan, i)));
     }
 
     /* INSERT #ids, then EXECUTE dbo.orp, which updates a table. */
