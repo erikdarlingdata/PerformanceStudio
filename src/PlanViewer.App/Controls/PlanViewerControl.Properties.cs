@@ -599,7 +599,8 @@ public partial class PlanViewerControl : UserControl
             AddPropertyRow("Compile Memory", $"{s.CompileMemoryKB:N0} KB");
             if (s.CachedPlanSizeKB > 0)
                 AddPropertyRow("Cached Plan Size", $"{s.CachedPlanSizeKB:N0} KB");
-            AddPropertyRow("Retrieved From Cache", s.RetrievedFromCache ? "True" : "False");
+            if (s.RetrievedFromCache is { } fromCache)
+                AddPropertyRow("Retrieved From Cache", fromCache ? "True" : "False");
             AddPropertyRow("Batch Mode On RowStore", s.BatchModeOnRowStoreUsed ? "True" : "False");
             if (s.SecurityPolicyApplied)
                 AddPropertyRow("Security Policy", "True");
@@ -612,7 +613,7 @@ public partial class PlanViewerControl : UserControl
                 AddPropertyRow("SQL Handle", s.StatementSqlHandle, isCode: true);
             if (s.DatabaseContextSettingsId != 0)
                 AddPropertyRow("DB Settings Id", $"{s.DatabaseContextSettingsId}");
-            if (s.ParentObjectId != 0)
+            if (s.ParentObjectId is not (null or 0))
                 AddPropertyRow("Parent Object Id", $"{s.ParentObjectId}");
 
             // Plan Guide
