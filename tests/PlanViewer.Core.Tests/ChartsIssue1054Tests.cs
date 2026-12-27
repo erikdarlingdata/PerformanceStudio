@@ -187,6 +187,24 @@ public class ChartsIssue1054Tests
             });
     }
 
+    /// <summary>
+    /// A daily interval that a change to 15 minutes ended at 14:15, then hours from 14:00, with one
+    /// wait second per second all along. The waits of the whole day are read for a range from 14:00.
+    /// </summary>
+    [Fact]
+    public void ADayThatEndsInTheRangesFirstHourCountsWithAllItsTime() =>
+        OnGridCharts(60, 24, 14, 20, Epoch.AddDays(9),
+            [Wait(0, 855, 1), Wait(14, 60, 0.75), .. Enumerable.Range(15, 5).Select(h => Wait(h, 60, 1))],
+            (ribbon, bar) =>
+            {
+                Assert.Equal(1, bar.GrandTotalRatio, 9);
+                Assert.Equal(AverageText(1), RibbonAverage(ribbon));
+            },
+            [Slice(0, 855), .. Enumerable.Range(14, 10).Select(h => Slice(h, 60))]);
+
+    private static QueryStoreTimeSlice Slice(int hour, int minutes) =>
+        new() { IntervalStartUtc = Epoch.AddHours(hour), BucketMinutes = minutes, TotalCpu = 1 };
+
     /// <summary>The open day's bar is a quarter of the average, whose line and label still have room.</summary>
     [Fact]
     public void AnAverageAboveEveryBarIsInsideTheChart() =>
@@ -202,11 +220,12 @@ public class ChartsIssue1054Tests
         });
 
     /// <summary>
-    /// The grid's two wait charts after a read of a range, from a slicer of equal buckets. The bar's
+    /// The grid's two wait charts after a read of a range, from a slicer of equal buckets or of <paramref name="slices"/>. The bar's
     /// read gives the wait time behind the ribbon's slices, as the server does.
     /// </summary>
     private static void OnGridCharts(int bucketMinutes, int bucketCount, int from, int to, DateTime now,
-        List<WaitCategoryTimeSlice> waits, Action<WaitStatsRibbonControl, WaitProfile> check)
+        List<WaitCategoryTimeSlice> waits, Action<WaitStatsRibbonControl, WaitProfile> check,
+        List<QueryStoreTimeSlice>? slices = null)
     {
         HeadlessUi.Run(() =>
         {
@@ -215,7 +234,7 @@ public class ChartsIssue1054Tests
                 new NoCredentials(), new ServerUtcOffset(), initialDatabase: "master",
                 databases: new List<string> { "master" }, supportsWaitStats: true)
             {
-                TimeSliceFetcher = (_, _) => Task.FromResult(Enumerable.Range(0, bucketCount).Select(i =>
+                TimeSliceFetcher = (_, _) => Task.FromResult(slices ?? Enumerable.Range(0, bucketCount).Select(i =>
                     new QueryStoreTimeSlice { IntervalStartUtc = Epoch.AddMinutes(i * bucketMinutes), BucketMinutes = bucketMinutes, TotalCpu = 1 }).ToList()),
                 TopPlansFetcher = (_, _) => Task.FromResult(new List<QueryStorePlan>()),
                 GlobalWaitsFetcher = (_, _, _) => Task.FromResult(new List<WaitCategoryTotal>
@@ -258,15 +277,16 @@ public class ChartsIssue1054Tests
         Assert.Equal(AverageText(49.0 / 25), AverageOf(Wait(0, 1440, 1), Wait(24, 60, 25)));
 
     [Theory]
-    [InlineData(30, 30)]
-    [InlineData(60, 48)]
-    [InlineData(-1, 48)]
-    public void TheTimeCoveredIsThatOfTheBucketsUpToTheRead(int readAt, int end)
+    [InlineData(30, 30, 30)]
+    [InlineData(60, 48, 48)]
+    [InlineData(-1, 48, 48)]
+    [InlineData(12, 48, 12)] // before the last bucket, which has data: the clock is slow
+    public void TheTimeCoveredIsThatOfTheBucketsUpToTheRead(int readAt, int end, int endWithNoBuckets)
     {
         (DateTime, TimeSpan)[] days = [(Epoch, TimeSpan.FromDays(1)), (Epoch.AddDays(1), TimeSpan.FromDays(1))];
         Assert.Equal((Epoch, Epoch.AddHours(end)),
             WaitRate.TimeCovered(days, Epoch.AddHours(6), Epoch.AddHours(40), Epoch.AddHours(readAt)));
-        Assert.Equal((Epoch, Epoch.AddHours(end)),
+        Assert.Equal((Epoch, Epoch.AddHours(endWithNoBuckets)),
             WaitRate.TimeCovered([], Epoch, Epoch.AddHours(48), Epoch.AddHours(readAt)));
     }
 

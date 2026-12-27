@@ -72,11 +72,28 @@ public class SavePlanFileTests
         WithViewer((viewer, path) =>
         {
             viewer.PickSaveTarget = (_, _) => Task.FromResult<PlanViewerControl.SaveTarget?>(
-                new(null, () => Task.FromResult<Stream>(File.Create(path))));
+                new(null, () => Task.FromResult<Stream>(new SlowDisk(path))));
             Click(viewer);
 
             Assert.Equal(viewer.RawXml, File.ReadAllText(path));
         });
+    }
+
+    /// <summary>Ends each write after the click has returned, and says when the save has closed it.</summary>
+    private sealed class SlowDisk(string path, TaskCompletionSource? closed = null) : FileStream(path, FileMode.Create)
+    {
+        public override async ValueTask WriteAsync(
+            ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(20, cancellationToken);
+            await base.WriteAsync(buffer, cancellationToken);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            closed?.TrySetResult();
+        }
     }
 
     /// <summary>Empties the file as it opens it, and fails the first write.</summary>
