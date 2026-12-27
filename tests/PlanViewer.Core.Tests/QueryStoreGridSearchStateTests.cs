@@ -120,7 +120,6 @@ public class QueryStoreGridSearchStateTests
     /// </summary>
     [Theory]
     [InlineData(FilterOperator.Contains, "[dbo].[Users]", @"%\[dbo\].\[Users\]%")]
-    [InlineData(FilterOperator.Equals, "[dbo].[Users]", @"%\[dbo\].\[Users\]%")]
     [InlineData(FilterOperator.Contains, "50%", @"%50\%%")]
     [InlineData(FilterOperator.Contains, @"C:\temp\my_file", @"%C:\\temp\\my\_file%")]
     public void SearchServerOnQueryTextSearchesTheValueAsWritten(FilterOperator op, string value, string pattern)
@@ -131,7 +130,6 @@ public class QueryStoreGridSearchStateTests
 
             Assert.Equal(value, Box(grid, "TextSearchBox").Text);
             Assert.False(Literal(grid).IsChecked);
-            // The chip says it is a contains search, which an "Equals" filter turns into.
             Assert.Equal($"text contains: {value} (no wildcards)", TextChip(grid));
             AssertSends(ServerFilterOf(grid)!, pattern);
 

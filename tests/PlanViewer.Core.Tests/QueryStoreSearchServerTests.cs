@@ -1,0 +1,292 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Reflection;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Microsoft.Data.SqlClient;
+using PlanViewer.App.Controls;
+using PlanViewer.App.Services;
+using PlanViewer.Core.Interfaces;
+using PlanViewer.Core.Models;
+using PlanViewer.Core.Services;
+
+namespace PlanViewer.Core.Tests;
+
+/// <summary>
+/// #1053: "Search server" sends the condition a column filter states, so TOP N cuts only rows that
+/// match it, and a number filter reads and matches numbers as the grid writes them.
+/// </summary>
+public class QueryStoreSearchServerTests
+{
+    private static readonly DateTime Start = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime End = new(2026, 1, 2, 0, 0, 0, DateTimeKind.Utc);
+
+    private static readonly FilterOperator[] Comparisons =
+    [
+        FilterOperator.Equals, FilterOperator.NotEquals, FilterOperator.GreaterThan,
+        FilterOperator.GreaterThanOrEqual, FilterOperator.LessThan, FilterOperator.LessThanOrEqual,
+    ];
+
+    // ---- numbers sent to the server -----------------------------------------------------------
+
+    [Theory]
+    [InlineData("AvgCpu", "12.3")]
+    [InlineData("AvgCpu", "12.4")]
+    [InlineData("AvgCpu", "0.05")]
+    [InlineData("AvgCpu", "0.1")]
+    [InlineData("AvgCpu", "0.003")]
+    [InlineData("AvgCpu", "0")]
+    [InlineData("AvgCpu", "12.34")]
+    [InlineData("AvgCpu", "-1")]
+    [InlineData("AvgDuration", "1234.5")]
+    [InlineData("Executions", "5")]
+    [InlineData("Executions", "5.5")]
+    public void TheServerKeepsTheRowsTheColumnFilterKeeps(string column, string typed)
+    {
+        double[] microseconds =
+        [
+            0, 0.4, 2.5, 2.9, 3, 3.4999, 3.5, 44.9, 45, 49.999, 50, 50.1, 54.9, 99, 100, 149.9, 150, 151,
+            12250, 12299, 12300, 12340, 12349.99, 12350, 12351, 12400, 12449, 12450, 1234449, 1234500, 1234550,
+        ];
+        WithGrid(grid =>
+        {
+            foreach (var op in Comparisons)
+            {
+                Promote(grid, column, op, typed);
+                var filter = ServerFilter(grid)!;
+                var sent = column switch
+                {
+                    "AvgCpu" => filter.AvgCpuMs,
+                    "AvgDuration" => filter.AvgDurationMs,
+                    _ => filter.Executions,
+                };
+                Assert.NotNull(sent);
+                foreach (var us in microseconds)
+                {
+                    var plan = new QueryStorePlan { AvgCpuTimeUs = us, AvgDurationUs = us, CountExecutions = (long)us };
+                    var value = column == "Executions" ? plan.CountExecutions : us / 1000.0;
+                    var shown = (bool)Invoke(grid, "RowMatchesAllFilters", Row(plan))!;
+                    Assert.True(shown == Keeps(sent!, value), $"{op} {typed} on {value}: the grid says {shown}");
+                }
+            }
+        });
+    }
+
+    private static bool Keeps(QueryStoreNumberFilter f, double value) => f.Outside != (
+        (f.Low is not { } low || (f.LowOpen ? value > low : value >= low))
+        && (f.High is not { } high || (f.HighOpen ? value < high : value <= high)));
+
+    [Theory]
+    [InlineData("top")]
+    [InlineData("hash")]
+    [InlineData("module")]
+    public void AConditionIsInTheRankingStepWithItsValueAsAParameter(string view)
+    {
+        WithGrid(grid =>
+        {
+            Promote(grid, "Executions", FilterOperator.GreaterThan, "5");
+            Promote(grid, "AvgCpu", FilterOperator.LessThan, "0.5");
+
+            var (sql, parameters) = Build(view, ServerFilter(grid)!);
+
+            var executions = view == "top" ? "ps.total_executions" : "SUM(ps.total_executions)";
+            var condition = sql.IndexOf($"({executions} > @executionsLow)", StringComparison.Ordinal);
+            Assert.True(condition > 0);
+            Assert.True(condition < sql.IndexOf("SELECT TOP (1)", StringComparison.Ordinal));
+            Assert.Contains("< @avgCpuMsHigh)", sql);
+            Assert.Equal(5.0, parameters.Single(p => p.ParameterName == "@executionsLow").Value);
+            Assert.Equal(0.5, parameters.Single(p => p.ParameterName == "@avgCpuMsHigh").Value);
+        });
+    }
+
+    [Theory]
+    [InlineData(FilterOperator.GreaterThan, "5.7", 5)]
+    [InlineData(FilterOperator.LessThan, "5", null)]
+    public void ApplyKeepsTheExactConditionUntilItsBoxChanges(FilterOperator op, string typed, int? box)
+    {
+        WithGrid(grid =>
+        {
+            Promote(grid, "Executions", op, typed);
+            var sent = ServerFilter(grid)!.Executions;
+            var min = grid.FindControl<NumericUpDown>("MinExecBox")!;
+            Assert.Equal((decimal?)box, min.Value);
+
+            Invoke(grid, "ApplyServerFilters_Click", null, new RoutedEventArgs());
+            Assert.Equal(sent, ServerFilter(grid)!.Executions);
+
+            min.Value = 9;
+            Invoke(grid, "ApplyServerFilters_Click", null, new RoutedEventArgs());
+            Assert.Null(ServerFilter(grid)!.Executions);
+            Assert.Equal(9, ServerFilter(grid)!.MinExecutions);
+        });
+    }
+
+    [Fact]
+    public void ClosingTheChipOfAConditionTakesItOff()
+    {
+        WithGrid(grid =>
+        {
+            Promote(grid, "AvgCpu", FilterOperator.Equals, "0.5");
+
+            Invoke(grid, "ChipRemove_Click", new Button { Tag = ServerFilterKind.MinCpuMs }, new RoutedEventArgs());
+
+            Assert.Null(ServerFilter(grid));
+        });
+    }
+
+    // ---- Equals on text -----------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("top")]
+    [InlineData("hash")]
+    [InlineData("module")]
+    public void EqualsOnTextAndModuleIsEqualsOnTheServer(string view)
+    {
+        WithGrid(grid =>
+        {
+            Promote(grid, "QueryText", FilterOperator.Equals, " SELECT 1");
+            Promote(grid, "ModuleName", FilterOperator.Equals, "dbo.Sales%2026");
+            Invoke(grid, "ApplyServerFilters_Click", null, new RoutedEventArgs());
+
+            var (sql, parameters) = Build(view, ServerFilter(grid)!);
+
+            Assert.Contains("query_sql_text = @filterQueryText)", sql);
+            Assert.Contains("= @filterModule", sql);
+            Assert.DoesNotContain("LIKE", sql);
+            Assert.Equal(" SELECT 1", parameters.Single(p => p.ParameterName == "@filterQueryText").Value);
+            Assert.Equal("dbo.Sales%2026", parameters.Single(p => p.ParameterName == "@filterModule").Value);
+        });
+    }
+
+    [Fact]
+    public void AModuleTypedInSearchByStillTakesAPercentAsAWildcard()
+    {
+        var state = new QueryStoreServerFilterState();
+        state.SetExactModule("dbo.a%");
+        state.SetModule("dbo.a%");
+
+        Assert.Contains("LIKE @filterModule", Build("top", state.BuildFilter()!).Sql);
+    }
+
+    // ---- reading a number ---------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("de-DE", "1.5", null)]
+    [InlineData("de-DE", "1.500", 1500.0)]
+    [InlineData("de-DE", "1,5", 1.5)]
+    [InlineData("de-DE", "1.500,25", 1500.25)]
+    [InlineData("de-DE", "1,500.5", null)]
+    [InlineData("en-US", "1,5", null)]
+    [InlineData("en-US", "1000,000", null)]
+    [InlineData("en-US", ",500", null)]
+    [InlineData("en-US", "1,,500", null)]
+    [InlineData("en-US", "-1,234,567.5", -1234567.5)]
+    [InlineData("en-US", " 1500 ", 1500.0)]
+    [InlineData("en-US", "1e3", 1000.0)]
+    [InlineData("hi-IN", "12,34,567", 1234567.0)]
+    [InlineData("hi-IN", "1,234,567", null)]
+    [InlineData("fr-FR", "1 500", 1500.0)]
+    [InlineData("fr-FR", "1 5", null)]
+    public void GroupSeparatorsCountOnlyWhereTheCulturePutsThem(string culture, string typed, double? number)
+    {
+        InCulture(culture, () =>
+        {
+            Assert.Equal(number.HasValue, ColumnFilterValue.TryReadNumber(typed, out var read));
+            if (number is { } expected)
+                Assert.Equal(expected, read);
+            Assert.Equal(number is null,
+                ColumnFilterValue.Refusal(ColumnFilterKind.Number, FilterOperator.GreaterThan, typed) is not null);
+        });
+    }
+
+    // ---- text matches on a number -------------------------------------------------------------
+
+    [Theory]
+    [InlineData("en-US", "Executions", FilterOperator.Contains, "1,000", true)]
+    [InlineData("en-US", "Executions", FilterOperator.Contains, "1000", true)]
+    [InlineData("en-US", "Executions", FilterOperator.StartsWith, "1,0", true)]
+    [InlineData("en-US", "Executions", FilterOperator.EndsWith, ",001", false)]
+    [InlineData("en-US", "AvgCpu", FilterOperator.EndsWith, "12.3", true)]
+    [InlineData("en-US", "AvgCpu", FilterOperator.Contains, "12.34", false)]
+    [InlineData("de-DE", "Executions", FilterOperator.Contains, "1.000", true)]
+    [InlineData("fr-FR", "Executions", FilterOperator.Contains, "1 000", true)]
+    [InlineData("en-US", "QueryId", FilterOperator.Contains, "234", true)]
+    public void ATextMatchReadsTheCell(string culture, string column, FilterOperator op, string typed, bool matches)
+    {
+        WithGrid(grid => InCulture(culture, () =>
+        {
+            Invoke(grid, "OnFilterApplied", null, new FilterAppliedEventArgs { FilterState = Typed(column, op, typed) });
+
+            var row = Row(new QueryStorePlan { QueryId = 12345, CountExecutions = 1000, AvgCpuTimeUs = 12345 });
+            Assert.Equal(matches, (bool)Invoke(grid, "RowMatchesAllFilters", row)!);
+        }), openPopup: true);
+    }
+
+    // ---- plumbing -----------------------------------------------------------------------------
+
+    private static (string Sql, List<SqlParameter> Parameters) Build(string view, QueryStoreFilter filter) => view switch
+    {
+        "hash" => QueryStoreService.BuildGroupedByQueryHashSql(1, "cpu", filter, Start, End),
+        "module" => QueryStoreService.BuildGroupedByModuleSql(1, "cpu", filter, Start, End),
+        _ => QueryStoreService.BuildTopPlansSql(1, "cpu", 24, filter, Start, End),
+    };
+
+    private static void InCulture(string name, Action test)
+    {
+        var before = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = new CultureInfo(name, useUserOverride: false);
+            test();
+        }
+        finally { CultureInfo.CurrentCulture = before; }
+    }
+
+    private static void WithGrid(Action<QueryStoreGridControl> test, bool openPopup = false)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var grid = new QueryStoreGridControl(
+                new ServerConnection { ServerName = "tcp:127.0.0.1,1", DisplayName = "unit test" },
+                new NoCredentials(), new ServerUtcOffset(), initialDatabase: "master",
+                databases: new List<string> { "master" });
+            grid.GetType().GetField("_connectionString", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(grid, "this is not a connection string");
+            try
+            {
+                if (openPopup)
+                    Invoke(grid, "EnsureFilterPopup");
+                InCulture("en-US", () => test(grid));
+            }
+            finally { grid.CancelFetch(); }
+        });
+    }
+
+    private static QueryStoreRow Row(QueryStorePlan plan) => new(plan, new ServerUtcOffset());
+
+    private static ColumnFilterState Typed(string column, FilterOperator op, string value) =>
+        new() { ColumnName = column, Operator = op, Value = value };
+
+    private static void Promote(QueryStoreGridControl grid, string column, FilterOperator op, string value) =>
+        Invoke(grid, "PromoteColumnFilterToServer", column, Typed(column, op, value));
+
+    private static QueryStoreFilter? ServerFilter(QueryStoreGridControl grid) =>
+        ((QueryStoreServerFilterState)grid.GetType()
+            .GetField("_serverFilterState", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(grid)!).BuildFilter();
+
+    private static object? Invoke(object target, string method, params object?[] args) =>
+        target.GetType()
+            .GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public)!
+            .Invoke(target, args);
+
+    private sealed class NoCredentials : ICredentialService
+    {
+        public bool SaveCredential(string serverId, string username, string password) => false;
+        public (string Username, string Password)? GetCredential(string serverId) => null;
+        public bool DeleteCredential(string serverId) => false;
+        public bool CredentialExists(string serverId) => false;
+        public bool UpdateCredential(string serverId, string username, string password) => false;
+    }
+}

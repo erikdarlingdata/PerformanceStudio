@@ -255,7 +255,7 @@ FROM sys.database_query_store_options;";
         {
             // Support wildcards (%) like sp_QuickieStore. If no wildcard, exact match.
             var moduleVal = filter.ModuleName.Trim();
-            if (moduleVal.Contains('%'))
+            if (!filter.ModuleNameIsExact && moduleVal.Contains('%'))
             {
                 filterClauses.Add($"AND OBJECT_SCHEMA_NAME({QueryObjectIdSql}) + N'.' + OBJECT_NAME({QueryObjectIdSql}) LIKE @filterModule");
             }
@@ -272,10 +272,15 @@ FROM sys.database_query_store_options;";
         var escapeSuffix = escapeBrackets ? " ESCAPE '\\'" : "";
         /* A plain search has every wildcard escaped, whatever the literal mode says. */
         var isPlainText = filter?.QueryTextSearchIsPlain ?? false;
-        var queryTextPattern = isPlainText
+        var isExactText = filter?.QueryTextSearchIsExact == true && !string.IsNullOrWhiteSpace(filter.QueryTextSearch);
+        var queryTextPattern = isExactText
+            ? filter!.QueryTextSearch
+            : isPlainText
             ? QueryStoreFilter.BuildPlainTextSearchPattern(filter?.QueryTextSearch)
             : QueryStoreFilter.BuildQueryTextSearchPattern(filter?.QueryTextSearch, escapeBrackets);
-        var queryTextEscape = isPlainText ? " ESCAPE '\\'" : escapeSuffix;
+        var queryTextMatch = isExactText
+            ? "= @filterQueryText"
+            : $"LIKE @filterQueryText{(isPlainText ? " ESCAPE '\\'" : escapeSuffix)}";
         if (queryTextPattern != null)
         {
             filterClauses.Add($@"AND EXISTS (
@@ -284,7 +289,7 @@ FROM sys.database_query_store_options;";
             JOIN sys.query_store_query_text AS qsqt
                 ON qsqt.query_text_id = qsq.query_text_id
             WHERE qsq.query_id = p.query_id
-            AND qsqt.query_sql_text LIKE @filterQueryText{queryTextEscape})");
+            AND qsqt.query_sql_text {queryTextMatch})");
             parameters.Add(new SqlParameter("@filterQueryText", queryTextPattern));
         }
         var queryTextNotPattern = QueryStoreFilter.BuildQueryTextSearchPattern(filter?.QueryTextSearchNot, escapeBrackets);
@@ -314,6 +319,10 @@ FROM sys.database_query_store_options;";
             filterClauses.Add("AND ps.total_cpu_us >= (@minCpuMs * 1000e0 * ps.total_executions)");
             parameters.Add(new SqlParameter("@minCpuMs", filter.MinCpuMs.Value));
         }
+        /* The same arithmetic as the grid, so the server and the column filter agree on every row. */
+        AddNumberFilter(filterClauses, parameters, filter?.Executions, "ps.total_executions", "executions", "AND ");
+        AddNumberFilter(filterClauses, parameters, filter?.AvgCpuMs, "ps.total_cpu_us / NULLIF(ps.total_executions, 0) / 1000e0", "avgCpuMs", "AND ");
+        AddNumberFilter(filterClauses, parameters, filter?.AvgDurationMs, "ps.total_duration_us / NULLIF(ps.total_executions, 0) / 1000e0", "avgDurationMs", "AND ");
         if (filter?.IncludeQueryIds is { Length: > 0 })
         {
             var paramNames = filter.IncludeQueryIds

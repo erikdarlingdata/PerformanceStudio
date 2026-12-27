@@ -230,6 +230,30 @@ END;";
         return result;
     }
 
+    /// <summary>Adds the condition of one number filter on <paramref name="expression"/>, which is in
+    /// the unit the grid shows.</summary>
+    private static void AddNumberFilter(
+        List<string> clauses, List<SqlParameter> parameters, QueryStoreNumberFilter? filter,
+        string expression, string name, string prefix)
+    {
+        if (filter == null)
+            return;
+
+        var ends = new List<string>();
+        if (filter.Low is { } low)
+        {
+            ends.Add($"{expression} {(filter.LowOpen ? ">" : ">=")} @{name}Low");
+            parameters.Add(new SqlParameter($"@{name}Low", low));
+        }
+        if (filter.High is { } high)
+        {
+            ends.Add($"{expression} {(filter.HighOpen ? "<" : "<=")} @{name}High");
+            parameters.Add(new SqlParameter($"@{name}High", high));
+        }
+        if (ends.Count > 0)
+            clauses.Add($"{prefix}{(filter.Outside ? "NOT " : "")}({string.Join(" AND ", ends)})");
+    }
+
     /// <summary>
     /// Builds the filter predicates shared by both grouped fetches. The aliases are the ones every
     /// ranking step uses: ps (#plan_stats), p (sys.query_store_plan), q (sys.query_store_query) and,
@@ -269,7 +293,7 @@ END;";
         if (!string.IsNullOrWhiteSpace(filter?.ModuleName))
         {
             var moduleVal = filter.ModuleName.Trim();
-            if (moduleVal.Contains('%'))
+            if (!filter.ModuleNameIsExact && moduleVal.Contains('%'))
                 filterClauses.Add($"AND OBJECT_SCHEMA_NAME({QueryObjectIdSql}) + N'.' + OBJECT_NAME({QueryObjectIdSql}) LIKE @filterModule");
             else
                 filterClauses.Add($"AND OBJECT_SCHEMA_NAME({QueryObjectIdSql}) + N'.' + OBJECT_NAME({QueryObjectIdSql}) = @filterModule");
@@ -279,10 +303,15 @@ END;";
         var escapeSuffix = escapeBrackets ? " ESCAPE '\\'" : "";
         /* A plain search has every wildcard escaped, whatever the literal mode says. */
         var isPlainText = filter?.QueryTextSearchIsPlain ?? false;
-        var queryTextPattern = isPlainText
+        var isExactText = filter?.QueryTextSearchIsExact == true && !string.IsNullOrWhiteSpace(filter.QueryTextSearch);
+        var queryTextPattern = isExactText
+            ? filter!.QueryTextSearch
+            : isPlainText
             ? QueryStoreFilter.BuildPlainTextSearchPattern(filter?.QueryTextSearch)
             : QueryStoreFilter.BuildQueryTextSearchPattern(filter?.QueryTextSearch, escapeBrackets);
-        var queryTextEscape = isPlainText ? " ESCAPE '\\'" : escapeSuffix;
+        var queryTextMatch = isExactText
+            ? "= @filterQueryText"
+            : $"LIKE @filterQueryText{(isPlainText ? " ESCAPE '\\'" : escapeSuffix)}";
         if (queryTextPattern != null)
         {
             filterClauses.Add($@"AND EXISTS (
@@ -291,7 +320,7 @@ END;";
             JOIN sys.query_store_query_text AS qsqt
                 ON qsqt.query_text_id = qsq.query_text_id
             WHERE qsq.query_id = p.query_id
-            AND qsqt.query_sql_text LIKE @filterQueryText{queryTextEscape})");
+            AND qsqt.query_sql_text {queryTextMatch})");
             parameters.Add(new SqlParameter("@filterQueryText", queryTextPattern));
         }
         var queryTextNotPattern = QueryStoreFilter.BuildQueryTextSearchPattern(filter?.QueryTextSearchNot, escapeBrackets);
@@ -322,6 +351,10 @@ END;";
             havingClauses.Add("SUM(ps.total_cpu_us) >= (@minCpuMs * 1000e0 * SUM(ps.total_executions))");
             parameters.Add(new SqlParameter("@minCpuMs", filter.MinCpuMs.Value));
         }
+        /* The same arithmetic as the grid, so the server and the column filter agree on every row. */
+        AddNumberFilter(havingClauses, parameters, filter?.Executions, "SUM(ps.total_executions)", "executions", "");
+        AddNumberFilter(havingClauses, parameters, filter?.AvgCpuMs, "CAST(CAST(SUM(ps.total_cpu_us) AS bigint) AS float) / NULLIF(SUM(ps.total_executions), 0) / 1000e0", "avgCpuMs", "");
+        AddNumberFilter(havingClauses, parameters, filter?.AvgDurationMs, "CAST(CAST(SUM(ps.total_duration_us) AS bigint) AS float) / NULLIF(SUM(ps.total_executions), 0) / 1000e0", "avgDurationMs", "");
         if (filter?.IncludeQueryIds is { Length: > 0 })
         {
             var paramNames = filter.IncludeQueryIds

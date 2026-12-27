@@ -382,11 +382,12 @@ public partial class QueryStoreGridControl : UserControl
                                or FilterOperator.EndsWith or FilterOperator.IsEmpty or FilterOperator.IsNotEmpty;
                 if (isTextOp)
                 {
-                    if (!MatchText(numAcc(row).ToString("G"), state.Operator, state.Value)) return false;
+                    if (!MatchShownNumber(ShownNumbers.TryGetValue(colId, out var shownText)
+                            ? shownText(row) : numAcc(row).ToString("G"), state.Operator, state.Value)) return false;
                 }
                 else
                 {
-                    if (!double.TryParse(state.Value, out var numVal)) continue;
+                    if (!ColumnFilterValue.TryReadNumber(state.Value, out var numVal)) continue;
                     /* Equals is about the number in the cell: 12.3456 shows as "12.3", and is equal
                        to 12.3. Ranges compare the value itself. */
                     var data = state.Operator is FilterOperator.Equals or FilterOperator.NotEquals
@@ -421,6 +422,15 @@ public partial class QueryStoreGridControl : UserControl
         ["TotalMemory"]    = r => r.TotalMemDisplay,
         ["AvgMemory"]      = r => r.AvgMemDisplay,
     };
+
+    /// <summary>Matches the cell's text as it is and without its group separators, so "1,000" and
+    /// "1000" both find the cell that reads 1,000.</summary>
+    private static bool MatchShownNumber(string cell, FilterOperator op, string val)
+    {
+        var typed = ColumnFilterValue.PlainSpaces(val);
+        return MatchText(ColumnFilterValue.PlainSpaces(cell), op, typed)
+            || MatchText(ColumnFilterValue.WithoutGroups(cell), op, typed);
+    }
 
     private static bool MatchText(string data, FilterOperator op, string val) => op switch
     {
