@@ -348,7 +348,7 @@ public class ReproScriptBuilderSafetyTests
     [InlineData("float", "(1.0000000000000000e+000)", "1.0000000000000000e+000")] // scientific
     [InlineData("money", "($10.50)", "$10.50")]                        // money
     [InlineData("varbinary(8)", "(0x1234ABCD)", "0x1234ABCD")]         // binary
-    [InlineData("datetime", "('2024-01-01 00:00:00.000')", "'2024-01-01 00:00:00.000'")] // date literal
+    [InlineData("datetime", "('2024-01-01 00:00:00.000')", "'2024-01-01T00:00:00.000'")] // date literal
     [InlineData("nvarchar(50)", "N'O''Brien'", "N'O''Brien'")]         // doubled quote inside
     [InlineData("int", "NULL", "NULL")]                                // null
     public void BuildReproScript_RealWorldCompiledValues_SurviveTheFilter(

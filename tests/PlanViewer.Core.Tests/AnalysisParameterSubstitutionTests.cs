@@ -37,7 +37,7 @@ public class AnalysisParameterSubstitutionTests
 
         Assert.Contains(SubstitutedPredicate, text);
         Assert.Contains(SubstitutedInList, text);
-        Assert.Contains("[t].[FromDateTime]>=CAST('2026-05-28 10:28:07.3132561' AS datetime2(7))", text);
+        Assert.Contains("[t].[FromDateTime]>='2026-05-28 10:28:07.3132561'", text);
 
         /* Scoped to the predicate rather than a bare "@0" — the Parameters section below the
            statement lists the names on purpose, and should keep doing so. */
@@ -181,7 +181,7 @@ public class AnalysisParameterSubstitutionTests
         Assert.Contains("@job_name = name", statement.StatementText);
         Assert.Contains("@owner_sid = owner_sid", statement.StatementText);
         Assert.DoesNotContain("NULL = name", statement.StatementText);
-        Assert.Contains("job_id = '846EFE14-2AEE-4A65-9EE0-213187F82250'", statement.StatementText);
+        Assert.Contains("job_id = CAST('846EFE14-2AEE-4A65-9EE0-213187F82250' AS uniqueidentifier)", statement.StatementText);
     }
 
     [Fact]

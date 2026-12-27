@@ -15,8 +15,9 @@ namespace PlanViewer.Core.Tests;
 /// </summary>
 public class ParameterSubstitutionTests
 {
+    /// <summary>An int for an integer or NULL. Any other value has no type here, so it is written as it is.</summary>
     private static PlanParameter Param(string name, string? compiled, string? runtime = null) =>
-        new() { Name = name, DataType = (runtime ?? compiled)?.Contains('\'') == true ? "" : "int", CompiledValue = compiled, RuntimeValue = runtime };
+        new() { Name = name, DataType = int.TryParse((runtime ?? compiled)?.Trim('(', ')'), out _) || compiled == "NULL" ? "int" : "", CompiledValue = compiled, RuntimeValue = runtime };
 
     [Fact]
     public void NumericValue_LosesItsParentheses()
@@ -404,7 +405,7 @@ public class ParameterSubstitutionTests
 
     [Theory]
     [InlineData("(5)", "5")]
-    [InlineData("NULL", "NULL")]
+    [InlineData("NULL", "CAST(NULL AS int)")]
     [InlineData("'it''s'", "'it''s'")]
     [InlineData("N'abc'", "N'abc'")]
     [InlineData("0x1F", "0x1F")]
@@ -464,7 +465,7 @@ public class ParameterSubstitutionTests
         Assert.Equal(7, result.SubstitutionCount);
         Assert.Contains("[t0].[AuthUserId]='123456'", result.Text);
         Assert.Contains("[t].[StatusId] in (5,6,7,8,9)", result.Text);
-        Assert.Contains("[t].[FromDateTime]>=CAST('2026-05-28 10:28:07.3132561' AS datetime2(7))", result.Text);
+        Assert.Contains("[t].[FromDateTime]>='2026-05-28 10:28:07.3132561'", result.Text);
 
         /* The literal that was never parameterized is still a literal, and no manufactured
            parameter name survives anywhere in the text. */
