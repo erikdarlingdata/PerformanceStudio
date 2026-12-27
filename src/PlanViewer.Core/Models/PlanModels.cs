@@ -431,6 +431,9 @@ public class MissingIndex
     public string Database { get; set; } = "";
     public string Schema { get; set; } = "";
     public string Table { get; set; } = "";
+    /// <summary>The table with its database and schema, as plain text.</summary>
+    public string FullTableName =>
+        string.Join(".", new[] { Database, Schema, Table }.Where(part => !string.IsNullOrEmpty(part)));
     public double Impact { get; set; }
     public List<string> EqualityColumns { get; set; } = new();
     public List<string> InequalityColumns { get; set; } = new();
