@@ -577,7 +577,6 @@ public class TabsAndFilesIssue924Tests
             {
                 ChromeTestCleanup.PutAway(window);
                 Directory.Delete(folder);
-                File.Delete(folder + ".tmp");
             }
         });
     }
