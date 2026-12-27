@@ -56,6 +56,25 @@ public class Issue970Tests
         });
     }
 
+    /// <summary>In German "1.5" is not 15: a point groups thousands, and stands before three digits.</summary>
+    [Fact]
+    public void AGroupSeparatorInTheWrongPlaceIsNotANumber()
+    {
+        WithSettings(window =>
+        {
+            var box = Box(window, "Top elements limit");
+            box.NumberFormat = new System.Globalization.CultureInfo("de-DE", useUserOverride: false).NumberFormat;
+            var before = box.Value;
+
+            Type(window, box, "1.5");
+            window.FindControl<Button>("CancelButton")!.Focus();
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(before, box.Value);
+            Assert.True(Note(box).IsVisible);
+        });
+    }
+
     /// <summary>"12x" then Backspace reads 12 again, which the box's Value never stopped being.</summary>
     [Fact]
     public void ACorrectedTypoSetsTheNumberTheBoxShows()

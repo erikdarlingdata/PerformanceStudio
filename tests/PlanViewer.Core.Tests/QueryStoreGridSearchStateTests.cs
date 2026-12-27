@@ -322,7 +322,11 @@ public class QueryStoreGridSearchStateTests
             var value = popup.FindControl<TextBox>("ValueTextBox")!;
 
             popup.Initialize("AvgCpu", "Avg CPU (ms)", null, canSearchServer: true);
-            Assert.Contains("Equals", ToolTip.GetTip(value) as string);
+            var tip = Assert.IsType<string>(ToolTip.GetTip(value));
+            foreach (var part in new[] { "Equals", "Not Equals", "text matches", "as the cell shows it" })
+                Assert.Contains(part, tip);
+            // The search is over plans, so a query can come back with another of its plans.
+            Assert.Contains("plan", ToolTip.GetTip(popup.FindControl<Button>("SearchServerButton")!) as string);
 
             popup.Initialize("QueryText", "Query Text", null, canSearchServer: true);
             Assert.Null(ToolTip.GetTip(value));

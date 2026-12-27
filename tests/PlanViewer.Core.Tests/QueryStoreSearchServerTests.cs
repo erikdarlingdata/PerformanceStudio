@@ -74,6 +74,66 @@ public class QueryStoreSearchServerTests
         });
     }
 
+    /// <summary>A float parameter on the server is 0 or a normal number.</summary>
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-0")]
+    [InlineData("1e-310")]
+    [InlineData("-1e-310")]
+    public void NoEndIsOutsideTheServersFloatRange(string typed)
+    {
+        WithGrid(grid =>
+        {
+            foreach (var column in new[] { "Executions", "AvgCpu", "AvgDuration" })
+            foreach (var op in Comparisons)
+            {
+                Promote(grid, column, op, typed);
+                var filter = ServerFilter(grid)!;
+                var sent = (column == "Executions" ? filter.Executions : column == "AvgCpu" ? filter.AvgCpuMs : filter.AvgDurationMs)!;
+                foreach (var end in new[] { sent.Low, sent.High })
+                    Assert.True(end is null or 0 || double.IsNormal(end.Value), $"{column} {op} {typed} sends {end:R}");
+
+                // The nearest values a row can hold: none, and one microsecond over a long's worth of runs.
+                foreach (var value in new[] { 0, 1e-22 })
+                {
+                    var shown = QueryStoreMetricFormat.FormatCell(value, 1);
+                    var number = double.Parse(typed, CultureInfo.InvariantCulture);
+                    var cell = double.Parse(shown, CultureInfo.CurrentCulture);
+                    if (column == "Executions")
+                        continue;
+                    Assert.True(Keeps(sent, value) == (op switch
+                    {
+                        FilterOperator.Equals => cell == number,
+                        FilterOperator.NotEquals => cell != number,
+                        FilterOperator.GreaterThan => value > number,
+                        FilterOperator.GreaterThanOrEqual => value >= number,
+                        FilterOperator.LessThan => value < number,
+                        _ => value <= number,
+                    }), $"{column} {op} {typed} on {value}");
+                }
+            }
+        });
+    }
+
+    /// <summary>The whole left side: without the cast or the division by 1000 other rows match.</summary>
+    [Theory]
+    [InlineData("top", "ps.total_{0}_us / NULLIF(ps.total_executions, 0) / 1000e0")]
+    [InlineData("hash", "CAST(CAST(SUM(ps.total_{0}_us) AS bigint) AS float) / NULLIF(SUM(ps.total_executions), 0) / 1000e0")]
+    [InlineData("module", "CAST(CAST(SUM(ps.total_{0}_us) AS bigint) AS float) / NULLIF(SUM(ps.total_executions), 0) / 1000e0")]
+    public void AnAverageIsWorkedOutAsTheGridDoes(string view, string average)
+    {
+        WithGrid(grid =>
+        {
+            Promote(grid, "AvgCpu", FilterOperator.GreaterThan, "0.5");
+            Promote(grid, "AvgDuration", FilterOperator.LessThanOrEqual, "7");
+
+            var sql = Build(view, ServerFilter(grid)!).Sql;
+
+            Assert.Contains($"({string.Format(CultureInfo.InvariantCulture, average, "cpu")} > @avgCpuMsLow)", sql);
+            Assert.Contains($"({string.Format(CultureInfo.InvariantCulture, average, "duration")} <= @avgDurationMsHigh)", sql);
+        });
+    }
+
     private static bool Keeps(QueryStoreNumberFilter f, double value) => f.Outside != (
         (f.Low is not { } low || (f.LowOpen ? value > low : value >= low))
         && (f.High is not { } high || (f.HighOpen ? value < high : value <= high)));
@@ -152,7 +212,9 @@ public class QueryStoreSearchServerTests
 
             var (sql, parameters) = Build(view, ServerFilter(grid)!);
 
-            Assert.Contains("query_sql_text = @filterQueryText)", sql);
+            Assert.Contains("query_sql_text = @filterQueryText", sql);
+            // T-SQL's = pads the shorter side with spaces, and the grid's Equals does not.
+            Assert.Contains("DATALENGTH(qsqt.query_sql_text) = DATALENGTH(@filterQueryText)", sql);
             Assert.Contains("= @filterModule", sql);
             Assert.DoesNotContain("LIKE", sql);
             Assert.Equal(" SELECT 1", parameters.Single(p => p.ParameterName == "@filterQueryText").Value);
@@ -189,6 +251,14 @@ public class QueryStoreSearchServerTests
     [InlineData("hi-IN", "1,234,567", null)]
     [InlineData("fr-FR", "1 500", 1500.0)]
     [InlineData("fr-FR", "1 5", null)]
+    [InlineData("fr-FR", "1\u00A0500", 1500.0)]
+    [InlineData("fr-FR", "1\u202F500", 1500.0)]
+    [InlineData("nb-NO", "1\u202F500", 1500.0)]
+    [InlineData("de-CH", "1'500.5", 1500.5)]
+    [InlineData("de-CH", "1\u2019500.5", 1500.5)]
+    [InlineData("de-CH", "1'5", null)]
+    [InlineData("en-US", "1'500", null)]
+    [InlineData("en-US", "1 500", null)]
     public void GroupSeparatorsCountOnlyWhereTheCulturePutsThem(string culture, string typed, double? number)
     {
         InCulture(culture, () =>
@@ -199,6 +269,34 @@ public class QueryStoreSearchServerTests
             Assert.Equal(number is null,
                 ColumnFilterValue.Refusal(ColumnFilterKind.Number, FilterOperator.GreaterThan, typed) is not null);
         });
+    }
+
+    /// <summary>The Min boxes and Top N read a typed number as the filters do.</summary>
+    [Theory]
+    [InlineData("MinExecBox")]
+    [InlineData("MinCpuBox")]
+    [InlineData("MinDurBox")]
+    [InlineData("TopNBox")]
+    public void ANumberBoxReadsAGroupSeparatorOnlyInItsPlace(string name)
+    {
+        WithGrid(grid => InCulture("de-DE", () =>
+        {
+            var box = grid.FindControl<NumericUpDown>(name)!;
+            box.NumberFormat = CultureInfo.CurrentCulture.NumberFormat;
+            box.Maximum = 5000;
+            box.Value = 7;
+
+            box.Text = "1.5";
+            Assert.Equal(7, box.Value);
+            box.Text = "1.500";
+            Assert.Equal(1500, box.Value);
+            box.Text = "2,5";
+            Assert.Equal(2.5m, box.Value);
+            box.Text = "";
+            Assert.Null(box.Value);
+            box.Value = 1234;
+            Assert.Equal("1234", box.Text);
+        }));
     }
 
     // ---- text matches on a number -------------------------------------------------------------
@@ -212,6 +310,9 @@ public class QueryStoreSearchServerTests
     [InlineData("en-US", "AvgCpu", FilterOperator.Contains, "12.34", false)]
     [InlineData("de-DE", "Executions", FilterOperator.Contains, "1.000", true)]
     [InlineData("fr-FR", "Executions", FilterOperator.Contains, "1 000", true)]
+    [InlineData("fr-FR", "Executions", FilterOperator.Contains, "1\u00A0000", true)]
+    [InlineData("de-CH", "Executions", FilterOperator.StartsWith, "1'0", true)]
+    [InlineData("de-CH", "Executions", FilterOperator.Contains, "1000", true)]
     [InlineData("en-US", "QueryId", FilterOperator.Contains, "234", true)]
     public void ATextMatchReadsTheCell(string culture, string column, FilterOperator op, string typed, bool matches)
     {
