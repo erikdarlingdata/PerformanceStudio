@@ -57,7 +57,7 @@ public class CliAnalyzeServerTests
                 Assert.True(File.Exists(Path.Combine(directory, file)), file);
             Assert.Contains("SQL ERROR: Batch 3 of 4 failed (line 5: SELECT 1/0;)", error.ToString());
             Assert.Contains("Divide by zero error encountered. 2 batches ran before it.", error.ToString());
-            Assert.Contains($"Kept 2 plans from before the failure: {Path.Combine(directory, "q.sqlplan")}", error.ToString());
+            Assert.Contains($"Kept 2 plans from the statements that ran: {Path.Combine(directory, "q.sqlplan")}", error.ToString());
         });
     }
 
@@ -197,7 +197,7 @@ public class CliAnalyzeServerTests
             var succeeded = await CaptureAndWrite(directory, FailsWith("<not a plan"), error);
 
             Assert.False(succeeded);
-            Assert.Contains("Could not write all the files for the plans from before the failure: ", error.ToString());
+            Assert.Contains("Could not write all the files for the plans from the statements that ran: ", error.ToString());
             Assert.Contains($"The plans are in {planPath}", error.ToString());
             Assert.Equal("<not a plan", await File.ReadAllTextAsync(planPath, TestContext.Current.CancellationToken));
         });
