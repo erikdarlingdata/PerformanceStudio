@@ -429,6 +429,7 @@ public partial class PlanViewerControl : UserControl
             && (plan.IsShowPlanXml || plan.RawXml.Length > PlanXml.MaxCharacters);
         SavePlanButton.IsEnabled = drawn || heldUndrawn;
         MinimapToggleButton.IsEnabled = drawn;
+        PlanShown?.Invoke();
     }
 
     /// <summary>
@@ -580,6 +581,9 @@ public partial class PlanViewerControl : UserControl
     /// The database a run from a plan tab of its own ran in. Such a tab has no <see cref="Origin"/>.
     /// </summary>
     internal string? RunDatabase { get; set; }
+
+    /// <summary>The database this plan is known to have been captured in, or null, as for a file.</summary>
+    internal string? CapturedDatabase => SourceDatabase ?? Origin?.Database ?? RunDatabase;
 
     /// <summary>
     /// The server a plan was captured on by a run with no session, which has no
@@ -794,6 +798,9 @@ public partial class PlanViewerControl : UserControl
 
     /// <summary>Raised when the tab or detached window that holds the plan has been closed.</summary>
     internal event Action? ClosedForGood;
+
+    /// <summary>Raised when another plan or statement is shown, or none.</summary>
+    internal event Action? PlanShown;
 
     /// <summary>
     /// <see cref="Clear"/> for a plan whose tab is closing, and word of it to what is still open

@@ -567,26 +567,6 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Gets query text from a PlanViewerControl — uses QueryText if set,
-    /// otherwise concatenates StatementText from all parsed statements.
-    /// </summary>
-    private static string GetQueryTextFromPlan(PlanViewerControl viewer)
-    {
-        if (!string.IsNullOrEmpty(viewer.QueryText))
-            return viewer.QueryText;
-
-        if (viewer.CurrentPlan == null)
-            return "";
-
-        var statements = viewer.CurrentPlan.Batches
-            .SelectMany(b => b.Statements)
-            .Select(s => s.StatementText)
-            .Where(t => !string.IsNullOrEmpty(t));
-
-        return string.Join(Environment.NewLine, statements);
-    }
-
-    /// <summary>
     /// Detaches a tab's content into a standalone free-floating window.
     /// The window's Close button closes it permanently.
     /// A "Re-dock" button in the toolbar allows the user to explicitly return the content to a tab.

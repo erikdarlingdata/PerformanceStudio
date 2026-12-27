@@ -49,19 +49,17 @@ public partial class QuerySessionControl : UserControl
             return;
         }
 
-        /* The database the tab was opened against, else the one the plan's object references
-           name, else the one the plan was made on (#810, #819). */
-        var (planDatabase, databaseNote) = PlanDatabase.Find(planXml);
-        var database = viewer.SourceDatabase ?? planDatabase ?? viewer.Origin?.Database ?? _selectedDatabase;
+        /* The toolbar's database is not asked: a plan from no server did not run there. */
+        var database = PlanDatabase.Choose(viewer.CapturedDatabase, planXml, queryText);
 
         var reproScript = ReproScriptBuilder.BuildReproScript(
             queryText,
-            database,
+            database.Name,
             planXml,
             isolationLevel: null,
             source: "Performance Studio",
             isAzureSqlDb: viewer.Origin is { } origin && IsAzureSqlDatabase(origin),
-            databaseNote: databaseNote);
+            databaseNote: database.Note);
 
         if (await ClipboardHelper.TrySetTextAsync(this, reproScript))
             SetStatus("Repro script copied to clipboard");

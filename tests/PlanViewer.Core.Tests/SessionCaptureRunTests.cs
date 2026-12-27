@@ -370,7 +370,8 @@ public partial class SessionPlanOriginTests
         {
             var owner = (Window)TopLevel.GetTopLevel(session)!;
             var target = PlanViewer.App.MainWindow.GetActualPlanTarget(
-                "a-rather-long-server-name.example.internal", "TheDatabaseYouPicked", "TheDatabaseOfThePlan");
+                "a-rather-long-server-name.example.internal", "TheDatabaseYouPicked",
+                new PlanViewer.Core.Services.PlanDatabaseChoice("TheDatabaseOfThePlan", IsKnown: false, null));
             _ = ConfirmationDialog.ShowAsync(owner, "Run Repro",
                 PlanViewer.App.MainWindow.GetActualPlanConfirmation(target, "delete dbo.t;"));
             Dispatcher.UIThread.RunJobs();

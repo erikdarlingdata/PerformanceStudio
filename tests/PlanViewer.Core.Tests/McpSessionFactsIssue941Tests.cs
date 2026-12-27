@@ -171,30 +171,37 @@ public class McpSessionFactsIssue941Tests
     }
 
     [Fact]
-    public void APlanThatNamesAnotherDatabaseIsListedUnderItAsTheReproScriptHasIt()
+    public void APlanThatNamesAnotherDatabaseIsListedUnderItsOwnAsTheReproScriptsHaveIt()
     {
         HeadlessUi.Run(() => WithWindow(window =>
         {
-            var (_, viewer) = Run(window, "Toolbar", Estimated, "ExecuteEstButton",
+            var (session, viewer) = Run(window, "Toolbar", Estimated, "ExecuteEstButton",
                 xml => xml.Replace("[TestDB]", "[Sales]"));
 
-            Assert.Equal("Sales", Listed(viewer).GetProperty("database").GetString());
-            Assert.Contains("USE [Sales]", McpPlanTools.GetReproScript(PlanSessionManager.Instance, Id(viewer)));
+            Assert.Equal("Toolbar", Listed(viewer).GetProperty("database").GetString());
+            Assert.Contains("USE [Toolbar]", McpPlanTools.GetReproScript(PlanSessionManager.Instance, Id(viewer)));
+
+            HeadlessUi.WaitFor(window.Clipboard!.ClearAsync());
+            session.FindControl<Button>("CopyReproButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            HeadlessUi.WaitUntil(() =>
+            {
+                var read = PlanViewer.App.Services.ClipboardHelper.TryGetTextAsync(window);
+                HeadlessUi.WaitFor(read);
+                return read.Result?.Contains("USE [Toolbar]") == true;
+            }, "the copied script does not use the database of the capture");
         }));
     }
 
     [Fact]
-    public void APlanThatNamesSeveralDatabasesHasNoneAsTheReproScriptHasNone()
+    public void APlanThatNamesSeveralDatabasesHasTheOneItWasCapturedIn()
     {
         HeadlessUi.Run(() => WithWindow(window =>
         {
             var (_, viewer) = Run(window, "Toolbar", Estimated, "ExecuteEstButton",
                 xml => new Regex(Regex.Escape("[TestDB]")).Replace(xml, "[Sales]", 1));
 
-            Assert.Equal(JsonValueKind.Null, Listed(viewer).GetProperty("database").ValueKind);
-            var script = McpPlanTools.GetReproScript(PlanSessionManager.Instance, Id(viewer));
-            Assert.DoesNotContain("USE [", script);
-            Assert.Contains("several databases", script);
+            Assert.Equal("Toolbar", Listed(viewer).GetProperty("database").GetString());
+            Assert.Contains("USE [Toolbar]", McpPlanTools.GetReproScript(PlanSessionManager.Instance, Id(viewer)));
         }));
     }
 

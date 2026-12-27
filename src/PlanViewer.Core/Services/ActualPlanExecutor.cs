@@ -335,9 +335,9 @@ public static class ActualPlanExecutor
 
     /// <summary>
     /// Cuts the text into GO-separated batches and builds the script each one runs, and the
-    /// <paramref name="sessionSettings"/> (USE, SET options) to send before them. The first batch
-    /// is wrapped in <c>sp_executesql</c> only when it needs parameters from the plan. The later
-    /// batches are sent as written, apart from a PLAN PER VALUE hint, which is taken out. They run
+    /// <paramref name="sessionSettings"/> (USE, SET options) to send before them. A batch
+    /// is wrapped in <c>sp_executesql</c> only when it needs parameters from the plan, and is sent
+    /// as written otherwise, apart from a PLAN PER VALUE hint, which is taken out. They run
     /// on the same connection, so SET options, temp tables and USE carry over from the batches
     /// before. Every batch keeps its line breaks, so that a line number from the server counts
     /// from the batch's first line in the text. Every capture path, in the app and in the CLI,
@@ -351,16 +351,10 @@ public static class ActualPlanExecutor
         var result = new List<(SqlBatch, string)>();
         foreach (var batch in SqlBatchSplitter.Split(queryText))
         {
-            string script;
+            var (settings, script) = ReproScriptBuilder.BuildExecutionScripts(
+                batch.Text, databaseName, planXml, isolationLevel, isAzureSqlDb);
             if (result.Count == 0)
-            {
-                (sessionSettings, script) = ReproScriptBuilder.BuildExecutionScripts(
-                    batch.Text, databaseName, planXml, isolationLevel, isAzureSqlDb);
-            }
-            else
-            {
-                script = PlanPerValueHint.Remove(batch.Text, keepLines: true);
-            }
+                sessionSettings = settings;
             result.Add((batch, script));
         }
         return result;

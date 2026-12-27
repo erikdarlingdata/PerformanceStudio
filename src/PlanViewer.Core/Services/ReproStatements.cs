@@ -2,13 +2,15 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Xml.Linq;
+using PlanViewer.Core.Models;
 
 namespace PlanViewer.Core.Services;
 
 /// <summary>One statement of a plan that has a query plan of its own, so a repro script can be built for it.</summary>
 /// <param name="Text">The statement as the plan records it, parameter names and all.</param>
 /// <param name="PlanXml">A plan document holding only this statement's query plans and SET options.</param>
-public sealed record ReproStatement(string Text, string PlanXml);
+/// <param name="Note">What the text on its own leaves out: the IF or WHILE around it, or its end. Null when nothing.</param>
+public sealed record ReproStatement(string Text, string PlanXml, string? Note = null);
 
 /// <summary>
 /// Cuts a plan into the statements a repro script can be built for, each with only its own
@@ -44,13 +46,23 @@ public static class ReproStatements
                 statement.Element(Ns + "StatementSetOptions"),
                 plans.Select(WithoutNestedStatements));
 
+            var text = statement.Attribute("StatementText")!.Value;
+            var note = text.Length >= PlanStatement.TruncationLengthThreshold ? PlanQueryText.Truncated
+                : IsConditional(statement) ? RunsOnCondition
+                : null;
             statements.Add(new ReproStatement(
-                statement.Attribute("StatementText")!.Value,
-                document.ToString(SaveOptions.DisableFormatting)));
+                PlanQueryText.WithoutBlockWords(text), document.ToString(SaveOptions.DisableFormatting), note));
         }
 
         return (statements, all.Count);
     }
+
+    internal const string RunsOnCondition =
+        "In its batch this statement runs only when an IF or WHILE allows it, and this script does not hold that condition.";
+
+    /* Under a branch of an IF or WHILE. A statement of a procedure that the branch calls is too. */
+    private static bool IsConditional(XElement statement) =>
+        statement.Ancestors().Any(a => a.Name == Ns + "Then" || a.Name == Ns + "Else");
 
     private static XElement WithoutNestedStatements(XElement plan)
     {

@@ -1,0 +1,404 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Security;
+using System.Threading.Tasks;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
+using Avalonia.Threading;
+using Microsoft.SqlServer.TransactSql.ScriptDom;
+using PlanViewer.App;
+using PlanViewer.App.Controls;
+using PlanViewer.App.Helpers;
+using PlanViewer.App.Mcp;
+using PlanViewer.App.Services;
+using PlanViewer.Core.Models;
+using PlanViewer.Core.Services;
+using CorePlanSession = PlanViewer.Core.Models.PlanSession;
+
+namespace PlanViewer.Core.Tests;
+
+/// <summary>
+/// #1043 and #1044: the query text, the parameters and the database that a repro script and Run
+/// Repro take from a plan. The plans have the shapes SQL Server 2022 writes: the text of a batch
+/// is cut between its statements, and the END of its last block is in none of them.
+/// </summary>
+public class ReproSourceTests
+{
+    private static string Attribute(string text) =>
+        SecurityElement.Escape(text)!.Replace("\r", "&#xd;").Replace("\n", "&#xa;");
+
+    private static string Statement(string text, int id = 1, string? database = null, string type = "DELETE",
+        string? parameter = null) =>
+        $"<StmtSimple StatementText=\"{Attribute(text)}\" StatementCompId=\"{id}\" StatementType=\"{type}\"><QueryPlan>" +
+        "<RelOp NodeId=\"0\" PhysicalOp=\"Table Scan\" LogicalOp=\"Table Scan\"><TableScan>" +
+        (database == null ? "" : $"<Object Database=\"[{database}]\" Schema=\"[dbo]\" Table=\"[t]\" />") +
+        "</TableScan></RelOp>" +
+        (parameter == null ? "" : $"<ParameterList><ColumnReference Column=\"{parameter}\" ParameterDataType=\"int\" ParameterCompiledValue=\"(7)\" /></ParameterList>") +
+        "</QueryPlan></StmtSimple>";
+
+    private static string NoPlan(string text, int id, string type) =>
+        $"<StmtSimple StatementText=\"{Attribute(text)}\" StatementCompId=\"{id}\" StatementType=\"{type}\" />";
+
+    private static string Condition(string text, int id, string then, string? otherwise = null, bool query = false) =>
+        $"<StmtCond StatementText=\"{Attribute(text)}\" StatementCompId=\"{id}\" StatementType=\"{(query ? "COND WITH QUERY" : "COND")}\">" +
+        (query
+            ? "<Condition><QueryPlan><RelOp NodeId=\"0\" PhysicalOp=\"Compute Scalar\" LogicalOp=\"Compute Scalar\" /></QueryPlan></Condition>"
+            : "<Condition />") +
+        $"<Then><Statements>{then}</Statements></Then>" +
+        (otherwise == null ? "" : $"<Else><Statements>{otherwise}</Statements></Else>") + "</StmtCond>";
+
+    private static string Plan(params string[] batches) =>
+        "<ShowPlanXML xmlns=\"http://schemas.microsoft.com/sqlserver/2004/07/showplan\"><BatchSequence>" +
+        string.Concat(batches.Select(b => $"<Batch><Statements>{b}</Statements></Batch>")) +
+        "</BatchSequence></ShowPlanXML>";
+
+    private static readonly string PlainIf = Condition("IF DB_NAME() = N'Reporting'", 1,
+        Statement("\r\n    DELETE dbo.t WHERE id > 0", 2));
+
+    private static readonly string OpenBlock = Condition("IF DB_NAME() = N'Reporting'", 1,
+        Statement("\r\nBEGIN\r\n    DELETE dbo.t WHERE id > 0", 2));
+
+    private static PlanQueryText Read(string planXml) => PlanQueryText.For(null, ShowPlanParser.Parse(planXml));
+
+    private static TSqlScript Parsed(string sql)
+    {
+        var script = (TSqlScript)new TSql160Parser(true).Parse(new StringReader(sql), out var errors);
+        Assert.Empty(errors);
+        return script;
+    }
+
+    [Fact]
+    public void APlainIfKeepsItsConditionAndTheStatementListDoesNotChange()
+    {
+        var plan = ShowPlanParser.Parse(Plan(PlainIf));
+
+        Assert.Equal("DELETE", Assert.Single(Assert.Single(plan.Batches).Statements).StatementType);
+        var query = PlanQueryText.For(null, plan);
+        Assert.Null(query.Problem);
+        Assert.Null(query.Note);
+        var only = Assert.Single(Assert.Single(Parsed(query.Text).Batches).Statements);
+        Assert.IsType<DeleteStatement>(Assert.IsType<IfStatement>(only).ThenStatement);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnIfWithAnElseKeepsBothBranches(bool query)
+    {
+        var read = Read(Plan(Condition(query ? "IF EXISTS (SELECT 1/0 FROM dbo.t)" : "IF DB_NAME() = N'R'", 1,
+            Statement("\r\n    DELETE dbo.t WHERE id > 0", 2),
+            Statement(";\r\nELSE\r\n    DELETE dbo.t WHERE id < 0", 5), query)));
+
+        Assert.Null(read.Problem);
+        var only = Assert.Single(Assert.Single(Parsed(read.Text).Batches).Statements);
+        Assert.NotNull(Assert.IsType<IfStatement>(only).ElseStatement);
+    }
+
+    [Fact]
+    public void AWhileKeepsItsCondition()
+    {
+        var read = Read(Plan(NoPlan("DECLARE @i int = 0;\r\n", 1, "ASSIGN")
+            + Condition("WHILE @i < 3", 2, NoPlan("\r\n    SET @i += 1;\r\n", 3, "ASSIGN"))));
+
+        Assert.Null(read.Problem);
+        Assert.IsType<WhileStatement>(Assert.Single(Parsed(read.Text).Batches).Statements[1]);
+    }
+
+    [Fact]
+    public void ACursorsStatementsAreEachInTheTextOnce()
+    {
+        static string Cursor(string text, int id, int operations) =>
+            $"<StmtCursor StatementText=\"{Attribute(text)}\" StatementCompId=\"{id}\" StatementType=\"CURSOR\"><CursorPlan CursorName=\"c\">" +
+            string.Concat(Enumerable.Repeat("<Operation OperationType=\"FetchQuery\"><QueryPlan><RelOp NodeId=\"0\" PhysicalOp=\"Table Scan\" LogicalOp=\"Table Scan\" /></QueryPlan></Operation>", operations)) +
+            "</CursorPlan></StmtCursor>";
+
+        var read = Read(Plan(Cursor("DECLARE c CURSOR FOR SELECT id FROM dbo.t", 1, 2) + Cursor(";\r\nOPEN c;", 2, 0)));
+
+        Assert.Equal(2, Assert.Single(Parsed(read.Text).Batches).Statements.Count);
+    }
+
+    [Fact]
+    public void ABlockWithoutItsEndIsNotWhole() => Assert.NotNull(Read(Plan(OpenBlock)).Problem);
+
+    /* The END of a block is in the text of the statement after it. */
+    [Fact]
+    public void ABlockWithItsEndIsWhole()
+    {
+        var read = Read(Plan(OpenBlock + Statement(";\r\nEND;\r\nSELECT 1 AS a", 4, type: "SELECT")));
+
+        Assert.Null(read.Problem);
+        Assert.Equal(2, Assert.Single(Parsed(read.Text).Batches).Statements.Count);
+    }
+
+    [Theory]
+    [InlineData("BEGIN TRANSACTION; DELETE dbo.t; COMMIT")]
+    [InlineData("BEGIN TRY DELETE dbo.t; END TRY BEGIN CATCH THROW; END CATCH")]
+    [InlineData("BEGIN SELECT CASE WHEN 1 = 1 THEN 1 END; END")]
+    [InlineData("SELECT 'BEGIN' AS [begin] -- BEGIN")]
+    public void OtherUsesOfTheBlockWordsAreWhole(string text) => Assert.Null(Read(Plan(Statement(text))).Problem);
+
+    [Fact]
+    public void ACutStatementIsNotWhole()
+    {
+        var text = "DELETE dbo.t " + new string(' ', 4000 - 13);
+
+        Assert.NotNull(Read(Plan(Statement(text))).Problem);
+        // The text a tab was given is not cut, whatever the plan's own is.
+        Assert.Null(PlanQueryText.For(text, ShowPlanParser.Parse(Plan(Statement(text)))).Problem);
+    }
+
+    [Fact]
+    public void BatchesHaveAGoBetweenThem()
+    {
+        var read = Read(Plan(Statement("SELECT 1 AS a", type: "SELECT"),
+            Statement("WITH c AS (SELECT 1 AS a) SELECT a FROM c", type: "SELECT")));
+
+        Assert.Equal(2, Parsed(read.Text).Batches.Count);
+    }
+
+    /* An actual plan has a batch for each statement that ran, and nothing ties the condition to them. */
+    [Fact]
+    public void AConditionOfAnActualPlanIsNotWholeAndItsStatementGetsNoBatchOfItsOwn()
+    {
+        var read = Read(Plan(
+            Statement("IF EXISTS (SELECT 1/0 FROM dbo.t)", 1, type: "COND WITH QUERY"),
+            Statement("DELETE dbo.t WHERE id < 0", 5)));
+
+        Assert.NotNull(read.Problem);
+        Assert.Single(SqlBatchSplitter.Split(read.Text));
+    }
+
+    /* An actual plan leaves a plain IF out. The number of the statement behind it is what is left of it. */
+    [Theory]
+    [InlineData("DELETE dbo.t WHERE id = 1", 1, false)]
+    [InlineData("DELETE dbo.t WHERE id = 1", 2, true)]
+    [InlineData("DELETE dbo.t WHERE id = @p", 2, false)]
+    [InlineData("DELETE dbo.t WHERE id = @p", 3, true)]
+    [InlineData("CREATE PROCEDURE dbo.p @p int AS DELETE dbo.t WHERE id = @p", 3, false)]
+    public void AStatementThatIsNotItsBatchsFirstGetsANote(string text, int id, bool noted) =>
+        Assert.Equal(noted, Read(Plan(Statement(text, id))).Note != null);
+
+    [Fact]
+    public void EachBatchGetsTheParametersItUses()
+    {
+        var plan = Plan(Statement("SELECT 1 AS a", type: "SELECT"),
+            Statement("SELECT id FROM dbo.t WHERE id = @p", type: "SELECT", parameter: "@p"),
+            Statement("DELETE dbo.t WHERE id = @p", parameter: "@p"));
+        var text = Read(plan).Text;
+
+        var sent = ActualPlanExecutor.BuildBatchScripts(text, "db", plan, null, false, out _);
+        Assert.Equal([false, true, true], sent.Select(s => s.Script.Contains("sp_executesql")));
+
+        var copied = Parsed(ReproScriptBuilder.BuildReproScript(text, "db", plan, null));
+        Assert.Equal(4, copied.Batches.Count);
+        Assert.IsType<SelectStatement>(Assert.Single(copied.Batches[1].Statements));
+        Assert.All(copied.Batches.Skip(2), b => Assert.IsType<ExecuteStatement>(Assert.Single(b.Statements)));
+    }
+
+    [Theory]
+    [InlineData("SELECT a FROM dbo.t", null, "Sales")]
+    [InlineData("SELECT Sales.t.a FROM Sales.t", null, "Sales")]
+    [InlineData("SELECT a FROM Sales.dbo.t", null, null)]
+    [InlineData("SELECT a FROM [sales]..t", null, null)]
+    [InlineData("(@p int)SELECT a FROM Sales.dbo.t WHERE a = @p", null, null)]
+    [InlineData(";\r\nELSE\r\n UPDATE Sales.dbo.t SET a = 1", null, null)]
+    [InlineData("SELECT a FROM srv.Sales.dbo.t", null, "Sales")]
+    [InlineData("SELECT 'Sales.dbo.t' FROM dbo.t -- Sales.dbo.t", null, "Sales")]
+    [InlineData("SELECT a FROM Sales.dbo.t", "Admin", "Admin")]
+    [InlineData("SELECT a FROM dbo.t", "Admin", "Admin")]
+    public void TheDatabaseIsTheKnownOneThenAGuessThenNone(string text, string? capturedIn, string? expected)
+    {
+        var choice = PlanDatabase.Choose(capturedIn, Plan(Statement(text, database: "Sales")), text);
+
+        Assert.Equal(expected, choice.Name);
+        Assert.Equal(capturedIn != null, choice.IsKnown);
+        Assert.Equal(capturedIn == null, choice.Note != null);
+    }
+
+    [Fact]
+    public void TheConfirmationSaysWhenThePlansDatabaseIsAGuess()
+    {
+        string Target(PlanDatabaseChoice choice) => MainWindow.GetActualPlanTarget("srv", "Sales", choice);
+
+        var known = Target(new PlanDatabaseChoice("Sales", true, null));
+        Assert.Equal("srv, database [Sales]", known);
+        Assert.Contains("guess", Target(new PlanDatabaseChoice("Sales", false, "note")));
+        Assert.NotEqual(known, Target(new PlanDatabaseChoice(null, false, "note")));
+    }
+
+    private static string Script(string planXml, int? statement, string? queryText = null, string? origin = null)
+    {
+        var manager = new PlanSessionManager();
+        manager.Register(new CorePlanSession
+        {
+            SessionId = "s", Label = "s", Source = "file", Plan = ShowPlanParser.Parse(planXml),
+            QueryText = queryText, OriginDatabase = origin
+        });
+        return McpPlanTools.GetReproScript(manager, "s", TimeProvider.System, statement);
+    }
+
+    private static readonly string DeclareThenSelect = Plan(NoPlan("DECLARE @x int = 1;\r\n", 1, "ASSIGN")
+        + Statement("SELECT picked FROM dbo.t", 2, type: "SELECT"));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(1)]
+    public void TheMcpScriptOfOnePlannedStatementIsNotTheDeclare(int? statement)
+    {
+        var script = Script(DeclareThenSelect, statement);
+
+        Assert.Contains("SELECT picked", script);
+        Assert.DoesNotContain("DECLARE @x", script);
+    }
+
+    [Fact]
+    public void TheMcpScriptFollowsTheStatementArgumentOfACapturedBatch()
+    {
+        const string batch = "DECLARE @x int = 1;\r\nSELECT picked FROM dbo.t";
+
+        Assert.DoesNotContain("DECLARE @x", Script(DeclareThenSelect, 1, batch));
+        Assert.Contains("DECLARE @x", Script(DeclareThenSelect, null, batch));
+        Assert.StartsWith("statement must be from 1 to 1", Script(DeclareThenSelect, 2, batch));
+    }
+
+    [Fact]
+    public void ADeclareAloneIsNoStatementToScript()
+    {
+        var plan = Plan(NoPlan("DECLARE @x int = 1;", 1, "ASSIGN"));
+
+        Assert.DoesNotContain("DECLARE", Script(plan, null));
+        Assert.DoesNotContain("DECLARE", Script(plan, 1, "DECLARE @x int = 1;"));
+        Assert.Contains("DECLARE @x", Script(plan, null, "DECLARE @x int = 1;"));
+    }
+
+    [Fact]
+    public void TheMcpScriptOfOneStatementLeavesTheBlockWordsOutAndNamesTheCondition()
+    {
+        var plan = Plan(Condition("IF DB_NAME() = N'R'", 1, Statement("\r\n    DELETE dbo.t WHERE id > 0", 2),
+            Statement(";\r\nELSE\r\nBEGIN\r\n    DELETE dbo.t WHERE id < 0", 5)));
+
+        var script = Script(plan, 2);
+
+        Assert.IsType<DeleteStatement>(Assert.Single(Parsed(script).Batches[1].Statements));
+        Assert.Contains(ReproStatements.RunsOnCondition, script);
+        Assert.DoesNotContain(ReproStatements.RunsOnCondition, Script(Plan(Statement("DELETE dbo.t")), 1));
+    }
+
+    [Fact]
+    public void TheMcpScriptUsesTheDatabaseThePlanWasCapturedIn()
+    {
+        var script = Script(Plan(Statement("UPDATE Shared.dbo.t SET a = 1", database: "Shared")), null, origin: "TenantA");
+
+        Assert.Contains("USE [TenantA];", script);
+        Assert.DoesNotContain("USE [Shared]", script);
+    }
+
+    [Fact]
+    public void APlanFilesTabOffersRunReproOnlyForAWholeText()
+    {
+        WithPlanFile(Plan(OpenBlock), (window, content, viewer, reload) =>
+        {
+            Assert.False(Button(content, "Run Repro").IsEnabled);
+            Assert.Contains(viewer.CurrentPlan!.BatchTexts[0][0].Text, CopyRepro(window, content));
+            Assert.Contains(PlanQueryText.BrokenBlock, CopyRepro(window, content));
+
+            reload(Plan(PlainIf));
+            Assert.True(Button(content, "Run Repro").IsEnabled);
+            var copied = CopyRepro(window, content);
+            Assert.DoesNotContain(PlanQueryText.BrokenBlock, copied);
+            Assert.IsType<IfStatement>(Assert.Single(Parsed(copied).Batches[1].Statements));
+
+            reload(Plan(OpenBlock));
+            Assert.False(Button(content, "Run Repro").IsEnabled);
+        });
+    }
+
+    [Fact]
+    public void ARunKeepsThePlanOfItsClickWhenTheFileIsLoadedAgain()
+    {
+        WithPlanFile(Plan(Statement("DELETE dbo.t WHERE id = @old", parameter: "@old")), (window, _, viewer, reload) =>
+        {
+            var confirmed = MainWindow.ReproSource.Of(viewer);
+            (string Text, string? Xml) ran = default;
+            window.ReproFactsFetcher = _ =>
+            {
+                reload(Plan(Statement("DELETE dbo.t WHERE id = @new", parameter: "@new")));
+                return Task.FromResult<ServerMetadata?>(null);
+            };
+            window.CaptureRepro = (_, _, text, xml, _, _, _, _) =>
+            {
+                ran = (text, xml);
+                return Task.FromResult<string?>(SessionHarness.SamplePlanXml());
+            };
+
+            HeadlessUi.WaitFor(window.RunReproAsync(confirmed.Query.Text, confirmed.PlanXml,
+                new ServerConnection { ServerName = "srv" }, CredentialServiceFactory.Create(), "Ran", ["Ran"], "Server=unused"));
+
+            Assert.Contains("@new", viewer.RawXml);
+            Assert.Contains("@old", ran.Text);
+            Assert.Contains("@old", ran.Xml);
+            Assert.DoesNotContain("@new", ran.Xml);
+
+            // The plan that came back is known to be from the database the run used.
+            var actual = (DockPanel)((TabItem)window.FindControl<TabControl>("MainTabControl")!.SelectedItem!).Content!;
+            Assert.Contains("USE [Ran];", CopyRepro(window, actual));
+        });
+    }
+
+    private static Button Button(DockPanel content, string name) =>
+        MainWindow.PlanToolbarRow(content)!.Children.OfType<Button>()
+            .Single(b => b.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == name));
+
+    private static string CopyRepro(MainWindow window, DockPanel content)
+    {
+        HeadlessUi.WaitFor(window.Clipboard!.ClearAsync());
+        // The label reads "Copied!" after the first copy, so the button is found by its place.
+        var row = MainWindow.PlanToolbarRow(content)!.Children;
+        var button = (Button)row[row.IndexOf(Button(content, "Run Repro")) - 1];
+        button.RaiseEvent(new RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+        string? copied = null;
+        HeadlessUi.WaitUntil(() =>
+        {
+            var read = ClipboardHelper.TryGetTextAsync(window);
+            HeadlessUi.WaitFor(read);
+            return (copied = read.Result) != null;
+        }, "no repro script was copied");
+        return copied!;
+    }
+
+    private static void WithPlanFile(string planXml, Action<MainWindow, DockPanel, PlanViewerControl, Action<string>> test)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"repro-source-{Guid.NewGuid():N}.sqlplan");
+        File.WriteAllText(path, planXml);
+        try
+        {
+            HeadlessUi.Run(() =>
+            {
+                var (window, _) = SessionHarness.NewSession();
+                try
+                {
+                    window.LoadPlanFile(path);
+                    Dispatcher.UIThread.RunJobs();
+                    var content = (DockPanel)((TabItem)window.FindControl<TabControl>("MainTabControl")!.SelectedItem!).Content!;
+                    var viewer = content.Children.OfType<PlanViewerControl>().Single();
+                    test(window, content, viewer, xml =>
+                    {
+                        File.WriteAllText(path, xml);
+                        window.LoadPlanFile(path);
+                        Dispatcher.UIThread.RunJobs();
+                    });
+                }
+                finally
+                {
+                    ChromeTestCleanup.PutAway(window);
+                }
+            });
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+}

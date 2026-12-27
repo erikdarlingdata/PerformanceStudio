@@ -49,14 +49,18 @@ public static class ReproScriptBuilder
         string source = "Query",
         bool isAzureSqlDb = false,
         TimeProvider? clock = null,
-        string? databaseNote = null)
+        string? databaseNote = null,
+        string? textNote = null)
     {
         var sb = new StringBuilder();
         var warnings = new List<string>();
 
-        /* Why there is no USE line, when the caller looked for a database and could not name
-           one (#810). */
-        if (string.IsNullOrEmpty(databaseName) && !string.IsNullOrEmpty(databaseNote))
+        /* What is wrong with the query text (#1043). */
+        if (!string.IsNullOrEmpty(textNote))
+            warnings.Add(textNote);
+
+        /* Why there is no USE line (#810), or that its database is a guess (#1044). */
+        if (!string.IsNullOrEmpty(databaseNote))
             warnings.Add(databaseNote);
 
         /* Extract parameters from plan XML if available */
@@ -178,7 +182,24 @@ public static class ReproScriptBuilder
 
         if (safeParameters.Count > 0)
         {
-            sb.AppendLine(BuildWrapper(cleanedQuery, safeParameters));
+            /* GO cannot be inside the wrapper's string, so each batch gets its own, with the
+               parameters it uses. */
+            var batches = SqlBatchSplitter.Split(cleanedQuery);
+            for (var i = 0; i < batches.Count; i++)
+            {
+                if (i > 0)
+                    sb.AppendLine(GoAfter(batches[i - 1])).AppendLine();
+
+                var names = ExternalVariables.Find(batches[i].Text);
+                var used = safeParameters
+                    .Where(p => names.Contains(p.Name, StringComparer.OrdinalIgnoreCase)).ToList();
+                sb.AppendLine(used.Count > 0
+                    ? BuildWrapper(batches.Count == 1 ? cleanedQuery : batches[i].Text, used)
+                    : batches[i].Text);
+            }
+
+            if (batches.Count > 0 && batches[^1].Repeat > 1)
+                sb.AppendLine(GoAfter(batches[^1]));
         }
         else
         {
@@ -208,6 +229,9 @@ public static class ReproScriptBuilder
 
         return sb.ToString();
     }
+
+    private static string GoAfter(SqlBatch batch) =>
+        batch.Repeat == 1 ? "GO" : $"GO {batch.Repeat.ToString(CultureInfo.InvariantCulture)}";
 
     /// <summary>
     /// What a capture run sends for a batch: the session settings, to go as a batch of their
@@ -262,7 +286,11 @@ public static class ReproScriptBuilder
         if (keepLines)
             body = string.Concat(text[..^body.Length].Where(c => c is '\r' or '\n')) + body;
         var cleanedQuery = PlanPerValueHint.Remove(body, keepLines);
-        var externalNames = ExternalVariables.Find(cleanedQuery);
+        // A name that one batch declares is not declared in the next.
+        var externalNames = SqlBatchSplitter.Split(cleanedQuery)
+            .SelectMany(batch => ExternalVariables.Find(batch.Text))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
         var wanted = new HashSet<string>(externalNames, StringComparer.OrdinalIgnoreCase);
 
         /* A batch's plan lists each statement's parameters: a parameter once for every

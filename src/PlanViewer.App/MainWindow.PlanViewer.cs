@@ -202,14 +202,13 @@ public partial class MainWindow : Window
         Func<Control, System.Threading.Tasks.Task> copyRepro = async saidOn =>
         {
             if (viewer.CurrentPlan == null) return;
-            var queryText = GetQueryTextFromPlan(viewer);
-            var planXml = viewer.RawXml;
-            var (planDatabase, databaseNote) = PlanDatabase.Find(planXml);
+            var repro = ReproSource.Of(viewer);
 
             var reproScript = ReproScriptBuilder.BuildReproScript(
-                queryText, viewer.SourceDatabase ?? planDatabase, planXml,
+                repro.Query.Text, repro.Database.Name, repro.PlanXml,
                 isolationLevel: null, source: "Performance Studio",
-                isAzureSqlDb: viewer.CapturedOnAzureSqlDatabase, databaseNote: databaseNote);
+                isAzureSqlDb: viewer.CapturedOnAzureSqlDatabase, databaseNote: repro.Database.Note,
+                textNote: repro.Query.Problem ?? repro.Query.Note);
 
             var said = await ClipboardHelper.TrySetTextAsync(this, reproScript)
                 ? "Copied!"
@@ -266,6 +265,20 @@ public partial class MainWindow : Window
             if (viewer.CurrentPlan == null) return;
             await GetActualPlanFromFile(viewer);
         };
+
+        /* A plan whose query text is not whole is not run (#1043). The tab can load a newer copy of its file. */
+        ParsedPlan? readPlan = null;
+        void ShowWhetherReproRuns()
+        {
+            if (viewer.CurrentPlan == null || ReferenceEquals(viewer.CurrentPlan, readPlan)) return;
+            readPlan = viewer.CurrentPlan;
+            var problem = PlanQueryText.For(viewer.QueryText, readPlan).Problem;
+            getActualPlanBtn.IsEnabled = problem == null;
+            ToolTip.SetTip(getActualPlanBtn, problem);
+        }
+        ToolTip.SetShowOnDisabled(getActualPlanBtn, true);
+        viewer.PlanShown += ShowWhetherReproRuns;
+        ShowWhetherReproRuns();
 
         var separator2 = new Border { Classes = { "separator" }, Margin = dividerMargin };
 
@@ -335,7 +348,7 @@ public partial class MainWindow : Window
     private async Task OpenQueryStoreForPlanAsync(PlanViewerControl viewer)
     {
         // The plan's own database is the default, as it is for Run Repro.
-        var planDatabase = viewer.SourceDatabase ?? PlanDatabase.Find(viewer.RawXml).Name;
+        var planDatabase = ReproSource.Of(viewer).Database.Name;
         var dialog = new Dialogs.ConnectionDialog(
             viewer.PlanCredentials ?? _credentialService, _connectionStore, planDatabase,
             currentConnection: viewer.PlanConnection);
@@ -489,16 +502,36 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// What the Run Repro confirmation says the query will run against: always the database,
-    /// and the plan's own when that is a different one.
+    /// the plan's own when that is a different one, and that the plan's own is a guess or not known.
     /// </summary>
-    internal static string GetActualPlanTarget(string server, string? database, string? planDatabase)
+    internal static string GetActualPlanTarget(string server, string? database, PlanDatabaseChoice planDatabase)
     {
-        if (string.IsNullOrEmpty(database)) return server;
+        var target = string.IsNullOrEmpty(database) ? server : $"{server}, database [{database}]";
+        if (!planDatabase.IsKnown)
+        {
+            const string unknown = "The plan does not say which database it ran in.";
+            return planDatabase.Name == null
+                ? $"{target}\n\n{unknown}"
+                : $"{target}\n\n{unknown} [{planDatabase.Name}] is a guess from the tables in the plan.";
+        }
 
-        var target = $"{server}, database [{database}]";
-        return string.IsNullOrEmpty(planDatabase) || planDatabase.Equals(database, StringComparison.OrdinalIgnoreCase)
+        return string.IsNullOrEmpty(database) || planDatabase.Name!.Equals(database, StringComparison.OrdinalIgnoreCase)
             ? target
-            : $"{target}\n\nThe plan came from database [{planDatabase}].";
+            : $"{target}\n\nThe plan came from database [{planDatabase.Name}].";
+    }
+
+    /// <summary>
+    /// What Copy Repro and Run Repro take from a plan tab, all read at the click: the tab can load a
+    /// newer copy of its file while a dialog or the server is waited for (#1044).
+    /// </summary>
+    internal sealed record ReproSource(PlanQueryText Query, string? PlanXml, PlanDatabaseChoice Database)
+    {
+        internal static ReproSource Of(PlanViewerControl viewer)
+        {
+            var query = PlanQueryText.For(viewer.QueryText, viewer.CurrentPlan);
+            var planXml = viewer.RawXml;
+            return new ReproSource(query, planXml, PlanDatabase.Choose(viewer.CapturedDatabase, planXml, query.Text));
+        }
     }
 
     /// <summary>What Run Repro asks before it runs the query of a plan file.</summary>
@@ -523,8 +556,8 @@ public partial class MainWindow : Window
     /// </summary>
     private async Task GetActualPlanFromFile(PlanViewerControl viewer)
     {
-        var queryText = GetQueryTextFromPlan(viewer);
-        if (string.IsNullOrEmpty(queryText))
+        var repro = ReproSource.Of(viewer);
+        if (string.IsNullOrEmpty(repro.Query.Text))
         {
             ShowError("No query text available in this plan.");
             return;
@@ -533,9 +566,8 @@ public partial class MainWindow : Window
         // Show connection dialog
         /* The plan's own database is the dialog's default (#810). The dialog always returns a
            database, so a fallback after it closed never applied and the query ran in master. */
-        var planDatabase = viewer.SourceDatabase ?? PlanDatabase.Find(viewer.RawXml).Name;
         var dialog = new Dialogs.ConnectionDialog(
-            viewer.PlanCredentials ?? _credentialService, _connectionStore, planDatabase,
+            viewer.PlanCredentials ?? _credentialService, _connectionStore, repro.Database.Name,
             currentConnection: viewer.PlanConnection);
         var result = await dialog.ShowDialog<bool?>(this);
         if (result != true || dialog.ResultConnection == null)
@@ -548,9 +580,11 @@ public partial class MainWindow : Window
            the user opened rather than something they typed, and plan files get
            emailed around. Name the target so "which server was that?" is answered
            before the query runs, not after. */
-        var target = GetActualPlanTarget(dialog.ResultConnection.ServerName, database, planDatabase);
+        var target = GetActualPlanTarget(dialog.ResultConnection.ServerName, database, repro.Database);
+        if (repro.Query.Note != null)
+            target += $"\n\n{repro.Query.Note}";
 
-        if (!await AskBeforeRunRepro(target, queryText)) return;
+        if (!await AskBeforeRunRepro(target, repro.Query.Text)) return;
 
         string connectionString;
         try
@@ -564,7 +598,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        await RunReproAsync(viewer, queryText, dialog.ResultConnection, dialog.ResultCredentials,
+        await RunReproAsync(repro.Query.Text, repro.PlanXml, dialog.ResultConnection, dialog.ResultCredentials,
             database, dialog.ResultDatabases, connectionString);
     }
 
@@ -600,7 +634,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Run Repro, from the point where the connection is chosen and the run confirmed.</summary>
-    internal async Task RunReproAsync(PlanViewerControl viewer, string queryText, ServerConnection connection,
+    internal async Task RunReproAsync(string queryText, string? planXml, ServerConnection connection,
         ICredentialService credentials, string? database, IReadOnlyList<string> databases, string connectionString)
     {
         var cts = new System.Threading.CancellationTokenSource();
@@ -625,7 +659,7 @@ public partial class MainWindow : Window
             string? actualPlanXml, failure = null;
             try
             {
-                actualPlanXml = await CaptureRepro(connectionString, database, queryText, viewer.RawXml,
+                actualPlanXml = await CaptureRepro(connectionString, database, queryText, planXml,
                     isAzureSqlDb, () => leftOpen = true, () => ran = true, cts.Token);
             }
             catch (CaptureFailedException ex) when (ex.PlanXml != null && !cts.IsCancellationRequested)

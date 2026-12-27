@@ -20,6 +20,12 @@ public class ParsedPlan
     public bool ClusteredMode { get; set; }
     public List<PlanBatch> Batches { get; set; } = new();
 
+    /// <summary>
+    /// The text of every statement of each batch, in order, those that <see cref="Batches"/> has no
+    /// entry for included: a plain IF or WHILE, and a cursor's OPEN and CLOSE (#1043).
+    /// </summary>
+    public List<List<PlanStatementText>> BatchTexts { get; } = new();
+
     /* #456 follow-up: analysis output lists a missing index per statement, procedure and UDF
        bodies included, so this rollup must descend the same way — it feeds the MissingIndexCount
        the MCP session registrations report, and an EXEC <procedure> plan whose only missing-index
@@ -31,6 +37,13 @@ public class ParsedPlan
         .SelectMany(s => s.MissingIndexes)
         .ToList();
 }
+
+/// <summary>One statement's text as the plan records it, for a script of the whole batch.</summary>
+/// <param name="Text">The StatementText.</param>
+/// <param name="CompId">The statement's number in its batch, or 0 when the plan has none.</param>
+/// <param name="IsCondition">Whether it is the condition of an IF or WHILE.</param>
+/// <param name="HoldsBranches">Whether the plan ties the condition to the statements it controls. An actual plan does not.</param>
+public sealed record PlanStatementText(string Text, int CompId, bool IsCondition, bool HoldsBranches);
 
 public class PlanBatch
 {

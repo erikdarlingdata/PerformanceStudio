@@ -158,7 +158,7 @@ public partial class SessionPlanOriginTests
                     return Task.FromResult<string?>(SessionHarness.SamplePlanXml());
                 };
 
-                HeadlessUi.WaitFor(window.RunReproAsync(viewer, "SELECT 1;", new ServerConnection { ServerName = server },
+                HeadlessUi.WaitFor(window.RunReproAsync("SELECT 1;", viewer.RawXml, new ServerConnection { ServerName = server },
                     CredentialServiceFactory.Create(), "TestDB", ["TestDB"], "Server=unused"));
 
                 Assert.Equal([leavesUseOut], asked);

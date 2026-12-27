@@ -208,6 +208,7 @@ public static partial class ShowPlanParser
                 }
                 if (batch.Statements.Count > 0)
                     plan.Batches.Add(batch);
+                plan.BatchTexts.Add(StatementTexts(batchEl.Elements(Ns + "Statements"), cancellationToken));
             }
 
             // Fallback: some plan XML has StmtSimple directly under QueryPlan.
@@ -225,6 +226,8 @@ public static partial class ShowPlanParser
                 }
                 if (batch.Statements.Count > 0)
                     plan.Batches.Add(batch);
+                if (plan.BatchTexts.Count == 0)
+                    plan.BatchTexts.Add(OutermostStatements(root).Select(ToText).ToList());
             }
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -278,6 +281,45 @@ public static partial class ShowPlanParser
             }
             node = node?.NextNode;
         }
+    }
+
+    /// <summary>
+    /// The text of each statement of a batch in document order, those inside IF, ELSE and WHILE
+    /// included. The bodies of the procedures and functions it calls are not the batch's text. A loop
+    /// with its own stack, as <see cref="ParsePending"/> is.
+    /// </summary>
+    private static List<PlanStatementText> StatementTexts(
+        IEnumerable<XElement> statementsElements, CancellationToken cancellationToken)
+    {
+        var texts = new List<PlanStatementText>();
+        var pending = new Stack<XElement>(statementsElements.Reverse());
+        while (pending.TryPop(out var element))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var name = element.Name.LocalName;
+            if (name is not ("Statements" or "Then" or "Else"))
+                texts.Add(ToText(element));
+            if (name is not ("Statements" or "Then" or "Else" or "StmtCond"))
+                continue;
+
+            foreach (var child in element.Elements().Reverse())
+            {
+                if (name == "Statements" || child.Name.LocalName is "Statements" or "Then" or "Else")
+                    pending.Push(child);
+            }
+        }
+        return texts;
+    }
+
+    private static PlanStatementText ToText(XElement statement)
+    {
+        var holdsBranches = statement.Name.LocalName == "StmtCond";
+        return new PlanStatementText(
+            statement.Attribute("StatementText")?.Value ?? "",
+            int.TryParse(statement.Attribute("StatementCompId")?.Value, NumberStyles.None,
+                CultureInfo.InvariantCulture, out var id) ? id : 0,
+            holdsBranches || statement.Attribute("StatementType")?.Value.StartsWith("COND", StringComparison.Ordinal) == true,
+            holdsBranches);
     }
 
     /* One statement still to read: its element, how deep it is, and the list it goes into. */
