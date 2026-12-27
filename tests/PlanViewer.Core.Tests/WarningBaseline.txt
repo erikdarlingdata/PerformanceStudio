@@ -17,7 +17,7 @@ Scan With Predicate | Critical | Scan with residual predicate: SQL Server read 2
 Compile Memory Exceeded | Critical | Optimization was aborted early because the compile memory limit was exceeded. The plan is likely suboptimal. Simplify the query by breaking it into smaller steps using #temp tables.
 
 ### convert_implicit_masking_function_plan.sqlplan
-Non-SARGable Predicate | Warning | Function call (DATEPART) on column prevents an index seek. Remove the function from the column side: apply it to the parameter instead, or create a computed column with the expression and index that.\nPredicate: CONVERT_IMPLICIT(int,[@0],0)=datepart(year,[TestDB].[dbo].[Orders].[OrderDate])
+Non-SARGable Predicate | Warning | Function call (DATEPART) on column prevents an index seek. Compare the bare column instead, with a predicate that returns the same rows: for "YEAR(col) = 2024" on a date or datetime column that is "col >= '20240101' AND col < '20250101'". Or create a computed column with the expression and index that. Moving the function to the other side is right only when it returns the same rows: "ABS(col) = @val" also finds negative values, and "col = ABS(@val)" does not.\nPredicate: CONVERT_IMPLICIT(int,[@0],0)=datepart(year,[TestDB].[dbo].[Orders].[OrderDate])
 
 ### convert_implicit_parameter_side_plan.sqlplan
 Scan With Predicate | Critical | Scan with residual predicate: SQL Server read 50,000 rows to return 50, filtering after the fact. This scan is 100% of the plan cost. This scan took 100% of elapsed time. Only 0.100% of rows survived filtering (50 of 50,000). Check that you have appropriate indexes.\nPredicate: [TestDB].[dbo].[IB03_GARANZ].[UNIV_SEZIONI] as [IB03].[UNIV_SEZIONI]=CONVERT_IMPLICIT(numeric(18,0),[@0],0)
@@ -78,7 +78,6 @@ Expensive Operator | Critical | Sort took 65,000ms (81.2% of statement elapsed) 
 Non-SARGable Predicate | Warning | Implicit conversion (CONVERT_IMPLICIT) prevents an index seek. Match the parameter or variable data type to the column data type.\nPredicate: CONVERT_IMPLICIT(nvarchar(20),[ps455].[dbo].[Orders].[Code],0)=[@code]
 Filter Operator | Warning | Filter operator discarding rows late in the plan.\nPredicate: [ps455].[dbo].[Orders].[Amount]>(0.5)
 Table Variable | Critical | This query modifies a table variable, which forces the entire plan to run single-threaded. SQL Server cannot use parallelism for modifications to table variables. Replace with a #temp table to allow parallel execution.
-Bare Scan | Warning | Clustered index scan reads the full table with no predicate, outputting 1 column: Orders.Id. Consider a nonclustered index on the output columns (as key or INCLUDE) so SQL Server can read a narrower structure. For analytical workloads, a columnstore index may be a better fit.
 Row Goal | Info | Row goal active: estimate reduced from 20,000 to 100 (200x reduction) due to TOP. The optimizer chose this plan shape expecting to stop reading early. If the query reads all rows anyway, the plan choice may be suboptimal.
 Table Variable | Warning | Table variable detected. Table variables lack column-level statistics, which causes bad row estimates, join choices, and memory grant decisions. Replace with a #temp table.
 Scan With Predicate | Warning | Scan with residual predicate: SQL Server is reading every row and filtering after the fact. Check that you have appropriate indexes.\nPredicate: @t.[Id] as [t].[Id] IS NOT NULL
@@ -87,7 +86,7 @@ Scan With Predicate | Warning | Scan with residual predicate: SQL Server is read
 
 ### implicit_convert_seek_plan.sqlplan
 Implicit Conversion | Critical | Implicit conversion prevented an index seek, forcing a scan instead. Fix the data type mismatch: ensure the parameter or variable type matches the column type exactly. Seek Plan: CONVERT_IMPLICIT(nvarchar(40),[TestDB].[dbo].[Users].[DisplayName],0)=[@d]
-Bare Scan | Warning | Clustered index scan reads the full table with no predicate, outputting 1 column: Users.Id. Consider a nonclustered index on the output columns (as key or INCLUDE) so SQL Server can read a narrower structure. For analytical workloads, a columnstore index may be a better fit.
+Bare Scan | Warning | Clustered index scan reads the table with no predicate, outputting 1 column: Users.Id. Consider a nonclustered index on the output columns (as key or INCLUDE) so SQL Server can read a narrower structure. For analytical workloads, a columnstore index may be a better fit.
 
 ### in_list_dynamic_seek_plan.sqlplan
 
@@ -202,18 +201,18 @@ Wait: SOS_SCHEDULER_YIELD | Info | SOS_SCHEDULER_YIELD Observed 3 ms across 1,38
 Wait: CXSYNC_PORT | Info | CXSYNC_PORT Observed 2 ms across 9 waits.
 Wait: HTBUILD | Info | HTBUILD Observed 2 ms across 14 waits.
 Wait: HTDELETE | Info | HTDELETE Observed 1 ms across 14 waits.
-Non-SARGable Predicate | Warning | Function call (DATEPART) on column prevents an index seek. Remove the function from the column side: apply it to the parameter instead, or create a computed column with the expression and index that.\nPredicate: datepart(year,[StackOverflow2013].[dbo].[Posts].[CreationDate])=(2013)
+Non-SARGable Predicate | Warning | Function call (DATEPART) on column prevents an index seek. Compare the bare column instead, with a predicate that returns the same rows: for "YEAR(col) = 2024" on a date or datetime column that is "col >= '20240101' AND col < '20250101'". Or create a computed column with the expression and index that. Moving the function to the other side is right only when it returns the same rows: "ABS(col) = @val" also finds negative values, and "col = ABS(@val)" does not.\nPredicate: datepart(year,[StackOverflow2013].[dbo].[Posts].[CreationDate])=(2013)
 
 ### optimize_for_unknown_plan.sqlplan
 Optimize For Unknown | Warning | OPTIMIZE FOR UNKNOWN uses average density estimates instead of sniffed parameter values. This can help when parameter sniffing causes plan instability, but may produce suboptimal plans for skewed data distributions.
-Bare Scan | Warning | Clustered index scan reads the full table with no predicate, outputting 1 column: Users.Id. Consider a nonclustered index on the output columns (as key or INCLUDE) so SQL Server can read a narrower structure. For analytical workloads, a columnstore index may be a better fit.
+Bare Scan | Warning | Clustered index scan reads the table with no predicate, outputting 1 column: Users.Id. Consider a nonclustered index on the output columns (as key or INCLUDE) so SQL Server can read a narrower structure. For analytical workloads, a columnstore index may be a better fit.
 
 ### outer_reference_function_aliased_plan.sqlplan
 Top Above Scan | Critical | Top reads from Table Scan on ReproOuterRef.dbo.I (Node 3). This is on the inner side of Nested Loops (Node 0), so the scan repeats for every outer row. The scan has a residual predicate, so it may read many rows before the Top is satisfied. An index on the columns in that predicate could let SQL Server seek to the matching rows.
 
 ### outer_reference_function_on_scanned_column_plan.sqlplan
-Top Above Scan | Critical | Top reads from Table Scan on ReproOuterRef.dbo.I (Node 4). This is on the inner side of Nested Loops (Node 0), so the scan repeats for every outer row. The scan has a residual predicate, so it may read many rows before the Top is satisfied. An index on the columns in that predicate could let SQL Server seek to the matching rows.
-Non-SARGable Predicate | Warning | Function call (ABS) on column prevents an index seek. Remove the function from the column side: apply it to the parameter instead, or create a computed column with the expression and index that.\nPredicate: abs([ReproOuterRef].[dbo].[I].[X] as [i].[X])=[ReproOuterRef].[dbo].[O].[a] as [o].[a]
+Top Above Scan | Critical | Top reads from Table Scan on ReproOuterRef.dbo.I (Node 4). This is on the inner side of Nested Loops (Node 0), so the scan repeats for every outer row. The scan has a residual predicate, so it may read many rows before the Top is satisfied.
+Non-SARGable Predicate | Warning | Function call (ABS) on column prevents an index seek. Compare the bare column instead, with a predicate that returns the same rows: for "YEAR(col) = 2024" on a date or datetime column that is "col >= '20240101' AND col < '20250101'". Or create a computed column with the expression and index that. Moving the function to the other side is right only when it returns the same rows: "ABS(col) = @val" also finds negative values, and "col = ABS(@val)" does not.\nPredicate: abs([ReproOuterRef].[dbo].[I].[X] as [i].[X])=[ReproOuterRef].[dbo].[O].[a] as [o].[a]
 
 ### outer_reference_function_self_join_plan.sqlplan
 Top Above Scan | Critical | Top reads from Table Scan on ReproOuterRef.dbo.I (Node 3). This is on the inner side of Nested Loops (Node 0), so the scan repeats for every outer row. The scan has a residual predicate, so it may read many rows before the Top is satisfied. An index on the columns in that predicate could let SQL Server seek to the matching rows.
@@ -229,7 +228,7 @@ Top Above Scan | Critical | Top reads from Table Scan on ReproOuterRef.dbo.I (No
 
 ### outer_reference_outer_side_scan_plan.sqlplan
 Table Variable | Warning | Table variable detected. Table variables lack column-level statistics, which causes bad row estimates, join choices, and memory grant decisions. Replace with a #temp table.
-Non-SARGable Predicate | Warning | Function call (ABS) on column prevents an index seek. Remove the function from the column side: apply it to the parameter instead, or create a computed column with the expression and index that.\nPredicate: abs([A])=(1)
+Non-SARGable Predicate | Warning | Function call (ABS) on column prevents an index seek. Compare the bare column instead, with a predicate that returns the same rows: for "YEAR(col) = 2024" on a date or datetime column that is "col >= '20240101' AND col < '20250101'". Or create a computed column with the expression and index that. Moving the function to the other side is right only when it returns the same rows: "ABS(col) = @val" also finds negative values, and "col = ABS(@val)" does not.\nPredicate: abs([A])=(1)
 Top Above Scan | Critical | Top reads from Table Scan on @b (Node 4). This is on the inner side of Nested Loops (Node 0), so the scan repeats for every outer row. The scan has a residual predicate, so it may read many rows before the Top is satisfied. An index on the columns in that predicate could let SQL Server seek to the matching rows.
 
 ### outer_reference_self_join_unaliased_inner_plan.sqlplan
@@ -304,7 +303,7 @@ Hash Spill | Warning | Hash spill level 1, 6 threads. Granted: 41,879,040 KB, Us
 Nested Loops High Executions | Critical | Nested Loops inner side executed 24,198,656 times (DOP 6). Inner side total: 165,360 logical reads. Inner side time: 949ms (0% of statement). Consider whether a hash or merge join would be more appropriate for this row count.
 Nested Loops High Executions | Critical | Nested Loops inner side executed 24,534,730 times (DOP 6). Inner side total: 24,534,730 logical reads. Inner side time: 1,563,621ms (100% of statement). Consider whether a hash or merge join would be more appropriate for this row count.
 Expensive Operator | Critical | Table Scan took 1,562,674ms (99.5% of statement elapsed) but no specific rule identified a fix. Worth investigating: is the row volume necessary? Are upstream estimates driving this operator harder than it should be?
-NOT IN with Nullable Column | Critical | Row Count Spool with 24,198,650 rewinds. This pattern occurs when NOT IN is used with a nullable column: SQL Server cannot use an efficient Anti Semi Join because it must check for NULL values on every outer row. Rewrite as NOT EXISTS, or add WHERE column IS NOT NULL to the subquery.
+NOT IN with Nullable Column | Critical | Row Count Spool with 24,198,650 rewinds. This pattern occurs when NOT IN is used with a nullable column: SQL Server cannot use an efficient Anti Semi Join because it must check for NULL values on every outer row. NOT EXISTS avoids that check but can change the result: when the subquery returns a NULL, NOT IN returns no rows, and NOT EXISTS returns the rows without a match. It also returns rows whose own outer column is NULL. WHERE column IS NOT NULL in the subquery removes only the check on that column, and changes the result in the same way when the subquery returns a NULL. Check which result you want.
 
 ### row_goal_plan.sqlplan
 Row Goal | Info | Row goal active: estimate reduced from 2,500,000 to 1 (2,500,000x reduction) due to TOP. The optimizer chose this plan shape expecting to stop reading early. If the query reads all rows anyway, the plan choice may be suboptimal.
@@ -355,7 +354,7 @@ Nested Loops Inner Executions | Info | Inner node 2 (Table Scan) is estimated at
 
 ### table_variable_aliased_function_plan.sqlplan
 Table Variable | Warning | Table variable detected. Table variables lack column-level statistics, which causes bad row estimates, join choices, and memory grant decisions. Replace with a #temp table.
-Non-SARGable Predicate | Warning | Function call (ABS) on column prevents an index seek. Remove the function from the column side: apply it to the parameter instead, or create a computed column with the expression and index that.\nPredicate: abs(@tv.[X] as [v].[X])=(1)
+Non-SARGable Predicate | Warning | Function call (ABS) on column prevents an index seek. Compare the bare column instead, with a predicate that returns the same rows: for "YEAR(col) = 2024" on a date or datetime column that is "col >= '20240101' AND col < '20250101'". Or create a computed column with the expression and index that. Moving the function to the other side is right only when it returns the same rows: "ABS(col) = @val" also finds negative values, and "col = ABS(@val)" does not.\nPredicate: abs(@tv.[X] as [v].[X])=(1)
 
 ### table_variable_implicit_conversion_plan.sqlplan
 Table Variable | Warning | Table variable detected. Table variables lack column-level statistics, which causes bad row estimates, join choices, and memory grant decisions. Replace with a #temp table.
@@ -366,7 +365,7 @@ Table Variable | Warning | Table variable detected. Table variables lack column-
 
 ### table_variable_unaliased_function_plan.sqlplan
 Table Variable | Warning | Table variable detected. Table variables lack column-level statistics, which causes bad row estimates, join choices, and memory grant decisions. Replace with a #temp table.
-Non-SARGable Predicate | Warning | Function call (ABS) on column prevents an index seek. Remove the function from the column side: apply it to the parameter instead, or create a computed column with the expression and index that.\nPredicate: abs([X])=(1)
+Non-SARGable Predicate | Warning | Function call (ABS) on column prevents an index seek. Compare the bare column instead, with a predicate that returns the same rows: for "YEAR(col) = 2024" on a date or datetime column that is "col >= '20240101' AND col < '20250101'". Or create a computed column with the expression and index that. Moving the function to the other side is right only when it returns the same rows: "ABS(col) = @val" also finds negative values, and "col = ABS(@val)" does not.\nPredicate: abs([X])=(1)
 
 ### top_above_scan_plan.sqlplan
 Wait: SOS_SCHEDULER_YIELD | Info | SOS_SCHEDULER_YIELD Observed 3 ms across 1,269 waits.
