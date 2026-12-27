@@ -130,6 +130,91 @@ internal static partial class AdviceContentBuilder
         : InfoBrush;
 
     /// <summary>
+    /// What took at least 30% of the wait time, largest first. Log writes are apart from the other
+    /// I/O because the fix differs, unless only the two together reach 30%. A wait type that has no
+    /// word here goes by its own name.
+    /// </summary>
+    private static List<(string Word, long Ms)> WaitCauses(List<WaitStatResult> waits, long totalMs)
+    {
+        bool IsLarge(long ms) => ms * 100 / totalMs >= 30;
+
+        var causes = waits
+            .GroupBy(w => WaitCauseWord(w.WaitType) ?? w.WaitType)
+            .Select(g => (Word: g.Key, Ms: g.Sum(w => w.WaitTimeMs)))
+            .ToList();
+        var large = causes.Where(c => IsLarge(c.Ms)).ToList();
+
+        var allIoMs = causes.Where(c => c.Word is DataIo or LogIo).Sum(c => c.Ms);
+        if (IsLarge(allIoMs) && !large.Any(c => c.Word is DataIo or LogIo))
+            large.Add((DataIo, allIoMs));
+
+        return large.OrderByDescending(c => c.Ms).ToList();
+    }
+
+    /// <summary>
+    /// The least percentage of the run that the waits must be to be named as its cause: below it,
+    /// a query with no waits at all would hardly be faster.
+    /// </summary>
+    private const int MinWaitPercentOfRun = 10;
+
+    /// <summary>
+    /// Waits that add up to this percentage of the elapsed time are named too, whatever the DOP: one
+    /// thread that waits for the whole run is a small part of the run above DOP 10.
+    /// </summary>
+    private const int MinWaitPercentOfElapsed = 90;
+
+    /// <summary>The least percentage of the run that must be CPU time to call the query CPU bound.</summary>
+    private const int MinCpuPercentOfRun = 80;
+
+    /// <summary>
+    /// The line that says what the run spent its time on, or null when the plan does not show it. Each
+    /// thread of a parallel plan adds its own waits and CPU time, so the run is elapsed time times DOP.
+    /// CPU comes from the CPU time when the waits are short, because a query on CPU hardly waits. A plan
+    /// with no run time cannot say whether the waits were the cause, so there they are only the largest.
+    /// </summary>
+    private static string? WaitHeadline(StatementResult stmt)
+    {
+        var totalMs = stmt.WaitStats.Sum(w => w.WaitTimeMs);
+        var elapsedMs = stmt.QueryTime?.ElapsedTimeMs ?? 0;
+        var runMs = (double)elapsedMs * Math.Max(1, stmt.DegreeOfParallelism);
+
+        if (stmt.QueryTime is { } time && runMs > 0 && totalMs * 100.0 / runMs < MinWaitPercentOfRun)
+        {
+            if ((time.CpuTimeMs - time.ExternalWaitMs) * 100.0 / runMs >= MinCpuPercentOfRun)
+                return $"CPU bound ({time.CpuTimeMs:N0}ms CPU time)";
+            if (totalMs * 100.0 / elapsedMs < MinWaitPercentOfElapsed)
+                return null;
+        }
+
+        if (totalMs <= 0)
+            return null;
+
+        var causes = WaitCauses(stmt.WaitStats, totalMs);
+        if (causes.Count == 0)
+            return null;
+
+        var names = string.Join(" + ", causes.Select(c => c.Word));
+        return runMs > 0
+            ? $"{names} bound ({totalMs:N0}ms total wait time)"
+            : $"Largest wait{(causes.Count == 1 ? "" : "s")}: {names} ({causes.Sum(c => c.Ms):N0}ms of {totalMs:N0}ms)";
+    }
+
+    private const string DataIo = "I/O";
+    private const string LogIo = "log I/O";
+
+    private static string? WaitCauseWord(string waitType) => QueryStoreWaitCategory.Of(waitType) switch
+    {
+        "Buffer IO" or "Other Disk IO" => DataIo,
+        "Tran Log IO" => LogIo,
+        "CPU" => "CPU",
+        "Parallelism" => "parallelism",
+        "Lock" => "lock contention",
+        // Microsoft's table does not list every CX wait.
+        _ when waitType.StartsWith("CX", StringComparison.OrdinalIgnoreCase) => "parallelism",
+        _ => null
+    };
+
+    /// <summary>
     /// The block under a statement card's SQL: parallel efficiency and the dominant wait, or null
     /// when there is neither. The rest is said elsewhere on the card: the memory grant in full
     /// below, the warning and missing index counts by the header's chips, each spill by its finding.
@@ -150,39 +235,8 @@ internal static partial class AdviceContentBuilder
         }
 
         // Wait profile classification
-        if (stmt.WaitStats.Count > 0)
-        {
-            var totalMs = stmt.WaitStats.Sum(w => w.WaitTimeMs);
-            if (totalMs > 0)
-            {
-                long ioMs = 0, cpuMs = 0, parallelMs = 0, lockMs = 0;
-                foreach (var w in stmt.WaitStats)
-                {
-                    var wt = w.WaitType.ToUpperInvariant();
-                    if (wt.StartsWith("PAGEIOLATCH") || wt.Contains("IO_COMPLETION"))
-                        ioMs += w.WaitTimeMs;
-                    else if (wt == "SOS_SCHEDULER_YIELD")
-                        cpuMs += w.WaitTimeMs;
-                    else if (wt.StartsWith("CX"))
-                        parallelMs += w.WaitTimeMs;
-                    else if (wt.StartsWith("LCK_"))
-                        lockMs += w.WaitTimeMs;
-                }
-
-                // Pick the dominant category (>= 30% of total)
-                var categories = new List<(string label, long ms)>();
-                if (ioMs * 100 / totalMs >= 30) categories.Add(("I/O", ioMs));
-                if (cpuMs * 100 / totalMs >= 30) categories.Add(("CPU", cpuMs));
-                if (parallelMs * 100 / totalMs >= 30) categories.Add(("parallelism", parallelMs));
-                if (lockMs * 100 / totalMs >= 30) categories.Add(("lock contention", lockMs));
-
-                if (categories.Count > 0)
-                {
-                    var label = string.Join(" + ", categories.Select(c => c.label));
-                    items.Add(($"{label} bound ({totalMs:N0}ms total wait time)", InfoBrush));
-                }
-            }
-        }
+        if (WaitHeadline(stmt) is { } waitHeadline)
+            items.Add((waitHeadline, InfoBrush));
 
         if (items.Count == 0)
             return null;

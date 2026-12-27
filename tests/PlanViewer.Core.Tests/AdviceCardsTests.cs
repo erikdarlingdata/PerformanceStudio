@@ -165,11 +165,14 @@ public class AdviceCardsTests
     }
 
     /// <summary>
-    /// The card says in words what the report marks "[SNIFFING]": the value the plan ran with is
-    /// not the value it was compiled with. The report keeps its mark.
+    /// The card says in words what the report marks "[SNIFFING]". The two values are beside it, so
+    /// the note does not say again that they differ. The report keeps its mark. When a hint or the
+    /// like makes it doubtful, the note says "possible" and the reason is under it.
     /// </summary>
-    [Fact]
-    public void AParameterWithAnotherRuntimeValueSaysSoInWords()
+    [Theory]
+    [InlineData(null, "parameter sniffing", "[SNIFFING]")]
+    [InlineData("The reason for the doubt.", "possible sniffing", "[POSSIBLE SNIFFING]")]
+    public void AParameterThatMayBeSniffedSaysSoInWords(string? doubt, string note, string mark)
     {
         var stmt = new StatementResult { StatementText = "SELECT 1;" };
         stmt.Parameters.Add(new ParameterResult
@@ -178,7 +181,8 @@ public class AdviceCardsTests
             DataType = "int",
             CompiledValue = "(1)",
             RuntimeValue = "(2)",
-            SniffingIssue = true
+            SniffingIssue = true,
+            SniffingDoubt = doubt
         });
         var result = Result(stmt);
 
@@ -186,11 +190,14 @@ public class AdviceCardsTests
         {
             var text = AllText(Show(AdviceContentBuilder.Build("", result)));
 
-            Assert.Contains("runtime value differs", text);
-            Assert.DoesNotContain("[SNIFFING]", text);
+            Assert.Contains(note, text);
+            Assert.Equal(doubt == null, !text.Contains("possible", StringComparison.Ordinal));
+            Assert.Equal(doubt != null, text.Contains("The reason for the doubt.", StringComparison.Ordinal));
+            Assert.DoesNotContain("differs", text);
+            Assert.DoesNotContain(mark, text);
         });
 
-        Assert.Contains("[SNIFFING]", TextFormatter.Format(result));
+        Assert.Contains(mark, TextFormatter.Format(result));
     }
 
     /// <summary>Efficiency at or above the threshold its colour uses has no warning sign.</summary>
@@ -206,7 +213,7 @@ public class AdviceCardsTests
 
         HeadlessUi.Run(() =>
         {
-            var line = Assert.Single(TriageLines(Show(Of(stmt))));
+            var line = TriageLines(Show(Of(stmt))).First();
 
             Assert.Equal("80% parallel efficiency", line);
         });
@@ -592,6 +599,7 @@ public class AdviceCardsTests
         });
 
         stmt.WaitStats.Add(new WaitStatResult { WaitType = "PAGEIOLATCH_SH", WaitTimeMs = 500 });
+        stmt.QueryTime = new QueryTimeResult { ElapsedTimeMs = 1000, CpuTimeMs = 500 };
 
         HeadlessUi.Run(() =>
         {

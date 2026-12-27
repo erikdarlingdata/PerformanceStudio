@@ -23,6 +23,7 @@ internal static class AdviceWindowHelper
 {
     private const string WindowClass = "advice";
     private const string ClosedNoteText = "The plan for this advice is closed.";
+    private const string ReloadedNoteText = "The file was reloaded. This advice is for the earlier version.";
 
     /// <summary>
     /// Hands the Advice windows that <paramref name="from"/> owns to <paramref name="to"/>, so that
@@ -54,16 +55,8 @@ internal static class AdviceWindowHelper
         AnalysisResult? analysis = null,
         PlanViewerControl? sourceViewer = null)
     {
-        // No font size of its own: it takes the window's, which is the app's.
-        var closedNote = new TextBlock
-        {
-            Text = ClosedNoteText,
-            Margin = new Avalonia.Thickness(0, 8, 0, 0),
-            TextWrapping = TextWrapping.Wrap,
-            IsVisible = false
-        };
-        AutomationProperties.SetName(closedNote, ClosedNoteText);
-        AutomationProperties.SetLiveSetting(closedNote, AutomationLiveSetting.Polite);
+        var closedNote = HiddenNote(ClosedNoteText);
+        var reloadedNote = HiddenNote(ReloadedNoteText);
 
         /* A link needs the analysis to name its statement: without it (the robot JSON) a "Node N"
            would be a bare number, and operator ids restart in every statement.
@@ -75,28 +68,33 @@ internal static class AdviceWindowHelper
             : null;
         StackPanel? styledContent = null;
 
-        // The text stays worth reading after the plan is closed, so the window says why nothing moves.
-        void SayPlanIsClosed()
+        // The text stays worth reading after the plan is gone, so the window says why nothing moves.
+        void SayPlanIsGone(TextBlock note)
         {
             AdviceContentBuilder.RetireNodeLinks(styledContent!);
 
-            // A link followed on a closed plan has said it before ClosedForGood does.
-            if (closedNote.IsVisible)
+            // The first reason stands. A link followed on a closed plan has said it before ClosedForGood does.
+            if (closedNote.IsVisible || reloadedNote.IsVisible)
                 return;
 
-            closedNote.IsVisible = true;
+            note.IsVisible = true;
             try
             {
                 // A screen reader is told of a live region by a name change, not by its showing.
-                ControlAutomationPeer.CreatePeerForElement(closedNote)
-                    .RaisePropertyChangedEvent(AutomationElementIdentifiers.NameProperty, null, ClosedNoteText);
+                ControlAutomationPeer.CreatePeerForElement(note)
+                    .RaisePropertyChangedEvent(AutomationElementIdentifiers.NameProperty, null, note.Text);
             }
             catch (Exception ex)
             {
-                // This runs while the plan's tab closes, and the close has to go on.
-                CrashLogger.Write("AdviceWindowHelper.SayPlanIsClosed", ex);
+                // This runs while the plan's tab closes or its file reloads, and that has to go on.
+                CrashLogger.Write("AdviceWindowHelper.SayPlanIsGone", ex);
             }
         }
+
+        void SayPlanIsClosed() => SayPlanIsGone(closedNote);
+
+        // The links belong to the plan the advice was made from, not to the next one its viewer is given.
+        void SayPlanWasReloaded() => SayPlanIsGone(reloadedNote);
 
         Action<AdviceNodeLink>? onNodeClick = plan == null
             ? null
@@ -171,6 +169,8 @@ internal static class AdviceWindowHelper
         // A line of its own above the buttons, so that they stay where they are when it shows.
         DockPanel.SetDock(closedNote, Dock.Bottom);
         panel.Children.Add(closedNote);
+        DockPanel.SetDock(reloadedNote, Dock.Bottom);
+        panel.Children.Add(reloadedNote);
         panel.Children.Add(layoutTransform);
 
         var window = new Window
@@ -195,12 +195,16 @@ internal static class AdviceWindowHelper
         if (plan != null)
         {
             sourceViewer!.ClosedForGood += SayPlanIsClosed;
+            sourceViewer.PlanLoaded += SayPlanWasReloaded;
 
             // An open plan must not go on holding an Advice window that was closed.
             window.Closed += (_, _) =>
             {
-                if (plan.TryGetTarget(out var viewer))
-                    viewer.ClosedForGood -= SayPlanIsClosed;
+                if (!plan.TryGetTarget(out var viewer))
+                    return;
+
+                viewer.ClosedForGood -= SayPlanIsClosed;
+                viewer.PlanLoaded -= SayPlanWasReloaded;
             };
         }
 
@@ -261,5 +265,21 @@ internal static class AdviceWindowHelper
         closeBtn.Click += (_, _) => window.Close();
 
         window.Show(owner);
+    }
+
+    /// <summary>A line that says why the links stopped working, once it is shown.</summary>
+    private static TextBlock HiddenNote(string text)
+    {
+        // No font size of its own: it takes the window's, which is the app's.
+        var note = new TextBlock
+        {
+            Text = text,
+            Margin = new Avalonia.Thickness(0, 8, 0, 0),
+            TextWrapping = TextWrapping.Wrap,
+            IsVisible = false
+        };
+        AutomationProperties.SetName(note, text);
+        AutomationProperties.SetLiveSetting(note, AutomationLiveSetting.Polite);
+        return note;
     }
 }
