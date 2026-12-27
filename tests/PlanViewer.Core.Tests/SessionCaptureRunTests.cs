@@ -130,6 +130,45 @@ public partial class SessionPlanOriginTests
         });
     }
 
+    /* The plan has @p with the runtime values 1 and second for two statements. */
+    [Theory]
+    [InlineData(2)]
+    [InlineData(1)]
+    public void RunReproChecksTheValuesBeforeItAsks(int second)
+    {
+        WithSession(session =>
+        {
+            static string Batch(int value) =>
+                "<Batch><Statements><StmtSimple StatementText=\"DELETE dbo.t WHERE a = @p\" StatementCompId=\"1\" StatementId=\"1\" StatementType=\"DELETE\"><QueryPlan>" +
+                "<RelOp NodeId=\"0\" PhysicalOp=\"Table Scan\" LogicalOp=\"Table Scan\"><TableScan /></RelOp><ParameterList>" +
+                $"<ColumnReference Column=\"@p\" ParameterDataType=\"int\" ParameterCompiledValue=\"(9)\" ParameterRuntimeValue=\"({value})\" />" +
+                "</ParameterList></QueryPlan></StmtSimple></Statements></Batch>";
+            var plan = "<ShowPlanXML xmlns=\"http://schemas.microsoft.com/sqlserver/2004/07/showplan\"><BatchSequence>" +
+                Batch(1) + Batch(second) + "</BatchSequence></ShowPlanXML>";
+
+            Connect(session, ServerA, "loginA");
+            var runs = 0;
+            session.CapturePlan = (_, _, _, _, _, _, _, _) => { runs++; return Task.FromResult<string?>(plan); };
+            session.FindControl<TextEditor>("QueryEditor")!.Text = "DELETE dbo.t WHERE a = @p";
+            Click(session, "ExecuteButton");
+            string? asked = null;
+            session.ConfirmRun = (_, message) => { asked = message; return Task.FromResult(false); };
+
+            Click(session, "GetActualPlanButton");
+
+            Assert.Equal(1, runs);
+            if (second == 1)
+            {
+                Assert.Matches("@p.*1.*9", asked);
+            }
+            else
+            {
+                Assert.Null(asked);
+                Assert.Contains("@p", session.FindControl<TextBlock>("StatusText")!.Text);
+            }
+        });
+    }
+
     [Fact]
     public void ARunThatEndsAfterTheNewerOneLeavesItsMessage()
     {
