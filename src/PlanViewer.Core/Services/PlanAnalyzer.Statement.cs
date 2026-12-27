@@ -281,11 +281,17 @@ public static partial class PlanAnalyzer
         if (!cfg.IsRuleDisabled(19) && stmt.CompileCPUMs >= 1000)
         {
             /* RetrievedFromCache is true for every plan SQL Server put in the cache, the first run's
-               included, so an actual plan with it does not say whether this run compiled. */
-            var mayBeReused = stmt.RetrievedFromCache && stmt.QueryTimeStats != null;
-            var finding = mayBeReused
-                ? string.Create(CultureInfo.InvariantCulture, $"This plan took {stmt.CompileCPUMs:N0}ms of CPU just to compile. It is in the plan cache, so this run may have reused it without paying for that.")
-                : string.Create(CultureInfo.InvariantCulture, $"Query took {stmt.CompileCPUMs:N0}ms of CPU just to compile a plan (before any data was read).");
+               included, so an actual plan with it does not say whether this run compiled. Nor does one
+               without the attribute. Only a run that compiled gets a figure, from the elapsed time. */
+            var cpu = string.Create(CultureInfo.InvariantCulture, $"{stmt.CompileCPUMs:N0}ms of CPU");
+            var finding = stmt.QueryTimeStats == null
+                ? $"Query took {cpu} just to compile a plan (before any data was read)."
+                : stmt.RetrievedFromCache switch
+                {
+                    true => $"This plan took {cpu} just to compile. It is in the plan cache, so this run may have reused it without paying for that.",
+                    false => string.Create(CultureInfo.InvariantCulture, $"Query took {stmt.CompileTimeMs:N0}ms and {cpu} just to compile a plan (before any data was read)."),
+                    null => $"This plan took {cpu} just to compile. It does not say whether this run compiled it.",
+                };
             stmt.PlanWarnings.Add(new PlanWarning
             {
                 RuleNumber = 19,

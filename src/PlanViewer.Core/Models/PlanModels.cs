@@ -72,7 +72,11 @@ public class PlanStatement
     public string? QueryPlanHash { get; set; }
     public long CachedPlanSizeKB { get; set; }
     public int DegreeOfParallelism { get; set; }
-    public bool RetrievedFromCache { get; set; }
+    /// <summary>
+    /// False when this run compiled the plan and did not cache it. True on a first run too, so it does not
+    /// say whether this run compiled. Null when the plan has no such attribute.
+    /// </summary>
+    public bool? RetrievedFromCache { get; set; }
 
     // Additional StmtSimple attributes
     public string? StatementOptmLevel { get; set; }
@@ -497,7 +501,7 @@ public class PlanWarning
     public List<int> OriginNodeIds { get; set; } = [];
 
     /// <summary>
-    /// Maximum percentage of elapsed time that could be saved by addressing this finding.
+    /// Maximum percentage of the time the user waited (BenefitScorer.WaitedMs) that could be saved by addressing this finding.
     /// null = not quantifiable, 0 = calculated as negligible.
     /// </summary>
     public double? MaxBenefitPercent { get; set; }

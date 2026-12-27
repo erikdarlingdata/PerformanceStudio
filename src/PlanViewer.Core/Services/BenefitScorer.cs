@@ -129,25 +129,40 @@ public static class BenefitScorer
         waitType.StartsWith("RESOURCE_SEMAPHORE", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
-    /// The time the user waited for a statement: its elapsed time plus its memory grant wait, which
-    /// elapsed leaves out. Every benefit percent is a share of it. The RESOURCE_SEMAPHORE wait stands in
-    /// when the plan has no grant figure. 0 when the plan has no run time.
+    /// The time the user waited for this run of a statement: its elapsed time, and the memory grant wait and
+    /// the compile, which elapsed leaves out. Every benefit percent is a share of it. 0 when the plan has no
+    /// run time.
     /// </summary>
     internal static long WaitedMs(PlanStatement stmt) =>
-        stmt.QueryTimeStats is { } time ? time.ElapsedTimeMs + GrantWaitMs(stmt) : 0;
+        stmt.QueryTimeStats is { } time ? time.ElapsedTimeMs + MemoryGrantWaitMs(stmt) + CompileWaitedMs(stmt) : 0;
 
-    private static long GrantWaitMs(PlanStatement stmt) =>
-        stmt.MemoryGrant?.GrantWaitTimeMs is > 0 and var grantWaitMs
-            ? grantWaitMs
-            : stmt.WaitStats.Where(w => IsGrantWait(w.WaitType)).Sum(w => w.WaitTimeMs);
+    /// <summary>
+    /// How long a statement waited for its memory grant: the plan's GrantWaitTime, else its
+    /// RESOURCE_SEMAPHORE wait. The one rule for it.
+    /// </summary>
+    internal static long MemoryGrantWaitMs(PlanStatement stmt) =>
+        MemoryGrantWaitMs(stmt.MemoryGrant?.GrantWaitTimeMs, stmt.WaitStats.Select(w => (w.WaitType, w.WaitTimeMs)));
+
+    /// <inheritdoc cref="MemoryGrantWaitMs(PlanStatement)"/>
+    internal static long MemoryGrantWaitMs(long? grantWaitTimeMs, IEnumerable<(string WaitType, long WaitTimeMs)> waits) =>
+        grantWaitTimeMs is > 0 and var ms
+            ? ms
+            : waits.Where(w => IsGrantWait(w.WaitType)).Sum(w => w.WaitTimeMs);
 
     private static bool IsGrantWait(string waitType) =>
         waitType.Equals("RESOURCE_SEMAPHORE", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>The share a compile, or a wait to compile, took of itself and the time waited after it.
-    /// <see cref="WaitedMs"/> holds neither.</summary>
-    private static double CompilePercent(long compileMs, long waitedMs) =>
-        (double)compileMs / (waitedMs + compileMs) * 100;
+    /// <summary>True when the plan says that this run compiled it. RetrievedFromCache is true on a first
+    /// run too, so only false says so.</summary>
+    private static bool ThisRunCompiled(PlanStatement stmt) => stmt.RetrievedFromCache == false;
+
+    /// <summary>The compile time of a run that compiled. CompileTime holds the wait for memory to compile
+    /// with, so that wait counts by itself only when it is the larger, or when the plan does not say that
+    /// this run compiled.</summary>
+    private static long CompileWaitedMs(PlanStatement stmt) =>
+        Math.Max(
+            ThisRunCompiled(stmt) ? stmt.CompileTimeMs : 0,
+            stmt.WaitStats.Where(w => IsStatementStartWait(w.WaitType) && !IsGrantWait(w.WaitType)).Sum(w => w.WaitTimeMs));
 
     private static void ScoreStatementWarnings(PlanStatement stmt)
     {
@@ -190,9 +205,9 @@ public static class BenefitScorer
                     break;
 
                 case "High Compile CPU": // Rule 19
-                    // A plan from the cache does not say that this run compiled it: no figure.
-                    if (stmt.QueryTimeStats != null && !stmt.RetrievedFromCache && stmt.CompileTimeMs > 0)
-                        warning.MaxBenefitPercent = Math.Round(CompilePercent(stmt.CompileTimeMs, waitedMs), 1);
+                    // A figure only when the plan says that this run compiled it.
+                    if (stmt.QueryTimeStats != null && ThisRunCompiled(stmt) && stmt.CompileTimeMs > 0)
+                        warning.MaxBenefitPercent = Math.Round((double)stmt.CompileTimeMs / waitedMs * 100, 1);
                     break;
 
                 case "UDF Execution": // Rule 4, timing recorded on the statement only
@@ -580,9 +595,8 @@ public static class BenefitScorer
                    no operator, and the elapsed time leaves it out. The grant's own GrantWaitTime is
                    used when the plan has it, as under the Memory Grant Wait warning, so that the two
                    findings give one figure. An elapsed time of 0 is a real one here. */
-                benefitPct = IsGrantWait(wait.WaitType)
-                    ? (double)GrantWaitMs(stmt) / waitedMs * 100
-                    : CompilePercent(wait.WaitTimeMs, waitedMs);
+                var startWaitMs = IsGrantWait(wait.WaitType) ? MemoryGrantWaitMs(stmt) : wait.WaitTimeMs;
+                benefitPct = (double)startWaitMs / waitedMs * 100;
             }
             else if (elapsedMs <= 0)
             {
