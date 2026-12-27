@@ -74,6 +74,28 @@ public class ModuleHeaderTests
         Assert.Equal(expected, notes.SingleOrDefault());
     });
 
+    /// <summary>With the hint a parameter has no value in the plan either, so the card does not call it a local variable (#1058).</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheCardOfAStatementWithSniffingOff_NamesTheHint(bool withList) => HeadlessUi.Run(() =>
+    {
+        var xml = PlanXml("SELECT @date OPTION (USE HINT('DISABLE_PARAMETER_SNIFFING'))");
+        if (!withList)
+        {
+            var start = xml.IndexOf("<ParameterList>", StringComparison.Ordinal);
+            const string End = "</ParameterList>";
+            xml = xml.Remove(start, xml.IndexOf(End, StringComparison.Ordinal) + End.Length - start);
+        }
+
+        var (shown, notes) = Card(xml);
+
+        Assert.True(shown);
+        var note = Assert.Single(notes);
+        Assert.Contains("DISABLE_PARAMETER_SNIFFING", note, StringComparison.Ordinal);
+        Assert.False(note.StartsWith("Local variables detected", StringComparison.Ordinal));
+    });
+
     [Theory]
     [InlineData("CREATE PROCEDURE dbo.p @a int, @b int AS SELECT @a, @b, @local", "remove the header and declare @a, @b with values.")]
     [InlineData("CREATE PROCEDURE dbo.p AS SELECT 1", "remove the header.")]
