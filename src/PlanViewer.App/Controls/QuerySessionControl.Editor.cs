@@ -14,6 +14,7 @@ using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using AvaloniaEdit;
 using AvaloniaEdit.CodeCompletion;
 using AvaloniaEdit.Document;
@@ -168,7 +169,7 @@ public partial class QuerySessionControl : UserControl
     private void OnEditorClipboardKeyPreview(object? sender, KeyEventArgs e)
     {
         if (!ReferenceEquals(e.Source, QueryEditor.TextArea)
-            || TopLevel.GetTopLevel(this)?.PlatformSettings?.HotkeyConfiguration is not { } keys)
+            || this.GetPlatformSettings()?.HotkeyConfiguration is not { } keys)
             return;
 
         if (keys.Cut.Any(k => k.Matches(e)))
