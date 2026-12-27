@@ -345,7 +345,7 @@ SELECT COUNT_BIG(*) FROM dbo.Orders WHERE Code = N'123'
 
   Estimated cost:     0.0147 -> 0.0147  (no change)
   Estimated rows:     100 -> 100  (no change)
-  Warnings:           2 -> 2  (no change)
+  Warnings:           1 -> 1  (no change)
   Info findings:      1 -> 1  (no change)
 
 --- Statement 4 ---

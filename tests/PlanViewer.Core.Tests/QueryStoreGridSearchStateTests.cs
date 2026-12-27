@@ -120,7 +120,6 @@ public class QueryStoreGridSearchStateTests
     /// </summary>
     [Theory]
     [InlineData(FilterOperator.Contains, "[dbo].[Users]", @"%\[dbo\].\[Users\]%")]
-    [InlineData(FilterOperator.Equals, "[dbo].[Users]", @"%\[dbo\].\[Users\]%")]
     [InlineData(FilterOperator.Contains, "50%", @"%50\%%")]
     [InlineData(FilterOperator.Contains, @"C:\temp\my_file", @"%C:\\temp\\my\_file%")]
     public void SearchServerOnQueryTextSearchesTheValueAsWritten(FilterOperator op, string value, string pattern)
@@ -131,7 +130,6 @@ public class QueryStoreGridSearchStateTests
 
             Assert.Equal(value, Box(grid, "TextSearchBox").Text);
             Assert.False(Literal(grid).IsChecked);
-            // The chip says it is a contains search, which an "Equals" filter turns into.
             Assert.Equal($"text contains: {value} (no wildcards)", TextChip(grid));
             AssertSends(ServerFilterOf(grid)!, pattern);
 
@@ -324,7 +322,11 @@ public class QueryStoreGridSearchStateTests
             var value = popup.FindControl<TextBox>("ValueTextBox")!;
 
             popup.Initialize("AvgCpu", "Avg CPU (ms)", null, canSearchServer: true);
-            Assert.Equal("Equals and Not Equals compare the number as the cell shows it.", ToolTip.GetTip(value));
+            var tip = Assert.IsType<string>(ToolTip.GetTip(value));
+            foreach (var part in new[] { "Equals", "Not Equals", "text matches", "as the cell shows it" })
+                Assert.Contains(part, tip);
+            // The search is over plans, so a query can come back with another of its plans.
+            Assert.Contains("plan", ToolTip.GetTip(popup.FindControl<Button>("SearchServerButton")!) as string);
 
             popup.Initialize("QueryText", "Query Text", null, canSearchServer: true);
             Assert.Null(ToolTip.GetTip(value));

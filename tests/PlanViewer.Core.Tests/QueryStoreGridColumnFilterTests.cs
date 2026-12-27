@@ -209,8 +209,8 @@ public class QueryStoreGridColumnFilterTests
         });
     }
 
-    /// <summary>"&gt; 0.5" is sent as no threshold at all, with 0 in the box: applying the panel
-    /// unchanged keeps the column filter that does the narrowing.</summary>
+    /// <summary>"&gt; 0.5" shows as 0 in the box: applying the panel unchanged keeps the column
+    /// filter and the exact condition.</summary>
     [Theory]
     [InlineData("5")]
     [InlineData("0.5")]
