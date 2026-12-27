@@ -404,7 +404,7 @@ public static class ResultMapper
                 Database = mi.Database,
                 SchemaName = mi.Schema,
                 BareTable = mi.Table,
-                Table = $"{mi.Database}.{mi.Schema}.{mi.Table}",
+                Table = mi.FullTableName,
                 Impact = mi.Impact,
                 EqualityColumns = mi.EqualityColumns.ToList(),
                 InequalityColumns = mi.InequalityColumns.ToList(),
