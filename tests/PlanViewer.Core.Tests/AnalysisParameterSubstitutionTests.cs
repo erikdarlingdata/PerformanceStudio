@@ -37,7 +37,7 @@ public class AnalysisParameterSubstitutionTests
 
         Assert.Contains(SubstitutedPredicate, text);
         Assert.Contains(SubstitutedInList, text);
-        Assert.Contains("[t].[FromDateTime]>='2026-05-28 10:28:07.3132561'", text);
+        Assert.Contains("[t].[FromDateTime]>=CAST('2026-05-28 10:28:07.3132561' AS datetime2(7))", text);
 
         /* Scoped to the predicate rather than a bare "@0" — the Parameters section below the
            statement lists the names on purpose, and should keep doing so. */

@@ -16,7 +16,7 @@ namespace PlanViewer.Core.Tests;
 public class ParameterSubstitutionTests
 {
     private static PlanParameter Param(string name, string? compiled, string? runtime = null) =>
-        new() { Name = name, DataType = "int", CompiledValue = compiled, RuntimeValue = runtime };
+        new() { Name = name, DataType = (runtime ?? compiled)?.Contains('\'') == true ? "" : "int", CompiledValue = compiled, RuntimeValue = runtime };
 
     [Fact]
     public void NumericValue_LosesItsParentheses()
@@ -283,7 +283,7 @@ public class ParameterSubstitutionTests
             "WHERE a = @p",
             new List<PlanParameter> { Param("@p", "NULL") });
 
-        Assert.Equal("WHERE a = NULL", result.Text);
+        Assert.Equal("WHERE a = CAST(NULL AS int)", result.Text);
         Assert.Equal(1, result.SubstitutionCount);
     }
 
@@ -464,7 +464,7 @@ public class ParameterSubstitutionTests
         Assert.Equal(7, result.SubstitutionCount);
         Assert.Contains("[t0].[AuthUserId]='123456'", result.Text);
         Assert.Contains("[t].[StatusId] in (5,6,7,8,9)", result.Text);
-        Assert.Contains("[t].[FromDateTime]>='2026-05-28 10:28:07.3132561'", result.Text);
+        Assert.Contains("[t].[FromDateTime]>=CAST('2026-05-28 10:28:07.3132561' AS datetime2(7))", result.Text);
 
         /* The literal that was never parameterized is still a literal, and no manufactured
            parameter name survives anywhere in the text. */
@@ -534,7 +534,7 @@ public class ParameterSubstitutionTests
 
         var result = ParameterSubstitution.Apply(statement.StatementText, statement.Parameters);
 
-        Assert.StartsWith("SELECT COUNT(*) FROM [dbo].[T] [t] WHERE [t].[A]=52", result.Text);
+        Assert.StartsWith("SELECT COUNT(*) FROM [dbo].[T] [t] WHERE [t].[A]=CAST(52 AS tinyint)", result.Text);
         Assert.DoesNotContain("@", result.Text);
     }
 

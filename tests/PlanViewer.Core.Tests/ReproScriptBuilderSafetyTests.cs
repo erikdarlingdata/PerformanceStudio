@@ -229,7 +229,7 @@ public class ReproScriptBuilderSafetyTests
         Assert.Contains("N'@id int',", sql);
         Assert.Contains("@id = 5", sql);
         Assert.DoesNotContain("missing values", sql);
-        Assert.DoesNotContain("different compiled value", sql);
+        Assert.DoesNotContain("different value", sql);
         ParseScript(sql);
     }
 
@@ -256,7 +256,7 @@ public class ReproScriptBuilderSafetyTests
 
         Assert.Contains("@id = 1", sql);
         Assert.DoesNotContain("@id = 2", sql);
-        Assert.Contains("different compiled value in different statements (set to the first usable one): @id.", sql);
+        Assert.Contains("different value in different statements (set to the first usable one): @id.", sql);
         ParseScript(sql);
     }
 
