@@ -243,6 +243,8 @@ public class PlanNode
     public string? ObjectName { get; set; }
     public string? FullObjectName { get; set; }
     public string? IndexName { get; set; }
+    /// <summary>The comparisons of the seek, joined with commas. A seek of several ranges has one line for each,
+    /// marked "Range 1:" and so on.</summary>
     public string? SeekPredicates { get; set; }
     public string? Predicate { get; set; }
     public string? HashKeysProbe { get; set; }
@@ -574,6 +576,17 @@ public class OptimizerStatsUsageItem
     public long ModificationCount { get; set; }
     public double SamplingPercent { get; set; }
     public string? LastUpdate { get; set; }
+
+    /// <summary>
+    /// The statistic's name with its table and schema, and with its database when <paramref name="listed"/>, the
+    /// statistics it is shown with, come from more than one.
+    /// </summary>
+    public string DisplayName(IEnumerable<OptimizerStatsUsageItem> listed)
+    {
+        var manyDatabases = listed.Select(s => s.DatabaseName ?? "").Distinct(StringComparer.OrdinalIgnoreCase).Skip(1).Any();
+        return string.Join(".", new[] { manyDatabases ? DatabaseName : null, SchemaName, TableName, StatisticsName }
+            .Where(part => !string.IsNullOrEmpty(part)));
+    }
 }
 
 public class ThreadStatInfo

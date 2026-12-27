@@ -236,9 +236,12 @@ public static partial class ShowPlanParser
         // Seek predicates — scoped to stop at child RelOps
         var seekPreds = ScopedDescendants(physicalOpEl, Ns + "SeekPredicateNew")
             .Concat(ScopedDescendants(physicalOpEl, Ns + "SeekPredicate"));
-        var seekParts = new List<string>();
+        // Each element is one range: the seek returns the rows of any of them. The comparisons inside one,
+        // also across its SeekKeys, hold together.
+        var seekRanges = new List<string>();
         foreach (var sp in seekPreds)
         {
+            var seekParts = new List<string>();
             // SQL Server 2005 writes SeekPredicate, which holds the ranges itself. Later versions
             // write SeekPredicateNew, which holds them in SeekKeys elements.
             var keySets = sp.Name == Ns + "SeekPredicate"
@@ -282,9 +285,13 @@ public static partial class ShowPlanParser
                     }
                 }
             }
+            if (seekParts.Count > 0)
+                seekRanges.Add(string.Join(", ", seekParts));
         }
-        if (seekParts.Count > 0)
-            node.SeekPredicates = string.Join(", ", seekParts);
+        if (seekRanges.Count == 1)
+            node.SeekPredicates = seekRanges[0];
+        else if (seekRanges.Count > 1)
+            node.SeekPredicates = string.Join("\n", seekRanges.Select((range, i) => $"Range {i + 1}: {range}"));
 
         // GuessedSelectivity — check if optimizer guessed selectivity on predicates
         if (ScopedDescendants(physicalOpEl, Ns + "GuessedSelectivity").Any())

@@ -1302,6 +1302,13 @@ main:has(.properties-panel) {
     white-space: nowrap;
 }
 
+.prop-label.wrap {
+    flex-shrink: 1;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
 .prop-value {
     text-align: right;
     color: var(--text);

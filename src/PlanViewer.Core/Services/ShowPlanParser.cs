@@ -664,6 +664,10 @@ public static partial class ShowPlanParser
         if (stmt.StatementSubTreeCost <= 0)
             stmt.StatementSubTreeCost = opNode.EstimatedTotalSubtreeCost;
 
+        // Rows can be estimated at 0, so only a missing attribute takes the operator's estimate
+        if (stmtEl.Attribute("StatementEstRows") == null)
+            stmt.StatementEstRows = opNode.EstimateRows;
+
         var stmtNode = new PlanNode
         {
             NodeId = -1,

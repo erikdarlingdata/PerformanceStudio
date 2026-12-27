@@ -582,7 +582,11 @@ pre.query-text, pre.text-output {
             sb.Append($" <span class=\"op-warn-icon\">&#x26A0;</span>");
 
         // Rows
-        if (node.ActualRows.HasValue)
+        if (RowEstimateHelper.DidNotRun(node.ActualExecutions, node.ActualRows))
+        {
+            sb.Append($" <span class=\"op-rows\">{PlanRowAccuracy.DidNotRunText}</span>");
+        }
+        else if (node.ActualRows.HasValue)
         {
             // #594: the same execution-aware estimate the plan viewer's node label shows.
             // #611: and the same printed numbers, so they agree with the percentage.

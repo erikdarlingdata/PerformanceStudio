@@ -263,7 +263,25 @@ public static class ParameterSubstitution
     /// The variables that an <c>OPTIMIZE FOR (…)</c> list gives <c>UNKNOWN</c>, in the order they are named. A plan
     /// has no compiled value for one of them. <c>OPTIMIZE FOR UNKNOWN</c> has no list and names none.
     /// </summary>
-    internal static List<string> OptimizeForUnknownNames(string? text)
+    internal static List<string> OptimizeForUnknownNames(string? text) => OptimizeForNames(text, givenUnknown: true);
+
+    /// <summary>
+    /// The variables that an <c>OPTIMIZE FOR (…)</c> list gives a value of its own, as in <c>(@p = 4)</c>. That value is
+    /// the compiled one because the query asks for it. A list that the plan cut off names none.
+    /// </summary>
+    internal static List<string> OptimizeForValueNames(string? text) => OptimizeForNames(text, givenUnknown: false);
+
+    /// <summary>
+    /// Whether a runtime value that differs from the compiled one can be parameter sniffing, by the parameter's name: not
+    /// for a parameter that <see cref="OptimizeForValueNames"/> gives.
+    /// </summary>
+    internal static Func<string, bool> CanBeSniffed(string? text)
+    {
+        var given = OptimizeForValueNames(text);
+        return name => !given.Contains(name, StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static List<string> OptimizeForNames(string? text, bool givenUnknown)
     {
         var names = new List<string>();
         if (string.IsNullOrEmpty(text) || !text.Contains("OPTIMIZE", StringComparison.OrdinalIgnoreCase))
@@ -272,12 +290,16 @@ public static class ParameterSubstitution
         var tokens = Tokenize(text);
         foreach (var (first, close, _, _) in FindOptimizeForHints(text, tokens))
         {
-            // An item is "@name UNKNOWN" or "@name = value". A list that never closes is read to where the text ends.
+            // An item is "@name UNKNOWN" or "@name = value". A list that never closes is read to where the text ends
+            // for UNKNOWN; its last value can be cut, so it gives none.
+            if (close < 0 && !givenUnknown)
+                continue;
+
             var end = close < 0 ? tokens.Count : close;
             for (var t = first + 3; t + 1 < end; t++)
             {
                 if (tokens[t].Text.StartsWith('@')
-                    && tokens[t + 1].Text.Equals("UNKNOWN", StringComparison.OrdinalIgnoreCase)
+                    && tokens[t + 1].Text.Equals(givenUnknown ? "UNKNOWN" : "=", StringComparison.OrdinalIgnoreCase)
                     && !names.Contains(tokens[t].Text, StringComparer.OrdinalIgnoreCase))
                     names.Add(tokens[t].Text);
             }
