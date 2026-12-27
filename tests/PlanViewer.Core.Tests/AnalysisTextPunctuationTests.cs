@@ -69,7 +69,7 @@ public class AnalysisTextPunctuationTests
     [InlineData("key_lookup_plan.sqlplan", "Key Lookup", "SQL Server found rows via a nonclustered index")]
     [InlineData("spill_plan.sqlplan", "Sort Spill", "threads. Granted:")]
     [InlineData("row-count-spool-slow.sqlplan", "Hash Spill", "threads. Granted:")]
-    [InlineData("exchange_spill_plan.sqlplan", "Exchange Spill", "writes to TempDB. The parallel exchange")]
+    [InlineData("exchange_spill_plan.sqlplan", "Exchange Spill", "writes to TempDB. The buffers between parallel threads")]
     public void WarningText_ReadsWithPlainPunctuation(string fixture, string warningType, string expected)
     {
         var warnings = PlanTestHelper.WarningsOfType(PlanTestHelper.LoadAndAnalyze(fixture), warningType);
@@ -150,7 +150,7 @@ public class AnalysisTextPunctuationTests
             const string hint = " OPTION (OPTIMIZE FOR UNKNOWN)";
             Assert.Contains(hint, unknown, StringComparison.Ordinal);
             var localVariables = Annotations(Show(Load(unknown.Replace(hint, ""))));
-            Assert.Contains("Local variables detected (@rep): values not captured in plan XML", localVariables);
+            Assert.Contains("The plan has no values for these parameters or local variables: @rep", localVariables);
 
             /* The other annotations need a parameter list in a particular state, which no committed fixture is in.
                Each variant below is convert_implicit_parameter_side_plan with one thing changed: its one parameter
