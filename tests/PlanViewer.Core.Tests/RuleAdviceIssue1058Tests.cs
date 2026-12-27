@@ -120,8 +120,8 @@ public class RuleAdviceIssue1058Tests
     [InlineData("top_rare_match", "499,961")]
     [InlineData("top_no_match_estimated", "500,000")]
     [InlineData("top_twenty_of_fifty_estimated", "200,088")]
-    [InlineData("top_twenty_of_fifty_estimated_2025", "200,0")]
-    [InlineData("top_twenty_partitioned_estimated", "200,")]
+    [InlineData("top_twenty_of_fifty_estimated_2025", "200,166")]
+    [InlineData("top_twenty_partitioned_estimated", "200,3")]
     [InlineData("top_twenty_partitioned_estimated_2025", "200,000")]
     public void Top_OverOrderedScanThatReadsFar_Warns(string fixture, string rowsRead) =>
         Assert.Contains(rowsRead, Message(fixture, TopScan));
