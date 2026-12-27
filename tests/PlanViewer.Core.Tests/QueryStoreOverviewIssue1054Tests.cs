@@ -83,8 +83,8 @@ public class QueryStoreOverviewIssue1054Tests
     [InlineData(-1)]
     [InlineData(0.5)]
     public void ASlowClockTakesNothingFromTheAverage(double now) =>
-        AssertAverage(2, "QF_720", [Slice("alpha", 0, 60), Slice("alpha", 1, 60)],
-            [Wait("alpha", 0, 60, 1), Wait("alpha", 1, 60, 3)], now);
+        AssertAverage(3, "QF_720", [Slice("alpha", 0, 60), Slice("alpha", 1, 60)],
+            [Wait("alpha", 0, 60, 1), Wait("alpha", 1, 60, 5)], now);
 
     private static void AssertAverage(double expected, string preset, List<DatabaseTimeSlice> slices,
         List<DatabaseWaitAmountTimeSlice> waits, double now = 5000) =>

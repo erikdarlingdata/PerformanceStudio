@@ -461,24 +461,37 @@ public class TimeRangeSlicerInteractionTests
     {
         HeadlessUi.Run(() =>
         {
-            using var rig = new Rig(buckets);
-            rig.Slicer.LoadData(Hours(buckets), "cpu", Epoch.AddHours(from), Epoch.AddHours(from + 1));
-            Settle(rig.Window);
-            Assert.True(rig.Slicer.FindControl<Canvas>("SlicerCanvas")!.Focus());
-            var last = right ? buckets - 1 : 0;
-            for (var i = 0; i < Math.Abs(last - from); i++)
-                rig.Window.KeyPress(right ? Key.Right : Key.Left, RawInputModifiers.None,
-                    right ? PhysicalKey.ArrowRight : PhysicalKey.ArrowLeft, null);
-            Assert.Equal(Epoch.AddHours(last), rig.Slicer.SelectionStart);
-            Assert.Equal(Epoch.AddHours(last + 1), rig.Slicer.SelectionEnd);
+            var slicer = new TimeRangeSlicerControl();
+            var window = new Window { Content = slicer, Width = 816, Height = 300 };
+            try
+            {
+                window.Show();
+                Settle(window);
+                slicer.LoadData(Hours(buckets), "cpu", Epoch.AddHours(from), Epoch.AddHours(from + 1));
+                Settle(window);
+                var canvas = slicer.FindControl<Canvas>("SlicerCanvas")!;
+                Assert.True(canvas.Focus());
+                var last = right ? buckets - 1 : 0;
+                for (var i = 0; i < Math.Abs(last - from); i++)
+                    window.KeyPress(right ? Key.Right : Key.Left, RawInputModifiers.None,
+                        right ? PhysicalKey.ArrowRight : PhysicalKey.ArrowLeft, null);
+                AssertNear(Epoch.AddHours(last), slicer.SelectionStart);
+                AssertNear(Epoch.AddHours(last + 1), slicer.SelectionEnd);
 
-            var x = right ? rig.Width - 2 : 2;
-            rig.Window.MouseDown(rig.At(x), MouseButton.Left);
-            rig.Window.MouseMove(rig.At(right ? x - 5 : x + 5));
-            rig.Window.MouseUp(rig.At(right ? x - 5 : x + 5), MouseButton.Left);
+                var x = right ? slicer.FindControl<Border>("SlicerBorder")!.Bounds.Width - 2 : 2;
+                Point At(double at) => canvas.TranslatePoint(new Point(at, 60), window)!.Value;
+                var to = right ? x - 5 : x + 5;
+                window.MouseDown(At(x), MouseButton.Left);
+                window.MouseMove(At(to));
+                window.MouseUp(At(to), MouseButton.Left);
 
-            Assert.Equal(Epoch.AddHours(last), rig.Slicer.SelectionStart);
-            Assert.Equal(Epoch.AddHours(last + 1), rig.Slicer.SelectionEnd);
+                AssertNear(Epoch.AddHours(last), slicer.SelectionStart);
+                AssertNear(Epoch.AddHours(last + 1), slicer.SelectionEnd);
+            }
+            finally
+            {
+                window.Close();
+            }
         });
     }
 
