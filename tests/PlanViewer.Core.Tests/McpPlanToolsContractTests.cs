@@ -3,6 +3,7 @@ using System.Text.Json;
 using PlanViewer.App.Mcp;
 using PlanViewer.Core.Interfaces;
 using AnalyzerConfig = PlanViewer.Core.Models.AnalyzerConfig;
+using ServerMetadata = PlanViewer.Core.Models.ServerMetadata;
 using CorePlanSession = PlanViewer.Core.Models.PlanSession;
 using CorePlanSessionSummary = PlanViewer.Core.Models.PlanSessionSummary;
 using PlanViewer.Core.Output;
@@ -435,6 +436,45 @@ public sealed class McpPlanToolsContractTests
         Assert.Contains("Generated: 2026-11-09 21:54:02", legacyScript);
         Assert.Contains("Generated: 2026-11-09 21:54:03", capturedScript);
         Assert.Equal(WithoutGeneratedLine(legacyScript), WithoutGeneratedLine(capturedScript));
+    }
+
+    /// <summary>
+    /// The server's facts are in the report of a Query Store plan, and in that of an app tab, whose
+    /// facts can arrive after the plan.
+    /// </summary>
+    [Fact]
+    public void TheServerFactsReachTheReports()
+    {
+        const string fixture = "param-sniffing-posttypeid2.sqlplan";
+        var facts = new ServerMetadata { ServerName = "srv", MaxDop = 7 };
+
+        var captured = McpQueryStoreTools.CaptureSession(
+            "facts", "label", PlanTestHelper.LoadAndAnalyze(fixture), null, "srv", null, false, facts);
+        Assert.Equal(7, captured.Analysis!.ServerContext!.MaxDop);
+
+        HeadlessUi.Run(() =>
+        {
+            var viewer = new PlanViewer.App.Controls.PlanViewerControl();
+            try
+            {
+                Assert.True(viewer.LoadPlan(System.IO.File.ReadAllText(System.IO.Path.Combine("Plans", fixture))
+                    .Replace("encoding=\"utf-16\"", "encoding=\"utf-8\""), fixture));
+                var manager = PlanSessionManager.Instance;
+                var session = manager.GetSession(viewer.McpSessionId)!;
+                var operations = new PlanOperations(manager, AnalyzerConfig.Default);
+                Assert.Null(operations.GetAnalysis(session).ServerContext);
+
+                viewer.Metadata = facts;
+
+                Assert.Equal(7, operations.GetAnalysis(session).ServerContext!.MaxDop);
+                Assert.Equal(7, operations.GetAnalysisForRequest(
+                    session, System.Threading.CancellationToken.None).ServerContext!.MaxDop);
+            }
+            finally
+            {
+                viewer.Clear();
+            }
+        });
     }
 
     /// <summary>

@@ -365,8 +365,8 @@ public class QueryStoreGroupTotalsTests
         Set(grid, "_slicerStartUtc", Earlier);
         Set(grid, "_slicerEndUtc", Latest);
         grid.GroupedFetcher = (_, _, _) => Task.FromResult(grouped);
-        grid.GlobalWaitsFetcher = (_, _) => new TaskCompletionSource<List<WaitCategoryTotal>>().Task;
-        grid.PlanWaitsFetcher = (ids, durations, _) => planWaits(ids, durations!);
+        grid.GlobalWaitsFetcher = (_, _, _) => new TaskCompletionSource<List<WaitCategoryTotal>>().Task;
+        grid.PlanWaitsFetcher = (ids, durations, _, _) => planWaits(ids, durations!);
         return grid;
     }
 

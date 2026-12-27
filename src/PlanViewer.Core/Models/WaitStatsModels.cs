@@ -34,13 +34,16 @@ public static class WaitRatioFormatter
 
 /// <summary>
 /// A single wait category aggregated over a time range.
-/// WaitRatio = SUM(total_query_wait_time_ms) / interval_ms.
+/// WaitRatio is the wait time over the duration of the plan, or over the time of the whole range.
 /// </summary>
 public class WaitCategoryTotal
 {
     public int WaitCategory { get; set; }
     public string WaitCategoryDesc { get; set; } = "";
     public double WaitRatio { get; set; }
+
+    /// <summary>The wait time. Set by the read for the whole range only, which leaves WaitRatio to its caller.</summary>
+    public double WaitSeconds { get; set; }
 }
 
 /// <summary>
