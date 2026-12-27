@@ -3,9 +3,12 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
+using AvaloniaEdit;
 using PlanViewer.App.Controls;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Models;
@@ -41,11 +44,45 @@ public class AdviceIssue1059Tests
             Headline(("SOS_SCHEDULER_YIELD", 45), ("PAGEIOLATCH_SH", 20), ("WRITELOG", 20), ("LCK_M_S", 15)));
     }
 
+    /// <summary>A wait is the cause only when the waits are a real part of the run, which has DOP times as much thread time.</summary>
+    [Theory]
+    [InlineData(500, 1000, 1, true)]
+    [InlineData(500, 1000, 0, true)]
+    [InlineData(500, 1000, 8, false)]
+    [InlineData(4000, 1000, 8, true)]
+    // The figures of two plans that spent their time on CPU.
+    [InlineData(25, 692, 8, false)]
+    [InlineData(698, 42369, 1, false)]
+    public void AWaitIsTheCauseOnlyWhenTheRunWaitedForLong(long waitMs, long elapsedMs, int dop, bool named)
+    {
+        var stmt = Waited(("LATCH_EX", waitMs));
+        stmt.DegreeOfParallelism = dop;
+        stmt.QueryTime = new QueryTimeResult { ElapsedTimeMs = elapsedMs, CpuTimeMs = elapsedMs * Math.Max(1, dop) };
+
+        Assert.Equal(named, CardTexts(stmt).Any(t => t.Contains("LATCH_EX bound (", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void WithNoRunTimeTheLargestWaitIsNamedButNotAsTheCause()
+    {
+        var texts = CardTexts(Waited(("LATCH_EX", 80), ("SOS_SCHEDULER_YIELD", 20)));
+
+        Assert.Contains(texts, t => t.StartsWith("Largest wait: LATCH_EX", StringComparison.Ordinal));
+        Assert.DoesNotContain(texts, t => t.Contains(" bound (", StringComparison.Ordinal));
+    }
+
     private static string Headline(params (string Type, long Ms)[] waits)
+    {
+        var stmt = Waited(waits);
+        stmt.QueryTime = new QueryTimeResult { ElapsedTimeMs = 100, CpuTimeMs = 10 };
+        return Assert.Single(CardTexts(stmt), t => t.Contains(" bound ("));
+    }
+
+    private static StatementResult Waited(params (string Type, long Ms)[] waits)
     {
         var stmt = new StatementResult { StatementText = "SELECT 1;" };
         stmt.WaitStats.AddRange(waits.Select(w => new WaitStatResult { WaitType = w.Type, WaitTimeMs = w.Ms }));
-        return Assert.Single(CardTexts(stmt), t => t.Contains(" bound ("));
+        return stmt;
     }
 
     // ── Memory grant findings ─────────────────────────────────────────────
@@ -96,14 +133,37 @@ public class AdviceIssue1059Tests
             Assert.Contains(live == 1 ? "1 warning" : $"{live} warnings", card);
     }
 
+    /// <summary>The kind is read from the parser's message, so a parsed plan has to be recognized too.</summary>
+    [Theory]
+    [InlineData("Excessive Grant", false)]
+    [InlineData("Grant Increase", true)]
+    public void AParsedGrantWarningIsRecognized(string kind, bool listed)
+    {
+        var plan = ShowPlanParser.Parse(
+            "<ShowPlanXML xmlns=\"http://schemas.microsoft.com/sqlserver/2004/07/showplan\" Version=\"1.564\" Build=\"16.0.4135.4\">" +
+            "<BatchSequence><Batch><Statements>" +
+            "<StmtSimple StatementText=\"SELECT 1\" StatementId=\"1\" StatementCompId=\"1\" StatementType=\"SELECT\">" +
+            "<QueryPlan DegreeOfParallelism=\"1\">" +
+            $"<Warnings><MemoryGrantWarning GrantWarningKind=\"{kind}\" RequestedMemory=\"2097152\" GrantedMemory=\"2097152\" MaxUsedMemory=\"1024\" /></Warnings>" +
+            "<MemoryGrantInfo RequestedMemory=\"2097152\" GrantedMemory=\"2097152\" MaxUsedMemory=\"1024\" />" +
+            "<RelOp NodeId=\"0\" PhysicalOp=\"Clustered Index Scan\" LogicalOp=\"Clustered Index Scan\" EstimateRows=\"10\" EstimatedTotalSubtreeCost=\"0.005\" />" +
+            "</QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>");
+        PlanAnalyzer.Analyze(plan);
+        var stmt = Assert.Single(ResultMapper.Map(plan, "file").Statements);
+
+        Assert.Contains(stmt.Warnings, w => w.Type == "Memory Grant");
+        Assert.Contains(stmt.WarningsToList(), w => w.Type == Excessive);
+        Assert.Equal(listed, stmt.WarningsToList().Any(w => w.Type == "Memory Grant"));
+    }
+
     // ── Parameters ────────────────────────────────────────────────────────
 
     [Theory]
     [InlineData("(4)", "(2)", false, "= compiled (4), runtime (2)")]
     [InlineData("(4)", "(4)", false, "= (4)")]
     [InlineData("(4)", null, false, "= (4)")]
-    [InlineData(null, "(2)", false, "= (2)")]
-    [InlineData(null, "(2)", true, "= (2)")]
+    [InlineData(null, "(2)", false, "= runtime (2)")]
+    [InlineData(null, "(2)", true, "= compiled UNKNOWN, runtime (2)")]
     [InlineData(null, null, false, "= ?")]
     [InlineData(null, null, true, "= UNKNOWN")]
     public void TheCardShowsAParametersValuesAsTheReportDoes(string? compiled, string? runtime, bool unknown, string expected)
@@ -164,6 +224,32 @@ public class AdviceIssue1059Tests
         });
     }
 
+    /// <summary>With only a caret nothing can be overwritten, so what is typed meanwhile does not cancel the paste.</summary>
+    [Theory]
+    [InlineData(false, "a!pastedb")]
+    [InlineData(true, "a!b")]
+    public void APasteAtACaretGoesWhereTheCaretIsNow(bool selectMeanwhile, string left)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var box = new TextBox { Text = "ab", CaretIndex = 1 };
+            var clipboard = new TaskCompletionSource<string?>();
+
+            var paste = TextBoxClipboardGuard.PasteAsync(box, _ => clipboard.Task);
+            box.SelectedText = "!";
+            box.CaretIndex = 2;
+            if (selectMeanwhile)
+            {
+                box.SelectionStart = 0;
+                box.SelectionEnd = 2;
+            }
+            clipboard.SetResult("pasted");
+            Finish(paste);
+
+            Assert.Equal(left, box.Text);
+        });
+    }
+
     private static void ChangeMeanwhile(TextBox box, string what)
     {
         if (what == "select")
@@ -210,6 +296,133 @@ public class AdviceIssue1059Tests
             Dispatcher.UIThread.RunJobs();
 
             Assert.Equal(left, editor.Text);
+        });
+    }
+
+    // ── Cut and Paste by key in the query editor ──────────────────────────
+
+    [Theory]
+    [InlineData(PhysicalKey.X, RawInputModifiers.Control)]
+    [InlineData(PhysicalKey.Delete, RawInputModifiers.Shift)]
+    public void ACutByKeyWaitsForTheClipboard(PhysicalKey key, RawInputModifiers modifiers)
+    {
+        // The clipboard fails, then takes the text, then takes it after the user has typed.
+        Assert.Equal("first text", CutByKey(key, modifiers, copied: false, typeMeanwhile: false));
+        Assert.Equal(" text", CutByKey(key, modifiers, copied: true, typeMeanwhile: false));
+        Assert.Equal("!first text", CutByKey(key, modifiers, copied: true, typeMeanwhile: true));
+    }
+
+    private static string CutByKey(PhysicalKey key, RawInputModifiers modifiers, bool copied, bool typeMeanwhile)
+    {
+        var left = "";
+        WithEditor("first text", (window, session) =>
+        {
+            var editor = session.QueryEditor;
+            var clipboard = new TaskCompletionSource<bool>();
+            string? written = null;
+            session.WriteClipboard = (_, text) => { written = text; return clipboard.Task; };
+            editor.Select(0, 5);
+
+            window.KeyPressQwerty(key, modifiers);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("first text", editor.Text);
+            if (typeMeanwhile)
+                editor.Document.Insert(0, "!");
+            clipboard.SetResult(copied);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal("first", written);
+            left = editor.Text;
+        });
+        return left;
+    }
+
+    [Theory]
+    [InlineData(true, "a\nc")]
+    [InlineData(false, "a\nb\nc")]
+    public void ACutByKeyWithNoSelectionTakesTheWholeLine(bool copied, string left)
+    {
+        WithEditor("a\nb\nc", (window, session) =>
+        {
+            string? written = null;
+            session.WriteClipboard = (_, text) => { written = text; return Task.FromResult(copied); };
+            session.QueryEditor.CaretOffset = 3;
+
+            window.KeyPressQwerty(PhysicalKey.X, RawInputModifiers.Control);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal("b" + Environment.NewLine, written);
+            Assert.Equal(left, session.QueryEditor.Text);
+        });
+    }
+
+    [Theory]
+    [InlineData(PhysicalKey.V, RawInputModifiers.Control)]
+    [InlineData(PhysicalKey.Insert, RawInputModifiers.Shift)]
+    public void APasteByKeyReplacesOnlyTheSelectionItWasGivenOn(PhysicalKey key, RawInputModifiers modifiers)
+    {
+        Assert.Equal("pasted text", PasteByKey(key, modifiers, e => e.Select(0, 5), _ => { }));
+        Assert.Equal("first text", PasteByKey(key, modifiers, e => e.Select(0, 5), e => e.Select(6, 4)));
+        Assert.Equal("!first text", PasteByKey(key, modifiers, e => e.Select(0, 5), e => e.Document.Insert(0, "!")));
+        // With only a caret there is nothing to overwrite, so the paste goes where the caret is now.
+        Assert.Equal("!pastedfirst text", PasteByKey(key, modifiers, e => e.CaretOffset = 0, e => e.Document.Insert(0, "!")));
+        Assert.Equal("first text", PasteByKey(key, modifiers, e => e.CaretOffset = 0, e => e.Select(0, 5)));
+    }
+
+    private static string PasteByKey(
+        PhysicalKey key, RawInputModifiers modifiers, Action<TextEditor> before, Action<TextEditor> meanwhile)
+    {
+        var left = "";
+        WithEditor("first text", (window, session) =>
+        {
+            var clipboard = new TaskCompletionSource<string?>();
+            session.ReadClipboard = _ => clipboard.Task;
+            before(session.QueryEditor);
+
+            window.KeyPressQwerty(key, modifiers);
+            Dispatcher.UIThread.RunJobs();
+            meanwhile(session.QueryEditor);
+            clipboard.SetResult("pasted");
+            Dispatcher.UIThread.RunJobs();
+
+            left = session.QueryEditor.Text;
+        });
+        return left;
+    }
+
+    [Fact]
+    public void APasteTakesTheLineBreaksOfTheScript()
+    {
+        WithEditor("a\nb", (window, session) =>
+        {
+            session.ReadClipboard = _ => Task.FromResult<string?>("x\r\ny");
+            session.QueryEditor.CaretOffset = 0;
+
+            window.KeyPressQwerty(PhysicalKey.V, RawInputModifiers.Control);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal("x\nya\nb", session.QueryEditor.Text);
+        });
+    }
+
+    private static void WithEditor(string text, Action<Window, QuerySessionControl> test)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var session = new QuerySessionControl(new InMemoryCredentialService(), new ConnectionStore());
+            var window = new Window { Content = session, Width = 1280, Height = 800 };
+            window.Show();
+            try
+            {
+                session.QueryEditor.Text = text;
+                Dispatcher.UIThread.RunJobs();
+                session.QueryEditor.TextArea.Focus();
+                test(window, session);
+            }
+            finally
+            {
+                window.Close();
+            }
         });
     }
 

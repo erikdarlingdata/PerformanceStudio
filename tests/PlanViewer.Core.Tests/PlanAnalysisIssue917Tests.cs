@@ -149,7 +149,7 @@ public class PlanAnalysisIssue917Tests
     }
 
     /// <summary>Three statements with statement and operator findings of every severity, a suppressed
-    /// one, and the generic Memory Grant warning beside the specific one, which the cards show once.</summary>
+    /// one, and SQL Server's Excessive Grant warning beside our finding on the same grant, which the cards show once.</summary>
     [Fact]
     public void TheHeaderCountsAddUpToTheStatementCards()
     {

@@ -165,11 +165,11 @@ public class AdviceCardsTests
     }
 
     /// <summary>
-    /// The card says in words what the report marks "[SNIFFING]": the value the plan ran with is
-    /// not the value it was compiled with. The report keeps its mark.
+    /// The card says in words what the report marks "[SNIFFING]". The two values are beside it, so
+    /// the note does not say again that they differ. The report keeps its mark.
     /// </summary>
     [Fact]
-    public void AParameterWithAnotherRuntimeValueSaysSoInWords()
+    public void AParameterThatMayBeSniffedSaysSoInWords()
     {
         var stmt = new StatementResult { StatementText = "SELECT 1;" };
         stmt.Parameters.Add(new ParameterResult
@@ -186,7 +186,8 @@ public class AdviceCardsTests
         {
             var text = AllText(Show(AdviceContentBuilder.Build("", result)));
 
-            Assert.Contains("runtime value differs", text);
+            Assert.Contains("possible sniffing", text);
+            Assert.DoesNotContain("differs", text);
             Assert.DoesNotContain("[SNIFFING]", text);
         });
 

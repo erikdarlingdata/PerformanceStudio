@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Automation;
@@ -257,6 +258,67 @@ public class AdviceWindowIssue932Tests
             File.Delete(path);
         }
     }
+
+    /// <summary>#1059: a plan that replaces the old one retires the links also when it has nothing to show.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("<ShowPlanXML xmlns=\"http://schemas.microsoft.com/sqlserver/2004/07/showplan\" Version=\"1.564\" Build=\"16.0\"><BatchSequence /></ShowPlanXML>")]
+    public void AReloadThatTurnsOutEmptyRetiresTheLinks(string xml)
+    {
+        HeadlessUi.Run(() => WithWindow(window =>
+        {
+            var (viewer, advice) = ShowAdviceForAPlanInNoWindow(window);
+            Assert.NotEmpty(Links(advice));
+
+            viewer.Clear();
+            Assert.False(viewer.LoadPlan(xml, "plan"));
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.True(SaysReloaded(advice));
+            Assert.Empty(Links(advice));
+        }));
+    }
+
+    /// <summary>#1059: two windows on one plan each hear of the reload, and a closed one is let go.</summary>
+    [Fact]
+    public void EachAdviceWindowOfAPlanHearsOfTheReloadUntilItIsClosed()
+    {
+        HeadlessUi.Run(() => WithWindow(window =>
+        {
+            var (viewer, first) = ShowAdviceForAPlanInNoWindow(window);
+            var analysis = ResultMapper.Map(viewer.CurrentPlan!, "file");
+            var others = new List<Window>();
+            for (var i = 0; i < 2; i++)
+            {
+                AdviceWindowHelper.Show(window, "Human Advice", "text", analysis, viewer);
+                others.Add(window.OwnedWindows.Single(w => w != first && !others.Contains(w)));
+            }
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(3, ReloadListeners(viewer));
+
+            first.Close();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(2, ReloadListeners(viewer));
+
+            Assert.True(viewer.LoadPlan(File.ReadAllText(PlanPath(OtherPlan)), "plan"));
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.False(SaysReloaded(first));
+            Assert.All(others, advice =>
+            {
+                Assert.True(SaysReloaded(advice));
+                Assert.Empty(Links(advice));
+                advice.Close();
+            });
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(0, ReloadListeners(viewer));
+        }));
+    }
+
+    private static int ReloadListeners(PlanViewerControl viewer) =>
+        ((Delegate?)typeof(PlanViewerControl)
+            .GetField("PlanLoaded", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(viewer))?.GetInvocationList().Length ?? 0;
 
     // ── A closed plan's viewer (#938) ─────────────────────────────────────
 
