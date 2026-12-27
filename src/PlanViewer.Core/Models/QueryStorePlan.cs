@@ -5,6 +5,15 @@ using System.Linq;
 namespace PlanViewer.Core.Models;
 
 /// <summary>
+/// The values a number column may hold, in the unit the grid shows: from <paramref name="Low"/> to
+/// <paramref name="High"/>, or everything but those when <paramref name="Outside"/>. An open end
+/// leaves its own value out, and a missing end has no limit. <paramref name="Label"/> is the
+/// condition as the chip shows it, such as "&gt; 5".
+/// </summary>
+public sealed record QueryStoreNumberFilter(
+    string Label, double? Low, bool LowOpen, double? High, bool HighOpen, bool Outside = false);
+
+/// <summary>
 /// Server-side search filter for Query Store fetches.
 /// All properties are optional — only non-null values generate WHERE clauses.
 /// </summary>
@@ -15,6 +24,8 @@ public class QueryStoreFilter
     public string? QueryHash { get; set; }
     public string? QueryPlanHash { get; set; }
     public string? ModuleName { get; set; }
+    /// <summary>True when <see cref="ModuleName"/> is a whole name, so a % in it is a character.</summary>
+    public bool ModuleNameIsExact { get; set; }
     /// <summary>
     /// One or more execution_type_desc values to filter by.
     /// Single value → equality predicate; multiple values (e.g. "Aborted","Exception" for "Failed") → IN predicate.
@@ -24,10 +35,15 @@ public class QueryStoreFilter
     public string? QueryTextSearch { get; set; }
     /// <summary>True when <see cref="QueryTextSearch"/> is meant as written, with no wildcards.</summary>
     public bool QueryTextSearchIsPlain { get; set; }
+    /// <summary>True when <see cref="QueryTextSearch"/> is the whole query text.</summary>
+    public bool QueryTextSearchIsExact { get; set; }
 
     public long? MinExecutions { get; set; }
     public long? MinDurationMs { get; set; }
     public long? MinCpuMs { get; set; }
+    public QueryStoreNumberFilter? Executions { get; set; }
+    public QueryStoreNumberFilter? AvgCpuMs { get; set; }
+    public QueryStoreNumberFilter? AvgDurationMs { get; set; }
     public string? QueryTextSearchNot { get; set; }
     public bool EscapeBrackets { get; set; }
     public long[]? IncludeQueryIds { get; set; }

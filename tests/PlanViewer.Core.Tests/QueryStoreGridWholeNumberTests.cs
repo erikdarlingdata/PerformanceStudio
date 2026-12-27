@@ -162,13 +162,13 @@ public class QueryStoreGridWholeNumberTests
                 Invoke(grid, "PromoteColumnFilterToServer", "AvgDuration",
                     new ColumnFilterState { ColumnName = "AvgDuration", Operator = FilterOperator.GreaterThanOrEqual, Value = "2.5" });
 
-                Assert.Equal(2, ServerFilterOf(grid)?.MinDurationMs);
+                Assert.Equal(2.5, ServerFilterOf(grid)?.AvgDurationMs?.Low);
                 Assert.Equal(2m, Box(grid, "MinDurBox").Value);
 
                 // Before, the box stayed empty and this Apply read it and dropped the threshold.
                 Apply(grid);
 
-                Assert.Equal(2, ServerFilterOf(grid)?.MinDurationMs);
+                Assert.Equal(2.5, ServerFilterOf(grid)?.AvgDurationMs?.Low);
             }
             finally { grid.CancelFetch(); }
         });

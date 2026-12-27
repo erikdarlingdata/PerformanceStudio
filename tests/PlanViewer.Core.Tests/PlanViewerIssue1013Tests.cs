@@ -61,7 +61,7 @@ public class PlanViewerIssue1013Tests
         var notes = Notes(statement, parameters);
 
         Assert.Contains(notes, n => n.StartsWith("OPTIMIZE FOR UNKNOWN on @p:"));
-        Assert.DoesNotContain(notes, n => n.StartsWith("Parameter values not captured"));
+        Assert.DoesNotContain(notes, n => n.Contains("no compiled values"));
         AssertCompiledCells(statement, parameters, ("@p", "UNKNOWN", "ForegroundBrush"));
     }
 

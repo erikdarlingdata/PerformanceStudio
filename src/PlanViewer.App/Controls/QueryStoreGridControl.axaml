@@ -62,8 +62,8 @@
                         </StackPanel>
                         <StackPanel Spacing="4">
                             <TextBlock Text="Top N" Foreground="{DynamicResource ForegroundBrush}" FontSize="11"/>
-                            <NumericUpDown AutomationProperties.Name="Top N" x:Name="TopNBox" Value="25" Minimum="1" Maximum="100"
-                                           Width="120" Height="36" FontSize="14" FormatString="0"
+                            <NumericUpDown AutomationProperties.Name="Top N" x:Name="TopNBox" Value="25" Minimum="1" Maximum="200"
+                                           Width="120" Height="36" FontSize="14" FormatString="0" TextConverter="{x:Static local:NumberBoxConverter.Whole}"
                                            HorizontalContentAlignment="Center"/>
                         </StackPanel>
                         <StackPanel Spacing="4">
@@ -175,17 +175,17 @@
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="Min executions" FontSize="11"
                                                Foreground="{DynamicResource ForegroundBrush}"/>
-                                    <NumericUpDown AutomationProperties.Name="Min executions" x:Name="MinExecBox" Minimum="0" Width="175" Height="32" FormatString="0"/>
+                                    <NumericUpDown AutomationProperties.Name="Min executions" x:Name="MinExecBox" Minimum="0" Width="175" Height="32" FormatString="0" TextConverter="{x:Static local:NumberBoxConverter.Instance}"/>
                                 </StackPanel>
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="Min avg CPU (ms)" FontSize="11"
                                                Foreground="{DynamicResource ForegroundBrush}"/>
-                                    <NumericUpDown AutomationProperties.Name="Min avg CPU (ms)" x:Name="MinCpuBox" Minimum="0" Width="175" Height="32" FormatString="0"/>
+                                    <NumericUpDown AutomationProperties.Name="Min avg CPU (ms)" x:Name="MinCpuBox" Minimum="0" Width="175" Height="32" FormatString="0" TextConverter="{x:Static local:NumberBoxConverter.Instance}"/>
                                 </StackPanel>
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="Min avg duration (ms)" FontSize="11"
                                                Foreground="{DynamicResource ForegroundBrush}"/>
-                                    <NumericUpDown AutomationProperties.Name="Min avg duration (ms)" x:Name="MinDurBox" Minimum="0" Width="175" Height="32" FormatString="0"/>
+                                    <NumericUpDown AutomationProperties.Name="Min avg duration (ms)" x:Name="MinDurBox" Minimum="0" Width="175" Height="32" FormatString="0" TextConverter="{x:Static local:NumberBoxConverter.Instance}"/>
                                 </StackPanel>
                             </StackPanel>
                             <!-- Row B: query text search -->

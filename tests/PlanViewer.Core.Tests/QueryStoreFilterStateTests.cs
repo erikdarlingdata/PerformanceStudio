@@ -33,6 +33,25 @@ public class QueryStoreFilterStateTests
     }
 
     [Fact]
+    public void AnExactCondition_HasAChipThatStatesIt()
+    {
+        var s = new QueryStoreServerFilterState();
+        s.SetExecutions(new("> 5", 5, true, null, false));
+        s.SetAvgCpuMs(new("= 12.3", 12.25, false, 12.35, true));
+        s.SetAvgDurationMs(new("!= 7", 6.95, false, 7.05, true, Outside: true));
+        s.SetExactQueryTextSearch("SELECT 1");
+
+        Assert.Equal(
+            [
+                new(ServerFilterKind.MinExecutions, "execs > 5"),
+                new(ServerFilterKind.MinCpuMs, "cpu ms = 12.3"),
+                new(ServerFilterKind.MinDurationMs, "duration ms != 7"),
+                new ServerFilterChip(ServerFilterKind.QueryTextSearch, "text equals: SELECT 1"),
+            ],
+            s.GetActiveChips());
+    }
+
+    [Fact]
     public void QueryTextSearch_Chip_ContainsSearchValue()
     {
         var s = new QueryStoreServerFilterState();

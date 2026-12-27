@@ -398,7 +398,7 @@ SELECT * FROM dbo.Users WHERE DisplayName = @d
 Plan A: in_list_dynamic_seek_plan.sqlplan
 Plan B: in_list_dynamic_seek_plan.sqlplan
 
-Plan A and Plan B are effectively the same overall
+Plan A and Plan B are effectively the same overall (memory grant wait not included)
 
 --- Statement 1 ---
 SELECT t.Id, t.A FROM dbo.T AS t WHERE t.A IN (10, 20)
@@ -677,7 +677,7 @@ SELECT TOP (100) p.Id, v.Id FROM dbo.Posts AS p INNER MERGE JOIN dbo.Votes AS v 
 Plan A: memory_grant_wait_plan.sqlplan
 Plan B: memory_grant_wait_plan.sqlplan
 
-Plan A and Plan B are effectively the same overall
+Plan A and Plan B are effectively the same overall (memory grant wait included)
 
 --- Statement 1 ---
 SELECT      u.DisplayName,      p.Score      , p.Title      , p.Tags      , p.Body  FROM dbo.Users AS u  LEFT JOIN  (      SELECT          p.*,          n = ROW_NUMBER() OVER              (                  PARTITION BY                      p.OwnerUserId                  ORDER BY                      p.Score DESC              )      FROM dbo.Posts AS p      WHERE p.PostTypeId = 2      AND   p.Score > 0  ) AS p    ON  p.OwnerUserId = u.Id    AND p.n = 1  WHERE u.Reputation >= 20000  ORDER BY     ...
@@ -689,6 +689,7 @@ SELECT      u.DisplayName,      p.Score      , p.Title      , p.Tags      , p.Bo
   Logical reads:      4,229,245 -> 4,229,245  (no change)
   Read-ahead reads:   1,512,936 -> 1,512,936  (no change)
   Memory grant:       10,597.0 MB -> 10,597.0 MB  (no change)
+  Grant wait:         1.0s -> 1.0s  (no change)
   DOP:                8 -> 8
   Warnings:           6 -> 6  (no change)
   Info findings:      1 -> 1  (no change)
@@ -1630,7 +1631,7 @@ Plan B: SELECT E.EmployeeID, O.OrderID, O.OrderDate, O.CustomerID FROM dbo.Emplo
       - CXSYNC_PORT 114ms
       - HTREPARTITION 52ms
 
-    Plan B: not measured
+    Plan B: not recorded
 
 
 ##### capped-key-lookup-cost.sqlplan vs case_predicate_plan.sqlplan
@@ -1659,7 +1660,7 @@ Plan B: SELECT [u].* FROM [dbo].[Users] [u] WHERE [u].[DisplayName]=case when ge
   Missing indexes:    0 -> 1  (1 new)
 
   Wait stats:
-    Plan A: not measured
+    Plan A: not recorded
 
     Plan B:
       - CXSYNC_PORT 2ms
@@ -1697,7 +1698,7 @@ Plan B: SELECT @job_name = name,             @owner_sid = owner_sid      FROM ms
       - SOS_SCHEDULER_YIELD 1ms
       - LATCH_EX 1ms
 
-    Plan B: not measured
+    Plan B: not recorded
 
 
 ##### compile_memory_exceeded_plan.sqlplan vs convert_implicit_masking_function_plan.sqlplan
@@ -1860,7 +1861,7 @@ Plan B: BEGIN             SELECT TOP ( 5000 )                  @bmax = [Sequence
       - CXSYNC_PORT 41ms
       - MEMORY_ALLOCATION_EXT 9ms
 
-    Plan B: not measured
+    Plan B: not recorded
 
 --- Statement 2 (only in Plan B) ---
 DECLARE @hkey BIGINT = -1 ,      @bmax BIGINT,   @cur VARCHAR(20)
@@ -1928,7 +1929,7 @@ Plan B: WITH precheck AS (   SELECT TOP (2147483647)              u.Id,         
   Warnings:           1 -> 6
 
   Wait stats:
-    Plan A: not measured
+    Plan A: not recorded
 
     Plan B:
       - CXPACKET 37m 18s
@@ -1973,11 +1974,11 @@ Plan B: SELECT * FROM dbo.Test ORDER BY Col1
   Estimated rows:     1,881,930 -> 1,000,000  (46.9% fewer)
   Runtime:            3m 45s -> 1m 20s  (64.6% faster)
   CPU time:           2m 52s -> 50.0s  (71.0% faster)
-  Logical reads:      107,117 -> 0  (eliminated)
-  Read-ahead reads:   42,691 -> 0  (eliminated)
+  Logical reads:      107,117 -> not recorded
+  Read-ahead reads:   42,691 -> not recorded
   Memory grant:       7.2 MB -> 4.0 MB  (44.8% less)
   DOP:                4 -> 8
-  Warnings:           6 -> 2  (4 resolved)
+  Warnings:           6 -> 2
 
   Wait stats:
     Plan A:
@@ -1989,6 +1990,8 @@ Plan B: SELECT * FROM dbo.Test ORDER BY Col1
       - PAGEIOLATCH_SH 43ms
       - PAGELATCH_EX 17ms
       - PAGELATCH_UP 3ms
+
+    Plan B: not recorded
 
 
 ##### exchange_spill_plan.sqlplan vs exec_stored_procedure_plan.sqlplan
@@ -2122,7 +2125,7 @@ Plan B: SELECT t.Id, t.A FROM dbo.T AS t WHERE t.A IN (10, 20)
 Plan A: in_list_dynamic_seek_plan.sqlplan
 Plan B: isnull_plan.sqlplan
 
-Plan B is more than 9,999% slower across the 1 statement paired by position
+Plan B is more than 9,999% slower across the 1 statement paired by position (memory grant wait not included)
 
 --- Statement 1 ---
 The statements differ and were paired by their position.
@@ -2133,14 +2136,17 @@ Plan B: SELECT COUNT(*) FROM dbo.Posts AS p WHERE ISNULL(p.LastEditorDisplayName
   Estimated rows:     2 -> 1  (50.0% fewer)
   Runtime:            7ms -> 6.6s  (more than 9,999% slower)
   CPU time:           6ms -> 5.7s  (more than 9,999% slower)
-  Logical reads:      0 -> 4,181,158  (new)
-  Physical reads:     0 -> 404  (new)
-  Read-ahead reads:   0 -> 259,039  (new)
+  Logical reads:      not recorded -> 4,181,158
+  Physical reads:     not recorded -> 404
+  Read-ahead reads:   not recorded -> 259,039
   Memory grant:       1.0 MB -> 0.0 MB  (eliminated)
+  Grant wait:         not recorded -> 0ms
   DOP:                1 -> 0
-  Warnings:           0 -> 2  (2 new)
+  Warnings:           0 -> 2
 
   Wait stats:
+    Plan A: not recorded
+
     Plan B:
       - PAGEIOLATCH_SH 500ms
       - SOS_SCHEDULER_YIELD 426ms
@@ -2411,7 +2417,7 @@ Plan B: SELECT TOP (100) p.Id, v.Id FROM dbo.Posts AS p INNER MERGE JOIN dbo.Vot
 Plan A: many_to_many_merge_plan.sqlplan
 Plan B: memory_grant_wait_plan.sqlplan
 
-Plan B is 36.7% faster across the 1 statement paired by position
+Plan B is 34.3% faster across the 1 statement paired by position (memory grant wait included)
 
 --- Statement 1 ---
 The statements differ and were paired by their position.
@@ -2425,6 +2431,7 @@ Plan B: SELECT      u.DisplayName,      p.Score      , p.Title      , p.Tags    
   Logical reads:      11,290,589 -> 4,229,245  (62.5% fewer)
   Read-ahead reads:   0 -> 1,512,936  (new)
   Memory grant:       5,160.8 MB -> 10,597.0 MB  (105% more)
+  Grant wait:         0ms -> 1.0s  (new)
   DOP:                0 -> 8
   Warnings:           5 -> 6  (1 new)
   Info findings:      0 -> 1  (1 new)
@@ -2454,7 +2461,7 @@ Plan B: SELECT      u.DisplayName,      p.Score      , p.Title      , p.Tags    
 Plan A: memory_grant_wait_plan.sqlplan
 Plan B: mismatched_data_type_plan.sqlplan
 
-Plan B is 82.6% faster across the 1 statement paired by position
+Plan B is 83.2% faster across the 1 statement paired by position (memory grant wait included)
 
 --- Statement 1 ---
 The statements differ and were paired by their position.
@@ -2468,6 +2475,7 @@ Plan B: SELECT      c = COUNT_BIG(*)  FROM dbo.Votes AS v  WHERE v.CreationDate 
   Logical reads:      4,229,245 -> 51,219  (98.8% fewer)
   Read-ahead reads:   1,512,936 -> 0  (eliminated)
   Memory grant:       10,597.0 MB -> 3.0 MB  (99.9% less)
+  Grant wait:         1.0s -> 0ms  (eliminated)
   DOP:                8 -> 1
   Warnings:           6 -> 2  (4 resolved)
   Info findings:      1 -> 0  (1 resolved)
@@ -2589,12 +2597,14 @@ Plan B: SELECT COUNT(*) FROM dbo.Posts WHERE YEAR(CreationDate) = 2013
   Estimated rows:     1 -> 1  (no change)
   Runtime:            8ms -> 725ms  (8,962% slower)
   CPU time:           7ms -> 5.8s  (more than 9,999% slower)
-  Logical reads:      0 -> 4,226,624  (new)
+  Logical reads:      not recorded -> 4,226,624
   Memory grant:       0.0 MB -> 24.2 MB  (new)
   DOP:                1 -> 8
-  Warnings:           0 -> 1  (1 new)
+  Warnings:           0 -> 1
 
   Wait stats:
+    Plan A: not recorded
+
     Plan B:
       - LATCH_EX 22ms
       - SOS_SCHEDULER_YIELD 3ms
@@ -2634,7 +2644,7 @@ Plan B: SELECT * FROM dbo.Users WHERE Reputation > @rep OPTION (OPTIMIZE FOR UNK
       - HTBUILD 2ms
       - HTDELETE 1ms
 
-    Plan B: not measured
+    Plan B: not recorded
 
 
 ##### optimize_for_unknown_plan.sqlplan vs outer_reference_function_aliased_plan.sqlplan
@@ -2903,11 +2913,11 @@ Plan B: SELECT 1;
   Estimated rows:     2,982,900 -> 1  (99.9% fewer)
   Runtime:            9.4s -> 1.0s  (89.4% faster)
   CPU time:           28.6s -> 60ms  (99.8% faster)
-  Logical reads:      4,947,424 -> 0  (eliminated)
+  Logical reads:      4,947,424 -> not recorded
   Memory grant:       360.2 MB -> 0.0 MB  (eliminated)
   DOP:                4 -> 2
-  Warnings:           8 -> 1  (7 resolved)
-  Info findings:      1 -> 1  (no change)
+  Warnings:           8 -> 1
+  Info findings:      1 -> 1
   Missing indexes:    1 -> 0  (1 resolved)
 
   Wait stats:
@@ -2922,6 +2932,8 @@ Plan B: SELECT 1;
       - BMPBUILD 3ms
       - MEMORY_ALLOCATION_EXT 1ms
       - HTBUILD 1ms
+
+    Plan B: not recorded
 
 
 ##### parallel_row_over_batch_plan.sqlplan vs param-sniffing-posttypeid2.sqlplan
@@ -2940,15 +2952,17 @@ Plan B: SELECT          UserId =               ISNULL(v.UserId, 0),          Vot
   Estimated rows:     1 -> 1  (1.1% more)
   Runtime:            1.0s -> 1m 49s  (more than 9,999% slower)
   CPU time:           60ms -> 29.4s  (more than 9,999% slower)
-  Logical reads:      0 -> 981,922  (new)
-  Physical reads:     0 -> 113,689  (new)
-  Read-ahead reads:   0 -> 1,004,360  (new)
+  Logical reads:      not recorded -> 981,922
+  Physical reads:     not recorded -> 113,689
+  Read-ahead reads:   not recorded -> 1,004,360
   Memory grant:       0.0 MB -> 28.9 MB  (new)
   DOP:                2 -> 1
-  Warnings:           1 -> 7  (6 new)
-  Info findings:      1 -> 0  (1 resolved)
+  Warnings:           1 -> 7
+  Info findings:      1 -> 0
 
   Wait stats:
+    Plan A: not recorded
+
     Plan B:
       - RESERVED_MEMORY_ALLOCATION_EXT 1.1s
       - SOS_SCHEDULER_YIELD 6ms
@@ -3020,7 +3034,7 @@ Plan B: SELECT * FROM dbo.HeapTable WHERE col1 = 42
       - RESERVED_MEMORY_ALLOCATION_EXT 8ms
       - MEMORY_ALLOCATION_EXT 4ms
 
-    Plan B: not measured
+    Plan B: not recorded
 
 
 ##### rid_lookup_plan.sqlplan vs row-count-spool-slow.sqlplan
@@ -3050,7 +3064,7 @@ Plan B: SELECT COUNT(*)  FROM #NewUsers AS nu  WHERE nu.UserId NOT IN (SELECT ou
   Missing indexes:    0 -> 1  (1 new)
 
   Wait stats:
-    Plan A: not measured
+    Plan A: not recorded
 
     Plan B:
       - CXPACKET 26m 13s
@@ -3099,7 +3113,7 @@ Plan B: SELECT TOP (1) * FROM dbo.Users u JOIN dbo.Posts p ON p.OwnerUserId = u.
       - SOS_PHYS_PAGE_CACHE 1ms
       - MEMORY_ALLOCATION_EXT 1ms
 
-    Plan B: not measured
+    Plan B: not recorded
 
 
 ##### row_goal_plan.sqlplan vs scan_gate_plan.sqlplan
@@ -3276,7 +3290,7 @@ Plan B: SELECT o.OrderId FROM dbo.Orders AS o JOIN #orders AS t ON t.OrderId = o
       - PAGEIOLATCH_SH 225ms
       - SOS_SCHEDULER_YIELD 83ms
 
-    Plan B: not measured
+    Plan B: not recorded
 
 --- Statement 2 (only in Plan B) ---
 DECLARE @i int

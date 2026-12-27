@@ -881,7 +881,7 @@
                             {
                                 <div class="prop-row"><span class="prop-label">Plan Memory Grant</span><span class="prop-value">@FormatKB(StmtPlan.QueryPlanMemoryGrantKB)</span></div>
                             }
-                            @if (StmtPlan.RetrievedFromCache)
+                            @if (StmtPlan.RetrievedFromCache == true)
                             {
                                 <div class="prop-row"><span class="prop-label">From Cache</span><span class="prop-value flag">Yes</span></div>
                             }

@@ -697,6 +697,15 @@ public static partial class ShowPlanParser
             // Whether any thread carries ActualRowsRead: older builds write none, and a sum of 0 cannot
             // say whether the scan read nothing or the plan never recorded it.
             var hasRowsRead = false;
+            // The same for the read counters: the last known actual plan of a query has none of them.
+            var recordedReads = ReadCounters.None;
+            long ParseReads(XElement thread, string name, ReadCounters counter)
+            {
+                var attribute = thread.Attribute(name);
+                if (attribute != null)
+                    recordedReads |= counter;
+                return ParseLong(attribute?.Value);
+            }
 
             foreach (var thread in runtimeEl.Elements(Ns + "RunTimeCountersPerThread"))
             {
@@ -708,13 +717,13 @@ public static partial class ShowPlanParser
                 totalRebinds += ParseLong(thread.Attribute("ActualRebinds")?.Value);
                 totalRewinds += ParseLong(thread.Attribute("ActualRewinds")?.Value);
                 totalCpu += ParseLong(thread.Attribute("ActualCPUms")?.Value);
-                totalLogicalReads += ParseLong(thread.Attribute("ActualLogicalReads")?.Value);
-                totalPhysicalReads += ParseLong(thread.Attribute("ActualPhysicalReads")?.Value);
+                totalLogicalReads += ParseReads(thread, "ActualLogicalReads", ReadCounters.Logical);
+                totalPhysicalReads += ParseReads(thread, "ActualPhysicalReads", ReadCounters.Physical);
                 totalScans += ParseLong(thread.Attribute("ActualScans")?.Value);
-                totalReadAheads += ParseLong(thread.Attribute("ActualReadAheads")?.Value);
-                totalLobLogicalReads += ParseLong(thread.Attribute("ActualLobLogicalReads")?.Value);
-                totalLobPhysicalReads += ParseLong(thread.Attribute("ActualLobPhysicalReads")?.Value);
-                totalLobReadAheads += ParseLong(thread.Attribute("ActualLobReadAheads")?.Value);
+                totalReadAheads += ParseReads(thread, "ActualReadAheads", ReadCounters.ReadAhead);
+                totalLobLogicalReads += ParseReads(thread, "ActualLobLogicalReads", ReadCounters.LobLogical);
+                totalLobPhysicalReads += ParseReads(thread, "ActualLobPhysicalReads", ReadCounters.LobPhysical);
+                totalLobReadAheads += ParseReads(thread, "ActualLobReadAheads", ReadCounters.LobReadAhead);
 
                 // Wave 3.10: Columnstore segment reads/skips
                 totalSegmentReads += ParseLong(thread.Attribute("SegmentReads")?.Value);
@@ -755,6 +764,7 @@ public static partial class ShowPlanParser
             node.ActualExecutions = totalExecutions;
             node.ActualRowsRead = totalRowsRead;
             node.HasActualRowsRead = hasRowsRead;
+            node.RecordedReads = recordedReads;
             node.ActualRebinds = totalRebinds;
             node.ActualRewinds = totalRewinds;
             node.ActualElapsedMs = sawWorkerThread ? maxWorkerElapsed : maxElapsed;

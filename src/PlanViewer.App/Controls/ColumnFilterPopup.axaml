@@ -26,6 +26,7 @@
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
                 <Button x:Name="SearchServerButton" Content="Search server" IsVisible="False" Height="28"
                         Click="SearchServerButton_Click"
+                        ToolTip.Tip="Searches Query Store on the server. With no grouping, the filter is checked on each plan, so a query can come back with another of its plans."
                         Theme="{StaticResource AppButton}"/>
                 <Button Content="Clear" Width="65" Height="28"
                         Click="ClearButton_Click"

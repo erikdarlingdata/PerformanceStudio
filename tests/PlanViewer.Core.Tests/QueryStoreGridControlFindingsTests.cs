@@ -380,7 +380,7 @@ public class QueryStoreGridControlFindingsTests
     [InlineData("my_proc", "%my[_]proc%")]
     [InlineData("a[b", "%a[[]b%")]
     [InlineData("[_]", "%[[][_]]%")]
-    [InlineData("my_%", "my[_]%")]
+    [InlineData("my_%", "%my[_][%]%")]
     [InlineData("plain", "%plain%")]
     public void AModuleContainsSearchTakesUnderscoreAndBracketLiterally(string typed, string sent)
     {
@@ -441,8 +441,7 @@ public class QueryStoreGridControlFindingsTests
     // ---- "Avg CPU > 0.5" ------------------------------------------------------------------------
 
     /// <summary>
-    /// The server takes whole numbers only, so "> 0.5" floors to 0 and the criterion is cleared. The
-    /// typed filter has to stay on the grid so the fetch's rows are still trimmed by it.
+    /// The typed filter stays on the grid beside the server's condition, so its button shows it.
     /// </summary>
     [Fact]
     public void ADecimalThresholdSearchKeepsTheTypedFilterOnTheGrid()
