@@ -831,23 +831,6 @@ public partial class PlanViewerControl : UserControl
     }
 
     /// <summary>
-    /// Selects each tab that holds the viewer, the window's and a query session's inside it, and
-    /// activates the window, out of the taskbar if it is minimized (#932). The logical tree,
-    /// because an unselected tab's content has no visual parent.
-    /// </summary>
-    private void BringForward()
-    {
-        foreach (var tab in this.GetLogicalAncestors().OfType<TabItem>().Reverse().ToList())
-        {
-            if (tab.Parent is TabControl strip)
-                strip.SelectedItem = tab;
-        }
-
-        if (this.FindLogicalAncestorOfType<Window>() is { } window)
-            Helpers.DetachedWindowHelper.BringForward(window);
-    }
-
-    /// <summary>
     /// Navigates to a specific plan node by ID in the statement on screen: brings the viewer
     /// forward, selects the node, zooms to show it, and scrolls to center it in the viewport.
     /// </summary>
@@ -870,7 +853,7 @@ public partial class PlanViewerControl : UserControl
             return;
 
         // The plan may be behind another tab or window.
-        BringForward();
+        Helpers.DetachedWindowHelper.BringContentForward(this);
 
         // Select the node (highlights it and shows properties)
         SelectNode(targetBorder, targetNode);

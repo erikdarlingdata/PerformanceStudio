@@ -167,8 +167,14 @@ public partial class QueryStoreGridControl : UserControl
             return buckets;
 
         // The bucket after the range is read too: it can end the last one early.
-        var starts = TimeRangeSlicer.BucketStartsIn(startUtc, DateTime.MaxValue).ToList();
-        for (var i = 0; i < starts.Count && starts[i] < endUtc; i++)
+        var starts = TimeRangeSlicer.BucketStartsIn(DateTime.MinValue, DateTime.MaxValue).ToList();
+        var first = starts.Count - TimeRangeSlicer.BucketStartsIn(startUtc, DateTime.MaxValue).Count();
+        /* After a change of the interval length, the bucket before can hold an interval that ends in
+           the range's first hour. The wait queries read that interval whole. */
+        if (first > 0 && first < starts.Count
+            && starts[first - 1] + QueryStoreTimeline.Coverage(TimeRangeSlicer.BucketMinutesAt(starts[first - 1])) > startUtc)
+            first--;
+        for (var i = first; i < starts.Count && starts[i] < endUtc; i++)
             buckets.Add((starts[i], QueryStoreTimeline.BucketLength(starts[i],
                 i + 1 < starts.Count ? starts[i + 1] : null, stepAt, TimeRangeSlicer.BucketMinutesAt(starts[i]))));
         return buckets;

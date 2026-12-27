@@ -583,6 +583,63 @@ public class ConnectionDialogStateTests
         });
     }
 
+    /// <summary>Another server's fields are the user's to fill in, also while the first one is still tried.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheDatabaseBoxTakesKeysOnceTheUserMovesToAnotherServer(bool pickSaved)
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv"), Windows("beta")], dialog =>
+        {
+            var list = new TaskCompletionSource<List<string>>();
+            dialog.ListDatabasesAsync = _ => list.Task;
+            var box = Box(dialog, "DatabaseInputBox");
+            Press(dialog, "ConnectButton");
+            Assert.True(box.IsReadOnly);
+
+            if (pickSaved)
+                Pick(dialog, "beta");
+            else
+                Box(dialog, "ServerNameBox").Text = "gamma";
+            box.Focus();
+            dialog.KeyTextInput("Sales");
+            Assert.Equal("Sales", box.Text);
+
+            list.SetResult(["master"]);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(dialog.IsVisible);
+            Assert.Null(dialog.ResultConnection);
+            Assert.Equal("Sales", box.Text);
+            Assert.True(dialog.FindControl<Button>("ConnectButton")!.IsEnabled);
+        });
+    }
+
+    /// <summary>A pick of the same saved server fills the fields again, so the attempt with the old ones ends.</summary>
+    [Fact]
+    public void PickingTheSameServerWhileItsDatabaseOpensStopsConnect()
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv", "Other")], dialog =>
+        {
+            var open = new TaskCompletionSource<string>();
+            dialog.OpenDatabaseAsync = _ => open.Task;
+            var box = Box(dialog, "DatabaseInputBox");
+            Press(dialog, "TestButton");
+            PickDatabase(dialog, "Sales");
+            Press(dialog, "ConnectButton");
+            Assert.True(box.IsReadOnly);
+
+            Pick(dialog, "srv");
+            Assert.Equal("Other", box.Text);
+            Assert.False(box.IsReadOnly);
+            open.SetResult("Sales");
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.True(dialog.IsVisible);
+            Assert.Null(dialog.ResultConnection);
+            Assert.Equal("Other", box.Text);
+        });
+    }
+
     [Theory]
     [InlineData("Sa", "Sales")]
     [InlineData("oth", "Other")]

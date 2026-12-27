@@ -394,6 +394,11 @@ public partial class QuerySessionControl : UserControl
         var history = sender as QueryStoreHistoryControl;
         AddPlanTab(plan.PlanXml, plan.QueryText, estimated: true, labelOverride: tabLabel,
             sourceDatabase: history?.Database, history?.Origin, out _);
+
+        // The plan, or the reason there is none, is in the session, which can be behind the History's own window.
+        if (history?.FindLogicalAncestorOfType<Window>() is { } asked
+            && asked != this.FindLogicalAncestorOfType<Window>())
+            DetachedWindowHelper.BringContentForward(this);
     }
 
     /// <summary>

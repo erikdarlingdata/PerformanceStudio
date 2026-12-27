@@ -25,7 +25,8 @@ public static class WaitRate
     {
         var start = buckets.Count > 0 ? buckets[0].Start : startUtc;
         var end = buckets.Count > 0 ? buckets[^1].Start + buckets[^1].Length : endUtc;
-        /* A clock that reads earlier than the start says nothing about the range. */
-        return (start, readAt > start && readAt < end ? readAt : end);
+        /* The last bucket has started, so a clock that reads earlier than that says nothing. */
+        var lastStart = buckets.Count > 0 ? buckets[^1].Start : startUtc;
+        return (start, readAt > lastStart && readAt < end ? readAt : end);
     }
 }

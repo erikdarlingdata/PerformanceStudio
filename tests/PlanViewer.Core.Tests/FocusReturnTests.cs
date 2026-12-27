@@ -318,7 +318,7 @@ public class FocusReturnTests
         });
     }
 
-    /// <summary>A plan in its own window can open a query tab in the main one (#954).</summary>
+    /// <summary>A tab can open in the main window while the user is in another one (#954).</summary>
     [Fact]
     public void ATabThatOpensBehindAnotherWindowDoesNotTakeTheKeyboard()
     {
@@ -327,6 +327,8 @@ public class FocusReturnTests
             var viewer = OpenPlanTab(window);
             var tabs = window.FindControl<TabControl>("MainTabControl")!;
             var detached = window.DetachTabToWindow((TabItem)tabs.SelectedItem!)!;
+            var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), System.IO.Path.GetRandomFileName() + ".sql");
+            System.IO.File.WriteAllText(path, "select 1;");
             try
             {
                 Dispatcher.UIThread.RunJobs();
@@ -335,8 +337,7 @@ public class FocusReturnTests
                 viewer.Focus();
                 Dispatcher.UIThread.RunJobs();
 
-                // What the statement list's "Open in Query Editor" raises.
-                viewer.RequestOpenInEditor("select 1;");
+                window.LoadSqlFile(path);
                 Dispatcher.UIThread.RunJobs();
 
                 var opened = SessionToolbarLayoutTests.Session(window);
@@ -351,6 +352,8 @@ public class FocusReturnTests
             finally
             {
                 detached.Close();
+                tabs.Items.Remove(tabs.SelectedItem);
+                System.IO.File.Delete(path);
                 Dispatcher.UIThread.RunJobs();
             }
         });

@@ -14,6 +14,7 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
@@ -81,18 +82,19 @@ public partial class MainWindow : Window
         {
             if (viewer.LoadedPlan == null)
             {
-                if (viewer.LastLoadError != null) ShowError(PlanViewerControl.NoAdviceText);
+                if (viewer.LastLoadError != null) ShowError(PlanViewerControl.NoAdviceText, WindowOf(viewer));
                 return;
             }
             var analysis = ResultMapper.Map(viewer.LoadedPlan, "file", viewer.Metadata, viewer.QueryText);
-            ShowAdviceWindow("Human Advice", TextFormatter.Format(analysis, System.Globalization.CultureInfo.CurrentCulture), analysis, viewer);
+            AdviceWindowHelper.Show(WindowOf(viewer), "Human Advice",
+                TextFormatter.Format(analysis, System.Globalization.CultureInfo.CurrentCulture), analysis, viewer);
         };
 
         Action showRobotAdvice = () =>
         {
             if (viewer.LoadedPlan == null)
             {
-                if (viewer.LastLoadError != null) ShowError(PlanViewerControl.NoAdviceText);
+                if (viewer.LastLoadError != null) ShowError(PlanViewerControl.NoAdviceText, WindowOf(viewer));
                 return;
             }
             var analysis = ResultMapper.Map(viewer.LoadedPlan, "file", viewer.Metadata, viewer.QueryText);
@@ -108,11 +110,11 @@ public partial class MainWindow : Window
                    depth ceiling and the same guard. */
                 ShowError(ex is JsonException
                     ? $"Could not build robot advice for this plan. {AnalysisJson.TooDeepMessage}"
-                    : $"Could not build robot advice for this plan: {ex.Message}");
+                    : $"Could not build robot advice for this plan: {ex.Message}", WindowOf(viewer));
                 return;
             }
 
-            ShowAdviceWindow("Robot Advice", json);
+            AdviceWindowHelper.Show(WindowOf(viewer), "Robot Advice", json);
         };
 
         humanBtn.Click += (_, _) => showHumanAdvice();
@@ -255,6 +257,8 @@ public partial class MainWindow : Window
             MainTabControl.Items.Add(tab);
             MainTabControl.SelectedItem = tab;
             UpdateEmptyOverlay();
+            // The plan can be in a window of its own.
+            SurfaceWindow();
         };
 
         var getActualPlanBtn = new Button
@@ -361,6 +365,9 @@ public partial class MainWindow : Window
     /// </summary>
     private async Task OpenQueryStoreForPlanAsync(PlanViewerControl viewer)
     {
+        // The dialog and the new tab are in this window, and the plan can be in one of its own.
+        SurfaceWindow();
+
         // The plan's own database is the default, as it is for Run Repro.
         var planDatabase = ReproSource.Of(viewer).Database.Name;
         var dialog = new Dialogs.ConnectionDialog(
@@ -384,10 +391,8 @@ public partial class MainWindow : Window
             session.TriggerQueryStore();
     }
 
-    private void ShowAdviceWindow(string title, string content, AnalysisResult? analysis = null, PlanViewerControl? sourceViewer = null)
-    {
-        AdviceWindowHelper.Show(this, title, content, analysis, sourceViewer);
-    }
+    /// <summary>The window that holds a plan: this one, or the plan's own when it is detached.</summary>
+    private Window WindowOf(PlanViewerControl viewer) => viewer.FindLogicalAncestorOfType<Window>() ?? this;
 
     /// <param name="from">The plan of the tab Compare Plans was opened from, picked as Plan A.</param>
     internal void ShowCompareDialog(PlanViewerControl? from = null)
@@ -401,6 +406,9 @@ public partial class MainWindow : Window
                button came to answer a click with nothing at all. */
             return;
         }
+
+        // Compare can come from a plan in a window of its own.
+        SurfaceWindow();
 
         var items = planTabs.Select(t => t.label).ToList();
         var first = Math.Max(0, planTabs.FindIndex(t => t.viewer == from));
@@ -574,6 +582,9 @@ public partial class MainWindow : Window
     /// </summary>
     private async Task GetActualPlanFromFile(PlanViewerControl viewer)
     {
+        // The dialogs and the new tab are in this window, and the plan can be in one of its own.
+        SurfaceWindow();
+
         var repro = ReproSource.Of(viewer);
         if (string.IsNullOrEmpty(repro.Query.Text))
         {

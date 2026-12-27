@@ -161,6 +161,45 @@ public partial class SessionPlanOriginTests
         });
     }
 
+    /// <summary>
+    /// The two Execute items name the database they run in when the lookups beside them read
+    /// another one. The part from the cursor on leaves out a USE before it.
+    /// </summary>
+    [Theory]
+    [InlineData("SELECT * FROM dbo.Orders;", null, null)]
+    [InlineData("USE Reporting;\nGO\nSELECT * FROM dbo.Orders;", "my_db", "my_db")]
+    [InlineData("SELECT * FROM Reporting.dbo.Orders;", "my_db", "my_db")]
+    [InlineData("USE my_db;\nGO\nSELECT * FROM dbo.Orders;", null, null)]
+    [InlineData("USE Reporting;\nSELECT * FROM dbo.Orders;", null, "my_db")]
+    [InlineData("USE Sales;\nGO\nUSE Reporting;\nSELECT * FROM Sales.dbo.Orders;", "Reporting", "my_db")]
+    [InlineData("SELECT * FROM Remote.Reporting.dbo.Orders;", null, null)]
+    [InlineData("USE [a]]b];\nSELECT * FROM Sales.dbo.Orders;", "a]]b", "my_db")]
+    [InlineData("USE reporting;\nSELECT * FROM Reporting.dbo.Orders;", "reporting", "my_db")]
+    public void TheExecuteItemsNameTheirDatabaseWhenTheLookupsReadAnother(string script, string? batch, string? cursor)
+    {
+        WithSession(session =>
+        {
+            Connect(session, ServerA, "loginA");
+            typeof(QuerySessionControl).GetField("_selectedDatabase", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(session, "my_db");
+            // The first menu leaves its name behind unless each opening writes the items again.
+            SchemaMenu(session, "USE Other;\nGO\nSELECT * FROM dbo.Orders;");
+            SchemaMenu(session, script);
+
+            void Names(string item, string? database)
+            {
+                var header = session.QueryEditor.TextArea.ContextMenu!.Items.OfType<MenuItem>()
+                    .Select(i => i.Header?.ToString()).Single(h => h?.StartsWith(item) == true)!;
+                // An underscore in a header is an access key unless it is doubled.
+                if (database == null) Assert.Equal(item, header);
+                else Assert.Contains($"[{database.Replace("_", "__")}]", header);
+            }
+
+            Names("Execute Current Batch", batch);
+            Names("Execute from Cursor", cursor);
+        });
+    }
+
     /// <summary>The lookups the editor's menu offers with the caret on Orders.</summary>
     private static List<string?> SchemaMenu(QuerySessionControl session, string script)
     {

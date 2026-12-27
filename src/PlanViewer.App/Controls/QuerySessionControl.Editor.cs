@@ -223,16 +223,16 @@ public partial class QuerySessionControl : UserControl
             QueryEditor.SelectAll();
         };
 
-        var executeFromCursorItem = new MenuItem { Header = "Execute from Cursor" };
-        executeFromCursorItem.Click += async (_, _) =>
+        _executeFromCursorItem = new MenuItem { Header = ExecuteFromCursorText };
+        _executeFromCursorItem.Click += async (_, _) =>
         {
             var text = GetTextFromCursor();
             if (!string.IsNullOrWhiteSpace(text))
                 await CaptureAndShowPlan(estimated: false, queryTextOverride: text);
         };
 
-        var executeCurrentBatchItem = new MenuItem { Header = "Execute Current Batch" };
-        executeCurrentBatchItem.Click += async (_, _) =>
+        _executeCurrentBatchItem = new MenuItem { Header = ExecuteCurrentBatchText };
+        _executeCurrentBatchItem.Click += async (_, _) =>
         {
             var text = GetCurrentBatch();
             if (!string.IsNullOrWhiteSpace(text))
@@ -265,7 +265,7 @@ public partial class QuerySessionControl : UserControl
             {
                 cutItem, copyItem, pasteItem,
                 new Separator(), selectAllItem,
-                new Separator(), executeFromCursorItem, executeCurrentBatchItem,
+                new Separator(), _executeFromCursorItem, _executeCurrentBatchItem,
                 _schemaSeparator,
                 _showIndexesItem, _showTableDefItem, _showObjectDefItem, _lookupRefusedItem
             }
@@ -292,13 +292,46 @@ public partial class QuerySessionControl : UserControl
     internal const string LookupRefusedText =
         "Script too long or nested for object lookup. Copy one statement to a new tab.";
 
+    private const string ExecuteFromCursorText = "Execute from Cursor";
+    private const string ExecuteCurrentBatchText = "Execute Current Batch";
+    private MenuItem? _executeFromCursorItem;
+    private MenuItem? _executeCurrentBatchItem;
+
+    /// <summary>
+    /// Names the database the two Execute items run in when the lookups below them read another one.
+    /// Both start in the toolbar's database, and only a USE in the text they send moves them.
+    /// Names that differ only in case count as two, as they are on a case-sensitive server.
+    /// </summary>
+    private void NameTheDatabaseOfExecute(string sqlText, int offset, bool followUse, string? lookupDatabase)
+    {
+        // No lookup to differ from, so the script is not read for a USE.
+        if (string.IsNullOrEmpty(lookupDatabase))
+        {
+            _executeFromCursorItem!.Header = ExecuteFromCursorText;
+            _executeCurrentBatchItem!.Header = ExecuteCurrentBatchText;
+            return;
+        }
+
+        string Named(string text, string? database) =>
+            string.IsNullOrEmpty(database) || database == lookupDatabase
+                ? text
+                : $"{text} in {SchemaQueryService.QuoteName(database).Replace("_", "__")}";
+
+        var batchStart = SqlBatchSplitter.GoLines(sqlText).LastOrDefault(go => go.End < offset).End;
+        var used = followUse
+            ? SqlBatchSplitter.DatabaseInUseAt(sqlText[batchStart..], offset - batchStart)
+            : null;
+        _executeFromCursorItem!.Header = Named(ExecuteFromCursorText, _selectedDatabase);
+        _executeCurrentBatchItem!.Header = Named(ExecuteCurrentBatchText, used ?? _selectedDatabase);
+    }
+
     private void OnContextMenuOpening(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         // Resolve what object is under the cursor
         var sqlText = QueryEditor.Text;
         var offset = QueryEditor.CaretOffset;
-        _contextMenuObject = SqlObjectResolver.Resolve(sqlText, offset, out var refused,
-            followUse: !AzureSql.IsAzureSqlDatabase(_serverMetadata?.EngineEdition, _serverConnection?.ServerName));
+        var followUse = !AzureSql.IsAzureSqlDatabase(_serverMetadata?.EngineEdition, _serverConnection?.ServerName);
+        _contextMenuObject = SqlObjectResolver.Resolve(sqlText, offset, out var refused, followUse: followUse);
 
         var hasConnection = _connectionString != null;
         var hasObject = _contextMenuObject != null && hasConnection;
@@ -308,6 +341,9 @@ public partial class QuerySessionControl : UserControl
         _showIndexesItem!.IsVisible = hasObject && _contextMenuObject!.Kind is SqlObjectKind.Table or SqlObjectKind.Unknown;
         _showTableDefItem!.IsVisible = hasObject && _contextMenuObject!.Kind is SqlObjectKind.Table or SqlObjectKind.Unknown;
         _showObjectDefItem!.IsVisible = hasObject && _contextMenuObject!.Kind is SqlObjectKind.Function or SqlObjectKind.Procedure;
+
+        NameTheDatabaseOfExecute(sqlText, offset, followUse,
+            hasObject && !_contextMenuObject!.IsLinkedServerObject ? _contextMenuObject.DatabaseName : null);
 
         // Update headers to show the object name
         if (hasObject)

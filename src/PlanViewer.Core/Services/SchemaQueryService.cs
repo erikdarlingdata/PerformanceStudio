@@ -476,7 +476,8 @@ ORDER BY i.index_id;";
     /// The connection string a lookup for an object in <paramref name="database"/> opens: the
     /// given one with its initial database replaced. The lookups read catalog views, which belong
     /// to the database the connection is in, so the connection has to be in the object's own
-    /// database. Returned unchanged when no database is named or it already is that database.
+    /// database. Returned unchanged when no database is named or it already is that database, by its
+    /// exact name: on a case-sensitive server Sales and sales are two databases.
     /// Each lookup opens and disposes its own connection, so there is nothing to switch back.
     /// </summary>
     public static string ConnectionStringFor(string connectionString, string? database)
@@ -485,7 +486,7 @@ ORDER BY i.index_id;";
             return connectionString;
 
         var builder = new SqlConnectionStringBuilder(connectionString);
-        if (string.Equals(builder.InitialCatalog, database, StringComparison.OrdinalIgnoreCase))
+        if (builder.InitialCatalog == database)
             return connectionString;
 
         builder.InitialCatalog = database;

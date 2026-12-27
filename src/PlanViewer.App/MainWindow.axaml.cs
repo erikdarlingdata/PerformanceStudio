@@ -430,9 +430,7 @@ public partial class MainWindow : Window
     /// </summary>
     internal void SurfaceWindow()
     {
-        if (WindowState == WindowState.Minimized)
-            WindowState = WindowState.Normal;
-        Activate();
+        Helpers.DetachedWindowHelper.BringForward(this);
     }
 
     private void StartMcpServer()
@@ -777,7 +775,8 @@ public partial class MainWindow : Window
         if (!session.IsDirty)
             return true;
 
-        owner.Activate(); // show what is being asked about, as the tab walk does with selection
+        // Show what is being asked about. The taskbar can close a window that is minimized.
+        Helpers.DetachedWindowHelper.BringForward(owner);
 
         var choice = await UnsavedChangesDialog.ShowAsync(owner, owner.Title ?? "this query");
 
@@ -860,6 +859,7 @@ public partial class MainWindow : Window
         var session = (QuerySessionControl)tab.Content!;
 
         MainTabControl.SelectedItem = tab; // show what is being asked about
+        SurfaceWindow();
         var choice = await UnsavedChangesDialog.ShowAsync(this, GetTabLabel(tab));
 
         return await ResolveCloseChoiceAsync(choice, tab, session, storage: null, discards);
