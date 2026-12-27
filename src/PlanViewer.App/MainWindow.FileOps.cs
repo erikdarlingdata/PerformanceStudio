@@ -910,14 +910,14 @@ public partial class MainWindow : Window
 
     /// <summary>
     /// True for a plan file that the SSMS extension wrote to hand over one plan: a name of the
-    /// exact form it writes (<see cref="PlanViewer.Ssms.HandoffFileName"/>), directly in this
+    /// form it writes (<see cref="PlanViewer.Ssms.HandoffFileName"/>), directly in this
     /// user's temp folder, on Windows (the only place the extension runs). All three must hold,
     /// so that a file of the user's own is not deleted.
     /// </summary>
     internal static bool IsSsmsHandoffFile(string fullPath)
     {
         return OperatingSystem.IsWindows()
-            && PlanViewer.Ssms.HandoffFileName.IsMatch(fullPath)
+            && PlanViewer.Ssms.HandoffFileName.IsHandoff(fullPath, File.GetLastWriteTimeUtc(fullPath), DateTime.UtcNow)
             && string.Equals(
                 Path.GetDirectoryName(fullPath),
                 Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath())),

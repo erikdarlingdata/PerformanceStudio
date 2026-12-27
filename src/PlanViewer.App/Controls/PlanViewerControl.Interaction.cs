@@ -396,6 +396,9 @@ public partial class PlanViewerControl : UserControl
             ? new SaveTarget(file.TryGetLocalPath(), file.OpenWriteAsync)
             : null;
 
+    /// <summary>Writes the plan to a local file, on a thread of the pool. Tests can put their own here.</summary>
+    internal Action<string, string> WritePlanFile { get; set; } = (path, xml) => AtomicFile.WriteAllText(path, xml);
+
     private async void SavePlan_Click(object? sender, RoutedEventArgs e)
     {
         // Taken at the click: the tab can load a newer plan while the picker is open.
@@ -423,8 +426,9 @@ public partial class PlanViewerControl : UserControl
             {
                 if (target.LocalPath is { } path)
                 {
-                    // A failed write leaves the file that was there as it was.
-                    AtomicFile.WriteAllText(path, xml);
+                    // A failed write leaves the file that was there as it was. A slow share must
+                    // not freeze the window.
+                    await Task.Run(() => WritePlanFile(path, xml));
                 }
                 else
                 {

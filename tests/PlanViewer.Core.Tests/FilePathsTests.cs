@@ -81,4 +81,21 @@ public class FilePathsTests : IDisposable
 
         Assert.False(FilePaths.AreOneEntry(path, Path.Combine(_folder, "missing.sql")));
     }
+
+    /// <summary>An empty entry in the recent list, as an edited settings file can have.</summary>
+    [Fact]
+    public void APathThatCannotBeAPathEqualsOnlyItself()
+    {
+        var path = Make("report.sqlplan");
+        Assert.True(FilePaths.Same("", ""));
+        Assert.False(FilePaths.Same("", path));
+        Assert.False(FilePaths.Same(path, "a\0b"));
+        Assert.Equal(2, new HashSet<string>(["", path, ""], FilePaths.Comparer).Count);
+
+        var settings = new AppSettings { RecentPlans = [""] };
+        AppSettingsService.AddRecentPlan(settings, path);
+        Assert.Equal([path, ""], settings.RecentPlans);
+        AppSettingsService.RemoveRecentPlan(settings, "");
+        Assert.Equal([path], settings.RecentPlans);
+    }
 }

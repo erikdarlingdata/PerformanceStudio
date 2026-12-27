@@ -25,7 +25,7 @@ public class SavePlanFileTests
             Assert.True(viewer.LoadPlan(Plan("lazy_spool_plan.sqlplan"), "newer"));
             Assert.NotEqual(clicked, viewer.RawXml);
             picker.SetResult(new(path, () => throw new InvalidOperationException("the path is enough")));
-            Dispatcher.UIThread.RunJobs();
+            HeadlessUi.WaitUntil(() => File.Exists(path), "the plan is not saved");
 
             Assert.Equal(clicked, File.ReadAllText(path));
         });
@@ -40,9 +40,29 @@ public class SavePlanFileTests
             File.WriteAllText(path, "the plan that was there");
             viewer.PickSaveTarget = (_, _) => Task.FromResult<PlanViewerControl.SaveTarget?>(
                 new(path, () => Task.FromResult<Stream>(new FullDisk(path))));
+            var written = false;
+            var write = viewer.WritePlanFile;
+            viewer.WritePlanFile = (p, xml) => { write(p, xml); written = true; };
             Click(viewer);
+            HeadlessUi.WaitUntil(() => written, "the plan is not saved");
 
             Assert.Equal(viewer.RawXml, File.ReadAllText(path));
+        });
+    }
+
+    [Fact]
+    public void ALocalFileIsNotWrittenOnTheUiThread()
+    {
+        WithViewer((viewer, path) =>
+        {
+            bool? onUiThread = null;
+            viewer.WritePlanFile = (_, _) => onUiThread = Dispatcher.UIThread.CheckAccess();
+            viewer.PickSaveTarget = (_, _) => Task.FromResult<PlanViewerControl.SaveTarget?>(
+                new(path, () => throw new InvalidOperationException("the path is enough")));
+            Click(viewer);
+            HeadlessUi.WaitUntil(() => onUiThread != null, "the plan is not saved");
+
+            Assert.False(onUiThread);
         });
     }
 

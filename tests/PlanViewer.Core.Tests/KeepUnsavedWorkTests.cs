@@ -907,7 +907,7 @@ public class KeepUnsavedWorkTests
                 var buffer = Guid.NewGuid();
                 var plan = Guid.NewGuid();
 
-                // A buffer and a temp file that others can read, left by an earlier run.
+                // A buffer that others can read, left by an earlier run.
                 Directory.CreateDirectory(AppSettingsService.ScratchDirectory);
                 foreach (var left in new[] { ScratchBufferStore.BufferPathFor(buffer) })
                 {

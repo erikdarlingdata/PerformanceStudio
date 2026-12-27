@@ -310,9 +310,8 @@ internal static class ScratchBufferStore
     {
         Sweep(AppSettingsService.ScratchDirectory, BufferExtension, referenced);
 
-        // The folders of the app's other files, which hold more than this store knows.
         foreach (var file in new[] { AppSettingsService.SettingsFilePath, SettingsFile.Path, ConnectionStore.ConfigFilePath })
-            AtomicFile.DeleteStranded(Path.GetDirectoryName(file)!);
+            AtomicFile.DeleteStranded(file);
     }
 
     /// <summary>
