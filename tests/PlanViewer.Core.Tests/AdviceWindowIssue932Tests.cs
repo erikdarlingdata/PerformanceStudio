@@ -259,6 +259,46 @@ public class AdviceWindowIssue932Tests
         }
     }
 
+    /// <summary>#1059: a plan in a window of its own reloads there, and its advice hears of it too.</summary>
+    [Fact]
+    public void TheAdviceOfADetachedPlanSaysWhenItsFileWasReloaded()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"ps-1059-{Guid.NewGuid():N}.sqlplan");
+        File.Copy(PlanPath(WidePlan), path);
+        try
+        {
+            HeadlessUi.Run(() => WithWindow(window =>
+            {
+                window.LoadPlanFile(path);
+                var tab = SelectedTab(window);
+                var viewer = ViewerIn(tab);
+                var advice = OpenFileAdvice(window, viewer);
+                var detached = window.DetachTabToWindow(tab)!;
+                try
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.NotEmpty(Links(advice));
+
+                    File.Copy(PlanPath(OtherPlan), path, overwrite: true);
+                    window.LoadPlanFile(path);
+                    Dispatcher.UIThread.RunJobs();
+
+                    Assert.True(advice.IsVisible);
+                    Assert.True(SaysReloaded(advice));
+                    Assert.Empty(Links(advice));
+                }
+                finally
+                {
+                    detached.Close();
+                }
+            }));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     /// <summary>#1059: a plan that replaces the old one retires the links also when it has nothing to show.</summary>
     [Theory]
     [InlineData("")]
