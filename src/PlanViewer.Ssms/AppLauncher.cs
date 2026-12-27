@@ -43,7 +43,8 @@ namespace PlanViewer.Ssms
         /// Deletes plan files this extension left in %TEMP% on earlier runs. Each
         /// one holds the query text and any literal parameter values from the plan,
         /// so they should not accumulate at rest indefinitely. Only a name the extension
-        /// writes counts: a plan the user saved there is not ours to delete.
+        /// writes now counts: a user can type the names that earlier releases wrote, and a plan
+        /// the user saved there is not ours to delete.
         ///
         /// Swept on the way in rather than deleted after launch: the file is handed
         /// to another process to open, so removing it immediately would race the

@@ -34,8 +34,9 @@ internal static partial class AtomicFile
     /// fails with an exception removes the staging file it created before rethrowing.
     ///
     /// <para>When <paramref name="path"/> is a symbolic link, the write lands on the file the
-    /// link points at (see <see cref="FinalTarget"/>) and the link stays a link. On Unix the
-    /// file keeps its permission bits, and a file the user cannot write is refused.</para>
+    /// link points at (see <see cref="FinalTarget"/>) and the link stays a link. A file the
+    /// user cannot write is refused. On Unix the file keeps its permission bits. On Windows it takes
+    /// the permissions of its folder.</para>
     /// </summary>
     /// <param name="encoding">
     /// Bytes to write the text as; null keeps File.WriteAllText's default, UTF-8
@@ -67,13 +68,11 @@ internal static partial class AtomicFile
         var textBytes = actualEncoding.GetBytes(contents);
 
         UnixFileMode? mode = null;
-        if (!OperatingSystem.IsWindows() && File.Exists(target))
+        if (File.Exists(target))
         {
-            /* rename(2) replaces a file whatever its permission bits say, so ask for write access
-               first: a file the user cannot write fails here, as it does on Windows. Opening it
-               changes nothing in it. */
-            using (new FileStream(target, FileMode.Open, FileAccess.Write, FileShare.ReadWrite)) { }
-            mode = File.GetUnixFileMode(target);
+            RefuseIfNotWritable(target);
+            if (!OperatingSystem.IsWindows())
+                mode = File.GetUnixFileMode(target);
         }
 
         var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
@@ -126,6 +125,22 @@ internal static partial class AtomicFile
             }
 
             throw;
+        }
+    }
+
+    /// <summary>
+    /// A rename needs rights on the folder and not on the file it replaces, so ask for write access
+    /// to the file first. Opening it changes nothing in it.
+    /// </summary>
+    private static void RefuseIfNotWritable(string target)
+    {
+        try
+        {
+            using (new FileStream(target, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete)) { }
+        }
+        catch (IOException) when (OperatingSystem.IsWindows())
+        {
+            // Open in another program, which says nothing about rights. The move decides.
         }
     }
 
@@ -208,23 +223,36 @@ internal static partial class AtomicFile
     private static partial Regex StagingName();
 
     /// <summary>
-    /// Deletes the staging files that a crash left in one of the app's own folders. A day old at
-    /// least, so that a save another copy of the app is making is not touched. Best effort.
+    /// Deletes the staging files that a crash left when it wrote <paramref name="ownFile"/>, one of
+    /// the app's own files: those beside the file it links to, and the <c>.tmp</c> of earlier
+    /// releases. A day old at least, so that a save another copy of the app is making is not
+    /// touched. Best effort.
     /// </summary>
-    internal static void DeleteStranded(string directory)
+    internal static void DeleteStranded(string ownFile)
     {
+        string[] staged = [];
         try
         {
-            var cutoff = DateTime.UtcNow.AddDays(-1);
-            foreach (var file in Directory.GetFiles(directory, "performancestudio-save-*.tmp"))
-            {
-                if (StagingName().IsMatch(Path.GetFileName(file)) && File.GetLastWriteTimeUtc(file) < cutoff)
-                    File.Delete(file);
-            }
+            staged = Directory.GetFiles(
+                Path.GetDirectoryName(Path.GetFullPath(FinalTarget(ownFile)))!, "performancestudio-save-*.tmp");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // No such folder yet, or a file in use. The next start tries again.
+            // No such folder yet, or a link that leads nowhere.
+        }
+
+        var cutoff = DateTime.UtcNow.AddDays(-1);
+        foreach (var file in staged.Where(f => StagingName().IsMatch(Path.GetFileName(f))).Append(ownFile + ".tmp"))
+        {
+            try
+            {
+                if (File.Exists(file) && File.GetLastWriteTimeUtc(file) < cutoff)
+                    File.Delete(file);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // In use. The next start tries again.
+            }
         }
     }
 

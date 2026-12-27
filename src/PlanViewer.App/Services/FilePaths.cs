@@ -14,16 +14,34 @@ internal static class FilePaths
     /// <summary>
     /// On Windows, full paths compared ignoring case. Elsewhere one volume can ignore case and
     /// the next can keep it, so two paths that differ only in case are looked up on the disk.
+    /// Text that cannot be a path, such as an empty entry in the settings file, equals only itself.
     /// </summary>
     internal static bool Same(string first, string second)
     {
-        first = Path.GetFullPath(first);
-        second = Path.GetFullPath(second);
+        if (string.Equals(first, second, StringComparison.Ordinal))
+            return true;
+        if (FullOrNull(first) is not { } firstFull || FullOrNull(second) is not { } secondFull)
+            return false;
+
+        first = firstFull;
+        second = secondFull;
         if (string.Equals(first, second, StringComparison.Ordinal))
             return true;
 
         return string.Equals(first, second, StringComparison.OrdinalIgnoreCase)
             && (OperatingSystem.IsWindows() || AreOneEntry(first, second));
+    }
+
+    private static string? FullOrNull(string path)
+    {
+        try
+        {
+            return Path.GetFullPath(path);
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException)
+        {
+            return null;
+        }
     }
 
     /// <summary>
@@ -70,6 +88,6 @@ internal static class FilePaths
             ReferenceEquals(x, y) || (x != null && y != null && Same(x, y));
 
         public int GetHashCode(string path) =>
-            StringComparer.OrdinalIgnoreCase.GetHashCode(Path.GetFullPath(path));
+            StringComparer.OrdinalIgnoreCase.GetHashCode(FullOrNull(path) ?? path);
     }
 }

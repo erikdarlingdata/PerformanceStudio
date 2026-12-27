@@ -260,27 +260,63 @@ public class AtomicFileTests : IDisposable
         Assert.Empty(Staged());
     }
 
+    private string Make(string name, int daysOld)
+    {
+        var file = Path.Combine(_folder, name);
+        File.WriteAllText(file, "x");
+        File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddDays(-daysOld));
+        return file;
+    }
+
     /// <summary>What a crash left in the app's own folders goes a day later, and nothing else does.</summary>
     [Fact]
     public void OnlyOldStagingFilesAreDeletedAsStranded()
     {
-        string Make(string name, int daysOld)
-        {
-            var file = Path.Combine(_folder, name);
-            File.WriteAllText(file, "x");
-            File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddDays(-daysOld));
-            return file;
-        }
-
         var stranded = Make($"performancestudio-save-{Guid.NewGuid():N}.tmp", 2);
         var recent = Make($"performancestudio-save-{Guid.NewGuid():N}.tmp", 0);
         var other = Make("performancestudio-save-mine.tmp", 2);
         var settings = Make("appsettings.json", 2);
 
-        AtomicFile.DeleteStranded(_folder);
+        var ofAnEarlierRelease = Make("appsettings.json.tmp", 2);
+        var ofTheUser = Make("query.sql.tmp", 2);
+
+        AtomicFile.DeleteStranded(settings);
 
         Assert.False(File.Exists(stranded));
-        Assert.All(new[] { recent, other, settings }, file => Assert.True(File.Exists(file)));
+        Assert.False(File.Exists(ofAnEarlierRelease));
+        Assert.All(new[] { recent, other, settings, ofTheUser }, file => Assert.True(File.Exists(file)));
+
+        var inUse = Make("appsettings.json.tmp", 0);
+        AtomicFile.DeleteStranded(settings);
+        Assert.True(File.Exists(inUse));
+    }
+
+    /// <summary>One file that cannot be deleted does not keep the others.</summary>
+    [Fact]
+    public void AStuckStagingFileDoesNotStopTheSweep()
+    {
+        var stuck = Make($"performancestudio-save-{new string('0', 32)}.tmp", 2);
+        var stranded = Make($"performancestudio-save-{new string('1', 32)}.tmp", 2);
+        using (new FileStream(stuck, FileMode.Open, FileAccess.Read, FileShare.Read))
+            AtomicFile.DeleteStranded(Path.Combine(_folder, "appsettings.json"));
+
+        Assert.False(File.Exists(stranded));
+    }
+
+    /// <summary>The staging file of a linked settings file is beside the file it links to.</summary>
+    [Fact]
+    public void TheSweepLooksBesideTheFileALinkPointsAt()
+    {
+        InTempFolder(root =>
+        {
+            var stranded = Make($"performancestudio-save-{Guid.NewGuid():N}.tmp", 2);
+            var link = Path.Combine(root, "appsettings.json");
+            CreateLink(link, Make("dotfile.json", 2));
+
+            AtomicFile.DeleteStranded(link);
+
+            Assert.False(File.Exists(stranded));
+        });
     }
 
     /// <summary>Text the encoding refuses fails before any temp file is created.</summary>

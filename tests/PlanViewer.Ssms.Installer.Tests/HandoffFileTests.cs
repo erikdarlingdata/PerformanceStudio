@@ -37,13 +37,12 @@ public class HandoffFileTests
                 return path;
             }
 
-            // The names of this version and of the two before it.
             Make(HandoffFileName.Create(), 2);
-            Make("ssms_plan_ab12cd34.sqlplan", 2);
-            Make("ssms_plan_20250304_101530.sqlplan", 2);
             var kept = new[]
             {
                 Make(HandoffFileName.Create(), 0),
+                Make("ssms_plan_q1report.sqlplan", 2),
+                Make("ssms_plan_20250304_101530.sqlplan", 2),
                 Make("ssms_plan_baseline.sqlplan", 2),
                 Make("ssms_plan_version2.sqlplan", 2),
                 Make("ssms_plan_before.sqlplan", 2),
