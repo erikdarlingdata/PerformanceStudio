@@ -42,6 +42,7 @@ internal static class NumberBoxInput
         var applied = box.Value;  // what the setting has
         var refused = false;      // the typed text is not a number the box takes
         decimal? past = null;     // the limit that the typed number is past
+        var windowLeft = false;   // the focus went with the window, to another one
 
         void Note(bool say)
         {
@@ -113,11 +114,14 @@ internal static class NumberBoxInput
 
             if (box.IsKeyboardFocusWithin)
             {
-                Note(false); // it is about what was typed before
+                // It is about what was typed before. Back in the window, it has not been read yet.
+                Note(windowLeft && note.IsVisible);
+                windowLeft = false;
                 Keep();
             }
             else
             {
+                windowLeft = InInactiveWindow(box);
                 Settle();
             }
         };
@@ -167,7 +171,7 @@ internal static class NumberBoxInput
             }
 
             ToolTip.SetTip(box, tip);
-            ToolTip.SetIsOpen(box, true);
+            ToolTip.SetIsOpen(box, !InInactiveWindow(box)); // it would float over the other window
             AutomationProperties.SetHelpText(box, said);
             box.BorderBrush = (IBrush)box.FindResource("ErrorBrush")!;
         }
@@ -190,6 +194,9 @@ internal static class NumberBoxInput
             if (top is Window window) window.Deactivated -= Deactivate;
         };
     }
+
+    private static bool InInactiveWindow(NumericUpDown box) =>
+        TopLevel.GetTopLevel(box) is Window { IsActive: false };
 
     /// <summary>
     /// Takes down the note and the border of <see cref="WatchWithTip"/>. For code that sets the box to
