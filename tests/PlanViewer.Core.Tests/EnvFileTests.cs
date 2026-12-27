@@ -20,7 +20,7 @@ public class EnvFileTests : IDisposable
         PLANVIEW_PASSWORD=pw-in-file
         """;
 
-    private static readonly ConnectionSettings EmptyCommandLine = new(null, null, null, false);
+    private static readonly ConnectionSettings EmptyCommandLine = new(null, null, null, null);
 
     private readonly List<string> _directories = [];
 
@@ -326,7 +326,7 @@ public class EnvFileTests : IDisposable
 
         Assert.Null(env.FilePath);
         Assert.Null(env.Error);
-        Assert.Equal(commandLine, settings);
+        Assert.Equal(commandLine with { TrustCert = false }, settings);
         Assert.Null(env.PasswordFor(settings));
         Assert.Null(env.Notice);
     }
