@@ -999,7 +999,7 @@ public partial class PlanViewerControl : UserControl
                 AddPropertySection("Missing Indexes");
                 foreach (var mi in s.MissingIndexes)
                 {
-                    AddPropertyRow($"{mi.Schema}.{mi.Table}", $"Impact: {mi.Impact:F1}%");
+                    AddPropertyRow(mi.FullTableName, $"Impact: {mi.Impact:F1}%");
                     if (!string.IsNullOrEmpty(mi.CreateStatement))
                         AddPropertyRow("CREATE INDEX", mi.CreateStatement, isCode: true);
                 }
