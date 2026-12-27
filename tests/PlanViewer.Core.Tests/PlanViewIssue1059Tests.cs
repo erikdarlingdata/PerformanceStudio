@@ -203,25 +203,34 @@ public class PlanViewIssue1059Tests
                 });
             }
 
-            panelColumn.Width = new GridLength(600);
-            Settle(window);
-            // What the drag handle does.
-            Sections()[0].ColumnDefinitions[0].Width = new GridLength(350);
-            Settle(window);
-            AssertWidths(w => w == 350);
+            // Every viewer shares the panel's width, so it goes back for the tests that follow.
+            var usualWidth = panelColumn.Width;
+            try
+            {
+                panelColumn.Width = new GridLength(600);
+                Settle(window);
+                // What the drag handle does.
+                Sections()[0].ColumnDefinitions[0].Width = new GridLength(350);
+                Settle(window);
+                AssertWidths(w => w == 350);
 
-            panelColumn.Width = new GridLength(280);
-            Settle(window);
-            AssertWidths(w => w is > 100 and < 200);
+                panelColumn.Width = new GridLength(280);
+                Settle(window);
+                AssertWidths(w => w is > 100 and < 200);
 
-            // Sections built while it is narrow fit too.
-            viewer.NavigateToNode(1);
-            Settle(window);
-            AssertWidths(w => w is > 100 and < 200);
+                // Sections built while it is narrow fit too.
+                viewer.NavigateToNode(1);
+                Settle(window);
+                AssertWidths(w => w is > 100 and < 200);
 
-            panelColumn.Width = new GridLength(600);
-            Settle(window);
-            AssertWidths(w => w == 350);
+                panelColumn.Width = new GridLength(600);
+                Settle(window);
+                AssertWidths(w => w == 350);
+            }
+            finally
+            {
+                panelColumn.Width = usualWidth;
+            }
         });
     }
 
