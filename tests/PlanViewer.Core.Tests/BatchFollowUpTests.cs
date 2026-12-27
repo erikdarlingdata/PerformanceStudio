@@ -33,16 +33,18 @@ public class BatchFollowUpTests
             var closed = "DELETE dbo.T" + nl + go;
             var goLine = closed.IndexOf(go, StringComparison.Ordinal);
 
+            var batch = go.Any(char.IsDigit) ? closed : "DELETE dbo.T"; /* a repeat count goes with it */
+
             /* On the GO line, its end included when no line break follows. */
             foreach (var offset in new[] { 0, goLine, closed.Length })
-                Assert.Equal("DELETE dbo.T", QuerySessionControl.CurrentBatchAt(closed, offset));
+                Assert.Equal(batch, QuerySessionControl.CurrentBatchAt(closed, offset));
 
             foreach (var tail in new[] { nl, nl + nl + nl, nl + "   ", nl + "  " + nl + "\t" + nl })
             {
                 var text = closed + tail;
 
                 /* The end of the GO line is still the batch above. */
-                Assert.Equal("DELETE dbo.T", QuerySessionControl.CurrentBatchAt(text, closed.Length));
+                Assert.Equal(batch, QuerySessionControl.CurrentBatchAt(text, closed.Length));
 
                 for (var offset = closed.Length + nl.Length; offset <= text.Length; offset++)
                     Assert.Null(QuerySessionControl.CurrentBatchAt(text, offset));

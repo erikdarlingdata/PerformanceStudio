@@ -44,10 +44,15 @@ public partial class QuerySessionControl : UserControl
         return GetCurrentAnalysisWithViewer().Analysis;
     }
 
+    private string NoAdviceReason() =>
+        SelectedDocument is { Content: PlanViewerControl { LastLoadError: not null } }
+            ? PlanViewerControl.NoAdviceText
+            : "No plan to analyze";
+
     private void HumanAdvice_Click(object? sender, RoutedEventArgs e)
     {
         var (analysis, viewer) = GetCurrentAnalysisWithViewer();
-        if (analysis == null) { SetErrorStatus("No plan to analyze"); return; }
+        if (analysis == null) { SetErrorStatus(NoAdviceReason()); return; }
 
         var text = TextFormatter.Format(analysis, System.Globalization.CultureInfo.CurrentCulture);
         ShowAdviceWindow("Human Advice", text, analysis, viewer);
@@ -56,7 +61,7 @@ public partial class QuerySessionControl : UserControl
     private void RobotAdvice_Click(object? sender, RoutedEventArgs e)
     {
         var analysis = GetCurrentAnalysis();
-        if (analysis == null) { SetErrorStatus("No plan to analyze"); return; }
+        if (analysis == null) { SetErrorStatus(NoAdviceReason()); return; }
 
         string json;
         try

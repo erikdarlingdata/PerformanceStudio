@@ -55,13 +55,13 @@ public class TimeRangeSlicerDailyIntervalTests
             Assert.Equal(Epoch.AddDays(3), slicer.SelectionEnd);
         });
 
-    /// <summary>A range handed in from outside, as the Overview's drill-down does, keeps its times.</summary>
+    /// <summary>A range handed in from outside, as the Overview's drill-down does, is every day it touches.</summary>
     [Fact]
-    public void ARangeHandedInKeepsItsTimesInsideTheDays() =>
+    public void ARangeHandedInIsEveryDayItTouches() =>
         WithSlicer(Days(0, 1, 2), slicer =>
         {
-            Assert.Equal(Epoch.AddHours(30), slicer.SelectionStart!.Value, TimeSpan.FromSeconds(1));
-            Assert.Equal(Epoch.AddHours(54), slicer.SelectionEnd!.Value, TimeSpan.FromSeconds(1));
+            Assert.Equal(Epoch.AddHours(24), slicer.SelectionStart);
+            Assert.Equal(Epoch.AddHours(72), slicer.SelectionEnd);
         }, Epoch.AddHours(30), Epoch.AddHours(54));
 
     [Fact]
