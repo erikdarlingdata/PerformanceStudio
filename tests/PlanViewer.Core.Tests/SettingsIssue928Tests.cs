@@ -208,6 +208,36 @@ public class SettingsIssue928Tests
         });
     }
 
+    /// <summary>The old file is the only copy until the settings are written (#1050).</summary>
+    [Fact]
+    public void AFailedMigrationKeepsTheOldFormatFile()
+    {
+        var old = Path.Combine(
+            Path.GetDirectoryName(AppSettingsService.SettingsFilePath)!, "perfstudio_format_settings.json");
+
+        WithSettingsFile("{}", () =>
+        {
+            File.WriteAllText(old, """{"IndentationSize":7}""");
+            var file = new FileInfo(AppSettingsService.SettingsFilePath) { IsReadOnly = true };
+            try
+            {
+                AppSettingsService.Load();
+                Assert.True(File.Exists(old));
+
+                file.IsReadOnly = false;
+                AppSettingsService.Invalidate();
+                AppSettingsService.Load();
+                Assert.Equal(7, (int)OnDisk()["format_options"]!["IndentationSize"]!);
+                Assert.False(File.Exists(old));
+            }
+            finally
+            {
+                file.IsReadOnly = false;
+                File.Delete(old);
+            }
+        });
+    }
+
     [Fact]
     public void TwoCopiesThatChangeDifferentFormatOptionsLeaveTheLastWritersSet()
     {
@@ -300,8 +330,9 @@ public class SettingsIssue928Tests
         Assert.True(waited.Elapsed < TimeSpan.FromSeconds(20), $"waited {waited.Elapsed}");
     }
 
+    /// <summary>Written without the lock, it would go over what the other copy is saving (#1050).</summary>
     [Fact]
-    public void ASaveThatCannotHaveTheLockStillWrites()
+    public void ASaveThatFindsTheLockHeldTooLongWritesNothingAndGoesOutLater()
     {
         using var wait = SaveLockWait.Of(TimeSpan.FromMilliseconds(50));
         WithSettingsFile("{}", () =>
@@ -311,8 +342,51 @@ public class SettingsIssue928Tests
 
             using (new FileStream(AppSettingsService.SaveLockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
                 AppSettingsService.Save(mine);
+            Assert.Empty(OnDisk());
+
+            AppSettingsService.Save(mine);
+            Assert.Equal(7, (int)OnDisk()["query_store_slicer_days"]!);
+        });
+    }
+
+    /// <summary>A folder where the lock file goes: no wait gets a lock there, and settings still save.</summary>
+    [Fact]
+    public void ASaveWhereNoLockCanBeHadStillWrites()
+    {
+        WithSettingsFile("{}", () =>
+        {
+            var mine = AppSettingsService.Load();
+            mine.QueryStoreSlicerDays = 7;
+
+            SaveLockWait.WhereNoneCanBeHad(AppSettingsService.SaveLockPath, () => AppSettingsService.Save(mine));
 
             Assert.Equal(7, (int)OnDisk()["query_store_slicer_days"]!);
+        });
+    }
+
+    /// <summary>A repeated key takes the last value, and a save keeps what is in the file (#1050).</summary>
+    [Fact]
+    public void ARepeatedKeyInAppSettingsLoadsAndSaves()
+    {
+        const string json = """
+            {"query_store_top_limit":25,"query_store_top_limit":40,
+             "format_options":{"IndentationSize":2,"IndentationSize":3},
+             "a_newer_setting":{"x":1,"x":2}}
+            """;
+        WithSettingsFile(json, () =>
+        {
+            var mine = AppSettingsService.Load();
+            Assert.Equal(40, mine.QueryStoreTopLimit);
+            Assert.Equal(3, mine.FormatOptions!.IndentationSize);
+
+            mine.QueryStoreSlicerDays = 7;
+            AppSettingsService.Save(mine);
+            AppSettingsService.Invalidate();
+
+            var saved = AppSettingsService.Load();
+            Assert.Equal(7, saved.QueryStoreSlicerDays);
+            Assert.Equal(40, saved.QueryStoreTopLimit);
+            Assert.Equal(3, saved.FormatOptions!.IndentationSize);
         });
     }
 

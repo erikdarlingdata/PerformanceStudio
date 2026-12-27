@@ -66,10 +66,9 @@ public partial class QueryStoreHistoryControl : UserControl
 			_scatters.Add((scatter, planHash.Length > 10 ? planHash[..10] : planHash, planHash));
 		}
 
-		var allValues = _historyData.Select(r => GetMetricValue(r, tag)).ToArray();
-		if (allValues.Length > 0)
+		if (_historyData.Count > 0)
 		{
-			var avg = allValues.Average();
+			var avg = MetricAverage(_historyData, tag);
 			_avgLine = HistoryChart.Plot.Add.HorizontalLine(avg);
 			_avgLine.Color = ScottPlot.Color.FromHex("#FFD54F").WithAlpha(150);
 			_avgLine.LineWidth = 2f;
@@ -96,6 +95,18 @@ public partial class QueryStoreHistoryControl : UserControl
 		HistoryChart.Plot.YLabel(label);
 		ApplyDarkTheme();
 		HistoryChart.Refresh();
+	}
+
+	/// <summary>
+	/// The value of the average line over some rows. An average per execution counts each row by its
+	/// executions, so that it is the average of them all. A total or a count is the mean per row.
+	/// </summary>
+	internal static double MetricAverage(IReadOnlyCollection<QueryStoreHistoryRow> rows, string tag)
+	{
+		var executions = rows.Sum(r => (double)r.CountExecutions);
+		return tag.StartsWith("Avg", StringComparison.Ordinal) && executions > 0
+			? rows.Sum(r => GetMetricValue(r, tag) * r.CountExecutions) / executions
+			: rows.Average(r => GetMetricValue(r, tag));
 	}
 
 	private void ConfigureSmartXAxis()

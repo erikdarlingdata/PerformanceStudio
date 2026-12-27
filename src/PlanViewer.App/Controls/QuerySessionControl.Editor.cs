@@ -283,7 +283,8 @@ public partial class QuerySessionControl : UserControl
         // Resolve what object is under the cursor
         var sqlText = QueryEditor.Text;
         var offset = QueryEditor.CaretOffset;
-        _contextMenuObject = SqlObjectResolver.Resolve(sqlText, offset, out var refused);
+        _contextMenuObject = SqlObjectResolver.Resolve(sqlText, offset, out var refused,
+            followUse: !AzureSql.IsAzureSqlDatabase(_serverMetadata?.EngineEdition, _serverConnection?.ServerName));
 
         var hasConnection = _connectionString != null;
         var hasObject = _contextMenuObject != null && hasConnection;
@@ -690,6 +691,7 @@ public partial class QuerySessionControl : UserControl
     /// included. A caret on any line after a GO line, the empty last line too, belongs to the next
     /// batch. Null when that batch has nothing to run: nothing but blanks after the last GO, a
     /// GO 0 block, or the second of two GO lines. A neighbour never runs in its place (#829, #853).
+    /// A batch with a repeat count comes with its GO line, so that it runs as often as in the script.
     /// </summary>
     internal static string? CurrentBatchAt(string text, int caretOffset)
     {
@@ -706,7 +708,9 @@ public partial class QuerySessionControl : UserControl
             && text[batches[index].StartOffset - 1] is not ('\r' or '\n'))
             index--;
 
-        return batches[index].Text.Length == 0 ? null : batches[index].Text;
+        var batch = batches[index];
+        if (batch.Text.Length == 0) return null;
+        return batch.Repeat == 1 ? batch.Text : text[batch.StartOffset..batch.SeparatorEndOffset].TrimEnd();
     }
 
     /// <summary>How long an ordinary message — progress, or something that worked — stays up.</summary>

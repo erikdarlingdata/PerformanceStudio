@@ -301,20 +301,62 @@ FROM sys.database_query_store_options;";
             : QueryStoreState.ReadOnlyReplica;
     }
 
-    /// <summary>One database's totals over a range.</summary>
+    /// <summary>
+    /// One database's totals over a range. An interval that is only partly in the range gives the
+    /// part of its totals that its time in the range is of the whole, as
+    /// <see cref="QueryStoreTimeline.Spread"/> does for the slicer: the open interval is shared up to
+    /// the end of the current hour.
+    /// </summary>
     internal const string DatabaseMetricsSql = @"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 SELECT
-    SUM(rs.avg_cpu_time * rs.count_executions) / 1000.0,
-    SUM(rs.avg_duration * rs.count_executions) / 1000.0,
-    SUM(rs.count_executions),
-    SUM(rs.avg_logical_io_reads * rs.count_executions),
-    SUM(rs.avg_logical_io_writes * rs.count_executions),
-    SUM(rs.avg_physical_io_reads * rs.count_executions),
-    SUM(rs.avg_query_max_used_memory * rs.count_executions) * 8.0 / 1024.0
-FROM sys.query_store_runtime_stats rs
-JOIN sys.query_store_runtime_stats_interval rsi
+    SUM(rs.avg_cpu_time * rs.count_executions * s.share) / 1000.0,
+    SUM(rs.avg_duration * rs.count_executions * s.share) / 1000.0,
+    SUM(rs.count_executions * s.share),
+    SUM(rs.avg_logical_io_reads * rs.count_executions * s.share),
+    SUM(rs.avg_logical_io_writes * rs.count_executions * s.share),
+    SUM(rs.avg_physical_io_reads * rs.count_executions * s.share),
+    SUM(rs.avg_query_max_used_memory * rs.count_executions * s.share) * 8.0 / 1024.0
+FROM sys.query_store_runtime_stats AS rs
+JOIN sys.query_store_runtime_stats_interval AS rsi
     ON rs.runtime_stats_interval_id = rsi.runtime_stats_interval_id
+CROSS APPLY
+(
+    SELECT
+        current_hour_end = DATEADD(HOUR, DATEDIFF(HOUR, 0, GETUTCDATE()) + 1, 0)
+) AS n
+CROSS APPLY
+(
+    SELECT
+        covered_to =
+            CASE
+                WHEN n.current_hour_end > rsi.start_time
+                AND  n.current_hour_end < rsi.end_time
+                THEN n.current_hour_end
+                ELSE rsi.end_time
+            END
+) AS c
+CROSS APPLY
+(
+    SELECT
+        share =
+            CASE
+                WHEN c.covered_to <= @start
+                THEN 0e0
+                WHEN rsi.start_time >= @start
+                AND  c.covered_to <= @end
+                THEN 1e0
+                ELSE
+                    1e0 *
+                    DATEDIFF
+                    (
+                        SECOND,
+                        CASE WHEN rsi.start_time > @start THEN rsi.start_time ELSE @start END,
+                        CASE WHEN c.covered_to < @end THEN c.covered_to ELSE @end END
+                    ) /
+                    DATEDIFF(SECOND, rsi.start_time, c.covered_to)
+            END
+) AS s
 WHERE rsi.end_time > @start AND rsi.start_time < @end;";
 
     private static async Task<DatabaseMetrics> FetchDatabaseMetricsAsync(
@@ -336,7 +378,7 @@ WHERE rsi.end_time > @start AND rsi.start_time < @end;";
         {
             metrics.TotalCpu = reader.GetDouble(0);
             metrics.TotalDuration = reader.GetDouble(1);
-            metrics.TotalExecutions = reader.GetInt64(2);
+            metrics.TotalExecutions = reader.GetDouble(2);
             metrics.TotalReads = reader.GetDouble(3);
             metrics.TotalWrites = reader.GetDouble(4);
             metrics.TotalPhysicalReads = reader.GetDouble(5);
@@ -400,8 +442,9 @@ ORDER BY bucket_hour;";
     /// <summary>
     /// Wait amount for one database, by the hour an interval started in. Idle and User Wait are left
     /// out, the same exclusion the per-database wait ribbon uses, so the overview and the ribbon
-    /// count the same waits. The wait_ratio is per hour: <see cref="ReadWaitAmount"/> divides it by
-    /// the hours the bucket covers, which come from all of its intervals, as on the ribbon.
+    /// count the same waits. Every execution type counts, as in the overview's other figures. The
+    /// wait_ratio is per hour: <see cref="ReadWaitAmount"/> divides it by the hours the bucket
+    /// covers, which come from all of its intervals, as on the ribbon.
     /// </summary>
     internal const string DatabaseWaitAmountSql = @"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
@@ -423,7 +466,6 @@ FROM
     JOIN sys.query_store_runtime_stats_interval AS rsi
         ON ws.runtime_stats_interval_id = rsi.runtime_stats_interval_id
     WHERE rsi.end_time > @start AND rsi.start_time < @end
-    AND   ws.execution_type = 0
     " + QueryStoreService.WaitCategoryExclusion + @"
     GROUP BY
         DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0)

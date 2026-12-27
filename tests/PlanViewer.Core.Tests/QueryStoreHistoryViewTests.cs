@@ -50,7 +50,11 @@ public class QueryStoreHistoryViewTests
             var loaded = new List<string>();
             history.PlanLoadRequested += (_, e) => loaded.Add(e.Plan.QueryPlanHash);
 
-            ClickItem(history.FindControl<Control>("HistoryChart")!.ContextMenu!, 0);
+            // Each menu takes its plan when it opens.
+            var chart = history.FindControl<Control>("HistoryChart")!;
+            chart.RaiseEvent(new Avalonia.Input.ContextRequestedEventArgs());
+            ClickItem(chart.ContextMenu!, 0);
+            Grid(history).RaiseEvent(new Avalonia.Input.ContextRequestedEventArgs());
             ClickItem(Grid(history).ContextMenu!, 1);
 
             Assert.Equal(new[] { "0xBBBB", "0xAAAA" }, loaded);

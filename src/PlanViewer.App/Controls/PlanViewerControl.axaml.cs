@@ -533,6 +533,15 @@ public partial class PlanViewerControl : UserControl
     /// </summary>
     public string? LastLoadError { get; private set; }
 
+    /// <summary>What a request for advice on a plan that did not load is told.</summary>
+    internal const string NoAdviceText = "This plan could not be loaded, so there is no advice for it.";
+
+    /// <summary>
+    /// <see cref="CurrentPlan"/> when the last load succeeded. A failed load keeps its XML in
+    /// <see cref="RawXml"/>, but its empty plan is nothing to advise on or compare.
+    /// </summary>
+    public ParsedPlan? LoadedPlan => LastLoadError == null ? _currentPlan : null;
+
     /// <summary>
     /// Exposes the query text associated with this plan (if any).
     /// </summary>
@@ -822,12 +831,7 @@ public partial class PlanViewerControl : UserControl
         }
 
         if (this.FindLogicalAncestorOfType<Window>() is { } window)
-        {
-            if (window.WindowState == WindowState.Minimized)
-                window.WindowState = WindowState.Normal;
-
-            window.Activate();
-        }
+            Helpers.DetachedWindowHelper.BringForward(window);
     }
 
     /// <summary>
@@ -949,7 +953,7 @@ public partial class PlanViewerControl : UserControl
         if (allStatements.Count == 0)
         {
             LastLoadError = "The plan parsed but contains no statements to display.";
-            ShowEmptyState("No Plan Loaded", null);
+            ShowEmptyState("Couldn't Load Plan", LastLoadError);
             return false;
         }
 
@@ -992,6 +996,7 @@ public partial class PlanViewerControl : UserControl
             ConnectionInfo = fromServer ? Origin?.Connection.ServerName ?? PlanConnection?.ServerName : null,
             OriginDatabase = fromServer ? Origin?.Database ?? RunDatabase : null,
             CapturedOnAzureSqlDatabase = fromServer ? () => CapturedOnAzureSqlDatabase : null,
+            ServerFacts = () => Metadata,
             Plan = _currentPlan,
             QueryText = queryText,
             DatabaseName = SourceDatabase,

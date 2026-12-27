@@ -170,8 +170,8 @@ class Program
     /// </summary>
     private static readonly TimeSpan HandOverLimit = TimeSpan.FromSeconds(20);
 
-    /* A pass of the hand-over loop is a connect and then this pause: about 0.3 s on Windows, and
-       0.5 s off it, where a pass connects to two addresses. */
+    /* A pass of the hand-over loop connects to two addresses and then takes this pause: about
+       0.5 s. */
     private static readonly TimeSpan HandOverPause = TimeSpan.FromMilliseconds(100);
 
     // A connect that finds no pipe lasts this long, so it is short: a launch with no instance to
@@ -328,8 +328,10 @@ class Program
     /// already-running instance over its named pipe. Returns true only if the line was
     /// actually delivered; the caller decides what a failed delivery costs.
     ///
-    /// <para>When <paramref name="slotIsHeld"/>, each attempt off Windows tries this build's
-    /// address and then the one of v1.34.0 and older, since one of those may be the holder.</para>
+    /// <para>Each attempt tries this build's address. When <paramref name="slotIsHeld"/>, it then
+    /// tries the one of the released builds, since one of those may be the holder. On Windows it
+    /// does so for a free slot too, but only for a pipe that is there at once: the builds from
+    /// before the slot hold none. A released build in another Windows session gets nothing.</para>
     ///
     /// <para><paramref name="throwWhenRefused"/> throws for what later tries cannot change: the
     /// <see cref="UnauthorizedAccessException"/> of a pipe with another owner, on Windows, where one
@@ -346,6 +348,7 @@ class Program
     /// How long one connect waits for a listener. A connect to a pipe that nobody serves lasts that long.
     /// </param>
     /// <param name="throwWhenRefused">Whether to throw for what later tries cannot change, see above.</param>
+    /// <param name="windowsSession">The desktop session a released build must be in, this process's own when null.</param>
     internal static bool TrySendToRunningInstance(
         string message,
         int maxAttempts,
@@ -353,7 +356,8 @@ class Program
         string pipeName = SingleInstance.PipeName,
         string? folder = null,
         int connectMilliseconds = 500,
-        bool throwWhenRefused = false)
+        bool throwWhenRefused = false,
+        int? windowsSession = null)
     {
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
@@ -368,10 +372,21 @@ class Program
                     throwWhenRefused && OperatingSystem.IsWindows()))
                 return true;
 
-            // Windows has one address for both.
-            if (slotIsHeld && !OperatingSystem.IsWindows() &&
+            /* A refusal here never throws: the bare name can be another user's, or belong to
+               another session, and then it says nothing about who holds this session's slot. */
+            if (OperatingSystem.IsWindows())
+            {
+                var session = windowsSession ?? SingleInstance.WindowsSessionId;
+                if (TrySend(() => SingleInstance.CreateReleasedBuildClient(pipeName), message,
+                        slotIsHeld ? connectMilliseconds : 0,
+                        accept: client => SingleInstance.ServerIsInSession(client, session)))
+                    return true;
+            }
+            else if (slotIsHeld &&
                 TrySend(() => SingleInstance.CreateReleasedBuildClient(pipeName), message, connectMilliseconds))
+            {
                 return true;
+            }
         }
 
         if (throwWhenRefused && SingleInstance.PipeAddressError(pipeName, folder) is { } error)
@@ -382,13 +397,15 @@ class Program
 
     private static bool TrySend(
         Func<NamedPipeClientStream> createClient, string message, int connectMilliseconds,
-        bool throwWhenRefused = false)
+        bool throwWhenRefused = false, Func<NamedPipeClientStream, bool>? accept = null)
     {
         try
         {
             using var client = createClient();
             // A listening instance connects at once. With no listener, Connect uses the whole timeout.
             client.Connect(connectMilliseconds);
+            if (accept?.Invoke(client) == false)
+                return false;
             using var writer = new StreamWriter(client);
             writer.WriteLine(message);
             writer.Flush();

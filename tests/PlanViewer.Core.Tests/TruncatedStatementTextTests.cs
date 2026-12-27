@@ -282,6 +282,22 @@ public class TruncatedStatementTextTests
         return plan;
     }
 
+    /// <summary>The batch's GO line is not part of its statement (#1056).</summary>
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("\nGO", true)]
+    [InlineData("\nGO 5", true)]
+    [InlineData("\nGO\nSELECT 2;\nGO", false)]
+    public void ARecoveredStatementHasNoGoLine(string after, bool cut)
+    {
+        var captured = CapturedLongQuery + after;
+
+        var text = ResultMapper.RecoveredStatementText(
+            [StatementOfLength(PlanStatement.TruncationLengthThreshold)], captured);
+
+        Assert.Equal(cut ? CapturedLongQuery : captured, text);
+    }
+
     private static PlanStatement StatementOfLength(int length) =>
         new() { StatementText = new string('x', length), StatementType = "SELECT" };
 
