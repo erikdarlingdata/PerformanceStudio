@@ -83,7 +83,7 @@ public class QueryStoreNoPlanTests
             var log = new StringWriter();
 
             var failed = await QueryStoreCommand.AnalyzePlansAsync(
-                [NoPlan("dbo.usp_orders")], "TestDb", "cpu", hoursBack: 24, directory.FullName, outputFormat: "both",
+                [NoPlan("dbo.usp_orders")], "TestServer", "TestDb", "cpu", hoursBack: 24, directory.FullName, outputFormat: "both",
                 compact: false, warningsOnly: false, AnalyzerConfig.Default, serverMetadata: null, log);
 
             Assert.Equal(0, failed);
