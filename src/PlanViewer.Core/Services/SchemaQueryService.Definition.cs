@@ -29,6 +29,8 @@ public static partial class SchemaQueryService
             schema_name = SCHEMA_NAME(o.schema_id),
             synonym_base = sn.base_object_name,
             definition = OBJECT_DEFINITION(o.object_id),
+            uses_ansi_nulls = sm.uses_ansi_nulls,
+            uses_quoted_identifier = sm.uses_quoted_identifier,
             is_encrypted = OBJECTPROPERTY(o.object_id, N'IsEncrypted'),
             can_view_definition = HAS_PERMS_BY_NAME(QUOTENAME(SCHEMA_NAME(o.schema_id)) + N'.' + QUOTENAME(o.name), N'OBJECT', N'VIEW DEFINITION'),
             /* Without it, the catalog views leave out rows about what the login cannot see. */
@@ -47,7 +49,9 @@ public static partial class SchemaQueryService
         LEFT JOIN sys.all_objects AS o
           ON o.object_id = x.object_id
         LEFT JOIN sys.synonyms AS sn
-          ON sn.object_id = o.object_id;
+          ON sn.object_id = o.object_id
+        LEFT JOIN sys.all_sql_modules AS sm
+          ON sm.object_id = o.object_id;
         """;
 
     private const string TableQuery = """
@@ -722,7 +726,9 @@ public static partial class SchemaQueryService
 
             return DdlScripter.FormatModule(
                 scriptName, found.Text("schema_name") ?? "", found.Text("object_name") ?? "", type,
-                found.Text("definition"), found.Flag("is_encrypted"), notScripted, notChecked);
+                found.Text("definition"), found.Flag("is_encrypted"), notScripted, notChecked,
+                found.Value("uses_ansi_nulls") == null ? null : found.Flag("uses_ansi_nulls"),
+                found.Value("uses_quoted_identifier") == null ? null : found.Flag("uses_quoted_identifier"));
         }
 
         if (type != "U")

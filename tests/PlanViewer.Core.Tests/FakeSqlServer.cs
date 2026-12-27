@@ -189,7 +189,7 @@ internal sealed class FakeSqlServer(string version) : DbConnection
         return Named(
             ("index_name", "IX_T_A"), ("index_type", "NONCLUSTERED"), ("is_unique", false),
             ("is_primary_key", false), ("key_columns", "[A]"), ("include_columns", ""),
-            ("row_count", 1000L), ("size_mb", 1.5), ("user_seeks", Usage(5)), ("user_scans", Usage(6)),
+            ("row_count", 10L), ("table_row_count", 1000L), ("size_mb", 1.5), ("user_seeks", Usage(5)), ("user_scans", Usage(6)),
             ("user_lookups", Usage(7)), ("user_updates", Usage(8)), ("fill_factor", 0), ("is_padded", false),
             ("allow_row_locks", true), ("allow_page_locks", true), ("is_disabled", false), ("index_id", 2),
             ("ignore_dup_key", true), ("no_recompute", true), ("is_incremental", true), ("sequential_key", true),

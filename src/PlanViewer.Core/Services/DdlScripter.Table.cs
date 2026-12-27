@@ -219,6 +219,7 @@ public static partial class DdlScripter
         private void AddColumns()
         {
             LeaveOutColumns();
+            var usesDefaultCollation = false;
 
             foreach (var column in definition.Columns)
             {
@@ -227,8 +228,15 @@ public static partial class DdlScripter
                     continue;
 
                 _elements.Add(Column(column));
+                usesDefaultCollation |= !column.IsUserType && column.Collation != null && HasDefaultCollation(column);
             }
+
+            if (usesDefaultCollation)
+                _notes.Add($"A text column without COLLATE has the default collation of its database, which is {definition.DatabaseCollation}. In a database with another default it gets that one");
         }
+
+        private bool HasDefaultCollation(TableColumn column) =>
+            string.Equals(column.Collation, definition.DatabaseCollation, StringComparison.OrdinalIgnoreCase);
 
         /// <summary>The columns the script cannot write, and the computed columns that are made from them.</summary>
         private void LeaveOutColumns()
@@ -381,7 +389,7 @@ public static partial class DdlScripter
 
             // An alias type takes no COLLATE: its collation is the type's.
             if (!column.IsUserType && column.Collation != null && definition.DatabaseCollation != null
-                && !column.Collation.Equals(definition.DatabaseCollation, StringComparison.OrdinalIgnoreCase))
+                && !HasDefaultCollation(column))
             {
                 line.Append($" COLLATE {column.Collation}");
             }
@@ -762,9 +770,17 @@ public static partial class DdlScripter
 
                 var connections = string.Join(", ",
                     edge.Connections.Select(c => $"{QuoteTableName(c.From)} TO {QuoteTableName(c.To)}"));
-                var head = edge.IsSystemNamed ? "" : $"CONSTRAINT {BracketName(edge.Name)} ";
+                // A system name is kept only when the NOCHECK CONSTRAINT below has to use it.
+                var head = edge.IsSystemNamed && !edge.IsDisabled ? "" : $"CONSTRAINT {BracketName(edge.Name)} ";
                 var action = edge.DeleteAction == "NO_ACTION" ? "" : $" ON DELETE {edge.DeleteAction.Replace('_', ' ')}";
-                _elements.Add($"{head}CONNECTION ({connections}){action}");
+                var body = $"{head}CONNECTION ({connections}){action}";
+
+                if (edge.IsDisabled || edge.IsNotTrusted)
+                    _after.Add($"ALTER TABLE {_tableName} WITH NOCHECK{Environment.NewLine}ADD {body};");
+                else
+                    _elements.Add(body);
+                if (edge.IsDisabled)
+                    _after.Add($"ALTER TABLE {_tableName} NOCHECK CONSTRAINT {BracketName(edge.Name)};");
             }
         }
 
@@ -862,10 +878,12 @@ public static partial class DdlScripter
     /// <summary>
     /// What to show for a view, procedure, function or trigger: its own definition, or why there is
     /// none. <paramref name="notScripted"/> names what a view has beside its definition.
+    /// The two settings are the ones SQL Server stored with the module, null when they were not read.
     /// </summary>
     internal static string FormatModule(
         TableName name, string schema, string objectName, string objectType,
-        string? definition, bool isEncrypted, IReadOnlyList<string> notScripted, IReadOnlyList<string> notChecked)
+        string? definition, bool isEncrypted, IReadOnlyList<string> notScripted, IReadOnlyList<string> notChecked,
+        bool? usesAnsiNulls, bool? usesQuotedIdentifier)
     {
         var display = CommentText(DisplayName(name));
 
@@ -892,6 +910,15 @@ public static partial class DdlScripter
             var old = written.Schema == null ? written.Name : $"{written.Schema}.{written.Name}";
             sb.AppendLine($"-- The text below creates {CommentText(old)}, but the object is now {CommentText($"{schema}.{objectName}")}. SQL Server keeps the old text after a rename.");
         }
+
+        // CREATE has to be the first statement of its batch.
+        void Set(string setting, bool? on)
+        {
+            if (on != null)
+                sb.AppendLine($"SET {setting} {(on.Value ? "ON" : "OFF")};").AppendLine("GO");
+        }
+        Set("ANSI_NULLS", usesAnsiNulls);
+        Set("QUOTED_IDENTIFIER", usesQuotedIdentifier);
 
         sb.Append(definition);
         return sb.ToString();

@@ -543,6 +543,66 @@ public class SchemaDefinitionScriptTests
         Assert.EndsWith(definition, script);
     }
 
+    /// <summary>CREATE has to come first in its batch, so each SET ends its own.</summary>
+    [Theory]
+    [InlineData(true, false, "SET ANSI_NULLS ON;\nGO\nSET QUOTED_IDENTIFIER OFF;\nGO\n")]
+    [InlineData(false, true, "SET ANSI_NULLS OFF;\nGO\nSET QUOTED_IDENTIFIER ON;\nGO\n")]
+    public async Task AModuleIsScriptedWithTheSettingsStoredWithIt(bool ansiNulls, bool quotedIdentifier, string expected)
+    {
+        const string definition = "CREATE PROCEDURE dbo.old AS SELECT \"text\";";
+        var found = Found("P", definition);
+        found["uses_ansi_nulls"] = ansiNulls;
+        found["uses_quoted_identifier"] = quotedIdentifier;
+
+        var script = (await new FakeCatalog(found).ScriptAsync(T)).ReplaceLineEndings("\n");
+
+        Assert.StartsWith("-- The text below creates dbo.old", script);
+        Assert.EndsWith("\n" + expected + definition, script);
+    }
+
+    [Theory]
+    [InlineData("SQL_Latin1_General_CP1_CS_AS", false, true)]
+    [InlineData("SQL_Latin1_General_CP1_CS_AS", true, false)]
+    [InlineData("Latin1_General_BIN2", false, false)]
+    [InlineData(null, false, false)]
+    public void ATextColumnWithTheDefaultCollationGetsACommentThatNamesIt(string? collation, bool aliasType, bool named)
+    {
+        const string database = "SQL_Latin1_General_CP1_CS_AS";
+        TableColumn Text(string name) => new()
+        {
+            Name = name, TypeName = "varchar", TypeSchema = "dbo", MaxLength = 10, IsUserType = aliasType, Collation = collation
+        };
+
+        var script = Script(new TableDefinition { DatabaseCollation = database, Columns = [Text("a"), Text("b")] });
+
+        // One comment, however many columns there are.
+        Assert.Equal(named ? 1 : 0, script.Split('\n').Count(l => l.StartsWith("--") && l.Contains(database)));
+        Assert.DoesNotContain("COLLATE " + database, script);
+    }
+
+    /* Each script was run on SQL Server 2022, which gave back the same state in sys.edge_constraints. */
+    [Theory]
+    [InlineData(false, false, false, null)]
+    [InlineData(false, true, false, "WITH NOCHECK\nADD CONSTRAINT [ec] CONNECTION ([dbo].[a] TO [dbo].[b]) ON DELETE CASCADE;")]
+    [InlineData(true, true, false, "WITH NOCHECK\nADD CONSTRAINT [ec] CONNECTION ([dbo].[a] TO [dbo].[b]) ON DELETE CASCADE;")]
+    [InlineData(false, true, true, "WITH NOCHECK\nADD CONNECTION ([dbo].[a] TO [dbo].[b]) ON DELETE CASCADE;")]
+    [InlineData(true, true, true, "WITH NOCHECK\nADD CONSTRAINT [ec] CONNECTION ([dbo].[a] TO [dbo].[b]) ON DELETE CASCADE;")]
+    public void AnEdgeConstraintKeepsItsState(bool disabled, bool notTrusted, bool systemNamed, string? added)
+    {
+        var script = Script(new TableDefinition
+        {
+            IsEdge = true,
+            EdgeConstraints = [new EdgeConstraint("ec", systemNamed,
+                [(new TableName(null, "dbo", "a"), new TableName(null, "dbo", "b"))], "CASCADE", disabled, notTrusted)]
+        });
+
+        var create = script[..script.IndexOf("AS EDGE;", StringComparison.Ordinal)];
+        Assert.Equal(added == null, create.Contains("CONNECTION ("));
+        if (added != null)
+            Assert.Contains("ALTER TABLE [dbo].[t] " + added, script);
+        Assert.Equal(disabled, script.Contains("ALTER TABLE [dbo].[t] NOCHECK CONSTRAINT [ec];"));
+    }
+
     [Fact]
     public async Task AViewShowsItsOwnDefinitionAndNamesItsIndexesAndTriggers()
     {

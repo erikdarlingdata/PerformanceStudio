@@ -24,6 +24,7 @@ public sealed class IndexInfo
     public required string KeyColumns { get; init; }
     public required string IncludeColumns { get; init; }
     public required string? FilterDefinition { get; init; }
+    /// <summary>The rows of the table or view, whichever index this is: a filtered index has fewer.</summary>
     public required long RowCount { get; init; }
     public required double SizeMB { get; init; }
     public long UserSeeks { get; init; }
@@ -32,6 +33,12 @@ public sealed class IndexInfo
     public long UserUpdates { get; init; }
     /// <summary>The four usage numbers were not read, so none of them means anything.</summary>
     public bool UsageNotRead { get; init; }
+    /// <summary>
+    /// Whether the usage and partition stats views leave this index out. They have no usage row and
+    /// no size for an index of a memory-optimized table, or for an XML, spatial, vector or JSON index.
+    /// </summary>
+    public bool UsageNotTracked => MemoryOptimizedDurability != null
+        || IndexType.ToUpperInvariant() is "XML" or "SPATIAL" or "VECTOR" or "JSON";
     public int FillFactor { get; init; }
     public bool IsPadded { get; init; }
     public bool AllowRowLocks { get; init; } = true;
@@ -220,7 +227,7 @@ SELECT
         FOR XML PATH(''), TYPE
     ).value('.', 'nvarchar(max)'), 1, 2, ''), '') AS include_columns,
     i.filter_definition,
-    p.row_count,
+    t.table_row_count,
     CAST(ROUND(p.reserved_page_count * 8.0 / 1024, 2) AS float) AS size_mb,";
 
     private const string IndexQueryColumns = @"
@@ -269,11 +276,19 @@ FROM sys.indexes AS i
 LEFT JOIN sys.tables AS tb
     ON tb.object_id = i.object_id
 CROSS APPLY (
-    SELECT ISNULL(SUM(ps.row_count), 0) AS row_count,
-           ISNULL(SUM(ps.reserved_page_count), 0) AS reserved_page_count
+    SELECT ISNULL(SUM(ps.reserved_page_count), 0) AS reserved_page_count
     FROM sys.dm_db_partition_stats AS ps
     WHERE ps.object_id = i.object_id AND ps.index_id = i.index_id
-) AS p";
+) AS p
+/* The rows of the heap or the clustered index. A memory-optimized table's heap has no row here, but
+   each of its indexes holds every row. */
+CROSS APPLY (
+    SELECT ISNULL(SUM(ps.row_count), 0) AS table_row_count
+    FROM sys.dm_db_partition_stats AS ps
+    WHERE ps.object_id = i.object_id
+    AND ((tb.is_memory_optimized = 1 AND ps.index_id = i.index_id)
+        OR (ISNULL(tb.is_memory_optimized, 0) = 0 AND ps.index_id < 2))
+) AS t";
 
     private const string IndexQueryEnd = @"
 LEFT JOIN sys.partition_schemes AS psch
@@ -368,7 +383,7 @@ ORDER BY i.index_id;";
                 KeyColumns = r.Name("key_columns"),
                 IncludeColumns = r.Name("include_columns"),
                 FilterDefinition = r.Text("filter_definition"),
-                RowCount = Long(r, "row_count"),
+                RowCount = Long(r, "table_row_count"),
                 SizeMB = Real(r, "size_mb") ?? 0,
                 UsageNotRead = r.Value("user_seeks") == null,
                 UserSeeks = Long(r, "user_seeks"),
