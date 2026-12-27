@@ -109,10 +109,10 @@ public class QueryStoreSqlFixTests
     [Fact]
     public void PlanWaitRatio_DerivedTable_UsesTheSameExecutionTypeAndRangeAsTheWaitRows()
     {
-        var sql = Flatten(QueryStoreService.BuildPlanWaitStatsSql(filterByPlanIds: false));
+        var sql = Flatten(QueryStoreService.BuildPlanWaitStatsSql(filterByPlanIds: false, executionTypeCount: 2));
 
-        Assert.Contains("AND rs.execution_type = 0", sql);
-        Assert.Contains("AND ws.execution_type = 0", sql);
+        Assert.Contains("AND rs.execution_type_desc IN (@executionType0, @executionType1)", sql);
+        Assert.Contains("AND ws.execution_type_desc IN (@executionType0, @executionType1)", sql);
         Assert.Contains("rsi2.end_time > @start AND rsi2.start_time < @end", sql);
         Assert.Contains("rsi.end_time > @start AND rsi.start_time < @end", sql);
         Assert.Contains(QueryStoreService.WaitCategoryExclusion, sql);

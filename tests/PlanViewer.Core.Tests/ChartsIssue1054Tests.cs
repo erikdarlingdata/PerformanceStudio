@@ -59,6 +59,10 @@ public class ChartsIssue1054Tests
         });
     }
 
+    [Fact]
+    public void TheAverageOfRowsWithNoExecutionsIsTheirMean() =>
+        Assert.Equal(3, QueryStoreHistoryControl.MetricAverage([Row("0xAAAA", 0, 0, 2), Row("0xAAAA", 1, 0, 4)], "AvgCpuMs"));
+
     // ---- the plan a History menu loads --------------------------------------------------
 
     [Theory]
@@ -86,6 +90,42 @@ public class ChartsIssue1054Tests
 
             AssertLoads(chart.ContextMenu!, plan, asked);
         });
+
+    /// <summary>New rows clear the selection that the open menu took its plan from.</summary>
+    [Fact]
+    public void AReloadUnderAnOpenMenuLeavesItThePlanItNames() => OnShownHistory((history, window, asked) =>
+    {
+        Select(history, 1);
+        var chart = history.FindControl<AvaPlot>("HistoryChart")!;
+        DrawOnce(chart);
+        RightClickAt(window, chart, new Point(chart.Bounds.Width / 2, chart.Bounds.Height / 2));
+        Invoke(history, "ClearChartSelection");
+        Seed(history, [Row("0xCCCC", 0, 10, 5)]);
+
+        AssertLoads(chart.ContextMenu!, "0xBBBB", asked);
+    });
+
+    /// <summary>Plan B's dot is nearer in height and plan A's is nearer, and so the one a click takes.</summary>
+    [Fact]
+    public void TheTooltipNamesTheDotThatAClickTakes() => OnShownHistory((history, window, _) =>
+    {
+        var b = Row("0xBBBB", 0, 10, 93);
+        b.IntervalStartUtc = Epoch.AddMinutes(24);
+        Seed(history, [Row("0xAAAA", 0, 10, 100), b, Row("0xCCCC", 10, 10, 0)]);
+        Invoke(history, "UpdateChart");
+        Dispatcher.UIThread.RunJobs();
+        var chart = history.FindControl<AvaPlot>("HistoryChart")!;
+        var dotA = DotPoint(chart, history, 0);
+        var dotB = DotPoint(chart, history, 1);
+        var at = new Point(dotA.X, dotA.Y + 0.75 * (dotB.Y - dotA.Y));
+        Assert.InRange(at.Y - dotA.Y, 1, 29);
+        Assert.InRange(dotB.X - dotA.X, 30, 79);
+
+        window.MouseMove(chart.TranslatePoint(at, window)!.Value);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.StartsWith("0xAAAA", ((TextBlock)Field(history, "_tooltipText").GetValue(history)!).Text);
+    });
 
     [Theory]
     [InlineData(0, "0xAAAA")]
@@ -115,7 +155,58 @@ public class ChartsIssue1054Tests
     [Theory]
     [InlineData(0, 24, 10, 24, 10)]
     [InlineData(6, 18, 10, 12, 4)]
-    public void TheRibbonCoversTheSelectedRange(int from, int to, int busy, int places, int place)
+    public void TheRibbonCoversTheSelectedRange(int from, int to, int busy, int places, int place) =>
+        OnGridCharts(60, 24, from, to, Epoch.AddDays(9), [Wait(busy, 60, places)], (ribbon, bar) =>
+        {
+            var width = ribbon.FindControl<Border>("RibbonBorder")!.Bounds.Width;
+            var drawn = Assert.Single(Bars(ribbon));
+            Assert.Equal(width * place / places, Canvas.GetLeft(drawn), 1);
+            Assert.True(drawn.Width <= width / places, $"a bar of {drawn.Width} in {width}");
+            Assert.Equal(AverageText(1), RibbonAverage(ribbon));
+            Assert.Equal(1, bar.GrandTotalRatio, 9);
+        });
+
+    /// <summary>
+    /// A daily store at 06:00 on its second day, one wait second per second all along: over both
+    /// days, over the open day alone, and over a part of the first day, whose waits are read whole.
+    /// </summary>
+    [Theory]
+    [InlineData(0, 48)]
+    [InlineData(24, 48)]
+    [InlineData(6, 12)]
+    public void TheBarAndTheRibbonGiveOneRate(int from, int to)
+    {
+        WaitCategoryTimeSlice[] days = [Wait(0, 1440, 1), Wait(24, 1440, 0.25)];
+        OnGridCharts(1440, 2, from, to, Epoch.AddHours(30),
+            days.Where(d => d.IntervalStartUtc < Epoch.AddHours(to)
+                && d.IntervalStartUtc.AddDays(1) > Epoch.AddHours(from)).ToList(),
+            (ribbon, bar) =>
+            {
+                Assert.Equal(1, bar.GrandTotalRatio, 9);
+                Assert.Equal(AverageText(1), RibbonAverage(ribbon));
+            });
+    }
+
+    /// <summary>The open day's bar is a quarter of the average, whose line and label still have room.</summary>
+    [Fact]
+    public void AnAverageAboveEveryBarIsInsideTheChart() =>
+        OnGridCharts(1440, 2, 24, 48, Epoch.AddHours(30), [Wait(24, 1440, 0.25)], (ribbon, _) =>
+        {
+            var canvas = ribbon.FindControl<Canvas>("RibbonCanvas")!;
+            var width = ribbon.FindControl<Border>("RibbonBorder")!.Bounds.Width;
+            var line = Assert.Single(canvas.Children.OfType<Line>(), l => l.StartPoint.X == 0 && l.EndPoint.X == width);
+            var bar = Assert.Single(Bars(ribbon));
+            var bottom = Canvas.GetTop(bar) + bar.Height;
+            Assert.True(line.StartPoint.Y >= 0, $"the line is at {line.StartPoint.Y}");
+            Assert.Equal((bottom - line.StartPoint.Y) / 4, bar.Height, 6);
+        });
+
+    /// <summary>
+    /// The grid's two wait charts after a read of a range, from a slicer of equal buckets. The bar's
+    /// read gives the wait time behind the ribbon's slices, as the server does.
+    /// </summary>
+    private static void OnGridCharts(int bucketMinutes, int bucketCount, int from, int to, DateTime now,
+        List<WaitCategoryTimeSlice> waits, Action<WaitStatsRibbonControl, WaitProfile> check)
     {
         HeadlessUi.Run(() =>
         {
@@ -124,30 +215,30 @@ public class ChartsIssue1054Tests
                 new NoCredentials(), new ServerUtcOffset(), initialDatabase: "master",
                 databases: new List<string> { "master" }, supportsWaitStats: true)
             {
-                TimeSliceFetcher = (_, _) => Task.FromResult(Enumerable.Range(0, 24).Select(h =>
-                    new QueryStoreTimeSlice { IntervalStartUtc = Epoch.AddHours(h), BucketMinutes = 60, TotalCpu = 1 }).ToList()),
+                TimeSliceFetcher = (_, _) => Task.FromResult(Enumerable.Range(0, bucketCount).Select(i =>
+                    new QueryStoreTimeSlice { IntervalStartUtc = Epoch.AddMinutes(i * bucketMinutes), BucketMinutes = bucketMinutes, TotalCpu = 1 }).ToList()),
                 TopPlansFetcher = (_, _) => Task.FromResult(new List<QueryStorePlan>()),
-                GlobalWaitsFetcher = (_, _) => Task.FromResult(new List<WaitCategoryTotal>()),
-                RibbonFetcher = (_, _) => Task.FromResult(new List<WaitCategoryTimeSlice> { Wait(busy, 60, places) }),
-                PlanWaitsFetcher = (_, _, _) => Task.FromResult(new List<(long PlanId, WaitCategoryTotal Wait)>()),
+                GlobalWaitsFetcher = (_, _, _) => Task.FromResult(new List<WaitCategoryTotal>
+                {
+                    new() { WaitCategoryDesc = "CPU", WaitSeconds = waits.Sum(w => w.WaitRatio * w.BucketMinutes!.Value * 60) },
+                }),
+                RibbonFetcher = (_, _, _) => Task.FromResult(waits),
+                PlanWaitsFetcher = (_, _, _, _) => Task.FromResult(new List<(long PlanId, WaitCategoryTotal Wait)>()),
             };
             var window = new Window { Width = 1400, Height = 800, Content = grid };
             try
             {
                 window.Show();
                 Dispatcher.UIThread.RunJobs();
+                grid.FindControl<TimeRangeSlicerControl>("TimeRangeSlicer")!.ServerUtcNow = () => now;
                 _ = (Task)Invoke(grid, "FetchGlobalWaitStatsOnlyAsync",
                     Epoch.AddHours(from), Epoch.AddHours(to), CancellationToken.None)!;
                 Dispatcher.UIThread.RunJobs();
                 window.UpdateLayout();
 
-                var ribbon = grid.FindControl<WaitStatsProfileControl>("WaitStatsProfile")!
-                    .FindControl<WaitStatsRibbonControl>("GlobalRibbon")!;
-                var width = ribbon.FindControl<Border>("RibbonBorder")!.Bounds.Width;
-                var bar = Assert.Single(Bars(ribbon));
-                Assert.Equal(width * place / places, Canvas.GetLeft(bar), 1);
-                Assert.True(bar.Width <= width / places, $"a bar of {bar.Width} in {width}");
-                Assert.Equal(AverageText(1), RibbonAverage(ribbon));
+                var charts = grid.FindControl<WaitStatsProfileControl>("WaitStatsProfile")!;
+                check(charts.FindControl<WaitStatsRibbonControl>("GlobalRibbon")!,
+                    charts.FindControl<WaitProfileBarControl>("GlobalBar")!.Profile!);
             }
             finally
             {
@@ -166,14 +257,33 @@ public class ChartsIssue1054Tests
     public void ADayCountsAsADayInTheRibbonsAverage() =>
         Assert.Equal(AverageText(49.0 / 25), AverageOf(Wait(0, 1440, 1), Wait(24, 60, 25)));
 
-    /// <summary>A quarter of the open day has passed, and all of its waits are from that quarter.</summary>
-    [Fact]
-    public void AnOpenBucketCountsByTheTimeThatHasPassed()
+    [Theory]
+    [InlineData(30, 30)]
+    [InlineData(60, 48)]
+    [InlineData(-1, 48)]
+    public void TheTimeCoveredIsThatOfTheBucketsUpToTheRead(int readAt, int end)
     {
-        var open = Wait(0, 1440, 1);
-        open.IntervalStartUtc = DateTime.UtcNow.AddHours(-6);
-        Assert.Equal(AverageText(4), AverageOf(open));
+        (DateTime, TimeSpan)[] days = [(Epoch, TimeSpan.FromDays(1)), (Epoch.AddDays(1), TimeSpan.FromDays(1))];
+        Assert.Equal((Epoch, Epoch.AddHours(end)),
+            WaitRate.TimeCovered(days, Epoch.AddHours(6), Epoch.AddHours(40), Epoch.AddHours(readAt)));
+        Assert.Equal((Epoch, Epoch.AddHours(end)),
+            WaitRate.TimeCovered([], Epoch, Epoch.AddHours(48), Epoch.AddHours(readAt)));
     }
+
+    /// <summary>A day of CPU waits has the lowest rate of the four, and the most wait time.</summary>
+    [Fact]
+    public void TheRibbonNamesTheCategoriesWithTheMostWaitTime() => HeadlessUi.Run(() =>
+    {
+        var ribbon = new WaitStatsRibbonControl();
+        WaitCategoryTimeSlice Hour(string category, double rate)
+        {
+            var wait = Wait(24, 60, rate);
+            wait.WaitCategoryDesc = category;
+            return wait;
+        }
+        ribbon.SetData([Wait(0, 1440, 0.5), Hour("Lock", 1), Hour("Latch", 0.9), Hour("Memory", 0.8)]);
+        Assert.Equal(new[] { "CPU", "Lock", "Latch" }, ribbon.TopCategories);
+    });
 
     // ---- plumbing -----------------------------------------------------------------------
 

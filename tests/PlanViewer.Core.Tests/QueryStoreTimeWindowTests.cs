@@ -33,9 +33,9 @@ public class QueryStoreTimeWindowTests
         "by module" => Range(QueryStoreService.BuildGroupedByModuleSql(25, "cpu", null, From, Now).Sql),
         "history" => Range(QueryStoreService.BuildAggregateHistorySql(
             QueryStoreService.AggregateHistoryTimeFilter(hasRange: true))),
-        "wait totals" => Range(QueryStoreService.GlobalWaitStatsSql, "@start", "@end"),
+        "wait totals" => Range(QueryStoreService.BuildGlobalWaitStatsSql(), "@start", "@end"),
         "plan waits" => Range(QueryStoreService.BuildPlanWaitStatsSql(filterByPlanIds: false), "@start", "@end"),
-        "wait ribbon" => Range(QueryStoreService.WaitRibbonSql, "@start", "@end"),
+        "wait ribbon" => Range(QueryStoreService.BuildWaitRibbonSql(), "@start", "@end"),
         "overview totals" => Range(QueryStoreOverviewService.DatabaseMetricsSql, "@start", "@end"),
         "overview waits" => Range(QueryStoreOverviewService.DatabaseWaitAmountSql, "@start", "@end"),
 
@@ -258,7 +258,7 @@ public class QueryStoreTimeWindowTests
     [Fact]
     public void TheWaitRibbonTakesAnHoursMinutesFromAllItsIntervals()
     {
-        var script = Parse(QueryStoreService.WaitRibbonSql);
+        var script = Parse(QueryStoreService.BuildWaitRibbonSql());
 
         var join = Assert.Single(Collect<QualifiedJoin>(script),
             j => j.SecondTableReference is QueryDerivedTable);

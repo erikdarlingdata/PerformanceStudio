@@ -262,6 +262,8 @@ public partial class TimeRangeSlicerControl : UserControl
         return new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0, DateTimeKind.Utc).AddHours(1);
     }
 
+    internal string Metric => _metric;
+
     public void SetMetric(string metric)
     {
         _metric = metric;

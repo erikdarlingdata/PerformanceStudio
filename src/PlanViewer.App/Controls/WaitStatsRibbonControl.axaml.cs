@@ -19,10 +19,13 @@ public partial class WaitStatsRibbonControl : UserControl
     private List<WaitCategoryTimeSlice> _data = new();
     private IReadOnlyList<(DateTime Start, TimeSpan Length)> _buckets = [];
 
-    /// <summary>The server's clock when the data came, which says how much of an open bucket had passed.</summary>
-    private DateTime _readAt;
+    /// <summary>The time the average is over, or null for that of the whole axis.</summary>
+    private (DateTime Start, DateTime End)? _covered;
 
     private string? _highlightCategory;
+
+    /// <summary>The categories with the most wait over the whole ribbon, largest first. The rest are its "Others".</summary>
+    internal IReadOnlyList<string> TopCategories { get; private set; } = [];
 
     /// <summary>
     /// The offset holder of the connection whose data this ribbon shows (E5). Assigned by the
@@ -45,12 +48,21 @@ public partial class WaitStatsRibbonControl : UserControl
 
     /// <param name="buckets">The buckets of the selected range, the quiet ones too. Without them the
     /// axis runs from the first bucket with waits to the last.</param>
+    /// <param name="covered">The time the average is over, the same as the bar's: see
+    /// <see cref="WaitRate.TimeCovered"/>. Without it that is the whole axis.</param>
     public void SetData(List<WaitCategoryTimeSlice> data,
-        IReadOnlyList<(DateTime Start, TimeSpan Length)>? buckets = null)
+        IReadOnlyList<(DateTime Start, TimeSpan Length)>? buckets = null, (DateTime Start, DateTime End)? covered = null)
     {
         _data = data;
         _buckets = buckets ?? [];
-        _readAt = ServerOffset.UtcNow;
+        _covered = covered;
+        TopCategories = data
+            .GroupBy(d => d.WaitCategoryDesc)
+            .Select(g => (Cat: g.Key, Total: g.Sum(SecondsOf)))
+            .OrderByDescending(x => x.Total)
+            .Take(3)
+            .Select(x => x.Cat)
+            .ToList();
         Redraw();
     }
 
@@ -79,16 +91,15 @@ public partial class WaitStatsRibbonControl : UserControl
                 .OrderBy(b => b.Start).ToList();
     }
 
-    /// <summary>The average over the time shown. Of a bucket that is still open, only the time that has passed counts.</summary>
+    /// <summary>The wait time behind a slice: its rate over the length of its bucket.</summary>
+    private static double SecondsOf(WaitCategoryTimeSlice slice) =>
+        slice.WaitRatio * QueryStoreTimeline.Coverage(slice.BucketMinutes).TotalSeconds;
+
+    /// <summary>The average over the time covered.</summary>
     private double AverageRate(List<(DateTime Start, TimeSpan Length)> timeline)
     {
-        var start = timeline[0].Start;
-        var end = timeline[^1].Start + timeline[^1].Length;
-        /* A clock that reads earlier than the start says nothing about the range. */
-        if (_readAt > start && _readAt < end)
-            end = _readAt;
-        return WaitRate.Average(
-            _data.Sum(s => s.WaitRatio * QueryStoreTimeline.Coverage(s.BucketMinutes).TotalSeconds), start, end);
+        var (start, end) = _covered ?? (timeline[0].Start, timeline[^1].Start + timeline[^1].Length);
+        return WaitRate.Average(_data.Sum(SecondsOf), start, end);
     }
 
     internal void Redraw()
@@ -103,14 +114,7 @@ public partial class WaitStatsRibbonControl : UserControl
         var chartH = h - PaddingTop - PaddingBottom;
         if (chartH <= 0) return;
 
-        // Determine top-3 categories globally
-        var globalTotals = _data
-            .GroupBy(d => d.WaitCategoryDesc)
-            .Select(g => (Cat: g.Key, Total: g.Sum(x => x.WaitRatio)))
-            .OrderByDescending(x => x.Total)
-            .ToList();
-
-        var top3 = new HashSet<string>(globalTotals.Take(3).Select(x => x.Cat));
+        var top3 = new HashSet<string>(TopCategories);
 
         // Group by bucket into a lookup
         var bucketLookup = _data
@@ -134,11 +138,7 @@ public partial class WaitStatsRibbonControl : UserControl
         if (maxTotal <= 0) maxTotal = 1;
 
         // Build ordered category list: top3 first, then "Others"
-        var orderedCats = globalTotals
-            .Where(x => top3.Contains(x.Cat))
-            .Select(x => x.Cat)
-            .ToList();
-        orderedCats.Add("Others");
+        var orderedCats = new List<string>(TopCategories) { "Others" };
 
         // ── Vertical dashed lines at day boundaries (midnight in the display mode) ──
         // Collected once and shared with the labels below, so a line and its date cannot disagree.

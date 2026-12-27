@@ -90,7 +90,7 @@ public partial class QueryStoreHistoryControl : UserControl
 		return new ScottPlot.Pixel((float)(pos.X * scaleX), (float)(pos.Y * scaleY));
 	}
 
-	/// <summary>The dot at a point of the chart, for a left and a right click alike, or null.</summary>
+	/// <summary>The dot at a point of the chart, for a click, the menu and the tooltip alike, or null.</summary>
 	private (ScottPlot.DataPoint Point, string PlanHash)? DotAt(Point clickPoint)
 	{
 		var pixel = PointToScaledPixel(clickPoint);
@@ -218,7 +218,15 @@ public partial class QueryStoreHistoryControl : UserControl
 			string bestLabel = "";
 			bool found = false;
 
-			foreach (var (scatter, chartLabel, _) in _scatters)
+			// The dot a click would take. With none that close, the nearest in height a little to the side.
+			if (DotAt(pos) is var (dot, dotPlan))
+			{
+				bestPoint = dot;
+				bestLabel = _scatters.First(s => s.PlanHash == dotPlan).Label;
+				found = true;
+			}
+
+			foreach (var (scatter, chartLabel, _) in found ? [] : _scatters)
 			{
 				var nearest = scatter.Data.GetNearest(mouseCoords, HistoryChart.Plot.LastRender);
 				if (!nearest.IsReal) continue;

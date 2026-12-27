@@ -58,7 +58,7 @@ public class QueryStoreGridSortAndFetchTests
         HeadlessUi.Run(() => With(NewGrid(waits: true), grid =>
         {
             var waits = new TaskCompletionSource<List<(long PlanId, WaitCategoryTotal Wait)>>();
-            grid.PlanWaitsFetcher = (_, _, _) => waits.Task;
+            grid.PlanWaitsFetcher = (_, _, _, _) => waits.Task;
             grid.TopPlansFetcher = (_, _) => Task.FromResult(new List<QueryStorePlan> { Plan(1), Plan(2), Plan(3) });
             ClickHeader(grid, "WaitGrandTotalSort");
             Fetch(grid);
@@ -84,7 +84,7 @@ public class QueryStoreGridSortAndFetchTests
         {
             SetField(grid, "_groupByMode", QueryStoreGroupBy.QueryHash);
             var waits = new TaskCompletionSource<List<(long PlanId, WaitCategoryTotal Wait)>>();
-            grid.PlanWaitsFetcher = async (ids, durations, _) =>
+            grid.PlanWaitsFetcher = async (ids, durations, _, _) =>
             {
                 var all = await waits.Task;
                 foreach (var id in ids) durations![id] = 1000;
@@ -114,7 +114,7 @@ public class QueryStoreGridSortAndFetchTests
         HeadlessUi.Run(() => With(NewGrid(waits: true), grid =>
         {
             var waits = new TaskCompletionSource<List<(long PlanId, WaitCategoryTotal Wait)>>();
-            grid.PlanWaitsFetcher = (_, _, _) => waits.Task;
+            grid.PlanWaitsFetcher = (_, _, _, _) => waits.Task;
             grid.TopPlansFetcher = (_, _) =>
                 Task.FromResult(Enumerable.Range(1, 200).Select(i => Plan(i)).ToList());
             var window = new Window { Width = 1200, Height = 800, Content = grid };
@@ -150,7 +150,7 @@ public class QueryStoreGridSortAndFetchTests
         HeadlessUi.Run(() => With(NewGrid(waits: true), grid =>
         {
             var waits = new TaskCompletionSource<List<(long PlanId, WaitCategoryTotal Wait)>>();
-            grid.PlanWaitsFetcher = (_, _, _) => waits.Task;
+            grid.PlanWaitsFetcher = (_, _, _, _) => waits.Task;
             grid.TopPlansFetcher = (_, _) =>
                 Task.FromResult(Enumerable.Range(1, 200).Select(i => Plan(i)).ToList());
             var window = new Window { Width = 1200, Height = 800, Content = grid };
@@ -255,7 +255,7 @@ public class QueryStoreGridSortAndFetchTests
                 With(NewGrid(waits: true, offsetMinutes: 600), grid =>
                 {
                     var waits = new TaskCompletionSource<List<(long PlanId, WaitCategoryTotal Wait)>>();
-                    grid.PlanWaitsFetcher = (_, _, _) => waits.Task;
+                    grid.PlanWaitsFetcher = (_, _, _, _) => waits.Task;
                     // Plans 1 to 10 pass the filter below in Server time and in UTC, the rest in Server time only.
                     grid.TopPlansFetcher = (_, _) => Task.FromResult(Enumerable.Range(1, 200)
                         .Select(i => Plan(i, i <= 10 ? Hour.AddHours(12) : Hour)).ToList());
@@ -321,7 +321,7 @@ public class QueryStoreGridSortAndFetchTests
     {
         HeadlessUi.Run(() => With(NewGrid(waits: true), grid =>
         {
-            grid.PlanWaitsFetcher = (_, _, _) => Task.FromResult(new List<(long PlanId, WaitCategoryTotal Wait)>
+            grid.PlanWaitsFetcher = (_, _, _, _) => Task.FromResult(new List<(long PlanId, WaitCategoryTotal Wait)>
             {
                 Wait(1, "Lock", 0.1), Wait(2, "Lock", 0.5), Wait(3, "Lock", 0.3),
             });
@@ -399,7 +399,7 @@ public class QueryStoreGridSortAndFetchTests
         // NewGrid sets the mode only: the box has to agree for a change of it to count.
         SelectByTag(grid, "GroupByBox", "none");
         grid.TimeSliceFetcher = (_, _) => Task.FromResult(Slices());
-        grid.PlanWaitsFetcher = (ids, durations, _) =>
+        grid.PlanWaitsFetcher = (ids, durations, _, _) =>
         {
             if (durations != null)
                 foreach (var id in ids) durations[id] = 1000;
@@ -423,7 +423,7 @@ public class QueryStoreGridSortAndFetchTests
     {
         HeadlessUi.Run(() => With(NewGrid(waits: true), grid =>
         {
-            grid.PlanWaitsFetcher = (_, _, _) => Task.FromResult(new List<(long PlanId, WaitCategoryTotal Wait)>
+            grid.PlanWaitsFetcher = (_, _, _, _) => Task.FromResult(new List<(long PlanId, WaitCategoryTotal Wait)>
             {
                 Wait(1, "Network IO", 0.1),
                 Wait(2, "CPU", 9), Wait(2, "Lock", 8), Wait(2, "Latch", 7), Wait(2, "Network IO", 2.9),
@@ -446,7 +446,7 @@ public class QueryStoreGridSortAndFetchTests
         HeadlessUi.Run(() => With(NewGrid(waits: true), grid =>
         {
             var waits = new TaskCompletionSource<List<(long PlanId, WaitCategoryTotal Wait)>>();
-            grid.PlanWaitsFetcher = (_, _, _) => waits.Task;
+            grid.PlanWaitsFetcher = (_, _, _, _) => waits.Task;
             grid.TopPlansFetcher = (_, _) => Task.FromResult(new List<QueryStorePlan> { Plan(1), Plan(2) });
             Fetch(grid);
 
@@ -640,7 +640,7 @@ public class QueryStoreGridSortAndFetchTests
             SetField(grid, "_slicerStartUtc", Hour);
             SetField(grid, "_slicerEndUtc", Hour.AddHours(1));
             // The chart's own waits stay out: these tests are about the rows'.
-            grid.GlobalWaitsFetcher = (_, _) => new TaskCompletionSource<List<WaitCategoryTotal>>().Task;
+            grid.GlobalWaitsFetcher = (_, _, _) => new TaskCompletionSource<List<WaitCategoryTotal>>().Task;
         }
         return grid;
     }
@@ -676,7 +676,7 @@ public class QueryStoreGridSortAndFetchTests
         QueryStoreGridControl grid)
     {
         var reads = new List<TaskCompletionSource<List<(long PlanId, WaitCategoryTotal Wait)>>>();
-        grid.PlanWaitsFetcher = async (ids, durations, _) =>
+        grid.PlanWaitsFetcher = async (ids, durations, _, _) =>
         {
             var read = new TaskCompletionSource<List<(long PlanId, WaitCategoryTotal Wait)>>();
             reads.Add(read);

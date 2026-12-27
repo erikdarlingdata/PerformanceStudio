@@ -48,8 +48,10 @@ public partial class QueryStoreHistoryControl : UserControl
 		var loadFirstItem = new MenuItem();
 		var loadLastItem = new MenuItem();
 
-		loadFirstItem.Click += (_, _) => LoadPlanFromSelection(oldest: true, fromChart);
-		loadLastItem.Click += (_, _) => LoadPlanFromSelection(oldest: false, fromChart);
+		// The plan the items name. A reload can change the selection while the menu is open.
+		string? named = null;
+		loadFirstItem.Click += (_, _) => LoadPlan(named, oldest: true);
+		loadLastItem.Click += (_, _) => LoadPlan(named, oldest: false);
 
 		var menu = new ContextMenu
 		{
@@ -58,15 +60,14 @@ public partial class QueryStoreHistoryControl : UserControl
 
 		void SetLoadItems()
 		{
-			var planHash = GetSelectedPlanHash(fromChart);
-			loadFirstItem.Header = $"Load Oldest Plan for {planHash ?? "This Hash"}";
-			loadLastItem.Header = $"Load Newest Plan for {planHash ?? "This Hash"}";
-			loadFirstItem.IsEnabled = loadLastItem.IsEnabled = _canLoadPlans && planHash != null;
+			named = GetSelectedPlanHash(fromChart);
+			loadFirstItem.Header = $"Load Oldest Plan for {named ?? "This Hash"}";
+			loadLastItem.Header = $"Load Newest Plan for {named ?? "This Hash"}";
+			loadFirstItem.IsEnabled = loadLastItem.IsEnabled = _canLoadPlans && named != null;
 		}
 
 		SetLoadItems();
 		menu.Opening += (_, _) => SetLoadItems();
-		// An item's click comes before its menu closes.
 		menu.Closed += (_, _) =>
 		{
 			if (fromChart) _pointedChartPlan = null;
@@ -145,10 +146,9 @@ public partial class QueryStoreHistoryControl : UserControl
 		HistoryChart.ContextMenu = CreatePlanContextMenu(fromChart: true);
 	}
 
-	private async void LoadPlanFromSelection(bool oldest, bool fromChart)
+	private async void LoadPlan(string? planHash, bool oldest)
 	{
 		if (_isLoadingPlan || !_canLoadPlans) return;
-		var planHash = GetSelectedPlanHash(fromChart);
 		if (string.IsNullOrEmpty(planHash)) return;
 
 		_isLoadingPlan = true;

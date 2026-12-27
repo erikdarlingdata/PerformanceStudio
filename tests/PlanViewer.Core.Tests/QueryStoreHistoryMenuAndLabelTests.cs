@@ -584,8 +584,11 @@ public class QueryStoreHistoryMenuAndLabelTests
         };
         var grid = history.FindControl<DataGrid>("HistoryDataGrid")!;
         grid.SelectedIndex = 0;
-        grid.ContextMenu!.Items.OfType<MenuItem>().First()
-            .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        // The menu takes its plan when it opens.
+        var menu = grid.ContextMenu!;
+        grid.RaiseEvent(new ContextRequestedEventArgs());
+        menu.Items.OfType<MenuItem>().First().RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        menu.Close();
         return asked;
     }
 
