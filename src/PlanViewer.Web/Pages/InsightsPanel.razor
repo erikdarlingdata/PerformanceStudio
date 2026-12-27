@@ -153,7 +153,7 @@
                                     <td>@p.CompiledText</td>
                                     @if (Stmt.Parameters.Any(pp => pp.RuntimeValue != null))
                                     {
-                                        <td class="@(p.SniffingIssue ? "sniffing-val" : "")">@(p.RuntimeValue ?? "")</td>
+                                        <td class="@(p.SniffingIssue ? "sniffing-val" : "")" title="@(p.SniffingDoubt == null ? null : $"Possible parameter sniffing. {p.SniffingDoubt}")">@(p.RuntimeValue ?? "")</td>
                                     }
                                 </tr>
                             }

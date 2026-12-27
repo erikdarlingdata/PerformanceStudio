@@ -318,16 +318,17 @@ public static partial class PlanAnalyzer
         // reports the hint, so rule 20 leaves those statements to it. OPTIMIZE FOR (@p UNKNOWN)
         // does the same for the variables it names (#811).
         if (!cfg.IsRuleDisabled(20) && stmt.Parameters.Count > 0 && stmt.StatementSubTreeCost >= 1.0
-            && !HasStatementWideOptimizeForUnknown(stmt))
+            && WithQueryStoreHint(stmt, stmt.StatementText) is var hints
+            && !HasStatementWideOptimizeForUnknown(hints))
         {
-            var hinted = OptimizeForUnknownVariables(stmt);
+            var hinted = ParameterSubstitution.OptimizeForUnknownNames(hints);
             var unsnifffedParams = stmt.Parameters
                 .Where(p => string.IsNullOrEmpty(p.CompiledValue) && !hinted.Contains(p.Name, StringComparer.OrdinalIgnoreCase))
                 .ToList();
 
             if (unsnifffedParams.Count > 0)
             {
-                if (!HasRecompile(stmt))
+                if (!HasRecompile(hints))
                     ReportUnsniffed(stmt, unsnifffedParams);
             }
         }
@@ -444,9 +445,16 @@ public static partial class PlanAnalyzer
     private static IEnumerable<string> HintTexts(PlanStatement stmt) =>
         new[] { stmt.StatementText, stmt.QueryStoreStatementHintText }.Where(t => !string.IsNullOrEmpty(t)).Select(t => t!);
 
-    /// <summary>Whether the statement's code (#579) or its Query Store hint says RECOMPILE.</summary>
-    internal static bool HasRecompile(PlanStatement stmt) =>
-        HintTexts(stmt).Any(t => MaskCommentsAndLiterals(t).Contains("RECOMPILE", StringComparison.OrdinalIgnoreCase));
+    /// <summary>
+    /// <paramref name="text"/> with the statement's Query Store hint, for a reader of hints. The hint goes in
+    /// front: a text that was cut can end inside a literal or a comment.
+    /// </summary>
+    internal static string WithQueryStoreHint(PlanStatement stmt, string text) =>
+        string.IsNullOrEmpty(stmt.QueryStoreStatementHintText) ? text : $"{stmt.QueryStoreStatementHintText}\n{text}";
+
+    /// <summary>Whether the text's code (#579) says RECOMPILE.</summary>
+    internal static bool HasRecompile(string text) =>
+        MaskCommentsAndLiterals(text).Contains("RECOMPILE", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// What the plan shows to have turned parameter sniffing off for the statement, as the subject of a
@@ -477,27 +485,24 @@ public static partial class PlanAnalyzer
     /// for one named in a list, as in OPTIMIZE FOR (@p UNKNOWN) (#811).
     /// </summary>
     private static bool HasOptimizeForUnknown(PlanStatement stmt) =>
-        HasStatementWideOptimizeForUnknown(stmt) || OptimizeForUnknownVariables(stmt).Count > 0;
+        WithQueryStoreHint(stmt, stmt.StatementText) is var hints
+        && (HasStatementWideOptimizeForUnknown(hints) || ParameterSubstitution.OptimizeForUnknownNames(hints).Count > 0);
 
     /* The masked text (#579) keeps the phrase inside a comment or a string literal from counting. */
-    internal static bool HasStatementWideOptimizeForUnknown(PlanStatement stmt) =>
-        HintTexts(stmt).Any(t => Regex.IsMatch(MaskCommentsAndLiterals(t), @"OPTIMIZE\s+FOR\s+UNKNOWN", RegexOptions.IgnoreCase));
+    internal static bool HasStatementWideOptimizeForUnknown(string? text) =>
+        !string.IsNullOrEmpty(text) &&
+        Regex.IsMatch(MaskCommentsAndLiterals(text), @"OPTIMIZE\s+FOR\s+UNKNOWN", RegexOptions.IgnoreCase);
 
-    /// <summary>Whether an OPTIMIZE FOR hint of the statement gives a variable UNKNOWN: every one, or
+    /// <summary>Whether an OPTIMIZE FOR hint in the statement's text gives a variable UNKNOWN: every one, or
     /// those its list names.</summary>
-    internal static Func<string, bool> GivenUnknownByHint(PlanStatement stmt)
+    internal static Func<string, bool> GivenUnknownByHint(string? text)
     {
-        if (HasStatementWideOptimizeForUnknown(stmt))
+        if (HasStatementWideOptimizeForUnknown(text))
             return _ => true;
 
-        var names = OptimizeForUnknownVariables(stmt);
+        var names = ParameterSubstitution.OptimizeForUnknownNames(text);
         return name => names.Contains(name, StringComparer.OrdinalIgnoreCase);
     }
-
-    /// <summary>The variables that an OPTIMIZE FOR list gives UNKNOWN, in the order they are named.</summary>
-    internal static List<string> OptimizeForUnknownVariables(PlanStatement stmt) =>
-        HintTexts(stmt).SelectMany(ParameterSubstitution.OptimizeForUnknownNames)
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
     private static void Rule27_OptimizeForUnknown(PlanStatement stmt, AnalyzerConfig cfg, ServerMetadata? serverMetadata)
     {

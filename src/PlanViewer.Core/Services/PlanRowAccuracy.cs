@@ -13,6 +13,9 @@ namespace PlanViewer.Core.Services;
 /// </summary>
 public static class PlanRowAccuracy
 {
+    /// <summary>What the row line says in place of the counts for an operator that <see cref="RowEstimateHelper.DidNotRun(Models.PlanNode)"/>.</summary>
+    public const string DidNotRunText = "Did not run";
+
     /// <summary>The most decimals <see cref="PrintActualOfExpected"/> adds to make a label agree with its percentage.</summary>
     private const int MaxAgreementDecimals = 4;
 

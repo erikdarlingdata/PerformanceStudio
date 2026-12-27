@@ -26,8 +26,12 @@ public partial class PlanViewerControl : UserControl
 
         /* A variable that OPTIMIZE FOR gives UNKNOWN has no compiled value for that reason. The list form names the
            variables, and OPTIMIZE FOR UNKNOWN covers every one. */
-        var namedUnknown = PlanAnalyzer.OptimizeForUnknownVariables(statement);
-        var allUnknown = PlanAnalyzer.HasStatementWideOptimizeForUnknown(statement);
+        // The hints come last, so they are read from the full query when the plan cut its copy.
+        var (statementText, hintsAreWhole) = ParameterSubstitution.HintText(statement, _recoveredStatementText);
+        var hints = PlanAnalyzer.WithQueryStoreHint(statement, statementText);
+        var namedUnknown = ParameterSubstitution.OptimizeForUnknownNames(hints);
+        var allUnknown = PlanAnalyzer.HasStatementWideOptimizeForUnknown(hints);
+        var canBeSniffed = ParameterSubstitution.CanBeSniffed(statementText);
         bool GivenUnknown(string name) => allUnknown || namedUnknown.Contains(name, StringComparer.OrdinalIgnoreCase);
 
         if (parameters.Count == 0)
@@ -121,17 +125,20 @@ public partial class PlanViewerControl : UserControl
                 AddParamCell(grid, rowIndex, compiledCol, compiledText ?? (allCompiledNull ? "" : "?"), compiledBrush);
             }
 
-            // Runtime value — amber if it differs from compiled
+            // Runtime value: amber if it differs from compiled, unless the query itself gave the compiled value
             if (runtimeCol >= 0)
             {
                 var runtimeText = param.RuntimeValue ?? "";
-                var sniffed = param.RuntimeValue != null
-                    && param.CompiledValue != null
-                    && param.RuntimeValue != param.CompiledValue;
+                var differs = param.RuntimeDiffers;
+                var sniffed = differs && canBeSniffed(param.Name);
+                var sniffingDoubt = sniffed ? ParameterSubstitution.SniffingDoubt(statement, param.Name, hintsAreWhole) : null;
                 // The tooltip is the only place a cut value can be read in the card, so it carries the value too.
                 var tooltip = sniffed
                     ? $"{runtimeText}\nRuntime value differs from compiled: possible parameter sniffing"
-                    : null;
+                        + (sniffingDoubt == null ? "" : $"\n{sniffingDoubt}")
+                    : differs
+                        ? $"{runtimeText}\nRuntime value differs from compiled: the query asked for the compiled value with OPTIMIZE FOR"
+                        : null;
                 AddParamCell(grid, rowIndex, runtimeCol, runtimeText,
                     sniffed ? sniffedBrush : valueBrush, tooltip: tooltip);
             }
@@ -163,7 +170,7 @@ public partial class PlanViewerControl : UserControl
             {
                 AddOptimizeForUnknownNote(allUnknown, []);
             }
-            else if (PlanAnalyzer.HasRecompile(statement))
+            else if (PlanAnalyzer.HasRecompile(hints))
             {
                 AddParameterAnnotation(
                     "OPTION(RECOMPILE): parameter values embedded as literals, not sniffed",

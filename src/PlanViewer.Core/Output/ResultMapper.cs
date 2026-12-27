@@ -348,7 +348,9 @@ public static class ResultMapper
         }
 
         // Parameters — flag potential sniffing issues
-        var givenUnknown = PlanAnalyzer.GivenUnknownByHint(stmt);
+        var (hintText, hintsAreWhole) = ParameterSubstitution.HintText(stmt, recoveredFullText);
+        var givenUnknown = PlanAnalyzer.GivenUnknownByHint(PlanAnalyzer.WithQueryStoreHint(stmt, hintText));
+        var canBeSniffed = ParameterSubstitution.CanBeSniffed(hintText);
         foreach (var p in stmt.Parameters)
         {
             var pr = new ParameterResult
@@ -360,12 +362,11 @@ public static class ResultMapper
                 OptimizeForUnknown = p.CompiledValue == null && givenUnknown(p.Name)
             };
 
-            // Sniffing flag: compiled and runtime values both present but differ
-            if (!string.IsNullOrEmpty(p.CompiledValue) &&
-                !string.IsNullOrEmpty(p.RuntimeValue) &&
-                p.CompiledValue != p.RuntimeValue)
+            // Sniffing flag: compiled and runtime values both present but differ, and no hint gave the compiled one
+            if (p.RuntimeDiffers && canBeSniffed(p.Name))
             {
                 pr.SniffingIssue = true;
+                pr.SniffingDoubt = ParameterSubstitution.SniffingDoubt(stmt, p.Name, hintsAreWhole);
             }
 
             result.Parameters.Add(pr);
