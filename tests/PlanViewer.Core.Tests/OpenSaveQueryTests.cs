@@ -124,32 +124,40 @@ public class OpenSaveQueryTests
 
                 /* Save-in-place — same path in, same path out — is the route the unsaved-
                    changes prompt takes for a file-backed tab, and the one where a botched
-                   write costs the user their only copy. It now stages through a sibling
-                   .tmp (AtomicFile), which must be gone once the save has landed. */
+                   write costs the user their only copy. A file of the user's own named
+                   <query>.tmp beside it is not part of the save (#1047). */
+                File.WriteAllText(opened + ".tmp", "my backup");
                 Assert.True(window.SaveQueryToPath(tab, session, opened));
 
                 Assert.Equal("SELECT 2 AS edited;", File.ReadAllText(opened));
                 Assert.False(session.IsDirty);
                 Assert.Equal(opened, session.SourceFilePath);
-                Assert.False(File.Exists(opened + ".tmp"), "the staging file must not linger");
+                Assert.Equal("my backup", File.ReadAllText(opened + ".tmp"));
             }
             finally
             {
+                File.Delete(opened + ".tmp");
                 File.Delete(opened);
             }
         });
     }
 
     [Fact]
-    public void ASaveThatCannotStageItsTempLeavesTheOriginalFileAlone()
+    public void ASaveThatFailsLeavesTheOriginalFileAlone()
     {
+        Assert.SkipWhen(!OperatingSystem.IsWindows() && Environment.UserName == "root", "root can write any file");
+
         HeadlessUi.Run(() =>
         {
-            var opened = TempSql("SELECT 1;");
-            /* A directory squatting where AtomicFile stages its temp, so the staging write
-               throws while the target file itself is perfectly writable. */
-            var tmpBlocker = opened + ".tmp";
-            Directory.CreateDirectory(tmpBlocker);
+            // The file can be written in each case, so a write in place would go through.
+            var folder = Directory.CreateTempSubdirectory("failedsavetest-").FullName;
+            var opened = Path.Combine(folder, "query.sql");
+            File.WriteAllText(opened, "SELECT 1;");
+            FileStream? reader = null;
+            if (OperatingSystem.IsWindows())
+                reader = new FileStream(opened, FileMode.Open, FileAccess.Read, FileShare.ReadWrite); // no Delete
+            else
+                File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
             try
             {
                 var window = new MainWindow();
@@ -159,11 +167,6 @@ public class OpenSaveQueryTests
                 var session = (QuerySessionControl)tab.Content!;
                 session.QueryEditor.Text = "SELECT 2 AS edited;";
 
-                /* The point of routing SaveQueryToPath through AtomicFile: a save that dies
-                   before it finishes must not have truncated the user's file first. Under
-                   the old truncate-then-write this save would have gone straight to the
-                   target and "succeeded" — failing here, with the original bytes untouched
-                   and the session still dirty, is the new contract. */
                 Assert.False(window.SaveQueryToPath(tab, session, opened));
 
                 Assert.Equal("SELECT 1;", File.ReadAllText(opened));
@@ -171,7 +174,48 @@ public class OpenSaveQueryTests
             }
             finally
             {
-                Directory.Delete(tmpBlocker);
+                reader?.Dispose();
+                if (!OperatingSystem.IsWindows())
+                    File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                Directory.Delete(folder, recursive: true);
+            }
+        });
+    }
+
+    /// <summary>
+    /// A UTF-16 file with no mark stays without one only while the next open still knows it for
+    /// UTF-16 (#1047). Later saves keep the mark.
+    /// </summary>
+    [Theory]
+    [InlineData(false, "-- \u6f22\r\nSELECT 1;", true)]
+    [InlineData(true, "-- \u6f22\r\nSELECT 1;", true)]
+    [InlineData(false, "\u4100\u4200", true)]
+    [InlineData(false, "-- caf\u00e9\r\nSELECT 1;", false)]
+    [InlineData(true, "-- caf\u00e9\r\nSELECT 1;", false)]
+    public void AnUnmarkedUtf16FileGetsAMarkWhenItsTextNeedsOne(bool bigEndian, string edited, bool marked)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var opened = TempSqlBytes(new UnicodeEncoding(bigEndian, byteOrderMark: false).GetBytes("SELECT 1;"));
+            try
+            {
+                var window = new MainWindow();
+                window.LoadSqlFile(opened);
+                var tab = QueryTabs(window).Last();
+                var session = (QuerySessionControl)tab.Content!;
+                session.QueryEditor.Text = edited;
+
+                for (var save = 0; save < 2; save++)
+                {
+                    Assert.True(window.SaveQueryToPath(tab, session, opened));
+
+                    var expected = new UnicodeEncoding(bigEndian, byteOrderMark: marked);
+                    Assert.Equal(Concat(expected.GetPreamble(), expected.GetBytes(edited)), File.ReadAllBytes(opened));
+                    Assert.Equal(edited, MainWindow.ReadSqlText(opened, out _));
+                }
+            }
+            finally
+            {
                 File.Delete(opened);
             }
         });
