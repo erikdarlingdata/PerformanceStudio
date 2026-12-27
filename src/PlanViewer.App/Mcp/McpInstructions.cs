@@ -86,7 +86,7 @@ internal static class McpInstructions
         - Joins: Nested loop high executions, nested loop inner side estimated for a different number of executions than the outer side feeds it, many-to-many merge join worktables
         - Filters: Late filter operators, function-wrapped predicates
         - Functions: Scalar UDF detection (T-SQL and CLR)
-        - Parameters: Compiled vs runtime values, sniffing issue detection, local variables
+        - Parameters: Compiled vs runtime values, sniffing issue detection, local variables, parameters compiled without their values
         - Patterns: Leading wildcards, implicit conversions, OPTIMIZE FOR UNKNOWN, NOT IN with nullable columns
         - Compilation: High compile CPU, compile memory exceeded, early abort
         - Objects: Table variables, table-valued functions, CTE multiple references, spools

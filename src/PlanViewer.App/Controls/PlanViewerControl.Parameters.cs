@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Text.RegularExpressions;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
@@ -29,8 +28,9 @@ public partial class PlanViewerControl : UserControl
            variables, and OPTIMIZE FOR UNKNOWN covers every one. */
         // The hints come last, so they are read from the full query when the plan cut its copy.
         var (statementText, hintsAreWhole) = ParameterSubstitution.HintText(statement, _recoveredStatementText);
-        var namedUnknown = ParameterSubstitution.OptimizeForUnknownNames(statementText);
-        var allUnknown = HasOptimizeForUnknownHint(statementText);
+        var hints = PlanAnalyzer.WithQueryStoreHint(statement, statementText);
+        var namedUnknown = ParameterSubstitution.OptimizeForUnknownNames(hints);
+        var allUnknown = PlanAnalyzer.HasStatementWideOptimizeForUnknown(hints);
         var canBeSniffed = ParameterSubstitution.CanBeSniffed(statementText);
         bool GivenUnknown(string name) => allUnknown || namedUnknown.Contains(name, StringComparer.OrdinalIgnoreCase);
 
@@ -47,12 +47,7 @@ public partial class PlanViewerControl : UserControl
             {
                 if (givenUnknown.Count > 0)
                     AddOptimizeForUnknownNote(allUnknown, givenUnknown);
-                if (unexplained.Count > 0)
-                {
-                    AddParameterAnnotation(
-                        $"Local variables detected ({string.Join(", ", unexplained)}): values not captured in plan XML",
-                        "WarningBrush");
-                }
+                AddUncompiledNotes(statement, unexplained);
             }
             return;
         }
@@ -167,19 +162,15 @@ public partial class PlanViewerControl : UserControl
             AddOptimizeForUnknownNote(allUnknown, namedUnknown);
 
         // A parameter the hint names has no compiled value for that reason, so only the others are left to explain.
-        if (allCompiledNull && parameters.Any(p => !namedUnknown.Contains(p.Name, StringComparer.OrdinalIgnoreCase)))
+        var unexplainedParameters = parameters.Select(p => p.Name)
+            .Where(n => !namedUnknown.Contains(n, StringComparer.OrdinalIgnoreCase)).ToList();
+        if (allCompiledNull && unexplainedParameters.Count > 0)
         {
-            // RECOMPILE is named only when the statement carries it. Compiled values are also absent
-            // when the plan was captured without them, and the card says so rather than naming a
-            // hint the statement does not have.
-            var hasRecompile = PlanAnalyzer.MaskCommentsAndLiterals(statementText) // #579
-                .Contains("RECOMPILE", StringComparison.OrdinalIgnoreCase);
-
             if (allUnknown)
             {
                 AddOptimizeForUnknownNote(allUnknown, []);
             }
-            else if (hasRecompile)
+            else if (PlanAnalyzer.HasRecompile(hints))
             {
                 AddParameterAnnotation(
                     "OPTION(RECOMPILE): parameter values embedded as literals, not sniffed",
@@ -187,9 +178,7 @@ public partial class PlanViewerControl : UserControl
             }
             else
             {
-                AddParameterAnnotation(
-                    "Parameter values not captured in the plan: no compiled values, so the values the optimizer sniffed are not known",
-                    "WarningBrush");
+                AddUncompiledNotes(statement, unexplainedParameters);
             }
         }
 
@@ -202,10 +191,25 @@ public partial class PlanViewerControl : UserControl
         }
     }
 
-    // #579: the phrase inside a string literal or a comment is not a hint.
-    private static bool HasOptimizeForUnknownHint(string text) =>
-        text.Contains("OPTIMIZE", StringComparison.OrdinalIgnoreCase)
-        && Regex.IsMatch(PlanAnalyzer.MaskCommentsAndLiterals(text), @"OPTIMIZE\s+FOR\s+UNKNOWN", RegexOptions.IgnoreCase);
+    /// <summary>Says what the plan shows about <paramref name="names"/>, which have no compiled value: which are local
+    /// variables, which are parameters, and which can be either.</summary>
+    private void AddUncompiledNotes(PlanStatement statement, IEnumerable<string> names)
+    {
+        var byKind = names.ToLookup(PlanAnalyzer.VariableKinds(statement));
+        var planHas = PlanAnalyzer.ParameterSniffingTurnedOffBy(statement) is { } sniffingOff
+            ? $"{sniffingOff} turns parameter sniffing off, so the plan has"
+            : "The plan has";
+
+        Add(PlanAnalyzer.VariableKind.LocalVariable, n => $"Local variables detected ({n}): the plan has no compiled values for them");
+        Add(PlanAnalyzer.VariableKind.Parameter, n => $"{planHas} no compiled values for these parameters: {n}");
+        Add(PlanAnalyzer.VariableKind.NotKnown, n => $"{planHas} no compiled values for these parameters or local variables: {n}");
+
+        void Add(PlanAnalyzer.VariableKind kind, Func<string, string> note)
+        {
+            if (byKind.Contains(kind))
+                AddParameterAnnotation(note(string.Join(", ", byKind[kind])), "WarningBrush");
+        }
+    }
 
     /// <summary>Says which variables OPTIMIZE FOR gives UNKNOWN: <paramref name="named"/>, or with none named every one,
     /// when <paramref name="allUnknown"/> is set.</summary>
@@ -352,17 +356,19 @@ public partial class PlanViewerControl : UserControl
 
     /// <summary>The names a statement reads that its parameter list does not hold.</summary>
     /// <param name="All">Every one.</param>
-    /// <param name="LocalVariables">Those that no procedure or function header in the statement's text declares.</param>
+    /// <param name="LocalVariables">Those that no header or list in the statement's text declares as a parameter, and every
+    /// one that SQL Server made: a header can declare a parameter the statement does not read, and SQL Server does not.</param>
     private sealed record UnresolvedNames(List<string> All, List<string> LocalVariables);
 
     private static UnresolvedNames UnresolvedVariables(PlanStatement statement) =>
         UnresolvedByStatement.GetValue(statement, s =>
         {
             var all = FindUnresolvedVariables(s.StatementText, s.Parameters, s.RootNode);
-            // The first statement of a cached procedure plan carries the header, and its names are parameters.
-            return new UnresolvedNames(all, all.Count == 0
+            // A cached plan's text can carry a header or a declaration list, and its names are parameters.
+            var kindOf = PlanAnalyzer.VariableKinds(s);
+            return new UnresolvedNames(all, all.Count == 0 || s.HasServerMadeParameters
                 ? all
-                : all.Except(ExternalVariables.HeaderDeclaredNames(s.StatementText), StringComparer.OrdinalIgnoreCase).ToList());
+                : all.Where(n => kindOf(n) != PlanAnalyzer.VariableKind.Parameter).ToList());
         });
 
     private static List<string> FindUnresolvedVariables(string queryText, List<PlanParameter> parameters,

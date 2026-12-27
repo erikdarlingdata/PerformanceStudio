@@ -58,21 +58,118 @@ public class ModuleHeaderTests
     [Theory]
     [InlineData("CREATE PROCEDURE dbo.p @a int AS SELECT @a", null)]
     [InlineData("CREATE PROCEDURE dbo.p @a int AS SELECT @a, @local",
-        "Local variables detected (@local): values not captured in plan XML")]
+        "Local variables detected (@local): the plan has no compiled values for them")]
     [InlineData("CREATE PROCEDURE dbo.p @a int AS SELECT @a OPTION (OPTIMIZE FOR (@a UNKNOWN))",
         "OPTIMIZE FOR UNKNOWN on @a: optimizer used average density estimates instead of a sniffed value")]
     public void TheCardWithNoParameterList_IsHiddenWhenTheHeaderDeclaresEveryName(string text, string? expected) => HeadlessUi.Run(() =>
     {
-        var xml = PlanXml(text);
-        var start = xml.IndexOf("<ParameterList>", StringComparison.Ordinal);
-        const string End = "</ParameterList>";
-        xml = xml.Remove(start, xml.IndexOf(End, StringComparison.Ordinal) + End.Length - start);
-
-        var (shown, notes) = Card(xml);
+        var (shown, notes) = Card(WithoutParameterList(PlanXml(text)));
 
         Assert.Equal(expected != null, shown);
         Assert.Equal(expected, notes.SingleOrDefault());
     });
+
+    /// <summary>With the hint a parameter has no value in the plan either, so the card does not call it a local variable (#1058).</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheCardOfAStatementWithSniffingOff_NamesTheHint(bool withList) => HeadlessUi.Run(() =>
+    {
+        // The statement of a procedure: the plan does not say what @date is.
+        var xml = PlanXml("SELECT @date OPTION (USE HINT('DISABLE_PARAMETER_SNIFFING'))")
+            .Replace("ParentObjectId=\"0\"", "ParentObjectId=\"8\"", StringComparison.Ordinal);
+
+        var (shown, notes) = Card(withList ? xml : WithoutParameterList(xml));
+
+        Assert.True(shown);
+        var note = Assert.Single(notes);
+        Assert.Contains("DISABLE_PARAMETER_SNIFFING", note, StringComparison.Ordinal);
+        Assert.False(note.StartsWith("Local variables detected", StringComparison.Ordinal));
+    });
+
+    /// <summary>The card calls a name a local variable where rule 20 does, and nowhere else.</summary>
+    [Theory]
+    [InlineData("ParentObjectId=\"0\"", "", true, true)]
+    [InlineData("ParentObjectId=\"0\"", "", false, true)]
+    [InlineData("ParentObjectId=\"8\"", "", true, false)]
+    [InlineData("ParentObjectId=\"8\"", "", false, false)]
+    [InlineData("", "", true, false)]
+    [InlineData("", "", false, false)]
+    [InlineData("ParentObjectId=\"0\"", " OPTION (USE HINT('DISABLE_PARAMETER_SNIFFING'))", true, true)]
+    [InlineData("ParentObjectId=\"0\"", " OPTION (USE HINT('DISABLE_PARAMETER_SNIFFING'))", false, true)]
+    public void TheCard_CallsANameALocalVariableOnlyWhenThePlanShowsIt(string parent, string option, bool withList, bool local) => HeadlessUi.Run(() =>
+    {
+        var xml = PlanXml("SELECT @date" + option).Replace("ParentObjectId=\"0\"", parent, StringComparison.Ordinal);
+
+        var (_, notes) = Card(withList ? xml : WithoutParameterList(xml));
+
+        Assert.Equal(local, Assert.Single(notes).StartsWith("Local variables detected (@date)", StringComparison.Ordinal));
+    });
+
+    [Theory]
+    [InlineData("OPTION(OPTIMIZE FOR UNKNOWN)", true)]
+    [InlineData("OPTION(OPTIMIZE FOR UNKNOWN)", false)]
+    [InlineData("OPTION(OPTIMIZE FOR (@date UNKNOWN))", true)]
+    public void TheCard_ReadsTheHintOfQueryStore(string hint, bool withList) => HeadlessUi.Run(() =>
+    {
+        var xml = PlanXml("SELECT @date").Replace("ParentObjectId=\"0\"", $"ParentObjectId=\"8\" QueryStoreStatementHintText=\"{hint}\"", StringComparison.Ordinal);
+
+        var (_, notes) = Card(withList ? xml : WithoutParameterList(xml));
+
+        Assert.StartsWith("OPTIMIZE FOR UNKNOWN", Assert.Single(notes), StringComparison.Ordinal);
+    });
+
+    /// <summary>What each note says about each name, from the header, the hint, the plan guide and the kind of
+    /// parameterization. None says that a value was sniffed.</summary>
+    [Theory]
+    // Sniffing off.
+    [InlineData("SELECT @date OPTION (USE HINT('DISABLE_PARAMETER_SNIFFING'))", "ParentObjectId=\"8\"", true, "parameters or local variables: @date", null)]
+    [InlineData("SELECT @date OPTION (USE HINT('DISABLE_PARAMETER_SNIFFING'))", "ParentObjectId=\"8\"", false, "parameters or local variables: @date", null)]
+    // Off by the database option, which leaves no mark, or by a plan guide.
+    [InlineData("SELECT @date", "ParentObjectId=\"8\"", true, "parameters or local variables: @date", null)]
+    [InlineData("SELECT @date", "ParentObjectId=\"8\" PlanGuideName=\"guide_7\"", true, "parameters or local variables: @date", null)]
+    [InlineData("SELECT @date", "ParentObjectId=\"8\" PlanGuideName=\"guide_7\"", false, "parameters or local variables: @date", null)]
+    // A header that declares only one of the two names.
+    [InlineData("CREATE PROCEDURE dbo.p @date datetime AS SELECT @date, @local", "ParentObjectId=\"8\"", true, "these parameters: @date", "(@local)")]
+    [InlineData("CREATE PROCEDURE dbo.p @local int AS SELECT @date, @local", "ParentObjectId=\"8\"", true, "these parameters: @local", "(@date)")]
+    // Forced parameterization made the name from a literal.
+    [InlineData("SELECT @date", "ParentObjectId=\"0\" StatementParameterizationType=\"3\"", true, "these parameters: @date", null)]
+    [InlineData("SELECT @date", "ParentObjectId=\"0\" StatementParameterizationType=\"3\"", false, "these parameters: @date", null)]
+    public void TheCard_SaysWhatIsKnownOfEachName(string text, string attributes, bool withList, string rest, string? local) => HeadlessUi.Run(() =>
+    {
+        var xml = PlanXml(text)
+            .Replace("StatementParameterizationType=\"0\"", "", StringComparison.Ordinal)
+            .Replace("ParentObjectId=\"0\"", attributes, StringComparison.Ordinal);
+        if (local != null)
+            xml = xml.Replace("<ParameterList>", "<ParameterList><ColumnReference Column=\"@local\" ParameterDataType=\"int\" ParameterRuntimeValue=\"(1)\" />", StringComparison.Ordinal);
+
+        var (_, notes) = Card(withList ? xml : WithoutParameterList(xml));
+
+        Assert.EndsWith(rest, Assert.Single(notes, n => n.Contains("no compiled values for these", StringComparison.Ordinal)), StringComparison.Ordinal);
+        Assert.Equal(local != null ? 2 : 1, notes.Length);
+        if (local != null)
+            Assert.Contains(local, Assert.Single(notes, n => n.StartsWith("Local variables", StringComparison.Ordinal)), StringComparison.Ordinal);
+        Assert.DoesNotContain(notes, n => n.Contains("sniffed", StringComparison.Ordinal));
+    });
+
+    /// <summary>A default can be a system function, and a parameter's own name can start with @@.</summary>
+    [Theory]
+    [InlineData("CREATE PROCEDURE dbo.p @d int = @@DATEFIRST AS SELECT @d, @local", "@d")]
+    [InlineData("CREATE PROCEDURE dbo.p @d int = @@DATEFIRST, @@e int = 3 AS SELECT @d, @local", "@d,@@e")]
+    public void ASystemFunctionInADefaultIsNotADeclaredName(string text, string expected)
+    {
+        var header = ParameterSubstitution.FindModuleHeader(text)!;
+
+        Assert.Equal(expected, string.Join(",", header.Names));
+        Assert.StartsWith("SELECT", text[header.End..].TrimStart(), StringComparison.Ordinal);
+    }
+
+    private static string WithoutParameterList(string xml)
+    {
+        var start = xml.IndexOf("<ParameterList>", StringComparison.Ordinal);
+        const string End = "</ParameterList>";
+        return xml.Remove(start, xml.IndexOf(End, StringComparison.Ordinal) + End.Length - start);
+    }
 
     [Theory]
     [InlineData("CREATE PROCEDURE dbo.p @a int, @b int AS SELECT @a, @b, @local", "remove the header and declare @a, @b with values.")]

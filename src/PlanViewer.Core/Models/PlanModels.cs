@@ -82,7 +82,19 @@ public class PlanStatement
     // Additional StmtSimple attributes
     public string? StatementOptmLevel { get; set; }
     public string? StatementOptmEarlyAbortReason { get; set; }
-    public int StatementParameterizationType { get; set; }
+    /// <summary>0 for a statement that was not parameterized. Null when the plan does not say.</summary>
+    public int? StatementParameterizationType { get; set; }
+    /// <summary>The word sys.query_store_query uses for <see cref="StatementParameterizationType"/>.</summary>
+    public string? ParameterizationTypeName => StatementParameterizationType switch
+    {
+        0 => "None",
+        1 => "User",
+        2 => "Simple",
+        3 => "Forced",
+        var other => other?.ToString(System.Globalization.CultureInfo.InvariantCulture),
+    };
+    /// <summary>Whether SQL Server made the parameters from literals, by simple or forced parameterization.</summary>
+    public bool HasServerMadeParameters => StatementParameterizationType is 2 or 3;
     public string? StatementSqlHandle { get; set; }
     public long DatabaseContextSettingsId { get; set; }
     /// <summary>The procedure, function or trigger the statement is in, 0 for the batch itself. Null when

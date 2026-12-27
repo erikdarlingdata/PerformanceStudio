@@ -887,7 +887,7 @@
                             }
                             @if (StmtPlan.StatementParameterizationType > 0)
                             {
-                                <div class="prop-row"><span class="prop-label">Parameterization</span><span class="prop-value">@(StmtPlan.StatementParameterizationType == 1 ? "Forced" : StmtPlan.StatementParameterizationType == 2 ? "Simple" : StmtPlan.StatementParameterizationType.ToString())</span></div>
+                                <div class="prop-row"><span class="prop-label">Parameterization</span><span class="prop-value">@StmtPlan.ParameterizationTypeName</span></div>
                             }
                             @if (!string.IsNullOrEmpty(StmtPlan.StatementSqlHandle))
                             {

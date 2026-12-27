@@ -237,7 +237,7 @@ public sealed class McpPlanTools
             .ToList();
 
         if (statements.Count == 0)
-            return "No parameters found in this plan (ad-hoc query or local variables only).";
+            return "No parameters found in this plan (it has none, or the plan does not record them, as with local variables or parameter sniffing off).";
 
         return JsonSerializer.Serialize(new { statements }, McpHelpers.JsonOptions);
     }

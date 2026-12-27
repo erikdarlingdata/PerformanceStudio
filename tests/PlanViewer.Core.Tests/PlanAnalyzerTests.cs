@@ -155,8 +155,9 @@ public class PlanAnalyzerTests
         // 5M writes → Critical (threshold is 1M)
         Assert.Contains(exchangeSpills, w => w.Severity == PlanWarningSeverity.Critical);
 
-        // Should contain actionable message about memory buffers
-        Assert.Contains(exchangeSpills, w => w.Message.Contains("memory buffers"));
+        // An exchange spills from its own buffers: the text points at DOP, not at the memory grant (#1058)
+        Assert.All(exchangeSpills, w => Assert.Contains("MAXDOP", w.Message));
+        Assert.All(exchangeSpills, w => Assert.DoesNotContain("grant", w.Message, StringComparison.OrdinalIgnoreCase));
 
         // Actual plan → should surface operator time
         Assert.Contains(exchangeSpills, w => w.Message.Contains("Operator time:"));

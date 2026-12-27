@@ -698,7 +698,7 @@ public static partial class ShowPlanParser
     {
         stmt.StatementOptmLevel = stmtEl.Attribute("StatementOptmLevel")?.Value;
         stmt.StatementOptmEarlyAbortReason = stmtEl.Attribute("StatementOptmEarlyAbortReason")?.Value;
-        stmt.StatementParameterizationType = (int)ParseDouble(stmtEl.Attribute("StatementParameterizationType")?.Value);
+        stmt.StatementParameterizationType = stmtEl.Attribute("StatementParameterizationType") is { } parameterization ? (int)ParseDouble(parameterization.Value) : null;
         stmt.StatementSqlHandle = stmtEl.Attribute("StatementSqlHandle")?.Value;
         stmt.DatabaseContextSettingsId = ParseLong(stmtEl.Attribute("DatabaseContextSettingsId")?.Value);
         stmt.ParentObjectId = stmtEl.Attribute("ParentObjectId") is { } parent ? (int)ParseDouble(parent.Value) : null;

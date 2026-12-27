@@ -90,7 +90,7 @@ public static partial class PlanAnalyzer
     /// Returns a description of the harm, or null if the bad estimate is benign.
     ///
     /// False-positive suppression (from reviewer feedback):
-    /// - Root node (no parent) — nothing above to be harmed by the bad estimate
+    /// - Root node (no parent) that did not spill — nothing above to be harmed by the bad estimate
     /// - Sort that didn't spill — the estimate was wrong but no harm done
     ///
     /// Real harm:
@@ -168,18 +168,16 @@ public static partial class PlanAnalyzer
 
     private static string? AssessEstimateHarm(PlanNode node, double ratio)
     {
+        // The node itself has a spill — an underestimate caused a small memory grant.
+        if (IsSpillFromUnderestimate(node, ratio))
+        {
+            return "The underestimate likely caused an insufficient memory grant, leading to a spill to TempDB.";
+        }
+
         // Root node: no parent to harm.
         // The synthetic statement root (SELECT/INSERT/etc.) has NodeId == -1.
         if (node.Parent == null || node.Parent.NodeId == -1)
             return null;
-
-        // The node itself has a spill — bad estimate caused bad memory grant
-        if (HasSpillWarning(node))
-        {
-            return ratio >= 10.0
-                ? "The underestimate likely caused an insufficient memory grant, leading to a spill to TempDB."
-                : "The overestimate may have caused an excessive memory grant, wasting workspace memory.";
-        }
 
         // Sort/Hash that did NOT spill — estimate was wrong but no observable harm
         if ((node.PhysicalOp.Contains("Sort", StringComparison.OrdinalIgnoreCase) ||
@@ -227,14 +225,10 @@ public static partial class PlanAnalyzer
             }
 
             // Parent Sort/Hash that spilled — downstream bad estimate caused the spill
-            if (HasSpillWarning(ancestor))
-            {
-                return ratio >= 10.0
-                    ? $"The underestimate contributed to {ancestor.PhysicalOp} (Node {ancestor.NodeId}) spilling to TempDB."
-                    : $"The overestimate contributed to {ancestor.PhysicalOp} (Node {ancestor.NodeId}) receiving an excessive memory grant.";
-            }
+            if (IsSpillFromUnderestimate(ancestor, ratio))
+                return $"The underestimate contributed to {ancestor.PhysicalOp} (Node {ancestor.NodeId}) spilling to TempDB.";
 
-            // Parent Sort/Hash with no spill — benign
+            // Parent Sort/Hash with no spill, or one that an overestimate does not explain — benign
             if (ancestor.PhysicalOp.Contains("Sort", StringComparison.OrdinalIgnoreCase) ||
                 ancestor.PhysicalOp.Contains("Hash", StringComparison.OrdinalIgnoreCase))
             {
@@ -262,6 +256,19 @@ public static partial class PlanAnalyzer
     /// True when the node has a spill of any kind (see <see cref="IsSpillWarning"/>).
     /// </summary>
     internal static bool HasSpillWarning(PlanNode node) => node.Warnings.Any(IsSpillWarning);
+
+    /// <summary>True when the node spilled because its memory grant was too small, which an exchange never does.</summary>
+    internal static bool HasGrantSpill(PlanNode node) =>
+        node.Warnings.Any(w => IsSpillWarning(w) && !IsExchangeSpill(w, node));
+
+    /// <summary>
+    /// True when <paramref name="spilled"/> spilled because its grant was sized for too few rows.
+    /// <paramref name="ratio"/> is actual to estimated rows, of the operator itself or of its input.
+    /// A join is left out: its grant holds its build input, which neither its output nor its other input sizes.
+    /// </summary>
+    internal static bool IsSpillFromUnderestimate(PlanNode spilled, double ratio) =>
+        ratio >= 10.0 && HasGrantSpill(spilled)
+        && !spilled.LogicalOp.Contains("Join", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// True when a spill warning is an exchange's spill. A bare SpillToTempDb on a Parallelism

@@ -128,6 +128,8 @@ public class AnalysisRuleShapeTests
         {
             StatementText = "SELECT a FROM dbo.t WHERE a = @p " + option,
             StatementSubTreeCost = 5,
+            ParentObjectId = 0,
+            StatementParameterizationType = 0,
         };
         stmt.Parameters.Add(new PlanParameter { Name = "@p", DataType = "int" });
         var types = Types(Analyze(null, stmt));
