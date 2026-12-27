@@ -54,8 +54,8 @@ public class PlanAnalysisIssue917Tests
     // 2. IO_COMPLETION from a spill
 
     /// <summary>The Sort at node 11 is the only operator that spills, and none read a page from disk.
-    /// Less the scan below it, its longest thread waited 20,046 ms of 159,364 ms over all threads, so of
-    /// the 27,534 ms of the wait 3,463 ms is on the clock: 12.9 percent of 26,819 ms elapsed.</summary>
+    /// Less the scan below it and its CPU, its longest thread waited 18,577 ms of 146,060 ms over all threads, so of
+    /// the 27,534 ms of the wait 3,502 ms is on the clock: 13.1 percent of 26,819 ms elapsed.</summary>
     [Theory]
     [InlineData("IO_COMPLETION")]
     [InlineData("ASYNC_IO_COMPLETION")]
@@ -64,7 +64,7 @@ public class PlanAnalysisIssue917Tests
         var stmt = SpillStatement(waitType);
 
         var benefit = Assert.Single(stmt.WaitBenefits, b => b.WaitType == waitType);
-        Assert.Equal(12.9, benefit.MaxBenefitPercent);
+        Assert.Equal(13.1, benefit.MaxBenefitPercent);
 
         var warning = Assert.Single(stmt.PlanWarnings, w => w.WarningType == "Wait: " + waitType);
         Assert.Equal(PlanWarningSeverity.Warning, warning.Severity);

@@ -1,6 +1,10 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
+using Avalonia.Controls;
+using Avalonia.LogicalTree;
+using PlanViewer.App.Controls;
 using PlanViewer.Core.Models;
 using PlanViewer.Core.Services;
 
@@ -65,13 +69,16 @@ public class Issue1057Tests
     // ---------------------------------------------------------------
 
     /// <summary>A fresh compile is its wall time over compile plus run. A cached plan does not say
-    /// that this run compiled it, and an estimated plan has no run: neither gets a figure.</summary>
+    /// that this run compiled it, nor does one with no RetrievedFromCache, and an estimated plan has no
+    /// run: none of them gets a figure.</summary>
     [Theory]
     [InlineData(false, true, 75.0)]
     [InlineData(true, true, null)]
+    [InlineData(null, true, null)]
     [InlineData(false, false, null)]
     [InlineData(true, false, null)]
-    public void CompileBenefit_IsForARunThatCompiled(bool cached, bool actual, double? expected)
+    [InlineData(null, false, null)]
+    public void CompileBenefit_IsForARunThatCompiled(bool? cached, bool actual, double? expected)
     {
         var stmt = Compile(cached, actual);
 
@@ -79,19 +86,133 @@ public class Issue1057Tests
     }
 
     [Fact]
-    public void CompileNote_DiffersOnlyForACachedActualPlan()
+    public void CompileNote_SaysWhatThePlanKnowsOfTheCompile()
     {
         var fresh = CompileWarning(Compile(cached: false, actual: true)).Message;
+        var reused = CompileWarning(Compile(cached: true, actual: true)).Message;
+        var unknown = CompileWarning(Compile(cached: null, actual: true)).Message;
+        var estimated = CompileWarning(Compile(cached: true, actual: false)).Message;
 
-        Assert.NotEqual(fresh, CompileWarning(Compile(cached: true, actual: true)).Message);
-        Assert.Equal(fresh, CompileWarning(Compile(cached: true, actual: false)).Message);
-        Assert.Contains("1,500ms", CompileWarning(Compile(cached: true, actual: true)).Message);
+        Assert.Equal(4, new HashSet<string> { fresh, reused, unknown, estimated }.Count);
+        Assert.All(new[] { fresh, reused, unknown, estimated }, m => Assert.Contains("1,500ms", m));
+        // The figure beside a fresh compile comes from its 3,000 ms on the clock.
+        Assert.Contains("3,000ms", fresh);
+        Assert.All(new[] { reused, unknown, estimated }, m => Assert.DoesNotContain("3,000ms", m));
+        Assert.Equal(estimated, CompileWarning(Compile(cached: null, actual: false)).Message);
     }
 
-    private static PlanStatement Compile(bool cached, bool actual) =>
+    /// <summary>3,000 ms of compile and 1,000 ms of run: the user waited 4,000 ms when this run compiled,
+    /// and nothing else says that it did.</summary>
+    [Theory]
+    [InlineData(false, 25.0)]
+    [InlineData(true, 100.0)]
+    [InlineData(null, 100.0)]
+    public void SpillAfterACompile_IsAShareOfBothWhenThisRunCompiled(bool? cached, double expected)
+    {
+        var stmt = Analyze(Op(0, "Sort", Thread(0, 1000, 1000), warnings: "<SpillToTempDb SpillLevel=\"1\" />"),
+            elapsedMs: 1000, dop: 1, planAttributes: "CompileTime=\"3000\" CompileCPU=\"1500\"",
+            statementAttributes: FromCache(cached));
+
+        Assert.Equal(expected, Assert.Single(Nodes(stmt).SelectMany(n => n.Warnings),
+            PlanAnalyzer.IsSpillWarning).MaxBenefitPercent);
+    }
+
+    /// <summary>A grant wait and a wait for memory to compile with, 3,000 ms each, and 1,000 ms of run:
+    /// 3,000 of 7,000 ms for both. CompileTime holds its own memory wait, so it adds only what is above it.</summary>
+    [Theory]
+    [InlineData(null, 0, 42.9)]
+    [InlineData(true, 4000, 42.9)]
+    [InlineData(false, 3000, 42.9)]
+    [InlineData(false, 4000, 37.5)]
+    public void GrantWaitAndCompileMemoryWait_AreSharesOfTheSameTime(bool? cached, int compileMs, double expected)
+    {
+        var stmt = Analyze(Op(0, "Table Scan", Thread(0, 1000, 1000)), elapsedMs: 1000, dop: 1,
+            waitType: "RESOURCE_SEMAPHORE_QUERY_COMPILE", waitMs: 3000,
+            queryPlanExtra: "<MemoryGrantInfo GrantWaitTime=\"3000\" />",
+            planAttributes: $"CompileTime=\"{compileMs}\"", statementAttributes: FromCache(cached));
+
+        Assert.Equal(expected, Assert.Single(stmt.WaitBenefits).MaxBenefitPercent);
+        Assert.Equal(expected, Assert.Single(stmt.PlanWarnings,
+            w => w.WarningType == "Memory Grant Wait").MaxBenefitPercent);
+    }
+
+    /// <summary>With 3,000 ms of grant wait, the number in the text, the severity and the benefit of an
+    /// operator that was the whole 1,000 ms of run all say 25 percent of 4,000 ms.</summary>
+    [Theory]
+    [InlineData("Expensive Operator")]
+    [InlineData("Sort Spill")]
+    public void TextAndSeverity_UseTheShareThatIsShown(string finding)
+    {
+        var op = finding == "Sort Spill"
+            ? Op(0, "Sort", Thread(0, 1000, 1000), warnings: "<SpillToTempDb SpillLevel=\"1\" />")
+            : Op(0, "Stream Aggregate", Thread(0, 1000, 1000));
+        var stmt = Analyze(op, elapsedMs: 1000, dop: 1, queryPlanExtra: "<MemoryGrantInfo GrantWaitTime=\"3000\" />");
+
+        var warning = Assert.Single(Nodes(stmt).SelectMany(n => n.Warnings));
+        Assert.Equal(25.0, warning.MaxBenefitPercent);
+        Assert.Equal(PlanWarningSeverity.Warning, warning.Severity);
+        Assert.Contains("25", warning.Message);
+        Assert.Contains("4,000ms", warning.Message);
+    }
+
+    [Fact]
+    public void KeyLookupGrade_UsesTheTimeWaited()
+    {
+        var stmt = Analyze(Op(0, "Stream Aggregate", Thread(0, 1000, 1000)), elapsedMs: 1000, dop: 1,
+            queryPlanExtra: "<MemoryGrantInfo GrantWaitTime=\"3000\" />");
+
+        var (severity, line) = PlanAnalyzer.GradeKeyLookup(Nodes(stmt).Single(n => n.NodeId == 0), stmt);
+
+        Assert.Equal(PlanWarningSeverity.Warning, severity);
+        Assert.Contains("25%", line);
+        Assert.Contains("4,000ms", line);
+    }
+
+    /// <summary>The tip on a wait's "up to 25%" names the 4,000 ms that it is a share of.</summary>
+    [Fact]
+    public void WaitTip_NamesTheTimeWaited()
+    {
+        var stmt = Analyze(Op(0, "Table Scan", Thread(0, 1000, 0)), elapsedMs: 1000, dop: 1,
+            waitType: "LCK_M_S", waitMs: 1000, queryPlanExtra: "<MemoryGrantInfo GrantWaitTime=\"3000\" />");
+        var tips = new List<string>();
+
+        HeadlessUi.Run(() =>
+        {
+            var control = new PlanViewerControl();
+            typeof(PlanViewerControl).GetMethod("ShowWaitStats", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(control, [stmt]);
+            tips.AddRange(control.GetLogicalDescendants().OfType<TextBlock>()
+                .Where(t => t.Text == "up to 25%").Select(t => ToolTip.GetTip(t) as string ?? ""));
+        });
+
+        var tip = Assert.Single(tips);
+        Assert.Contains("LCK_M_S", tip);
+        Assert.Contains("4,000", tip);
+    }
+
+    /// <summary>The scan was the whole run and a quarter of the time waited, so it does not dominate.</summary>
+    [Fact]
+    public void ScanShare_UsesTheTimeWaited()
+    {
+        PlanWarning Scan(string extra) => Assert.Single(Nodes(Analyze(
+                Op(0, "Table Scan", Thread(0, 1000, 1000, rows: 10, rowsRead: 1_000_000),
+                    "<Predicate><ScalarOperator ScalarString=\"[t].[c]=(1)\" /></Predicate>"),
+                elapsedMs: 1000, dop: 1, queryPlanExtra: extra))
+            .SelectMany(n => n.Warnings), w => w.WarningType == "Scan With Predicate");
+
+        Assert.Equal(PlanWarningSeverity.Critical, Scan("").Severity);
+        var waited = Scan("<MemoryGrantInfo GrantWaitTime=\"3000\" />");
+        Assert.Equal(PlanWarningSeverity.Warning, waited.Severity);
+        Assert.Equal(25.0, waited.MaxBenefitPercent);
+    }
+
+    private static string FromCache(bool? cached) =>
+        cached is { } value ? $"RetrievedFromCache=\"{(value ? "true" : "false")}\"" : "";
+
+    private static PlanStatement Compile(bool? cached, bool actual) =>
         Analyze(Op(0, "Table Scan", actual ? Thread(0, 1000, 1000) : ""), elapsedMs: actual ? 1000 : null, dop: 1,
             planAttributes: "CompileTime=\"3000\" CompileCPU=\"1500\"",
-            statementAttributes: $"RetrievedFromCache=\"{(cached ? "true" : "false")}\"");
+            statementAttributes: FromCache(cached));
 
     private static PlanWarning CompileWarning(PlanStatement stmt) =>
         Assert.Single(stmt.PlanWarnings, w => w.WarningType == "High Compile CPU");
@@ -114,6 +235,63 @@ public class Issue1057Tests
             waitType: "LCK_M_S", waitMs: 2000);
 
         Assert.Equal(expected, Assert.Single(stmt.WaitBenefits).MaxBenefitPercent);
+    }
+
+    /// <summary>No thread waited longer in a row-mode operator than it did in that operator and all
+    /// below it, on every committed actual plan.</summary>
+    [Fact]
+    public void OwnWait_IsNeverAboveTheThreadsElapsedLessCpu()
+    {
+        var measured = 0;
+        foreach (var file in Directory.GetFiles("Plans", "*.sqlplan").Select(f => Path.GetFileName(f)))
+        {
+            foreach (var stmt in PlanStatements.EnumerateAll(PlanTestHelper.LoadAndAnalyze(file)))
+            {
+                if (stmt.RootNode == null)
+                    continue;
+
+                foreach (var node in Nodes(stmt).Where(n => n.PerThreadStats.Count > 0
+                    && (n.ActualExecutionMode ?? n.ExecutionMode) != "Batch"))
+                {
+                    var workers = node.PerThreadStats.Where(t => t.ThreadId > 0).ToList();
+                    var threads = workers.Count > 0 ? workers : node.PerThreadStats;
+                    var own = PlanAnalyzer.GetOwnWaitByThreadMs(node);
+
+                    Assert.Equal(threads.Count, own.Count);
+                    foreach (var (thread, ownMs) in threads.Zip(own))
+                    {
+                        measured++;
+                        var allMs = System.Math.Max(0, thread.ActualElapsedMs - thread.ActualCPUMs);
+                        Assert.True(ownMs <= allMs,
+                            $"{file} node {node.NodeId} thread {thread.ThreadId}: {ownMs} ms of own wait, {allMs} ms with its children");
+                    }
+                }
+            }
+        }
+
+        Assert.True(measured > 200, $"only {measured} threads had counters");
+    }
+
+    /// <summary>The CPU of the exchange is in the elapsed time of the operator above it, and is no wait.
+    /// Spilling: 1,000 ms less the producer's 300 and 500 of CPU, 200 of them the exchange's. A serial
+    /// one: the same on thread 0, through a Compute Scalar.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ExchangeCpu_IsNoWaitOfTheOperatorAboveIt(bool parallel)
+    {
+        var scan = Op(3, "Table Scan", Thread(1, 300, 100) + Thread(2, 300, 100));
+        var stmt = Analyze(
+            parallel
+                ? Op(0, "Sort", Thread(1, 1000, 500) + Thread(2, 1000, 500),
+                    Exchange(2, "Repartition Streams", Thread(1, 600, 200) + Thread(2, 600, 200), scan),
+                    warnings: "<SpillToTempDb SpillLevel=\"1\" />")
+                : Op(0, "Stream Aggregate", Thread(0, 1000, 500),
+                    Op(1, "Compute Scalar", "", Exchange(2, "Gather Streams", Thread(0, 600, 200), scan))),
+            elapsedMs: 1000, dop: 2);
+
+        var own = PlanAnalyzer.GetOwnWaitByThreadMs(Nodes(stmt).Single(n => n.NodeId == 0));
+        Assert.All(own, ms => Assert.Equal(200, ms));
     }
 
     // ---------------------------------------------------------------
@@ -161,6 +339,20 @@ public class Issue1057Tests
 
         AssertOwnCpu(stmt, 1, total: 0, busiest: 0);
         AssertOwnCpu(stmt, 0, total: 90, busiest: 90);
+    }
+
+    /// <summary>A parallel plan that ran with no workers has all its work on thread 0, so the gather's
+    /// counter holds the scan's 500 ms and 20 of its own, and the operator above takes both off.</summary>
+    [Fact]
+    public void GatherCpu_WithNoWorkers_ComesOffItsParent()
+    {
+        var scan = Op(2, "Table Scan", Thread(0, 800, 500));
+        var top = Op(0, "Top", Thread(0, 900, 600), Exchange(1, "Gather Streams", Thread(0, 850, 520), scan));
+        var stmt = Analyze(top, elapsedMs: 900, dop: 2);
+
+        AssertOwnCpu(stmt, 2, total: 500, busiest: 500);
+        AssertOwnCpu(stmt, 1, total: 20, busiest: 20);
+        AssertOwnCpu(stmt, 0, total: 80, busiest: 80);
     }
 
     /// <summary>Own CPU over all operators is never more than the statement's, on every committed
@@ -225,6 +417,22 @@ public class Issue1057Tests
         Assert.Contains($"Sort (Node 1, {held})", GrantMessage(Op(0, "Top", Thread(0, 0, 0), top)));
     }
 
+    /// <summary>TOP (10) WITH TIES over 20,000 rows with one value to sort by, from SQL Server 2022. The
+    /// plan has a plain Sort under the Top, and it holds and returns every row.</summary>
+    [Fact]
+    public void TopWithTies_OnARealPlan_HoldsItsWholeInput()
+    {
+        var plan = ShowPlanParser.Parse(File.ReadAllText(
+            Path.Combine("Plans", "Parser", "top_with_ties_sort_plan.sqlplan")));
+        var stmt = PlanTestHelper.FirstStatement(plan);
+        stmt.MemoryGrant!.GrantedMemoryKB = 2097152;
+        PlanAnalyzer.Analyze(plan);
+
+        Assert.True(stmt.RootNode!.Children[0].WithTies);
+        Assert.Contains("Sort (Node 1, 20,000 actual input rows)", Assert.Single(stmt.PlanWarnings,
+            w => w.WarningType == "Large Memory Grant").Message);
+    }
+
     /// <summary>A Top N Sort is ranked by what it keeps, below a sort that holds more.</summary>
     [Fact]
     public void TopNSort_RanksBelowASortThatHoldsMore()
@@ -247,7 +455,8 @@ public class Issue1057Tests
 
         var message = GrantMessage(Op(0, "Nested Loops", Thread(0, 0, 0), full + inner));
         AssertOrder(message, "(Node 1,", "(Node 3,");
-        Assert.Contains("(Node 3, 100 actual input rows", message);
+        Assert.Contains("(Node 3, 100 actual input rows per execution)", message);
+        Assert.Contains("(Node 1, 5,000 actual input rows)", message);
     }
 
     /// <summary>Threads hold their rows together: 100 a run on one and 300 a run on the other. The
@@ -259,7 +468,7 @@ public class Issue1057Tests
             + Thread(1, 0, 0, rows: 1000, executions: 10) + Thread(2, 0, 0, rows: 600, executions: 2));
         var sort = Op(1, "Sort", Thread(1, 0, 0, executions: 10) + Thread(2, 0, 0, executions: 2), scan);
 
-        Assert.Contains("(Node 1, 400 actual input rows", GrantMessage(Op(0, "Nested Loops", Thread(0, 0, 0), sort)));
+        Assert.Contains("(Node 1, 400 actual input rows per execution)", GrantMessage(Op(0, "Nested Loops", Thread(0, 0, 0), sort)));
     }
 
     private static string GrantMessage(string rootOp) =>
@@ -283,8 +492,9 @@ public class Issue1057Tests
         return Walk(stmt.RootNode!);
     }
 
-    private static string Thread(int id, long elapsedMs, long cpuMs, long rows = 0, long executions = 1) =>
+    private static string Thread(int id, long elapsedMs, long cpuMs, long rows = 0, long executions = 1, long? rowsRead = null) =>
         $"<RunTimeCountersPerThread Thread=\"{id}\" ActualRows=\"{rows}\" ActualExecutions=\"{executions}\" " +
+        (rowsRead is { } read ? $"ActualRowsRead=\"{read}\" " : "") +
         $"ActualElapsedms=\"{elapsedMs}\" ActualCPUms=\"{cpuMs}\" />";
 
     private static string Exchange(int nodeId, string kind, string counters, string child) =>
