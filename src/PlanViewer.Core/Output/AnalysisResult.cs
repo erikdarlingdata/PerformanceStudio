@@ -333,6 +333,13 @@ public class QueryTimeResult
     public long ElapsedTimeMs { get; set; }
 
     /// <summary>
+    /// Elapsed time plus the memory grant wait and the compile of this run, which elapsed leaves out.
+    /// An operator's share of the time is a share of this. Null in a result saved before it was added.
+    /// </summary>
+    [JsonPropertyName("waited_ms")]
+    public long? WaitedMs { get; set; }
+
+    /// <summary>
     /// Sum of external/preemptive wait time (MEMORY_ALLOCATION_*, PREEMPTIVE_*) —
     /// these waits are CPU-busy in kernel and inflate CpuTimeMs vs real query CPU.
     /// Subtract from CpuTimeMs for a truer CPU:Elapsed ratio.

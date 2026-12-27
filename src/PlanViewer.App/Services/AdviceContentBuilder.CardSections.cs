@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
@@ -407,7 +408,6 @@ internal static partial class AdviceContentBuilder
             .ToList();
 
         var totalCpu = stmt.QueryTime?.CpuTimeMs > 0 ? stmt.QueryTime.CpuTimeMs : 0;
-        var totalElapsed = stmt.QueryTime?.ElapsedTimeMs ?? 0;
 
         foreach (var (n, ownCpu, ownElapsed) in top)
         {
@@ -420,10 +420,7 @@ internal static partial class AdviceContentBuilder
                 timeParts.Add($"{ownCpu:N0}ms CPU{pct}");
             }
             if (ownElapsed > 0)
-            {
-                var pct = totalElapsed > 0 ? $" ({ownElapsed * 100.0 / totalElapsed:N0}%)" : "";
-                timeParts.Add($"{ownElapsed:N0}ms elapsed{pct}");
-            }
+                timeParts.Add($"{ownElapsed:N0}ms elapsed{TextFormatter.ElapsedShare(ownElapsed, stmt.QueryTime, CultureInfo.CurrentCulture)}");
 
             var details = new List<string>();
             if (n.ActualRows > 0)

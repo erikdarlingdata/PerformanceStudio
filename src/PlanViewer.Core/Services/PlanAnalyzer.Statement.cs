@@ -280,11 +280,23 @@ public static partial class PlanAnalyzer
         // Rule 19: High compile CPU
         if (!cfg.IsRuleDisabled(19) && stmt.CompileCPUMs >= 1000)
         {
+            /* RetrievedFromCache is true for every plan SQL Server put in the cache, the first run's
+               included, so an actual plan with it does not say whether this run compiled. Nor does one
+               without the attribute. Only a run that compiled gets a figure, from the elapsed time. */
+            var cpu = string.Create(CultureInfo.InvariantCulture, $"{stmt.CompileCPUMs:N0}ms of CPU");
+            var finding = stmt.QueryTimeStats == null
+                ? $"Query took {cpu} just to compile a plan (before any data was read)."
+                : stmt.RetrievedFromCache switch
+                {
+                    true => $"This plan took {cpu} just to compile. It is in the plan cache, so this run may have reused it without paying for that.",
+                    false => string.Create(CultureInfo.InvariantCulture, $"Query took {stmt.CompileTimeMs:N0}ms and {cpu} just to compile a plan (before any data was read)."),
+                    null => $"This plan took {cpu} just to compile. It does not say whether this run compiled it.",
+                };
             stmt.PlanWarnings.Add(new PlanWarning
             {
                 RuleNumber = 19,
                 WarningType = "High Compile CPU",
-                Message = string.Create(CultureInfo.InvariantCulture, $"Query took {stmt.CompileCPUMs:N0}ms of CPU just to compile a plan (before any data was read). Simplify the query by breaking it into smaller steps using #temp tables."),
+                Message = finding + " Simplify the query by breaking it into smaller steps using #temp tables.",
                 Severity = stmt.CompileCPUMs >= 5000 ? PlanWarningSeverity.Critical : PlanWarningSeverity.Warning
             });
         }

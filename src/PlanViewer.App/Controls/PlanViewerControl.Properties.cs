@@ -599,7 +599,8 @@ public partial class PlanViewerControl : UserControl
             AddPropertyRow("Compile Memory", $"{s.CompileMemoryKB:N0} KB");
             if (s.CachedPlanSizeKB > 0)
                 AddPropertyRow("Cached Plan Size", $"{s.CachedPlanSizeKB:N0} KB");
-            AddPropertyRow("Retrieved From Cache", s.RetrievedFromCache ? "True" : "False");
+            if (s.RetrievedFromCache is { } fromCache)
+                AddPropertyRow("Retrieved From Cache", fromCache ? "True" : "False");
             AddPropertyRow("Batch Mode On RowStore", s.BatchModeOnRowStoreUsed ? "True" : "False");
             if (s.SecurityPolicyApplied)
                 AddPropertyRow("Security Policy", "True");

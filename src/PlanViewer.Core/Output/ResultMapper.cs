@@ -348,6 +348,7 @@ public static class ResultMapper
             {
                 CpuTimeMs = stmt.QueryTimeStats.CpuTimeMs,
                 ElapsedTimeMs = stmt.QueryTimeStats.ElapsedTimeMs,
+                WaitedMs = BenefitScorer.WaitedMs(stmt),
                 ExternalWaitMs = externalWaitMs
             };
         }
