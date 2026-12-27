@@ -208,7 +208,7 @@ public partial class MainWindow : Window
                 repro.Query.Text, repro.Database.Name, repro.PlanXml,
                 isolationLevel: null, source: "Performance Studio",
                 isAzureSqlDb: viewer.CapturedOnAzureSqlDatabase, databaseNote: repro.Database.Note,
-                textNote: repro.Query.Problem ?? repro.Query.Note);
+                textNote: repro.Query.Problem ?? repro.Query.Note, batchValues: repro.Query.Values);
 
             var said = await ClipboardHelper.TrySetTextAsync(this, reproScript)
                 ? "Copied!"
@@ -270,9 +270,15 @@ public partial class MainWindow : Window
         ParsedPlan? readPlan = null;
         void ShowWhetherReproRuns()
         {
-            if (viewer.CurrentPlan == null || ReferenceEquals(viewer.CurrentPlan, readPlan)) return;
+            if (ReferenceEquals(viewer.CurrentPlan, readPlan)) return;
             readPlan = viewer.CurrentPlan;
-            var problem = PlanQueryText.For(viewer.QueryText, readPlan).Problem;
+            if (readPlan == null) return;
+
+            /* The values are checked here only when they are already read. A tab with a text of its own
+               gets that check at the click, because it reads the whole plan again. */
+            var query = PlanQueryText.For(viewer.QueryText, readPlan);
+            var problem = query.Problem
+                ?? (query.Values == null ? null : ActualPlanExecutor.RunValues(query.Text, null, query.Values).Problem);
             getActualPlanBtn.IsEnabled = problem == null;
             ToolTip.SetTip(getActualPlanBtn, problem);
         }
@@ -563,6 +569,13 @@ public partial class MainWindow : Window
             return;
         }
 
+        var (valuesProblem, valuesNote) = ActualPlanExecutor.RunValues(repro.Query.Text, repro.PlanXml, repro.Query.Values);
+        if (valuesProblem != null)
+        {
+            ShowError(valuesProblem);
+            return;
+        }
+
         // Show connection dialog
         /* The plan's own database is the dialog's default (#810). The dialog always returns a
            database, so a fallback after it closed never applied and the query ran in master. */
@@ -581,8 +594,11 @@ public partial class MainWindow : Window
            emailed around. Name the target so "which server was that?" is answered
            before the query runs, not after. */
         var target = GetActualPlanTarget(dialog.ResultConnection.ServerName, database, repro.Database);
-        if (repro.Query.Note != null)
-            target += $"\n\n{repro.Query.Note}";
+        foreach (var note in new[] { repro.Query.Note, valuesNote })
+        {
+            if (note != null)
+                target += $"\n\n{note}";
+        }
 
         if (!await AskBeforeRunRepro(target, repro.Query.Text)) return;
 
@@ -598,7 +614,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        await RunReproAsync(repro.Query.Text, repro.PlanXml, dialog.ResultConnection, dialog.ResultCredentials,
+        await RunReproAsync(repro.Query, repro.PlanXml, dialog.ResultConnection, dialog.ResultCredentials,
             database, dialog.ResultDatabases, connectionString);
     }
 
@@ -607,13 +623,13 @@ public partial class MainWindow : Window
 
     /// <summary>How Run Repro runs the query for its actual plan. A seam for tests.</summary>
     internal ReproCapture CaptureRepro { get; set; } =
-        (connectionString, database, queryText, planXml, isAzureSqlDb, leftOpen, connected, ct) =>
+        (connectionString, database, query, planXml, isAzureSqlDb, leftOpen, connected, ct) =>
             ActualPlanExecutor.ExecuteForActualPlanAsync(
-                connectionString, database, queryText, planXml, isolationLevel: null,
+                connectionString, database, query.Text, planXml, isolationLevel: null,
                 isAzureSqlDb: isAzureSqlDb, timeoutSeconds: 0, ct,
-                transactionLeftOpen: leftOpen, connected: connected);
+                transactionLeftOpen: leftOpen, connected: connected, batchValues: query.Values);
 
-    internal delegate Task<string?> ReproCapture(string connectionString, string? database, string queryText,
+    internal delegate Task<string?> ReproCapture(string connectionString, string? database, PlanQueryText query,
         string? planXml, bool isAzureSqlDb, Action leftOpen, Action connected,
         System.Threading.CancellationToken cancellationToken);
 
@@ -634,7 +650,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Run Repro, from the point where the connection is chosen and the run confirmed.</summary>
-    internal async Task RunReproAsync(string queryText, string? planXml, ServerConnection connection,
+    internal async Task RunReproAsync(PlanQueryText query, string? planXml, ServerConnection connection,
         ICredentialService credentials, string? database, IReadOnlyList<string> databases, string connectionString)
     {
         var cts = new System.Threading.CancellationTokenSource();
@@ -659,7 +675,7 @@ public partial class MainWindow : Window
             string? actualPlanXml, failure = null;
             try
             {
-                actualPlanXml = await CaptureRepro(connectionString, database, queryText, planXml,
+                actualPlanXml = await CaptureRepro(connectionString, database, query, planXml,
                     isAzureSqlDb, () => leftOpen = true, () => ran = true, cts.Token);
             }
             catch (CaptureFailedException ex) when (ex.PlanXml != null && !cts.IsCancellationRequested)
@@ -696,7 +712,7 @@ public partial class MainWindow : Window
             actualViewer.PlanSource = "executed";
             actualViewer.RunDatabase = database;
             actualViewer.RunServer = connection.ServerName;
-            actualViewer.LoadPlan(actualPlanXml, "Actual Plan", queryText);
+            actualViewer.LoadPlan(actualPlanXml, "Actual Plan", query.Text);
             if (failure != null)
                 actualViewer.ShowRunMessage(failure, isError: true);
             else if (leftOpen)

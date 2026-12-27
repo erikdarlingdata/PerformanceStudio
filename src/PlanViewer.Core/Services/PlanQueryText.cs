@@ -8,19 +8,20 @@
 
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Text;
-using Microsoft.SqlServer.TransactSql.ScriptDom;
 using PlanViewer.Core.Models;
 
 namespace PlanViewer.Core.Services;
 
 /// <summary>The query text of a plan that came with no text of its own, rebuilt from its statements (#1043).</summary>
-/// <param name="Text">The statements as the plan records them, with GO between the plan's batches.</param>
+/// <param name="Text">The statements as the plan records them, with GO between the client's batches.</param>
 /// <param name="Problem">Why the text is not whole, so that it must not be run. Null when nothing shows that.</param>
 /// <param name="Note">What may be missing before the first statement. Null when nothing is.</param>
-public sealed record PlanQueryText(string Text, string? Problem, string? Note)
+/// <param name="Values">The parameters of each GO batch of the text, from that batch's own statements. Null for a
+/// text that did not come from the plan's statements.</param>
+public sealed record PlanQueryText(string Text, string? Problem, string? Note,
+    IReadOnlyList<IReadOnlyList<QueryParameter>>? Values = null)
 {
     internal const string Truncated =
         "SQL Server cut off the text of a statement in this plan, so the query text is not complete.";
@@ -39,104 +40,117 @@ public sealed record PlanQueryText(string Text, string? Problem, string? Note)
 
     private static PlanQueryText Read(ParsedPlan plan)
     {
-        var text = new StringBuilder();
+        var batches = new List<(StringBuilder Text, List<QueryParameter> Values)>();
         string? problem = null, note = null;
-        var afterCondition = false;
+        PlanStatementText? before = null;
+        var lastNumber = 0;
 
-        foreach (var batch in plan.BatchTexts)
+        foreach (var recorded in plan.BatchTexts)
         {
-            var pieces = batch.Where(p => p.Text.Length > 0).ToList();
+            var pieces = recorded.Where(p => p.Text.Length > 0).ToList();
             if (pieces.Count == 0)
                 continue;
 
-            var batchText = string.Join(Environment.NewLine, pieces.Select(p => p.Text));
+            /* A condition that stands alone is never cut from what is behind it: the statement would then
+               run in a batch of its own, with no condition. */
+            var afterCondition = before is { IsCondition: true };
+            var only = pieces.Count == 1 ? pieces[0] : null;
+            var continues = only != null && Continues(before, only, lastNumber);
+            if (!continues)
+                lastNumber = 0;
 
-            /* No GO after a condition that stands alone: the statement behind it would then run
-               in a batch of its own, with no condition. */
-            if (text.Length > 0)
-                text.Append(Environment.NewLine).Append(afterCondition ? "" : "GO" + Environment.NewLine);
-            text.Append(batchText);
-            afterCondition = pieces[^1].IsCondition;
+            if (batches.Count > 0 && (afterCondition || continues))
+                EndStatement(batches[^1].Text, terminate: !afterCondition);
+            else
+                batches.Add((new StringBuilder(), new List<QueryParameter>()));
+
+            var (text, values) = batches[^1];
+            for (var i = 0; i < pieces.Count; i++)
+            {
+                if (i > 0)
+                    text.Append(Environment.NewLine);
+                text.Append(WithOwnLiterals(pieces[i], values));
+            }
 
             if (pieces.Any(p => p.Text.Length >= PlanStatement.TruncationLengthThreshold))
                 problem ??= Truncated;
-            else if (afterCondition || pieces.Any(p => p.IsCondition && !p.HoldsBranches) || !BlocksClose(batchText))
+            else if (pieces[^1].IsCondition || pieces.Any(p => p.IsCondition && !p.HoldsBranches))
                 problem ??= BrokenBlock;
 
-            if (StartsLate(pieces[0]))
+            if (MissesStatements(pieces[0], lastNumber))
                 note ??= StatementsBefore;
+
+            // The number of an auto-parameterized statement can be that of another batch with the same plan.
+            if (pieces[0].ParameterizationType != AutoParameterized)
+                lastNumber = pieces[0].CompId;
+            before = only ?? new PlanStatementText("", 0, pieces[^1].IsCondition, false, 0, false, []);
         }
 
-        return new PlanQueryText(text.ToString(), problem, note);
+        var whole = string.Join($"{Environment.NewLine}GO{Environment.NewLine}", batches.Select(b => b.Text));
+        if (!batches.TrueForAll(b => ParameterSubstitution.BlocksClose(b.Text.ToString()))
+            || SqlBatchSplitter.Split(whole).Count != batches.Count)
+            problem ??= BrokenBlock;
+
+        return new PlanQueryText(whole, problem, note, batches.ConvertAll<IReadOnlyList<QueryParameter>>(b => b.Values));
     }
 
-    /* An actual plan leaves out every statement that has no plan, a plain IF among them, and only the
-       statement's number in its batch shows it. A batch that has parameters counts its first statement
-       as 2, and a module counts it as 3. */
-    private static bool StartsLate(PlanStatementText first) =>
-        first.CompId > (first.Text.Contains('@') ? 2 : 1) && !ExternalVariables.OpensWithModuleHeader(first.Text);
+    /* StatementParameterizationType of a statement whose literals became @1, @2 and so on. */
+    private const int AutoParameterized = 2;
 
     /// <summary>
-    /// Whether every BEGIN and CASE has its END. The END that closes the last block of a batch belongs
-    /// to no statement, so the plan does not hold it.
+    /// Whether a statement ran in the same client batch as the one before it. An actual plan has a batch
+    /// for each statement that ran, and the statement's number goes up until the next client batch starts.
+    /// A statement of a loop comes back with a number that is not higher, and starts a batch here too.
     /// </summary>
-    private static bool BlocksClose(string sql)
+    private static bool Continues(PlanStatementText? before, PlanStatementText statement, int lastNumber) =>
+        before is { Text.Length: > 0 }
+        && (statement.ParameterizationType == AutoParameterized || statement.CompId > lastNumber);
+
+    /// <summary>
+    /// Whether the plan can miss a statement in front of this one. An actual plan leaves out every statement
+    /// that has no plan, a plain IF among them, and only a gap in the numbers shows it. A batch that has
+    /// parameters counts its first statement as 2. A module's first statement carries the module's header.
+    /// </summary>
+    /// <param name="lastNumber">The number of the statement before it in its client batch, or 0 for none.</param>
+    internal static bool MissesStatements(PlanStatementText statement, int lastNumber)
     {
-        if (!sql.Contains("BEGIN", StringComparison.OrdinalIgnoreCase))
+        if (statement.ParameterizationType == AutoParameterized && statement.Ran)
             return true;
 
-        var tokens = SignificantTokens(sql);
-        var open = 0;
-        for (var i = 0; i < tokens.Count; i++)
-        {
-            if (tokens[i].TokenType == TSqlTokenType.Case || OpensBlock(tokens, i))
-                open++;
-            else if (ClosesBlock(tokens, i))
-                open--;
-        }
-
-        return open == 0;
+        var expected = lastNumber > 0 ? lastNumber + 1 : statement.ParameterizationType == 1 ? 2 : 1;
+        return statement.CompId > expected && !ExternalVariables.OpensWithModuleHeader(statement.Text);
     }
 
     /// <summary>
-    /// <paramref name="text"/> without the END, ELSE and BEGIN of the blocks around the statement, which
-    /// the plan records in front of it. The text as it is when none is there.
+    /// The statement's text, with its values added to its batch's. An auto-parameterized statement gets them
+    /// as literals: its names are not the user's, and the next statement uses the same ones for other values.
     /// </summary>
-    internal static string WithoutBlockWords(string text)
+    private static string WithOwnLiterals(PlanStatementText statement, List<QueryParameter> values)
     {
-        var tokens = SignificantTokens(text);
-        var start = 0;
-        for (var i = 0; i < tokens.Count; i++)
+        var text = statement.Text;
+        var parameters = statement.Parameters;
+        if (statement.ParameterizationType == AutoParameterized)
         {
-            if (tokens[i].TokenType == TSqlTokenType.Semicolon)
-                continue;
-            if (tokens[i].TokenType != TSqlTokenType.Else && !IsPlainBlockWord(tokens, i))
-                break;
-            start = i + 1;
+            var body = ParameterSubstitution.WithoutBlockWords(text);
+            text = text[..^body.Length] + ParameterSubstitution.Apply(body, parameters).Text;
+            var left = ParameterSubstitution.FindVariableNames(text);
+            parameters = parameters.Where(p => left.Contains(p.Name, StringComparer.OrdinalIgnoreCase)).ToList();
         }
 
-        while (start > 0 && start < tokens.Count && tokens[start].TokenType == TSqlTokenType.Semicolon)
-            start++;
-        return start == 0 || start >= tokens.Count ? text : text[tokens[start].Offset..];
+        values.AddRange(parameters.Select(ReproScriptBuilder.FromPlan));
+        return text;
     }
 
-    private static bool IsPlainBlockWord(List<TSqlParserToken> tokens, int at) =>
-        (OpensBlock(tokens, at) || ClosesBlock(tokens, at)) && !NextIs(tokens, at, "TRY", "CATCH");
-
-    private static bool OpensBlock(List<TSqlParserToken> tokens, int at) =>
-        tokens[at].TokenType == TSqlTokenType.Begin
-        && !NextIs(tokens, at, "TRAN", "TRANSACTION", "DISTRIBUTED", "DIALOG", "CONVERSATION");
-
-    private static bool ClosesBlock(List<TSqlParserToken> tokens, int at) =>
-        tokens[at].TokenType == TSqlTokenType.End && !NextIs(tokens, at, "CONVERSATION");
-
-    private static bool NextIs(List<TSqlParserToken> tokens, int at, params string[] words) =>
-        at + 1 < tokens.Count && words.Contains(tokens[at + 1].Text, StringComparer.OrdinalIgnoreCase);
-
-    private static List<TSqlParserToken> SignificantTokens(string sql) =>
-        new TSql170Parser(initialQuotedIdentifiers: true)
-            .GetTokenStream(new StringReader(sql), out _)
-            .Where(t => t.TokenType is not (TSqlTokenType.WhiteSpace or TSqlTokenType.SingleLineComment
-                or TSqlTokenType.MultilineComment or TSqlTokenType.EndOfFile))
-            .ToList();
+    private static void EndStatement(StringBuilder text, bool terminate)
+    {
+        var written = text.ToString().TrimEnd();
+        if (terminate && !written.EndsWith(';'))
+        {
+            // A comment on the last line would take the semicolon with it.
+            if (written[(written.LastIndexOfAny(['\r', '\n']) + 1)..].Contains("--", StringComparison.Ordinal))
+                text.Append(Environment.NewLine);
+            text.Append(';');
+        }
+        text.Append(Environment.NewLine);
+    }
 }

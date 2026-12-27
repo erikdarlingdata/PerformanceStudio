@@ -72,9 +72,30 @@ public static class PlanDatabase
     /// </summary>
     private static bool TextNames(string? queryText, string database) =>
         !string.IsNullOrEmpty(queryText)
+        // The UI thread waits for this. A longer text keeps the guess, which its note says is one.
+        && queryText.Length <= ScriptDomStack.MaxParsedLengthOnUiThread
         && queryText.Contains('.')
         && SqlBatchSplitter.Split(ReproScriptBuilder.StripParameterPrefix(queryText.Trim()))
             .Any(batch => ParsedNames(batch.Text, database) ?? TokensName(batch.Text, database));
+
+    /// <summary>Whether the text changes the database with USE. The USE of a query hint does not.</summary>
+    internal static bool ChangesDatabase(string? queryText)
+    {
+        if (queryText?.Contains("USE", StringComparison.OrdinalIgnoreCase) != true)
+            return false;
+
+        var tokens = SignificantTokens(queryText);
+        return Enumerable.Range(0, Math.Max(0, tokens.Count - 1)).Any(i => tokens[i].TokenType == TSqlTokenType.Use
+            && tokens[i + 1].TokenType != TSqlTokenType.Plan
+            && !tokens[i + 1].Text.Equals("HINT", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static List<TSqlParserToken> SignificantTokens(string sql) =>
+        new TSql170Parser(initialQuotedIdentifiers: true)
+            .GetTokenStream(new StringReader(sql), out _)
+            .Where(t => t.TokenType is not (TSqlTokenType.WhiteSpace or TSqlTokenType.SingleLineComment
+                or TSqlTokenType.MultilineComment or TSqlTokenType.EndOfFile))
+            .ToList();
 
     /* Null for text that the parser cannot read. */
     private static bool? ParsedNames(string sql, string database)
@@ -124,11 +145,7 @@ public static class PlanDatabase
        with the same word counts here too, which only leaves the guess out. */
     private static bool TokensName(string sql, string database)
     {
-        var tokens = new TSql170Parser(initialQuotedIdentifiers: true)
-            .GetTokenStream(new StringReader(sql), out _)
-            .Where(t => t.TokenType is not (TSqlTokenType.WhiteSpace or TSqlTokenType.SingleLineComment
-                or TSqlTokenType.MultilineComment or TSqlTokenType.EndOfFile))
-            .ToList();
+        var tokens = SignificantTokens(sql);
 
         return Enumerable.Range(0, tokens.Count).Any(i =>
             IsName(i) && !IsDot(i - 1) && IsDot(i + 1)

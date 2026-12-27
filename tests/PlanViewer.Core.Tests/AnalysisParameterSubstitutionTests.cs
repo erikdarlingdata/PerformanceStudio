@@ -181,7 +181,7 @@ public class AnalysisParameterSubstitutionTests
         Assert.Contains("@job_name = name", statement.StatementText);
         Assert.Contains("@owner_sid = owner_sid", statement.StatementText);
         Assert.DoesNotContain("NULL = name", statement.StatementText);
-        Assert.Contains("job_id = '846EFE14-2AEE-4A65-9EE0-213187F82250'", statement.StatementText);
+        Assert.Contains("job_id = CAST('846EFE14-2AEE-4A65-9EE0-213187F82250' AS uniqueidentifier)", statement.StatementText);
     }
 
     [Fact]

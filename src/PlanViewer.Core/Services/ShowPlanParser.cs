@@ -311,15 +311,34 @@ public static partial class ShowPlanParser
         return texts;
     }
 
-    private static PlanStatementText ToText(XElement statement)
+    internal static PlanStatementText ToText(XElement statement)
     {
+        // Its own plans: not those of its branches or of a module it calls.
+        var plans = statement.Elements()
+            .SelectMany(e => e.Name == Ns + "QueryPlan" ? [e]
+                : e.Name == Ns + "Condition" || e.Name == Ns + "CursorPlan" ? e.Descendants(Ns + "QueryPlan")
+                : Enumerable.Empty<XElement>())
+            .ToList();
+        var parameters = plans.Elements(Ns + "ParameterList").Elements(Ns + "ColumnReference")
+            .Select(p => new PlanParameter
+            {
+                Name = p.Attribute("Column")?.Value ?? "",
+                DataType = p.Attribute("ParameterDataType")?.Value ?? "",
+                CompiledValue = p.Attribute("ParameterCompiledValue")?.Value,
+                RuntimeValue = p.Attribute("ParameterRuntimeValue")?.Value
+            })
+            .Where(p => p.Name.Length > 0 && p.DataType.Length > 0)
+            .ToList();
         var holdsBranches = statement.Name.LocalName == "StmtCond";
         return new PlanStatementText(
             statement.Attribute("StatementText")?.Value ?? "",
             int.TryParse(statement.Attribute("StatementCompId")?.Value, NumberStyles.None,
                 CultureInfo.InvariantCulture, out var id) ? id : 0,
             holdsBranches || statement.Attribute("StatementType")?.Value.StartsWith("COND", StringComparison.Ordinal) == true,
-            holdsBranches);
+            holdsBranches,
+            (int)ParseDouble(statement.Attribute("StatementParameterizationType")?.Value),
+            plans.Exists(p => p.Element(Ns + "QueryTimeStats") != null || p.Descendants(Ns + "RunTimeInformation").Any()),
+            parameters);
     }
 
     /* One statement still to read: its element, how deep it is, and the list it goes into. */

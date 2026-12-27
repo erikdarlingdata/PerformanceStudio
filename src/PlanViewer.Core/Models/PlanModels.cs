@@ -43,7 +43,12 @@ public class ParsedPlan
 /// <param name="CompId">The statement's number in its batch, or 0 when the plan has none.</param>
 /// <param name="IsCondition">Whether it is the condition of an IF or WHILE.</param>
 /// <param name="HoldsBranches">Whether the plan ties the condition to the statements it controls. An actual plan does not.</param>
-public sealed record PlanStatementText(string Text, int CompId, bool IsCondition, bool HoldsBranches);
+/// <param name="ParameterizationType">StatementParameterizationType: 1 for the caller's own parameters, 2 for the ones that
+/// simple or forced parameterization made up for literals, 0 for none.</param>
+/// <param name="Ran">Whether the plan holds what an execution recorded.</param>
+/// <param name="Parameters">The statement's own parameters and variables, not those of a module it calls.</param>
+public sealed record PlanStatementText(string Text, int CompId, bool IsCondition, bool HoldsBranches,
+    int ParameterizationType, bool Ran, IReadOnlyList<PlanParameter> Parameters);
 
 public class PlanBatch
 {

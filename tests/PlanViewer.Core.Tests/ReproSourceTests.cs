@@ -30,8 +30,8 @@ public class ReproSourceTests
         SecurityElement.Escape(text)!.Replace("\r", "&#xd;").Replace("\n", "&#xa;");
 
     private static string Statement(string text, int id = 1, string? database = null, string type = "DELETE",
-        string? parameter = null) =>
-        $"<StmtSimple StatementText=\"{Attribute(text)}\" StatementCompId=\"{id}\" StatementType=\"{type}\"><QueryPlan>" +
+        string? parameter = null, int parameterization = 0, string attributes = "") =>
+        $"<StmtSimple StatementText=\"{Attribute(text)}\" StatementCompId=\"{id}\" StatementType=\"{type}\" StatementParameterizationType=\"{parameterization}\" {attributes}><QueryPlan>" +
         "<RelOp NodeId=\"0\" PhysicalOp=\"Table Scan\" LogicalOp=\"Table Scan\"><TableScan>" +
         (database == null ? "" : $"<Object Database=\"[{database}]\" Schema=\"[dbo]\" Table=\"[t]\" />") +
         "</TableScan></RelOp>" +
@@ -172,13 +172,153 @@ public class ReproSourceTests
 
     /* An actual plan leaves a plain IF out. The number of the statement behind it is what is left of it. */
     [Theory]
-    [InlineData("DELETE dbo.t WHERE id = 1", 1, false)]
-    [InlineData("DELETE dbo.t WHERE id = 1", 2, true)]
-    [InlineData("DELETE dbo.t WHERE id = @p", 2, false)]
-    [InlineData("DELETE dbo.t WHERE id = @p", 3, true)]
-    [InlineData("CREATE PROCEDURE dbo.p @p int AS DELETE dbo.t WHERE id = @p", 3, false)]
-    public void AStatementThatIsNotItsBatchsFirstGetsANote(string text, int id, bool noted) =>
-        Assert.Equal(noted, Read(Plan(Statement(text, id))).Note != null);
+    [InlineData("DELETE dbo.t WHERE id = 1", 1, 0, false)]
+    [InlineData("DELETE dbo.t WHERE id = 1", 2, 0, true)]
+    [InlineData("DELETE dbo.t WHERE id = @p", 2, 1, false)]
+    [InlineData("DELETE dbo.t WHERE id = @local", 2, 0, true)]
+    [InlineData("DELETE dbo.t WHERE id = @p", 3, 1, true)]
+    [InlineData("CREATE PROCEDURE dbo.p @p int AS DELETE dbo.t WHERE id = @p", 3, 0, false)]
+    public void AStatementThatIsNotItsBatchsFirstGetsANote(string text, int id, int parameterization, bool noted)
+    {
+        var plan = Plan(Statement(text, id, parameterization: parameterization));
+
+        Assert.Equal(noted, Read(plan).Note != null);
+        Assert.Equal(noted, Script(plan, 1).Contains(PlanQueryText.StatementsBefore));
+    }
+
+    /* Actual plans captured on SQL Server 2022, one file for each statement that ran, joined as a capture joins them. */
+    private static string Captured(string name) =>
+        EstimatedPlanExecutor.MergeShowPlanXmls(Directory
+            .GetFiles(Path.Combine(AppContext.BaseDirectory, "Plans", "Repro"), name + "_?.sqlplan")
+            .OrderBy(f => f, StringComparer.Ordinal).Select(File.ReadAllText).ToList());
+
+    private static string[] Sent(PlanQueryText query, string plan) =>
+        ActualPlanExecutor.BuildBatchScripts(query.Text, "db", plan, null, false, out _, query.Values)
+            .Select(s => s.Script).ToArray();
+
+    /* IF DB_NAME() = N'...' DELETE dbo.t WHERE email LIKE '%@old.example' */
+    [Fact]
+    public void AnActualPlanThatLeftItsIfOutSaysSo()
+    {
+        var plan = Captured("ifdelete");
+
+        Assert.Equal(PlanQueryText.StatementsBefore, Read(plan).Note);
+        Assert.Contains(PlanQueryText.StatementsBefore, Script(plan, null));
+    }
+
+    /* sp_executesql: SELECT ... INTO #t WHERE id = @p, then SELECT ... FROM #t. EXEC of a procedure with the same shape. */
+    [Theory]
+    [InlineData("tworpc", "@p", false)]
+    [InlineData("proc", "@x", true)]
+    public void TheStatementsOfOneClientBatchRunInOneWrapper(string name, string parameter, bool noted)
+    {
+        var plan = Captured(name);
+        var query = Read(plan);
+
+        Assert.Null(query.Problem);
+        Assert.Equal(noted, query.Note != null);
+        Assert.Equal(2, Assert.Single(Parsed(query.Text).Batches).Statements.Count);
+        var sent = Assert.Single(Sent(query, plan));
+        Assert.IsType<ExecuteStatement>(Assert.Single(Assert.Single(Parsed(sent).Batches).Statements));
+        Assert.Contains($"{parameter} = 2;", sent);
+        // The settings and one wrapper.
+        Assert.Equal(2, Parsed(ReproScriptBuilder.BuildReproScript(query.Text, "db", plan, null, batchValues: query.Values)).Batches.Count);
+    }
+
+    [Fact]
+    public void ACteAndAMergeOfOneBatchStayApart()
+    {
+        var plan = Captured("merge");
+        var query = Read(plan);
+
+        Assert.Equal(3, Assert.Single(Parsed(query.Text).Batches).Statements.Count);
+        Assert.DoesNotContain(";;", query.Text);
+        Assert.Contains("@k = 2;", Assert.Single(Sent(query, plan)));
+    }
+
+    /* UPDATE dbo.t SET a = 1 WHERE id = 1, then the same with 2. Both are recorded as @1 and @2, and both have number 1. */
+    [Fact]
+    public void AutoParameterizedStatementsEachRunWithTheirOwnLiterals()
+    {
+        var plan = Captured("two");
+        var query = Read(plan);
+        var sent = string.Join("\n", Sent(query, plan));
+
+        Assert.DoesNotContain("@", query.Text);
+        Assert.Matches(@"(?s)a\] = \D*1\D.*id\]=\D*1\D.*a\] = \D*2\D.*id\]=\D*2", sent + ";");
+        Assert.DoesNotContain("sp_executesql", sent);
+        Assert.NotNull(query.Note);
+    }
+
+    /* A loop runs SELECT ... WHERE id = @i with 0 and 1, and the statement behind it has 2. */
+    [Fact]
+    public void AVariableWithTwoValuesInOneBatchIsNotRun()
+    {
+        var plan = Captured("loop");
+        var query = Read(plan);
+
+        Assert.Equal(2, SqlBatchSplitter.Split(query.Text).Count);
+        Assert.Contains("@i", ActualPlanExecutor.RunValues(query.Text, plan, query.Values).Problem);
+        Assert.Throws<InvalidOperationException>(() => Sent(query, plan));
+        Assert.Matches("different value.*@i",
+            ReproScriptBuilder.BuildReproScript(query.Text, "db", plan, null, batchValues: query.Values));
+    }
+
+    [Fact]
+    public void EachBatchRunsWithItsOwnValues()
+    {
+        static string Delete(string value) => Statement("DELETE dbo.t WHERE id = @p", 2, parameter: "@p", parameterization: 1)
+            .Replace("(7)", value);
+        var plan = Plan(Delete("(1)"), Delete("(2)"));
+        var query = Read(plan);
+
+        var sent = Sent(query, plan);
+        Assert.Contains("@p = 1;", sent[0]);
+        Assert.Contains("@p = 2;", sent[1]);
+        var copied = ReproScriptBuilder.BuildReproScript(query.Text, "db", plan, null, batchValues: query.Values);
+        Assert.True(copied.IndexOf("@p = 1;", StringComparison.Ordinal) < copied.IndexOf("@p = 2;", StringComparison.Ordinal));
+        Assert.DoesNotContain("different value", copied);
+        // A text that did not come from the plan's statements cannot say which value is whose.
+        Assert.Contains("@p", ActualPlanExecutor.RunValues(query.Text, plan).Problem);
+    }
+
+    [Theory]
+    [InlineData(";\r\nEND;\r\nDELETE dbo.t")]
+    [InlineData("END ELSE BEGIN DELETE dbo.t; END")]
+    [InlineData("ELSE DELETE dbo.t")]
+    public void ALooseEndOrElseIsNotWhole(string text) => Assert.NotNull(Read(Plan(Statement(text))).Problem);
+
+    [Fact]
+    public void ATrailingGoIsNotInTheWrapper()
+    {
+        var script = ReproScriptBuilder.BuildReproScript("SELECT @p\r\nGO", "db", Plan(Statement("SELECT @p", parameter: "@p")), null);
+
+        Assert.IsType<ExecuteStatement>(Assert.Single(Parsed(script).Batches[1].Statements));
+        Assert.DoesNotContain("GO", script[script.IndexOf("sp_executesql", StringComparison.Ordinal)..]);
+    }
+
+    [Fact]
+    public void TheMcpScriptOfAConditionSaysThatItIsOne() =>
+        Assert.Contains(ReproStatements.OnlyCondition,
+            Script(Plan(Condition("IF EXISTS (SELECT 1/0 FROM dbo.t)", 1, Statement(" DELETE dbo.t", 2), query: true)), 1));
+
+    [Fact]
+    public void TheMcpScriptLeavesTryOut() =>
+        Assert.IsType<DeleteStatement>(Assert.Single(
+            Parsed(Script(Plan(Statement("BEGIN TRY DELETE dbo.t")), 1)).Batches[1].Statements));
+
+    [Theory]
+    [InlineData("USE Sales;\r\nGO\r\nSELECT a FROM dbo.t", "", "Sales")]
+    [InlineData("EXEC Sales.dbo.p", "ParentObjectId=\"5\"", "Sales")]
+    [InlineData("SELECT a FROM dbo.t OPTION (USE HINT ('X'))", "ParentObjectId=\"0\"", "TenantA")]
+    public void TheMcpScriptOfAStatementThatMovedDoesNotUseTheCapturesDatabase(string batch, string attributes, string expected)
+    {
+        var plan = Plan(NoPlan("DECLARE @x int = 1;", 1, "ASSIGN")
+            + Statement("SELECT a FROM dbo.t", 2, "Sales", "SELECT", attributes: attributes));
+
+        Assert.Contains($"USE [{expected}];", Script(plan, 1, batch, "TenantA"));
+        Assert.Contains("USE [TenantA];", Script(plan, null, batch, "TenantA"));
+    }
 
     [Fact]
     public void EachBatchGetsTheParametersItUses()
@@ -327,13 +467,13 @@ public class ReproSourceTests
                 reload(Plan(Statement("DELETE dbo.t WHERE id = @new", parameter: "@new")));
                 return Task.FromResult<ServerMetadata?>(null);
             };
-            window.CaptureRepro = (_, _, text, xml, _, _, _, _) =>
+            window.CaptureRepro = (_, _, query, xml, _, _, _, _) =>
             {
-                ran = (text, xml);
+                ran = (query.Text, xml);
                 return Task.FromResult<string?>(SessionHarness.SamplePlanXml());
             };
 
-            HeadlessUi.WaitFor(window.RunReproAsync(confirmed.Query.Text, confirmed.PlanXml,
+            HeadlessUi.WaitFor(window.RunReproAsync(confirmed.Query, confirmed.PlanXml,
                 new ServerConnection { ServerName = "srv" }, CredentialServiceFactory.Create(), "Ran", ["Ran"], "Server=unused"));
 
             Assert.Contains("@new", viewer.RawXml);

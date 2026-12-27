@@ -67,9 +67,11 @@ public static class ActualPlanExecutor
         int timeoutSeconds,
         CancellationToken cancellationToken,
         Action? transactionLeftOpen = null,
-        Action? connected = null) =>
+        Action? connected = null,
+        IReadOnlyList<IReadOnlyList<QueryParameter>>? batchValues = null) =>
         ExecuteOnAsync(text => new SqlConnection(text), connectionString, databaseName, queryText, planXml,
-            isolationLevel, isAzureSqlDb, timeoutSeconds, cancellationToken, transactionLeftOpen, connected);
+            isolationLevel, isAzureSqlDb, timeoutSeconds, cancellationToken, transactionLeftOpen, connected,
+            batchValues);
 
     /// <summary>
     /// <see cref="ExecuteForActualPlanAsync"/> on the connection that <paramref name="connect"/>
@@ -86,11 +88,12 @@ public static class ActualPlanExecutor
         int timeoutSeconds,
         CancellationToken cancellationToken,
         Action? transactionLeftOpen,
-        Action? connected = null)
+        Action? connected = null,
+        IReadOnlyList<IReadOnlyList<QueryParameter>>? batchValues = null)
     {
         /* The text is cut into batches at GO lines, because the server does not know GO. */
         var batches = BuildBatchScripts(queryText, databaseName, planXml, isolationLevel, isAzureSqlDb,
-            out var sessionSettings);
+            out var sessionSettings, batchValues);
         if (batches.Count == 0) return null; /* nothing but blanks and GO lines: nothing to run */
 
         await using var connection = connect(
@@ -341,23 +344,63 @@ public static class ActualPlanExecutor
     /// on the same connection, so SET options, temp tables and USE carry over from the batches
     /// before. Every batch keeps its line breaks, so that a line number from the server counts
     /// from the batch's first line in the text. Every capture path, in the app and in the CLI,
-    /// goes through here.
+    /// goes through here. <paramref name="batchValues"/> are each batch's own values, for a text built from
+    /// the plan. Without them every batch is given the values of the whole plan.
     /// </summary>
     internal static List<(SqlBatch Batch, string Script)> BuildBatchScripts(
         string queryText, string? databaseName, string? planXml, string? isolationLevel, bool isAzureSqlDb,
-        out string sessionSettings)
+        out string sessionSettings, IReadOnlyList<IReadOnlyList<QueryParameter>>? batchValues = null)
     {
+        var batches = WithValues(queryText, planXml, batchValues);
+        if (RunValues(batches).Problem is { } problem)
+            throw new InvalidOperationException(problem);
+
         sessionSettings = "";
         var result = new List<(SqlBatch, string)>();
-        foreach (var batch in SqlBatchSplitter.Split(queryText))
+        foreach (var (batch, values) in batches)
         {
-            var (settings, script) = ReproScriptBuilder.BuildExecutionScripts(
-                batch.Text, databaseName, planXml, isolationLevel, isAzureSqlDb);
+            // Only the first batch's settings are used, and reading them parses the plan.
+            var scripts = ReproScriptBuilder.BuildExecutionScripts(
+                batch.Text, databaseName, result.Count == 0 ? planXml : null, isolationLevel, isAzureSqlDb, values);
             if (result.Count == 0)
-                sessionSettings = settings;
-            result.Add((batch, script));
+                sessionSettings = scripts.SessionSettings;
+            result.Add((batch, scripts.Query));
         }
         return result;
+    }
+
+    private static List<(SqlBatch Batch, IReadOnlyList<QueryParameter> Values)> WithValues(
+        string queryText, string? planXml, IReadOnlyList<IReadOnlyList<QueryParameter>>? batchValues)
+    {
+        var batches = SqlBatchSplitter.Split(queryText);
+        if (batchValues?.Count == batches.Count)
+            return batches.Select((batch, i) => (batch, batchValues[i])).ToList();
+
+        IReadOnlyList<QueryParameter> all = string.IsNullOrEmpty(planXml)
+            ? [] : ReproScriptBuilder.ExtractParametersFromPlan(planXml);
+        return batches.Select(batch => (batch, all)).ToList();
+    }
+
+    /// <summary>
+    /// Why a run of the text with the plan's values would be wrong, and which values it uses that the plan
+    /// was not compiled with. Both null when there is nothing to say.
+    /// </summary>
+    internal static (string? Problem, string? Note) RunValues(
+        string queryText, string? planXml, IReadOnlyList<IReadOnlyList<QueryParameter>>? batchValues = null) =>
+        RunValues(WithValues(queryText, planXml, batchValues));
+
+    private static (string? Problem, string? Note) RunValues(
+        List<(SqlBatch Batch, IReadOnlyList<QueryParameter> Values)> batches)
+    {
+        var scripts = batches.Where(b => b.Values.Count > 0)
+            .Select(b => ReproScriptBuilder.BuildExecutionScripts(b.Batch.Text, null, null, null, false, b.Values))
+            .ToList();
+        var names = scripts.SelectMany(s => s.DifferingValueNames).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return names.Count > 0
+            ? ("The statements in this plan have different values for "
+                + string.Join(", ", names.Take(10)) + (names.Count > 10 ? $" and {names.Count - 10} more" : "")
+                + ". One batch gives each name one value, so it would run a statement with the wrong one. Copy the repro script and set the values there.", null)
+            : (null, ReproScriptBuilder.ValuesThatDifferFromCompiled(scripts.SelectMany(s => s.Declared)));
     }
 
     private static async Task RunBatchAsync(

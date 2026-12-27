@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -38,6 +39,14 @@ public static class ParameterSubstitution
     /// variables carries names without values, and inventing something there would be worse than
     /// leaving the name visible.</para>
     ///
+    /// <para>A value whose literal is not of the parameter's declared type is written as a CAST to that
+    /// type (see <see cref="Typed"/>), except where T-SQL takes only a literal.</para>
+    ///
+    /// <para>A procedure's header is dropped when the statement behind it gets a value: with it, the text
+    /// would create the procedure and not run the statement. A function's or trigger's text comes back as
+    /// it was, because its statement cannot run outside it. The BEGIN, ELSE and END words of the blocks around
+    /// a statement go in the same way (see <see cref="WithoutBlockWords"/>).</para>
+    ///
     /// <para>A value holding a backslash before a line break is written as
     /// <see cref="KeepBackslashBreaks"/> says, so the text then differs from the value the plan
     /// recorded, and the server reads the recorded one.</para>
@@ -65,7 +74,15 @@ public static class ParameterSubstitution
         if (bodyStart < 0)
             return new ParameterSubstitutionResult(statementText, 0);
 
-        var text = bodyStart == 0 ? statementText : statementText[bodyStart..].TrimStart();
+        if (bodyStart == 0 && FindModuleHeader(statementText) is { } header)
+        {
+            // A header with no end is one the plan cut off, so no statement follows it.
+            if (!header.IsProcedure || header.End < 0)
+                return new ParameterSubstitutionResult(statementText, 0);
+            bodyStart = header.End;
+        }
+
+        var text = WithoutBlockWords(bodyStart == 0 ? statementText : statementText[bodyStart..].TrimStart());
 
         /* One fact about the whole statement, settled up front: inside an EXEC statement, every
            token sitting to the left of an "=" is an assignment target — the return-status variable
@@ -73,12 +90,15 @@ public static class ParameterSubstitution
            per-token back-scan cannot see this for the FIRST named argument (what precedes it is
            the procedure name, not a keyword), which is how "EXEC dbo.p @debug = @debug" got its
            left-hand side substituted into "EXEC dbo.p 1 = @debug". */
-        var assignsThroughEquals = StatementLeadsWithExec(text);
+        var tokens = Tokenize(text);
+        var assignsThroughEquals = StatementLeadsWithExec(text, tokens);
 
         var sb = new StringBuilder(text.Length);
         var substitutions = 0;
         var replaced = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var hints = FindOptimizeForHints(text);
+        var hints = FindOptimizeForHints(text, tokens);
+        var literalOnly = FindLiteralOnlySpans(text, tokens);
+        var lengthMatters = LengthMatters(tokens);
         var i = 0;
 
         while (i < text.Length)
@@ -125,10 +145,14 @@ public static class ParameterSubstitution
                 var token = text[i..end];
                 /* The left side of an OPTIMIZE FOR pair names a variable and the right side is
                    already a constant, so nothing in the list takes a value (#812). */
-                if (values.TryGetValue(token, out var value)
+                if (values.TryGetValue(token, out var captured)
                     && !hints.Exists(h => i > h.ListStart && i < h.ListEnd)
                     && !IsAssignmentTarget(text, i, end, assignsThroughEquals))
                 {
+                    var value = assignsThroughEquals || literalOnly.Exists(span => i >= span.Start && i < span.End)
+                        ? captured.Literal
+                        : Typed(captured.Literal, captured.DataType, lengthMatters);
+
                     /* A minus sign directly in front of a negative value would make "--", which
                        starts a comment and takes the rest of the line with it ("b-@p1" with -5).
                        Only that case gets parentheses: an EXEC argument must be a constant, and
@@ -156,7 +180,7 @@ public static class ParameterSubstitution
         if (substitutions == 0)
             return new ParameterSubstitutionResult(statementText, 0);
 
-        /* With the declaration list gone, no parameter it named is declared any more, whether or
+        /* With the declaration list or the procedure header gone, no parameter it named is declared any more, whether or
            not the statement read it (#817). */
         if (bodyStart > 0)
             replaced.UnionWith(FindVariableNames(statementText[..bodyStart]));
@@ -164,7 +188,340 @@ public static class ParameterSubstitution
         return new ParameterSubstitutionResult(CommentOutOptimizeFor(sb.ToString(), replaced), substitutions);
     }
 
-    private readonly record struct Token(int Start, int End, string Text);
+    private readonly record struct Token(int Start, int End, string Text)
+    {
+        public bool Is(string word) => Text.Equals(word, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// A procedure, function or trigger header at the start of a text: the @names it declares, and where the
+    /// statement behind it starts, or -1 when the text ends inside the header.
+    /// </summary>
+    internal sealed record ModuleHeader(bool IsProcedure, int End, List<string> Names);
+
+    /// <summary>
+    /// The header that <paramref name="text"/> opens with, as the first statement of a cached module plan does.
+    /// Null for any other text. The header ends at the AS after its parameters, for a function also at BEGIN or
+    /// RETURN. The block words that open the body go with it, because their END belongs to a later statement.
+    /// </summary>
+    internal static ModuleHeader? FindModuleHeader(string text)
+    {
+        var tokens = Tokenize(text);
+        if (tokens.Count < 2 || !(tokens[0].Is("CREATE") || tokens[0].Is("ALTER")))
+            return null;
+
+        var kind = tokens[1].Is("OR") && tokens.Count > 3 ? tokens[3] : tokens[1];
+        var isProcedure = kind.Is("PROC") || kind.Is("PROCEDURE");
+        if (!isProcedure && !kind.Is("FUNCTION") && !kind.Is("TRIGGER"))
+            return null;
+
+        var names = new List<string>();
+        var depth = 0;
+        for (var t = 2; t < tokens.Count; t++)
+        {
+            if (tokens[t].Text.StartsWith('@'))
+                names.Add(tokens[t].Text);
+            else if (tokens[t].Text == "(")
+                depth++;
+            else if (tokens[t].Text == ")")
+                depth--;
+            else if (depth != 0)
+                continue;
+            else if (tokens[t].Is("BEGIN") || tokens[t].Is("RETURN"))
+                return new ModuleHeader(isProcedure, tokens[t].Start, names);
+            else if (tokens[t].Is("AS")
+                // Not "@a AS int" or "WITH EXECUTE AS OWNER".
+                && !tokens[t - 1].Text.StartsWith('@') && !tokens[t - 1].Is("EXECUTE") && !tokens[t - 1].Is("EXEC"))
+            {
+                return new ModuleHeader(isProcedure, tokens[StatementStart(tokens, t + 1) - 1].End, names);
+            }
+        }
+
+        return new ModuleHeader(isProcedure, -1, names);
+    }
+
+    /* After BEGIN or END, these make it a statement of its own and not the edge of a block. */
+    private static readonly HashSet<string> NotABlock = new(StringComparer.OrdinalIgnoreCase)
+        { "TRAN", "TRANSACTION", "DISTRIBUTED", "DIALOG", "CONVERSATION" };
+
+    private static bool IsBlockWord(List<Token> tokens, int at, string word) =>
+        tokens[at].Is(word) && !(at + 1 < tokens.Count && NotABlock.Contains(tokens[at + 1].Text));
+
+    /// <summary>
+    /// The first token at or after <paramref name="from"/> that is not a semicolon or a word of a block:
+    /// ELSE, BEGIN and END, with TRY, CATCH or ATOMIC WITH (...) behind them.
+    /// </summary>
+    private static (int At, bool CrossedBlockWord) SkipBlockWords(List<Token> tokens, int from)
+    {
+        var crossed = false;
+        var at = from;
+        while (at < tokens.Count)
+        {
+            if (tokens[at].Text == ";")
+            {
+                at++;
+                continue;
+            }
+
+            if (!tokens[at].Is("ELSE") && !IsBlockWord(tokens, at, "BEGIN") && !IsBlockWord(tokens, at, "END"))
+                break;
+
+            crossed = true;
+            var isElse = tokens[at++].Is("ELSE");
+            if (isElse || at == tokens.Count)
+                continue;
+
+            if (tokens[at].Is("TRY") || tokens[at].Is("CATCH"))
+            {
+                at++;
+            }
+            else if (tokens[at].Is("ATOMIC"))
+            {
+                while (at < tokens.Count && tokens[at].Text != ")")
+                    at++;
+                at = Math.Min(at + 1, tokens.Count);
+            }
+        }
+
+        return (at, crossed);
+    }
+
+    /// <summary>
+    /// Where the statement at <paramref name="from"/> starts behind the block words that the plan records in
+    /// front of it. <paramref name="from"/> itself when there are none, when nothing follows them, and when
+    /// the text also holds the END of such a block.
+    /// </summary>
+    private static int StatementStart(List<Token> tokens, int from)
+    {
+        var (start, crossed) = SkipBlockWords(tokens, from);
+        if (!crossed || start == tokens.Count)
+            return from;
+
+        var open = 0;
+        for (var t = start; t < tokens.Count; t++)
+        {
+            if (tokens[t].Is("CASE") || IsBlockWord(tokens, t, "BEGIN"))
+                open++;
+            else if (IsBlockWord(tokens, t, "END") && --open < 0)
+                return from;
+        }
+
+        return start;
+    }
+
+    /// <summary>
+    /// <paramref name="text"/> without the words of the blocks around the statement, which the plan records in
+    /// front of it and which cannot run without the rest of the block. The text as it is when there are none.
+    /// </summary>
+    internal static string WithoutBlockWords(string text)
+    {
+        var tokens = Tokenize(text);
+        var start = StatementStart(tokens, 0);
+        return start == 0 ? text : text[tokens[start].Start..];
+    }
+
+    /// <summary>
+    /// Whether every BEGIN and CASE of a batch has its END, and no END or ELSE stands without its own. The END
+    /// that closes the last block of a batch belongs to no statement, so a plan does not hold it.
+    /// </summary>
+    internal static bool BlocksClose(string batch)
+    {
+        var tokens = Tokenize(batch);
+        var first = tokens.FindIndex(t => t.Text != ";");
+        if (first >= 0 && tokens[first].Is("ELSE"))
+            return false;
+
+        var open = 0;
+        for (var t = 0; t < tokens.Count; t++)
+        {
+            if (tokens[t].Is("CASE") || IsBlockWord(tokens, t, "BEGIN"))
+                open++;
+            else if (IsBlockWord(tokens, t, "END") && --open < 0)
+                return false;
+        }
+
+        return open == 0;
+    }
+
+    /// <summary>
+    /// Whether the statement holds something that reads a string's declared length: ISNULL, UNION, UNPIVOT, or
+    /// SELECT ... INTO, which gives it to the new column. The INTO of any other statement does not.
+    /// </summary>
+    private static bool LengthMatters(List<Token> tokens)
+    {
+        var depth = 0;
+        var selects = false;
+        foreach (var token in tokens)
+        {
+            if (token.Is("ISNULL") || token.Is("UNION") || token.Is("UNPIVOT"))
+                return true;
+
+            if (token.Text == "(")
+                depth++;
+            else if (token.Text == ")")
+                depth--;
+            else if (depth != 0)
+                continue;
+            else if (token.Is("SELECT"))
+                selects = true;
+            else if (token.Is("INSERT") || token.Is("UPDATE") || token.Is("DELETE") || token.Is("MERGE")
+                || token.Is("FETCH") || token.Is("RECEIVE"))
+                selects = false;
+            else if (selects && token.Is("INTO"))
+                return true;
+        }
+
+        return false;
+    }
+
+    /* Their arguments can be a literal or a variable, never an expression. */
+    private static readonly HashSet<string> LiteralOnlyCalls = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CONTAINS", "FREETEXT", "CONTAINSTABLE", "FREETEXTTABLE", "CHANGETABLE",
+        "SEMANTICKEYPHRASETABLE", "SEMANTICSIMILARITYTABLE", "SEMANTICSIMILARITYDETAILSTABLE"
+    };
+
+    private static readonly HashSet<string> ExecEnds = new(StringComparer.OrdinalIgnoreCase)
+        { ";", "SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "DECLARE", "SET", "IF", "WHILE", "BEGIN", "END" };
+
+    /// <summary>
+    /// The parts of a statement where T-SQL takes a literal or a variable but no expression, so a value
+    /// cannot be written as a CAST there.
+    /// </summary>
+    private static List<(int Start, int End)> FindLiteralOnlySpans(string text, List<Token> tokens)
+    {
+        var spans = new List<(int, int)>();
+
+        void AddThrough(int first, int last) =>
+            spans.Add((tokens[first].Start, last < tokens.Count ? tokens[last].End : text.Length));
+
+        // The index of the parenthesis that closes the one at open, and of the last comma directly inside it.
+        (int Close, int Comma) Closing(int open)
+        {
+            var depth = 0;
+            var comma = open;
+            for (var t = open; t < tokens.Count; t++)
+            {
+                if (tokens[t].Text == "(")
+                    depth++;
+                else if (tokens[t].Text == ")" && --depth == 0)
+                    return (t, comma);
+                else if (tokens[t].Text == "," && depth == 1)
+                    comma = t;
+            }
+
+            return (tokens.Count, comma);
+        }
+
+        var lead = SkipBlockWords(tokens, 0).At;
+        for (var t = 0; t + 1 < tokens.Count; t++)
+        {
+            var called = tokens[t + 1].Text == "(";
+            if (called && LiteralOnlyCalls.Contains(tokens[t].Text))
+            {
+                AddThrough(t, Closing(t + 1).Close);
+            }
+            else if (called && (tokens[t].Is("STRING_AGG") || tokens[t].Is("OPENJSON")))
+            {
+                // The separator, and the path, which SQL Server 2016 takes only as a literal or a variable.
+                var (close, separator) = Closing(t + 1);
+                if (separator > t + 1)
+                    AddThrough(separator, close);
+            }
+            else if (tokens[t].Is("SYSTEM_TIME") && t > 0 && tokens[t - 1].Is("FOR")
+                && !tokens[t + 1].Is("ALL"))
+            {
+                // AS OF a, FROM a TO b, BETWEEN a AND b, CONTAINED IN (a, b)
+                AddThrough(t, t + (tokens[t + 1].Is("AS") ? 3 : tokens[t + 1].Is("CONTAINED") ? 7 : 4));
+            }
+            else if (tokens[t].Is("ABSOLUTE") || tokens[t].Is("RELATIVE"))
+            {
+                AddThrough(t, t + 1);
+            }
+            else if (tokens[t].Is("RECEIVE") && (t == lead || tokens[t - 1].Text == ";" || (t > 1 && tokens[t - 2].Is("WAITFOR"))))
+            {
+                AddThrough(t, tokens.Count);
+            }
+            else if (tokens[t].Is("EXEC") || tokens[t].Is("EXECUTE"))
+            {
+                var end = t + 1;
+                while (end < tokens.Count && !ExecEnds.Contains(tokens[end].Text))
+                    end++;
+                AddThrough(t, end);
+            }
+        }
+
+        return spans;
+    }
+
+    /* The types CAST can name in any database. A type of the user's own exists only in its database. */
+    private static readonly Regex SystemType = new(
+        @"\A(?:sys\.)?(?<name>bigint|int|smallint|tinyint|bit|decimal|numeric|money|smallmoney|float|real"
+        + @"|date|time|datetime|datetime2|smalldatetime|datetimeoffset|char|varchar|text|nchar|nvarchar|ntext"
+        + @"|binary|varbinary|image|uniqueidentifier|xml|sql_variant|hierarchyid|geometry|geography"
+        + @"|timestamp|rowversion|sysname|json|vector)"
+        + @"(?: *\( *(?<size>max|[0-9]+)(?: *, *(?<scale>[0-9]+|float16|float32))? *\))?\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The literal as it is when it already has the parameter's type, and otherwise in a CAST to that type.
+    /// A string or binary literal is as long as its value, not as the parameter:
+    /// <paramref name="lengthMatters"/> says that the statement holds something that reads the length, such
+    /// as ISNULL, which cuts its second argument to the first one's.
+    /// </summary>
+    private static string Typed(string literal, string dataType, bool lengthMatters)
+    {
+        var type = SystemType.Match(dataType);
+        return !type.Success || HasType(literal, type, lengthMatters) ? literal : $"CAST({literal} AS {dataType})";
+    }
+
+    private static bool HasType(string literal, Match type, bool lengthMatters)
+    {
+        var size = type.Groups["size"].Value;
+        bool HasLength(int length) =>
+            !size.Equals("max", StringComparison.OrdinalIgnoreCase)
+            && (!lengthMatters || size == length.ToString(CultureInfo.InvariantCulture));
+
+        switch (type.Groups["name"].Value.ToLowerInvariant())
+        {
+            case "int":
+                return int.TryParse(literal, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _);
+            case "float":
+                return size.Length == 0 && Regex.IsMatch(literal, @"\A-?[0-9][0-9.]*[eE]");
+            case "money":
+                return literal.Contains('$') && literal[0] != '\'' && literal[0] != 'N';
+            case "decimal" or "numeric":
+                var number = Regex.Match(literal, @"\A-?0*(?<whole>[0-9]*)\.(?<fraction>[0-9]*)\z");
+                var scale = number.Groups["fraction"].Length;
+                var precision = Math.Max(1, number.Groups["whole"].Length + scale);
+                return number.Success
+                    && size == precision.ToString(CultureInfo.InvariantCulture)
+                    && type.Groups["scale"].Value == scale.ToString(CultureInfo.InvariantCulture);
+            case "varchar":
+                return literal[0] == '\'' && HasLength(literal[1..^1].Replace("''", "'").Length);
+            case "nvarchar":
+                return literal.StartsWith("N'", StringComparison.Ordinal)
+                    && HasLength(literal[2..^1].Replace("''", "'").Length);
+            case "varbinary":
+                return literal.StartsWith("0x", StringComparison.Ordinal) && HasLength((literal.Length - 1) / 2);
+            default:
+                return false;
+        }
+    }
+
+    private static readonly Regex DateAndTime = new(
+        @"\A'([0-9]{4}-[0-9]{2}-[0-9]{2}) ([0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,3})?)'\z", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// The literal for a datetime or smalldatetime value, with a T between its date and its time. The plan
+    /// writes a space there, and SQL Server then reads the day and the month by the login's DATEFORMAT. The
+    /// newer types read the plan's form the same way under every setting, so theirs stays as it is.
+    /// </summary>
+    internal static string LanguageSafe(string literal, string dataType) =>
+        dataType.Equals("datetime", StringComparison.OrdinalIgnoreCase)
+        || dataType.Equals("smalldatetime", StringComparison.OrdinalIgnoreCase)
+            ? DateAndTime.Replace(literal, "'$1T$2'")
+            : literal;
 
     /// <summary>
     /// One <c>OPTIMIZE FOR (…)</c> hint: the token index of <c>OPTIMIZE</c> and of the list's
@@ -228,9 +585,6 @@ public static class ParameterSubstitution
     /// The <c>OPTIMIZE FOR (…)</c> hints in a statement. <c>OPTIMIZE FOR UNKNOWN</c> has no list and
     /// is not one of them.
     /// </summary>
-    private static List<OptimizeForHint> FindOptimizeForHints(string text) =>
-        FindOptimizeForHints(text, Tokenize(text));
-
     private static List<OptimizeForHint> FindOptimizeForHints(string text, List<Token> tokens)
     {
         var hints = new List<OptimizeForHint>();
@@ -594,12 +948,27 @@ public static class ParameterSubstitution
     /// a false positive: it hits its own <c>=</c> or <c>*</c> within a few tokens. Bracketed name
     /// parts are skipped opaquely so a procedure named [exec] cannot read as the keyword, and
     /// EXEC('…') is no counterexample — the string stays opaque to Apply's main loop, so nothing
-    /// inside it is substituted regardless of what this answers. Leading comments are not chased;
-    /// a statement that opens with one keeps the old per-token behavior.</para>
+    /// inside it is substituted regardless of what this answers. Leading comments, semicolons and block
+    /// words are skipped.</para>
+    ///
+    /// <para>A batch may leave EXEC out of its first statement. A text that opens with a dotted or
+    /// delimited name can be nothing else, and neither can one that opens with a name that is no
+    /// statement's keyword and has an argument right behind it.</para>
     /// </summary>
-    private static bool StatementLeadsWithExec(string text)
+    private static bool StatementLeadsWithExec(string text, List<Token> statement)
     {
-        var i = 0;
+        var lead = SkipBlockWords(statement, 0).At;
+        if (lead == statement.Count)
+            return false;
+
+        if (lead + 1 < statement.Count && IsIdentifierPart(text[statement[lead].Start])
+            && !TakesAnArgument.Contains(statement[lead].Text)
+            && (statement[lead + 1].Text[0] is '@' or '\'' or '-' || char.IsAsciiDigit(statement[lead + 1].Text[0])
+                || (statement[lead + 1].Is("N") && lead + 2 < statement.Count
+                    && statement[lead + 2].Text[0] == '\'' && statement[lead + 2].Start == statement[lead + 1].End)))
+            return true;
+
+        var i = statement[lead].Start;
 
         /* A handful of tokens is all the INSERT ... EXEC prelude can hold. The bound is a fuse
            against pathological text, not part of the grammar. */
@@ -641,6 +1010,9 @@ public static class ParameterSubstitution
             // A delimited name part, skipped opaquely; dots just join parts.
             if (c == '[' || c == '"')
             {
+                if (tokens == 0)
+                    return true;
+
                 var close = text.IndexOf(c == '[' ? ']' : '"', i + 1);
                 if (close < 0)
                     return false;
@@ -664,12 +1036,20 @@ public static class ParameterSubstitution
 
             var word = text[wordStart..i];
             if (word.Equals("EXEC", StringComparison.OrdinalIgnoreCase)
-                || word.Equals("EXECUTE", StringComparison.OrdinalIgnoreCase))
+                || word.Equals("EXECUTE", StringComparison.OrdinalIgnoreCase)
+                || (tokens == 0 && i < text.Length && text[i] == '.'))
                 return true;
         }
 
         return false;
     }
+
+    /* The words that can open a statement, or a part of one, with a variable or a literal right behind them. */
+    private static readonly HashSet<string> TakesAnArgument = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "SELECT", "SET", "PRINT", "RETURN", "INSERT", "UPDATE", "DELETE", "MERGE", "DECLARE", "IF", "WHILE",
+        "OPEN", "CLOSE", "DEALLOCATE", "KILL", "THROW", "RECEIVE", "EXEC", "EXECUTE", "WHERE"
+    };
 
     /// <summary>
     /// The identifier run ending at <paramref name="back"/>, or the empty string when the character
@@ -697,9 +1077,10 @@ public static class ParameterSubstitution
 
         /* \A and \z throughout: $ would also accept a value that ends in a line break. */
 
-        /* Integer/decimal/float/money forms: -12, 3.14, 1.5E+3, $9.99. [0-9], not \d,
+        /* Integer/decimal/float/money forms: -12, 3.14, 1.5E+3, $9.99. A plan writes decimal(10,0) as 5.
+           with the point, and negative money as $-9.99. [0-9], not \d,
            which also matches digits from other scripts that T-SQL doesn't read as numbers. */
-        if (Regex.IsMatch(value, @"\A-?\$?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?\z"))
+        if (Regex.IsMatch(value, @"\A(-?\$?|\$-)[0-9]+(\.[0-9]*)?([eE][+-]?[0-9]+)?\z"))
             return true;
 
         /* Binary literal */
@@ -780,12 +1161,13 @@ public static class ParameterSubstitution
     }
 
     /// <summary>
-    /// Maps parameter name to the literal that should replace it, skipping parameters with no
+    /// Maps parameter name to the literal that should replace it and its declared type, skipping parameters with no
     /// captured value at all.
     /// </summary>
-    private static Dictionary<string, string> BuildValueLookup(IReadOnlyList<PlanParameter>? parameters)
+    private static Dictionary<string, (string Literal, string DataType)> BuildValueLookup(
+        IReadOnlyList<PlanParameter>? parameters)
     {
-        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var values = new Dictionary<string, (string Literal, string DataType)>(StringComparer.OrdinalIgnoreCase);
         if (parameters == null)
             return values;
 
@@ -810,7 +1192,7 @@ public static class ParameterSubstitution
 
             /* First name wins. Duplicates in a ParameterList are not expected, but silently taking
                the last one would make the result depend on document order for no reason. */
-            values.TryAdd(param.Name, KeepBackslashBreaks(value));
+            values.TryAdd(param.Name, (KeepBackslashBreaks(LanguageSafe(value, param.DataType)), param.DataType));
         }
 
         return values;

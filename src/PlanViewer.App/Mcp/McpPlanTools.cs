@@ -386,7 +386,7 @@ public sealed class McpPlanTools
                in it would declare parameters that it does not use. */
             if (statements.Count == 1)
             {
-                var script = BuildScript(session, statements[0].Text, statements[0].PlanXml, clock, statements[0].Note);
+                var script = BuildScript(session, statements[0], clock);
                 return total <= 1
                     ? script
                     : $"{count} The script is for the one with a query plan.{Environment.NewLine}{script}";
@@ -396,11 +396,11 @@ public sealed class McpPlanTools
             {
                 var one = statements[picked - 1];
                 return $"{count} This is statement {picked} of those.{Environment.NewLine}" +
-                    BuildScript(session, one.Text, one.PlanXml, clock, one.Note);
+                    BuildScript(session, one, clock);
             }
 
             /* Each script in its own batch: they can declare the same names. */
-            var scripts = statements.Select(one => BuildScript(session, one.Text, one.PlanXml, clock, one.Note));
+            var scripts = statements.Select(one => BuildScript(session, one, clock));
             return $"{count} A script for each follows, one batch each. Pass statement to get one.{Environment.NewLine}" +
                 string.Join($"GO{Environment.NewLine}{Environment.NewLine}", scripts);
         }
@@ -410,10 +410,17 @@ public sealed class McpPlanTools
         }
     }
 
+    /* The capture started in OriginDatabase. A USE in the batch, or a procedure of another database,
+       can have moved a statement away from it. */
+    private static string BuildScript(PlanSession session, ReproStatement statement, TimeProvider clock) =>
+        BuildScript(session, statement.Text, statement.PlanXml, clock, statement.Note,
+            keepsOrigin: !statement.InModule && !PlanDatabase.ChangesDatabase(session.QueryText));
+
     private static string BuildScript(PlanSession session, string queryText, string? planXml, TimeProvider clock,
-        string? textNote = null)
+        string? textNote = null, bool keepsOrigin = true)
     {
-        var database = PlanDatabase.Choose(session.DatabaseName ?? session.OriginDatabase, planXml, queryText);
+        var database = PlanDatabase.Choose(
+            session.DatabaseName ?? (keepsOrigin ? session.OriginDatabase : null), planXml, queryText);
         return ReproScriptBuilder.BuildReproScript(
             queryText, database.Name, planXml, null,
             isAzureSqlDb: session.CapturedOnAzureSqlDatabase?.Invoke() ?? false,

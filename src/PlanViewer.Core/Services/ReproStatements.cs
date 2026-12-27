@@ -10,7 +10,8 @@ namespace PlanViewer.Core.Services;
 /// <param name="Text">The statement as the plan records it, parameter names and all.</param>
 /// <param name="PlanXml">A plan document holding only this statement's query plans and SET options.</param>
 /// <param name="Note">What the text on its own leaves out: the IF or WHILE around it, or its end. Null when nothing.</param>
-public sealed record ReproStatement(string Text, string PlanXml, string? Note = null);
+/// <param name="InModule">Whether it is a statement of a procedure, which runs in the procedure's database.</param>
+public sealed record ReproStatement(string Text, string PlanXml, string? Note = null, bool InModule = false);
 
 /// <summary>
 /// Cuts a plan into the statements a repro script can be built for, each with only its own
@@ -48,10 +49,14 @@ public static class ReproStatements
 
             var text = statement.Attribute("StatementText")!.Value;
             var note = text.Length >= PlanStatement.TruncationLengthThreshold ? PlanQueryText.Truncated
+                : statement.Name == Ns + "StmtCond" || ShowPlanParser.ToText(statement).IsCondition ? OnlyCondition
                 : IsConditional(statement) ? RunsOnCondition
+                : MissesStatements(statement) ? PlanQueryText.StatementsBefore
                 : null;
             statements.Add(new ReproStatement(
-                PlanQueryText.WithoutBlockWords(text), document.ToString(SaveOptions.DisableFormatting), note));
+                ParameterSubstitution.WithoutBlockWords(text), document.ToString(SaveOptions.DisableFormatting), note,
+                InModule: statement.Ancestors(Ns + "StoredProc").Any()
+                    || statement.Attribute("ParentObjectId")?.Value is { } id && id != "0"));
         }
 
         return (statements, all.Count);
@@ -59,6 +64,25 @@ public static class ReproStatements
 
     internal const string RunsOnCondition =
         "In its batch this statement runs only when an IF or WHILE allows it, and this script does not hold that condition.";
+
+    internal const string OnlyCondition =
+        "This is the condition of an IF or WHILE. The script does not hold the statements it controls, and it does not run without one.";
+
+    /* Only a batch's first statement can show it. */
+    private static bool MissesStatements(XElement statement)
+    {
+        static XElement? OnlyStatement(XElement? batch) =>
+            batch?.Elements(Ns + "Statements").Elements().Take(2).ToList() is [var only] ? only : null;
+
+        if (statement.Parent?.Parent is not { } batch || batch.Name != Ns + "Batch" || statement.ElementsBeforeSelf().Any())
+            return false;
+
+        var text = ShowPlanParser.ToText(statement);
+        var before = batch.ElementsBeforeSelf(Ns + "Batch").LastOrDefault();
+        var last = OnlyStatement(batch) != null && OnlyStatement(before) is { } previous
+            ? ShowPlanParser.ToText(previous).CompId : 0;
+        return PlanQueryText.MissesStatements(text, last < text.CompId ? last : 0);
+    }
 
     /* Under a branch of an IF or WHILE. A statement of a procedure that the branch calls is too. */
     private static bool IsConditional(XElement statement) =>
