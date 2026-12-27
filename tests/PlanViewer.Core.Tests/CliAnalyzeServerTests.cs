@@ -75,6 +75,23 @@ public class CliAnalyzeServerTests
         new CaptureFailedException(
             "Batch 1 of 1 failed", planXml, SqlErrors.Create(8134, "Divide by zero error encountered.")));
 
+    /// <summary>A run that got only estimated plans fails, and writes no plan file (#1056).</summary>
+    [Fact]
+    public async Task AnActualCaptureOfEstimatedPlansOnly_IsNotOk()
+    {
+        await InTempDirectory(async directory =>
+        {
+            var error = new StringWriter();
+
+            Assert.False(await CaptureAndWrite(directory, _ => Task.FromException<string?>(
+                new CaptureFailedException("estimated", null, new InvalidOperationException("estimated"))), error));
+
+            Assert.Contains("ERROR: estimated", error.ToString());
+            Assert.DoesNotContain("OK (", error.ToString());
+            Assert.Empty(Directory.GetFiles(directory));
+        });
+    }
+
     [Fact]
     public async Task AnInputWithAPlan_WritesItsFiles_AndSucceeds()
     {

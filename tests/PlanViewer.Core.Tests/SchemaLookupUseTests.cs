@@ -31,7 +31,7 @@ public class SchemaLookupUseTests
     [InlineData("SELECT 1 OPTION (USE HINT ('FORCE_LEGACY_CARDINALITY_ESTIMATION')); SELECT * FROM dbo.Orders;", "")]
     [InlineData("SELECT 1 OPTION (RECOMPILE, USE PLAN N'x'); SELECT * FROM dbo.Orders;", "")]
     /* A GO 0 block never runs. */
-    [InlineData("USE A;\nGO\nUSE B;\nGO 0\nSELECT * FROM dbo.Orders;", "A")]
+    [InlineData("USE A;\nGO\nUSE B;\nGO 0\nSELECT 1;\nGO\nSELECT * FROM dbo.Orders;", "A")]
     [InlineData("USE A;\nGO\nUSE B;\nSELECT * FROM dbo.Orders;\nGO 0", "B")]
     public void TheLastUseBeforeTheNameGivesTheDatabase(string script, string database)
     {

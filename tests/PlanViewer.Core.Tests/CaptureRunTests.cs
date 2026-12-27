@@ -19,7 +19,7 @@ namespace PlanViewer.Core.Tests;
 /// </summary>
 public class CaptureRunTests
 {
-    private const string Plan = "<ShowPlanXML />";
+    private const string Plan = "<ShowPlanXML><RunTimeInformation /></ShowPlanXML>";
 
     [Theory]
     [InlineData(false, "Sales")]
@@ -311,6 +311,29 @@ public class CaptureRunTests
         Assert.Contains("its column has no name,", ActualPlanExecutor.NotTakenForAPlan("", leftOpen: false));
     }
 
+    /// <summary>
+    /// A plan without runtime data says that its statement did not run, so the run is not a success.
+    /// The actual plans of the same script are kept (#1056).
+    /// </summary>
+    [Theory]
+    [InlineData("SELECT 1\nGO\nSELECT 2", "SELECT", null)]
+    [InlineData("SELECT 1\nGO\nSELECT 2", "SELECT 2", Plan)]
+    [InlineData("SELECT 1\nGO\nSELECT 2", "SELECT 1", Plan)]
+    public async Task AnEstimatedPlanFromAnActualRun_FailsTheRun(string script, string estimates, string? kept)
+    {
+        var server = new RecordingConnection { Estimates = estimates };
+
+        var error = await Assert.ThrowsAsync<CaptureFailedException>(() => ActualPlanExecutor.ExecuteOnAsync(
+            _ => server, "Server=x;Integrated Security=true", "Sales", script, planXml: null,
+            isolationLevel: null, isAzureSqlDb: false, timeoutSeconds: 0,
+            TestContext.Current.CancellationToken, transactionLeftOpen: null));
+
+        Assert.Equal(kept, error.PlanXml);
+        Assert.Contains("SHOWPLAN_XML", error.Message);
+        /* The fake server answers 1 for the transaction count. */
+        Assert.EndsWith(ActualPlanExecutor.OpenTransactionRollsBack, error.Message);
+    }
+
     /* The server is the delegates: every batch that runs hands back one plan, and the run of the
        batch holding failOn that is number failAt throws instead. */
     private static Task<string?> Run(string script, System.Func<Task<int?>> open,
@@ -348,6 +371,8 @@ public class CaptureRunTests
         public List<string> Sent { get; } = new();
         public string PlanColumn { get; init; } = ActualPlanExecutor.PlanColumnName;
         public bool Refuses { get; init; }
+        /* A batch with this text in it answers with an estimated plan, as under SHOWPLAN_XML. */
+        public string? Estimates { get; init; }
 
         [AllowNull]
         public override string ConnectionString { get; set; } = "";
@@ -405,7 +430,9 @@ public class CaptureRunTests
                 server.Send(CommandText);
                 var plans = new DataTable();
                 plans.Columns.Add(server.PlanColumn, typeof(string));
-                plans.Rows.Add(Plan);
+                plans.Rows.Add(server.Estimates != null && CommandText.Contains(server.Estimates, StringComparison.Ordinal)
+                    ? "<ShowPlanXML />"
+                    : Plan);
                 return plans.CreateDataReader();
             }
         }
