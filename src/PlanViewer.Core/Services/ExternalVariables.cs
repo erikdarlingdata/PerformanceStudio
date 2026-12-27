@@ -29,7 +29,7 @@ internal static class ExternalVariables
         var tokens = Tokenize(text);
 
         /* The @names in a procedure's or function's definition are its own. */
-        if (IsModuleDefinition(tokens)) return new List<string>();
+        if (OpensWithModuleHeader(text)) return new List<string>();
 
         var declared = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < tokens.Count; i++)
@@ -209,45 +209,10 @@ internal static class ExternalVariables
 
     /// <summary>True when <paramref name="text"/> opens with a procedure, function or trigger header, as the first
     /// statement of a cached module plan does.</summary>
-    public static bool OpensWithModuleHeader(string text) => IsModuleDefinition(Tokenize(text));
+    public static bool OpensWithModuleHeader(string text) =>
+        ParameterSubstitution.FindModuleHeader(text) != null;
 
-    /// <summary>
-    /// The names that a procedure or function header at the start of <paramref name="text"/> declares. The header ends at
-    /// the AS after its list, for a function also at BEGIN or RETURN, or where the text is cut off.
-    /// </summary>
-    public static List<string> HeaderDeclaredNames(string text)
-    {
-        var names = new List<string>();
-        var tokens = Tokenize(text);
-        if (!IsModuleDefinition(tokens))
-            return names;
-
-        var parentheses = 0;
-        for (var i = 2; i < tokens.Count; i++)
-        {
-            var type = tokens[i].TokenType;
-            if (type == TSqlTokenType.Variable)
-                names.Add(tokens[i].Text);
-            else if (type == TSqlTokenType.LeftParenthesis)
-                parentheses++;
-            else if (type == TSqlTokenType.RightParenthesis)
-                parentheses--;
-            else if (parentheses == 0
-                && (type is TSqlTokenType.Begin or TSqlTokenType.Return
-                    || (type == TSqlTokenType.As && tokens[i - 1].TokenType != TSqlTokenType.Variable))) // not "@a AS int"
-                break;
-        }
-
-        return names;
-    }
-
-    private static bool IsModuleDefinition(List<TSqlParserToken> tokens)
-    {
-        if (tokens.Count < 2 || tokens[0].TokenType is not (TSqlTokenType.Create or TSqlTokenType.Alter))
-            return false;
-
-        var kind = tokens[1].TokenType == TSqlTokenType.Or && tokens.Count > 3 ? tokens[3] : tokens[1];
-        return kind.TokenType is TSqlTokenType.Proc or TSqlTokenType.Procedure or TSqlTokenType.Function
-            or TSqlTokenType.Trigger;
-    }
+    /// <summary>The names that a procedure or function header at the start of <paramref name="text"/> declares.</summary>
+    public static List<string> HeaderDeclaredNames(string text) =>
+        ParameterSubstitution.FindModuleHeader(text)?.Names ?? new List<string>();
 }
