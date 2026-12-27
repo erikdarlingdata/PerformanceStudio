@@ -108,7 +108,7 @@ public class KeychainCredentialService : ICredentialService
     {
         foreach (var entry in Regex.Split(output, "^keychain: ", RegexOptions.Multiline))
         {
-            if (ReadAttribute(entry, "svce") is { } service && ReadAttribute(entry, "acct") is { } account)
+            if (ReadAttribute(entry, "svce") is { } service && ReadAccount(entry) is { } account)
                 yield return (DecodePrintedValue(entry.Split('\n')[0].TrimEnd()), service, account);
         }
     }
@@ -136,7 +136,7 @@ public class KeychainCredentialService : ICredentialService
         var (exitCode, stdout, stderr) = RunSecurity(Command("find-generic-password", "-g", "-s", ServiceName(serverId)));
         if (exitCode != 0) return null;
 
-        var username = ReadAttribute(stdout, "acct");
+        var username = ReadAccount(stdout);
         if (username == null) return null;
 
         var match = Regex.Match(stderr, "^password: (.*)$", RegexOptions.Multiline);
@@ -222,6 +222,12 @@ public class KeychainCredentialService : ICredentialService
         var text = line.ToString();
         return Encoding.UTF8.GetByteCount(text) <= MaxInteractiveLineBytes ? text : null;
     }
+
+    /// <summary>The account. An item saved with an empty one is printed as having none.</summary>
+    private static string? ReadAccount(string output) =>
+        Regex.IsMatch(output, "^\\s*\"acct\"<blob>=<NULL>\\s*$", RegexOptions.Multiline)
+            ? ""
+            : ReadAttribute(output, "acct");
 
     private static string? ReadAttribute(string output, string name)
     {

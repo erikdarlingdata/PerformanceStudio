@@ -59,6 +59,20 @@ public sealed class CredentialStoreTests
         Assert.Equal(("sa", "one"), service.GetCredential("srv"));
     }
 
+    /// <summary>A proxy login can have no user name, and changing it leaves one item.</summary>
+    [Fact]
+    public void ALoginWithNoUserNameIsReadAndReplaced()
+    {
+        var keychain = new FakeKeychain();
+        var service = new KeychainCredentialService(keychain.Run);
+
+        Assert.True(service.SaveCredential("srv", "", "one"));
+        Assert.Equal(("", "one"), service.GetCredential("srv"));
+        Assert.True(service.SaveCredential("srv", "sa", "two"));
+
+        Assert.Equal([("sa", "two")], keychain.Items);
+    }
+
     /// <summary>With no list, a save removes only the item that a read finds first.</summary>
     [Fact]
     public void ASaveSaysYesOnlyWhenAReadFindsTheNewLogin()
@@ -224,7 +238,8 @@ public sealed class CredentialStoreTests
 
         private static string Printed((string Keychain, string Account, string Password) item) =>
             $"keychain: \"{item.Keychain}\"\nclass: \"genp\"\nattributes:\n" +
-            $"    \"acct\"<blob>=\"{item.Account}\"\n    \"svce\"<blob>=\"PlanViewer:srv\"\n";
+            $"    \"acct\"<blob>={(item.Account.Length > 0 ? $"\"{item.Account}\"" : "<NULL>")}\n" +
+            $"    \"svce\"<blob>=\"PlanViewer:srv\"\n";
     }
 }
 
