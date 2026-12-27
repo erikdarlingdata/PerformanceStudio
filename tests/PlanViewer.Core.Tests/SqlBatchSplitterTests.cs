@@ -229,6 +229,26 @@ public class SqlBatchSplitterTests
             "GO\nGO", "mydb", null, null, false, out _));
     }
 
+    /// <summary>A doubled closing character is part of the name or string, for all three kinds (#1056).</summary>
+    [Theory]
+    [InlineData("SELECT 1 AS [Manager]]'s total];")]
+    [InlineData("SELECT 1 AS [a]]];")]
+    [InlineData("SELECT 1 AS [a]]--b];")]
+    [InlineData("SELECT 1 AS \"a\"\"'b\";")]
+    [InlineData("SELECT 'a''[b';")]
+    [InlineData("SELECT '''';")]
+    public void AnEscapedClosingCharacterDoesNotHideTheGoAfterIt(string first)
+    {
+        Assert.Equal(new[] { first, "SELECT 2;" },
+            SqlBatchSplitter.Split(first + "\nGO\nSELECT 2;").Select(b => b.Text));
+    }
+
+    [Fact]
+    public void AGoLineInsideANameWithAnEscapedBracketIsText()
+    {
+        Assert.Single(SqlBatchSplitter.Split("SELECT 1 AS [a]]\nGO\nb];"));
+    }
+
     [Fact]
     public void ExecuteCurrentBatchUsesTheSplitter()
     {
@@ -236,8 +256,8 @@ public class SqlBatchSplitterTests
         {
             var text = "SELECT 1\nGO 3\n/* x\nGO\n*/ SELECT 2\nGO\nSELECT 3";
 
-            Assert.Equal("SELECT 1", QuerySessionControl.CurrentBatchAt(text, 2));
-            Assert.Equal("SELECT 1", QuerySessionControl.CurrentBatchAt(text, text.IndexOf("GO 3") + 1));
+            Assert.Equal("SELECT 1\nGO 3", QuerySessionControl.CurrentBatchAt(text, 2));
+            Assert.Equal("SELECT 1\nGO 3", QuerySessionControl.CurrentBatchAt(text, text.IndexOf("GO 3") + 1));
             Assert.Equal("/* x\nGO\n*/ SELECT 2", QuerySessionControl.CurrentBatchAt(text, text.IndexOf("x\n") + 1));
             Assert.Equal("/* x\nGO\n*/ SELECT 2", QuerySessionControl.CurrentBatchAt(text, text.IndexOf("SELECT 2")));
             Assert.Equal("SELECT 3", QuerySessionControl.CurrentBatchAt(text, text.Length));
@@ -261,26 +281,28 @@ public class SqlBatchSplitterTests
             var text = string.Join(nl, "DELETE dbo.T", go, "SELECT 1");
             var goLine = text.IndexOf(go, System.StringComparison.Ordinal);
             var select = text.IndexOf("SELECT 1", System.StringComparison.Ordinal);
+            /* A repeat count goes with its batch. */
+            string Batch(string body, string blank = "") => go == "GO" ? body : body + nl + blank + go;
 
             Assert.Equal("SELECT 1", QuerySessionControl.CurrentBatchAt(text, select));
             Assert.Equal("SELECT 1", QuerySessionControl.CurrentBatchAt(text, text.Length));
 
-            Assert.Equal("DELETE dbo.T", QuerySessionControl.CurrentBatchAt(text, 0));
-            Assert.Equal("DELETE dbo.T", QuerySessionControl.CurrentBatchAt(text, goLine));
-            Assert.Equal("DELETE dbo.T", QuerySessionControl.CurrentBatchAt(text, goLine + go.Length));
+            Assert.Equal(Batch("DELETE dbo.T"), QuerySessionControl.CurrentBatchAt(text, 0));
+            Assert.Equal(Batch("DELETE dbo.T"), QuerySessionControl.CurrentBatchAt(text, goLine));
+            Assert.Equal(Batch("DELETE dbo.T"), QuerySessionControl.CurrentBatchAt(text, goLine + go.Length));
 
             /* An empty line above GO is still the batch above; one below GO is the next. */
             var spaced = string.Join(nl, "DELETE dbo.T", "", go, "", "SELECT 1");
             var above = "DELETE dbo.T".Length + nl.Length;
             var below = spaced.IndexOf(go, System.StringComparison.Ordinal) + go.Length + nl.Length;
 
-            Assert.Equal("DELETE dbo.T", QuerySessionControl.CurrentBatchAt(spaced, above));
+            Assert.Equal(Batch("DELETE dbo.T", nl), QuerySessionControl.CurrentBatchAt(spaced, above));
             Assert.Equal("SELECT 1", QuerySessionControl.CurrentBatchAt(spaced, below));
             Assert.Equal("SELECT 1", QuerySessionControl.CurrentBatchAt(spaced, below + nl.Length));
 
             /* A GO on the last line: the end of the text is on that line. */
             var closed = string.Join(nl, "SELECT 1", go, "SELECT 2", go);
-            Assert.Equal("SELECT 2", QuerySessionControl.CurrentBatchAt(closed, closed.Length));
+            Assert.Equal(Batch("SELECT 2"), QuerySessionControl.CurrentBatchAt(closed, closed.Length));
             Assert.Null(QuerySessionControl.CurrentBatchAt(closed + nl, closed.Length + nl.Length));
         });
     }

@@ -30,6 +30,14 @@ internal static class DetachedWindowHelper
 		}
 	}
 
+	/// <summary>Activates a window, out of the taskbar if it is minimized.</summary>
+	public static void BringForward(Window window)
+	{
+		if (window.WindowState == WindowState.Minimized)
+			window.WindowState = WindowState.Normal;
+		window.Activate();
+	}
+
 	/// <summary>
 	/// Creates and shows a detached window for the given content.
 	/// </summary>

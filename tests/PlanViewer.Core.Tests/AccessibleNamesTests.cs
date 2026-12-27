@@ -126,7 +126,7 @@ public class AccessibleNamesTests
                 Check(window, "a confirmation", () => _ = ConfirmationDialog.ShowAsync(window, "Title", "Message"));
                 Check(window, "Unsaved Changes", () => _ = UnsavedChangesDialog.ShowAsync(window, "a tab"));
                 Check(settings, "Unsaved Changes in Settings", () => Invoke(settings, "ShowDiscardDialog"));
-                Check(window, "an error", () => Invoke(window, "ShowError", "Message"));
+                Check(window, "an error", () => Invoke(window, "ShowError", "Message", null!));
                 Check(window, "a file error", () => Invoke(window, "ShowFileError", "Title", "Headline", "Detail", null!));
                 Check(window, "Advice", () => AdviceWindowHelper.Show(window, "Human Advice", "text"));
 

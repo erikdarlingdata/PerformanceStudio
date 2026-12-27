@@ -284,6 +284,113 @@ public class ReopenChangedFileTests
         });
     }
 
+    /// <summary>
+    /// A file whose window is minimized comes back on screen, and a message about the file opens
+    /// over that window.
+    /// </summary>
+    [Theory]
+    [InlineData(".sql")]
+    [InlineData(".sqlplan")]
+    public void AMinimizedDetachedFileReopenedIsRestored(string extension)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var path = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName() + extension);
+            MainWindow? window = null;
+            Window? detached = null;
+            try
+            {
+                var isPlan = extension == ".sqlplan";
+                if (isPlan)
+                    File.Copy(Path.Combine("Plans", "convert_implicit_plan.sqlplan"), path);
+                else
+                    File.WriteAllText(path, "SELECT 1;");
+                window = new MainWindow();
+                window.Show();
+                window.OpenFileByExtension(path);
+                detached = window.DetachTabToWindow((TabItem)window.MainTabControl.SelectedItem!)!;
+                Dispatcher.UIThread.RunJobs();
+                detached.WindowState = WindowState.Minimized;
+
+                window.OpenFileByExtension(path);
+                Assert.Equal(WindowState.Normal, detached.WindowState);
+
+                if (isPlan)
+                {
+                    foreach (var bad in new[] { "not xml", "<a />" })
+                    {
+                        File.WriteAllText(path, bad);
+                        window.OpenFileByExtension(path);
+                        Dispatcher.UIThread.RunJobs();
+                        Assert.Empty(window.OwnedWindows);
+                        Assert.Single(detached.OwnedWindows).Close();
+                        Dispatcher.UIThread.RunJobs();
+                    }
+                }
+            }
+            finally
+            {
+                foreach (var message in (window?.OwnedWindows ?? []).Concat(detached?.OwnedWindows ?? []).ToList())
+                    message.Close();
+                detached?.Close();
+                window?.Close();
+                Dispatcher.UIThread.RunJobs();
+                File.Delete(path);
+            }
+        });
+    }
+
+    /// <summary>#1056: a plan in a window of its own is reloaded there, with no second copy.</summary>
+    [Fact]
+    public void ADetachedPlanReopenedAfterItChangedIsReloadedInItsOwnWindow()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var path = Path.Combine(Path.GetTempPath(), $"{Path.GetRandomFileName()}.sqlplan");
+            MainWindow? window = null;
+            Window? detached = null;
+            try
+            {
+                File.Copy(Path.Combine("Plans", "convert_implicit_plan.sqlplan"), path);
+                window = new MainWindow();
+                window.Show();
+                window.LoadPlanFile(path);
+                var tab = (TabItem)window.MainTabControl.SelectedItem!;
+                var viewer = ((DockPanel)tab.Content!).Children.OfType<PlanViewerControl>().Single();
+                detached = window.DetachTabToWindow(tab)!;
+                Dispatcher.UIThread.RunJobs();
+                detached.WindowState = WindowState.Minimized;
+                var tabs = window.MainTabControl.Items.Count;
+                var loaded = viewer.CurrentPlan;
+
+                window.LoadPlanFile(path);
+                Assert.Equal(tabs, window.MainTabControl.Items.Count);
+                Assert.Same(loaded, viewer.CurrentPlan);
+                Assert.Equal(WindowState.Normal, detached.WindowState);
+
+                File.Copy(Path.Combine("Plans", "eager_table_spool_plan.sqlplan"), path, overwrite: true);
+                var activated = false;
+                detached.Activated += (_, _) => activated = true;
+                window.Activate();
+                Dispatcher.UIThread.RunJobs();
+                activated = false;
+                window.LoadPlanFile(path);
+                Dispatcher.UIThread.RunJobs();
+
+                Assert.Equal(tabs, window.MainTabControl.Items.Count);
+                Assert.NotSame(loaded, viewer.CurrentPlan);
+                Assert.True(activated, "the plan's window was not brought forward");
+            }
+            finally
+            {
+                detached?.Close();
+                window?.Close();
+                Dispatcher.UIThread.RunJobs();
+                File.Delete(path);
+            }
+        });
+    }
+
     /// <summary>A shown window with one query file open, put away again however the test ends.</summary>
     private static void WithQuery(string text, Action<MainWindow, TabItem, QuerySessionControl, string> body)
     {

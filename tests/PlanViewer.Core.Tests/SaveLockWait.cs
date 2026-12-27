@@ -19,6 +19,21 @@ internal sealed class SaveLockWait : IDisposable
 
     public void Dispose() => SettingsFileStore.LockWait = _was;
 
+    /// <summary>Runs <paramref name="save"/> with a folder where the lock file goes.</summary>
+    public static void WhereNoneCanBeHad(string lockPath, Action save)
+    {
+        File.Delete(lockPath);
+        var folder = Directory.CreateDirectory(lockPath);
+        try
+        {
+            save();
+        }
+        finally
+        {
+            folder.Delete();
+        }
+    }
+
     /// <summary>
     /// Plays another copy that saves: it takes the lock and reads, <paramref name="save"/> starts
     /// on a thread and has to wait, then the other copy writes what it read with its change and

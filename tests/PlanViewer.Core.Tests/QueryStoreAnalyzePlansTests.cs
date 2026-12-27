@@ -29,7 +29,7 @@ public class QueryStoreAnalyzePlansTests
 
     private static Task<int> Analyze(List<QueryStorePlan> plans, DirectoryInfo directory, StringWriter log) =>
         QueryStoreCommand.AnalyzePlansAsync(
-            plans, "TestDb", "cpu", hoursBack: 24, directory.FullName, outputFormat: "both",
+            plans, "TestServer", "TestDb", "cpu", hoursBack: 24, directory.FullName, outputFormat: "both",
             compact: false, warningsOnly: false, AnalyzerConfig.Default, serverMetadata: null, log);
 
     [Fact]

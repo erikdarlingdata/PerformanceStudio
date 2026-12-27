@@ -84,7 +84,7 @@ Plan B: compile_memory_exceeded_plan.sqlplan
 Plan A and Plan B are effectively the same overall (estimated cost)
 
 --- Statement 1 ---
-SELECT @job_name = name,             @owner_sid = owner_sid      FROM msdb.dbo.sysjobs_view      WHERE (job_id = '846EFE14-2AEE-4A65-9EE0-213187F82250')
+SELECT @job_name = name,             @owner_sid = owner_sid      FROM msdb.dbo.sysjobs_view      WHERE (job_id = CAST('846EFE14-2AEE-4A65-9EE0-213187F82250' AS uniqueidentifier))
 
   Estimated cost:     0.0066 -> 0.0066  (no change)
   Estimated rows:     2 -> 2  (no change)
@@ -533,7 +533,7 @@ Plan B: key_lookup_plan.sqlplan
 Plan A and Plan B are effectively the same overall
 
 --- Statement 1 ---
-SELECT [u].* FROM [dbo].[Users] [u] WHERE [u].[Reputation]=942 AND [u].[DisplayName]=N'Eggs McLaren'
+SELECT [u].* FROM [dbo].[Users] [u] WHERE [u].[Reputation]=CAST(942 AS smallint) AND [u].[DisplayName]=N'Eggs McLaren'
 
   Estimated cost:     0.341 -> 0.341  (no change)
   Estimated rows:     1 -> 1  (no change)
@@ -615,7 +615,7 @@ Plan B: local_variable_plan.sqlplan
 Plan A and Plan B are effectively the same overall
 
 --- Statement 1 ---
-SELECT COUNT(*) FROM dbo.Posts WHERE CreationDate >= '2013-01-01 00:00:00.000'
+SELECT COUNT(*) FROM dbo.Posts WHERE CreationDate >= CAST('2013-01-01T00:00:00.000' AS datetime)
 
   Estimated cost:     3,097.47 -> 3,097.47  (no change)
   Estimated rows:     1 -> 1  (no change)
@@ -776,7 +776,7 @@ Plan B: multi_index_delete_plan.sqlplan
 Plan A and Plan B are effectively the same overall
 
 --- Statement 1 ---
-DELETE [dbo].[Users]  WHERE [Id]=22656
+DELETE [dbo].[Users]  WHERE [Id]=CAST(22656 AS smallint)
 
   Estimated cost:     0.0633 -> 0.0633  (no change)
   Estimated rows:     1 -> 1  (no change)
@@ -808,7 +808,7 @@ Plan B: multi_index_update_plan.sqlplan
 Plan A and Plan B are effectively the same overall
 
 --- Statement 1 ---
-UPDATE [dbo].[Users] set [Age] = 138  WHERE [Id]=22656
+UPDATE [dbo].[Users] set [Age] = 138  WHERE [Id]=CAST(22656 AS smallint)
 
   Estimated cost:     0.0633 -> 0.0633  (no change)
   Estimated rows:     1 -> 1  (no change)
@@ -826,7 +826,7 @@ Plan B: non_sargable_compound_predicate_plan.sqlplan
 Plan A and Plan B are effectively the same overall
 
 --- Statement 1 ---
-SELECT COUNT(*) FROM [dbo].[T] [t] WHERE [t].[A]=52 AND [t].[B]=CONVERT([tinyint],2)
+SELECT COUNT(*) FROM [dbo].[T] [t] WHERE [t].[A]=CAST(52 AS tinyint) AND [t].[B]=CONVERT([tinyint],2)
 
   Estimated cost:     0.0033 -> 0.0033  (no change)
   Estimated rows:     1 -> 1  (no change)
@@ -1680,7 +1680,7 @@ Note: Plan B is an estimated plan. Runtime metrics only available for the actual
 --- Statement 1 ---
 The statements differ and were paired by their position.
 Plan A: SELECT [u].* FROM [dbo].[Users] [u] WHERE [u].[DisplayName]=case when getdate()<'20270101' then N'Jon Skeet' else 'Fluffy Jim' end
-Plan B: SELECT @job_name = name,             @owner_sid = owner_sid      FROM msdb.dbo.sysjobs_view      WHERE (job_id = '846EFE14-2AEE-4A65-9EE0-213187F82250')
+Plan B: SELECT @job_name = name,             @owner_sid = owner_sid      FROM msdb.dbo.sysjobs_view      WHERE (job_id = CAST('846EFE14-2AEE-4A65-9EE0-213187F82250' AS uniqueidentifier))
 
   Estimated cost:     66.6425 -> 0.0066  (99.9% cheaper)
   Estimated rows:     7 -> 2  (71.4% fewer)
@@ -1710,7 +1710,7 @@ Plan B is more than 9,999% costlier across the 1 statement paired by position (e
 
 --- Statement 1 ---
 The statements differ and were paired by their position.
-Plan A: SELECT @job_name = name,             @owner_sid = owner_sid      FROM msdb.dbo.sysjobs_view      WHERE (job_id = '846EFE14-2AEE-4A65-9EE0-213187F82250')
+Plan A: SELECT @job_name = name,             @owner_sid = owner_sid      FROM msdb.dbo.sysjobs_view      WHERE (job_id = CAST('846EFE14-2AEE-4A65-9EE0-213187F82250' AS uniqueidentifier))
 Plan B: select * from dbo . Orders where @0 = year ( OrderDate )
 
   Estimated cost:     0.0066 -> 5  (more than 9,999% costlier)
@@ -2254,7 +2254,7 @@ Plan B is faster across the 1 statement paired by position
 --- Statement 1 ---
 The statements differ and were paired by their position.
 Plan A: SELECT o.Id, t.Id FROM dbo.O AS o JOIN dbo.T AS t ON t.A = o.X OR t.A = 5
-Plan B: SELECT [u].* FROM [dbo].[Users] [u] WHERE [u].[Reputation]=942 AND [u].[DisplayName]=N'Eggs McLaren'
+Plan B: SELECT [u].* FROM [dbo].[Users] [u] WHERE [u].[Reputation]=CAST(942 AS smallint) AND [u].[DisplayName]=N'Eggs McLaren'
 
   Estimated cost:     0.0464 -> 0.341  (634% costlier)
   Estimated rows:     1,000 -> 1  (99.9% fewer)
@@ -2276,7 +2276,7 @@ Plan B is slower across the 1 statement paired by position
 
 --- Statement 1 ---
 The statements differ and were paired by their position.
-Plan A: SELECT [u].* FROM [dbo].[Users] [u] WHERE [u].[Reputation]=942 AND [u].[DisplayName]=N'Eggs McLaren'
+Plan A: SELECT [u].* FROM [dbo].[Users] [u] WHERE [u].[Reputation]=CAST(942 AS smallint) AND [u].[DisplayName]=N'Eggs McLaren'
 Plan B: SELECT p.Id, b.Id     FROM dbo.Posts AS p     CROSS APPLY (         SELECT TOP (1) b.Id         FROM dbo.Badges AS b         WHERE b.UserId = p.OwnerUserId         ORDER BY b.Date DESC     ) AS b     WHERE p.PostTypeId = 1     OPTION (MAXDOP 1)
 
   Estimated cost:     0.341 -> 17,697.2  (more than 9,999% costlier)
@@ -2346,7 +2346,7 @@ Plan B is 208% slower across the 1 statement paired by position
 --- Statement 1 ---
 The statements differ and were paired by their position.
 Plan A: SELECT      u.*  FROM dbo.Users AS u  WHERE u.DisplayName LIKE N'%zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzZZZ'
-Plan B: SELECT COUNT(*) FROM dbo.Posts WHERE CreationDate >= '2013-01-01 00:00:00.000'
+Plan B: SELECT COUNT(*) FROM dbo.Posts WHERE CreationDate >= CAST('2013-01-01T00:00:00.000' AS datetime)
 
   Estimated cost:     66.8966 -> 3,097.47  (4,530% costlier)
   Estimated rows:     103 -> 1  (99.0% fewer)
@@ -2380,7 +2380,7 @@ Plan B is 6,023% slower across the 1 statement paired by position
 
 --- Statement 1 ---
 The statements differ and were paired by their position.
-Plan A: SELECT COUNT(*) FROM dbo.Posts WHERE CreationDate >= '2013-01-01 00:00:00.000'
+Plan A: SELECT COUNT(*) FROM dbo.Posts WHERE CreationDate >= CAST('2013-01-01T00:00:00.000' AS datetime)
 Plan B: SELECT TOP (100) p.Id, v.Id FROM dbo.Posts AS p INNER MERGE JOIN dbo.Votes AS v     ON p.PostTypeId = v.VoteTypeId OPTION (MAXDOP 1)
 
   Estimated cost:     3,097.47 -> 12,414,800  (more than 9,999% costlier)
@@ -2528,7 +2528,7 @@ SELECT TOP (1)      c.Id  FROM dbo.Posts AS p  JOIN dbo.Comments AS c    ON p.Ow
   (no comparison available)
 
 --- Statement 2 (only in Plan B) ---
-DELETE [dbo].[Users]  WHERE [Id]=22656
+DELETE [dbo].[Users]  WHERE [Id]=CAST(22656 AS smallint)
   (no comparison available)
 
 
@@ -2538,7 +2538,7 @@ Plan A: multi_index_delete_plan.sqlplan
 Plan B: multi_index_insert_plan.sqlplan
 
 --- Statement 1 (only in Plan A) ---
-DELETE [dbo].[Users]  WHERE [Id]=22656
+DELETE [dbo].[Users]  WHERE [Id]=CAST(22656 AS smallint)
   (no comparison available)
 
 --- Statement 2 (only in Plan B) ---
@@ -2556,7 +2556,7 @@ INSERT INTO [dbo].[Users]([AboutMe],[Age],[CreationDate],[DisplayName],[DownVote
   (no comparison available)
 
 --- Statement 2 (only in Plan B) ---
-UPDATE [dbo].[Users] set [Age] = 138  WHERE [Id]=22656
+UPDATE [dbo].[Users] set [Age] = 138  WHERE [Id]=CAST(22656 AS smallint)
   (no comparison available)
 
 
@@ -2566,11 +2566,11 @@ Plan A: multi_index_update_plan.sqlplan
 Plan B: non_sargable_compound_predicate_plan.sqlplan
 
 --- Statement 1 (only in Plan A) ---
-UPDATE [dbo].[Users] set [Age] = 138  WHERE [Id]=22656
+UPDATE [dbo].[Users] set [Age] = 138  WHERE [Id]=CAST(22656 AS smallint)
   (no comparison available)
 
 --- Statement 2 (only in Plan B) ---
-SELECT COUNT(*) FROM [dbo].[T] [t] WHERE [t].[A]=52 AND [t].[B]=CONVERT([tinyint],2)
+SELECT COUNT(*) FROM [dbo].[T] [t] WHERE [t].[A]=CAST(52 AS tinyint) AND [t].[B]=CONVERT([tinyint],2)
   (no comparison available)
 
 
@@ -2583,7 +2583,7 @@ Plan B is 8,962% slower across the 1 statement paired by position
 
 --- Statement 1 ---
 The statements differ and were paired by their position.
-Plan A: SELECT COUNT(*) FROM [dbo].[T] [t] WHERE [t].[A]=52 AND [t].[B]=CONVERT([tinyint],2)
+Plan A: SELECT COUNT(*) FROM [dbo].[T] [t] WHERE [t].[A]=CAST(52 AS tinyint) AND [t].[B]=CONVERT([tinyint],2)
 Plan B: SELECT COUNT(*) FROM dbo.Posts WHERE YEAR(CreationDate) = 2013
 
   Estimated cost:     0.0033 -> 3,097.52  (more than 9,999% costlier)

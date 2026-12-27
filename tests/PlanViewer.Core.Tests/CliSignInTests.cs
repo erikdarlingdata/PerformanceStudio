@@ -81,14 +81,36 @@ public sealed class CliSignInTests
         }
     }
 
-    [Theory]
-    [InlineData(null)]
-    [InlineData("sql")]
-    public void ASignInThatNeedsAStoredCredential_IsRefusedWhereThereIsNoStore(string? auth)
+    [Fact]
+    public void AuthSqlWithNoLogin_IsRefusedWhereThereIsNoStore()
     {
-        var ex = Assert.Throws<InvalidOperationException>(() => Build(auth, null, null, null));
+        var ex = Assert.Throws<InvalidOperationException>(() => Build("sql", null, null, null));
 
         Assert.Equal("No credentials provided. " + CredentialCommand.NoStoreMessage, ex.Message);
+    }
+
+    [Fact]
+    public void WithoutAuthOrLogin_WindowsAuthenticationIsUsedWhereThereIsNoStore()
+    {
+        var built = new SqlConnectionStringBuilder(Build(null, null, null, null));
+
+        Assert.True(built.IntegratedSecurity);
+        Assert.Equal("", built.UserID);
+    }
+
+    [Theory]
+    [InlineData(null, null, false, true)]
+    [InlineData(null, null, true, false)]
+    [InlineData(null, "u", false, false)]
+    [InlineData("windows", null, false, false)]
+    public void TheFallbackToWindowsIsSaidOnlyWhereNothingChoseIt(string? auth, string? login, bool hasStore, bool said)
+    {
+        var note = CliConnectionResolver.WindowsFallbackNote(
+            auth, login, hasStore ? new InMemoryCredentialService() : null);
+
+        Assert.Equal(said, note is not null);
+        if (said)
+            Assert.Contains("--login", note);
     }
 
     [Fact]

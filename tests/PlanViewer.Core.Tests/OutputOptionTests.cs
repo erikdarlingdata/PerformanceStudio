@@ -236,7 +236,7 @@ public class OutputOptionTests
             };
 
             var failed = await QueryStoreCommand.AnalyzePlansAsync(
-                plans, "TestDb", "cpu", hoursBack: 24, directory.FullName, outputFormat: "bogus",
+                plans, "TestServer", "TestDb", "cpu", hoursBack: 24, directory.FullName, outputFormat: "bogus",
                 compact: false, warningsOnly: false, AnalyzerConfig.Default, serverMetadata: null, new StringWriter());
 
             Assert.Equal(2, failed);

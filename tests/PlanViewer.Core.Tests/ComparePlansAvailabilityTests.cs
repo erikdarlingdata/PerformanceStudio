@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using PlanViewer.App;
 using PlanViewer.App.Controls;
@@ -312,6 +313,92 @@ public class ComparePlansAvailabilityTests
                 button.IsEnabled, "one of the pair was closed, so there is nothing left to pick"));
         });
     }
+
+    /// <summary>A plan that did not load is not compared, so a reload of its file can make or
+    /// break the pair with no tab opened or closed (#1056).</summary>
+    [Fact]
+    public void AReloadThatFixesOrBreaksAPlanIsNoticed()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var file = Path.Combine(Path.GetTempPath(), $"reload-{System.Guid.NewGuid():N}.sqlplan");
+            try
+            {
+                File.WriteAllText(file, NoStatements);
+                var window = new MainWindow();
+                window.LoadPlanFile(file);
+                window.LoadPlanFile(PlanPath("key_lookup_plan.sqlplan"));
+                var session = NewSession(window);
+                Assert.Single(window.CollectAllPlanTabs());
+                Assert.All(PlanTabCompareButtons(window), button => Assert.False(button.IsEnabled));
+
+                File.WriteAllText(file, PlanXml("row_goal_plan.sqlplan"));
+                window.LoadPlanFile(file);
+
+                Assert.Equal(2, PlanTabCompareButtons(window).Count());
+                Assert.All(PlanTabCompareButtons(window), button => Assert.True(button.IsEnabled));
+                Assert.True(CompareButton(session).IsEnabled);
+
+                File.WriteAllText(file, NoStatements);
+                window.LoadPlanFile(file);
+
+                Assert.All(PlanTabCompareButtons(window), button => Assert.False(button.IsEnabled));
+                Assert.False(CompareButton(session).IsEnabled);
+            }
+            finally
+            {
+                File.Delete(file);
+            }
+        });
+    }
+
+    /// <summary>A plan file with nothing to show says why, and its advice buttons do too (#1056).</summary>
+    [Theory]
+    [InlineData("Human Advice")]
+    [InlineData("Robot Advice")]
+    public void APlanFileThatDidNotLoadGivesItsReasonAndNoAdvice(string advice)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var file = Path.Combine(Path.GetTempPath(), $"advice-{System.Guid.NewGuid():N}.sqlplan");
+            var window = new MainWindow();
+            try
+            {
+                File.WriteAllText(file, NoStatements);
+                window.Show();
+                window.LoadPlanFile(file);
+                Dispatcher.UIThread.RunJobs();
+
+                var content = (DockPanel)((TabItem)window.FindControl<TabControl>("MainTabControl")!.SelectedItem!).Content!;
+                var viewer = content.Children.OfType<PlanViewerControl>().Single();
+                Assert.NotNull(viewer.LastLoadError);
+                var reason = viewer.FindControl<TextBlock>("EmptyStateError")!;
+                Assert.True(reason.IsVisible);
+                Assert.Equal(viewer.LastLoadError, reason.Text);
+
+                content.GetLogicalDescendants().OfType<Button>()
+                    .First(b => b.Content is Control inner
+                        && inner.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == advice))
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+
+                var message = Assert.Single(window.OwnedWindows);
+                Assert.NotEqual(advice, message.Title);
+                Assert.Contains(message.GetLogicalDescendants().OfType<TextBlock>(),
+                    t => t.Text?.Contains("could not be loaded") == true);
+                message.Close();
+            }
+            finally
+            {
+                window.Close();
+                Dispatcher.UIThread.RunJobs();
+                File.Delete(file);
+            }
+        });
+    }
+
+    private const string NoStatements =
+        "<ShowPlanXML xmlns=\"http://schemas.microsoft.com/sqlserver/2004/07/showplan\" Version=\"1.5\" Build=\"16.0\"><BatchSequence /></ShowPlanXML>";
 
     /// <summary>
     /// Closes the window's first plan tab through its own close button, the way a user does.
