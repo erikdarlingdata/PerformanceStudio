@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Text.RegularExpressions;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
@@ -27,8 +26,8 @@ public partial class PlanViewerControl : UserControl
 
         /* A variable that OPTIMIZE FOR gives UNKNOWN has no compiled value for that reason. The list form names the
            variables, and OPTIMIZE FOR UNKNOWN covers every one. */
-        var namedUnknown = ParameterSubstitution.OptimizeForUnknownNames(statement.StatementText);
-        var allUnknown = HasOptimizeForUnknownHint(statement.StatementText);
+        var namedUnknown = PlanAnalyzer.OptimizeForUnknownVariables(statement);
+        var allUnknown = PlanAnalyzer.HasStatementWideOptimizeForUnknown(statement);
         bool GivenUnknown(string name) => allUnknown || namedUnknown.Contains(name, StringComparer.OrdinalIgnoreCase);
 
         if (parameters.Count == 0)
@@ -44,12 +43,22 @@ public partial class PlanViewerControl : UserControl
             {
                 if (givenUnknown.Count > 0)
                     AddOptimizeForUnknownNote(allUnknown, givenUnknown);
-                if (unexplained.Count > 0)
+                var kindOf = PlanAnalyzer.VariableKinds(statement);
+                var certain = unexplained.Where(n => kindOf(n) == PlanAnalyzer.VariableKind.LocalVariable).ToList();
+                var notKnown = unexplained.Except(certain).ToList();
+                if (certain.Count > 0)
                 {
                     AddParameterAnnotation(
-                        PlanAnalyzer.ParameterSniffingTurnedOffBy(statement) is { } sniffingOff
-                            ? $"{sniffingOff} turns parameter sniffing off, so the plan has no values for these parameters or local variables: {string.Join(", ", unexplained)}"
-                            : $"Local variables detected ({string.Join(", ", unexplained)}): values not captured in plan XML",
+                        $"Local variables detected ({string.Join(", ", certain)}): values not captured in plan XML",
+                        "WarningBrush");
+                }
+                if (notKnown.Count > 0)
+                {
+                    var why = PlanAnalyzer.ParameterSniffingTurnedOffBy(statement) is { } sniffingOff
+                        ? $"{sniffingOff} turns parameter sniffing off, so the plan has"
+                        : "The plan has";
+                    AddParameterAnnotation(
+                        $"{why} no values for these parameters or local variables: {string.Join(", ", notKnown)}",
                         "WarningBrush");
                 }
             }
@@ -168,8 +177,10 @@ public partial class PlanViewerControl : UserControl
             // RECOMPILE is named only when the statement carries it. Compiled values are also absent
             // when the plan was captured without them, and the card says so rather than naming a
             // hint the statement does not have.
-            var hasRecompile = PlanAnalyzer.MaskCommentsAndLiterals(statement.StatementText) // #579
-                .Contains("RECOMPILE", StringComparison.OrdinalIgnoreCase);
+            var hasRecompile = PlanAnalyzer.HasRecompile(statement);
+            var kindOf = PlanAnalyzer.VariableKinds(statement);
+            var unexplained = parameters.Select(p => p.Name).Where(n => !GivenUnknown(n)).ToList();
+            var locals = unexplained.Where(n => kindOf(n) == PlanAnalyzer.VariableKind.LocalVariable).ToList();
 
             if (allUnknown)
             {
@@ -180,6 +191,18 @@ public partial class PlanViewerControl : UserControl
                 AddParameterAnnotation(
                     "OPTION(RECOMPILE): parameter values embedded as literals, not sniffed",
                     "WarningBrush");
+            }
+            else if (locals.Count > 0)
+            {
+                // Every name is one, or the text's header or list declares the others.
+                AddParameterAnnotation(
+                    $"Local variables detected ({string.Join(", ", locals)}): never sniffed, so the plan has no compiled value for them",
+                    "WarningBrush");
+            }
+
+            if (allUnknown || hasRecompile || locals.Count == unexplained.Count)
+            {
+                // Said above.
             }
             else if (PlanAnalyzer.ParameterSniffingTurnedOffBy(statement) is { } sniffingOff)
             {
@@ -203,11 +226,6 @@ public partial class PlanViewerControl : UserControl
                 "WarningBrush");
         }
     }
-
-    // #579: the phrase inside a string literal or a comment is not a hint.
-    private static bool HasOptimizeForUnknownHint(string text) =>
-        text.Contains("OPTIMIZE", StringComparison.OrdinalIgnoreCase)
-        && Regex.IsMatch(PlanAnalyzer.MaskCommentsAndLiterals(text), @"OPTIMIZE\s+FOR\s+UNKNOWN", RegexOptions.IgnoreCase);
 
     /// <summary>Says which variables OPTIMIZE FOR gives UNKNOWN: <paramref name="named"/>, or with none named every one,
     /// when <paramref name="allUnknown"/> is set.</summary>
@@ -354,17 +372,18 @@ public partial class PlanViewerControl : UserControl
 
     /// <summary>The names a statement reads that its parameter list does not hold.</summary>
     /// <param name="All">Every one.</param>
-    /// <param name="LocalVariables">Those that no procedure or function header in the statement's text declares.</param>
+    /// <param name="LocalVariables">Those that nothing in the statement's text declares as a parameter.</param>
     private sealed record UnresolvedNames(List<string> All, List<string> LocalVariables);
 
     private static UnresolvedNames UnresolvedVariables(PlanStatement statement) =>
         UnresolvedByStatement.GetValue(statement, s =>
         {
             var all = FindUnresolvedVariables(s.StatementText, s.Parameters, s.RootNode);
-            // The first statement of a cached procedure plan carries the header, and its names are parameters.
+            // A cached plan's text can carry a header or a declaration list, and its names are parameters.
+            var kindOf = PlanAnalyzer.VariableKinds(s);
             return new UnresolvedNames(all, all.Count == 0
                 ? all
-                : all.Except(ExternalVariables.HeaderDeclaredNames(s.StatementText), StringComparer.OrdinalIgnoreCase).ToList());
+                : all.Where(n => kindOf(n) != PlanAnalyzer.VariableKind.Parameter).ToList());
         });
 
     private static List<string> FindUnresolvedVariables(string queryText, List<PlanParameter> parameters,

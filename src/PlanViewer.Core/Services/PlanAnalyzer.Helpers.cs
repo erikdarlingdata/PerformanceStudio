@@ -168,13 +168,13 @@ public static partial class PlanAnalyzer
 
     private static string? AssessEstimateHarm(PlanNode node, double ratio)
     {
-        // The node itself has a spill — bad estimate caused bad memory grant.
-        // An exchange spills from its own buffers, not from the memory grant.
-        if (node.Warnings.Any(w => IsSpillWarning(w) && !IsExchangeSpill(w, node)))
+        // The node itself has a spill — an underestimate caused a small memory grant.
+        // An exchange spills from its own buffers, not from the memory grant. A join's grant holds its
+        // build input, and the ratio is about the join's output.
+        if (ratio >= 10.0 && HasGrantSpill(node)
+            && !node.LogicalOp.Contains("Join", StringComparison.OrdinalIgnoreCase))
         {
-            return ratio >= 10.0
-                ? "The underestimate likely caused an insufficient memory grant, leading to a spill to TempDB."
-                : "The overestimate may have caused an excessive memory grant, wasting workspace memory.";
+            return "The underestimate likely caused an insufficient memory grant, leading to a spill to TempDB.";
         }
 
         // Root node: no parent to harm.
@@ -263,6 +263,10 @@ public static partial class PlanAnalyzer
     /// True when the node has a spill of any kind (see <see cref="IsSpillWarning"/>).
     /// </summary>
     internal static bool HasSpillWarning(PlanNode node) => node.Warnings.Any(IsSpillWarning);
+
+    /// <summary>True when the node spilled because its memory grant was too small, which an exchange never does.</summary>
+    internal static bool HasGrantSpill(PlanNode node) =>
+        node.Warnings.Any(w => IsSpillWarning(w) && !IsExchangeSpill(w, node));
 
     /// <summary>
     /// True when a spill warning is an exchange's spill. A bare SpillToTempDb on a Parallelism

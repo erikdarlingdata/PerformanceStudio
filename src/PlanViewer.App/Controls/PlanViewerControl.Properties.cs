@@ -603,7 +603,8 @@ public partial class PlanViewerControl : UserControl
             AddPropertyRow("Batch Mode On RowStore", s.BatchModeOnRowStoreUsed ? "True" : "False");
             if (s.SecurityPolicyApplied)
                 AddPropertyRow("Security Policy", "True");
-            AddPropertyRow("Parameterization Type", $"{s.StatementParameterizationType}");
+            if (s.StatementParameterizationType != null)
+                AddPropertyRow("Parameterization Type", $"{s.StatementParameterizationType}");
             if (!string.IsNullOrEmpty(s.QueryHash))
                 AddPropertyRow("Query Hash", s.QueryHash, isCode: true);
             if (!string.IsNullOrEmpty(s.QueryPlanHash))
@@ -612,7 +613,7 @@ public partial class PlanViewerControl : UserControl
                 AddPropertyRow("SQL Handle", s.StatementSqlHandle, isCode: true);
             if (s.DatabaseContextSettingsId != 0)
                 AddPropertyRow("DB Settings Id", $"{s.DatabaseContextSettingsId}");
-            if (s.ParentObjectId != 0)
+            if (s.ParentObjectId is not (null or 0))
                 AddPropertyRow("Parent Object Id", $"{s.ParentObjectId}");
 
             // Plan Guide

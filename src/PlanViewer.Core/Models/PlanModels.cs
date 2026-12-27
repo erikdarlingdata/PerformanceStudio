@@ -77,10 +77,12 @@ public class PlanStatement
     // Additional StmtSimple attributes
     public string? StatementOptmLevel { get; set; }
     public string? StatementOptmEarlyAbortReason { get; set; }
-    public int StatementParameterizationType { get; set; }
+    /// <summary>0 for a statement that was not parameterized. Null when the plan does not say.</summary>
+    public int? StatementParameterizationType { get; set; }
     public string? StatementSqlHandle { get; set; }
     public long DatabaseContextSettingsId { get; set; }
-    public int ParentObjectId { get; set; }
+    /// <summary>The module the statement belongs to, 0 for none. Null when the plan does not say.</summary>
+    public int? ParentObjectId { get; set; }
     public bool SecurityPolicyApplied { get; set; }
     public bool BatchModeOnRowStoreUsed { get; set; }
 

@@ -322,14 +322,13 @@ public static partial class PlanAnalyzer
         {
             var hinted = OptimizeForUnknownVariables(stmt);
             var unsnifffedParams = stmt.Parameters
-                .Where(p => string.IsNullOrEmpty(p.CompiledValue) && !hinted.Contains(p.Name))
+                .Where(p => string.IsNullOrEmpty(p.CompiledValue) && !hinted.Contains(p.Name, StringComparer.OrdinalIgnoreCase))
                 .ToList();
 
             if (unsnifffedParams.Count > 0)
             {
-                var code = MaskCommentsAndLiterals(stmt.StatementText); // #579
-                if (!code.Contains("RECOMPILE", StringComparison.OrdinalIgnoreCase))
-                    ReportUnsniffed(stmt, code, unsnifffedParams);
+                if (!HasRecompile(stmt))
+                    ReportUnsniffed(stmt, unsnifffedParams);
             }
         }
 
@@ -343,51 +342,48 @@ public static partial class PlanAnalyzer
     /// Rule 20's findings. The parameter list holds local variables and parameters alike, so a name is
     /// called a local variable only where the plan shows that it is one.
     /// </summary>
-    private static void ReportUnsniffed(PlanStatement stmt, string code, List<PlanParameter> unsniffed)
+    private static void ReportUnsniffed(PlanStatement stmt, List<PlanParameter> unsniffed)
     {
-        var header = ExternalVariables.HeaderDeclaredNames(stmt.StatementText);
-        var sniffingOff = ParameterSniffingTurnedOffBy(stmt);
-        var inModule = stmt.ParentObjectId != 0 || header.Count > 0;
+        var kindOf = VariableKinds(stmt);
+        var byKind = unsniffed.ToLookup(p => kindOf(p.Name), p => p.Name);
 
-        /* A compiled value shows that sniffing was on, unless OPTIMIZE FOR gave it. A batch that is not
-           a module and was not parameterized (type 0) has no parameters. */
-        var sniffingWasOn = stmt.Parameters.Any(p => !string.IsNullOrEmpty(p.CompiledValue))
-            && !Regex.IsMatch(code, @"OPTIMIZE\s+FOR", RegexOptions.IgnoreCase);
-        var allAreLocal = sniffingOff == null
-            && (sniffingWasOn || (!inModule && stmt.StatementParameterizationType == 0));
-
-        var locals = unsniffed
-            .Where(p => header.Count > 0 ? !header.Contains(p.Name, StringComparer.OrdinalIgnoreCase) : allAreLocal)
-            .ToList();
-        var others = unsniffed.Except(locals).ToList();
-
-        if (locals.Count > 0)
+        if (byKind.Contains(VariableKind.LocalVariable))
         {
-            var permanentFix = inModule
-                ? "For a permanent fix, pass the values as parameters to dynamic SQL with sp_executesql, or to a second stored procedure that runs this statement."
-                : "For a permanent fix, use dynamic SQL or a stored procedure to pass the values as parameters instead of local variables.";
+            var permanentFix = stmt.ParentObjectId is null or 0 && ParameterSubstitution.FindModuleHeader(stmt.StatementText) == null
+                ? "For a permanent fix, use dynamic SQL or a stored procedure to pass the values as parameters instead of local variables."
+                : "For a permanent fix, pass the values as parameters to dynamic SQL with sp_executesql, or to a second stored procedure that runs this statement.";
             stmt.PlanWarnings.Add(new PlanWarning
             {
                 RuleNumber = 20,
                 WarningType = "Local Variables",
-                Message = $"Local variables detected: {string.Join(", ", locals.Select(p => p.Name))}. SQL Server cannot sniff local variable values at compile time, so it uses average density estimates instead of your actual values. Test with OPTION (RECOMPILE) to see if the plan improves. {permanentFix}",
+                Message = $"Local variables detected: {string.Join(", ", byKind[VariableKind.LocalVariable])}. SQL Server cannot sniff local variable values at compile time, so it uses average density estimates instead of your actual values. Test with OPTION (RECOMPILE) to see if the plan improves. {permanentFix}",
                 Severity = PlanWarningSeverity.Warning
             });
         }
 
-        if (others.Count > 0)
+        AddUnsniffed(VariableKind.Parameter);
+        AddUnsniffed(VariableKind.NotKnown);
+
+        void AddUnsniffed(VariableKind kind)
         {
-            var names = string.Join(", ", others.Select(p => p.Name));
-            var message = (header.Count > 0, sniffingOff) switch
+            if (!byKind.Contains(kind))
+                return;
+
+            var names = string.Join(", ", byKind[kind]);
+            var sniffingOff = ParameterSniffingTurnedOffBy(stmt);
+            var whereToLook = string.IsNullOrEmpty(stmt.PlanGuideName)
+                ? "check the PARAMETER_SNIFFING setting of the database."
+                : $"check the hints of the plan guide {stmt.PlanGuideName} and the PARAMETER_SNIFFING setting of the database.";
+            var message = (kind, sniffingOff) switch
             {
-                (true, not null) =>
+                (VariableKind.Parameter, not null) =>
                     $"Parameters compiled without their values: {names}. {sniffingOff} turns parameter sniffing off, so the estimates come from average density. Test without it: the optimizer can then use the parameter values.",
-                (true, null) =>
-                    $"Parameters compiled without their values: {names}. Parameter sniffing was off, so the estimates come from average density. Check the PARAMETER_SNIFFING setting of the database and trace flag 4136. With sniffing on, the optimizer can use the parameter values.",
-                (false, not null) =>
+                (VariableKind.Parameter, null) =>
+                    $"Parameters compiled without their values: {names}. The estimates come from average density. The plan does not show why. To find what keeps the optimizer from using the values, {whereToLook}",
+                (_, not null) =>
                     $"Compiled without their values: {names}. {sniffingOff} turns parameter sniffing off, so the estimates come from average density. Test without it: the optimizer can then use the value of a parameter. The plan does not show whether one of these is a local variable, which is never sniffed. For a local variable, test with OPTION (RECOMPILE).",
                 _ =>
-                    $"Compiled without their values: {names}. The estimates come from average density. The plan does not show whether these are local variables, which are never sniffed, or parameters compiled with sniffing off. Test with OPTION (RECOMPILE) to see if the plan improves. For parameters, check the PARAMETER_SNIFFING setting of the database.",
+                    $"Compiled without their values: {names}. The estimates come from average density. The plan does not show whether these are local variables, which are never sniffed, or parameters. Test with OPTION (RECOMPILE) to see if the plan improves. For parameters, {whereToLook}",
             };
             stmt.PlanWarnings.Add(new PlanWarning
             {
@@ -399,17 +395,61 @@ public static partial class PlanAnalyzer
         }
     }
 
+    /// <summary>What a plan shows a name of a statement to be.</summary>
+    internal enum VariableKind { NotKnown, LocalVariable, Parameter }
+
+    /// <summary>
+    /// What each name that a statement uses with no compiled value is. Rule 20 and the plan viewer's
+    /// Parameters card both ask here.
+    /// </summary>
+    internal static Func<string, VariableKind> VariableKinds(PlanStatement stmt)
+    {
+        /* A compiled value shows that sniffing was on, unless OPTIMIZE FOR gave it. A plan guide can add
+           that hint, and the plan does not hold the guide's text. */
+        var sniffingWasOn = stmt.Parameters.Any(p => !string.IsNullOrEmpty(p.CompiledValue))
+            && string.IsNullOrEmpty(stmt.PlanGuideName)
+            && !HintTexts(stmt).Any(t => Regex.IsMatch(MaskCommentsAndLiterals(t), @"OPTIMIZE\s+FOR", RegexOptions.IgnoreCase));
+
+        // A module's header, or the list in front of a cached sp_executesql statement, names the parameters.
+        var text = stmt.StatementText;
+        List<string>? declared = null;
+        var isCut = false;
+        if (ParameterSubstitution.DeclarationListEnd(text) is var listEnd && listEnd != 0)
+        {
+            isCut = listEnd < 0;
+            declared = ParameterSubstitution.FindVariableNames(isCut ? text : text[..listEnd]).ToList();
+        }
+        else if (ParameterSubstitution.FindModuleHeader(text) is { } header)
+        {
+            isCut = header.End < 0;
+            declared = header.Names;
+        }
+
+        // A batch that is not a module and was not parameterized has no parameters.
+        var isPlainBatch = declared == null && stmt.ParentObjectId == 0 && stmt.StatementParameterizationType == 0;
+        var others = sniffingWasOn || isPlainBatch || (declared != null && !isCut)
+            ? VariableKind.LocalVariable
+            : VariableKind.NotKnown;
+
+        return name => declared?.Contains(name, StringComparer.OrdinalIgnoreCase) == true ? VariableKind.Parameter : others;
+    }
+
+    /// <summary>The texts that can hold a statement's hints: its own and the one Query Store adds.</summary>
+    private static IEnumerable<string> HintTexts(PlanStatement stmt) =>
+        new[] { stmt.StatementText, stmt.QueryStoreStatementHintText }.Where(t => !string.IsNullOrEmpty(t)).Select(t => t!);
+
+    /// <summary>Whether the statement's code (#579) or its Query Store hint says RECOMPILE.</summary>
+    internal static bool HasRecompile(PlanStatement stmt) =>
+        HintTexts(stmt).Any(t => MaskCommentsAndLiterals(t).Contains("RECOMPILE", StringComparison.OrdinalIgnoreCase));
+
     /// <summary>
     /// What the plan shows to have turned parameter sniffing off for the statement, as the subject of a
     /// sentence, or null. The PARAMETER_SNIFFING database option leaves no mark in a plan.
     /// </summary>
     internal static string? ParameterSniffingTurnedOffBy(PlanStatement stmt)
     {
-        foreach (var text in new[] { stmt.StatementText, stmt.QueryStoreStatementHintText })
+        foreach (var text in HintTexts(stmt))
         {
-            if (string.IsNullOrEmpty(text))
-                continue;
-
             // The mask blanks literals and keeps every position, so the hint names are read from the text.
             var code = MaskCommentsAndLiterals(text);
             foreach (Match hint in Regex.Matches(code, @"USE\s+HINT\s*\(([^)]*)\)", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking))
@@ -427,16 +467,15 @@ public static partial class PlanAnalyzer
     }
 
     /// <summary>
-    /// Rule 27's test: the OPTIMIZE FOR UNKNOWN hint in the statement's code, for every variable or
+    /// Rule 27's test: the OPTIMIZE FOR UNKNOWN hint in the statement's code or its Query Store hint, for every variable or
     /// for one named in a list, as in OPTIMIZE FOR (@p UNKNOWN) (#811).
     /// </summary>
     private static bool HasOptimizeForUnknown(PlanStatement stmt) =>
         HasStatementWideOptimizeForUnknown(stmt) || OptimizeForUnknownVariables(stmt).Count > 0;
 
     /* The masked text (#579) keeps the phrase inside a comment or a string literal from counting. */
-    private static bool HasStatementWideOptimizeForUnknown(PlanStatement stmt) =>
-        !string.IsNullOrEmpty(stmt.StatementText) &&
-        Regex.IsMatch(MaskCommentsAndLiterals(stmt.StatementText), @"OPTIMIZE\s+FOR\s+UNKNOWN", RegexOptions.IgnoreCase);
+    internal static bool HasStatementWideOptimizeForUnknown(PlanStatement stmt) =>
+        HintTexts(stmt).Any(t => Regex.IsMatch(MaskCommentsAndLiterals(t), @"OPTIMIZE\s+FOR\s+UNKNOWN", RegexOptions.IgnoreCase));
 
     /// <summary>Whether an OPTIMIZE FOR hint of the statement gives a variable UNKNOWN: every one, or
     /// those its list names.</summary>
@@ -445,25 +484,14 @@ public static partial class PlanAnalyzer
         if (HasStatementWideOptimizeForUnknown(stmt))
             return _ => true;
 
-        return OptimizeForUnknownVariables(stmt).Contains;
+        var names = OptimizeForUnknownVariables(stmt);
+        return name => names.Contains(name, StringComparer.OrdinalIgnoreCase);
     }
 
-    private static HashSet<string> OptimizeForUnknownVariables(PlanStatement stmt)
-    {
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (string.IsNullOrEmpty(stmt.StatementText))
-            return names;
-
-        foreach (Match list in Regex.Matches(MaskCommentsAndLiterals(stmt.StatementText),
-                     @"OPTIMIZE\s+FOR\s*\(([^)]*)\)", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking))
-        {
-            foreach (Match variable in Regex.Matches(list.Groups[1].Value,
-                         @"(@[\w@#$]+)\s+UNKNOWN\b", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking))
-                names.Add(variable.Groups[1].Value);
-        }
-
-        return names;
-    }
+    /// <summary>The variables that an OPTIMIZE FOR list gives UNKNOWN, in the order they are named.</summary>
+    internal static List<string> OptimizeForUnknownVariables(PlanStatement stmt) =>
+        HintTexts(stmt).SelectMany(ParameterSubstitution.OptimizeForUnknownNames)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
     private static void Rule27_OptimizeForUnknown(PlanStatement stmt, AnalyzerConfig cfg, ServerMetadata? serverMetadata)
     {

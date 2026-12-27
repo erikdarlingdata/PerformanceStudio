@@ -272,7 +272,7 @@ public static class BenefitScorer
 
     /// <summary>
     /// Rule 1: Filter Operator — benefit is child subtree elapsed / statement elapsed.
-    /// The filter discards rows late; eliminating it means the child subtree work was unnecessary.
+    /// The filter discards rows late, so the child subtree work for the rows it drops was unnecessary.
     /// </summary>
     private static void ScoreFilterWarning(PlanWarning warning, PlanNode node, PlanStatement stmt)
     {
@@ -281,7 +281,7 @@ public static class BenefitScorer
         if (node.HasActualStats && stmtMs > 0 && node.Children.Count > 0)
         {
             var childElapsed = node.Children.Max(PlanAnalyzer.GetEffectiveChildElapsedMs);
-            var benefit = (double)childElapsed / stmtMs * 100;
+            var benefit = (double)childElapsed / stmtMs * 100 * (PlanAnalyzer.FilterDroppedShare(node) ?? 1);
             warning.MaxBenefitPercent = Math.Round(Math.Min(100, benefit), 1);
         }
         else if (!node.HasActualStats && stmt.StatementSubTreeCost > 0 && node.Children.Count > 0
@@ -290,7 +290,7 @@ public static class BenefitScorer
             // Estimated plan fallback: child subtree cost / statement cost. A capped child's
             // subtree cost is the statement cost, not its own, so that figure is no benefit (#741).
             var childCost = node.Children.Sum(c => c.EstimatedTotalSubtreeCost);
-            var benefit = childCost / stmt.StatementSubTreeCost * 100;
+            var benefit = childCost / stmt.StatementSubTreeCost * 100 * (PlanAnalyzer.FilterDroppedShare(node) ?? 1);
             warning.MaxBenefitPercent = Math.Round(Math.Clamp(benefit, 0, 100), 1);
         }
     }
@@ -475,8 +475,8 @@ public static class BenefitScorer
     /// </summary>
     private static PlanNode? FindHarmedOperator(PlanNode node)
     {
-        // The node itself has a spill — it harmed itself
-        if (PlanAnalyzer.HasSpillWarning(node))
+        // The node itself has a spill — it harmed itself. An exchange's spill comes from its own buffers.
+        if (PlanAnalyzer.HasGrantSpill(node))
             return node;
 
         // Walk up through transparent operators

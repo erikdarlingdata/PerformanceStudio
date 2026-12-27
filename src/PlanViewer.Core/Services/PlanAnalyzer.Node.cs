@@ -99,9 +99,10 @@ public static partial class PlanAnalyzer
             {
                 var impact = QuantifyFilterImpact(node);
                 var predicate = Truncate(node.Predicate, 200);
+                var (rowsIn, rowsOut, withoutRowGoal) = EstimatedFilterRows(node);
                 var message = node.HasActualStats
                     ? "Filter operator discarding rows late in the plan."
-                    : string.Create(CultureInfo.InvariantCulture, $"Filter operator tests rows late in the plan. Estimated rows: {node.Children.Sum(c => c.EstimateRows):N0} in, {node.EstimateRows:N0} out.");
+                    : string.Create(CultureInfo.InvariantCulture, $"Filter operator tests rows late in the plan. Estimated rows{(withoutRowGoal ? " without the row goal" : "")}: {rowsIn:N0} in, {rowsOut:N0} out.");
                 if (!string.IsNullOrEmpty(impact))
                     message += $"\n{impact}";
                 message += $"\nPredicate: {predicate}";
@@ -118,22 +119,47 @@ public static partial class PlanAnalyzer
 
     }
 
+    /// <summary>The least share of its rows that an actual plan's Filter drops for rule 1 to report it.</summary>
+    private const double FilterMinDroppedShare = 0.1;
+
     /// <summary>
-    /// Whether the plan's counters let rule 1 say that a Filter discards rows late. The work below a
-    /// Filter that keeps ScanPredicateMaxSelectivity of its rows or more was mostly needed. An
-    /// estimated plan, or one with no counters below the Filter, has nothing to compare.
+    /// Whether rule 1 reports the Filter: it dropped FilterMinDroppedShare of its rows, or it is
+    /// estimated to drop some. With no counters below the Filter there is nothing to compare.
     /// </summary>
-    private static bool FilterDiscardsEnough(PlanNode filter)
+    private static bool FilterDiscardsEnough(PlanNode filter) =>
+        FilterDroppedShare(filter) is not { } dropped
+        || (filter.HasActualStats ? dropped >= FilterMinDroppedShare : dropped > 0);
+
+    /// <summary>
+    /// The share of its input rows that a Filter drops, 0 to 1, from the counters of an actual plan or the
+    /// estimates of any other. Null when an actual plan has no counters below the Filter.
+    /// </summary>
+    internal static double? FilterDroppedShare(PlanNode filter)
     {
-        if (!filter.HasActualStats)
-            return true;
+        double rowsIn, rowsOut;
+        if (filter.HasActualStats)
+        {
+            var inputs = filter.Children.Select(FindFirstNodeWithStats).ToList();
+            if (inputs.Contains(null))
+                return null;
+            (rowsIn, rowsOut) = (inputs.Sum(c => c!.ActualRows), filter.ActualRows);
+        }
+        else
+        {
+            (rowsIn, rowsOut, _) = EstimatedFilterRows(filter);
+        }
 
-        var inputs = filter.Children.Select(FindFirstNodeWithStats).ToList();
-        if (inputs.Contains(null))
-            return true;
-
-        return filter.ActualRows < inputs.Sum(c => c!.ActualRows) * ScanPredicateMaxSelectivity;
+        return rowsIn > 0 ? Math.Max(0, (rowsIn - rowsOut) / rowsIn) : 0;
     }
+
+    /// <summary>
+    /// A Filter's estimated rows in and out. A row goal can make the two alike, so the estimates without
+    /// it are used where every operator has one.
+    /// </summary>
+    private static (double In, double Out, bool WithoutRowGoal) EstimatedFilterRows(PlanNode filter) =>
+        filter.EstimateRowsWithoutRowGoal > 0 && filter.Children.All(c => c.EstimateRowsWithoutRowGoal > 0)
+            ? (filter.Children.Sum(c => c.EstimateRowsWithoutRowGoal), filter.EstimateRowsWithoutRowGoal, true)
+            : (filter.Children.Sum(c => c.EstimateRows), filter.EstimateRows, false);
 
     private static void Rule02_EagerIndexSpool(PlanNode node, PlanStatement stmt, AnalyzerConfig cfg)
     {
@@ -775,7 +801,8 @@ public static partial class PlanAnalyzer
         // Rebinds = cache misses (child re-executes), rewinds = cache hits (reuse cached result)
         // Exclude Lazy Index Spools: they cache by correlated parameter value (like a hash table)
         // so rebind/rewind counts are unreliable. See https://www.sql.kiwi/2025/02/lazy-index-spool/
-        if (!cfg.IsRuleDisabled(14) && node.LogicalOp == "Lazy Spool"
+        // A secondary spool reads the rows of another spool and has no child to run again.
+        if (!cfg.IsRuleDisabled(14) && node.LogicalOp == "Lazy Spool" && node.Children.Count > 0
             && !node.PhysicalOp.Contains("Index", StringComparison.OrdinalIgnoreCase))
         {
             var rebinds = node.HasActualStats ? (double)node.ActualRebinds : node.EstimateRebinds;

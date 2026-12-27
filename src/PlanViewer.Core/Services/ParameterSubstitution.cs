@@ -164,7 +164,57 @@ public static class ParameterSubstitution
         return new ParameterSubstitutionResult(CommentOutOptimizeFor(sb.ToString(), replaced), substitutions);
     }
 
-    private readonly record struct Token(int Start, int End, string Text);
+    private readonly record struct Token(int Start, int End, string Text)
+    {
+        public bool Is(string word) => Text.Equals(word, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// A procedure, function or trigger header at the start of a text: the @names it declares, and where the
+    /// statement behind it starts, or -1 when the text ends inside the header.
+    /// </summary>
+    internal sealed record ModuleHeader(bool IsProcedure, int End, List<string> Names);
+
+    /// <summary>
+    /// The header that <paramref name="text"/> opens with, as the first statement of a cached module plan does.
+    /// Null for any other text. The header ends at the AS after its parameters, for a function also at BEGIN or
+    /// RETURN.
+    /// </summary>
+    internal static ModuleHeader? FindModuleHeader(string text)
+    {
+        var tokens = Tokenize(text);
+        if (tokens.Count < 2 || !(tokens[0].Is("CREATE") || tokens[0].Is("ALTER")))
+            return null;
+
+        var kind = tokens[1].Is("OR") && tokens.Count > 3 ? tokens[3] : tokens[1];
+        var isProcedure = kind.Is("PROC") || kind.Is("PROCEDURE");
+        if (!isProcedure && !kind.Is("FUNCTION") && !kind.Is("TRIGGER"))
+            return null;
+
+        var names = new List<string>();
+        var depth = 0;
+        for (var t = 2; t < tokens.Count; t++)
+        {
+            if (tokens[t].Text.StartsWith('@'))
+                names.Add(tokens[t].Text);
+            else if (tokens[t].Text == "(")
+                depth++;
+            else if (tokens[t].Text == ")")
+                depth--;
+            else if (depth != 0)
+                continue;
+            else if (tokens[t].Is("BEGIN") || tokens[t].Is("RETURN"))
+                return new ModuleHeader(isProcedure, tokens[t].Start, names);
+            else if (tokens[t].Is("AS")
+                // Not "@a AS int" or "WITH EXECUTE AS OWNER".
+                && !tokens[t - 1].Text.StartsWith('@') && !tokens[t - 1].Is("EXECUTE") && !tokens[t - 1].Is("EXEC"))
+            {
+                return new ModuleHeader(isProcedure, tokens[t].End, names);
+            }
+        }
+
+        return new ModuleHeader(isProcedure, -1, names);
+    }
 
     /// <summary>
     /// One <c>OPTIMIZE FOR (…)</c> hint: the token index of <c>OPTIMIZE</c> and of the list's
