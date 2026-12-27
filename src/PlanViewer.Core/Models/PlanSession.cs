@@ -41,6 +41,10 @@ public sealed class PlanSession
     public string? RawPlanXml { get; init; }
     public string? DatabaseName { get; init; }
     public string? QueryText { get; init; }
+
+    /// <summary>What may be missing from <see cref="QueryText"/> when it was rebuilt from another plan's statements.</summary>
+    public string? QueryTextNote { get; init; }
+
     /// <summary>The server the plan came from, by name only, or null when unknown.</summary>
     public string? ConnectionInfo { get; init; }
 

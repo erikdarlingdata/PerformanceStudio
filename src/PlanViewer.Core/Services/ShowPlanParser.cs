@@ -330,16 +330,30 @@ public static partial class ShowPlanParser
             .Where(p => p.Name.Length > 0 && p.DataType.Length > 0)
             .ToList();
         var holdsBranches = statement.Name.LocalName == "StmtCond";
+        var text = statement.Attribute("StatementText")?.Value ?? "";
+        /* Only a database with Query Store writes the type. Without it, the names tell. */
+        var type = statement.Attribute("StatementParameterizationType")?.Value is { } written
+            ? (int)ParseDouble(written)
+            : parameters.Count > 0 && parameters.TrueForAll(p => HasServerMadeName(p.Name) && text.Contains(p.Name, StringComparison.Ordinal))
+                ? 2 : 0;
         return new PlanStatementText(
-            statement.Attribute("StatementText")?.Value ?? "",
-            int.TryParse(statement.Attribute("StatementCompId")?.Value, NumberStyles.None,
-                CultureInfo.InvariantCulture, out var id) ? id : 0,
+            text,
+            Number("StatementCompId"),
             holdsBranches || statement.Attribute("StatementType")?.Value.StartsWith("COND", StringComparison.Ordinal) == true,
             holdsBranches,
-            (int)ParseDouble(statement.Attribute("StatementParameterizationType")?.Value),
+            type,
             plans.Exists(p => p.Element(Ns + "QueryTimeStats") != null || p.Descendants(Ns + "RunTimeInformation").Any()),
-            parameters);
+            parameters,
+            Number("StatementId"),
+            statement.Attribute("ParentObjectId")?.Value);
+
+        int Number(string attribute) =>
+            int.TryParse(statement.Attribute(attribute)?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var id) ? id : 0;
     }
+
+    /// <summary>Whether a name is one that the server gives a literal it made a parameter of: @0, @1 and so on.</summary>
+    internal static bool HasServerMadeName(string name) =>
+        name.Length > 1 && name[0] == '@' && name.AsSpan(1).IndexOfAnyExceptInRange('0', '9') < 0;
 
     /* One statement still to read: its element, how deep it is, and the list it goes into. */
     private readonly record struct PendingStatement(XElement Element, int Depth, List<PlanStatement> Into);

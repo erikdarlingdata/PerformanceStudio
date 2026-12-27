@@ -540,6 +540,12 @@ public partial class PlanViewerControl : UserControl
     public string? QueryText => _queryText;
 
     /// <summary>
+    /// The text that a Run Repro sent for this plan, with its note and values, set before <see cref="LoadPlan"/>.
+    /// Null for a plan that came another way.
+    /// </summary>
+    internal PlanQueryText? RunText { get; set; }
+
+    /// <summary>
     /// Server metadata for advice generation and Plan Insights display.
     /// </summary>
     public ServerMetadata? Metadata
@@ -996,6 +1002,7 @@ public partial class PlanViewerControl : UserControl
             CapturedOnAzureSqlDatabase = fromServer ? () => CapturedOnAzureSqlDatabase : null,
             Plan = _currentPlan,
             QueryText = queryText,
+            QueryTextNote = RunText?.Note,
             DatabaseName = SourceDatabase,
             StatementCount = everyStatement.Count,
             HasActualStats = PlanStatements.HasActualStats(everyStatement.Select(e => e.Statement)),

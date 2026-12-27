@@ -40,7 +40,7 @@ public sealed record PlanQueryText(string Text, string? Problem, string? Note,
 
     private static PlanQueryText Read(ParsedPlan plan)
     {
-        var batches = new List<(StringBuilder Text, List<QueryParameter> Values)>();
+        var batches = new List<(StringBuilder Text, List<QueryParameter> Values, HashSet<string> Unrecorded)>();
         string? problem = null, note = null;
         PlanStatementText? before = null;
         var lastNumber = 0;
@@ -62,14 +62,15 @@ public sealed record PlanQueryText(string Text, string? Problem, string? Note,
             if (batches.Count > 0 && (afterCondition || continues))
                 EndStatement(batches[^1].Text, terminate: !afterCondition);
             else
-                batches.Add((new StringBuilder(), new List<QueryParameter>()));
+                batches.Add((new StringBuilder(), new List<QueryParameter>(), new HashSet<string>(StringComparer.OrdinalIgnoreCase)));
 
-            var (text, values) = batches[^1];
+            var (text, values, unrecorded) = batches[^1];
             for (var i = 0; i < pieces.Count; i++)
             {
                 if (i > 0)
                     text.Append(Environment.NewLine);
                 text.Append(WithOwnLiterals(pieces[i], values));
+                unrecorded.UnionWith(ReadWithoutValue(pieces[i]));
             }
 
             if (pieces.Any(p => p.Text.Length >= PlanStatement.TruncationLengthThreshold))
@@ -77,13 +78,19 @@ public sealed record PlanQueryText(string Text, string? Problem, string? Note,
             else if (pieces[^1].IsCondition || pieces.Any(p => p.IsCondition && !p.HoldsBranches))
                 problem ??= BrokenBlock;
 
-            if (MissesStatements(pieces[0], lastNumber))
+            if (MissesStatements(pieces[0], continues))
                 note ??= StatementsBefore;
 
             // The number of an auto-parameterized statement can be that of another batch with the same plan.
-            if (pieces[0].ParameterizationType != AutoParameterized)
+            if (!pieces[0].HasServerMadeParameters)
                 lastNumber = pieces[0].CompId;
-            before = only ?? new PlanStatementText("", 0, pieces[^1].IsCondition, false, 0, false, []);
+            before = only ?? new PlanStatementText("", 0, pieces[^1].IsCondition, false, 0, false, [], 0, null);
+        }
+
+        foreach (var (_, values, unrecorded) in batches)
+        {
+            foreach (var value in values)
+                value.StandsInForUnrecorded = unrecorded.Contains(value.Name);
         }
 
         var whole = string.Join($"{Environment.NewLine}GO{Environment.NewLine}", batches.Select(b => b.Text));
@@ -94,31 +101,51 @@ public sealed record PlanQueryText(string Text, string? Problem, string? Note,
         return new PlanQueryText(whole, problem, note, batches.ConvertAll<IReadOnlyList<QueryParameter>>(b => b.Values));
     }
 
-    /* StatementParameterizationType of a statement whose literals became @1, @2 and so on. */
-    private const int AutoParameterized = 2;
-
     /// <summary>
     /// Whether a statement ran in the same client batch as the one before it. An actual plan has a batch
-    /// for each statement that ran, and the statement's number goes up until the next client batch starts.
-    /// A statement of a loop comes back with a number that is not higher, and starts a batch here too.
+    /// for each statement that ran, and its StatementId goes up until the next client batch starts.
+    /// A statement of a loop comes back with a number that is not higher, and starts a batch here too. So
+    /// does one of another procedure, because its variables can have the same names.
     /// </summary>
     private static bool Continues(PlanStatementText? before, PlanStatementText statement, int lastNumber) =>
         before is { Text.Length: > 0 }
-        && (statement.ParameterizationType == AutoParameterized || statement.CompId > lastNumber);
+        && statement.StatementId > before.StatementId
+        && (before.Module == statement.Module || before.Module == null || statement.Module == null)
+        && (statement.HasServerMadeParameters || statement.CompId > lastNumber);
 
     /// <summary>
     /// Whether the plan can miss a statement in front of this one. An actual plan leaves out every statement
-    /// that has no plan, a plain IF among them, and only a gap in the numbers shows it. A batch that has
-    /// parameters counts its first statement as 2. A module's first statement carries the module's header.
+    /// that has no plan, a plain IF among them. Only the first statement of a client batch can show that nothing
+    /// is missing: a later one with the next number can also be from a procedure or an sp_executesql that the
+    /// batch calls, which counts on its own. A batch that has parameters counts its first statement as 2. A
+    /// module's first statement carries the module's header.
     /// </summary>
-    /// <param name="lastNumber">The number of the statement before it in its client batch, or 0 for none.</param>
-    internal static bool MissesStatements(PlanStatementText statement, int lastNumber)
+    /// <param name="continues">Whether the statement follows another one of its client batch.</param>
+    internal static bool MissesStatements(PlanStatementText statement, bool continues = false)
     {
-        if (statement.ParameterizationType == AutoParameterized && statement.Ran)
+        if (continues || statement.StatementId > 1 || (statement.HasServerMadeParameters && statement.Ran))
             return true;
 
-        var expected = lastNumber > 0 ? lastNumber + 1 : statement.ParameterizationType == 1 ? 2 : 1;
+        var expected = statement.ParameterizationType == 1 ? 2 : 1;
         return statement.CompId > expected && !ExternalVariables.OpensWithModuleHeader(statement.Text);
+    }
+
+    /// <summary>
+    /// The variables that a statement reads and that its plan has no value for, as with OPTION (RECOMPILE).
+    /// Only for one that ran: another plan holds every statement, so the text sets the variable itself.
+    /// </summary>
+    private static IEnumerable<string> ReadWithoutValue(PlanStatementText statement)
+    {
+        if (!statement.Ran)
+            return [];
+
+        var recorded = statement.Parameters
+            .Where(p => !string.IsNullOrEmpty(p.RuntimeValue) || !string.IsNullOrEmpty(p.CompiledValue))
+            .Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return ParameterSubstitution.FindVariableNames(statement.Text).TrueForAll(recorded.Contains)
+            ? []
+            : ParameterSubstitution.FindVariableNames(ExternalVariables.BlankAssignmentTargets(statement.Text))
+                .Where(name => !recorded.Contains(name));
     }
 
     /// <summary>
@@ -129,7 +156,7 @@ public sealed record PlanQueryText(string Text, string? Problem, string? Note,
     {
         var text = statement.Text;
         var parameters = statement.Parameters;
-        if (statement.ParameterizationType == AutoParameterized)
+        if (statement.HasServerMadeParameters)
         {
             var body = ParameterSubstitution.WithoutBlockWords(text);
             text = text[..^body.Length] + ParameterSubstitution.Apply(body, parameters).Text;

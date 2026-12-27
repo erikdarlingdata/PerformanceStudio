@@ -71,17 +71,10 @@ public static class ReproStatements
     /* Only a batch's first statement can show it. */
     private static bool MissesStatements(XElement statement)
     {
-        static XElement? OnlyStatement(XElement? batch) =>
-            batch?.Elements(Ns + "Statements").Elements().Take(2).ToList() is [var only] ? only : null;
-
         if (statement.Parent?.Parent is not { } batch || batch.Name != Ns + "Batch" || statement.ElementsBeforeSelf().Any())
             return false;
 
-        var text = ShowPlanParser.ToText(statement);
-        var before = batch.ElementsBeforeSelf(Ns + "Batch").LastOrDefault();
-        var last = OnlyStatement(batch) != null && OnlyStatement(before) is { } previous
-            ? ShowPlanParser.ToText(previous).CompId : 0;
-        return PlanQueryText.MissesStatements(text, last < text.CompId ? last : 0);
+        return PlanQueryText.MissesStatements(ShowPlanParser.ToText(statement));
     }
 
     /* Under a branch of an IF or WHILE. A statement of a procedure that the branch calls is too. */

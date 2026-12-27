@@ -44,11 +44,19 @@ public class ParsedPlan
 /// <param name="IsCondition">Whether it is the condition of an IF or WHILE.</param>
 /// <param name="HoldsBranches">Whether the plan ties the condition to the statements it controls. An actual plan does not.</param>
 /// <param name="ParameterizationType">StatementParameterizationType: 1 for the caller's own parameters, 2 for the ones that
-/// simple or forced parameterization made up for literals, 0 for none.</param>
+/// simple parameterization made up for literals, 3 for those of forced parameterization, 0 for none or not known.</param>
 /// <param name="Ran">Whether the plan holds what an execution recorded.</param>
 /// <param name="Parameters">The statement's own parameters and variables, not those of a module it calls.</param>
+/// <param name="StatementId">The statement's place among those of one request that have a plan. A GO batch or a call from the
+/// client starts at 1 again, a procedure or an sp_executesql inside a batch does not. 0 when the plan has none.</param>
+/// <param name="Module">The object id of the procedure or trigger that the statement is in, "0" for none, or null when
+/// the plan does not say, as in a database without Query Store.</param>
 public sealed record PlanStatementText(string Text, int CompId, bool IsCondition, bool HoldsBranches,
-    int ParameterizationType, bool Ran, IReadOnlyList<PlanParameter> Parameters);
+    int ParameterizationType, bool Ran, IReadOnlyList<PlanParameter> Parameters, int StatementId, string? Module)
+{
+    /// <summary>Whether the server made the parameters, @1 or @0 and so on, from the literals of the query.</summary>
+    public bool HasServerMadeParameters => ParameterizationType is 2 or 3;
+}
 
 public class PlanBatch
 {

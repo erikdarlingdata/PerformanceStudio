@@ -141,6 +141,10 @@ public static class ReproScriptBuilder
             warnings.Add($"Parameters with a different value in different statements (set to the first usable one): {string.Join(", ", differingValueNames)}. Check the values before executing.");
         }
 
+        var unrecordedNames = Names(s => s.UnrecordedNames);
+        if (unrecordedNames.Count > 0)
+            warnings.Add(NoRecordedValue(unrecordedNames));
+
         /* Check for local variables: query has parameter prefix but plan has no/few parameters */
         var trimmedQuery = queryText.Trim();
         if (trimmedQuery.StartsWith("(@", StringComparison.Ordinal) && parameters.Count == 0 && !string.IsNullOrEmpty(planXml))
@@ -220,6 +224,11 @@ public static class ReproScriptBuilder
             {
                 sb.AppendLine("/* Parameters unknown — plan XML not available */");
             }
+            else if (parameters.Count == 0 && batchValues != null
+                && ExtractParametersFromPlan(planXml).Exists(p => ShowPlanParser.HasServerMadeName(p.Name)))
+            {
+                sb.AppendLine("/* No parameters declared: the plan's values are in the query text as literals */");
+            }
             else if (parameters.Count == 0)
             {
                 sb.AppendLine("/* No parameter values found in the plan */");
@@ -251,7 +260,7 @@ public static class ReproScriptBuilder
     /// own on the same connection, and the query, wrapped in <c>sp_executesql</c> only when it
     /// needs a parameter from the plan and as typed otherwise (#829). The query keeps the line
     /// breaks of what is taken out of it, so the server's line numbers match the text. It must not be
-    /// sent when <see cref="ExecutionScripts.DifferingValueNames"/> has a name.
+    /// sent when <see cref="WhyNotToRun"/> gives a reason.
     /// </summary>
     internal static ExecutionScripts BuildExecutionScripts(
         string queryText,
@@ -270,18 +279,79 @@ public static class ReproScriptBuilder
             selection.Declared.Count > 0
                 ? BuildWrapper(selection.Query, selection.Declared)
                 : selection.Query,
-            selection.DifferingValueNames,
-            selection.Declared);
+            selection);
     }
 
     /// <summary>What <see cref="BuildExecutionScripts"/> gives a capture run.</summary>
-    /// <param name="DifferingValueNames">The names that the plan's statements have different values for, so that no one value is right.</param>
-    /// <param name="Declared">The parameters that the query is sent with.</param>
-    internal sealed record ExecutionScripts(
-        string SessionSettings, string Query, IReadOnlyList<string> DifferingValueNames, IReadOnlyList<QueryParameter> Declared);
+    internal sealed record ExecutionScripts(string SessionSettings, string Query, ParameterSelection Parameters);
+
+    /// <summary>Why a run of batches with these parameters would be wrong or could not compile, or null.</summary>
+    internal static string? WhyNotToRun(IReadOnlyList<ParameterSelection> selections)
+    {
+        /* Without a runtime value, a parameter of the user's own has one value for the whole batch, and only a
+           recompile made the compiled ones differ. */
+        var differing = selections
+            .SelectMany(s => s.DifferingValueNames.Where(n => ShowPlanParser.HasServerMadeName(n)
+                || s.Declared.Exists(p => p.Name.Equals(n, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(p.RuntimeValue))))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (differing.Count > 0)
+        {
+            return $"The statements in this plan have different values for {Listed(differing)}. One batch gives each name one value, so it would run a statement with the wrong one. "
+                + Instead(differing, "set the values there");
+        }
+
+        var types = selections.SelectMany(s => s.ConflictingNames).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (types.Count > 0)
+        {
+            return $"The statements in this plan have different data types for {Listed(types)}, and one batch can declare each name only once. "
+                + Instead(types, "declare them there");
+        }
+
+        var missing = selections.SelectMany(s => s.Declared)
+            .Where(p => string.IsNullOrEmpty(p.BoundValue) || !IsSafeLiteral(p.BoundValue))
+            .Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return missing.Count == 0 ? null
+            : $"The plan has no value that can be used for {Listed(missing)}. Copy the repro script and set the values there.";
+
+        static string Listed(List<string> names) =>
+            string.Join(", ", names.Take(10)) + (names.Count > 10 ? $" and {names.Count - 10} more" : "");
+
+        static string Instead(List<string> names, string change) =>
+            names.Exists(ShowPlanParser.HasServerMadeName)
+                ? "SQL Server made these names from the values in the query, so run each statement on its own."
+                : $"Copy the repro script and {change}.";
+    }
+
+    /// <summary>What a user should know about the values before the batches run, or null.</summary>
+    internal static string? RunNote(IReadOnlyList<ParameterSelection> selections)
+    {
+        var lines = new List<string>();
+        foreach (var selection in selections)
+        {
+            foreach (var parameter in selection.Declared)
+            {
+                if (selection.UnrecordedNames.Contains(parameter.Name, StringComparer.OrdinalIgnoreCase))
+                    lines.Add($"{NoRecordedValue([parameter.Name])} It runs with {Short(parameter.BoundValue!)}.");
+                if (selection.DifferingValueNames.Contains(parameter.Name, StringComparer.OrdinalIgnoreCase))
+                    lines.Add($"{parameter.Name} runs with {Short(parameter.BoundValue!)}. Another statement in the plan was compiled with a different value.");
+            }
+        }
+        if (ValuesThatDifferFromCompiled(selections.SelectMany(s => s.Declared)) is { } compiled)
+            lines.Add(compiled);
+        return lines.Count == 0 ? null : string.Join("\n", lines.Distinct());
+    }
+
+    private static string NoRecordedValue(List<string> names) =>
+        $"The plan has no value for {string.Join(", ", names)} in a statement that reads {(names.Count == 1 ? "it" : "them")}. The value comes from another statement and can be wrong.";
+
+    private static string Short(string value)
+    {
+        var line = CommentSafe(value);
+        return line.Length <= 60 ? line : line[..60] + "...";
+    }
 
     /// <summary>Which value each parameter runs with when it was compiled with another one, or null when none was.</summary>
-    internal static string? ValuesThatDifferFromCompiled(IEnumerable<QueryParameter> declared)
+    private static string? ValuesThatDifferFromCompiled(IEnumerable<QueryParameter> declared)
     {
         const int shown = 5;
         var lines = declared
@@ -292,21 +362,19 @@ public static class ReproScriptBuilder
         if (lines.Count > shown)
             lines = [.. lines.Take(shown), $"{lines.Count - shown} more parameters also run with the value of the recorded run."];
         return lines.Count == 0 ? null : string.Join("\n", lines);
-
-        static string Short(string value)
-        {
-            var line = CommentSafe(value);
-            return line.Length <= 60 ? line : line[..60] + "...";
-        }
     }
 
     /// <summary>Which of the plan's parameters the wrapper declares for a query text.</summary>
-    private sealed record ParameterSelection(
+    /// <param name="ConflictingNames">Left out, because the statements give them different types.</param>
+    /// <param name="DifferingValueNames">Declared, but the statements have different values for them.</param>
+    /// <param name="UnrecordedNames">Declared with another statement's value, because one that reads them has none.</param>
+    internal sealed record ParameterSelection(
         string Query,
         List<string> ExternalNames,
         List<QueryParameter> Declared,
         List<string> ConflictingNames,
-        List<string> DifferingValueNames);
+        List<string> DifferingValueNames,
+        List<string> UnrecordedNames);
 
     /// <summary>The text without the declaration list in front of it and without a PLAN PER VALUE hint.</summary>
     private static string CleanQuery(string queryText, bool keepLines)
@@ -375,7 +443,8 @@ public static class ReproScriptBuilder
             .ToList();
 
         return new ParameterSelection(
-            cleanedQuery, externalNames, safeParameters, conflictingNames, differingValueNames);
+            cleanedQuery, externalNames, safeParameters, conflictingNames, differingValueNames,
+            safeParameters.Where(p => p.StandsInForUnrecorded && !string.IsNullOrEmpty(p.BoundValue)).Select(p => p.Name).ToList());
     }
 
     /// <summary>
@@ -767,6 +836,9 @@ public class QueryParameter
 
     /// <summary>The value the recorded execution passed. Only an actual plan has one.</summary>
     public string? RuntimeValue { get; set; }
+
+    /// <summary>Whether another statement of the batch reads the name and the plan has no value for it there.</summary>
+    internal bool StandsInForUnrecorded { get; set; }
 
     /// <summary>The value a repro runs with: the recorded execution's, or the compiled one without it.</summary>
     internal string? BoundValue => string.IsNullOrEmpty(RuntimeValue) ? CompiledValue : RuntimeValue;

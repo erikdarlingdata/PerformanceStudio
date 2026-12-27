@@ -372,7 +372,7 @@ public sealed class McpPlanTools
                statement too, and the plan can have that one cut off. */
             if (session.QueryText is not null && (statementNumber is null || total == 1))
             {
-                var script = BuildScript(session, session.QueryText, planXml, clock);
+                var script = BuildScript(session, session.QueryText, planXml, clock, session.QueryTextNote);
                 return total <= 1
                     ? script
                     : $"{count} The script is for the whole query text.{Environment.NewLine}{script}";

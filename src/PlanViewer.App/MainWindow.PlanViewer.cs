@@ -276,7 +276,7 @@ public partial class MainWindow : Window
 
             /* The values are checked here only when they are already read. A tab with a text of its own
                gets that check at the click, because it reads the whole plan again. */
-            var query = PlanQueryText.For(viewer.QueryText, readPlan);
+            var query = viewer.RunText ?? PlanQueryText.For(viewer.QueryText, readPlan);
             var problem = query.Problem
                 ?? (query.Values == null ? null : ActualPlanExecutor.RunValues(query.Text, null, query.Values).Problem);
             getActualPlanBtn.IsEnabled = problem == null;
@@ -534,11 +534,15 @@ public partial class MainWindow : Window
     {
         internal static ReproSource Of(PlanViewerControl viewer)
         {
-            var query = PlanQueryText.For(viewer.QueryText, viewer.CurrentPlan);
+            var query = viewer.RunText ?? PlanQueryText.For(viewer.QueryText, viewer.CurrentPlan);
             var planXml = viewer.RawXml;
             return new ReproSource(query, planXml, PlanDatabase.Choose(viewer.CapturedDatabase, planXml, query.Text));
         }
     }
+
+    /// <summary>A confirmation's text with what the user should know about the query and its values.</summary>
+    internal static string WithNotes(string text, params string?[] notes) =>
+        string.Join("\n\n", notes.Where(note => note != null).Prepend(text));
 
     /// <summary>What Run Repro asks before it runs the query of a plan file.</summary>
     internal static string GetActualPlanConfirmation(string target, string queryText) =>
@@ -593,12 +597,8 @@ public partial class MainWindow : Window
            the user opened rather than something they typed, and plan files get
            emailed around. Name the target so "which server was that?" is answered
            before the query runs, not after. */
-        var target = GetActualPlanTarget(dialog.ResultConnection.ServerName, database, repro.Database);
-        foreach (var note in new[] { repro.Query.Note, valuesNote })
-        {
-            if (note != null)
-                target += $"\n\n{note}";
-        }
+        var target = WithNotes(GetActualPlanTarget(dialog.ResultConnection.ServerName, database, repro.Database),
+            repro.Query.Note, valuesNote);
 
         if (!await AskBeforeRunRepro(target, repro.Query.Text)) return;
 
@@ -712,6 +712,7 @@ public partial class MainWindow : Window
             actualViewer.PlanSource = "executed";
             actualViewer.RunDatabase = database;
             actualViewer.RunServer = connection.ServerName;
+            actualViewer.RunText = query;
             actualViewer.LoadPlan(actualPlanXml, "Actual Plan", query.Text);
             if (failure != null)
                 actualViewer.ShowRunMessage(failure, isError: true);

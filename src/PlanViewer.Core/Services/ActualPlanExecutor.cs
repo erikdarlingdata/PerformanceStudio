@@ -382,8 +382,8 @@ public static class ActualPlanExecutor
     }
 
     /// <summary>
-    /// Why a run of the text with the plan's values would be wrong, and which values it uses that the plan
-    /// was not compiled with. Both null when there is nothing to say.
+    /// Why a run of the text with the plan's values would be wrong or could not compile, and what to say about
+    /// the values it uses. Both null when there is nothing to say.
     /// </summary>
     internal static (string? Problem, string? Note) RunValues(
         string queryText, string? planXml, IReadOnlyList<IReadOnlyList<QueryParameter>>? batchValues = null) =>
@@ -393,14 +393,11 @@ public static class ActualPlanExecutor
         List<(SqlBatch Batch, IReadOnlyList<QueryParameter> Values)> batches)
     {
         var scripts = batches.Where(b => b.Values.Count > 0)
-            .Select(b => ReproScriptBuilder.BuildExecutionScripts(b.Batch.Text, null, null, null, false, b.Values))
+            .Select(b => ReproScriptBuilder.BuildExecutionScripts(b.Batch.Text, null, null, null, false, b.Values).Parameters)
             .ToList();
-        var names = scripts.SelectMany(s => s.DifferingValueNames).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        return names.Count > 0
-            ? ("The statements in this plan have different values for "
-                + string.Join(", ", names.Take(10)) + (names.Count > 10 ? $" and {names.Count - 10} more" : "")
-                + ". One batch gives each name one value, so it would run a statement with the wrong one. Copy the repro script and set the values there.", null)
-            : (null, ReproScriptBuilder.ValuesThatDifferFromCompiled(scripts.SelectMany(s => s.Declared)));
+        return ReproScriptBuilder.WhyNotToRun(scripts) is { } problem
+            ? (problem, null)
+            : (null, ReproScriptBuilder.RunNote(scripts));
     }
 
     private static async Task RunBatchAsync(
