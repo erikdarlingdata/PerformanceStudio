@@ -460,7 +460,7 @@ DROP TABLE IF EXISTS #top_hashes;
     SELECT
         q.query_hash,
         {GroupTotalsSql},
-        module_count = COUNT(DISTINCT NULLIF({QueryObjectIdSql}, 0)),
+        module_count = COUNT(DISTINCT CASE WHEN {QueryObjectIdSql} <> 0 THEN {QueryObjectIdSql} END),
         covers_ad_hoc = MAX(CASE WHEN {QueryObjectIdSql} = 0 THEN 1 ELSE 0 END),
         execution_type_desc = {LatestExecutionTypeSql},
         metric_value = {groupRank}
