@@ -173,6 +173,8 @@ public partial class SessionPlanOriginTests
     [InlineData("USE Reporting;\nSELECT * FROM dbo.Orders;", null, "my_db")]
     [InlineData("USE Sales;\nGO\nUSE Reporting;\nSELECT * FROM Sales.dbo.Orders;", "Reporting", "my_db")]
     [InlineData("SELECT * FROM Remote.Reporting.dbo.Orders;", null, null)]
+    [InlineData("USE [a]]b];\nSELECT * FROM Sales.dbo.Orders;", "a]]b", "my_db")]
+    [InlineData("USE reporting;\nSELECT * FROM Reporting.dbo.Orders;", "reporting", "my_db")]
     public void TheExecuteItemsNameTheirDatabaseWhenTheLookupsReadAnother(string script, string? batch, string? cursor)
     {
         WithSession(session =>

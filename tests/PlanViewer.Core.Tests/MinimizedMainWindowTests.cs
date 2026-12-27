@@ -7,6 +7,7 @@ using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using PlanViewer.App;
 using PlanViewer.App.Controls;
+using PlanViewer.Core.Models;
 
 namespace PlanViewer.Core.Tests;
 
@@ -81,6 +82,123 @@ public class MinimizedMainWindowTests
         }
     });
 
+    /// <summary>
+    /// A plan picked in a History window opens in the session's tab strip, and its window comes back
+    /// with that tab in front. A plan with no XML leaves its reason on the session's status line.
+    /// </summary>
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public void APlanFromADetachedHistoryBringsTheSessionsWindowBack(bool detachSession, bool stored) =>
+        WithQuery((window, session) =>
+    {
+        var sessionTab = (TabItem)window.MainTabControl.SelectedItem!;
+        var history = SessionHarness.NewHistory();
+        session.AddHistorySubTab("History", history);
+        var historyWindow = session.DetachHistorySubTabToWindow(SessionHarness.Documents(session).Last())!;
+        Window holder = detachSession ? window.DetachTabToWindow(sessionTab)! : window;
+        try
+        {
+            if (!detachSession)
+                window.LoadPlanFile(Plan("key_lookup_plan.sqlplan"));
+            holder.WindowState = WindowState.Minimized;
+            Dispatcher.UIThread.RunJobs();
+
+            session.OnHistoryPlanLoadRequested(history, new HistoryPlanLoadEventArgs(new QueryStorePlan
+            {
+                QueryId = 7,
+                PlanId = 9,
+                QueryText = "select 1;",
+                PlanXml = stored ? SessionHarness.SamplePlanXml() : ""
+            }));
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(WindowState.Normal, holder.WindowState);
+            if (!detachSession)
+                Assert.Same(sessionTab, window.MainTabControl.SelectedItem);
+            Assert.Equal(stored ? 1 : 0, SessionHarness.Documents(session).Count);
+            if (stored)
+                Assert.True(SessionHarness.Documents(session).Single().IsSelected);
+        }
+        finally
+        {
+            PutAway(historyWindow);
+            if (detachSession)
+                PutAway(holder);
+        }
+    });
+
+    /// <summary>
+    /// Advice is over the window that holds its plan, which leaves the main one where it is. It
+    /// stays open when that window closes or docks again.
+    /// </summary>
+    [Theory]
+    [InlineData("Human Advice", true)]
+    [InlineData("Robot Advice", true)]
+    [InlineData("Human Advice", false)]
+    [InlineData("Robot Advice", false)]
+    public void AdviceOfADetachedPlanIsOverThePlansWindowAndOutlivesIt(string advice, bool dock) =>
+        WithDetachedPlan(Plan("key_lookup_plan.sqlplan"), (window, detached) =>
+    {
+        window.WindowState = WindowState.Minimized;
+        Press(detached, advice);
+        Dispatcher.UIThread.RunJobs();
+
+        var opened = Assert.Single(detached.OwnedWindows);
+        Assert.Equal(advice, opened.Title);
+        Assert.Empty(window.OwnedWindows);
+        Assert.Equal(WindowState.Minimized, window.WindowState);
+
+        if (dock)
+            detached.GetLogicalDescendants().OfType<Button>().Single(b => b.Content as string == "Re-dock")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        else
+            detached.Close();
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.False(detached.IsVisible);
+        Assert.True(opened.IsVisible);
+        Assert.Same(opened, Assert.Single(window.OwnedWindows));
+    });
+
+    [Theory]
+    [InlineData("Human Advice")]
+    [InlineData("Robot Advice")]
+    public void TheReasonForNoAdviceIsOverThePlansWindow(string advice)
+    {
+        var path = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName() + ".sqlplan");
+        File.WriteAllText(path,
+            "<ShowPlanXML xmlns=\"http://schemas.microsoft.com/sqlserver/2004/07/showplan\"><BatchSequence /></ShowPlanXML>");
+        try
+        {
+            WithDetachedPlan(path, (window, detached) =>
+            {
+                Press(detached, advice);
+                Dispatcher.UIThread.RunJobs();
+
+                Assert.NotEqual(advice, Assert.Single(detached.OwnedWindows).Title);
+                Assert.Empty(window.OwnedWindows);
+            });
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void AFileOpenedFromTheSystemBringsTheMainWindowBack() => WithQuery((window, _) =>
+    {
+        var tabs = window.MainTabControl.Items.Count;
+        window.WindowState = WindowState.Minimized;
+        window.OpenFiles([Plan("key_lookup_plan.sqlplan")]);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(WindowState.Normal, window.WindowState);
+        Assert.Equal(tabs + 1, window.MainTabControl.Items.Count);
+    });
+
     /// <summary>The taskbar closes a window that is minimized, and the question is over that window.</summary>
     [Theory]
     [InlineData(false)]
@@ -109,6 +227,25 @@ public class MinimizedMainWindowTests
             session.MarkClean();
             if (detach)
                 PutAway(asks);
+        }
+    });
+
+    private static void WithDetachedPlan(string path, Action<MainWindow, Window> body) => HeadlessUi.Run(() =>
+    {
+        var window = new MainWindow();
+        Window? detached = null;
+        window.Show();
+        try
+        {
+            window.LoadPlanFile(path);
+            detached = window.DetachTabToWindow((TabItem)window.MainTabControl.SelectedItem!)!;
+            Dispatcher.UIThread.RunJobs();
+            body(window, detached);
+        }
+        finally
+        {
+            PutAway(detached);
+            PutAway(window);
         }
     });
 
