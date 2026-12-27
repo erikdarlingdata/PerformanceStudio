@@ -425,17 +425,13 @@ public partial class MainWindow : Window
     /// Only a read that failed is listed again, never an entry whose tab was being built. Kept
     /// pasted plans follow the same rules.</para>
     /// </summary>
-    /// <param name="listed">
-    /// False for a buffer found on disk with no list to name it (#813). One that cannot be
-    /// read is then left where it is: it may be the only copy of that text.
-    /// </param>
-    /// <param name="names">The saved tab names by list entry, when the buffer is a listed one.</param>
-    private bool TryRestoreScratchTab(Guid id, bool listed = true, Dictionary<string, string>? names = null)
+    /// <param name="names">The saved tab names by list entry, null for a copy that no list names.</param>
+    private bool TryRestoreScratchTab(Guid id, Dictionary<string, string>? names = null)
     {
         var origin = ScratchBufferStore.ReadOrigin(id, out var unreadable);
         var restored = false;
         if (!unreadable)
-            restored = RestoreBuffer(id, origin, listed, out unreadable);
+            restored = RestoreBuffer(id, origin, out unreadable);
 
         /* A file tab with unsaved edits is listed by its buffer, so a name the user gave it (#924)
            is saved under that entry. When the buffer did not go back into the file's tab, the name
@@ -458,7 +454,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>The part of <see cref="TryRestoreScratchTab"/> that reads the buffer and opens a tab on it.</summary>
-    private bool RestoreBuffer(Guid id, FileOrigin? origin, bool listed, out bool unreadable)
+    private bool RestoreBuffer(Guid id, FileOrigin? origin, out bool unreadable)
     {
         unreadable = false;
         string text;
@@ -470,7 +466,7 @@ public partial class MainWindow : Window
         {
             if (ex is IOException or UnauthorizedAccessException)
                 unreadable = File.Exists(ScratchBufferStore.BufferPathFor(id));
-            else if (listed)
+            else
                 ScratchBufferStore.TryDelete(id);
 
             // The edits cannot be read, but the file they were made to can still open.
@@ -640,7 +636,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Recreates one pasted plan tab during restore, by the rules of <see cref="TryRestoreScratchTab"/>.</summary>
-    private bool TryRestorePastedPlan(Guid id, bool listed = true, Dictionary<string, string>? names = null)
+    private bool TryRestorePastedPlan(Guid id, Dictionary<string, string>? names = null)
     {
         string xml;
         try
@@ -655,7 +651,7 @@ public partial class MainWindow : Window
                 if (File.Exists(PastedPlanStore.PathFor(id)))
                     KeepUnreadEntry(PastedPlanStore.EntryFor(id), names);
             }
-            else if (listed)
+            else
             {
                 PastedPlanStore.Delete(id);
             }
@@ -665,8 +661,7 @@ public partial class MainWindow : Window
 
         if (!ValidatePlanXml(xml, "Pasted Plan"))
         {
-            if (listed)
-                PastedPlanStore.Delete(id);
+            PastedPlanStore.Delete(id);
             return false;
         }
 

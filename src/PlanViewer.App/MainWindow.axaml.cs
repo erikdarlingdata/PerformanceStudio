@@ -89,6 +89,7 @@ public partial class MainWindow : Window
 
         // Build the Recent Plans submenu from saved state
         RebuildRecentPlansMenu();
+        _appSettings.ReadLate += ApplySettingsReadLate;
         // The File menu, not its submenu: the items are then in place before the submenu opens.
         var fileMenu = (MenuItem)RecentPlansMenu.Parent!;
         fileMenu.SubmenuOpened += (_, e) =>
@@ -226,6 +227,22 @@ public partial class MainWindow : Window
         // item needs no fallback write — its XAML default is already "MCP Server: Off".
         if (!AppRuntimeMode.IsTestHost)
             StartMcpServer();
+    }
+
+    /// <summary>
+    /// The settings file could not be read at the start and was read since: does again what the
+    /// constructor did with the defaults.
+    /// </summary>
+    private void ApplySettingsReadLate()
+    {
+        // A Time Display box can have moved the mode since, and that choice stays.
+        if (TimeDisplayHelper.Current.ToString() == new AppSettings().QueryStoreDefaultTimeDisplay
+            && Enum.TryParse<TimeDisplayMode>(_appSettings.QueryStoreDefaultTimeDisplay, true, out var saved))
+        {
+            TimeDisplayHelper.Current = saved;
+        }
+
+        RebuildRecentPlansMenu();
     }
 
     /// <summary>

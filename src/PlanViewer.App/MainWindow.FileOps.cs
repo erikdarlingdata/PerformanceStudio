@@ -13,6 +13,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
@@ -1042,10 +1043,11 @@ public partial class MainWindow : Window
     /// one guard covers all three.</para>
     /// </summary>
     /// <param name="atExit">No later save follows, so this one waits longer for another copy's.</param>
-    private void SaveOpenPlans(bool atExit = false)
+    /// <returns>False when the list is still to be written.</returns>
+    private bool SaveOpenPlans(bool atExit = false)
     {
         if (SingleInstance.IsSecondaryInstance)
-            return;
+            return true;
 
         KeepTabsReadLate();
 
@@ -1053,10 +1055,11 @@ public partial class MainWindow : Window
         _appSettings.OpenTabs.AddRange(CollectOpenTabEntries());
         _appSettings.OpenTabNames = CollectOpenTabNames();
 
-        if (atExit)
-            AppSettingsService.SaveAtExit(_appSettings);
-        else
-            AppSettingsService.Save(_appSettings);
+        if (!atExit)
+            return AppSettingsService.TrySave(_appSettings, out _);
+
+        AppSettingsService.SaveAtExit(_appSettings);
+        return true;
     }
 
     // ── Continuous session persistence (#490) ─────────────────────────────
@@ -1151,10 +1154,9 @@ public partial class MainWindow : Window
             return;
 
         _sessionPersistPending = false;
-        SaveOpenPlans();
 
-        // Not written while the settings file cannot be read. The buffers need their list (#1048).
-        if (AppSettingsService.SaveBlocked)
+        // The settings file can be in use, at the start or later. The buffers need their list (#1048).
+        if (!SaveOpenPlans())
             RequestSessionPersist(PersistRetryDelay);
     }
 
@@ -1275,7 +1277,6 @@ public partial class MainWindow : Window
         var tabsUnknown = AppSettingsService.SavedTabsUnknown;
         if (!tabsUnknown)
         {
-            ScratchBufferStore.EndUnlistedRestore();
             ScratchBufferStore.SweepAllExcept(referencedScratch);
             PastedPlanStore.SweepAllExcept(referencedPlans);
         }
@@ -1312,63 +1313,61 @@ public partial class MainWindow : Window
             RestoreTabName(entry, savedNames);
         }
 
-        /* With the list unknown, every buffer on disk opens (#813). Left without a tab, it would
-           not be on the list this start writes, and a later sweep would delete text the user never
-           saw again. A settings file that was only locked is not written over: once it can be read,
+        /* Text that the list does not name and nobody has seen: the app went down before the list
+           was written, or it could not be saved (#1048), or this start does not know the list
+           (#813). A settings file that was only locked is not written over: once it can be read,
            its list joins this session's (KeepTabsReadLate). */
-        var openingUnlisted = tabsUnknown && ScratchBufferStore.TryBeginUnlistedRestore();
-        if (openingUnlisted)
-        {
-            foreach (var id in ScratchBufferStore.ListBuffers())
-            {
-                if (ScratchBufferStore.IsUnseen(ScratchBufferStore.BufferPathFor(id))
-                    && restoredScratch.Add(id)
-                    && TryRestoreScratchTab(id, listed: false))
-                {
-                    restored = true;
-                }
-            }
+        foreach (var id in ScratchBufferStore.ListBuffers().Except(referencedScratch))
+            restored |= OpenUnseen(id, ScratchBufferStore.BufferPathFor, ScratchBufferStore.EntryFor, copy => TryRestoreScratchTab(copy));
 
-            foreach (var id in PastedPlanStore.List())
-            {
-                if (ScratchBufferStore.IsUnseen(PastedPlanStore.PathFor(id))
-                    && restoredPlans.Add(id)
-                    && TryRestorePastedPlan(id, listed: false))
-                {
-                    restored = true;
-                }
-            }
-        }
-        else if (!tabsUnknown)
-        {
-            /* Text that the list does not name and nobody has seen: the app went down before the
-               list was written, or while the list could not be saved (#1048). */
-            foreach (var id in ScratchBufferStore.ListBuffers().Except(referencedScratch))
-                restored |= OpenUnseen(id, ScratchBufferStore.BufferPathFor, copy => TryRestoreScratchTab(copy));
-
-            foreach (var id in PastedPlanStore.List().Except(referencedPlans))
-                restored |= OpenUnseen(id, PastedPlanStore.PathFor, copy => TryRestorePastedPlan(copy));
-        }
+        foreach (var id in PastedPlanStore.List().Except(referencedPlans))
+            restored |= OpenUnseen(id, PastedPlanStore.PathFor, PastedPlanStore.EntryFor, copy => TryRestorePastedPlan(copy));
 
         /* Each successful open armed the debounced writer through the tab watcher; write it
            down NOW so a crash a moment after startup still finds the session on disk. */
         FlushSessionPersist();
-
-        if (openingUnlisted)
-            ScratchBufferStore.EndUnlistedRestore();
 
         if (!restored && createFallbackTab)
         {
             // Nothing to restore — open a fresh query editor like before
             NewQuery_Click(this, new RoutedEventArgs());
         }
+
+        SayWhatWasNotOpened();
+    }
+
+    /// <summary>
+    /// Says once, in the selected tab's status line, that a kept query or plan was not opened
+    /// because an earlier start never finished opening it.
+    /// </summary>
+    private void SayWhatWasNotOpened()
+    {
+        var content = (MainTabControl.SelectedItem as TabItem)?.Content;
+        var viewer = (content as Control)?.GetSelfAndLogicalDescendants().OfType<PlanViewerControl>().FirstOrDefault();
+        if (content is not QuerySessionControl && viewer == null)
+            return; // No tab to say it in. The next start does.
+
+        var files = ScratchBufferStore.ListBuffers().Select(ScratchBufferStore.BufferPathFor)
+            .Concat(PastedPlanStore.List().Select(PastedPlanStore.PathFor))
+            .Where(ScratchBufferStore.TakeUnfinishedOpening)
+            .ToList();
+        if (files.Count == 0)
+            return;
+
+        var text = files.Count == 1
+            ? $"A kept tab was not opened because the app closed while opening it. Its text is in {files[0]}"
+            : $"{files.Count} kept tabs were not opened because the app closed while opening them. Their text is in {string.Join(", ", files)}";
+        if (content is QuerySessionControl session)
+            session.ShowRestoreNotice(text);
+        else
+            viewer!.ShowFileNotice(text, text);
     }
 
     /// <summary>
     /// Opens a copy of a kept file that no list names, if the user has not seen it yet. False when
     /// no tab came of it.
     /// </summary>
-    private static bool OpenUnseen(Guid id, Func<Guid, string> pathFor, Func<Guid, bool> open)
+    private bool OpenUnseen(Guid id, Func<Guid, string> pathFor, Func<Guid, string> entryFor, Func<Guid, bool> open)
     {
         var copy = Guid.NewGuid();
         if (!ScratchBufferStore.IsUnseen(pathFor(id))
@@ -1379,13 +1378,18 @@ public partial class MainWindow : Window
 
         var opened = open(copy);
         ScratchBufferStore.EndOpening(pathFor(copy));
+        _openedCopies[entryFor(id)] = entryFor(copy);
         return opened;
     }
+
+    /// <summary>The entries of the copies that <see cref="OpenUnseen"/> opened, by the original's entry.</summary>
+    private readonly Dictionary<string, string> _openedCopies = new();
 
     /// <summary>
     /// Keeps the previous session's tabs when the settings file could not be read at the start and
     /// can be now (#1048). They are not opened in the middle of this session: like the entries of
-    /// <see cref="_unreadEntries"/>, they stay on the list for the next start.
+    /// <see cref="_unreadEntries"/>, they stay on the list for the next start. The name of one that
+    /// is open already goes to its tab, unless the user has named that since.
     /// </summary>
     private void KeepTabsReadLate()
     {
@@ -1396,17 +1400,43 @@ public partial class MainWindow : Window
             return;
 
         var open = CollectOpenTabEntries();
-        foreach (var entry in late.Tabs.Except(open))
+        foreach (var entry in late.Tabs.Distinct())
         {
+            var name = late.Names.GetValueOrDefault(entry);
+            // A copy of the buffer is open, so the original is not for the next start to open too.
+            var openEntry = _openedCopies.GetValueOrDefault(entry, entry);
+            if (openEntry != entry || open.Contains(openEntry))
+            {
+                NameOpenContent(c => GetContentSessionEntry(c) == openEntry, name);
+                continue;
+            }
+
             var isFile = !ScratchBufferStore.TryParseEntry(entry, out _) && !PastedPlanStore.TryParseEntry(entry, out _);
             var path = !isFile ? null
                 : entry.StartsWith(QueryEntryPrefix, StringComparison.Ordinal) ? entry[QueryEntryPrefix.Length..]
                 : entry;
 
             // A file with unsaved edits is open under its buffer's entry.
-            if (path == null || FindOpenQuerySession(path) == null)
-                _unreadEntries.Add((entry, late.Names.GetValueOrDefault(entry), path));
+            if (path != null && FindOpenQuerySession(path)?.Session is { } session)
+                NameOpenContent(c => c == session, name);
+            else
+                _unreadEntries.Add((entry, name, path));
         }
+    }
+
+    /// <summary>Gives a name to open content, docked or detached, that has none from the user.</summary>
+    private void NameOpenContent(Func<Control?, bool> isIt, string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || SessionContents().FirstOrDefault(isIt) is not { } content
+            || _userTabNames.TryGetValue(content, out _))
+        {
+            return;
+        }
+
+        if (MainTabControl.Items.OfType<TabItem>().FirstOrDefault(t => t.Content == content) is { } tab)
+            SetUserTabName(tab, name);
+        else
+            _userTabNames.AddOrUpdate(content, name);
     }
 
     /// <summary>

@@ -73,6 +73,38 @@ internal static partial class QueryStoreExportFolder
             return serverKnown;
         });
 
+    /// <summary>Called with the folder each time <see cref="FinishAsync"/> finds the summary in use. Only tests set it.</summary>
+    internal static Action<string>? SummaryInUse { get; set; }
+
+    /// <summary>
+    /// Writes the last summary. Another export that checks the folder, or a virus scanner, can hold
+    /// the file for a moment, so a failure is tried again for a second.
+    /// </summary>
+    public static async Task FinishAsync(string folder, IEnumerable<string> lines)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await OutputFile.WriteAsync(Path.Combine(folder, QueryStoreCommand.SummaryFileName), writer =>
+                {
+                    foreach (var line in lines)
+                        writer.WriteLine(line);
+                });
+                return;
+            }
+            // Windows refuses to replace an open file with "access denied".
+            catch (Exception ex) when (attempt < Attempts
+                && (ex is IOException || (ex is UnauthorizedAccessException && OperatingSystem.IsWindows())))
+            {
+                SummaryInUse?.Invoke(folder);
+                await Task.Delay(50);
+            }
+        }
+    }
+
+    private const int Attempts = 20;
+
     /// <summary>Another export holds the summary for a moment only, so a failure is tried again for a second.</summary>
     private static async Task<bool> WithSummaryAsync(string folder, Func<string, bool> use)
     {
@@ -87,7 +119,7 @@ internal static partial class QueryStoreExportFolder
                 var summary = StagedFile.FinalTarget(path);
                 return StagedFile.IsDevice(summary) ? Judge(folder, null, "", "") : use(summary);
             }
-            catch (IOException) when (attempt < 20)
+            catch (IOException) when (attempt < Attempts)
             {
                 await Task.Delay(50);
             }

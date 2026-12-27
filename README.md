@@ -569,7 +569,7 @@ It writes `query_<id>_plan_<id>.sqlplan` and the analysis files for each plan, a
 - Use one folder for each database. Two databases can have the same query and plan IDs. If the folder holds the plans of another server or database, or plans that no `summary.txt` names, the command writes nothing, prints a message and exits with code 1. A folder with no `query_*_plan_*` files is free. The names are compared as you type them, without case, so `localhost` and the real name of the same server count as two servers. On a case-sensitive server, two databases whose names differ only in case count as one, so give each its own folder.
 - A `summary.txt` from an older version names only the database, so only the database is compared, and the command prints a line about it.
 - When no data matches, the exit code is 0 and `summary.txt` has no rows.
-- While the command runs, `summary.txt` says that the run is not finished. It still says so if the run is stopped.
+- While the command runs, `summary.txt` says that the run is not finished. It still says so if the run is stopped. Such a file of another database blocks the folder, also when the folder has no plan files. If no run is active, you can delete that `summary.txt`.
 - The analysis files have the facts of the server, such as its name and version.
 
 ### `planview credential`

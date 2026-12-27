@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -61,7 +62,8 @@ internal static class ScratchBufferStore
 
     /// <summary>
     /// What a buffer's marker file adds to the buffer's name. The marker says why no start opens
-    /// the buffer by itself: <see cref="SeenMark"/> or <see cref="OpeningMark"/>. An empty one is
+    /// the buffer by itself: <see cref="SeenMark"/>, <see cref="OpeningMark"/> or
+    /// <see cref="NotOpenedMark"/>, and the hash of the text it is about. An empty one is
     /// from an earlier release, which hid the buffer without showing it, and counts as none.
     /// </summary>
     private const string OrphanMarkerExtension = ".orphaned";
@@ -78,14 +80,11 @@ internal static class ScratchBufferStore
     /// </summary>
     internal const string OpeningMark = "opening";
 
+    /// <summary>An <see cref="OpeningMark"/> the user was told about. The file is not opened or deleted either.</summary>
+    internal const string NotOpenedMark = "not-opened";
+
     /// <summary>What the <see cref="FileOrigin"/> file of a buffer adds to the buffer's name.</summary>
     private const string OriginExtension = ".origin";
-
-    /// <summary>
-    /// Present while a start is opening buffers that no list names (see
-    /// <see cref="TryBeginUnlistedRestore"/>).
-    /// </summary>
-    private const string UnlistedRestoreFlagName = "restoring.flag";
 
     /// <summary>
     /// How long an unreferenced buffer survives the startup sweep, counted from when the user was
@@ -124,27 +123,82 @@ internal static class ScratchBufferStore
 
     /// <summary>
     /// Every buffer in the scratch directory, oldest write first. For a start that does not know
-    /// the saved tab list and so opens them all (#813).
+    /// the saved tab list, and for the ones a list does not name (#813).
     /// </summary>
     internal static List<Guid> ListBuffers() => ListIds(AppSettingsService.ScratchDirectory, BufferExtension);
 
-    /// <summary>The marker of a kept file, null when it has none or the file was written after it.</summary>
+    /// <summary>
+    /// The mark of a kept file, null when it has none or the file has other text than the mark was
+    /// made for. The hash in the mark says that. A mark without one counts until the file is
+    /// written again.
+    /// </summary>
     private static string? ReadMark(string file)
     {
         var marker = file + OrphanMarkerExtension;
-        return File.Exists(marker) && File.GetLastWriteTimeUtc(marker) >= File.GetLastWriteTimeUtc(file)
-            ? File.ReadAllText(marker)
-            : null;
+        if (!File.Exists(marker))
+            return null;
+
+        var parts = File.ReadAllText(marker).Split(' ');
+        var isForThisText = parts.Length > 1
+            ? parts[1] == HashOf(file)
+            : File.GetLastWriteTimeUtc(marker) >= File.GetLastWriteTimeUtc(file);
+        return isForThisText ? parts[0] : null;
     }
 
-    private static void WriteMark(string file, string mark) => File.WriteAllText(file + OrphanMarkerExtension, mark);
+    /// <param name="shown">The file with the text the mark is about, when that is a copy.</param>
+    private static void WriteMark(string file, string mark, string? shown = null)
+    {
+        string? hash = null;
+        try
+        {
+            hash = HashOf(shown ?? file);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // In use. The times decide then.
+        }
+
+        var marker = file + OrphanMarkerExtension;
+        File.WriteAllText(marker, hash == null ? mark : $"{mark} {hash}");
+
+        // The file's time is later than now when the clock was set back.
+        var written = File.GetLastWriteTimeUtc(file);
+        if (written > File.GetLastWriteTimeUtc(marker))
+            File.SetLastWriteTimeUtc(marker, written);
+    }
+
+    private static string HashOf(string file)
+    {
+        using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        return Convert.ToHexString(SHA256.HashData(stream));
+    }
+
+    /// <summary>
+    /// Whether an earlier start never finished opening this file and the user has not been told.
+    /// True once for each file.
+    /// </summary>
+    internal static bool TakeUnfinishedOpening(string file)
+    {
+        try
+        {
+            if (ReadMark(file) != OpeningMark)
+                return false;
+
+            WriteMark(file, NotOpenedMark);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false; // The next start tells.
+        }
+    }
 
     /// <summary>Whether the user has yet to see a kept file, so that a start should open it.</summary>
     internal static bool IsUnseen(string file)
     {
         try
         {
-            return ReadMark(file) is not (SeenMark or OpeningMark);
+            return ReadMark(file) is not (SeenMark or OpeningMark or NotOpenedMark);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -167,7 +221,7 @@ internal static class ScratchBufferStore
             if (File.Exists(file + OriginExtension))
                 File.Copy(file + OriginExtension, copy + OriginExtension);
             WriteMark(copy, OpeningMark);
-            WriteMark(file, SeenMark);
+            WriteMark(file, SeenMark, shown: copy);
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -237,48 +291,6 @@ internal static class ScratchBufferStore
         }
 
         return found.OrderBy(f => f.Written).Select(f => f.Id).ToList();
-    }
-
-    /// <summary>
-    /// The crash-loop guard for opening unlisted buffers. A listed buffer is off the saved list
-    /// before it is read, but these are found on disk, and with a settings file that stays locked
-    /// nothing records that they were tried. False when an earlier start began this and never
-    /// finished, so that one buffer that takes the app down does so once.
-    /// </summary>
-    internal static bool TryBeginUnlistedRestore()
-    {
-        var flag = Path.Combine(AppSettingsService.ScratchDirectory, UnlistedRestoreFlagName);
-        try
-        {
-            if (File.Exists(flag))
-                return false;
-
-            if (Directory.Exists(AppSettingsService.ScratchDirectory)
-                || Directory.Exists(AppSettingsService.PastedPlanDirectory))
-            {
-                EnsurePrivateDirectory(AppSettingsService.ScratchDirectory);
-                File.WriteAllBytes(flag, []);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // No flag, no guard. Opening the buffers still matters more.
-        }
-
-        return true;
-    }
-
-    /// <summary>Removes the flag of <see cref="TryBeginUnlistedRestore"/>, if it is there.</summary>
-    internal static void EndUnlistedRestore()
-    {
-        try
-        {
-            File.Delete(Path.Combine(AppSettingsService.ScratchDirectory, UnlistedRestoreFlagName));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Nothing to remove, or stuck: the sweep collects it by age.
-        }
     }
 
     /// <summary>

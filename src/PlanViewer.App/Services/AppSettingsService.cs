@@ -179,6 +179,15 @@ internal sealed class AppSettingsService
         if (_cached != null)
             return _cached;
 
+        var settings = LoadFile();
+        // Once the settings are in place, because what listens may load them.
+        if (settings.UnreadDefaults == null)
+            settings.TellReadLate();
+        return settings;
+    }
+
+    private static AppSettings LoadFile()
+    {
         try
         {
             // Before the read, so that a write during it is read again.
@@ -191,15 +200,7 @@ internal sealed class AppSettingsService
 
             if (outcome == SettingsFileStore.ReadOutcome.Unreadable)
             {
-                _saveBlocked = true;
-                _savedTabsUnknown = true;
-                if (_unread == null)
-                {
-                    _unread = new AppSettings();
-                    _unread.UnreadDefaults = JsonSerializer.Serialize(_unread, JsonOptions);
-                }
-
-                return _unread;
+                return Unread();
             }
 
             if (outcome == SettingsFileStore.ReadOutcome.Malformed)
@@ -230,8 +231,7 @@ internal sealed class AppSettingsService
                over in memory at each start until a palette edit writes it. Before the
                migrations, which move data to new places and have to be written. */
             _baseline = JsonSerializer.Serialize(settings, JsonOptions);
-            // A file with "recent_plans": null leaves no list to copy.
-            _baselinePlans = [.. settings.RecentPlans ?? []];
+            _baselinePlans = [.. settings.RecentPlans];
             _seen = stamp;
 
             // Settings written before the open-tab list held queries use the old key.
@@ -239,12 +239,12 @@ internal sealed class AppSettingsService
             // write the old key straight back out.
             MigrateOpenTabs(settings);
 
-            if (_unread is { UnreadDefaults: { } defaults } held)
+            if (_unread is { } held)
             {
                 if (settings.OpenTabs.Count > 0)
                     _tabsReadLate = ([.. settings.OpenTabs], new(settings.OpenTabNames));
 
-                TakeOver(held, settings, defaults);
+                TakeOver(held, settings);
                 settings = held;
             }
 
@@ -260,42 +260,95 @@ internal sealed class AppSettingsService
         catch (Exception ex)
         {
             Debug.WriteLine($"AppSettings: failed to load settings: {ex.Message}");
-            _savedTabsUnknown = true;
-            return new AppSettings();
+            // The file is there and holds something, so it is no more to be saved over than a locked one.
+            return Unread();
         }
+    }
+
+    /// <summary>What <see cref="Load"/> returns while the file cannot be used, with the saves blocked.</summary>
+    private static AppSettings Unread()
+    {
+        _saveBlocked = true;
+        _savedTabsUnknown = true;
+        if (_unread == null)
+        {
+            _unread = new AppSettings();
+            _unread.UnreadDefaults = JsonSerializer.SerializeToNode(_unread, CloneOptions)!.AsObject();
+        }
+
+        return _unread;
     }
 
     /// <summary>
     /// Fills <paramref name="mine"/>, which began as defaults because the file could not be read,
     /// from what the file holds. A setting that is no longer its default was changed in this
-    /// session and stays. The lists get the entries of both, so that no save drops the file's.
+    /// session and stays, and so does one that was reset (<see cref="AppSettings.CountAsChanged"/>).
+    /// The format options and the colours count one by one. The other lists get the entries of
+    /// both, so that no save drops the file's. Does nothing for settings that came from the file.
     /// </summary>
-    private static void TakeOver(AppSettings mine, AppSettings saved, string defaults)
+    internal static void TakeOver(AppSettings mine, AppSettings saved)
     {
-        saved = saved.Clone(); // no list may be shared between the two
-        var before = JsonNode.Parse(defaults)!.AsObject();
-        var now = JsonNode.Parse(JsonSerializer.Serialize(mine, JsonOptions))!.AsObject();
+        if (mine.UnreadDefaults is not { } before)
+            return;
 
-        mine.RecentPlans = mine.RecentPlans
-            .Concat(saved.RecentPlans ?? [])
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Take(MaxRecentPlans)
-            .ToList();
+        saved = saved.Clone(); // no list may be shared between the two
+        var now = JsonSerializer.SerializeToNode(mine, CloneOptions)!.AsObject();
+
+        var plans = mine.RecentPlans.Concat(saved.RecentPlans).Distinct(FilePaths.Comparer).ToList();
+        mine.RecentPlans = plans.Take(MaxRecentPlans).ToList();
+        mine.RecentPlanChanges.Trimmed.UnionWith(plans.Skip(MaxRecentPlans));
         mine.OpenTabs = mine.OpenTabs.Union(saved.OpenTabs).ToList();
         foreach (var (entry, name) in saved.OpenTabNames)
             mine.OpenTabNames.TryAdd(entry, name);
 
         foreach (var property in typeof(AppSettings).GetProperties())
         {
-            if (property.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name is { } name
-                && name is not ("recent_plans" or "open_tabs" or "open_tab_names")
-                && JsonNode.DeepEquals(now[name], before[name]))
+            if (property.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name is not { } name
+                || name is "recent_plans" or "open_tabs" or "open_tab_names"
+                || !before.TryGetPropertyValue(name, out var was))
             {
-                property.SetValue(mine, property.GetValue(saved));
+                continue;
             }
+
+            if (JsonNode.DeepEquals(now[name], was))
+                property.SetValue(mine, property.GetValue(saved));
+            else if (name == "format_options" && mine.FormatOptions != null && saved.FormatOptions != null)
+                KeepChangedOptions(mine.FormatOptions, saved.FormatOptions);
+            else if (name == "multi_qs_top_db_colors")
+                mine.MultiQsTopDbColors = WithChangedColors(saved.MultiQsTopDbColors, mine.MultiQsTopDbColors);
         }
 
         mine.UnreadDefaults = null;
+    }
+
+    /// <summary>Takes <paramref name="saved"/>'s value for each option that has its default in <paramref name="mine"/>.</summary>
+    private static void KeepChangedOptions(SqlFormatSettings mine, SqlFormatSettings saved)
+    {
+        var defaults = new SqlFormatSettings();
+        foreach (var option in typeof(SqlFormatSettings).GetProperties().Where(p => p is { CanRead: true, CanWrite: true }))
+        {
+            if (Equals(option.GetValue(mine), option.GetValue(defaults)))
+                option.SetValue(mine, option.GetValue(saved));
+        }
+    }
+
+    /// <summary>
+    /// <paramref name="saved"/> with each colour of <paramref name="mine"/> that is not the default
+    /// of its place. A shorter saved list grows only as far as the last of those.
+    /// </summary>
+    private static List<string> WithChangedColors(List<string> saved, List<string> mine)
+    {
+        for (var i = 0; i < mine.Count; i++)
+        {
+            if (string.Equals(mine[i], DefaultTopDbColors.ElementAtOrDefault(i), StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            while (saved.Count <= i)
+                saved.Add(DefaultTopDbColors[saved.Count % DefaultTopDbColors.Count]);
+            saved[i] = mine[i];
+        }
+
+        return saved;
     }
 
     /// <summary>
@@ -377,8 +430,8 @@ internal sealed class AppSettingsService
         {
             // Fills in the object of the failed Load. A clone of it (the Settings window) is filled here.
             var live = Load();
-            if (!_saveBlocked && settings.UnreadDefaults is { } defaults)
-                TakeOver(settings, live, defaults);
+            if (!_saveBlocked)
+                TakeOver(settings, live);
         }
 
         error = SaveBlockedMessage;
@@ -879,7 +932,14 @@ internal sealed class AppSettings
     // ── App State ────────────────────────────────────────────────────
 
     [JsonPropertyName("recent_plans")]
-    public List<string> RecentPlans { get; set; } = new();
+    public List<string> RecentPlans
+    {
+        get => _recentPlans;
+        set => _recentPlans = value ?? new();
+    }
+
+    // The file can hold a null for any of the lists.
+    private List<string> _recentPlans = new();
 
     /// <summary>What <see cref="AppSettingsService.AddRecentPlan"/> did since the last save.</summary>
     [JsonIgnore]
@@ -890,14 +950,47 @@ internal sealed class AppSettings
     /// could not be read. Null for settings that came from the file.
     /// </summary>
     [JsonIgnore]
-    internal string? UnreadDefaults { get; set; }
+    internal JsonObject? UnreadDefaults { get; set; }
+
+    /// <summary>
+    /// Raised once, when a stand-in for a file that could not be read has the file's settings. A
+    /// clone has listeners of its own and is not filled in with the original.
+    /// </summary>
+    internal event Action? ReadLate;
+
+    internal void TellReadLate()
+    {
+        var tell = ReadLate;
+        ReadLate = null;
+        tell?.Invoke();
+    }
+
+    /// <summary>
+    /// Makes these settings the user's own while the file cannot be read, also where they are the
+    /// default. For a reset, which otherwise looks like no change.
+    /// </summary>
+    /// <param name="properties">The names of the properties.</param>
+    internal void CountAsChanged(params string[] properties)
+    {
+        foreach (var property in properties)
+        {
+            UnreadDefaults?.Remove(
+                typeof(AppSettings).GetProperty(property)!.GetCustomAttribute<JsonPropertyNameAttribute>()!.Name);
+        }
+    }
 
     /// <summary>
     /// Paths of the tabs that were open when the app last closed, reopened on the next start.
     /// Holds queries as well as plans, which is why it is no longer named for plans.
     /// </summary>
     [JsonPropertyName("open_tabs")]
-    public List<string> OpenTabs { get; set; } = new();
+    public List<string> OpenTabs
+    {
+        get => _openTabs;
+        set => _openTabs = value ?? new();
+    }
+
+    private List<string> _openTabs = new();
 
     /// <summary>
     /// The names the user gave tabs, keyed by their <see cref="OpenTabs"/> entry. A field of its
@@ -986,7 +1079,13 @@ internal sealed class AppSettings
     /// Hex color codes for top databases in the overview chart.
     /// </summary>
     [JsonPropertyName("multi_qs_top_db_colors")]
-    public List<string> MultiQsTopDbColors { get; set; } = new(AppSettingsService.DefaultTopDbColors);
+    public List<string> MultiQsTopDbColors
+    {
+        get => _multiQsTopDbColors;
+        set => _multiQsTopDbColors = value ?? new(AppSettingsService.DefaultTopDbColors);
+    }
+
+    private List<string> _multiQsTopDbColors = new(AppSettingsService.DefaultTopDbColors);
 
     // ── Query History Settings ───────────────────────────────────────
 
@@ -1014,7 +1113,7 @@ internal sealed class AppSettings
     {
         var json = JsonSerializer.Serialize(this, AppSettingsService.CloneOptions);
         var clone = JsonSerializer.Deserialize<AppSettings>(json, AppSettingsService.CloneOptions) ?? new AppSettings();
-        clone.UnreadDefaults = UnreadDefaults;
+        clone.UnreadDefaults = UnreadDefaults?.DeepClone().AsObject();
         return clone;
     }
 }

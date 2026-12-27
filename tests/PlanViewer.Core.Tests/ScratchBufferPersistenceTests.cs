@@ -438,14 +438,15 @@ public class ScratchBufferPersistenceTests
                 }
 
                 Assert.True(File.Exists(ScratchBufferStore.BufferPathFor(id)));
-                Assert.Equal(id, Sessions(window).First().ScratchBufferId);
+                var copy = Sessions(window).First();
+                Assert.Equal("SELECT 1 AS only_copy;", copy.QueryEditor.Text);
                 Assert.Equal(saved, File.ReadAllText(AppSettingsService.SettingsFilePath));
 
                 // The list write that was refused is still pending, so nothing has to change (#1048).
                 window.FlushPendingSessionPersistForTests();
                 var typed = Sessions(window).Last().ScratchBufferId!.Value;
                 Assert.Equal(
-                    new[] { ScratchBufferStore.EntryFor(id), ScratchBufferStore.EntryFor(typed), onlyThere },
+                    new[] { ScratchBufferStore.EntryFor(copy.ScratchBufferId!.Value), ScratchBufferStore.EntryFor(typed), onlyThere },
                     PersistedOpenTabs());
 
                 // The app dies here. The next start has the text and the user's settings.
@@ -488,17 +489,16 @@ public class ScratchBufferPersistenceTests
 
                 var first = new MainWindow();
 
-                Assert.Equal(new Guid?[] { older, newer }, Sessions(first).Select(s => s.ScratchBufferId));
+                string[] texts = ["SELECT 1 AS only_copy;", "SELECT 2 AS newer;"];
+                Assert.Equal(texts, Sessions(first).Select(s => s.QueryEditor.Text));
                 Assert.All(Sessions(first), s => Assert.True(s.IsDirty));
-                Assert.False(File.Exists(ScratchBufferStore.BufferPathFor(empty)));
 
                 // The next start, which reads the file the first one wrote.
                 AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
                 var second = new MainWindow();
 
-                Assert.Equal(new Guid?[] { older, newer }, Sessions(second).Select(s => s.ScratchBufferId));
-                Assert.Equal("SELECT 1 AS only_copy;", Sessions(second).First().QueryEditor.Text);
-                Assert.False(File.Exists(ScratchBufferStore.OrphanMarkerPathFor(older)));
+                Assert.Equal(Sessions(first).Select(s => s.ScratchBufferId), Sessions(second).Select(s => s.ScratchBufferId));
+                Assert.Equal(texts, Sessions(second).Select(s => s.QueryEditor.Text));
             }
             finally
             {
@@ -511,12 +511,11 @@ public class ScratchBufferPersistenceTests
     }
 
     /// <summary>
-    /// Buffers opened because no list could be read are not opened again when the last attempt
-    /// never finished, so one that takes the app down cannot do it at every start (#813). A start
-    /// that knows its list clears that.
+    /// A buffer that took the app down as it opened is not opened again by a start that knows no
+    /// list either (#813). The others are.
     /// </summary>
     [Fact]
-    public void UnlistedBuffersAreNotOpenedAgainAfterAnAttemptThatNeverFinished()
+    public void AStartThatDoesNotKnowTheListLeavesOutTheBufferThatNeverFinishedOpening()
     {
         HeadlessUi.Run(() =>
         {
@@ -525,19 +524,14 @@ public class ScratchBufferPersistenceTests
             try
             {
                 AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
-                ScratchBufferStore.Write(id, "SELECT 1 AS poison;");
-                Assert.True(ScratchBufferStore.TryBeginUnlistedRestore()); // and the app dies here
+                WriteExpiredOrphan(id, ScratchBufferStore.OpeningMark);
+                ScratchBufferStore.Write(Guid.NewGuid(), "SELECT 2 AS harmless;");
                 File.WriteAllText(path, "{ not valid json");
 
                 var window = new MainWindow();
 
-                Assert.DoesNotContain(Sessions(window), s => s.ScratchBufferId == id);
+                Assert.Equal("SELECT 2 AS harmless;", Assert.Single(Sessions(window)).QueryEditor.Text);
                 Assert.True(File.Exists(ScratchBufferStore.BufferPathFor(id)));
-
-                AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
-                _ = new MainWindow();
-
-                Assert.True(ScratchBufferStore.TryBeginUnlistedRestore());
             }
             finally
             {
