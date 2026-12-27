@@ -194,7 +194,8 @@ public class ComparisonIssue1055Tests
                 window.MainTabControl.Items.Clear();
                 foreach (var (name, xml) in new[]
                          {
-                             ("a.sqlplan", Xml(Ran(5, 1), Ran(6, 100))), ("b.sqlplan", Xml(Ran(6, 1), Ran(5, 100)))
+                             ("a.sqlplan", Xml(Ran(5, 1, "dev"), Ran(6, 100, "dev"))),
+                             ("b.sqlplan", Xml(Ran(6, 1, "dev"), Ran(5, 100, "dev")))
                          })
                 {
                     var path = Path.Combine(folder.FullName, name);
