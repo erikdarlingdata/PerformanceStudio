@@ -124,6 +124,51 @@ public sealed class KeychainCredentialServiceTests : IDisposable
         Assert.False(service.CredentialExists("server1"));
     }
 
+    /// <summary>A proxy login can have no user name, and changing it leaves one item.</summary>
+    [Fact]
+    public void ASaveForAnotherAccountReplacesOneWithNoName()
+    {
+        SkipUnlessMac();
+        var service = _service!;
+
+        Assert.True(service.SaveCredential("server1", "", "one"));
+        Assert.True(service.SaveCredential("server1", "sa", "two"));
+
+        Assert.Equal(("sa", "two"), service.GetCredential("server1"));
+        Assert.Single(service.ListAll(), c => c.ServerName == "server1");
+    }
+
+    /// <summary>
+    /// A save removes the login in use last, and takes the first one of the list for it. Also with
+    /// more accounts than one, and a save then leaves only its own.
+    /// </summary>
+    [Theory]
+    [InlineData("alpha", "mike", "zulu")]
+    [InlineData("zulu", "mike", "alpha")]
+    [InlineData("mike", "", "alpha")]
+    [InlineData("", "zulu", "alpha")]
+    public void TheFirstItemOfTheListIsTheOneAReadFinds(string first, string second, string third)
+    {
+        SkipUnlessMac();
+        var service = _service!;
+        foreach (var account in new[] { first, second, third })
+            RunSecurity("add-generic-password", "-s", "PlanViewer:server1", "-a", account, "-w", "pw", _keychainPath);
+
+        for (var left = 3; left > 0; left--)
+        {
+            var listed = service.ListAll().Select(c => c.Username).ToList();
+            Assert.Equal(left, listed.Count);
+            Assert.Equal(listed[0], service.GetCredential("server1")?.Username);
+            if (left > 1)
+                RunSecurity("delete-generic-password", "-s", "PlanViewer:server1", "-a", listed[0], _keychainPath);
+        }
+
+        RunSecurity("add-generic-password", "-s", "PlanViewer:server1", "-a", "other", "-w", "pw", _keychainPath);
+        Assert.True(service.SaveCredential("server1", "app", "new"));
+        Assert.Equal(("app", "new"), service.GetCredential("server1"));
+        Assert.Single(service.ListAll());
+    }
+
     [Fact]
     public void AwkwardServerNamesAndUsernamesRoundTripAndList()
     {

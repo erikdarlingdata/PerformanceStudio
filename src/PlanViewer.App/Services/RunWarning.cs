@@ -9,7 +9,8 @@ namespace PlanViewer.App.Services;
 
 /// <summary>
 /// What the Run Repro confirmations say about running the query: its rows are not shown, and,
-/// for anything that is not plainly a read, that it runs for real.
+/// for anything that is not plainly a read, that it runs for real. A batch with a GO count is
+/// named with the number of times it runs.
 /// </summary>
 internal static class RunWarning
 {
@@ -17,7 +18,33 @@ internal static class RunWarning
        or this much nesting is not read, and gets the cautious wording. */
     internal const long MaxNesting = 500_000_000;
 
-    public static string For(string queryText)
+    /* A script can repeat hundreds of batches, and the box has to fit the screen. */
+    private const int MaxRepeatsNamed = 10;
+
+    public static string For(string queryText) => WhatRuns(queryText) + Repeats(queryText);
+
+    private static string Repeats(string queryText)
+    {
+        /* Numbered as the failure message of a run numbers them. */
+        var batches = SqlBatchSplitter.Split(queryText);
+        if (batches is [{ Repeat: > 1 } only])
+            return $"\n\nThe query runs {only.Repeat:N0} times, as its GO line says.";
+
+        var repeated = batches
+            .Select((batch, index) => (batch.Repeat, Number: index + 1))
+            .Where(b => b.Repeat > 1)
+            .ToList();
+        if (repeated.Count == 0) return "";
+
+        var lines = repeated.Take(MaxRepeatsNamed)
+            .Select(b => $"Batch {b.Number} of {batches.Count} runs {b.Repeat:N0} times.");
+        var left = repeated.Count - MaxRepeatsNamed;
+        if (left > 0)
+            lines = lines.Append($"{left:N0} more {(left == 1 ? "batch runs" : "batches run")} more than once.");
+        return "\n\n" + string.Join("\n", lines);
+    }
+
+    private static string WhatRuns(string queryText)
     {
         var readable = queryText.Length <= ScriptDomStack.MaxParsedLengthOnUiThread;
         if (readable && IsPlainSelect(queryText))

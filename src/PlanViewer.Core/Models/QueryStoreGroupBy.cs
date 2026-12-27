@@ -56,6 +56,14 @@ public class QueryStoreGroupedPlanRow
     /// as leaf rows.
     /// </summary>
     public long PlanCount { get; set; }
+
+    /// <summary>
+    /// On a query hash's group row, how many modules its totals cover. Null when the server did not say.
+    /// </summary>
+    public int? ModuleCount { get; set; }
+
+    /// <summary>On a query hash's group row, whether its totals also cover queries in no module.</summary>
+    public bool CoversAdHoc { get; set; }
 }
 
 /// <summary>

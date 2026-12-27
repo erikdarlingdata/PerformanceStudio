@@ -125,6 +125,8 @@ public static class ResultMapper
     /// belongs to which row, and a confidently wrong query is worse than a short one. And only when
     /// the captured text holds the plan's short copy: an actual plan of EXEC dbo.p can be just the
     /// one statement inside the procedure, and the caller's EXEC is not it.</para>
+    ///
+    /// <para>A text of one batch comes without its GO line, which is no part of the statement.</para>
     /// </summary>
     /// <param name="statements">Every statement of the plan, procedure and function bodies included.</param>
     /// <param name="capturedQueryText">The text the plan was captured from, when there is one.</param>
@@ -133,8 +135,13 @@ public static class ResultMapper
             && statements[0].IsTextTruncated
             && !string.IsNullOrEmpty(capturedQueryText)
             && HoldsStatement(capturedQueryText, statements[0])
-                ? capturedQueryText
+                ? WithoutGoLine(capturedQueryText)
                 : null;
+
+    private static string WithoutGoLine(string captured) =>
+        SqlBatchSplitter.GoLines(captured).Count > 0 && SqlBatchSplitter.Split(captured) is [var batch]
+            ? batch.Text
+            : captured;
 
     /// <summary>
     /// <paramref name="sourceText"/> with the parameter values put back, except for a name the text
