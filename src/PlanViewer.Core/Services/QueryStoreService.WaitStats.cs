@@ -67,19 +67,18 @@ SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
 SELECT
     ws.wait_category,
     ws.wait_category_desc,
-    1.0 * SUM(ws.total_query_wait_time_ms)
-        / (1000.0 * DATEDIFF(SECOND, @start, @end)) AS wait_ratio
+    wait_seconds = SUM(ws.total_query_wait_time_ms) / 1000.0
 FROM sys.query_store_wait_stats ws
 JOIN sys.query_store_runtime_stats_interval rsi
     ON ws.runtime_stats_interval_id = rsi.runtime_stats_interval_id
 WHERE rsi.end_time > @start AND rsi.start_time < @end" + ExecutionTypeClause("ws", executionTypeCount) + @"
 " + WaitCategoryExclusion + @"
 GROUP BY ws.wait_category, ws.wait_category_desc
-ORDER BY wait_ratio DESC;";
+ORDER BY wait_seconds DESC;";
 
     /// <summary>
     /// Global wait stats aggregated across all plans for a time range, grouped by category.
-    /// WaitRatio = SUM(total_query_wait_time_ms) / interval_duration_ms.
+    /// Gives WaitSeconds. The rate needs the time that the intervals read cover: <see cref="WaitRate.TimeCovered"/>.
     /// <paramref name="executionTypeDescs"/> is the filter's list; null or empty covers every type.
     /// </summary>
     public static async Task<List<WaitCategoryTotal>> FetchGlobalWaitStatsAsync(
@@ -102,7 +101,7 @@ ORDER BY wait_ratio DESC;";
             {
                 WaitCategory = reader.GetInt16(0),
                 WaitCategoryDesc = reader.GetString(1),
-                WaitRatio = (double)reader.GetDecimal(2),
+                WaitSeconds = (double)reader.GetDecimal(2),
             });
         }
         return rows;

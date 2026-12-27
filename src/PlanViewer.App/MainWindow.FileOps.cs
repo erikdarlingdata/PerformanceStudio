@@ -484,8 +484,8 @@ public partial class MainWindow : Window
             {
                 if (open.Tab != null)
                     MainTabControl.SelectedItem = open.Tab;
-                else
-                    open.Window?.Activate();
+                else if (open.Window != null)
+                    Helpers.DetachedWindowHelper.BringForward(open.Window);
                 RefreshFromDisk(open.Session);
                 return null;
             }
@@ -797,7 +797,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            /* Reopening a plan that is already open selects its tab instead of stacking a
+            /* Reopening a plan that is already open shows its tab, or its own window, instead of stacking a
                duplicate: three tabs all named another-parallel-spill.sqlplan cannot be told
                apart, and the strip starts wrapping rows for no new information. Session
                restore comes through here too, so a restore list that accumulated duplicates
@@ -812,6 +812,19 @@ public partial class MainWindow : Window
                     && SamePath(openPath, fullPath))
                 {
                     MainTabControl.SelectedItem = existing;
+                    ReloadPlanIfChanged(open, filePath);
+                    TrackRecentPlan(filePath);
+                    return null;
+                }
+            }
+
+            foreach (var dock in _detachedTabContents.OfType<DockPanel>())
+            {
+                if (dock.Children.OfType<PlanViewerControl>().FirstOrDefault() is { SourceFilePath: { } openPath } open
+                    && SamePath(openPath, fullPath)
+                    && TopLevel.GetTopLevel(dock) is Window window)
+                {
+                    Helpers.DetachedWindowHelper.BringForward(window);
                     ReloadPlanIfChanged(open, filePath);
                     TrackRecentPlan(filePath);
                     return null;
@@ -902,7 +915,7 @@ public partial class MainWindow : Window
         }
 
         var fileName = Path.GetFileName(filePath);
-        if (string.Equals(xml, viewer.RawXml, StringComparison.Ordinal) || !ValidatePlanXml(xml, fileName))
+        if (string.Equals(xml, viewer.RawXml, StringComparison.Ordinal) || !ValidatePlanXml(xml, fileName, TopLevel.GetTopLevel(viewer) as Window))
             return;
 
         viewer.Clear();
@@ -945,7 +958,8 @@ public partial class MainWindow : Window
         AddPastedPlanTab(xml);
     }
 
-    private bool ValidatePlanXml(string xml, string label)
+    /// <param name="owner">The window of the plan the XML is for, when that is not this one.</param>
+    private bool ValidatePlanXml(string xml, string label, Window? owner = null)
     {
         try
         {
@@ -954,14 +968,14 @@ public partial class MainWindow : Window
             if (doc.Root?.Name.LocalName != "ShowPlanXML" &&
                 doc.Descendants(ns + "ShowPlanXML").FirstOrDefault() == null)
             {
-                ShowError($"{label}: XML is valid but does not appear to be a SQL Server execution plan.\n\nExpected root element: ShowPlanXML");
+                ShowError($"{label}: XML is valid but does not appear to be a SQL Server execution plan.\n\nExpected root element: ShowPlanXML", owner);
                 return false;
             }
             return true;
         }
         catch (System.Xml.XmlException ex)
         {
-            ShowError($"{label}: The XML is not valid.\n\n{ex.Message}");
+            ShowError($"{label}: The XML is not valid.\n\n{ex.Message}", owner);
             return false;
         }
     }

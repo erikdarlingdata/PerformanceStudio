@@ -828,12 +828,7 @@ public partial class PlanViewerControl : UserControl
         }
 
         if (this.FindLogicalAncestorOfType<Window>() is { } window)
-        {
-            if (window.WindowState == WindowState.Minimized)
-                window.WindowState = WindowState.Normal;
-
-            window.Activate();
-        }
+            Helpers.DetachedWindowHelper.BringForward(window);
     }
 
     /// <summary>
@@ -996,6 +991,7 @@ public partial class PlanViewerControl : UserControl
             ConnectionInfo = fromServer ? Origin?.Connection.ServerName ?? PlanConnection?.ServerName : null,
             OriginDatabase = fromServer ? Origin?.Database ?? RunDatabase : null,
             CapturedOnAzureSqlDatabase = fromServer ? () => CapturedOnAzureSqlDatabase : null,
+            ServerFacts = () => Metadata,
             Plan = _currentPlan,
             QueryText = queryText,
             DatabaseName = SourceDatabase,

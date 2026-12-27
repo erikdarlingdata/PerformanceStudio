@@ -99,7 +99,7 @@ public class SingleInstanceElevatedTests
         var security = new PipeSecurity();
         security.AddAccessRule(new PipeAccessRule(LocalSystem(), PipeAccessRights.FullControl, AccessControlType.Allow));
         return NamedPipeServerStreamAcl.Create(
-            name, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, security);
+            SingleInstance.PipeAddress(name), PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, security);
     }
 
     [SupportedOSPlatform("windows")]

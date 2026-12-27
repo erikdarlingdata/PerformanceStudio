@@ -111,6 +111,9 @@ public partial class QueryStoreGridControl : UserControl
         var read = ++_chartWaitReads;
         WaitStatsProfile.SetLoading(true);
         var barRead = false;
+        // One time for both charts, so that they give one rate.
+        var buckets = SlicerBucketsIn(startUtc, endUtc);
+        var covered = WaitRate.TimeCovered(buckets, startUtc, endUtc, TimeRangeSlicer.ServerUtcNow());
         try
         {
             // Global (bar)
@@ -118,6 +121,8 @@ public partial class QueryStoreGridControl : UserControl
                 ?? QueryStoreService.FetchGlobalWaitStatsAsync(
                     _connectionString, startUtc, endUtc, ct, WaitExecutionTypes));
             if (ct.IsCancellationRequested) { return; }
+            foreach (var wait in globalWaits)
+                wait.WaitRatio = WaitRate.Average(wait.WaitSeconds, covered.Start, covered.End);
             var globalProfile = QueryStoreService.BuildWaitProfile(globalWaits);
             WaitStatsProfile.SetBarProfile(globalProfile);
             barRead = true;
@@ -128,7 +133,7 @@ public partial class QueryStoreGridControl : UserControl
                 ?? QueryStoreService.FetchGlobalWaitStatsRibbonAsync(
                     _connectionString, startUtc, endUtc, ct, WaitExecutionTypes));
             if (ct.IsCancellationRequested) { return; }
-            WaitStatsProfile.SetRibbonData(ribbonData);
+            WaitStatsProfile.SetRibbonData(ribbonData, buckets, covered);
             ReapplyOthers();
             if (read == _chartWaitReads) AddToStatus(ChartWaitsRead, null);
         }
@@ -149,6 +154,24 @@ public partial class QueryStoreGridControl : UserControl
             if (IsCurrentFetch(ct))
                 WaitStatsProfile.SetLoading(false);
         }
+    }
+
+    /// <summary>
+    /// The slicer's buckets that a range overlaps, whole and the quiet ones too, for the ribbon's axis
+    /// and the time that the waits are divided by.
+    /// </summary>
+    private List<(DateTime Start, TimeSpan Length)> SlicerBucketsIn(DateTime startUtc, DateTime endUtc)
+    {
+        var buckets = new List<(DateTime Start, TimeSpan Length)>();
+        if (TimeRangeSlicer.StepAt is not { } stepAt)
+            return buckets;
+
+        // The bucket after the range is read too: it can end the last one early.
+        var starts = TimeRangeSlicer.BucketStartsIn(startUtc, DateTime.MaxValue).ToList();
+        for (var i = 0; i < starts.Count && starts[i] < endUtc; i++)
+            buckets.Add((starts[i], QueryStoreTimeline.BucketLength(starts[i],
+                i + 1 < starts.Count ? starts[i + 1] : null, stepAt, TimeRangeSlicer.BucketMinutesAt(starts[i]))));
+        return buckets;
     }
 
     /// <summary>
