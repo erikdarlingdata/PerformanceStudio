@@ -287,8 +287,18 @@ public partial class ConnectionDialog : Window
         _writingFields = false;
 
         _filledFrom = saved;
-        _usedServer = null;
+        LeaveUsedServer();
         WriteFields(FieldsFor(saved));
+    }
+
+    /// <summary>
+    /// The fields are about to be filled again, so a running attempt no longer goes with them:
+    /// <see cref="LeftServer"/> drops its answer, and the database box takes keys again.
+    /// </summary>
+    private void LeaveUsedServer()
+    {
+        _usedServer = null;
+        DatabaseInputBox.IsReadOnly = false;
     }
 
     private ServerFields FieldsFor(ServerConnection saved)
@@ -392,7 +402,7 @@ public partial class ConnectionDialog : Window
 
         if (leftUsedServer)
         {
-            _usedServer = null;
+            LeaveUsedServer();
             _databaseEntered = false;
             _databaseEmptied = false;
             WriteFields(next);
@@ -886,12 +896,12 @@ public partial class ConnectionDialog : Window
             : message;
 
     /// <summary>
-    /// True when the box no longer names <paramref name="serverName"/>, so what the server
-    /// answered is not shown. Takes the progress message down with it.
+    /// True when the box no longer names <paramref name="serverName"/>, or the fields were filled
+    /// again since the attempt began, so what the server answered is not shown. Takes the progress message down with it.
     /// </summary>
     private bool LeftServer(string serverName)
     {
-        if (SameName(ServerNameBox.Text?.Trim(), serverName)) return false;
+        if (_usedServer != null && SameName(ServerNameBox.Text?.Trim(), serverName)) return false;
         if (StatusText.Text == ConnectingStatus) StatusText.Text = "";
         return true;
     }

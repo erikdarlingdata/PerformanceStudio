@@ -109,16 +109,18 @@ public partial class QueryStoreOverviewControl : UserControl
         /* The largest stacked total, for the Y scale, and the average: the waits over the part of the
            selected range that the axis covers, quiet hours included, up to when they were read. A
            clock that reads earlier than the last bucket's start says nothing about it. */
+        var covered = WaitRate.TimeCovered(Enumerable.Range(0, n).Select(i => (allHours[i], LengthAt(i))).ToList(),
+            _waitRange.Start, _waitRange.End, _waitsReadAt);
+        var start = Later(covered.Start, _waitRange.Start);
+        var stop = Earlier(covered.End, _waitRange.End);
+        // A long bucket can run on past the axis, so its own end needs the time of the read too.
         var readAt = _waitsReadAt > allHours[^1] ? _waitsReadAt : DateTime.MaxValue;
         double maxTotal = 0;
         double waitSeconds = 0;
-        double seconds = 0;
         for (var i = 0; i < n; i++)
         {
-            var from = Later(allHours[i], _waitRange.Start);
-            var to = Earlier(Earlier(allHours[i] + LengthAt(i), _waitRange.End), readAt);
-            if (to > from) seconds += (to - from).TotalSeconds;
-
+            var from = Later(allHours[i], start);
+            var to = Earlier(allHours[i] + LengthAt(i), stop);
             if (!hourLookup.TryGetValue(allHours[i], out var items)) continue;
             maxTotal = Math.Max(maxTotal, items.Sum(x => x.Total));
             foreach (var item in items)
@@ -132,7 +134,7 @@ public partial class QueryStoreOverviewControl : UserControl
                     waitSeconds += item.Total * full.TotalSeconds * (shared / (end - item.Hour));
             }
         }
-        var avgWait = seconds > 0 ? waitSeconds / seconds : 0;
+        var avgWait = WaitRate.Average(waitSeconds, start, stop);
         // A running bucket's own rate can be under the average, so the scale has room for both.
         maxTotal = Math.Max(maxTotal, avgWait);
         if (maxTotal <= 0) maxTotal = 1;

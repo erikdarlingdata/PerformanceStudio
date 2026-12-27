@@ -563,7 +563,7 @@ public partial class MainWindow : Window
 
         // The new tab is in this window, which may be behind the one that asked.
         if (fromItsOwnWindow)
-            Activate();
+            SurfaceWindow();
     }
 
     /// <summary>

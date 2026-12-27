@@ -256,6 +256,8 @@ public partial class MainWindow : Window
             MainTabControl.Items.Add(tab);
             MainTabControl.SelectedItem = tab;
             UpdateEmptyOverlay();
+            // The plan can be in a window of its own.
+            SurfaceWindow();
         };
 
         var getActualPlanBtn = new Button
@@ -342,6 +344,9 @@ public partial class MainWindow : Window
     /// </summary>
     private async Task OpenQueryStoreForPlanAsync(PlanViewerControl viewer)
     {
+        // The dialog and the new tab are in this window, and the plan can be in one of its own.
+        SurfaceWindow();
+
         // The plan's own database is the default, as it is for Run Repro.
         var planDatabase = viewer.SourceDatabase ?? PlanDatabase.Find(viewer.RawXml).Name;
         var dialog = new Dialogs.ConnectionDialog(
@@ -382,6 +387,9 @@ public partial class MainWindow : Window
                button came to answer a click with nothing at all. */
             return;
         }
+
+        // Compare can come from a plan in a window of its own.
+        SurfaceWindow();
 
         var items = planTabs.Select(t => t.label).ToList();
         var first = Math.Max(0, planTabs.FindIndex(t => t.viewer == from));
@@ -531,6 +539,9 @@ public partial class MainWindow : Window
     /// </summary>
     private async Task GetActualPlanFromFile(PlanViewerControl viewer)
     {
+        // The dialogs and the new tab are in this window, and the plan can be in one of its own.
+        SurfaceWindow();
+
         var queryText = GetQueryTextFromPlan(viewer);
         if (string.IsNullOrEmpty(queryText))
         {
