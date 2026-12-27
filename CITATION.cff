@@ -9,8 +9,8 @@ authors:
     website: "https://erikdarling.com"
 repository-code: "https://github.com/erikdarlingdata/PerformanceStudio"
 license: MIT
-version: "1.35.0"
-date-released: "2026-12-22"
+version: "1.36.0"
+date-released: "2026-12-27"
 keywords:
   - sql-server
   - execution-plan
