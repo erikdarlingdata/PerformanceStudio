@@ -151,6 +151,37 @@ public class CaptureRunTests
         Assert.Contains(text, PlanViewer.App.MainWindow.GetActualPlanConfirmation("a server", script));
     }
 
+    /* A GO count is easy to miss, and it runs a change that many times. */
+    [Theory]
+    [InlineData("delete dbo.t;\nGO 7", "7 times")]
+    [InlineData("select 1;\nGO 7", "7 times")]
+    [InlineData("select 1;\nGO\ndelete dbo.t;\nGO 7\nselect 2;\nGO 9", "Batch 2 of 3 runs 7 times")]
+    [InlineData("select 1;\nGO\ndelete dbo.t;\nGO 7\nselect 2;\nGO 9", "Batch 3 of 3 runs 9 times")]
+    public void TheConfirmationSaysHowOftenARepeatedBatchRuns(string script, string count)
+    {
+        Assert.Contains(count, RunWarning.For(script));
+        Assert.Contains(count, PlanViewer.App.MainWindow.GetActualPlanConfirmation("a server", script));
+    }
+
+    [Theory]
+    [InlineData("select 1;")]
+    [InlineData("select 1;\nGO\nselect 2;\nGO 1")]
+    [InlineData("select 1;\nGO\nselect 2;\nGO 0")]
+    public void AScriptWithNoRepeatSaysNothingOfOne(string script)
+    {
+        Assert.DoesNotContain("times", RunWarning.For(script));
+    }
+
+    [Fact]
+    public void ManyRepeatedBatchesDoNotFillTheScreen()
+    {
+        var text = RunWarning.For(string.Concat(Enumerable.Repeat("select 1;\nGO 7\n", 500)));
+
+        Assert.Contains("Batch 1 of 500 runs 7 times", text);
+        Assert.Contains("490 more", text);
+        Assert.DoesNotContain("Batch 11 ", text);
+    }
+
     [Fact]
     public void ATextPastTheLengthThatIsParsedGetsTheCautiousWording()
     {
@@ -334,6 +365,105 @@ public class CaptureRunTests
         Assert.EndsWith(ActualPlanExecutor.OpenTransactionRollsBack, error.Message);
     }
 
+    /// <summary>A batch that fails after SHOWPLAN answered another one: that one did not run.</summary>
+    [Fact]
+    public async Task AFailureUnderShowplanDoesNotCountBatchesAsRun()
+    {
+        var server = new RecordingConnection("SELECT 2") { Estimates = "SELECT 1" };
+
+        var error = await Assert.ThrowsAsync<CaptureFailedException>(
+            () => RunScript(server, "SELECT 1\nGO\nSELECT 2"));
+
+        Assert.Contains("SHOWPLAN_XML", error.Message);
+        Assert.Contains(new ServerError().Message, error.Message);
+        Assert.DoesNotContain("ran before", error.Message);
+        Assert.Null(error.PlanXml);
+        Assert.IsType<BatchExecutionException>(error.InnerException);
+    }
+
+    [Fact]
+    public async Task ARepeatedBatchUnderShowplanCountsAsOneEstimatedPlan()
+    {
+        var server = new RecordingConnection { Estimates = "SELECT 1" };
+
+        var error = await Assert.ThrowsAsync<CaptureFailedException>(() => RunScript(server, "SELECT 1\nGO 5"));
+
+        Assert.Contains(" 1 estimated plan,", error.Message);
+    }
+
+    /* SHOWPLAN_ALL and SHOWPLAN_TEXT answer with rows of text, as SQL Server 2016 and 2022 do. */
+    [Theory]
+    [InlineData("StmtText,StmtId,NodeId,Parent,PhysicalOp,LogicalOp,Argument,DefinedValues,EstimateRows,EstimateIO,"
+        + "EstimateCPU,AvgRowSize,TotalSubtreeCost,OutputList,Warnings,Type,Parallel,EstimateExecutions", true)]
+    [InlineData("StmtText", true)]
+    [InlineData("name", false)]
+    public async Task ABatchAnsweredWithATextPlanFailsTheRun(string columns, bool fails)
+    {
+        var server = new RecordingConnection { Estimates = "SELECT 2", TextColumns = columns.Split(',') };
+
+        var run = RunScript(server, "SELECT 1\nGO\nSELECT 2");
+
+        if (fails)
+            Assert.Equal(Plan, (await Assert.ThrowsAsync<CaptureFailedException>(() => run)).PlanXml);
+        else
+            Assert.Equal(Plan, await run);
+    }
+
+    /* A query that ran has its plan after its rows, whatever its columns are named. */
+    [Fact]
+    public async Task AQueryWithAColumnNamedStmtTextIsNotATextPlan()
+    {
+        var data = new DataTable();
+        data.Columns.Add("StmtText", typeof(string));
+        data.Rows.Add("a");
+        var plans = new List<string>();
+        var estimated = 0;
+
+        await ActualPlanExecutor.ReadResultSetsAsync(new DataTableReader([data, PlanTable(Plan)]), plans,
+            TestContext.Current.CancellationToken, estimatedPlan: () => estimated++);
+
+        Assert.Equal([Plan], plans);
+        Assert.Equal(0, estimated);
+    }
+
+    [Fact]
+    public async Task APlanWithQueryTimesAloneIsAnActualPlan()
+    {
+        const string plan = "<ShowPlanXML><QueryTimeStats CpuTime=\"0\" ElapsedTime=\"0\" /></ShowPlanXML>";
+        var plans = new List<string>();
+
+        await ActualPlanExecutor.ReadResultSetsAsync(new DataTableReader([PlanTable(plan)]), plans,
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal([plan], plans);
+    }
+
+    [Fact]
+    public async Task ACancelBetweenTwoRepeatsStopsTheRun()
+    {
+        using var cancel = new CancellationTokenSource();
+        var server = new RecordingConnection { BatchEnded = cancel.Cancel };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => RunScript(server, "SELECT 1\nGO 5", cancel.Token));
+
+        Assert.Single(server.Sent, "SELECT 1");
+    }
+
+    private static DataTable PlanTable(string plan)
+    {
+        var table = new DataTable();
+        table.Columns.Add(ActualPlanExecutor.PlanColumnName, typeof(string));
+        table.Rows.Add(plan);
+        return table;
+    }
+
+    private static Task<string?> RunScript(RecordingConnection server, string script, CancellationToken? cancel = null) =>
+        ActualPlanExecutor.ExecuteOnAsync(
+            _ => server, "Server=x;Integrated Security=true", "Sales", script, planXml: null,
+            isolationLevel: null, isAzureSqlDb: false, timeoutSeconds: 0,
+            cancel ?? TestContext.Current.CancellationToken, transactionLeftOpen: null);
+
     /* The server is the delegates: every batch that runs hands back one plan, and the run of the
        batch holding failOn that is number failAt throws instead. */
     private static Task<string?> Run(string script, System.Func<Task<int?>> open,
@@ -373,6 +503,10 @@ public class CaptureRunTests
         public bool Refuses { get; init; }
         /* A batch with this text in it answers with an estimated plan, as under SHOWPLAN_XML. */
         public string? Estimates { get; init; }
+        /* The columns of that answer, when it is rows of text and not showplan XML. */
+        public string[]? TextColumns { get; init; }
+        /* Called when a batch's command is done with. */
+        public Action? BatchEnded { get; init; }
 
         [AllowNull]
         public override string ConnectionString { get; set; } = "";
@@ -409,8 +543,15 @@ public class CaptureRunTests
             protected override DbConnection? DbConnection { get; set; } = server;
             protected override DbParameterCollection DbParameterCollection => throw new NotSupportedException();
             protected override DbTransaction? DbTransaction { get; set; }
+            private bool _isBatch;
             public override void Cancel() { }
             public override void Prepare() { }
+
+            protected override void Dispose(bool disposing)
+            {
+                base.Dispose(disposing);
+                if (_isBatch) server.BatchEnded?.Invoke();
+            }
             protected override DbParameter CreateDbParameter() => throw new NotSupportedException();
 
             public override int ExecuteNonQuery()
@@ -427,12 +568,19 @@ public class CaptureRunTests
 
             protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)
             {
+                _isBatch = true;
                 server.Send(CommandText);
+                var estimates = server.Estimates != null
+                    && CommandText.Contains(server.Estimates, StringComparison.Ordinal);
                 var plans = new DataTable();
+                if (estimates && server.TextColumns != null)
+                {
+                    foreach (var column in server.TextColumns) plans.Columns.Add(column, typeof(string));
+                    plans.Rows.Add();
+                    return plans.CreateDataReader();
+                }
                 plans.Columns.Add(server.PlanColumn, typeof(string));
-                plans.Rows.Add(server.Estimates != null && CommandText.Contains(server.Estimates, StringComparison.Ordinal)
-                    ? "<ShowPlanXML />"
-                    : Plan);
+                plans.Rows.Add(estimates ? "<ShowPlanXML />" : Plan);
                 return plans.CreateDataReader();
             }
         }

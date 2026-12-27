@@ -66,6 +66,14 @@ public partial class SessionPlanOriginTests
             // The plan's own menu asks here too, and the good plan beside it must not answer for it.
             Assert.Null(session.GetCurrentAnalysisWithViewer().Analysis);
             Assert.Single(session.GetPlanTabs());
+
+            foreach (var command in new[] { "HumanAdvice_Click", "RobotAdvice_Click" })
+            {
+                session.FindControl<TextBlock>("StatusText")!.Text = "";
+                typeof(QuerySessionControl).GetMethod(command, BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(session, [viewer, new RoutedEventArgs()]);
+                Assert.Contains("could not be loaded", session.FindControl<TextBlock>("StatusText")!.Text);
+            }
         });
     }
 
@@ -123,21 +131,74 @@ public partial class SessionPlanOriginTests
         });
     }
 
-    [Fact]
-    public void TheSchemaMenuNamesTheDatabaseOfTheUse()
+    [Theory]
+    [InlineData("dbo.Orders", "[Reporting].[dbo].[Orders]")]
+    [InlineData("Orders", "[Reporting]..[Orders]")]
+    [InlineData("Sales.dbo.Orders", "[Sales].[dbo].[Orders]")]
+    public void TheSchemaMenuNamesTheDatabaseOfTheUse(string table, string shown)
     {
         WithSession(session =>
         {
             Connect(session, ServerA, "loginA");
-            session.QueryEditor.Text = "USE Reporting;\nGO\nSELECT * FROM dbo.Orders;";
-            session.QueryEditor.CaretOffset = session.QueryEditor.Text.IndexOf("Orders", StringComparison.Ordinal);
+            Assert.Equal(["Show Indexes for " + shown, "Show Table Definition for " + shown],
+                SchemaMenu(session, $"USE Reporting;\nGO\nSELECT * FROM {table};"));
+        });
+    }
 
-            typeof(QuerySessionControl)
-                .GetMethod("OnContextMenuOpening", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(session, [null, new CancelEventArgs()]);
+    /// <summary>Azure SQL Database refuses a USE of another database, so the script never reads there.
+    /// A Managed Instance follows it.</summary>
+    [Theory]
+    [InlineData("made-up.database.windows.net", 5, "[dbo].[Orders]")]
+    [InlineData("made-up.database.windows.net", null, "[dbo].[Orders]")]
+    [InlineData("mi.a1b2c3.database.windows.net", 8, "[Reporting].[dbo].[Orders]")]
+    public void TheSchemaMenuFollowsAUseOnlyWhereTheServerDoes(string server, int? edition, string shown)
+    {
+        WithSession(session =>
+        {
+            ConnectTo(session, server, edition);
+            Assert.Equal(["Show Indexes for " + shown, "Show Table Definition for " + shown],
+                SchemaMenu(session, "USE Reporting;\nGO\nSELECT * FROM dbo.Orders;"));
+        });
+    }
 
-            Assert.Contains(session.QueryEditor.TextArea.ContextMenu!.Items.OfType<MenuItem>(),
-                item => item.IsVisible && item.Header?.ToString()?.EndsWith("[Reporting].[dbo].[Orders]") == true);
+    /// <summary>The lookups the editor's menu offers with the caret on Orders.</summary>
+    private static List<string?> SchemaMenu(QuerySessionControl session, string script)
+    {
+        session.QueryEditor.Text = script;
+        session.QueryEditor.CaretOffset = script.IndexOf("Orders", StringComparison.Ordinal);
+
+        typeof(QuerySessionControl)
+            .GetMethod("OnContextMenuOpening", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(session, [null, new CancelEventArgs()]);
+
+        return session.QueryEditor.TextArea.ContextMenu!.Items.OfType<MenuItem>()
+            .Where(item => item.IsVisible && item.Header?.ToString()?.StartsWith("Show ") == true)
+            .Select(item => item.Header!.ToString())
+            .ToList();
+    }
+
+    /// <summary>Run Repro of a repeated batch asks with the count in it.</summary>
+    [Fact]
+    public void RunReproSaysHowOftenARepeatedBatchRuns()
+    {
+        WithSession(session =>
+        {
+            Connect(session, ServerA, "loginA");
+            session.CapturePlan = (_, _, _, _, _, _, _, _) =>
+                Task.FromResult<string?>(SessionHarness.SamplePlanXml());
+            session.QueryEditor.Text = "DELETE dbo.T\nGO 7\nSELECT 2";
+            session.QueryEditor.CaretOffset = 0;
+            Choose(session.QueryEditor.TextArea.ContextMenu!, "Execute Current Batch");
+            var asked = new List<string>();
+            session.ConfirmRun = (_, message) =>
+            {
+                asked.Add(message);
+                return Task.FromResult(false);
+            };
+
+            Click(session, "GetActualPlanButton");
+
+            Assert.Contains("7 times", Assert.Single(asked));
         });
     }
 
