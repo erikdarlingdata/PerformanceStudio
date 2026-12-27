@@ -246,9 +246,7 @@ internal sealed class AppSettingsService
 
     /// <summary>
     /// True once a <see cref="Load"/> has found the settings file unreadable, which blocks every
-    /// save for the rest of the process (see <see cref="_saveBlocked"/>). The Settings window
-    /// checks it after saving, so it can say the save did not happen instead of closing as if
-    /// it had.
+    /// save for the rest of the process (see <see cref="_saveBlocked"/>).
     /// </summary>
     internal static bool SaveBlocked => _saveBlocked;
 
@@ -265,8 +263,8 @@ internal sealed class AppSettingsService
     /// <summary>
     /// Saves settings to disk. Silently ignores write failures — including a save attempted
     /// while <see cref="Load"/> found the file unreadable, which would otherwise overwrite
-    /// content this process has never actually seen. The Settings window reports that case
-    /// through <see cref="SaveBlocked"/>.
+    /// content this process has never actually seen. The Settings window uses
+    /// <see cref="TrySave"/>, which reports them.
     ///
     /// <para>Only the top-level settings this process changed since its last <see cref="Load"/>
     /// or save are written, over what is on disk now. Two instances share the file, and the whole
@@ -289,11 +287,19 @@ internal sealed class AppSettingsService
     /// A file that stays unreadable for a few tries is left alone: what it holds is unknown, and
     /// this process's changes go out with its next save.</para>
     /// </summary>
-    public static void Save(AppSettings settings)
-    {
-        if (_saveBlocked)
-            return;
+    public static void Save(AppSettings settings) => TrySave(settings, out _);
 
+    /// <summary>
+    /// <see cref="Save"/> for a caller that tells the user. False when nothing was written, with
+    /// the text to show in <paramref name="error"/>.
+    /// </summary>
+    internal static bool TrySave(AppSettings settings, out string error)
+    {
+        error = SaveBlockedMessage;
+        if (_saveBlocked)
+            return false;
+
+        error = $"Settings were not saved. {SettingsPath} could not be read.";
         try
         {
             if (WriteChanges(settings, _baseline, out var seen) is { } written)
@@ -305,12 +311,16 @@ internal sealed class AppSettingsService
                 _baseline = written;
                 _baselinePlans = [.. settings.RecentPlans ?? []];
                 _cached = settings;
+                return true;
             }
         }
-        catch
+        catch (Exception ex)
         {
             // Best-effort persistence — don't crash the app
+            error = $"Settings were not saved to {SettingsPath}. {ex.Message}";
         }
+
+        return false;
     }
 
     /// <summary>

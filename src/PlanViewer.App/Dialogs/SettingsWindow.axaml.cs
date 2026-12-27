@@ -568,7 +568,7 @@ internal partial class SettingsWindow : Window
 
 	private async void CopyMcpCommand_Click(object? sender, RoutedEventArgs e)
 	{
-		var command = $"claude mcp add --transport streamable-http --scope user performance-studio http://localhost:{_mcpPort}/";
+		var command = $"claude mcp add --transport http --scope user performance-studio http://localhost:{_mcpPort}/";
 		var copied = await CopyText(this, command);
 		if (_mcpCopyStatus == null)
 			return;
@@ -624,12 +624,16 @@ internal partial class SettingsWindow : Window
 		/* This is the only way to delete a stored proxy password, because an empty password box
 		   always means "keep what is there" — otherwise anyone who edited the proxy address would
 		   have to retype the password. Clearing the flag too stops the placeholder claiming a
-		   password is saved after the reset has taken it away. */
-		_clearStoredProxyPassword = _hasStoredProxyPassword;
+		   password is saved after the reset has taken it away. A second reset keeps the first
+		   one's request. */
+		_clearStoredProxyPassword |= _hasStoredProxyPassword;
 		_hasStoredProxyPassword = false;
 	}
 
-	/// <summary>Writes MCP and proxy settings, and only the ones that actually changed.</summary>
+	/// <summary>
+	/// Writes MCP and proxy settings, and only the ones that actually changed. Throws an
+	/// IOException that says what was not saved. What did save counts as loaded from then on.
+	/// </summary>
 	private void SaveIntegrations()
 	{
 		if (!_integrationsLoaded) return;
@@ -644,13 +648,24 @@ internal partial class SettingsWindow : Window
 		if (mcpChanged)
 		{
 			// Only what changed here, so the other one keeps what another copy saved since.
-			SettingsFile.Update(o =>
+			try
 			{
-				if (_mcpEnabled != _integrationsOriginal.Enabled)
-					o["mcp_enabled"] = _mcpEnabled;
-				if (_mcpPort != _integrationsOriginal.Port)
-					o["mcp_port"] = _mcpPort;
-			});
+				SettingsFile.Update(o =>
+				{
+					if (_mcpEnabled != _integrationsOriginal.Enabled)
+						o["mcp_enabled"] = _mcpEnabled;
+					if (_mcpPort != _integrationsOriginal.Port)
+						o["mcp_port"] = _mcpPort;
+				});
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+			{
+				// The proxy goes to the same file, so it is not tried after this.
+				throw new IOException($"The integrations were not saved to {SettingsFile.Path}. {ex.Message}", ex);
+			}
+
+			_integrationsOriginal.Enabled = _mcpEnabled;
+			_integrationsOriginal.Port = _mcpPort;
 		}
 
 		/* Split from the MCP write on purpose. Saving the proxy reaches the OS credential store,
@@ -1297,15 +1312,6 @@ internal partial class SettingsWindow : Window
 		if (!ColorsAreValid() || !ProxyAddressIsValid())
 			return;
 
-		// Apply live settings
-		var timeDisplay = _settings.QueryStoreDefaultTimeDisplay;
-		if (!string.Equals(timeDisplay, _appliedTimeDisplay, StringComparison.OrdinalIgnoreCase)
-			&& Enum.TryParse<TimeDisplayMode>(timeDisplay, true, out var tdm))
-		{
-			TimeDisplayHelper.Current = tdm;
-			_appliedTimeDisplay = timeDisplay;
-		}
-
 		/* The recent plans, the open tabs and the Query Store filter panel's state are not edited
 		   here, but this window holds a copy from when it opened, and the app keeps changing them
 		   while the dialog is up (a plan handed over by a second launch or by SSMS, a detached
@@ -1319,23 +1325,36 @@ internal partial class SettingsWindow : Window
 		_settings.OpenTabNames = new(live.OpenTabNames);
 		_settings.QueryStoreFilterPanelExpanded = live.QueryStoreFilterPanelExpanded;
 
-		AppSettingsService.Save(_settings);
+		string? error = null;
+		if (AppSettingsService.TrySave(_settings, out var notSaved))
+		{
+			// Apply live settings
+			var timeDisplay = _settings.QueryStoreDefaultTimeDisplay;
+			if (!string.Equals(timeDisplay, _appliedTimeDisplay, StringComparison.OrdinalIgnoreCase)
+				&& Enum.TryParse<TimeDisplayMode>(timeDisplay, true, out var tdm))
+			{
+				TimeDisplayHelper.Current = tdm;
+				_appliedTimeDisplay = timeDisplay;
+			}
 
-		/* Save skips the write, quietly, once the settings file could not be read earlier in
-		   this session (see AppSettingsService.SaveBlocked). Integrations live in a different
-		   file, so they are still saved below; then the window reports the skip and stays open
-		   and dirty, instead of closing as if the edits were kept. */
-		var error = AppSettingsService.SaveBlocked ? AppSettingsService.SaveBlockedMessage : null;
+			/* The app takes the saved object now, whatever the integrations below do: its next
+			   save would otherwise put the old values back. If this window stays open it goes on
+			   with a copy. */
+			SettingsSaved?.Invoke(_settings);
+			_settings = _settings.Clone();
+		}
+		else
+		{
+			error = notSaved;
+		}
 
+		// Integrations live in a different file, so they are saved whatever happened above.
 		try
 		{
 			SaveIntegrations();
 		}
-		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+		catch (IOException ex)
 		{
-			// SaveIntegrations writes through SettingsFile.Update (MCP, directly at line ~605,
-			// and the proxy fields via ProxySettings.Save), either of which throws when its own
-			// read finds the file unreadable rather than overwrite it — see SettingsFile.Update.
 			error = error == null ? ex.Message : $"{error}\n{ex.Message}";
 		}
 
@@ -1348,7 +1367,6 @@ internal partial class SettingsWindow : Window
 		}
 
 		_isDirty = false;
-		SettingsSaved?.Invoke(_settings);
 		Close();
 	}
 
