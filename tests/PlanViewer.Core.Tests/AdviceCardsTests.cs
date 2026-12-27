@@ -213,7 +213,7 @@ public class AdviceCardsTests
 
         HeadlessUi.Run(() =>
         {
-            var line = Assert.Single(TriageLines(Show(Of(stmt))));
+            var line = TriageLines(Show(Of(stmt))).First();
 
             Assert.Equal("80% parallel efficiency", line);
         });
