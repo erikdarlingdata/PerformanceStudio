@@ -282,14 +282,17 @@ public static class ParameterSubstitution
     }
 
     /// <summary>
-    /// Why the statement's text cannot show whether a hint gave a compiled value, or null when it can. A plan guide adds
-    /// its hint without a trace in the text, and the plan cuts a long text before its OPTION clause.
+    /// Why the statement's text cannot show whether a hint gave a compiled value, or null when it can. A plan guide or
+    /// a Query Store hint leaves no trace in the text, and the plan cuts a long text before its OPTION clause.
     /// </summary>
     /// <param name="hasFullText">Whether the whole query is at hand, beside the copy in the plan.</param>
     internal static string? SniffingDoubt(PlanStatement statement, bool hasFullText)
     {
         if (!string.IsNullOrEmpty(statement.PlanGuideName))
             return $"The plan guide {statement.PlanGuideName} may have given the compiled value.";
+
+        if (OptimizeForValueNames(statement.QueryStoreStatementHintText).Count > 0)
+            return $"The Query Store hint {statement.QueryStoreStatementHintText} may have given the compiled value.";
 
         return statement.IsTextTruncated && !hasFullText
             ? "The plan has only the start of the query text, so a hint that gave the compiled value may be missing."

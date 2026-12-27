@@ -203,15 +203,17 @@ public class PlanViewIssue1059Tests
             .GetLogicalDescendants().OfType<TextBlock>(), c => c.Text == "UNKNOWN"), query);
     }
 
-    [Fact]
-    public void APlanGuideMayHaveGivenTheValue()
+    [Theory]
+    [InlineData(" PlanGuideDB=\"d\" PlanGuideName=\"PG_1\"", "PG_1")]
+    [InlineData(" QueryStoreStatementHintId=\"1\" QueryStoreStatementHintText=\"OPTION (OPTIMIZE FOR (@p = 4))\"", "OPTIMIZE FOR (@p = 4)")]
+    public void AHintFromOutsideTheTextMayHaveGivenTheValue(string attributes, string named)
     {
-        var xml = ParameterPlan("SELECT c FROM t WHERE c = @p", " PlanGuideDB=\"d\" PlanGuideName=\"PG_1\"");
+        var xml = ParameterPlan("SELECT c FROM t WHERE c = @p", attributes);
 
         var parameter = ResultMapper.Map(ShowPlanParser.Parse(xml), "p").Statements.Single().Parameters.Single();
         Assert.True(parameter.SniffingIssue);
-        Assert.Contains("PG_1", parameter.SniffingDoubt);
-        Assert.Contains("PG_1", RuntimeTip(xml, null));
+        Assert.Contains(named, parameter.SniffingDoubt);
+        Assert.Contains(named, RuntimeTip(xml, null));
     }
 
     [Theory]
@@ -449,13 +451,13 @@ public class PlanViewIssue1059Tests
         + (executions == null ? "" : $"<RunTimeInformation><RunTimeCountersPerThread Thread=\"0\" ActualRows=\"{rows}\" ActualExecutions=\"{executions}\" ActualElapsedms=\"0\" ActualCPUms=\"0\"/></RunTimeInformation>")
         + body + "</RelOp>";
 
-    private static string ParameterPlan(string statement, string planAttributes = "") =>
+    private static string ParameterPlan(string statement, string statementAttributes = "") =>
         Plan(statement, Op(0, "Constant Scan", 1, null, "<ConstantScan/>")
-            + "<ParameterList><ColumnReference Column=\"@p\" ParameterDataType=\"int\" ParameterCompiledValue=\"(4)\" ParameterRuntimeValue=\"(1)\"/></ParameterList>", planAttributes);
+            + "<ParameterList><ColumnReference Column=\"@p\" ParameterDataType=\"int\" ParameterCompiledValue=\"(4)\" ParameterRuntimeValue=\"(1)\"/></ParameterList>", statementAttributes);
 
-    private static string Plan(string statement, string queryPlan, string planAttributes = "") =>
+    private static string Plan(string statement, string queryPlan, string statementAttributes = "") =>
         $"<ShowPlanXML xmlns=\"{Ns}\" Version=\"1.564\" Build=\"16.0.4000.1\"><BatchSequence><Batch><Statements>"
-        + $"<StmtSimple StatementText=\"{System.Security.SecurityElement.Escape(statement)}\" StatementId=\"1\" StatementCompId=\"1\" StatementType=\"SELECT\" StatementSubTreeCost=\"0.0032\" StatementEstRows=\"1\">"
-        + $"<QueryPlan CachedPlanSize=\"16\" CompileTime=\"1\" CompileCPU=\"1\" CompileMemory=\"100\"{planAttributes}>{queryPlan}</QueryPlan>"
+        + $"<StmtSimple StatementText=\"{System.Security.SecurityElement.Escape(statement)}\" StatementId=\"1\" StatementCompId=\"1\" StatementType=\"SELECT\" StatementSubTreeCost=\"0.0032\" StatementEstRows=\"1\"{statementAttributes}>"
+        + $"<QueryPlan CachedPlanSize=\"16\" CompileTime=\"1\" CompileCPU=\"1\" CompileMemory=\"100\">{queryPlan}</QueryPlan>"
         + "</StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>";
 }

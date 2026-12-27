@@ -718,6 +718,8 @@ public static partial class ShowPlanParser
         // XSD gap: Statement-level identifiers and handles
         stmt.StatementId = (int)ParseDouble(stmtEl.Attribute("StatementId")?.Value);
         stmt.StatementCompId = (int)ParseDouble(stmtEl.Attribute("StatementCompId")?.Value);
+        stmt.PlanGuideDB = stmtEl.Attribute("PlanGuideDB")?.Value;
+        stmt.PlanGuideName = stmtEl.Attribute("PlanGuideName")?.Value;
         stmt.TemplatePlanGuideDB = stmtEl.Attribute("TemplatePlanGuideDB")?.Value;
         stmt.TemplatePlanGuideName = stmtEl.Attribute("TemplatePlanGuideName")?.Value;
         stmt.ParameterizedPlanHandle = stmtEl.Attribute("ParameterizedPlanHandle")?.Value;
@@ -792,9 +794,6 @@ public static partial class ShowPlanParser
         stmt.EffectiveDOP = (int)ParseDouble(queryPlanEl.Attribute("EffectiveDegreeOfParallelism")?.Value);
         stmt.DOPFeedbackAdjusted = queryPlanEl.Attribute("IsDOPFeedbackAdjusted")?.Value;
 
-        // Wave 3.4: Plan Guide attributes
-        stmt.PlanGuideDB = queryPlanEl.Attribute("PlanGuideDB")?.Value;
-        stmt.PlanGuideName = queryPlanEl.Attribute("PlanGuideName")?.Value;
         stmt.UsePlan = queryPlanEl.Attribute("UsePlan")?.Value is "true" or "1";
 
         // Wave 3.5: ParameterizedText

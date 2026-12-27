@@ -890,8 +890,9 @@ public static partial class PlanAnalyzer
                 if (stmt.Parameters.Any(p => canBeSniffed(p.Name) && !givenUnknown(p.Name)))
                 {
                     details.Add("This may be caused by parameter sniffing: the optimizer chose Nested Loops based on a sniffed value that produced far fewer outer rows.");
-                    if (!string.IsNullOrEmpty(stmt.PlanGuideName))
-                        details.Add(ParameterSubstitution.SniffingDoubt(stmt, hasFullText: false)!);
+                    // "May" covers a cut text, so only a hint from outside the text is named.
+                    if (ParameterSubstitution.SniffingDoubt(stmt, hasFullText: true) is { } doubt)
+                        details.Add(doubt);
                 }
                 else if (stmt.Parameters.Any(p => !canBeSniffed(p.Name)))
                     details.Add("The optimizer chose Nested Loops for the value in the OPTIMIZE FOR hint, which may have given far fewer outer rows than the value this run used.");
