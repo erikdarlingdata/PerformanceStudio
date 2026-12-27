@@ -149,7 +149,17 @@ public class SchemaIndexScriptTests
         Assert.DoesNotContain("another server", script);
     }
 
-    /// <summary>Whether the object is there is asked only when no index came back.</summary>
+    /// <summary>With no schema, the script would go to the default schema of whoever runs it.</summary>
+    [Fact]
+    public async Task ANameWithNoSchemaGetsTheSchemaItsIndexesWereReadFrom()
+    {
+        var script = await Script(new FakeSqlServer("16.00.4000"), new TableName(null, null, "t"));
+
+        Assert.Contains("ON [dbo].[t]", script);
+        Assert.DoesNotContain("ON [t]", script);
+    }
+
+    /// <summary>Whether the object is there is asked only when no index came back or the name has no schema.</summary>
     [Fact]
     public async Task IndexesThatAreFoundCostNoExtraRead()
     {
