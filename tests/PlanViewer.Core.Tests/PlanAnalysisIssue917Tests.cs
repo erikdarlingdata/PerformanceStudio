@@ -149,7 +149,7 @@ public class PlanAnalysisIssue917Tests
     }
 
     /// <summary>Three statements with statement and operator findings of every severity, a suppressed
-    /// one, and the generic Memory Grant warning beside the specific one, which the cards show once.</summary>
+    /// one, and SQL Server's Excessive Grant warning beside our finding on the same grant, which the cards show once.</summary>
     [Fact]
     public void TheHeaderCountsAddUpToTheStatementCards()
     {
@@ -161,7 +161,10 @@ public class PlanAnalysisIssue917Tests
         first.Warnings.Add(Finding("Warning", "B"));
         first.Warnings.Add(Finding("Info", "C"));
         first.Warnings.Add(Finding("Warning", "Excessive Memory Grant"));
-        first.Warnings.Add(Finding("Warning", "Memory Grant"));
+        first.Warnings.Add(new WarningResult
+        {
+            Severity = "Warning", Type = "Memory Grant", Message = "Excessive Grant: Granted 2,048 MB, Used 10 MB"
+        });
 
         var second = new StatementResult { StatementText = "SELECT 2;", OperatorTree = new OperatorResult { PhysicalOp = "Sort" } };
         second.OperatorTree.Warnings.Add(Finding("Info", "D"));

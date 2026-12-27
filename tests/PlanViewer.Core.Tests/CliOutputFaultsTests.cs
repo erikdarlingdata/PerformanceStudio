@@ -37,7 +37,7 @@ public class CliOutputFaultsTests
     [InlineData("(4)", "(2)", "compiled (4), runtime (2)")]
     [InlineData("(4)", "(4)", "(4)")]
     [InlineData("(4)", null, "(4)")]
-    [InlineData(null, "(100000)", "(100000)")]
+    [InlineData(null, "(100000)", "runtime (100000)")]
     [InlineData(null, null, "?")]
     public void TextPrintsTheParameterValuesThePlanHas(string? compiled, string? runtime, string expected)
     {

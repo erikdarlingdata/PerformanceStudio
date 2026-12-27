@@ -161,6 +161,19 @@ public class StatementResult
     [JsonPropertyName("warnings")]
     public List<WarningResult> Warnings { get; set; } = new();
 
+    /// <summary>
+    /// <see cref="Warnings"/> as the text report and the advice cards list them: without SQL Server's
+    /// "Excessive Grant" warning when an "Excessive Memory Grant" finding gives the same grant and use.
+    /// Neither one of the two may be suppressed. The other kinds of grant warning say something no
+    /// finding of ours does, and "Large Memory Grant" does not say how much was used.
+    /// </summary>
+    public IEnumerable<WarningResult> WarningsToList()
+    {
+        var saysExcessive = Warnings.Any(w => w.Type == "Excessive Memory Grant" && !w.IsSuppressed);
+        return Warnings.Where(w => !(saysExcessive && !w.IsSuppressed && w.Type == "Memory Grant"
+            && w.Message.StartsWith("Excessive Grant:", StringComparison.Ordinal)));
+    }
+
     [JsonPropertyName("missing_indexes")]
     public List<MissingIndexResult> MissingIndexes { get; set; } = new();
 
@@ -380,6 +393,24 @@ public class ParameterResult
     /// <summary>The compiled value as the reports print it: "?" when the plan has none and no hint says why.</summary>
     [JsonIgnore]
     public string CompiledText => CompiledValue ?? (OptimizeForUnknown ? "UNKNOWN" : "?");
+
+    /// <summary>
+    /// The one value when the plan was compiled and run with it, or has only the compiled one. Otherwise
+    /// each value with its name: a local variable has only a runtime value, and a parameter that an
+    /// OPTIMIZE FOR hint gives UNKNOWN was compiled for that. "?" when the plan says nothing.
+    /// </summary>
+    [JsonIgnore]
+    public string ValueText
+    {
+        get
+        {
+            var compiled = !string.IsNullOrEmpty(CompiledValue) ? CompiledValue : OptimizeForUnknown ? "UNKNOWN" : null;
+            var runtime = string.IsNullOrEmpty(RuntimeValue) ? null : RuntimeValue;
+            if (runtime == null || runtime == compiled)
+                return compiled ?? "?";
+            return compiled == null ? $"runtime {runtime}" : $"compiled {compiled}, runtime {runtime}";
+        }
+    }
 }
 
 public class WarningResult
