@@ -115,7 +115,6 @@ public static class TextFormatter
                 {
                     writer.WriteLine("Expensive operators:");
                     var totalCpu = stmt.QueryTime?.CpuTimeMs > 0 ? stmt.QueryTime.CpuTimeMs : 0;
-                    var totalElapsed = stmt.QueryTime?.ElapsedTimeMs ?? 0;
                     foreach (var (n, ownCpu, ownElapsed) in topNodes)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
@@ -134,10 +133,7 @@ public static class TextFormatter
                             timeParts.Add(string.Create(provider, $"{ownCpu:N0}ms CPU{cpuPct}"));
                         }
                         if (ownElapsed > 0)
-                        {
-                            var elPct = totalElapsed > 0 ? string.Create(provider, $" ({ownElapsed * 100.0 / totalElapsed:N0}%)") : "";
-                            timeParts.Add(string.Create(provider, $"{ownElapsed:N0}ms elapsed{elPct}"));
-                        }
+                            timeParts.Add(string.Create(provider, $"{ownElapsed:N0}ms elapsed{ElapsedShare(ownElapsed, stmt.QueryTime, provider)}"));
                         if (timeParts.Count > 0)
                             writer.WriteLine($"    {string.Join(", ", timeParts)}");
 
@@ -504,6 +500,21 @@ public static class TextFormatter
     /// <summary>A suppression reason sits inside a finding's first line, so it stays on it.</summary>
     private static string OneLine(string text) =>
         string.Join(' ', text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+
+    /// <summary>
+    /// An operator's own elapsed time as a share of the time waited, as " (93%)", or
+    /// " (90% of the 27,819ms waited)" when that is not the elapsed time. The findings use the same
+    /// base and the same words. Empty when the statement has no elapsed time.
+    /// </summary>
+    internal static string ElapsedShare(long ownElapsedMs, QueryTimeResult? time, IFormatProvider provider)
+    {
+        if (time is not { ElapsedTimeMs: > 0 })
+            return "";
+
+        var waitedMs = time.WaitedMs ?? time.ElapsedTimeMs;
+        var shareBase = PlanAnalyzer.ShareBase(waitedMs, time.ElapsedTimeMs, "", provider);
+        return string.Create(provider, $" ({ownElapsedMs * 100.0 / waitedMs:N0}%{(shareBase == "" ? "" : " " + shareBase)})");
+    }
 
     private static void CollectNodeTimings(
         OperatorResult node,

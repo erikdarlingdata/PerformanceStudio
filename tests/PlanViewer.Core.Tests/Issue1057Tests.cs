@@ -1,11 +1,15 @@
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using Avalonia.Controls;
 using Avalonia.LogicalTree;
 using PlanViewer.App.Controls;
+using PlanViewer.App.Services;
 using PlanViewer.Core.Models;
+using PlanViewer.Core.Output;
 using PlanViewer.Core.Services;
 
 namespace PlanViewer.Core.Tests;
@@ -62,6 +66,83 @@ public class Issue1057Tests
             w => w.WarningType == "Expensive Operator").MaxBenefitPercent);
         Assert.Equal(10.0, Assert.Single(stmt.PlanWarnings,
             w => w.WarningType == "UDF Execution").MaxBenefitPercent);
+    }
+
+    /// <summary>The operator list of the report and of the advice window gives an operator the share that
+    /// its finding gives, and names the same time. Sort at node 11: 24,938 ms of 26,819 elapsed, or of
+    /// 27,819 with the grant wait.</summary>
+    [Theory]
+    [InlineData("memory_grant_wait_plan.sqlplan", "90", "27,819")]
+    [InlineData("spill_plan.sqlplan", "93", "")]
+    public void OperatorList_GivesTheShareThatTheFindingGives(string file, string percent, string waited)
+    {
+        var plan = PlanTestHelper.LoadAndAnalyze(file);
+        var spill = Assert.Single(
+            Nodes(PlanTestHelper.FirstStatement(plan)).Single(n => n.NodeId == 11).Warnings, PlanAnalyzer.IsSpillWarning);
+
+        AssertSortShares(plan, 11, spill, percent, waited);
+    }
+
+    /// <summary>3,000 ms of compile and a sort that was the whole 1,000 ms of run.</summary>
+    [Fact]
+    public void OperatorList_CountsACompileAsTheFindingDoes()
+    {
+        var sort = Op(0, "Sort", Thread(0, 1000, 1000), warnings: "<SpillToTempDb SpillLevel=\"1\" />");
+        var stmt = Analyze(sort, elapsedMs: 1000, dop: 1, planAttributes: "CompileTime=\"3000\" CompileCPU=\"1500\"",
+            statementAttributes: FromCache(false));
+        var plan = new ParsedPlan { Batches = { new PlanBatch { Statements = { stmt } } } };
+
+        AssertSortShares(plan, 0, Assert.Single(Nodes(stmt).SelectMany(n => n.Warnings), PlanAnalyzer.IsSpillWarning),
+            "25", "4,000");
+    }
+
+    /// <summary>A result shared before the time waited was in it has elapsed time only.</summary>
+    [Fact]
+    public void OperatorList_OfAnOldSharedResult_IsAShareOfElapsed()
+    {
+        var result = ResultMapper.Map(PlanTestHelper.LoadAndAnalyze("memory_grant_wait_plan.sqlplan"), "p");
+        Assert.Equal(27_819, result.Statements[0].QueryTime!.WaitedMs);
+
+        result.Statements[0].QueryTime!.WaitedMs = null;
+
+        Assert.Equal(("93", ""), ElapsedShare(ReportLine(TextFormatter.Format(result), 11)));
+    }
+
+    private static void AssertSortShares(ParsedPlan plan, int nodeId, PlanWarning finding, string percent, string waited)
+    {
+        var result = ResultMapper.Map(plan, "p");
+        var culture = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        try
+        {
+            var card = Assert.Single(AdviceContentBuilder.ExpensiveOperatorLines(result.Statements[0]),
+                line => line.Operator.Contains($"(Node {nodeId})")).Timing!;
+
+            Assert.Equal((percent, waited), ElapsedShare(ReportLine(TextFormatter.Format(result), nodeId)));
+            Assert.Equal((percent, waited), ElapsedShare(card));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+        }
+
+        var said = Regex.Match(finding.Message, @"\((\d+)% (?:of the ([\d,]+)ms waited|of statement)\)");
+        Assert.True(said.Success, finding.Message);
+        Assert.Equal((percent, waited), (said.Groups[1].Value, said.Groups[2].Value));
+    }
+
+    /// <summary>The timing line under an operator in the report's list.</summary>
+    private static string ReportLine(string report, int nodeId)
+    {
+        var lines = report.Split('\n');
+        return lines[System.Array.FindIndex(lines, l => l.TrimEnd().EndsWith($"(Node {nodeId}):")) + 1];
+    }
+
+    private static (string Percent, string Waited) ElapsedShare(string timing)
+    {
+        var share = Regex.Match(timing, @"ms elapsed \((\d+)%(?: of the ([\d,]+)ms waited)?\)");
+        Assert.True(share.Success, timing);
+        return (share.Groups[1].Value, share.Groups[2].Value);
     }
 
     // ---------------------------------------------------------------
@@ -237,13 +318,20 @@ public class Issue1057Tests
         Assert.Equal(expected, Assert.Single(stmt.WaitBenefits).MaxBenefitPercent);
     }
 
+    /// <summary>Every committed plan, as the path below Plans that the test helper takes.</summary>
+    private static List<string> PlanFiles() =>
+        new[] { "Plans", Path.Combine("Plans", "Parser") }
+            .SelectMany(folder => Directory.GetFiles(folder, "*.sqlplan"))
+            .Select(file => Path.GetRelativePath("Plans", file))
+            .ToList();
+
     /// <summary>No thread waited longer in a row-mode operator than it did in that operator and all
     /// below it, on every committed actual plan.</summary>
     [Fact]
     public void OwnWait_IsNeverAboveTheThreadsElapsedLessCpu()
     {
         var measured = 0;
-        foreach (var file in Directory.GetFiles("Plans", "*.sqlplan").Select(f => Path.GetFileName(f)))
+        foreach (var file in PlanFiles())
         {
             foreach (var stmt in PlanStatements.EnumerateAll(PlanTestHelper.LoadAndAnalyze(file)))
             {
@@ -361,7 +449,7 @@ public class Issue1057Tests
     public void OwnCpu_SumsToNoMoreThanTheStatements()
     {
         var measured = 0;
-        foreach (var file in Directory.GetFiles("Plans", "*.sqlplan").Select(f => Path.GetFileName(f)))
+        foreach (var file in PlanFiles())
         {
             foreach (var stmt in PlanStatements.EnumerateAll(PlanTestHelper.LoadAndAnalyze(file)))
             {

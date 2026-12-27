@@ -153,7 +153,9 @@ public static class BenefitScorer
         waitType.Equals("RESOURCE_SEMAPHORE", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>True when the plan says that this run compiled it. RetrievedFromCache is true on a first
-    /// run too, so only false says so.</summary>
+    /// run too, so only false says so. A procedure WITH RECOMPILE compiles once per call and shows false on
+    /// every run of a statement in a loop, with the same CompileTime. The plan does not tell those runs from
+    /// a single one, so each of them counts the whole compile.</summary>
     private static bool ThisRunCompiled(PlanStatement stmt) => stmt.RetrievedFromCache == false;
 
     /// <summary>The compile time of a run that compiled. CompileTime holds the wait for memory to compile

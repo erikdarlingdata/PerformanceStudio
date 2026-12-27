@@ -622,13 +622,12 @@ public static partial class PlanAnalyzer
     /// What a printed share of <see cref="BenefitScorer.WaitedMs"/> is a share of: the plain words when that
     /// is the statement's elapsed time, else the time itself, which holds a compile or a grant wait too.
     /// </summary>
-    private static string ShareBase(PlanStatement stmt, string plain)
-    {
-        var waitedMs = BenefitScorer.WaitedMs(stmt);
-        return waitedMs == stmt.QueryTimeStats?.ElapsedTimeMs
-            ? plain
-            : string.Create(CultureInfo.InvariantCulture, $"of the {waitedMs:N0}ms waited");
-    }
+    private static string ShareBase(PlanStatement stmt, string plain) =>
+        ShareBase(BenefitScorer.WaitedMs(stmt), stmt.QueryTimeStats?.ElapsedTimeMs, plain, CultureInfo.InvariantCulture);
+
+    /// <inheritdoc cref="ShareBase(PlanStatement, string)"/>
+    internal static string ShareBase(long waitedMs, long? elapsedMs, string plain, IFormatProvider provider) =>
+        waitedMs == elapsedMs ? plain : string.Create(provider, $"of the {waitedMs:N0}ms waited");
 
     /// <summary>
     /// The operator's own elapsed time as a share of the time waited, or null when the plan carries
