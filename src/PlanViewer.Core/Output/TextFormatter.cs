@@ -189,8 +189,10 @@ public static class TextFormatter
                 foreach (var p in stmt.Parameters)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var sniff = p.SniffingIssue ? " [SNIFFING]" : "";
+                    var sniff = !p.SniffingIssue ? "" : p.SniffingDoubt == null ? " [SNIFFING]" : " [POSSIBLE SNIFFING]";
                     writer.WriteLine($"  {p.Name} {p.DataType} = {ParameterValue(p)}{sniff}");
+                    if (p.SniffingDoubt != null)
+                        writer.WriteLine($"  -> {p.SniffingDoubt}");
                 }
             }
 

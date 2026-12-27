@@ -321,7 +321,16 @@ public partial class PlanViewerControl : UserControl
             // the percentage ("1 of 1 (89%)").
             var accuracyRatio = RowEstimateHelper.GetRowAccuracyRatio(node);
             IBrush rowBrush = (accuracyRatio < 1.0 / divergenceLimit || accuracyRatio > divergenceLimit) ? OrangeRedBrush : fgBrush;
-            stack.Children.Add(BuildNodeRowLine(node.ActualRows, RowEstimateHelper.GetExpectedRows(node), rowBrush));
+            stack.Children.Add(RowEstimateHelper.DidNotRun(node)
+                ? new TextBlock
+                {
+                    Text = PlanRowAccuracy.DidNotRunText,
+                    FontSize = NodeRowLineFontSize,
+                    Foreground = fgBrush,
+                    TextAlignment = TextAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Center
+                }
+                : BuildNodeRowLine(node.ActualRows, RowEstimateHelper.GetExpectedRows(node), rowBrush));
         }
 
         // Object name -- show full object name, wrap if needed
@@ -622,7 +631,8 @@ public partial class PlanViewerControl : UserControl
         }
 
         if (child.HasActualStats)
-            AddRow("Actual Number of Rows for All Executions", $"{child.ActualRows:N0}");
+            AddRow("Actual Number of Rows for All Executions",
+                RowEstimateHelper.DidNotRun(child) ? PlanRowAccuracy.DidNotRunText : $"{child.ActualRows:N0}");
 
         AddRow("Estimated Number of Rows Per Execution", MetricFormatter.FormatEstimatedRows(child.EstimateRows));
 
