@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -72,7 +73,11 @@ public class PlanStatement
     public string? QueryPlanHash { get; set; }
     public long CachedPlanSizeKB { get; set; }
     public int DegreeOfParallelism { get; set; }
-    public bool RetrievedFromCache { get; set; }
+    /// <summary>
+    /// False when this run compiled the plan and did not cache it. True on a first run too, so it does not
+    /// say whether this run compiled. Null when the plan has no such attribute.
+    /// </summary>
+    public bool? RetrievedFromCache { get; set; }
 
     // Additional StmtSimple attributes
     public string? StatementOptmLevel { get; set; }
@@ -80,7 +85,9 @@ public class PlanStatement
     public int StatementParameterizationType { get; set; }
     public string? StatementSqlHandle { get; set; }
     public long DatabaseContextSettingsId { get; set; }
-    public int ParentObjectId { get; set; }
+    /// <summary>The procedure, function or trigger the statement is in, 0 for the batch itself. Null when
+    /// the plan does not say: it does for a database with Query Store on.</summary>
+    public int? ParentObjectId { get; set; }
     public bool SecurityPolicyApplied { get; set; }
     public bool BatchModeOnRowStoreUsed { get; set; }
 
@@ -212,6 +219,8 @@ public class PlanNode
     public long ActualRowsRead { get; set; }
     /// <summary>True when the plan carries ActualRowsRead on at least one thread; a 0 with this false means the plan never recorded it.</summary>
     public bool HasActualRowsRead { get; set; }
+    /// <summary>The read counters that at least one thread carries. A 0 in one that is not here was never recorded.</summary>
+    public ReadCounters RecordedReads { get; set; }
     public long ActualRebinds { get; set; }
     public long ActualRewinds { get; set; }
     public long ActualElapsedMs { get; set; }
@@ -507,7 +516,7 @@ public class PlanWarning
     public List<int> OriginNodeIds { get; set; } = [];
 
     /// <summary>
-    /// Maximum percentage of elapsed time that could be saved by addressing this finding.
+    /// Maximum percentage of the time the user waited (BenefitScorer.WaitedMs) that could be saved by addressing this finding.
     /// null = not quantifiable, 0 = calculated as negligible.
     /// </summary>
     public double? MaxBenefitPercent { get; set; }
@@ -569,6 +578,8 @@ public class MemoryGrantInfo
     /// </summary>
     public bool HasMaxUsedMemory { get; set; }
     public long GrantWaitTimeMs { get; set; }
+    /// <summary>True when the plan carried a GrantWaitTime. The last known actual plan of a query does not.</summary>
+    public bool HasGrantWaitTime { get; set; }
     public long LastRequestedMemoryKB { get; set; }
     public string? IsMemoryGrantFeedbackAdjusted { get; set; }
 }
@@ -697,6 +708,20 @@ public class ParameterSensitivePredicateInfo
     public double HighBoundary { get; set; }
     public string? PredicateText { get; set; }
     public List<OptimizerStatsUsageItem> Statistics { get; set; } = new();
+}
+
+/// <summary>The read counters of an operator.</summary>
+[Flags]
+public enum ReadCounters
+{
+    None = 0,
+    Logical = 1,
+    Physical = 2,
+    ReadAhead = 4,
+    LobLogical = 8,
+    LobPhysical = 16,
+    LobReadAhead = 32,
+    All = Logical | Physical | ReadAhead | LobLogical | LobPhysical | LobReadAhead
 }
 
 public class FunctionPlanInfo

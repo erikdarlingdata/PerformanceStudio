@@ -96,11 +96,14 @@ public class PlanAnalysisCountParityTests
     {
         var stmt = Statement();
         stmt.CompileCPUMs = 1_500;
+        stmt.CompileTimeMs = 2_500;
+        stmt.RetrievedFromCache = false;
 
         var warnings = OnAGermanDesktop(() => Analyze(stmt));
         var compile = Assert.Single(warnings, w => w.WarningType == "High Compile CPU");
 
-        Assert.StartsWith("Query took 1,500ms of CPU just to compile a plan", compile.Message, StringComparison.Ordinal);
+        Assert.Contains("1,500ms", compile.Message, StringComparison.Ordinal);
+        Assert.Contains("2,500ms", compile.Message, StringComparison.Ordinal);
     }
 
     [Fact]

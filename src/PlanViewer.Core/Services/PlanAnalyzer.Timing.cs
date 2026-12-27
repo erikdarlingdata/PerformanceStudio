@@ -32,20 +32,21 @@ public static partial class PlanAnalyzer
         {
             /* What the memory holds is not always what the operator returns (#1003). A join holds its
                build input, the first child. A sort holds its input, except a Top N Sort of 100 rows
-               or fewer, which keeps only the rows it will return. A hash aggregate holds its groups,
+               or fewer, which keeps only its N rows on each thread. A hash aggregate holds its groups,
                which are its output. */
             var isJoin = isAdaptiveJoin || (isHash && node.LogicalOp.Contains("Join", StringComparison.OrdinalIgnoreCase));
-            var isSmallTopSort = node.LogicalOp == "TopN Sort" && node.EstimateRows <= 100;
-            var held = (isJoin || (isSort && !isSmallTopSort)) && node.Children.Count > 0
-                ? node.Children[0]
-                : node;
-            var kind = held == node ? "" : isJoin ? "build " : "input ";
+            // The plan spells it "TopN Sort", and the parser "Top N Sort".
+            var isSmallTopSort = isSort && node.LogicalOp is "Top N Sort" or "TopN Sort" && node.TopRows is > 0 and <= 100;
+            var held = (isJoin || isSort) && node.Children.Count > 0 ? node.Children[0] : node;
+            var kind = held == node || isSmallTopSort ? "" : isJoin ? "build " : "input ";
+            var threadLimit = isSmallTopSort ? node.TopRows : double.MaxValue;
 
             // A Compute Scalar has no counters of its own, and returns as many rows as it reads.
             var measured = node.HasActualStats ? FindFirstNodeWithStats(held) : null;
-            var rowCount = measured?.ActualRows ?? held.EstimateRows;
+            var rowCount = measured != null ? RowsHeldAtOnce(measured, threadLimit) : Math.Min(threadLimit, held.EstimateRows);
+            var perRun = measured != null && RanMoreThanOnce(measured) ? " per execution" : "";
             var rows = string.Create(CultureInfo.InvariantCulture,
-                $"{rowCount:N0} {(measured != null ? "actual" : "estimated")} {kind}rows");
+                $"{rowCount:N0} {(measured != null ? "actual" : "estimated")} {kind}rows{perRun}");
 
             consumers.Add(($"{node.PhysicalOp} (Node {node.NodeId}, {rows})",
                 rowCount * Math.Max(1, held.EstimatedRowSize)));
@@ -54,6 +55,24 @@ public static partial class PlanAnalyzer
         foreach (var child in node.Children)
             FindMemoryConsumersRecursive(child, consumers);
     }
+
+    /// <summary>
+    /// The rows an operator hands over in one execution, on average, summed over its threads: they work
+    /// at the same time, and what they hold is held together. No thread counts for more than the limit.
+    /// </summary>
+    private static double RowsHeldAtOnce(PlanNode node, double threadLimit)
+    {
+        double PerRun(long rows, long executions) => Math.Min(threadLimit, (double)rows / Math.Max(1, executions));
+
+        return node.PerThreadStats.Count > 0
+            ? WorkThreads(node).Sum(t => PerRun(t.ActualRows, t.ActualExecutions))
+            : PerRun(node.ActualRows, node.ActualExecutions);
+    }
+
+    private static bool RanMoreThanOnce(PlanNode node) =>
+        node.PerThreadStats.Count > 0
+            ? WorkThreads(node).Any(t => t.ActualExecutions > 1)
+            : node.ActualExecutions > 1;
 
     /// <summary>
     /// Calculates an operator's own elapsed time by subtracting child time.
@@ -119,7 +138,8 @@ public static partial class PlanAnalyzer
     private sealed record ThreadMetric(
         Func<PerThreadRuntimeInfo, long> Pick,
         bool IsElapsed,
-        bool SlowestProducerOffEveryThread)
+        bool SlowestProducerOffEveryThread,
+        bool ExchangeStaysInParent = false)
     {
         public static readonly ThreadMetric Elapsed =
             new(t => t.ActualElapsedMs, IsElapsed: true, SlowestProducerOffEveryThread: false);
@@ -130,6 +150,13 @@ public static partial class PlanAnalyzer
 
         public static readonly ThreadMetric Cpu =
             new(t => t.ActualCPUMs, IsElapsed: false, SlowestProducerOffEveryThread: false);
+
+        /// <summary>
+        /// The CPU to set beside <see cref="ElapsedSlowestProducer"/>. That takes off what is below the
+        /// exchange, not the exchange, and what is below burned nothing on the parent's threads.
+        /// </summary>
+        public static readonly ThreadMetric CpuWithExchange =
+            new(t => t.ActualCPUMs, IsElapsed: false, SlowestProducerOffEveryThread: false, ExchangeStaysInParent: true);
 
         public long NodeTotal(PlanNode n) => IsElapsed ? n.ActualElapsedMs : n.ActualCPUMs;
     }
@@ -175,7 +202,7 @@ public static partial class PlanAnalyzer
             // An exchange's own children run on the other side of it, on other threads.
             if (node.PhysicalOp == "Parallelism" && metric.IsElapsed)
                 everyThreadMs += SlowestThread(child, ThreadMetric.ElapsedSlowestProducer);
-            else
+            else if (!CrossesThreads(node))
                 AddEffectiveChildByThread(child, metric, childSumByThread, ref everyThreadMs);
         }
 
@@ -228,6 +255,9 @@ public static partial class PlanAnalyzer
     {
         if (child.PhysicalOp == "Parallelism" && child.Children.Count > 0)
         {
+            if (metric.ExchangeStaysInParent)
+                return;
+
             if (metric.SlowestProducerOffEveryThread)
             {
                 everyThreadMs += child.Children.Max(c => SlowestThread(c, metric));
@@ -312,11 +342,7 @@ public static partial class PlanAnalyzer
         if (node.PerThreadStats.Count > 1)
             return GetPerThreadOwn(node, ThreadMetric.Cpu);
 
-        // Serial: operator_cpu - Σ effective child cpu
-        var totalChildCpu = 0L;
-        foreach (var child in node.Children)
-            totalChildCpu += GetEffectiveChildCpuMs(child);
-        return Math.Max(0, node.ActualCPUMs - totalChildCpu);
+        return GetSerialOwnCpu(node);
     }
 
     /// <summary>
@@ -337,23 +363,63 @@ public static partial class PlanAnalyzer
         if (node.PerThreadStats.Count > 1)
             return GetPerThreadOwnByThread(node, ThreadMetric.Cpu).Values.Sum();
 
-        var totalChildCpu = 0L;
-        foreach (var child in node.Children)
-            totalChildCpu += GetEffectiveChildCpuMs(child);
-        return Math.Max(0, node.ActualCPUMs - totalChildCpu);
+        return GetSerialOwnCpu(node);
+    }
+
+    /// <summary>Own CPU of an operator with one thread's counters: its CPU less its children's.</summary>
+    private static long GetSerialOwnCpu(PlanNode node, bool exchangeStaysInParent = false) =>
+        CrossesThreads(node)
+            ? node.ActualCPUMs
+            : Math.Max(0, node.ActualCPUMs - node.Children.Sum(c => GetEffectiveChildCpuMs(c, exchangeStaysInParent)));
+
+    /// <summary>
+    /// True for an exchange with worker threads on either side of it. Its CPU counters hold what the
+    /// threads that read it burned in it, and nothing of its producers', whatever numbers those have.
+    /// </summary>
+    private static bool CrossesThreads(PlanNode node) =>
+        node.PhysicalOp == "Parallelism" && node.Children.Count > 0
+        && (RanOnWorkers(node) || node.Children.Any(RanOnWorkers));
+
+    /// <summary>
+    /// The time each thread waited in the operator itself: own elapsed less own CPU, with the same
+    /// operators taken off both. Where elapsed takes off what is below an exchange and keeps the exchange,
+    /// CPU keeps it too, or the exchange's CPU would count as a wait. Thread 0 counts only when no worker
+    /// ran the operator.
+    /// </summary>
+    internal static List<long> GetOwnWaitByThreadMs(PlanNode node)
+    {
+        // Batch counters are the operator's own already.
+        if ((node.ActualExecutionMode ?? node.ExecutionMode) == "Batch")
+            return WorkThreads(node).Select(t => Math.Max(0, t.ActualElapsedMs - t.ActualCPUMs)).ToList();
+
+        if (!RanOnWorkers(node))
+            return [Math.Max(0, GetOperatorOwnElapsedMs(node) - GetSerialOwnCpu(node, exchangeStaysInParent: true))];
+
+        var cpu = GetPerThreadOwnByThread(node,
+            HasOperatorSpill(node) ? ThreadMetric.CpuWithExchange : ThreadMetric.Cpu);
+        return GetPerThreadOwnByThread(node, ThreadMetric.Elapsed)
+            .Select(e => Math.Max(0, e.Value - cpu[e.Key])).ToList();
     }
 
     /// <summary>
-    /// What a child takes off the CPU of a parent that has one thread's counters.
+    /// What a child takes off the CPU of a parent that has one thread's counters. An exchange that stays
+    /// in the parent takes off only what ran below it on the parent's thread.
     /// </summary>
-    private static long GetEffectiveChildCpuMs(PlanNode child)
+    private static long GetEffectiveChildCpuMs(PlanNode child, bool exchangeStaysInParent)
     {
-        /* A serial operator above an exchange has thread 0's CPU. What ran on worker threads below the
-           exchange was never in it, and summed across them it is usually more than thread 0 has, which
-           left the operator no CPU at all. Only a parallel plan that ran with no workers has the work
-           below the exchange on the parent's own thread, and there it does come off. */
+        /* A serial operator above an exchange has thread 0's CPU, which includes what thread 0 burned in
+           the exchange and nothing of the workers below it. Only a parallel plan that ran with no
+           workers has the work below the exchange on the parent's own thread. The exchange's counter
+           holds that work and its own, or nothing when it recorded none. */
         if (child.PhysicalOp == "Parallelism" && child.Children.Count > 0)
-            return child.Children.Any(RanOnWorkers) ? 0 : child.Children.Max(GetEffectiveChildCpuMs);
+        {
+            var exchangeMs = exchangeStaysInParent
+                ? 0
+                : child.PerThreadStats.Where(t => t.ThreadId == 0).Sum(t => t.ActualCPUMs);
+            return CrossesThreads(child)
+                ? exchangeMs
+                : Math.Max(exchangeMs, child.Children.Max(c => GetEffectiveChildCpuMs(c, exchangeStaysInParent)));
+        }
 
         // Batch CPU is standalone, exactly like batch elapsed, so subtract the whole
         // zone. Taking only the child's own value left the rest of the zone in a
@@ -361,7 +427,7 @@ public static partial class PlanAnalyzer
         // 14,771 ms of self CPU next to 3,059 ms of self elapsed. The zone gives 3,112.
         var mode = child.ActualExecutionMode ?? child.ExecutionMode;
         if (mode == "Batch" && child.HasActualStats)
-            return SumBatchSubtreeCpuMs(child);
+            return SumBatchSubtreeCpuMs(child, exchangeStaysInParent);
 
         if (child.ActualCPUMs > 0)
             return child.ActualCPUMs;
@@ -369,7 +435,7 @@ public static partial class PlanAnalyzer
             return 0;
         var sum = 0L;
         foreach (var grandchild in child.Children)
-            sum += GetEffectiveChildCpuMs(grandchild);
+            sum += GetEffectiveChildCpuMs(grandchild, exchangeStaysInParent);
         return sum;
     }
 
@@ -455,16 +521,16 @@ public static partial class PlanAnalyzer
     /// The CPU twin of <see cref="SumBatchSubtreeElapsedMs"/>: batch operators report
     /// standalone CPU, so a zone's CPU adds up, and a child outside the zone adds its own.
     /// </summary>
-    private static long SumBatchSubtreeCpuMs(PlanNode node)
+    private static long SumBatchSubtreeCpuMs(PlanNode node, bool exchangeStaysInParent)
     {
         long sum = node.ActualCPUMs;
         foreach (var child in node.Children)
         {
             var childMode = child.ActualExecutionMode ?? child.ExecutionMode;
             if (childMode == "Batch" && child.HasActualStats)
-                sum += SumBatchSubtreeCpuMs(child);
+                sum += SumBatchSubtreeCpuMs(child, exchangeStaysInParent);
             else
-                sum += GetEffectiveChildCpuMs(child);
+                sum += GetEffectiveChildCpuMs(child, exchangeStaysInParent);
         }
         return sum;
     }
@@ -538,8 +604,8 @@ public static partial class PlanAnalyzer
        index either rule proposes costs more on every write than it saves on the read. */
     private const long ScanRuleMinRows = 10_000;
 
-    /* An index that removed the scan outright saves at most the scan's own share of the statement's
-       elapsed time. Under a tenth, the saving sits inside a statement's run-to-run variance and the
+    /* An index that removed the scan outright saves at most the scan's own share of the time
+       waited. Under a tenth, the saving sits inside a statement's run-to-run variance and the
        finding points at nothing a person could measure. Rule 35 needs twice this share before it
        calls an operator expensive with nothing else to say about it. */
     private const double ScanRuleMinOwnTimeSharePct = 10;
@@ -553,12 +619,23 @@ public static partial class PlanAnalyzer
         stmt.QueryTimeStats != null && stmt.QueryTimeStats.ElapsedTimeMs > 0;
 
     /// <summary>
-    /// The operator's own elapsed time as a share of the statement's, or null when the plan carries
+    /// What a printed share of <see cref="BenefitScorer.WaitedMs"/> is a share of: the plain words when that
+    /// is the statement's elapsed time, else the time itself, which holds a compile or a grant wait too.
+    /// </summary>
+    private static string ShareBase(PlanStatement stmt, string plain) =>
+        ShareBase(BenefitScorer.WaitedMs(stmt), stmt.QueryTimeStats?.ElapsedTimeMs, plain, CultureInfo.InvariantCulture);
+
+    /// <inheritdoc cref="ShareBase(PlanStatement, string)"/>
+    internal static string ShareBase(long waitedMs, long? elapsedMs, string plain, IFormatProvider provider) =>
+        waitedMs == elapsedMs ? plain : string.Create(provider, $"of the {waitedMs:N0}ms waited");
+
+    /// <summary>
+    /// The operator's own elapsed time as a share of the time waited, or null when the plan carries
     /// no statement time and there is no share to measure.
     /// </summary>
     private static double? OwnTimeSharePct(PlanNode node, PlanStatement stmt) =>
         HasStatementElapsed(stmt)
-            ? (double)GetOperatorOwnElapsedMs(node) / stmt.QueryTimeStats!.ElapsedTimeMs * 100
+            ? (double)GetOperatorOwnElapsedMs(node) / BenefitScorer.WaitedMs(stmt) * 100
             : null;
 
     /// <summary>
@@ -576,7 +653,7 @@ public static partial class PlanAnalyzer
     /// <summary>
     /// Rule 11's gate. An estimated plan is always reported. An actual plan must have read at least
     /// ScanRuleMinRows rows, returned under ScanPredicateMaxSelectivity of what it read when the plan
-    /// says how many it read, and spent at least ScanRuleMinOwnTimeSharePct of the statement's time in
+    /// says how many it read, and spent at least ScanRuleMinOwnTimeSharePct of the time waited in
     /// the scan when the plan carries statement time. The rows floor reads ActualRowsRead when the plan
     /// carries it, the table's cardinality times the scan's executions when it carries that instead
     /// (ActualRowsRead is a total across executions, and TableCardinality is one pass over the table),
@@ -726,14 +803,14 @@ public static partial class PlanAnalyzer
                 parts.Add(string.Create(CultureInfo.InvariantCulture, $"This scan is {costPct:N0}% of the plan cost."));
         }
 
-        // % of elapsed time (actual plans)
+        // % of the time waited (actual plans)
         double elapsedPct = 0;
         if (node.HasActualStats && node.ActualElapsedMs > 0 &&
-            stmt.QueryTimeStats != null && stmt.QueryTimeStats.ElapsedTimeMs > 0)
+            HasStatementElapsed(stmt))
         {
-            elapsedPct = (double)node.ActualElapsedMs / stmt.QueryTimeStats.ElapsedTimeMs * 100;
+            elapsedPct = (double)node.ActualElapsedMs / BenefitScorer.WaitedMs(stmt) * 100;
             if (elapsedPct >= 50)
-                parts.Add(string.Create(CultureInfo.InvariantCulture, $"This scan took {elapsedPct:N0}% of elapsed time."));
+                parts.Add(string.Create(CultureInfo.InvariantCulture, $"This scan took {elapsedPct:N0}% {ShareBase(stmt, "of elapsed time")}."));
         }
 
         // Row selectivity: rows returned vs rows read (actual) or vs table cardinality (estimated)

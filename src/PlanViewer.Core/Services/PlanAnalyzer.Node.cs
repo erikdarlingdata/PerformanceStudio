@@ -262,7 +262,7 @@ public static partial class PlanAnalyzer
     private static void Rule07_SpillSeverity(PlanNode node, PlanStatement stmt, AnalyzerConfig cfg)
     {
         // Rule 7: Spill detection — calculate operator time and set severity
-        // based on what percentage of statement elapsed time the spill accounts for.
+        // based on what percentage of the time waited the spill accounts for.
         // Exchange spills on Parallelism operators get special handling since their
         // timing is unreliable but the write count tells the story.
         if (!cfg.IsRuleDisabled(7))
@@ -289,11 +289,10 @@ public static partial class PlanAnalyzer
                     if (!saidBeside && node.ActualElapsedMs > 0)
                     {
                         var operatorMs = GetParallelismOperatorElapsedMs(node);
-                        var stmtMs = stmt.QueryTimeStats?.ElapsedTimeMs ?? 0;
-                        if (stmtMs > 0 && operatorMs > 0)
+                        if (HasStatementElapsed(stmt) && operatorMs > 0)
                         {
-                            var pct = (double)operatorMs / stmtMs;
-                            w.Message += string.Create(CultureInfo.InvariantCulture, $" Operator time: {operatorMs:N0}ms ({pct * 100:N0}% of statement).");
+                            var pct = (double)operatorMs / BenefitScorer.WaitedMs(stmt);
+                            w.Message += string.Create(CultureInfo.InvariantCulture, $" Operator time: {operatorMs:N0}ms ({pct * 100:N0}% {ShareBase(stmt, "of statement")}).");
                         }
                     }
                 }
@@ -301,12 +300,11 @@ public static partial class PlanAnalyzer
                 {
                     // Sort/Hash spills: severity based on operator time percentage
                     var operatorMs = GetOperatorOwnElapsedMs(node);
-                    var stmtMs = stmt.QueryTimeStats?.ElapsedTimeMs ?? 0;
 
-                    if (stmtMs > 0)
+                    if (HasStatementElapsed(stmt))
                     {
-                        var pct = (double)operatorMs / stmtMs;
-                        w.Message += string.Create(CultureInfo.InvariantCulture, $" Operator time: {operatorMs:N0}ms ({pct * 100:N0}% of statement).");
+                        var pct = (double)operatorMs / BenefitScorer.WaitedMs(stmt);
+                        w.Message += string.Create(CultureInfo.InvariantCulture, $" Operator time: {operatorMs:N0}ms ({pct * 100:N0}% {ShareBase(stmt, "of statement")}).");
 
                         if (pct >= 0.5)
                             w.Severity = PlanWarningSeverity.Critical;
@@ -430,8 +428,8 @@ public static partial class PlanAnalyzer
 
     /// <summary>
     /// #678: a Key Lookup's severity follows what the lookup cost, not its presence. In an actual plan that
-    /// recorded statement time, the lookup's own time share of the statement is graded on the bands Rule 7 uses
-    /// for spills: half or more of the statement is Critical, a tenth or more is Warning, less is Info, so a
+    /// recorded statement time, the lookup's own share of the time waited is graded on the bands Rule 7 uses
+    /// for spills: half or more of it is Critical, a tenth or more is Warning, less is Info, so a
     /// lookup that fetched a dozen rows in no measurable time is Info and one that is most of a statement's
     /// time is Critical. When the plan has runtime data but no statement time (QueryTimeStats is absent from
     /// actual plans older than SQL Server 2016), the lookup's executions stand in, since a lookup runs once per
@@ -450,17 +448,16 @@ public static partial class PlanAnalyzer
         if (!node.HasActualStats)
             return (node.CostCapped || node.IsExpensive ? PlanWarningSeverity.Warning : PlanWarningSeverity.Info, null);
 
-        var stmtMs = stmt.QueryTimeStats?.ElapsedTimeMs ?? 0;
-        if (stmtMs > 0)
+        if (HasStatementElapsed(stmt))
         {
             var ownMs = GetOperatorOwnElapsedMs(node);
-            var pct = (double)ownMs / stmtMs;
+            var pct = (double)ownMs / BenefitScorer.WaitedMs(stmt);
             var severity = pct >= 0.5 ? PlanWarningSeverity.Critical
                 : pct >= 0.1 ? PlanWarningSeverity.Warning
                 : PlanWarningSeverity.Info;
             // Every number in the sentence is written in the invariant culture, so the text reads the same on
             // every desktop, in the CLI's output and in the MCP tools' output.
-            return (severity, string.Create(CultureInfo.InvariantCulture, $"Operator time: {ownMs:N0}ms ({pct * 100:N0}% of statement) over {node.ActualExecutions:N0} {(node.ActualExecutions == 1 ? "lookup" : "lookups")}."));
+            return (severity, string.Create(CultureInfo.InvariantCulture, $"Operator time: {ownMs:N0}ms ({pct * 100:N0}% {ShareBase(stmt, "of statement")}) over {node.ActualExecutions:N0} {(node.ActualExecutions == 1 ? "lookup" : "lookups")}."));
         }
 
         return (node.ActualExecutions >= KeyLookupWarningExecutions ? PlanWarningSeverity.Warning : PlanWarningSeverity.Info,
@@ -531,7 +528,7 @@ public static partial class PlanAnalyzer
             var displayPredicate = StripProbeExpressions(node.Predicate);
             var severity = PlanWarningSeverity.Warning;
 
-            /* An actual plan's share is the scan's elapsed time. The cost share is the optimizer's
+            /* An actual plan's share is the scan's part of the time waited. The cost share is the optimizer's
                estimate, and the plans worth reading are the ones where that estimate was wrong. An
                estimated plan, or an actual plan that carries no statement time, has only the cost
                share. */
@@ -666,7 +663,7 @@ public static partial class PlanAnalyzer
 
             /* A scan under the rows floor is a few hundred pages at most, and a narrower index cannot
                make it cheaper. An actual plan is judged on the rows it read and the scan's own share of
-               the statement's time, with any own time at all standing in when the plan carries no
+               the time waited, with any own time at all standing in when the plan carries no
                statement time. An estimated plan is judged on the table's cardinality, when the plan
                carries it, and the scan's share of the plan's cost. */
             bool isSignificant;
@@ -872,11 +869,10 @@ public static partial class PlanAnalyzer
                 var innerElapsed = GetEffectiveChildElapsedMs(innerChild);
                 if (innerElapsed > 0)
                 {
-                    var stmtMs = stmt.QueryTimeStats?.ElapsedTimeMs ?? 0;
-                    if (stmtMs > 0)
+                    if (HasStatementElapsed(stmt))
                     {
-                        var pct = (double)innerElapsed / stmtMs * 100;
-                        details.Add(string.Create(CultureInfo.InvariantCulture, $"Inner side time: {innerElapsed:N0}ms ({pct:N0}% of statement)."));
+                        var pct = (double)innerElapsed / BenefitScorer.WaitedMs(stmt) * 100;
+                        details.Add(string.Create(CultureInfo.InvariantCulture, $"Inner side time: {innerElapsed:N0}ms ({pct:N0}% {ShareBase(stmt, "of statement")})."));
                     }
                     else
                     {
@@ -1112,11 +1108,11 @@ public static partial class PlanAnalyzer
     private static void Rule35_ExpensiveOperator(PlanNode node, PlanStatement stmt, AnalyzerConfig cfg)
     {
         // Rule 35: Expensive Operator — always show operators that take a significant
-        // share of statement time even when no other rule has something to say. Joe
+        // share of the time waited even when no other rule has something to say. Joe
         // (#215 C8) wanted expensive scans that the tool had nothing to suggest on
-        // to still surface as top items. Threshold: self-time >= 20% of statement
-        // elapsed. Only emits if no other warning is already on the node to avoid
-        // doubling up. The benefit % is just the self-time share.
+        // to still surface as top items. Threshold: self-time >= 20% of
+        // it. Only emits if no other warning is already on the node to avoid
+        // doubling up. The benefit % is that same share.
         // Exchanges (Parallelism) are skipped: their self-time is mostly time spent waiting on the
         // operators that feed them and drain them, not work of their own. On a live plan an exchange
         // feeding a spilling sort showed 21 s of elapsed time on 2.4 s of CPU per thread, and was
@@ -1127,14 +1123,14 @@ public static partial class PlanAnalyzer
             && stmt.QueryTimeStats != null && stmt.QueryTimeStats.ElapsedTimeMs >= Rule35MinStatementElapsedMs)
         {
             var selfMs = GetOperatorOwnElapsedMs(node);
-            var pct = (double)selfMs / stmt.QueryTimeStats.ElapsedTimeMs * 100;
+            var pct = (double)selfMs / BenefitScorer.WaitedMs(stmt) * 100;
             if (pct >= 20.0)
             {
                 node.Warnings.Add(new PlanWarning
                 {
                     RuleNumber = 35,
                     WarningType = "Expensive Operator",
-                    Message = string.Create(CultureInfo.InvariantCulture, $"{node.PhysicalOp} took {selfMs:N0}ms ({pct:N1}% of statement elapsed) but no specific rule identified a fix. Worth investigating: is the row volume necessary? Are upstream estimates driving this operator harder than it should be?"),
+                    Message = string.Create(CultureInfo.InvariantCulture, $"{node.PhysicalOp} took {selfMs:N0}ms ({pct:N1}% {ShareBase(stmt, "of statement elapsed")}) but no specific rule identified a fix. Worth investigating: is the row volume necessary? Are upstream estimates driving this operator harder than it should be?"),
                     Severity = pct >= 50 ? PlanWarningSeverity.Critical : PlanWarningSeverity.Warning,
                     MaxBenefitPercent = Math.Round(Math.Min(100.0, pct), 1)
                 });
