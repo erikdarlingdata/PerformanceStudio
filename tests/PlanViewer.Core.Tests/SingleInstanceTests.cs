@@ -862,11 +862,11 @@ public class SingleInstanceTests
         var pipeName = $"{SingleInstance.PipeName}_{Guid.NewGuid().ToString("N")[..8]}";
         using var other = BareServer(
             SingleInstance.WindowsPipeName(pipeName, SingleInstance.WindowsSessionId + 1));
-        var connected = other.WaitForConnectionAsync(TestContext.Current.CancellationToken);
+        var received = ReceiveOneLineAsync(other, TestContext.Current.CancellationToken);
 
         Assert.False(PlanViewer.App.Program.TrySendToRunningInstance(
             "plan", maxAttempts: 1, slotIsHeld: true, pipeName));
-        Assert.False(connected.IsCompleted);
+        Assert.False(received.IsCompleted);
     }
 
     /// <summary>
