@@ -36,7 +36,9 @@ public static class CredentialServiceFactory
     /// Never called by the app: when it is not called, <see cref="Create"/> resolves by platform
     /// exactly as before.</para>
     /// </summary>
-    internal static void UseInMemoryForTestHost() => _testHostService = new InMemoryCredentialService();
+    /// <param name="store">A store to use instead, such as one that refuses a save.</param>
+    internal static void UseInMemoryForTestHost(ICredentialService? store = null) =>
+        _testHostService = store ?? new InMemoryCredentialService();
 
     public static ICredentialService Create()
     {

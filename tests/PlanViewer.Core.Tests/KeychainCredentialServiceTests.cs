@@ -124,6 +124,20 @@ public sealed class KeychainCredentialServiceTests : IDisposable
         Assert.False(service.CredentialExists("server1"));
     }
 
+    /// <summary>A proxy login can have no user name, and changing it leaves one item.</summary>
+    [Fact]
+    public void ASaveForAnotherAccountReplacesOneWithNoName()
+    {
+        SkipUnlessMac();
+        var service = _service!;
+
+        Assert.True(service.SaveCredential("server1", "", "one"));
+        Assert.True(service.SaveCredential("server1", "sa", "two"));
+
+        Assert.Equal(("sa", "two"), service.GetCredential("server1"));
+        Assert.Single(service.ListAll(), c => c.ServerName == "server1");
+    }
+
     [Fact]
     public void AwkwardServerNamesAndUsernamesRoundTripAndList()
     {

@@ -195,11 +195,7 @@ public class RecentPlansTwoInstancesTests
         WithRecentPlans([Plan("a")], mine =>
         {
             var path = AppSettingsService.SettingsFilePath;
-            using (new FileStream(
-                AppSettingsService.SaveLockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
-            {
-                Open(mine, "b");
-            }
+            SaveLockWait.WhereNoneCanBeHad(AppSettingsService.SaveLockPath, () => Open(mine, "b"));
 
             // The same length and time as the file that save left.
             var time = File.GetLastWriteTimeUtc(path);
