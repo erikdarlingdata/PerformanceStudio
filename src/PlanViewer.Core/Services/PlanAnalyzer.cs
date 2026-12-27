@@ -193,6 +193,7 @@ public static partial class PlanAnalyzer
         "Large Memory Grant",
         "Compile Memory Exceeded",
         "Local Variables",
+        "Unsniffed Parameters",
         "Optimize For Unknown",
         "Low Impact Index",
         "Wide Index Suggestion",

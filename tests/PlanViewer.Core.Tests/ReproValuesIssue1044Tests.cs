@@ -189,6 +189,34 @@ public class ReproValuesIssue1044Tests
     }
 
     [Fact]
+    public void ACachedPlan_WithOneStatementRecompiled_RunsAndNamesTheValue()
+    {
+        const string query = "SELECT @id; SELECT @id + 1";
+        var (problem, note) = ActualPlanExecutor.RunValues(query, Plan(Column("int", "(7)", name: "@id"), Column("int", "(8)", name: "@id")));
+
+        Assert.Null(problem);
+        Assert.Matches("@id.*7", note);
+        // Names that the server made are two different values, and so are two values of the recorded run.
+        Assert.Contains("@1", ActualPlanExecutor.RunValues("SELECT @1; SELECT @1 + 1",
+            Plan(Column("int", "(7)", name: "@1"), Column("int", "(8)", name: "@1"))).Problem);
+        Assert.Contains("@id", ActualPlanExecutor.RunValues(query,
+            Plan(Column("int", "(7)", "(7)", "@id"), Column("int", "(7)", "(8)", "@id"))).Problem);
+    }
+
+    [Theory]
+    [InlineData("smallint", "(8)")]
+    [InlineData("int", null)]
+    [InlineData("int", "N'cut")]
+    public void ARunThatCannotCompile_IsRefusedByName(string type, string? value)
+    {
+        var plan = type == "int"
+            ? Plan(Column(type, value, name: "@id"))
+            : Plan(Column("int", "(7)", name: "@id"), Column(type, value, name: "@id"));
+
+        Assert.Contains("@id", ActualPlanExecutor.RunValues("SELECT @id", plan).Problem);
+    }
+
+    [Fact]
     public void TheConfirmation_SaysWhichValueRuns()
     {
         const string query = "UPDATE dbo.t SET a = @q WHERE id = @p";

@@ -61,7 +61,7 @@ public class PlanViewerIssue1013Tests
         var notes = Notes(statement, parameters);
 
         Assert.Contains(notes, n => n.StartsWith("OPTIMIZE FOR UNKNOWN on @p:"));
-        Assert.DoesNotContain(notes, n => n.StartsWith("Parameter values not captured"));
+        Assert.DoesNotContain(notes, n => n.Contains("no compiled values"));
         AssertCompiledCells(statement, parameters, ("@p", "UNKNOWN", "ForegroundBrush"));
     }
 
@@ -82,7 +82,7 @@ public class PlanViewerIssue1013Tests
         var notes = Notes("SELECT c FROM t WHERE c = @p AND d = @q OPTION (OPTIMIZE FOR (@p UNKNOWN))", "");
 
         Assert.Contains(notes, n => n.StartsWith("OPTIMIZE FOR UNKNOWN on @p:"));
-        Assert.Contains(notes, n => n.StartsWith("Local variables detected (@q):"));
+        Assert.Contains(notes, n => n.EndsWith("parameters or local variables: @q"));
     }
 
     /* OPTIMIZE FOR UNKNOWN has no list. An actual plan from SQL Server 2022 then has runtime values only. */
@@ -143,7 +143,7 @@ public class PlanViewerIssue1013Tests
             Parameter("@p", "int", compiled: null, runtime: "(3)") + Parameter("@q", "int", compiled: null, runtime: "(1)"));
 
         Assert.Contains(notes, n => n.StartsWith("OPTIMIZE FOR UNKNOWN on @p:"));
-        Assert.Contains(notes, n => n.StartsWith("Parameter values not captured"));
+        Assert.Contains(notes, n => n.Contains("no compiled values") && n.EndsWith("@q"));
     }
 
     [Fact]

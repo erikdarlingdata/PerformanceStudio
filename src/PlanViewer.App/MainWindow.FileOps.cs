@@ -1053,7 +1053,8 @@ public partial class MainWindow : Window
     /// Saves the restore entries of all currently open tabs — file paths, and since #496
     /// scratch buffer entries — docked and detached alike (#490).
     ///
-    /// <para>Not in a secondary instance (<see cref="SingleInstance.IsSecondaryInstance"/>):
+    /// <para>A secondary instance (<see cref="SingleInstance.IsSecondaryInstance"/>) writes only its
+    /// other settings here, and only at exit when a save of them has failed:
     /// the list on disk is the owner's, and this is the one writer that would replace it
     /// with the secondary's own tabs. Every write of the list comes through here — the
     /// debounce, the final write in <see cref="OnClosed"/>, and the update restart — so the
@@ -1064,7 +1065,12 @@ public partial class MainWindow : Window
     private bool SaveOpenPlans(bool atExit = false)
     {
         if (SingleInstance.IsSecondaryInstance)
+        {
+            // Such as a recent plan that an earlier save could not write.
+            if (atExit && AppSettingsService.HasUnsavedChanges(_appSettings))
+                AppSettingsService.SaveAtExit(_appSettings);
             return true;
+        }
 
         KeepTabsReadLate();
 
@@ -1374,10 +1380,19 @@ public partial class MainWindow : Window
         var text = files.Count == 1
             ? $"A kept tab was not opened because the app closed while opening it. Its text is in {files[0]}"
             : $"{files.Count} kept tabs were not opened because the app closed while opening them. Their text is in {string.Join(", ", files)}";
+
+        // Behind what the tab already says, such as why it was recovered.
         if (content is QuerySessionControl session)
-            session.ShowRestoreNotice(text);
+        {
+            session.ShowRestoreNotice(Behind(session.StatusText.Text));
+        }
         else
-            viewer!.ShowFileNotice(text, text);
+        {
+            var both = Behind(viewer!.CostText.Text);
+            viewer.ShowFileNotice(both, both);
+        }
+
+        string Behind(string? said) => string.IsNullOrEmpty(said) ? text : $"{said} {text}";
     }
 
     /// <summary>

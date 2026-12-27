@@ -237,7 +237,7 @@ public sealed class McpPlanTools
             .ToList();
 
         if (statements.Count == 0)
-            return "No parameters found in this plan (ad-hoc query or local variables only).";
+            return "No parameters found in this plan (it has none, or the plan does not record them, as with local variables or parameter sniffing off).";
 
         return JsonSerializer.Serialize(new { statements }, McpHelpers.JsonOptions);
     }
@@ -364,46 +364,48 @@ public sealed class McpPlanTools
             var planXml = GetRawPlanXml(session);
             var (statements, total) = ReproStatements.Read(planXml);
 
-            if (statementNumber < 1 || statementNumber > Math.Max(statements.Count, 1))
+            if (statementNumber is not null && statements.Count == 0)
+                return "No statement in this plan has a query plan. Omit statement for the whole query text.";
+
+            if (statementNumber < 1 || statementNumber > statements.Count)
                 return $"statement must be from 1 to {statements.Count}: that is how many statements in this plan have a query plan.";
 
             var count = $"-- This plan has {total} statements, {statements.Count} with a query plan.";
 
-            /* One statement to script, or a tab's own query text, which holds them all. */
-            if (statements.Count <= 1 || (statementNumber is null && session.QueryText is not null))
+            /* The tab's own query text, which holds every statement. It is the text of the only
+               statement too, and the plan can have that one cut off. */
+            if (session.QueryText is not null && (statementNumber is null || total == 1))
             {
-                var statement = GetAnalysisSnapshot(session).Statements
-                    .FirstOrDefault(candidate => candidate.OperatorTree is not null);
-
-                if (statement is null)
-                    return "No executable statement found in this plan.";
-
-                /* #482: the parameterized form on purpose. ReproScriptBuilder wraps this body in
-                   sp_executesql with a parameter list read out of the same plan, so a body that already
-                   has the literals inlined would declare parameters that appear nowhere in it — and the
-                   plan it produced would be the constant-folded one, not the parameterized compile the
-                   repro script exists to reproduce. Falls through to StatementText, which is the same
-                   string whenever nothing was substituted. */
-                var queryText = session.QueryText
-                    ?? statement.ParameterizedStatementText
-                    ?? statement.StatementText
-                    ?? "";
-
-                var script = BuildScript(session, queryText, planXml, clock);
+                var script = BuildScript(session, session.QueryText, planXml, clock, session.RunText?.Warnings,
+                    batchValues: session.RunText?.Values);
                 return total <= 1
                     ? script
-                    : $"{count} The script is for {(session.QueryText is null ? "the one with a query plan" : "the whole query text")}.{Environment.NewLine}{script}";
+                    : $"{count} The script is for the whole query text.{Environment.NewLine}{script}";
+            }
+
+            if (statements.Count == 0)
+                return "No executable statement found in this plan.";
+
+            /* #482: the text as the plan has it, with its parameter names. ReproScriptBuilder wraps it in
+               sp_executesql with a parameter list read out of the same plan, so a text with the values
+               in it would declare parameters that it does not use. */
+            if (statements.Count == 1)
+            {
+                var script = BuildScript(session, statements[0], clock);
+                return total <= 1
+                    ? script
+                    : $"{count} The script is for the one with a query plan.{Environment.NewLine}{script}";
             }
 
             if (statementNumber is int picked)
             {
                 var one = statements[picked - 1];
                 return $"{count} This is statement {picked} of those.{Environment.NewLine}" +
-                    BuildScript(session, one.Text, one.PlanXml, clock);
+                    BuildScript(session, one, clock);
             }
 
             /* Each script in its own batch: they can declare the same names. */
-            var scripts = statements.Select(one => BuildScript(session, one.Text, one.PlanXml, clock));
+            var scripts = statements.Select(one => BuildScript(session, one, clock));
             return $"{count} A script for each follows, one batch each. Pass statement to get one.{Environment.NewLine}" +
                 string.Join($"GO{Environment.NewLine}{Environment.NewLine}", scripts);
         }
@@ -413,14 +415,23 @@ public sealed class McpPlanTools
         }
     }
 
-    /* A Query Store session knows its database. Otherwise the plan's object references say it. */
-    private static string BuildScript(PlanSession session, string queryText, string? planXml, TimeProvider clock)
+    /* The capture started in OriginDatabase. A USE in the batch, or a procedure of another database,
+       can have moved a statement away from it. */
+    private static string BuildScript(PlanSession session, ReproStatement statement, TimeProvider clock) =>
+        BuildScript(session, statement.Text, statement.PlanXml, clock, statement.Note,
+            keepsOrigin: !statement.InModule && !PlanDatabase.ChangesDatabase(session.QueryText));
+
+    private static string BuildScript(PlanSession session, string queryText, string? planXml, TimeProvider clock,
+        string? textNote = null, bool keepsOrigin = true,
+        IReadOnlyList<IReadOnlyList<QueryParameter>>? batchValues = null)
     {
-        var (planDatabase, databaseNote) = PlanDatabase.Find(planXml);
+        var database = PlanDatabase.Choose(
+            session.DatabaseName ?? (keepsOrigin ? session.OriginDatabase : null), planXml, queryText);
         return ReproScriptBuilder.BuildReproScript(
-            queryText, session.DatabaseName ?? planDatabase, planXml, null,
+            queryText, database.Name, planXml, null,
             isAzureSqlDb: session.CapturedOnAzureSqlDatabase?.Invoke() ?? false,
-            clock: clock, databaseNote: databaseNote);
+            clock: clock, databaseNote: database.Note, textNote: textNote,
+            batchValues: batchValues);
     }
 
     private static AnalysisResult GetAnalysisSnapshot(PlanSession session) =>

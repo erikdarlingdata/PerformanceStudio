@@ -205,6 +205,8 @@ public class AnalyzerRuleGateTests
         {
             StatementSubTreeCost = 10,
             StatementText = text,
+            ParentObjectId = 0,
+            StatementParameterizationType = 0,
             Parameters = [new PlanParameter { Name = "@b" }]
         };
         Analyze(stmt);
@@ -224,6 +226,8 @@ public class AnalyzerRuleGateTests
         {
             StatementSubTreeCost = 10,
             StatementText = text,
+            ParentObjectId = 0,
+            StatementParameterizationType = 0,
             Parameters = [new PlanParameter { Name = "@b" }]
         };
         Analyze(stmt);

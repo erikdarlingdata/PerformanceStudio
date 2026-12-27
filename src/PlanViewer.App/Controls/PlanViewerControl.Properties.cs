@@ -604,7 +604,8 @@ public partial class PlanViewerControl : UserControl
             AddPropertyRow("Batch Mode On RowStore", s.BatchModeOnRowStoreUsed ? "True" : "False");
             if (s.SecurityPolicyApplied)
                 AddPropertyRow("Security Policy", "True");
-            AddPropertyRow("Parameterization Type", $"{s.StatementParameterizationType}");
+            if (s.ParameterizationTypeName is { } parameterization)
+                AddPropertyRow("Parameterization Type", parameterization);
             if (!string.IsNullOrEmpty(s.QueryHash))
                 AddPropertyRow("Query Hash", s.QueryHash, isCode: true);
             if (!string.IsNullOrEmpty(s.QueryPlanHash))

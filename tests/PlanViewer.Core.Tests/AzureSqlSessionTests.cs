@@ -57,8 +57,8 @@ public partial class SessionPlanOriginTests
 
             Click(session, "GetActualPlanButton");
 
-            Assert.Equal(canUse, copied.Contains("USE [TestDB]"));
-            Assert.Equal(canUse, fromMcp.Contains("USE [TestDB]"));
+            Assert.Equal(canUse, copied.Contains($"USE [{viewer.Origin!.Database}]"));
+            Assert.Equal(canUse, fromMcp.Contains($"USE [{viewer.Origin!.Database}]"));
             Assert.Equal([!canUse, !canUse], captured);
             // One read of the edition serves the server's facts and the time zone.
             Assert.Equal(edition, forTheTimeZone);
@@ -158,7 +158,7 @@ public partial class SessionPlanOriginTests
                     return Task.FromResult<string?>(SessionHarness.SamplePlanXml());
                 };
 
-                HeadlessUi.WaitFor(window.RunReproAsync(viewer, "SELECT 1;", new ServerConnection { ServerName = server },
+                HeadlessUi.WaitFor(window.RunReproAsync(new PlanQueryText("SELECT 1;", null, null), viewer.RawXml, new ServerConnection { ServerName = server },
                     CredentialServiceFactory.Create(), "TestDB", ["TestDB"], "Server=unused"));
 
                 Assert.Equal([leavesUseOut], asked);

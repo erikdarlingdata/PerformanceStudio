@@ -395,6 +395,104 @@ public class QueryStoreSearchServerTests
         });
     }
 
+    /// <summary>The box is empty before the refused text and after it, so its value never changes.</summary>
+    [Theory]
+    [InlineData("clear")]
+    [InlineData("chip")]
+    [InlineData("focus")]
+    public void TheNoteOnARefusedTextGoes(string by)
+    {
+        WithNumberBox("en-US", "MinCpuBox", (window, grid, box) =>
+        {
+            box.Value = null;
+            Type(window, box, "1,5");
+            grid.FindControl<Button>("FetchButton")!.Focus();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Null(box.Value);
+            Assert.Same(box.FindResource("ErrorBrush"), box.BorderBrush);
+
+            if (by == "clear")
+                Invoke(grid, "ResetServerFilterPanelInputs");
+            else if (by == "chip")
+                Invoke(grid, "ResetPanelInputForKind", ServerFilterKind.MinCpuMs);
+            else
+                box.GetVisualDescendants().OfType<TextBox>().Single().Focus();
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.NotSame(box.FindResource("ErrorBrush"), box.BorderBrush);
+            Assert.Null(ToolTip.GetTip(box));
+            Assert.False(ToolTip.GetIsOpen(box));
+        });
+    }
+
+    /// <summary>A refused text goes back to the last number the box showed, not the one before it.</summary>
+    [Theory]
+    [InlineData("2000", 200)]
+    [InlineData("100", 100)]
+    [InlineData("Spin", 8)]
+    public void ARefusedTextGoesBackToWhatEnterOrASpinShowed(string how, int expected)
+    {
+        WithNumberBox("en-US", "TopNBox", (window, grid, box) =>
+        {
+            if (how != "Spin")
+            {
+                Type(window, box, how);
+                window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            }
+            else
+            {
+                Type(window, box, "7");
+                window.KeyPressQwerty(PhysicalKey.ArrowUp, RawInputModifiers.None);
+            }
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(expected, box.Value);
+
+            Type(window, box, "1,5");
+            window.KeyPressQwerty(PhysicalKey.Tab, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(expected, box.Value);
+            Assert.Equal(expected, Field(grid, "_topN"));
+        }, ownLimits: true);
+    }
+
+    /// <summary>The user goes to another window with a refused text in the box, and comes back.</summary>
+    [Fact]
+    public void TheNoteIsStillThereAfterASwitchOfWindows()
+    {
+        WithNumberBox("en-US", "TopNBox", (window, _, box) =>
+        {
+            Raise(window, "Activated");
+            Type(window, box, "1,5");
+
+            Raise(window, "Deactivated");
+            Raise(window, "LostFocus");
+            Assert.False(box.IsKeyboardFocusWithin);
+            var floats = ToolTip.GetIsOpen(box);
+            Assert.Equal(7, box.Value);
+
+            Raise(window, "Activated");
+            Assert.True(box.IsKeyboardFocusWithin);
+            Assert.Same(box.FindResource("ErrorBrush"), box.BorderBrush);
+            Assert.True(ToolTip.GetIsOpen(box));
+            Assert.False(floats, "the note was over the other window");
+
+            // Typing a good number takes it down as before.
+            Type(window, box, "9");
+            Assert.NotSame(box.FindResource("ErrorBrush"), box.BorderBrush);
+        }, ownLimits: true);
+    }
+
+    /// <summary>What the platform tells a window: Activated, Deactivated or LostFocus.</summary>
+    private static void Raise(Window window, string callback)
+    {
+        var platform = typeof(TopLevel)
+            .GetProperty("PlatformImpl", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!
+            .GetValue(window)!;
+        ((Action)platform.GetType().GetProperty(callback)!.GetValue(platform)!)();
+        Dispatcher.UIThread.RunJobs();
+    }
+
     /// <summary>The Settings allow 200, so the box does.</summary>
     [Theory]
     [InlineData("150", 150, false)]

@@ -44,7 +44,7 @@ public class PlanAnalysisCountParityTests
     {
         // A Filter over a scan that read one page in 50 ms: the impact line counts the read as one.
         var scan = new PlanNode { NodeId = 1, PhysicalOp = "Index Scan", LogicalOp = "Index Scan", HasActualStats = true, EstimateRows = 10, ActualRows = 10, ActualExecutions = 1, ActualLogicalReads = 1, ActualElapsedMs = 50 };
-        var filter = new PlanNode { NodeId = 0, PhysicalOp = "Filter", LogicalOp = "Filter", HasActualStats = true, EstimateRows = 5, ActualRows = 5, ActualExecutions = 1, Predicate = "[t].[c]=(1)" };
+        var filter = new PlanNode { NodeId = 0, PhysicalOp = "Filter", LogicalOp = "Filter", HasActualStats = true, EstimateRows = 5, ActualRows = 4, ActualExecutions = 1, Predicate = "[t].[c]=(1)" };
         filter.Children.Add(scan);
         scan.Parent = filter;
 

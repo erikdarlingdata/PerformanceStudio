@@ -73,16 +73,50 @@ public sealed class CredentialStoreTests
         Assert.Equal([("sa", "two")], keychain.Items);
     }
 
-    /// <summary>With no list, a save removes only the item that a read finds first.</summary>
-    [Fact]
-    public void ASaveSaysYesOnlyWhenAReadFindsTheNewLogin()
+    /// <summary>The other items show only one at a time, so no save can promise to put them back.</summary>
+    [Theory]
+    [InlineData("app", 1)]
+    [InlineData("app", 2)]
+    [InlineData("user2", 2)]
+    [InlineData("app", 21)]
+    public void ASaveForAnotherAccountWithoutTheKeychainsListChangesNothing(string account, int items)
     {
-        var keychain = new FakeKeychain(("sa", "one"), ("reader", "two")) { RefusesTheList = true };
+        var accounts = Enumerable.Range(1, items).Select(n => ($"user{n}", "old")).ToArray();
+        var keychain = new FakeKeychain(accounts) { RefusesTheList = true };
         var service = new KeychainCredentialService(keychain.Run);
 
-        var saved = service.SaveCredential("srv", "app", "three");
+        var error = Assert.Throws<InvalidOperationException>(() => service.SaveCredential("srv", account, "new"));
 
-        Assert.Equal(service.GetCredential("srv") == ("app", "three"), saved);
+        Assert.Contains("PlanViewer:srv", error.Message);
+        Assert.Equal(accounts, keychain.Items);
+        Assert.Equal(("user1", "old"), service.GetCredential("srv"));
+    }
+
+    [Fact]
+    public void AFirstSaveWithoutTheKeychainsListIsStored()
+    {
+        var keychain = new FakeKeychain { RefusesTheList = true };
+
+        Assert.True(new KeychainCredentialService(keychain.Run).SaveCredential("srv", "app", "one"));
+
+        Assert.Equal([("app", "one")], keychain.Items);
+    }
+
+    /// <summary>A password that reads back differently fails the save and removes no login.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ANewPasswordForTheLoginInUseWithoutTheKeychainsListRemovesNothing(bool readsBackWrong)
+    {
+        var keychain = new FakeKeychain(("sa", "one"), ("reader", "two"))
+        {
+            RefusesTheList = true,
+            ReadsBackWrong = readsBackWrong,
+        };
+
+        Assert.Equal(!readsBackWrong, new KeychainCredentialService(keychain.Run).SaveCredential("srv", "sa", "three"));
+
+        Assert.Equal([("sa", "three"), ("reader", "two")], keychain.Items);
     }
 
     /// <summary>The item is in an unlocked keychain and the default one refuses every write.</summary>
@@ -199,6 +233,9 @@ public sealed class CredentialStoreTests
 
         public bool RefusesTheList { get; init; }
 
+        /// <summary>A read gives another password than the one that is stored.</summary>
+        public bool ReadsBackWrong { get; init; }
+
         public int AddsToRefuse { get; set; }
 
         public (int ExitCode, string StdOut, string StdErr) Run(string[] args, string? stdin)
@@ -217,7 +254,7 @@ public sealed class CredentialStoreTests
                 case "dump-keychain" when !RefusesTheList:
                     return (0, string.Concat(_items.Select(Printed)), "");
                 case "find-generic-password" when found >= 0:
-                    return (0, Printed(_items[found]), $"password: \"{_items[found].Password}\"\n");
+                    return (0, Printed(_items[found]), $"password: \"{_items[found].Password}{(ReadsBackWrong ? "?" : "")}\"\n");
                 case "delete-generic-password" when found >= 0 && _items[found].Account != KeepsAccount:
                     _items.RemoveAt(found);
                     return (0, "", "");
@@ -354,15 +391,40 @@ public sealed class CredentialRemoveTests
         }
     }
 
+    [Fact]
+    public async Task AddSaysWhyTheStoreRefused()
+    {
+        var realError = Console.Error;
+        var realExitCode = Environment.ExitCode;
+        var captured = new StringWriter();
+        Console.SetError(captured);
+        try
+        {
+            var store = new KeepingCredentialService { Refusal = "PlanViewer:srv" };
+            await CliRoot.Create(store).Parse(["credential", "add", "srv", "--user", "x", "--password", "y"])
+                .InvokeAsync(cancellationToken: TestContext.Current.CancellationToken);
+
+            Assert.Equal(1, Environment.ExitCode);
+            Assert.Contains("PlanViewer:srv", captured.ToString());
+            Assert.DoesNotContain(nameof(InvalidOperationException), captured.ToString());
+        }
+        finally
+        {
+            Console.SetError(realError);
+            Environment.ExitCode = realExitCode;
+        }
+    }
+
     private sealed class KeepingCredentialService : ICredentialService
     {
         public int Deletes { get; private set; }
         public int Saves { get; private set; }
+        public string? Refusal { get; init; }
 
         public bool SaveCredential(string serverId, string username, string password)
         {
             Saves++;
-            return true;
+            return Refusal == null ? true : throw new InvalidOperationException(Refusal);
         }
 
         public (string Username, string Password)? GetCredential(string serverId) => ("sa", "password");

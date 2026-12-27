@@ -377,7 +377,7 @@ public static class ResultMapper
 
         // Parameters — flag potential sniffing issues
         var (hintText, hintsAreWhole) = ParameterSubstitution.HintText(stmt, recoveredFullText);
-        var givenUnknown = PlanAnalyzer.GivenUnknownByHint(hintText);
+        var givenUnknown = PlanAnalyzer.GivenUnknownByHint(PlanAnalyzer.WithQueryStoreHint(stmt, hintText));
         var canBeSniffed = ParameterSubstitution.CanBeSniffed(hintText);
         foreach (var p in stmt.Parameters)
         {

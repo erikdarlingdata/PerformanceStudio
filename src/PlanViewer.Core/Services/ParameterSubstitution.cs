@@ -215,11 +215,14 @@ public static class ParameterSubstitution
         if (!isProcedure && !kind.Is("FUNCTION") && !kind.Is("TRIGGER"))
             return null;
 
+        // "@d int = @@DATEFIRST" declares @d only: what follows the = is its default.
+        bool IsDeclaredName(int at) => tokens[at].Text.StartsWith('@') && tokens[at - 1].Text != "=";
+
         var names = new List<string>();
         var depth = 0;
         for (var t = 2; t < tokens.Count; t++)
         {
-            if (tokens[t].Text.StartsWith('@'))
+            if (IsDeclaredName(t))
                 names.Add(tokens[t].Text);
             else if (tokens[t].Text == "(")
                 depth++;
@@ -231,7 +234,7 @@ public static class ParameterSubstitution
                 return new ModuleHeader(isProcedure, tokens[t].Start, names);
             else if (tokens[t].Is("AS")
                 // Not "@a AS int" or "WITH EXECUTE AS OWNER".
-                && !tokens[t - 1].Text.StartsWith('@') && !tokens[t - 1].Is("EXECUTE") && !tokens[t - 1].Is("EXEC"))
+                && !IsDeclaredName(t - 1) && !tokens[t - 1].Is("EXECUTE") && !tokens[t - 1].Is("EXEC"))
             {
                 return new ModuleHeader(isProcedure, tokens[StatementStart(tokens, t + 1) - 1].End, names);
             }
@@ -318,6 +321,29 @@ public static class ParameterSubstitution
         var tokens = Tokenize(text);
         var start = StatementStart(tokens, 0);
         return start == 0 ? text : text[tokens[start].Start..];
+    }
+
+    /// <summary>
+    /// Whether every BEGIN and CASE of a batch has its END, and no END or ELSE stands without its own. The END
+    /// that closes the last block of a batch belongs to no statement, so a plan does not hold it.
+    /// </summary>
+    internal static bool BlocksClose(string batch)
+    {
+        var tokens = Tokenize(batch);
+        var first = tokens.FindIndex(t => t.Text != ";");
+        if (first >= 0 && tokens[first].Is("ELSE"))
+            return false;
+
+        var open = 0;
+        for (var t = 0; t < tokens.Count; t++)
+        {
+            if (tokens[t].Is("CASE") || IsBlockWord(tokens, t, "BEGIN"))
+                open++;
+            else if (IsBlockWord(tokens, t, "END") && --open < 0)
+                return false;
+        }
+
+        return open == 0;
     }
 
     /// <summary>
@@ -1135,6 +1161,13 @@ public static class ParameterSubstitution
                         i++;
                         break;
                     }
+                    else if (text[i] is '[' or '"')
+                    {
+                        // A parenthesis inside a delimited column name is not the list's.
+                        i = SkipDoubledDelimiters(text, text.IndexOf(text[i] == '[' ? ']' : '"', i + 1));
+                        if (i < 0)
+                            return false;
+                    }
 
                     i++;
                 }
@@ -1152,6 +1185,7 @@ public static class ParameterSubstitution
                     return true;
 
                 var close = text.IndexOf(c == '[' ? ']' : '"', i + 1);
+                close = SkipDoubledDelimiters(text, close);
                 if (close < 0)
                     return false;
 
@@ -1188,6 +1222,18 @@ public static class ParameterSubstitution
         "SELECT", "SET", "PRINT", "RETURN", "INSERT", "UPDATE", "DELETE", "MERGE", "DECLARE", "IF", "WHILE",
         "OPEN", "CLOSE", "DEALLOCATE", "KILL", "THROW", "RECEIVE", "EXEC", "EXECUTE", "WHERE"
     };
+
+    /// <summary>
+    /// The delimiter that ends a name, from the first one found at <paramref name="close"/>: a doubled
+    /// <c>]]</c> or <c>""</c> is one character of the name. -1 when the name does not end.
+    /// </summary>
+    private static int SkipDoubledDelimiters(string text, int close)
+    {
+        while (close >= 0 && close + 1 < text.Length && text[close + 1] == text[close])
+            close = text.IndexOf(text[close], close + 2);
+
+        return close;
+    }
 
     /// <summary>
     /// The identifier run ending at <paramref name="back"/>, or the empty string when the character

@@ -67,7 +67,7 @@ public class AnalyzerLookThroughTests
         var warning = Assert.Single(filter.Warnings, w => w.WarningType == "Filter Operator");
         Assert.Contains("990 of 1,000 rows discarded (99%)", warning.Message);
         Assert.Contains("5,000ms elapsed below", warning.Message);
-        Assert.Equal(96.2, warning.MaxBenefitPercent);
+        Assert.Equal(95.2, warning.MaxBenefitPercent); // 99% of the 5,000 ms below
     }
 
     [Fact]

@@ -69,6 +69,22 @@ public class SuppressionTests
         return new ParsedPlan { Batches = [new PlanBatch { Statements = [stmt] }] };
     }
 
+    /// <summary>A finding saved as "Local Variables" can now have the type "Unsniffed Parameters" (#1058).</summary>
+    [Theory]
+    [InlineData("Local Variables", true)]
+    [InlineData("Unsniffed Parameters", true)]
+    [InlineData("Optimize For Unknown", false)]
+    public void ASuppressionForLocalVariables_CoversUnsniffedParameters(string type, bool suppressed)
+    {
+        var plan = SamplePlan();
+        var finding = Warn("Unsniffed Parameters", 20);
+        plan.Batches[0].Statements[0].PlanWarnings.Add(finding);
+
+        SuppressionApplier.Apply(plan, Cfg(new SuppressionEntry { QueryHash = Hash, Type = type }));
+
+        Assert.Equal(suppressed, finding.IsSuppressed);
+    }
+
     private static AnalyzerConfig Cfg(params SuppressionEntry[] entries) =>
         new() { Suppressions = entries.ToList() };
 

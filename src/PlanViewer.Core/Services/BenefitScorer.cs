@@ -308,9 +308,10 @@ public static class BenefitScorer
 
         if (node.HasActualStats && stmtMs > 0 && node.Children.Count > 0)
         {
+            // Only the work for the rows that the Filter drops was unnecessary.
             var childElapsed = node.Children.Max(PlanAnalyzer.GetEffectiveChildElapsedMs);
             var benefit = (double)childElapsed / stmtMs * 100;
-            warning.MaxBenefitPercent = Math.Round(Math.Min(100, benefit), 1);
+            warning.MaxBenefitPercent = Math.Round(Math.Min(100, benefit) * (PlanAnalyzer.FilterDroppedShare(node) ?? 1), 1);
         }
         else if (!node.HasActualStats && stmt.StatementSubTreeCost > 0 && node.Children.Count > 0
             && !node.Children.Any(c => c.CostCapped))
@@ -319,7 +320,7 @@ public static class BenefitScorer
             // subtree cost is the statement cost, not its own, so that figure is no benefit (#741).
             var childCost = node.Children.Sum(c => c.EstimatedTotalSubtreeCost);
             var benefit = childCost / stmt.StatementSubTreeCost * 100;
-            warning.MaxBenefitPercent = Math.Round(Math.Clamp(benefit, 0, 100), 1);
+            warning.MaxBenefitPercent = Math.Round(Math.Clamp(benefit, 0, 100) * (PlanAnalyzer.FilterDroppedShare(node) ?? 1), 1);
         }
     }
 
@@ -503,8 +504,14 @@ public static class BenefitScorer
     /// </summary>
     private static PlanNode? FindHarmedOperator(PlanNode node)
     {
-        // The node itself has a spill — it harmed itself
-        if (PlanAnalyzer.HasSpillWarning(node))
+        var ratio = RowEstimateHelper.GetRowAccuracyRatio(node);
+
+        // The node itself has a spill — it harmed itself.
+        if (PlanAnalyzer.IsSpillFromUnderestimate(node, ratio))
+            return node;
+
+        // Rule 5 reports a join for its own choice, not for the operator above it.
+        if (node.LogicalOp.Contains("Join", StringComparison.OrdinalIgnoreCase) && !node.IsAdaptive)
             return node;
 
         // Walk up through transparent operators
@@ -531,7 +538,7 @@ public static class BenefitScorer
             }
 
             // Parent Sort/Hash that spilled
-            if (PlanAnalyzer.HasSpillWarning(ancestor))
+            if (PlanAnalyzer.IsSpillFromUnderestimate(ancestor, ratio))
                 return ancestor;
 
             // Parent Sort/Hash with no spill — benign

@@ -273,11 +273,20 @@ public partial class QuerySessionControl : UserControl
             return;
         }
 
+        var (valuesProblem, valuesNote) = ActualPlanExecutor.RunValues(queryText, planXml);
+        if (valuesProblem != null)
+        {
+            SetErrorStatus(valuesProblem);
+            return;
+        }
+
         /* Show confirmation dialog */
         var confirmed = await (ConfirmRun ?? ((title, message) =>
             ShowConfirmationDialog(title, message, Dialogs.ConfirmationDialog.RunReproButton)))(
             Dialogs.ConfirmationDialog.RunReproTitle,
-            $"The query will execute in [{database}] on {origin.Connection.ServerName} with SET STATISTICS XML ON to capture the actual plan.\n\n{RunWarning.For(queryText)}");
+            MainWindow.WithNotes(
+                $"The query will execute in [{database}] on {origin.Connection.ServerName} with SET STATISTICS XML ON to capture the actual plan.",
+                valuesNote, RunWarning.For(queryText)));
 
         if (!confirmed) return;
 

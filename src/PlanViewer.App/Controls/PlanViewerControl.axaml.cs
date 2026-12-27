@@ -429,6 +429,7 @@ public partial class PlanViewerControl : UserControl
             && (plan.IsShowPlanXml || plan.RawXml.Length > PlanXml.MaxCharacters);
         SavePlanButton.IsEnabled = drawn || heldUndrawn;
         MinimapToggleButton.IsEnabled = drawn;
+        PlanShown?.Invoke();
     }
 
     /// <summary>
@@ -548,6 +549,12 @@ public partial class PlanViewerControl : UserControl
     public string? QueryText => _queryText;
 
     /// <summary>
+    /// The text that a Run Repro sent for this plan, with its note and values, set before <see cref="LoadPlan"/>.
+    /// Null for a plan that came another way.
+    /// </summary>
+    internal PlanQueryText? RunText { get; set; }
+
+    /// <summary>
     /// Server metadata for advice generation and Plan Insights display.
     /// </summary>
     public ServerMetadata? Metadata
@@ -589,6 +596,9 @@ public partial class PlanViewerControl : UserControl
     /// The database a run from a plan tab of its own ran in. Such a tab has no <see cref="Origin"/>.
     /// </summary>
     internal string? RunDatabase { get; set; }
+
+    /// <summary>The database this plan is known to have been captured in, or null, as for a file.</summary>
+    internal string? CapturedDatabase => SourceDatabase ?? Origin?.Database ?? RunDatabase;
 
     /// <summary>
     /// The server a plan was captured on by a run with no session, which has no
@@ -804,6 +814,9 @@ public partial class PlanViewerControl : UserControl
     /// <summary>Raised when the tab or detached window that holds the plan has been closed.</summary>
     internal event Action? ClosedForGood;
 
+    /// <summary>Raised when another plan or statement is shown, or none.</summary>
+    internal event Action? PlanShown;
+
     /// <summary>Raised when the viewer is given a plan, so also when a changed file is loaded over the one it had.</summary>
     internal event Action? PlanLoaded;
 
@@ -982,6 +995,7 @@ public partial class PlanViewerControl : UserControl
             ServerFacts = () => Metadata,
             Plan = _currentPlan,
             QueryText = queryText,
+            RunText = RunText,
             DatabaseName = SourceDatabase,
             StatementCount = everyStatement.Count,
             HasActualStats = PlanStatements.HasActualStats(everyStatement.Select(e => e.Statement)),

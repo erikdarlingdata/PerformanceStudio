@@ -69,7 +69,7 @@ public class AnalysisTextPunctuationTests
     [InlineData("key_lookup_plan.sqlplan", "Key Lookup", "SQL Server found rows via a nonclustered index")]
     [InlineData("spill_plan.sqlplan", "Sort Spill", "threads. Granted:")]
     [InlineData("row-count-spool-slow.sqlplan", "Hash Spill", "threads. Granted:")]
-    [InlineData("exchange_spill_plan.sqlplan", "Exchange Spill", "writes to TempDB. The parallel exchange")]
+    [InlineData("exchange_spill_plan.sqlplan", "Exchange Spill", "writes to TempDB. The buffers between parallel threads")]
     public void WarningText_ReadsWithPlainPunctuation(string fixture, string warningType, string expected)
     {
         var warnings = PlanTestHelper.WarningsOfType(PlanTestHelper.LoadAndAnalyze(fixture), warningType);
@@ -150,7 +150,7 @@ public class AnalysisTextPunctuationTests
             const string hint = " OPTION (OPTIMIZE FOR UNKNOWN)";
             Assert.Contains(hint, unknown, StringComparison.Ordinal);
             var localVariables = Annotations(Show(Load(unknown.Replace(hint, ""))));
-            Assert.Contains("Local variables detected (@rep): values not captured in plan XML", localVariables);
+            Assert.Contains("The plan has no compiled values for these parameters or local variables: @rep", localVariables);
 
             /* The other annotations need a parameter list in a particular state, which no committed fixture is in.
                Each variant below is convert_implicit_parameter_side_plan with one thing changed: its one parameter
@@ -167,9 +167,9 @@ public class AnalysisTextPunctuationTests
                 .Select(ToolTip.GetTip).OfType<string>().ToList();
             Assert.Contains("(2)\nRuntime value differs from compiled: possible parameter sniffing", tooltips);
 
-            // No compiled values at all, and no hint in the text: the plan was captured without them.
+            // No compiled values at all, and no hint in the text. Forced parameterization made @0.
             var notCaptured = Annotations(Show(Load(xml.Replace(values, ""))));
-            Assert.Contains("Parameter values not captured in the plan: no compiled values, so the values the optimizer sniffed are not known", notCaptured);
+            Assert.Contains("The plan has no compiled values for these parameters: @0", notCaptured);
 
             // No compiled values and OPTION (RECOMPILE) in the text.
             var recompile = Annotations(Show(Load(xml.Replace(values, "")
