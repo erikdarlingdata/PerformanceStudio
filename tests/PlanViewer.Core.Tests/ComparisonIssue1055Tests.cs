@@ -67,6 +67,19 @@ public class ComparisonIssue1055Tests
         Assert.Contains("not included", result.Verdict.Text);
     }
 
+    /// <summary>The plan's own wait for the grant counts, as it does in the benefit percents.</summary>
+    [Fact]
+    public void AGrantWaitThatOnlyTheWaitStatsHaveCounts()
+    {
+        var result = Compare(
+            Query(Timed(4000) + Grant(0)),
+            Query(Waits(("RESOURCE_SEMAPHORE", 10000)) + Timed(3000) + Grant(null)));
+
+        var wait = Metric(result, "Grant wait")!;
+        Assert.Equal((0d, 10000d), (wait.ValueA, wait.ValueB));
+        Assert.Contains("grant wait", result.Verdict!.Basis);
+    }
+
     /// <summary>Most grants wait 0 ms, so a 0 in one plan must not hide that the other is unknown.</summary>
     [Fact]
     public void AGrantWaitThatIsNotRecordedIsSaidAgainstAWaitOfZero()

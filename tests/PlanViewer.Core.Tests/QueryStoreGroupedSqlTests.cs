@@ -394,6 +394,36 @@ public class QueryStoreGroupedSqlTests
         Assert.Empty(result.PlanKeys);
     }
 
+    /// <summary>The caller says whether the module columns are there, not the number of columns.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheGroupRowsReadTheModuleColumnsOnlyWhenAskedTo(bool withModules)
+    {
+        using var set = new DataSet();
+        set.Tables.Add(new DataTable("second"));
+        var third = set.Tables.Add("third");
+        third.Columns.Add("key", typeof(string));
+        for (var i = 1; i <= 7; i++)
+            third.Columns.Add($"total{i}", typeof(long));
+        third.Columns.Add("last", typeof(DateTimeOffset));
+        third.Columns.Add("type", typeof(string));
+        third.Columns.Add("extra1", typeof(int));
+        third.Columns.Add("extra2", typeof(int));
+        third.Rows.Add("k", 1L, 2L, 3L, 4L, 5L, 6L, 7L, DateTimeOffset.UtcNow, "Regular", 3, 1);
+        await using var reader = set.CreateDataReader();
+        var result = new QueryStoreGroupedResult();
+
+        await QueryStoreService.ReadGroupRowsAsync(
+            reader, result, withModules, (r, key) => r.ModuleName = key, TestContext.Current.CancellationToken);
+
+        var row = Assert.Single(result.GroupRows);
+        Assert.Equal(("k", 7L), (row.ModuleName, row.CountExecutions));
+        var unread = new QueryStoreGroupedPlanRow();
+        Assert.Equal(withModules ? 3 : unread.ModuleCount, row.ModuleCount);
+        Assert.Equal(withModules || unread.CoversAdHoc, row.CoversAdHoc);
+    }
+
     private sealed class Collector<T> : TSqlFragmentVisitor where T : TSqlFragment
     {
         public readonly List<T> Found = new();

@@ -73,16 +73,29 @@ public sealed class CredentialStoreTests
         Assert.Equal([("sa", "two")], keychain.Items);
     }
 
-    /// <summary>With no list, a save removes only the item that a read finds first.</summary>
-    [Fact]
-    public void ASaveSaysYesOnlyWhenAReadFindsTheNewLogin()
+    [Theory]
+    [InlineData("app")]
+    [InlineData("reader")]
+    public void ASaveWithoutTheKeychainsListReplacesEveryEarlierLogin(string account)
     {
         var keychain = new FakeKeychain(("sa", "one"), ("reader", "two")) { RefusesTheList = true };
         var service = new KeychainCredentialService(keychain.Run);
 
-        var saved = service.SaveCredential("srv", "app", "three");
+        Assert.True(service.SaveCredential("srv", account, "three"));
 
-        Assert.Equal(service.GetCredential("srv") == ("app", "three"), saved);
+        Assert.Equal((account, "three"), service.GetCredential("srv"));
+        Assert.Equal([(account, "three")], keychain.Items);
+    }
+
+    [Fact]
+    public void ARefusedSaveWithoutTheKeychainsListLeavesTheLoginInUse()
+    {
+        var keychain = new FakeKeychain(("sa", "one"), ("reader", "two")) { RefusesTheList = true, KeepsAccount = "sa" };
+        var service = new KeychainCredentialService(keychain.Run);
+
+        Assert.False(service.SaveCredential("srv", "app", "three"));
+
+        Assert.Equal([("sa", "one"), ("reader", "two")], keychain.Items);
     }
 
     /// <summary>The item is in an unlocked keychain and the default one refuses every write.</summary>

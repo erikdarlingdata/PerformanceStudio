@@ -94,6 +94,52 @@ public class LateSettingsReadTests
         });
     }
 
+    [Fact]
+    public void SettingsOpensWithTheSavedValuesOnceTheFileIsFree()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), NeedsWindows);
+        WithSettings(Saved, hold =>
+        {
+            var main = new MainWindow();
+            main.Show();
+            try
+            {
+                Dispatcher.UIThread.RunJobs();
+                hold.Dispose();
+                main.GetLogicalDescendants().OfType<MenuItem>().Single(i => i.Header as string == "_Settings")
+                    .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+
+                var window = Assert.Single(main.OwnedWindows.OfType<SettingsWindow>());
+                Assert.Equal(12, Draft(window).QueryStoreSlicerDays);
+                window.Close();
+            }
+            finally
+            {
+                main.Close();
+            }
+        });
+    }
+
+    [Fact]
+    public void AClosedSettingsWindowNoLongerListensForTheFile()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), NeedsWindows);
+        WithSettings(Saved, hold =>
+        {
+            var closed = new SettingsWindow(AppSettingsService.Load());
+            closed.Show();
+            closed.Close();
+            var open = new SettingsWindow(AppSettingsService.Load());
+            hold.Dispose();
+
+            AppSettingsService.Load();
+
+            Assert.Equal(12, Draft(open).QueryStoreSlicerDays);
+            Assert.Equal(new AppSettings().QueryStoreSlicerDays, Draft(closed).QueryStoreSlicerDays);
+        });
+    }
+
     /// <summary>A reset is the user's choice, but nothing in the window shows the divergence limit.</summary>
     [Fact]
     public void ResetAllWhileTheFileIsLockedLeavesTheDivergenceLimit()
@@ -320,6 +366,31 @@ public class LateSettingsReadTests
             Sessions(window).Last().FindControl<TextBlock>("StatusText")!.Text ?? "";
     }
 
+    /// <summary>Both notices are for the one tab: why it was recovered, and that another was not opened.</summary>
+    [Fact]
+    public void TheNoticeOfAnUnopenedTabKeepsTheReasonOfARecoveredOne()
+    {
+        var recovered = Guid.NewGuid();
+        var saved = JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            ["open_tabs"] = new[] { ScratchBufferStore.EntryFor(recovered) },
+        });
+        WithSettings(saved, hold =>
+        {
+            hold.Dispose();
+            ScratchBufferStore.Write(recovered, "SELECT 1 AS edited;");
+            ScratchBufferStore.WriteOrigin(recovered, new FileOrigin(Path.GetFullPath("gone.sql"), null));
+            var hidden = Guid.NewGuid();
+            ScratchBufferStore.Write(hidden, "SELECT 2 AS hidden;");
+            File.WriteAllText(ScratchBufferStore.OrphanMarkerPathFor(hidden), ScratchBufferStore.OpeningMark);
+
+            var status = Assert.Single(Sessions(new MainWindow())).FindControl<TextBlock>("StatusText")!.Text;
+
+            Assert.Contains("gone.sql", status);
+            Assert.Contains(ScratchBufferStore.BufferPathFor(hidden), status);
+        });
+    }
+
     // ── plumbing ──────────────────────────────────────────────────────────
 
     /// <summary>Runs <paramref name="test"/> with this settings file, held so that nobody can read it until it is let go.</summary>
@@ -374,6 +445,10 @@ public class LateSettingsReadTests
     private static ObservableCollection<FormatOptionRow> Rows(SettingsWindow window) =>
         (ObservableCollection<FormatOptionRow>)typeof(SettingsWindow)
             .GetField("_formatRows", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!;
+
+    private static AppSettings Draft(SettingsWindow window) =>
+        (AppSettings)typeof(SettingsWindow)
+            .GetField("_settings", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!;
 
     private static FormatOptionRow Indentation(SettingsWindow window) =>
         Rows(window).Single(r => r.PropertyInfo.Name == "IndentationSize");
