@@ -55,8 +55,8 @@ public static class ActualPlanExecutor
     /// <returns>The actual execution plan XML, or null if no plan was captured.</returns>
     /// <exception cref="InvalidOperationException">No plan was captured, and a result shaped like
     /// one was skipped because of its column name. The message gives the name.</exception>
-    /// <exception cref="CaptureFailedException">A batch failed. It carries the plans captured
-    /// before the failure.</exception>
+    /// <exception cref="CaptureFailedException">A batch failed, or the server answered a batch with
+    /// an estimated plan. It carries the actual plans captured.</exception>
     public static Task<string?> ExecuteForActualPlanAsync(
         string connectionString,
         string? databaseName,
@@ -100,6 +100,7 @@ public static class ActualPlanExecutor
 
         /* Column names of results that held showplan XML and were not taken for plans. */
         var otherNames = new List<string>();
+        var estimatedPlans = 0;
         var leftOpen = false;
         var captured = await CaptureAsync(
             sessionSettings,
@@ -109,7 +110,8 @@ public static class ActualPlanExecutor
                 using var command = Command(connection, text, timeoutSeconds);
                 await command.ExecuteNonQueryAsync(cancellationToken);
             },
-            (script, plans) => RunBatchAsync(connection, script, timeoutSeconds, plans, otherNames, cancellationToken),
+            (script, plans) => RunBatchAsync(connection, script, timeoutSeconds, plans, otherNames,
+                () => estimatedPlans++, cancellationToken),
             () => CountOpenTransactionsAsync(connection, cancellationToken),
             () =>
             {
@@ -118,11 +120,23 @@ public static class ActualPlanExecutor
             },
             cancellationToken);
 
+        if (estimatedPlans > 0)
+        {
+            var message = StatementsDidNotRun(estimatedPlans, leftOpen);
+            throw new CaptureFailedException(message, captured, new InvalidOperationException(message));
+        }
+
         if (captured == null && otherNames.Count > 0)
             throw new InvalidOperationException(NotTakenForAPlan(otherNames[0], leftOpen));
 
         return captured;
     }
+
+    /* SHOWPLAN is on for some or all of the script, so the server answered without running it. */
+    private static string StatementsDidNotRun(int estimatedPlans, bool leftOpen) =>
+        $"The server returned {estimatedPlans} estimated {(estimatedPlans == 1 ? "plan" : "plans")}, so not every "
+            + "statement ran. SET SHOWPLAN_XML ON in the script does this. Take it out to get the actual plan."
+            + (leftOpen ? " " + OpenTransactionRollsBack : "");
 
     /* Why there is no plan, when a result looked like one. A server that names the column of its
        plans differently would otherwise give "no plan" with no reason. */
@@ -368,7 +382,8 @@ public static class ActualPlanExecutor
 
     private static async Task RunBatchAsync(
         DbConnection connection, string script, int timeoutSeconds,
-        List<string>? capturedPlanXmls, List<string> otherNames, CancellationToken cancellationToken)
+        List<string>? capturedPlanXmls, List<string> otherNames, Action estimatedPlan,
+        CancellationToken cancellationToken)
     {
         using var command = Command(connection, script, timeoutSeconds);
 
@@ -379,7 +394,7 @@ public static class ActualPlanExecutor
         });
 
         using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        await ReadResultSetsAsync(reader, capturedPlanXmls, cancellationToken, otherNames);
+        await ReadResultSetsAsync(reader, capturedPlanXmls, cancellationToken, otherNames, estimatedPlan);
     }
 
     /* The names SqlClient gives the columns whose values are not text. Reading one of these can
@@ -401,14 +416,22 @@ public static class ActualPlanExecutor
     /// </summary>
     internal const string PlanColumnName = "Microsoft SQL Server 2005 XML Showplan";
 
+    /* STATISTICS XML sends one plan for each statement that ran and had a plan, and its operators
+       always have runtime counters, at zero rows too. A DECLARE, a constant SELECT or a branch that
+       did not run sends no plan. So a plan without counters came from SHOWPLAN_XML. An attribute
+       value holds no bare "<", so query text cannot match. */
+    private static bool HasRuntimeData(string planXml) =>
+        planXml.Contains("<RunTimeInformation", StringComparison.Ordinal);
+
     /// <summary>
     /// Reads every result set of a batch, keeping the plan XML ones and discarding the data.
     /// <paramref name="otherNames"/> gets the column name of each result that is shaped like a plan,
-    /// one row of showplan XML in one column, and has another name.
+    /// one row of showplan XML in one column, and has another name. <paramref name="estimatedPlan"/>
+    /// is called for each plan without runtime data, which is not kept.
     /// </summary>
     internal static async Task ReadResultSetsAsync(
         DbDataReader reader, List<string>? capturedPlanXmls, CancellationToken cancellationToken,
-        List<string>? otherNames = null)
+        List<string>? otherNames = null, Action? estimatedPlan = null)
     {
         /* Iterate all result sets. SET STATISTICS XML ON causes SQL Server to
            append a plan XML result set after each statement's data result set.
@@ -425,8 +448,11 @@ public static class ActualPlanExecutor
                 var isShowPlan = value != null && value.TrimStart().StartsWith("<ShowPlanXML", StringComparison.Ordinal);
                 if (isShowPlan && name == PlanColumnName)
                 {
-                    /* This is a plan XML result set — capture it */
-                    capturedPlanXmls?.Add(value!);
+                    /* This is a plan XML result set: capture it */
+                    if (HasRuntimeData(value!))
+                        capturedPlanXmls?.Add(value!);
+                    else
+                        estimatedPlan?.Invoke();
                 }
                 else
                 {

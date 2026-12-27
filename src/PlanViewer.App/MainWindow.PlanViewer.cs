@@ -79,15 +79,23 @@ public partial class MainWindow : Window
 
         Action showHumanAdvice = () =>
         {
-            if (viewer.CurrentPlan == null) return;
-            var analysis = ResultMapper.Map(viewer.CurrentPlan, "file", viewer.Metadata, viewer.QueryText);
+            if (viewer.LoadedPlan == null)
+            {
+                if (viewer.LastLoadError != null) ShowError("This plan could not be loaded, so there is no advice for it.");
+                return;
+            }
+            var analysis = ResultMapper.Map(viewer.LoadedPlan, "file", viewer.Metadata, viewer.QueryText);
             ShowAdviceWindow("Human Advice", TextFormatter.Format(analysis, System.Globalization.CultureInfo.CurrentCulture), analysis, viewer);
         };
 
         Action showRobotAdvice = () =>
         {
-            if (viewer.CurrentPlan == null) return;
-            var analysis = ResultMapper.Map(viewer.CurrentPlan, "file", viewer.Metadata, viewer.QueryText);
+            if (viewer.LoadedPlan == null)
+            {
+                if (viewer.LastLoadError != null) ShowError("This plan could not be loaded, so there is no advice for it.");
+                return;
+            }
+            var analysis = ResultMapper.Map(viewer.LoadedPlan, "file", viewer.Metadata, viewer.QueryText);
             string json;
             try
             {

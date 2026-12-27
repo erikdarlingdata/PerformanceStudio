@@ -534,6 +534,12 @@ public partial class PlanViewerControl : UserControl
     public string? LastLoadError { get; private set; }
 
     /// <summary>
+    /// <see cref="CurrentPlan"/> when the last load succeeded. A failed load keeps its XML in
+    /// <see cref="RawXml"/>, but its empty plan is nothing to advise on or compare.
+    /// </summary>
+    public ParsedPlan? LoadedPlan => LastLoadError == null ? _currentPlan : null;
+
+    /// <summary>
     /// Exposes the query text associated with this plan (if any).
     /// </summary>
     public string? QueryText => _queryText;

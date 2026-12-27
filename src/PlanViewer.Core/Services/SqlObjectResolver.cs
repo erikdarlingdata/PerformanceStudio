@@ -30,8 +30,8 @@ public sealed class ResolvedSqlObject
     public string ServerName { get; init; } = "";
 
     /// <summary>
-    /// The database part of the name as written, or empty when the name has none. The name's own
-    /// text, unquoted, as ScriptDom reads it.
+    /// The database part of the name, unquoted. For a name without one, <see cref="SqlObjectResolver.Resolve(string, int)"/>
+    /// gives the database of the last USE before it. Empty when there is neither.
     /// </summary>
     public string DatabaseName { get; init; } = "";
     public required string SchemaName { get; init; }
@@ -39,14 +39,15 @@ public sealed class ResolvedSqlObject
     public required SqlObjectKind Kind { get; init; }
 
     /// <summary>
-    /// The name as written, with each part bracketed: [server].[database].[schema].[object], leaving
-    /// out the parts the text left out. For display. A part that has a dot, a space or a bracket in
-    /// it stays one part.
+    /// The name with each part bracketed: [server].[database].[schema].[object], leaving out the
+    /// parts there are none of. A database with no schema keeps both dots: [database]..[object].
+    /// For display. A part that has a dot, a space or a bracket in it stays one part.
     /// </summary>
     public string FullName => string.Join(".",
         new[] { ServerName, DatabaseName, SchemaName, ObjectName }
-            .Where(part => !string.IsNullOrEmpty(part))
-            .Select(SchemaQueryService.QuoteName));
+            .SkipWhile(string.IsNullOrEmpty)
+            .Where(part => part.Length > 0 || DatabaseName.Length > 0)
+            .Select(part => part.Length == 0 ? "" : SchemaQueryService.QuoteName(part)));
 
     /// <summary>True when the name has a server part, which makes it an object on a linked server.</summary>
     public bool IsLinkedServerObject => SchemaQueryService.IsLinkedServerObject(ServerName);
@@ -98,7 +99,19 @@ public static class SqlObjectResolver
         var visitor = new ObjectAtOffsetVisitor(offset, TableNames.In(fragment));
         fragment.Accept(visitor);
 
-        return visitor.Result;
+        /* A name with a database or a server of its own does not follow USE, and a temp table is in
+           tempdb whatever the database is. */
+        if (visitor.Result is not { DatabaseName: "", ServerName: "" } found || found.ObjectName.StartsWith('#')
+            || SqlBatchSplitter.DatabaseInUseAt(sqlText, offset) is not { } database)
+            return visitor.Result;
+
+        return new ResolvedSqlObject
+        {
+            DatabaseName = database,
+            SchemaName = found.SchemaName,
+            ObjectName = found.ObjectName,
+            Kind = found.Kind
+        };
     }
 
     /// <summary>
