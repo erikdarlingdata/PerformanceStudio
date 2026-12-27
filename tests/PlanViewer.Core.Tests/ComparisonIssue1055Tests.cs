@@ -67,7 +67,107 @@ public class ComparisonIssue1055Tests
         Assert.Contains("not included", result.Verdict.Text);
     }
 
+    /// <summary>Most grants wait 0 ms, so a 0 in one plan must not hide that the other is unknown.</summary>
+    [Fact]
+    public void AGrantWaitThatIsNotRecordedIsSaidAgainstAWaitOfZero()
+    {
+        var zero = Query(Timed(4000) + Grant(0));
+        var unknown = Query(Timed(3000) + Grant(null));
+
+        var forward = Compare(zero, unknown);
+        var wait = Metric(forward, "Grant wait")!;
+        Assert.Equal(("0ms", "not recorded"), (wait.DisplayA, wait.DisplayB));
+        Assert.Null(wait.DeltaLabel);
+        Assert.Contains("not included", forward.Verdict!.Text);
+
+        var back = Compare(unknown, zero);
+        wait = Metric(back, "Grant wait")!;
+        Assert.Equal(("not recorded", "0ms"), (wait.DisplayA, wait.DisplayB));
+        Assert.Contains("not included", back.Verdict!.Text);
+
+        var neither = Compare(unknown, unknown);
+        Assert.Null(Metric(neither, "Grant wait"));
+        Assert.Contains("not included", neither.Verdict!.Text);
+    }
+
+    /// <summary>A plan writes GrantedMemory="0" and no wait for a statement that asked for no grant.</summary>
+    [Fact]
+    public void AStatementWithNoGrantDidNotWaitForOne()
+    {
+        const string noGrant =
+            "<MemoryGrantInfo SerialRequiredMemory=\"0\" SerialDesiredMemory=\"0\" GrantedMemory=\"0\" MaxUsedMemory=\"0\" />";
+        var small = Query(Timed(3000) + noGrant);
+
+        foreach (var other in new[] { small, Query(Timed(4000) + Grant(0)), Query(Timed(4000)) })
+        {
+            var result = Compare(other, small);
+            Assert.Null(Metric(result, "Grant wait"));
+            Assert.DoesNotContain("grant wait", result.Verdict!.Text);
+        }
+    }
+
     // --- One SELECT in two procedures ----------------------------------------------------------
+
+    /// <summary>
+    /// An actual plan has each statement of a procedure on its own, with no procedure around it. In a
+    /// database with Query Store on, the statement has the procedure's object id, and 0 is the batch.
+    /// </summary>
+    [Fact]
+    public void OneSelectInTwoProceduresPairsByObjectIdInActualPlans()
+    {
+        var result = Compare(
+            Plan(Ran(5, 1), Ran(6, 100), Ran(0, 10000)),
+            Plan(Ran(0, 10000), Ran(6, 100), Ran(5, 1)));
+
+        Assert.Equal(3, result.Statements.Count);
+        Assert.All(result.Statements, s => Assert.Equal(ComparisonDirection.Neutral, s.NetDirection));
+    }
+
+    [Theory]
+    [InlineData(15, 16)] // Another database gives its procedures other ids.
+    [InlineData(null, null)] // Query Store is off there.
+    public void ObjectIdsThatSayNothingLeaveTheOrder(int? first, int? second)
+    {
+        var ids = Plan(Ran(5, 1), Ran(6, 100));
+        var other = Plan(Ran(first, 1), Ran(second, 100));
+
+        foreach (var result in new[] { Compare(ids, other), Compare(other, ids) })
+        {
+            Assert.Equal(2, result.Statements.Count);
+            Assert.All(result.Statements, s => Assert.Equal(ComparisonDirection.Neutral, s.NetDirection));
+        }
+    }
+
+    /// <summary>
+    /// Only the estimated plan names the procedure. A statement without one is of the batch there and
+    /// of nobody knows what in the actual plan, so the two say nothing about each other.
+    /// </summary>
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData(5, 0)]
+    public void ProcedureNamesInOnePlanOnlyLeaveTheOrder(int? inProcedure, int? inBatch)
+    {
+        var estimated = Plan(Exec("dbo.p", 1), Select("", 100));
+        var actual = Plan(Ran(inProcedure, 1), Ran(inBatch, 100));
+
+        foreach (var result in new[] { Compare(actual, estimated), Compare(estimated, actual) })
+        {
+            var pairs = result.Statements.Where(s => s.Presence == StatementPresence.Both).ToList();
+            Assert.Equal(2, pairs.Count);
+            Assert.All(pairs, s => Assert.Equal(ComparisonDirection.Neutral, s.NetDirection));
+        }
+    }
+
+    [Fact]
+    public void TwoProceduresWithOneNamePairWithinTheirSchema()
+    {
+        var result = Compare(
+            Plan(Exec("dbo.p", 1), Exec("sales.p", 100)),
+            Plan(Exec("db.[sales].p", 100), Exec("db.dbo.p", 1)));
+
+        Assert.All(result.Statements.Where(s => s.StatementText.StartsWith("SELECT", StringComparison.Ordinal)),
+            s => Assert.Equal(ComparisonDirection.Neutral, s.NetDirection));
+    }
 
     [Theory]
     [InlineData("dbo.p1", "dbo.p2")]
@@ -212,11 +312,29 @@ public class ComparisonIssue1055Tests
     [Fact]
     public void AnOperatorThatReadsNoDataNeedsNoCounter()
     {
-        // No join, aggregate or constant scan has read counters in any plan.
+        // A constant scan has no read counters in any plan. A join does not always have them.
         var constant = Query(Timed(100) + Scan("", "Constant Scan"));
 
         Assert.Equal("eliminated",
             Metric(Compare(Query(Timed(100) + Scan(AllReads)), constant), "Logical reads")!.DeltaLabel);
+    }
+
+    /// <summary>
+    /// A user's function has read counters in an actual plan and none in a last known one. A system
+    /// function, such as a DMV, has them in neither.
+    /// </summary>
+    [Theory]
+    [InlineData("Database=\"[db]\" Schema=\"[dbo]\" Table=\"[f]\"", "not recorded", null)]
+    [InlineData("Table=\"[SYSREQUESTS]\"", "0", "eliminated")]
+    public void AFunctionWithoutItsCountersIsNotRecordedOnlyWhenItShouldHaveThem(
+        string function, string shown, string? delta)
+    {
+        var last = Query(Timed(100) + Scan("", "Table-valued function",
+            $"<TableValuedFunction><Object {function} /></TableValuedFunction>"));
+
+        var reads = Metric(Compare(Query(Timed(100) + Scan(AllReads)), last), "Logical reads")!;
+
+        Assert.Equal((shown, delta), (reads.DisplayB, reads.DeltaLabel));
     }
 
     [Fact]
@@ -227,7 +345,7 @@ public class ComparisonIssue1055Tests
             Query(Waits(("LCK_M_S", 40)) + Timed(100) + Scan(AllReads)), Query(Timed(100) + Scan("")));
 
         var wait = result.Statements.Single().Waits.Single();
-        Assert.Equal("not measured", wait.DisplayB);
+        Assert.Equal("not recorded", wait.DisplayB);
         Assert.Null(wait.DeltaLabel);
     }
 
@@ -247,6 +365,14 @@ public class ComparisonIssue1055Tests
             Labels(File("x.sqlplan", "/a/same/x.sqlplan"), File("x.sqlplan", "/b/same/x.sqlplan"),
                 File("x.sqlplan", "/b/other/x.sqlplan")));
     }
+
+    [Fact]
+    public void FoldersThatDifferInCaseAreTwoWhereTheFileSystemSaysSo() =>
+        Assert.Equal(
+            OperatingSystem.IsWindows()
+                ? ["x.sqlplan (One, 1)", "x.sqlplan (one, 2)"]
+                : ["x.sqlplan (One)", "x.sqlplan (one)"],
+            Labels(File("x.sqlplan", "/a/One/x.sqlplan"), File("x.sqlplan", "/a/one/x.sqlplan")));
 
     [Fact]
     public void TwoFilesRenamedToOneNameShowTheirFileNames() =>
@@ -372,9 +498,14 @@ public class ComparisonIssue1055Tests
         "<ShowPlanXML xmlns=\"http://schemas.microsoft.com/sqlserver/2004/07/showplan\" Version=\"1.564\" Build=\"16.0.4210.1\">"
         + $"<BatchSequence><Batch><Statements>{string.Concat(statements)}</Statements></Batch></BatchSequence></ShowPlanXML>";
 
-    private static string Select(string inQueryPlan, double cost, string hash = "0xAA", string text = "SELECT x FROM t") =>
+    private static string Select(string inQueryPlan, double cost, string hash = "0xAA", string text = "SELECT x FROM t",
+        string attributes = "") =>
         FormattableString.Invariant(
-            $"<StmtSimple StatementText=\"{text}\" StatementType=\"SELECT\" QueryHash=\"{hash}\" StatementSubTreeCost=\"{cost}\"><QueryPlan>{inQueryPlan}</QueryPlan></StmtSimple>");
+            $"<StmtSimple {attributes} StatementText=\"{text}\" StatementType=\"SELECT\" QueryHash=\"{hash}\" StatementSubTreeCost=\"{cost}\"><QueryPlan>{inQueryPlan}</QueryPlan></StmtSimple>");
+
+    /// <summary>The SELECT as an actual plan has it, with the id of its procedure when there is one.</summary>
+    private static string Ran(int? parent, double cost) =>
+        Select("", cost, attributes: parent is { } id ? $"ParentObjectId=\"{id}\"" : "");
 
     /// <summary>A call of a procedure that runs one SELECT, and <paramref name="inner"/> after it.</summary>
     private static string Exec(string name, double cost, string inner = "", string hash = "0xAA", string text = "SELECT x FROM t") =>
@@ -392,8 +523,8 @@ public class ComparisonIssue1055Tests
         + string.Concat(waits.Select(w => $"<Wait WaitType=\"{w.Type}\" WaitTimeMs=\"{w.Ms}\" WaitCount=\"1\" />"))
         + "</WaitStats>";
 
-    private static string Scan(string reads, string op = "Clustered Index Scan") =>
+    private static string Scan(string reads, string op = "Clustered Index Scan", string inner = "") =>
         $"<RelOp NodeId=\"0\" PhysicalOp=\"{op}\" LogicalOp=\"{op}\" EstimateRows=\"1\" EstimatedTotalSubtreeCost=\"1\">"
         + $"<RunTimeInformation><RunTimeCountersPerThread Thread=\"0\" ActualRows=\"1\" ActualExecutions=\"1\" {reads} />"
-        + "</RunTimeInformation></RelOp>";
+        + $"</RunTimeInformation>{inner}</RelOp>";
 }
