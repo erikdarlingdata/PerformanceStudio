@@ -25,7 +25,9 @@ public class MinimizedMainWindowTests
         window.Show();
         try
         {
+            // Compare needs two plans beside the detached one.
             window.LoadPlanFile(Plan("key_lookup_plan.sqlplan"));
+            window.LoadPlanFile(Plan("lazy_spool_plan.sqlplan"));
             window.LoadPlanFile(Plan("row_goal_plan.sqlplan"));
             var tab = (TabItem)window.MainTabControl.SelectedItem!;
             var viewer = ((DockPanel)tab.Content!).Children.OfType<PlanViewerControl>().Single();
@@ -45,7 +47,11 @@ public class MinimizedMainWindowTests
 
             Assert.Equal(WindowState.Normal, window.WindowState);
             if (command == "editor")
+            {
                 Assert.Equal(tabs + 1, window.MainTabControl.Items.Count);
+                var opened = (QuerySessionControl)((TabItem)window.MainTabControl.SelectedItem!).Content!;
+                Assert.True(opened.QueryEditor.TextArea.IsFocused);
+            }
             else
                 Assert.Single(window.OwnedWindows);
         }
