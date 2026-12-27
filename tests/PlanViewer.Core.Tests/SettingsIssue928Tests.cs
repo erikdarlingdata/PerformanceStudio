@@ -208,6 +208,36 @@ public class SettingsIssue928Tests
         });
     }
 
+    /// <summary>The old file is the only copy until the settings are written (#1050).</summary>
+    [Fact]
+    public void AFailedMigrationKeepsTheOldFormatFile()
+    {
+        var old = Path.Combine(
+            Path.GetDirectoryName(AppSettingsService.SettingsFilePath)!, "perfstudio_format_settings.json");
+
+        WithSettingsFile("{}", () =>
+        {
+            File.WriteAllText(old, """{"IndentationSize":7}""");
+            var file = new FileInfo(AppSettingsService.SettingsFilePath) { IsReadOnly = true };
+            try
+            {
+                AppSettingsService.Load();
+                Assert.True(File.Exists(old));
+
+                file.IsReadOnly = false;
+                AppSettingsService.Invalidate();
+                AppSettingsService.Load();
+                Assert.Equal(7, (int)OnDisk()["format_options"]!["IndentationSize"]!);
+                Assert.False(File.Exists(old));
+            }
+            finally
+            {
+                file.IsReadOnly = false;
+                File.Delete(old);
+            }
+        });
+    }
+
     [Fact]
     public void TwoCopiesThatChangeDifferentFormatOptionsLeaveTheLastWritersSet()
     {

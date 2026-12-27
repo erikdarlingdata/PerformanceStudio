@@ -507,6 +507,9 @@ internal sealed class AppSettingsService
         }
     }
 
+    /// <summary>Whether two recent plans are one file. Only tests set it.</summary>
+    internal static IEqualityComparer<string> SameFile { get; set; } = FilePaths.Comparer;
+
     /// <summary>
     /// Writes this process's changes to the recent plans onto the list on disk, which the other
     /// instance may have changed since (#957). What this one added or opened since its last load or
@@ -516,7 +519,7 @@ internal sealed class AppSettingsService
     private static void MergeRecentPlans(
         JsonObject onDisk, JsonNode? mine, JsonNode? before, RecentPlanChanges changes)
     {
-        var sameFile = FilePaths.Comparer;
+        var sameFile = SameFile;
         var kept = Paths(mine);
         var was = Paths(before);
 

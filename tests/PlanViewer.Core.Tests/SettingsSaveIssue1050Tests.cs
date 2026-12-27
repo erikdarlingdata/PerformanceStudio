@@ -9,6 +9,7 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
+using PlanViewer.App;
 using PlanViewer.App.Dialogs;
 using PlanViewer.App.Mcp;
 using PlanViewer.App.Services;
@@ -49,6 +50,7 @@ public sealed class SettingsSaveIssue1050Tests : IDisposable
         CredentialServiceFactory.UseInMemoryForTestHost(_was);
         File.Delete(AppSettingsService.SettingsFilePath);
         AppSettingsService.Invalidate();
+        new FileInfo(SettingsFile.Path).IsReadOnly = false;
         File.Delete(SettingsFile.Path);
     }
 
@@ -105,7 +107,120 @@ public sealed class SettingsSaveIssue1050Tests : IDisposable
         });
     }
 
+    [Fact]
+    public void AFailedSaveLeavesTheTimeDisplayAsItIs()
+    {
+        var was = TimeDisplayHelper.Current;
+        try
+        {
+            TimeDisplayHelper.Current = TimeDisplayMode.Local;
+            WithWindow((window, _) =>
+            {
+                var box = Section(window, 0).OfType<ComboBox>()
+                    .Single(c => c.Items.OfType<ComboBoxItem>().Any(i => (string?)i.Tag == "Utc"));
+                box.SelectedItem = box.Items.OfType<ComboBoxItem>().Single(i => (string?)i.Tag == "Utc");
+                Dispatcher.UIThread.RunJobs();
+
+                WhileNotWritable(AppSettingsService.SettingsFilePath, () => Click(window, "SaveButton"));
+                Assert.True(window.IsVisible);
+                Assert.Equal(TimeDisplayMode.Local, TimeDisplayHelper.Current);
+
+                Click(window, "SaveButton");
+                Assert.False(window.IsVisible);
+                Assert.Equal(TimeDisplayMode.Utc, TimeDisplayHelper.Current);
+            });
+        }
+        finally
+        {
+            TimeDisplayHelper.Current = was;
+        }
+    }
+
+    [Fact]
+    public void AnUnreadableIntegrationsFileIsNamedOnce()
+    {
+        WithWindow((window, _) =>
+        {
+            Integrations(window).OfType<CheckBox>().First().IsChecked = true;
+            Dispatcher.UIThread.RunJobs();
+
+            using (new FileStream(SettingsFile.Path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                Click(window, "SaveButton");
+
+            Assert.True(window.IsVisible);
+            Assert.Equal(2, Error(window).Split(SettingsFile.Path).Length);
+        });
+    }
+
+    /// <summary>An entry that names no file, from a file edited by hand, does not stop a save.</summary>
+    [Fact]
+    public void AnEmptyRecentPlanDoesNotStopASave()
+    {
+        File.WriteAllText(AppSettingsService.SettingsFilePath, """{"recent_plans":["","kept.sqlplan"]}""");
+        AppSettingsService.Invalidate();
+        var settings = AppSettingsService.Load();
+        settings.QueryStoreTopLimit = 77;
+        AppSettingsService.AddRecentPlan(settings, "opened.sqlplan");
+
+        Assert.True(AppSettingsService.TrySave(settings, out var error), error);
+
+        var onDisk = OnDisk(AppSettingsService.SettingsFilePath);
+        Assert.Equal(77, onDisk["query_store_top_limit"]!.GetValue<int>());
+        Assert.Contains("kept.sqlplan", onDisk["recent_plans"]!.AsArray().Select(n => (string?)n));
+    }
+
     // ── the save lock ─────────────────────────────────────────────────────
+
+    /// <summary>Off Windows a comparison can list folders, which on a slow mount takes seconds.</summary>
+    [Fact]
+    public void RecentPlansAreNotComparedUnderTheSaveLock()
+    {
+        File.WriteAllText(AppSettingsService.SettingsFilePath, """{"recent_plans":["/a/x.sqlplan","/a/y.sqlplan"]}""");
+        AppSettingsService.Invalidate();
+        var settings = AppSettingsService.Load();
+        AppSettingsService.AddRecentPlan(settings, "/a/X.sqlplan");
+
+        var was = AppSettingsService.SameFile;
+        var probe = new LockProbe(was);
+        AppSettingsService.SameFile = probe;
+        try
+        {
+            Assert.True(AppSettingsService.TrySave(settings, out var error), error);
+        }
+        finally
+        {
+            AppSettingsService.SameFile = was;
+        }
+
+        Assert.True(probe.Compared > 0);
+        Assert.Equal(0, probe.UnderTheLock);
+    }
+
+    /// <summary>The save at close has no later save to put its change in.</summary>
+    [Fact]
+    public void ClosingTheAppWaitsLongerForTheLock()
+    {
+        using var wait = SaveLockWait.Of(TimeSpan.FromMilliseconds(50));
+        HeadlessUi.Run(() =>
+        {
+            var window = new MainWindow();
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            AppSettingsService.Load().QueryStoreTopLimit = 77;
+
+            var held = new FileStream(
+                AppSettingsService.SaveLockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            var release = Task.Run(async () =>
+            {
+                await Task.Delay(700);
+                held.Dispose();
+            });
+            window.Close();
+            release.GetAwaiter().GetResult();
+        });
+
+        Assert.Equal(77, OnDisk(AppSettingsService.SettingsFilePath)["query_store_top_limit"]!.GetValue<int>());
+    }
 
     [Fact]
     public void AnIntegrationsSaveThatFindsTheLockHeldTooLongSaysSo()
@@ -113,8 +228,11 @@ public sealed class SettingsSaveIssue1050Tests : IDisposable
         using var wait = SaveLockWait.Of(TimeSpan.FromMilliseconds(50));
         var before = File.ReadAllText(SettingsFile.Path);
 
+        var waited = System.Diagnostics.Stopwatch.StartNew();
         using (new FileStream(SettingsFile.SaveLockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
             Assert.Throws<IOException>(() => SettingsFile.Update(o => o["mcp_port"] = 6000));
+
+        Assert.True(waited.Elapsed >= SettingsFileStore.LockWait, $"waited {waited.Elapsed}");
 
         Assert.Equal(before, File.ReadAllText(SettingsFile.Path));
     }
@@ -182,6 +300,106 @@ public sealed class SettingsSaveIssue1050Tests : IDisposable
             Assert.Equal(NewAddress, ProxySettings.Load().Address);
             Assert.Equal("new", ProxySettings.Load().Password);
         });
+    }
+
+    // ── a password saved and a file that was not ──────────────────────────
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AFileThatCannotBeSavedLeavesThePasswordAlone(bool lockHeld)
+    {
+        using var wait = SaveLockWait.Of(TimeSpan.FromMilliseconds(50));
+        _was.SaveCredential(ProxyStore.Id, "u1", "old");
+
+        WithWindow((window, _) =>
+        {
+            TypeProxy(window, NewAddress, "new");
+
+            if (lockHeld)
+            {
+                using (new FileStream(SettingsFile.SaveLockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+                    Click(window, "SaveButton");
+            }
+            else
+            {
+                WhileNotWritable(SettingsFile.Path, () => Click(window, "SaveButton"));
+            }
+
+            Assert.True(window.IsVisible);
+            Assert.Equal("old", ProxySettings.Load().Password);
+            Assert.Equal(OldAddress, ProxySettings.Load().Address);
+
+            Click(window, "SaveButton");
+            Assert.False(window.IsVisible);
+            Assert.Equal("new", ProxySettings.Load().Password);
+            Assert.Equal(NewAddress, ProxySettings.Load().Address);
+        });
+    }
+
+    [Fact]
+    public void ResettingAfterAHalfSaveRemovesThePassword()
+    {
+        WithHalfSave(window =>
+        {
+            Click(window, "ResetButton");
+            Click(window, "SaveButton");
+
+            Assert.False(window.IsVisible);
+            Assert.Null(_was.GetCredential(ProxyStore.Id));
+        });
+    }
+
+    [Fact]
+    public void AnEmptiedPasswordBoxAfterAHalfSaveKeepsTheSavedPassword()
+    {
+        WithHalfSave(window =>
+        {
+            Integrations(window).OfType<TextBox>().ElementAt(2).Text = "";
+            Dispatcher.UIThread.RunJobs();
+            Click(window, "SaveButton");
+
+            Assert.False(window.IsVisible);
+            Assert.Equal(NewAddress, ProxySettings.Load().Address);
+            Assert.Equal("new", ProxySettings.Load().Password);
+        });
+    }
+
+    /// <summary>The file stops being writable just after the password was saved.</summary>
+    private void WithHalfSave(Action<SettingsWindow> body) => WithWindow((window, _) =>
+    {
+        var file = new FileInfo(SettingsFile.Path);
+        TypeProxy(window, NewAddress, "new");
+        _store.Saved = () => file.IsReadOnly = true;
+        Click(window, "SaveButton");
+        _store.Saved = null;
+        file.IsReadOnly = false;
+
+        Assert.True(window.IsVisible);
+        Assert.Contains("password", Error(window));
+        Assert.Equal("new", ProxySettings.Load().Password);
+        Assert.Equal(OldAddress, ProxySettings.Load().Address);
+        body(window);
+    });
+
+    private static void TypeProxy(SettingsWindow window, string address, string password)
+    {
+        var boxes = Integrations(window).OfType<TextBox>().ToList();
+        boxes[0].Text = address;
+        boxes[2].Text = password;
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    /// <summary>With no system store, as on Linux, a password is gone after a restart.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheProxySaysWhenItsPasswordLastsOnlyForTheSession(bool sessionOnly)
+    {
+        CredentialServiceFactory.UseInMemoryForTestHost(sessionOnly ? new InMemoryCredentialService() : _store);
+
+        WithWindow((window, _) => Assert.Equal(sessionOnly,
+            Integrations(window).OfType<TextBlock>().Any(t => t.Name == "ProxyPasswordNote")));
     }
 
     // ── resetting ─────────────────────────────────────────────────────────
@@ -320,21 +538,45 @@ public sealed class SettingsSaveIssue1050Tests : IDisposable
     private static string Error(SettingsWindow window) =>
         window.FindControl<TextBlock>("SaveErrorText") is { IsVisible: true } shown ? shown.Text ?? "" : "";
 
-    /// <summary>A folder where the temporary file goes stops the write on every platform.</summary>
     private static void WhileNotWritable(string path, Action body)
     {
-        var blocker = Directory.CreateDirectory(path + ".tmp");
+        var file = new FileInfo(path) { IsReadOnly = true };
         try
         {
             body();
         }
         finally
         {
-            blocker.Delete();
+            file.IsReadOnly = false;
         }
     }
 
     private static JsonObject OnDisk(string path) => JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+
+    /// <summary>Counts the comparisons made while the settings lock is held.</summary>
+    private sealed class LockProbe(IEqualityComparer<string> inner) : IEqualityComparer<string>
+    {
+        public int Compared { get; private set; }
+        public int UnderTheLock { get; private set; }
+
+        public bool Equals(string? x, string? y)
+        {
+            Compared++;
+            try
+            {
+                using var free = new FileStream(
+                    AppSettingsService.SaveLockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException)
+            {
+                UnderTheLock++;
+            }
+
+            return inner.Equals(x, y);
+        }
+
+        public int GetHashCode(string path) => inner.GetHashCode(path);
+    }
 
     /// <summary>The run's own store, with the proxy login under this test's control.</summary>
     private sealed class ProxyStore(ICredentialService inner) : ICredentialService
@@ -344,6 +586,7 @@ public sealed class SettingsSaveIssue1050Tests : IDisposable
         public bool Refuses { get; set; }
         public bool Throws { get; set; }
         public Action? OnUse { get; set; }
+        public Action? Saved { get; set; }
         public int Uses { get; set; }
         public int UsesUnderTheLock { get; private set; }
 
@@ -360,7 +603,9 @@ public sealed class SettingsSaveIssue1050Tests : IDisposable
             Use(serverId);
             if (serverId == Id && Refuses)
                 return Throws ? throw new InvalidOperationException("locked") : false;
-            return inner.SaveCredential(serverId, username, password);
+            var saved = inner.SaveCredential(serverId, username, password);
+            if (serverId == Id) Saved?.Invoke();
+            return saved;
         }
 
         public (string Username, string Password)? GetCredential(string serverId)

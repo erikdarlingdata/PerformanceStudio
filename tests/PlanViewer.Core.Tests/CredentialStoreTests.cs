@@ -59,6 +59,18 @@ public sealed class CredentialStoreTests
         Assert.Equal(("sa", "one"), service.GetCredential("srv"));
     }
 
+    /// <summary>With no list, a save removes only the item that a read finds first.</summary>
+    [Fact]
+    public void ASaveSaysYesOnlyWhenAReadFindsTheNewLogin()
+    {
+        var keychain = new FakeKeychain(("sa", "one"), ("reader", "two")) { RefusesTheList = true };
+        var service = new KeychainCredentialService(keychain.Run);
+
+        var saved = service.SaveCredential("srv", "app", "three");
+
+        Assert.Equal(service.GetCredential("srv") == ("app", "three"), saved);
+    }
+
     /// <summary>The item is in an unlocked keychain and the default one refuses every write.</summary>
     [Theory]
     [InlineData("sa", true)]
@@ -171,6 +183,8 @@ public sealed class CredentialStoreTests
 
         public string? RefusesAddsTo { get; init; }
 
+        public bool RefusesTheList { get; init; }
+
         public int AddsToRefuse { get; set; }
 
         public (int ExitCode, string StdOut, string StdErr) Run(string[] args, string? stdin)
@@ -186,7 +200,7 @@ public sealed class CredentialStoreTests
 
             switch (args[0])
             {
-                case "dump-keychain":
+                case "dump-keychain" when !RefusesTheList:
                     return (0, string.Concat(_items.Select(Printed)), "");
                 case "find-generic-password" when found >= 0:
                     return (0, Printed(_items[found]), $"password: \"{_items[found].Password}\"\n");
