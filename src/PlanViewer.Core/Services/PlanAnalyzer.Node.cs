@@ -95,11 +95,13 @@ public static partial class PlanAnalyzer
                 isTrivial = childCost < 1.0;
             }
 
-            if (!isTrivial)
+            if (!isTrivial && FilterDiscardsEnough(node))
             {
                 var impact = QuantifyFilterImpact(node);
                 var predicate = Truncate(node.Predicate, 200);
-                var message = "Filter operator discarding rows late in the plan.";
+                var message = node.HasActualStats
+                    ? "Filter operator discarding rows late in the plan."
+                    : string.Create(CultureInfo.InvariantCulture, $"Filter operator tests rows late in the plan. Estimated rows: {node.Children.Sum(c => c.EstimateRows):N0} in, {node.EstimateRows:N0} out.");
                 if (!string.IsNullOrEmpty(impact))
                     message += $"\n{impact}";
                 message += $"\nPredicate: {predicate}";
@@ -114,6 +116,23 @@ public static partial class PlanAnalyzer
             }
         }
 
+    }
+
+    /// <summary>
+    /// Whether the plan's counters let rule 1 say that a Filter discards rows late. The work below a
+    /// Filter that keeps ScanPredicateMaxSelectivity of its rows or more was mostly needed. An
+    /// estimated plan, or one with no counters below the Filter, has nothing to compare.
+    /// </summary>
+    private static bool FilterDiscardsEnough(PlanNode filter)
+    {
+        if (!filter.HasActualStats)
+            return true;
+
+        var inputs = filter.Children.Select(FindFirstNodeWithStats).ToList();
+        if (inputs.Contains(null))
+            return true;
+
+        return filter.ActualRows < inputs.Sum(c => c!.ActualRows) * ScanPredicateMaxSelectivity;
     }
 
     private static void Rule02_EagerIndexSpool(PlanNode node, PlanStatement stmt, AnalyzerConfig cfg)
@@ -159,7 +178,7 @@ public static partial class PlanAnalyzer
         // Only warn when the bad estimate actually causes observable harm:
         // - The node itself spilled (Sort/Hash with bad memory grant)
         // - A parent join may have chosen the wrong strategy
-        // - Root nodes with no parent to harm are skipped
+        // - Root nodes that did not spill have no parent to harm and are skipped
         // - Nodes whose only parents are Parallelism/Top/Sort (no spill) are skipped
         /* #577: an operator that never executed returned zero rows because it never ran, so its
            zero is no evidence that the estimate was wrong. Rules 11, 12 and 29 skip such
@@ -763,16 +782,9 @@ public static partial class PlanAnalyzer
             var rewinds = node.HasActualStats ? (double)node.ActualRewinds : node.EstimateRewinds;
             var source = node.HasActualStats ? "actual" : "estimated";
 
-            if (rebinds > 100 && rewinds < rebinds * 5)
+            // More misses than hits: most accesses ran the child again.
+            if (rebinds > 100 && rewinds < rebinds)
             {
-                var severity = rewinds < rebinds
-                    ? PlanWarningSeverity.Critical
-                    : PlanWarningSeverity.Warning;
-
-                var ratio = rewinds > 0
-                    ? string.Create(CultureInfo.InvariantCulture, $"{rewinds / rebinds:F1}x rewinds (cache hits) per rebind (cache miss)")
-                    : "no rewinds (cache hits) at all";
-
                 // An estimated plan carries fractional rewinds. The count is rounded once, the way N0 rounds (a
                 // midpoint to the even neighbour), and the noun follows the number shown, so 1.3 reads "1 rewind"
                 // and 1.5 "2 rewinds". Every number in the sentence is written in the invariant culture, so the
@@ -782,8 +794,8 @@ public static partial class PlanAnalyzer
                 {
                     RuleNumber = 14,
                     WarningType = "Lazy Spool Ineffective",
-                    Message = string.Create(CultureInfo.InvariantCulture, $"Lazy spool has low cache hit ratio ({source}): {rebinds:N0} rebinds (cache misses), {rewindsShown:N0} {(rewindsShown == 1 ? "rewind (cache hit)" : "rewinds (cache hits)")}, {ratio}. The spool is caching results but rarely reusing them, adding overhead for no benefit."),
-                    Severity = severity
+                    Message = string.Create(CultureInfo.InvariantCulture, $"Lazy spool ran its child again more often than it reused a result ({source}): {rebinds:N0} rebinds (cache misses), {rewindsShown:N0} {(rewindsShown == 1 ? "rewind (cache hit)" : "rewinds (cache hits)")}. It reused the stored result on {rewinds / (rebinds + rewinds) * 100:N1}% of accesses. Compare the time and reads of the spool with those below it to see whether storing the rows pays off."),
+                    Severity = PlanWarningSeverity.Critical
                 });
             }
         }

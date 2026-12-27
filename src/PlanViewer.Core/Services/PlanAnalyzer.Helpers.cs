@@ -90,7 +90,7 @@ public static partial class PlanAnalyzer
     /// Returns a description of the harm, or null if the bad estimate is benign.
     ///
     /// False-positive suppression (from reviewer feedback):
-    /// - Root node (no parent) — nothing above to be harmed by the bad estimate
+    /// - Root node (no parent) that did not spill — nothing above to be harmed by the bad estimate
     /// - Sort that didn't spill — the estimate was wrong but no harm done
     ///
     /// Real harm:
@@ -168,18 +168,19 @@ public static partial class PlanAnalyzer
 
     private static string? AssessEstimateHarm(PlanNode node, double ratio)
     {
-        // Root node: no parent to harm.
-        // The synthetic statement root (SELECT/INSERT/etc.) has NodeId == -1.
-        if (node.Parent == null || node.Parent.NodeId == -1)
-            return null;
-
-        // The node itself has a spill — bad estimate caused bad memory grant
-        if (HasSpillWarning(node))
+        // The node itself has a spill — bad estimate caused bad memory grant.
+        // An exchange spills from its own buffers, not from the memory grant.
+        if (node.Warnings.Any(w => IsSpillWarning(w) && !IsExchangeSpill(w, node)))
         {
             return ratio >= 10.0
                 ? "The underestimate likely caused an insufficient memory grant, leading to a spill to TempDB."
                 : "The overestimate may have caused an excessive memory grant, wasting workspace memory.";
         }
+
+        // Root node: no parent to harm.
+        // The synthetic statement root (SELECT/INSERT/etc.) has NodeId == -1.
+        if (node.Parent == null || node.Parent.NodeId == -1)
+            return null;
 
         // Sort/Hash that did NOT spill — estimate was wrong but no observable harm
         if ((node.PhysicalOp.Contains("Sort", StringComparison.OrdinalIgnoreCase) ||

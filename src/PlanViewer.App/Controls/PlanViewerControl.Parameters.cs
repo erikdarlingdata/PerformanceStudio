@@ -47,7 +47,9 @@ public partial class PlanViewerControl : UserControl
                 if (unexplained.Count > 0)
                 {
                     AddParameterAnnotation(
-                        $"Local variables detected ({string.Join(", ", unexplained)}): values not captured in plan XML",
+                        PlanAnalyzer.ParameterSniffingTurnedOffBy(statement) is { } sniffingOff
+                            ? $"{sniffingOff} turns parameter sniffing off, so the plan has no values for these parameters or local variables: {string.Join(", ", unexplained)}"
+                            : $"Local variables detected ({string.Join(", ", unexplained)}): values not captured in plan XML",
                         "WarningBrush");
                 }
             }
@@ -177,6 +179,12 @@ public partial class PlanViewerControl : UserControl
             {
                 AddParameterAnnotation(
                     "OPTION(RECOMPILE): parameter values embedded as literals, not sniffed",
+                    "WarningBrush");
+            }
+            else if (PlanAnalyzer.ParameterSniffingTurnedOffBy(statement) is { } sniffingOff)
+            {
+                AddParameterAnnotation(
+                    $"{sniffingOff} turns parameter sniffing off: optimizer used average density estimates instead of sniffed values",
                     "WarningBrush");
             }
             else

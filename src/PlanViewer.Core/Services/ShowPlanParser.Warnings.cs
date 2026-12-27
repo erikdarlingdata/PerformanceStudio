@@ -237,7 +237,7 @@ public static partial class ShowPlanParser
                 WarningType = "Exchange Spill",
                 // The count is written in the invariant culture, as every plan-analysis sentence that carries one is,
                 // so the text reads the same on every desktop, in the CLI's output and in the MCP tools' output.
-                Message = string.Create(CultureInfo.InvariantCulture, $"{writes:N0} {(writes == 1 ? "write" : "writes")} to TempDB. The parallel exchange operator ran out of memory buffers and spilled rows to disk. This typically means the memory grant was too small for the data volume flowing through this exchange."),
+                Message = string.Create(CultureInfo.InvariantCulture, $"{writes:N0} {(writes == 1 ? "write" : "writes")} to TempDB. The parallel exchange wrote rows to TempDB because its buffers were full. Most often this gets the query past a deadlock among its own parallel threads. Look for exchanges that keep rows in order, rows spread unevenly across threads, and operators that read all of their input before they return a row. Test a lower DOP: OPTION (MAXDOP 1) runs the query with no exchanges."),
                 Severity = PlanWarningSeverity.Warning,
                 SpillDetails = new SpillDetail
                 {

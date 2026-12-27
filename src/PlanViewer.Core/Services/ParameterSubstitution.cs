@@ -628,6 +628,13 @@ public static class ParameterSubstitution
                         i++;
                         break;
                     }
+                    else if (text[i] is '[' or '"')
+                    {
+                        // A parenthesis inside a delimited column name is not the list's.
+                        i = SkipDoubledDelimiters(text, text.IndexOf(text[i] == '[' ? ']' : '"', i + 1));
+                        if (i < 0)
+                            return false;
+                    }
 
                     i++;
                 }
@@ -642,6 +649,7 @@ public static class ParameterSubstitution
             if (c == '[' || c == '"')
             {
                 var close = text.IndexOf(c == '[' ? ']' : '"', i + 1);
+                close = SkipDoubledDelimiters(text, close);
                 if (close < 0)
                     return false;
 
@@ -669,6 +677,18 @@ public static class ParameterSubstitution
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// The delimiter that ends a name, from the first one found at <paramref name="close"/>: a doubled
+    /// <c>]]</c> or <c>""</c> is one character of the name. -1 when the name does not end.
+    /// </summary>
+    private static int SkipDoubledDelimiters(string text, int close)
+    {
+        while (close >= 0 && close + 1 < text.Length && text[close + 1] == text[close])
+            close = text.IndexOf(text[close], close + 2);
+
+        return close;
     }
 
     /// <summary>

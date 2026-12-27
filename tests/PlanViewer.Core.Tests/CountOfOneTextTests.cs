@@ -160,16 +160,16 @@ public class CountOfOneTextTests
     }
 
     [Theory]
-    [InlineData(true, 500, 1, "500 rebinds (cache misses), 1 rewind (cache hit),")]
-    [InlineData(true, 500, 20, "500 rebinds (cache misses), 20 rewinds (cache hits),")]
-    [InlineData(true, 500, 0, "500 rebinds (cache misses), 0 rewinds (cache hits),")]
+    [InlineData(true, 500, 1, "500 rebinds (cache misses), 1 rewind (cache hit).")]
+    [InlineData(true, 500, 20, "500 rebinds (cache misses), 20 rewinds (cache hits).")]
+    [InlineData(true, 500, 0, "500 rebinds (cache misses), 0 rewinds (cache hits).")]
     // An estimated count is shown rounded, and the word follows the number shown: 1.3 and 1.49 read "1 rewind".
-    [InlineData(false, 500, 1.3, "500 rebinds (cache misses), 1 rewind (cache hit),")]
-    [InlineData(false, 500, 1.49, "500 rebinds (cache misses), 1 rewind (cache hit),")]
+    [InlineData(false, 500, 1.3, "500 rebinds (cache misses), 1 rewind (cache hit).")]
+    [InlineData(false, 500, 1.49, "500 rebinds (cache misses), 1 rewind (cache hit).")]
     // A midpoint rounds to the even neighbour, so 1.5 reads "2 rewinds", 2.5 "2 rewinds" and 0.5 "0 rewinds".
-    [InlineData(false, 500, 1.5, "500 rebinds (cache misses), 2 rewinds (cache hits),")]
-    [InlineData(false, 500, 2.5, "500 rebinds (cache misses), 2 rewinds (cache hits),")]
-    [InlineData(false, 500, 0.5, "500 rebinds (cache misses), 0 rewinds (cache hits),")]
+    [InlineData(false, 500, 1.5, "500 rebinds (cache misses), 2 rewinds (cache hits).")]
+    [InlineData(false, 500, 2.5, "500 rebinds (cache misses), 2 rewinds (cache hits).")]
+    [InlineData(false, 500, 0.5, "500 rebinds (cache misses), 0 rewinds (cache hits).")]
     public void LazySpool_CountsItsRewinds(bool actual, double rebinds, double rewinds, string expected)
     {
         var warning = AnalyzeSingle(LazySpool(actual, rebinds, rewinds), statementMs: 1_000, "Lazy Spool Ineffective");
@@ -210,9 +210,9 @@ public class CountOfOneTextTests
     [Fact]
     public void LazySpool_OnAGermanDesktop_WritesEveryNumberInOneConvention()
     {
-        var warning = OnAGermanDesktop(() => AnalyzeSingle(LazySpool(true, 1500, 2000), statementMs: 1_000, "Lazy Spool Ineffective"));
+        var warning = OnAGermanDesktop(() => AnalyzeSingle(LazySpool(true, 2000, 1500), statementMs: 1_000, "Lazy Spool Ineffective"));
 
-        Assert.Contains("1,500 rebinds (cache misses), 2,000 rewinds (cache hits), 1.3x rewinds (cache hits) per rebind (cache miss)", warning.Message, StringComparison.Ordinal);
+        Assert.Contains("2,000 rebinds (cache misses), 1,500 rewinds (cache hits). It reused the stored result on 42.9% of accesses", warning.Message, StringComparison.Ordinal);
     }
 
     [Fact]

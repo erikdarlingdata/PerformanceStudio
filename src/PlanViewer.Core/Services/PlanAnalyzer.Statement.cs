@@ -310,8 +310,8 @@ public static partial class PlanAnalyzer
     private static void Rule20_LocalVariablesNoRecompile(PlanStatement stmt, AnalyzerConfig cfg, ServerMetadata? serverMetadata)
     {
         // Rule 20: Local variables without RECOMPILE
-        // Parameters with no CompiledValue are likely local variables — the optimizer
-        // cannot sniff their values and uses density-based ("unknown") estimates.
+        // A name with no CompiledValue is a local variable, or a parameter compiled with sniffing
+        // off. The optimizer uses density-based ("unknown") estimates for both.
         // Skip statements with cost < 1 (can't go parallel, estimate quality rarely matters).
         // OPTIMIZE FOR UNKNOWN also leaves a parameter without a compiled value, and rule 27
         // reports the hint, so rule 20 leaves those statements to it. OPTIMIZE FOR (@p UNKNOWN)
@@ -326,19 +326,9 @@ public static partial class PlanAnalyzer
 
             if (unsnifffedParams.Count > 0)
             {
-                var hasRecompile = MaskCommentsAndLiterals(stmt.StatementText) // #579
-                    .Contains("RECOMPILE", StringComparison.OrdinalIgnoreCase);
-                if (!hasRecompile)
-                {
-                    var names = string.Join(", ", unsnifffedParams.Select(p => p.Name));
-                    stmt.PlanWarnings.Add(new PlanWarning
-                    {
-                        RuleNumber = 20,
-                        WarningType = "Local Variables",
-                        Message = $"Local variables detected: {names}. SQL Server cannot sniff local variable values at compile time, so it uses average density estimates instead of your actual values. Test with OPTION (RECOMPILE) to see if the plan improves. For a permanent fix, use dynamic SQL or a stored procedure to pass the values as parameters instead of local variables.",
-                        Severity = PlanWarningSeverity.Warning
-                    });
-                }
+                var code = MaskCommentsAndLiterals(stmt.StatementText); // #579
+                if (!code.Contains("RECOMPILE", StringComparison.OrdinalIgnoreCase))
+                    ReportUnsniffed(stmt, code, unsnifffedParams);
             }
         }
 
@@ -346,6 +336,93 @@ public static partial class PlanAnalyzer
         // for actual plans, SQL Server runtime stats show exactly where time was
         // spent, so a statement-text-pattern warning about CTE reuse is guessing.
 
+    }
+
+    /// <summary>
+    /// Rule 20's findings. The parameter list holds local variables and parameters alike, so a name is
+    /// called a local variable only where the plan shows that it is one.
+    /// </summary>
+    private static void ReportUnsniffed(PlanStatement stmt, string code, List<PlanParameter> unsniffed)
+    {
+        var header = ExternalVariables.HeaderDeclaredNames(stmt.StatementText);
+        var sniffingOff = ParameterSniffingTurnedOffBy(stmt);
+        var inModule = stmt.ParentObjectId != 0 || header.Count > 0;
+
+        /* A compiled value shows that sniffing was on, unless OPTIMIZE FOR gave it. A batch that is not
+           a module and was not parameterized (type 0) has no parameters. */
+        var sniffingWasOn = stmt.Parameters.Any(p => !string.IsNullOrEmpty(p.CompiledValue))
+            && !Regex.IsMatch(code, @"OPTIMIZE\s+FOR", RegexOptions.IgnoreCase);
+        var allAreLocal = sniffingOff == null
+            && (sniffingWasOn || (!inModule && stmt.StatementParameterizationType == 0));
+
+        var locals = unsniffed
+            .Where(p => header.Count > 0 ? !header.Contains(p.Name, StringComparer.OrdinalIgnoreCase) : allAreLocal)
+            .ToList();
+        var others = unsniffed.Except(locals).ToList();
+
+        if (locals.Count > 0)
+        {
+            var permanentFix = inModule
+                ? "For a permanent fix, pass the values as parameters to dynamic SQL with sp_executesql, or to a second stored procedure that runs this statement."
+                : "For a permanent fix, use dynamic SQL or a stored procedure to pass the values as parameters instead of local variables.";
+            stmt.PlanWarnings.Add(new PlanWarning
+            {
+                RuleNumber = 20,
+                WarningType = "Local Variables",
+                Message = $"Local variables detected: {string.Join(", ", locals.Select(p => p.Name))}. SQL Server cannot sniff local variable values at compile time, so it uses average density estimates instead of your actual values. Test with OPTION (RECOMPILE) to see if the plan improves. {permanentFix}",
+                Severity = PlanWarningSeverity.Warning
+            });
+        }
+
+        if (others.Count > 0)
+        {
+            var names = string.Join(", ", others.Select(p => p.Name));
+            var message = (header.Count > 0, sniffingOff) switch
+            {
+                (true, not null) =>
+                    $"Parameters compiled without their values: {names}. {sniffingOff} turns parameter sniffing off, so the estimates come from average density. Test without it: the optimizer can then use the parameter values.",
+                (true, null) =>
+                    $"Parameters compiled without their values: {names}. Parameter sniffing was off, so the estimates come from average density. Check the PARAMETER_SNIFFING setting of the database and trace flag 4136. With sniffing on, the optimizer can use the parameter values.",
+                (false, not null) =>
+                    $"Compiled without their values: {names}. {sniffingOff} turns parameter sniffing off, so the estimates come from average density. Test without it: the optimizer can then use the value of a parameter. The plan does not show whether one of these is a local variable, which is never sniffed. For a local variable, test with OPTION (RECOMPILE).",
+                _ =>
+                    $"Compiled without their values: {names}. The estimates come from average density. The plan does not show whether these are local variables, which are never sniffed, or parameters compiled with sniffing off. Test with OPTION (RECOMPILE) to see if the plan improves. For parameters, check the PARAMETER_SNIFFING setting of the database.",
+            };
+            stmt.PlanWarnings.Add(new PlanWarning
+            {
+                RuleNumber = 20,
+                WarningType = "Unsniffed Parameters",
+                Message = message,
+                Severity = PlanWarningSeverity.Warning
+            });
+        }
+    }
+
+    /// <summary>
+    /// What the plan shows to have turned parameter sniffing off for the statement, as the subject of a
+    /// sentence, or null. The PARAMETER_SNIFFING database option leaves no mark in a plan.
+    /// </summary>
+    internal static string? ParameterSniffingTurnedOffBy(PlanStatement stmt)
+    {
+        foreach (var text in new[] { stmt.StatementText, stmt.QueryStoreStatementHintText })
+        {
+            if (string.IsNullOrEmpty(text))
+                continue;
+
+            // The mask blanks literals and keeps every position, so the hint names are read from the text.
+            var code = MaskCommentsAndLiterals(text);
+            foreach (Match hint in Regex.Matches(code, @"USE\s+HINT\s*\(([^)]*)\)", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking))
+            {
+                var names = hint.Groups[1];
+                if (text.AsSpan(names.Index, names.Length).Contains("'DISABLE_PARAMETER_SNIFFING'", StringComparison.OrdinalIgnoreCase))
+                    return "The DISABLE_PARAMETER_SNIFFING hint";
+            }
+
+            if (Regex.IsMatch(code, @"QUERYTRACEON\s+4136\b", RegexOptions.IgnoreCase))
+                return "Trace flag 4136";
+        }
+
+        return stmt.TraceFlags.Any(f => f.Value == 4136 && f.IsCompileTime) ? "Trace flag 4136" : null;
     }
 
     /// <summary>
