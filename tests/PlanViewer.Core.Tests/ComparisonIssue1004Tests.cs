@@ -366,7 +366,8 @@ public class ComparisonIssue1004Tests
         ActualCPUMs = actual ? 40 : 0,
         ActualLobLogicalReads = logical,
         ActualLobPhysicalReads = physical,
-        ActualLobReadAheads = readAheads
+        ActualLobReadAheads = readAheads,
+        RecordedReads = ReadCounters.All
     };
 
     private static AnalysisResult Mapped(PlanNode root)

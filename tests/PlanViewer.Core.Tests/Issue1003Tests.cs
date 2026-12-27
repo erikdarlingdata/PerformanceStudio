@@ -87,8 +87,9 @@ public class Issue1003Tests
         Assert.Equal(14.3, WaitBenefit("LCK_M_S", 1000, 2000, aggregate));
     }
 
-    /// <summary>A serial operator's own CPU is thread 0's less the serial operators' under it. What
-    /// is below the exchange takes off nothing, through a Compute Scalar too.</summary>
+    /// <summary>A serial operator's own CPU is thread 0's less the serial operators' under it and
+    /// what thread 0 burned in the exchange (#1057). What is below the exchange takes off nothing,
+    /// through a Compute Scalar too.</summary>
     [Fact]
     public void SerialZoneCpu_TakesNothingFromBelowTheExchange()
     {
@@ -99,8 +100,8 @@ public class Issue1003Tests
         var topNode = Analyze(null, 0, 1900, top, dop: 2).RootNode!.Children[0];
         var sortNode = topNode.Children[0];
 
-        Assert.Equal(900, PlanAnalyzer.GetOperatorOwnCpuMs(sortNode));
-        Assert.Equal(900, PlanAnalyzer.GetOperatorMaxThreadOwnCpuMs(sortNode));
+        Assert.Equal(880, PlanAnalyzer.GetOperatorOwnCpuMs(sortNode));
+        Assert.Equal(880, PlanAnalyzer.GetOperatorMaxThreadOwnCpuMs(sortNode));
         // Control, right before too: an operator with only serial operators under it.
         Assert.Equal(50, PlanAnalyzer.GetOperatorOwnCpuMs(topNode));
     }
@@ -300,8 +301,8 @@ public class Issue1003Tests
         var node = Analyze(null, 0, 1000, sort, dop: 2).RootNode!.Children[0];
 
         Assert.Equal(100, PlanAnalyzer.GetOperatorOwnElapsedMs(node));
-        // Serial zone: nothing below the exchange comes off. Parallel: the exchange's CPU, per thread.
-        Assert.Equal(serialZone ? 50 : 20, PlanAnalyzer.GetOperatorMaxThreadOwnCpuMs(node));
+        // The exchange's CPU comes off, on the same thread, and nothing below it.
+        Assert.Equal(20, PlanAnalyzer.GetOperatorMaxThreadOwnCpuMs(node));
     }
 
     // ---------------------------------------------------------------

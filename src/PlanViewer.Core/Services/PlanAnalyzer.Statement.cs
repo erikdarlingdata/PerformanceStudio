@@ -280,11 +280,23 @@ public static partial class PlanAnalyzer
         // Rule 19: High compile CPU
         if (!cfg.IsRuleDisabled(19) && stmt.CompileCPUMs >= 1000)
         {
+            /* RetrievedFromCache is true for every plan SQL Server put in the cache, the first run's
+               included, so an actual plan with it does not say whether this run compiled. Nor does one
+               without the attribute. Only a run that compiled gets a figure, from the elapsed time. */
+            var cpu = string.Create(CultureInfo.InvariantCulture, $"{stmt.CompileCPUMs:N0}ms of CPU");
+            var finding = stmt.QueryTimeStats == null
+                ? $"Query took {cpu} just to compile a plan (before any data was read)."
+                : stmt.RetrievedFromCache switch
+                {
+                    true => $"This plan took {cpu} just to compile. It is in the plan cache, so this run may have reused it without paying for that.",
+                    false => string.Create(CultureInfo.InvariantCulture, $"Query took {stmt.CompileTimeMs:N0}ms and {cpu} just to compile a plan (before any data was read)."),
+                    null => $"This plan took {cpu} just to compile. It does not say whether this run compiled it.",
+                };
             stmt.PlanWarnings.Add(new PlanWarning
             {
                 RuleNumber = 19,
                 WarningType = "High Compile CPU",
-                Message = string.Create(CultureInfo.InvariantCulture, $"Query took {stmt.CompileCPUMs:N0}ms of CPU just to compile a plan (before any data was read). Simplify the query by breaking it into smaller steps using #temp tables."),
+                Message = finding + " Simplify the query by breaking it into smaller steps using #temp tables.",
                 Severity = stmt.CompileCPUMs >= 5000 ? PlanWarningSeverity.Critical : PlanWarningSeverity.Warning
             });
         }
@@ -318,9 +330,9 @@ public static partial class PlanAnalyzer
         // reports the hint, so rule 20 leaves those statements to it. OPTIMIZE FOR (@p UNKNOWN)
         // does the same for the variables it names (#811).
         if (!cfg.IsRuleDisabled(20) && stmt.Parameters.Count > 0 && stmt.StatementSubTreeCost >= 1.0
-            && !HasStatementWideOptimizeForUnknown(stmt))
+            && !HasStatementWideOptimizeForUnknown(stmt.StatementText))
         {
-            var hinted = OptimizeForUnknownVariables(stmt);
+            var hinted = OptimizeForUnknownVariables(stmt.StatementText);
             var unsnifffedParams = stmt.Parameters
                 .Where(p => string.IsNullOrEmpty(p.CompiledValue) && !hinted.Contains(p.Name))
                 .ToList();
@@ -354,30 +366,30 @@ public static partial class PlanAnalyzer
     /// for one named in a list, as in OPTIMIZE FOR (@p UNKNOWN) (#811).
     /// </summary>
     private static bool HasOptimizeForUnknown(PlanStatement stmt) =>
-        HasStatementWideOptimizeForUnknown(stmt) || OptimizeForUnknownVariables(stmt).Count > 0;
+        HasStatementWideOptimizeForUnknown(stmt.StatementText) || OptimizeForUnknownVariables(stmt.StatementText).Count > 0;
 
     /* The masked text (#579) keeps the phrase inside a comment or a string literal from counting. */
-    private static bool HasStatementWideOptimizeForUnknown(PlanStatement stmt) =>
-        !string.IsNullOrEmpty(stmt.StatementText) &&
-        Regex.IsMatch(MaskCommentsAndLiterals(stmt.StatementText), @"OPTIMIZE\s+FOR\s+UNKNOWN", RegexOptions.IgnoreCase);
+    private static bool HasStatementWideOptimizeForUnknown(string? text) =>
+        !string.IsNullOrEmpty(text) &&
+        Regex.IsMatch(MaskCommentsAndLiterals(text), @"OPTIMIZE\s+FOR\s+UNKNOWN", RegexOptions.IgnoreCase);
 
-    /// <summary>Whether an OPTIMIZE FOR hint of the statement gives a variable UNKNOWN: every one, or
+    /// <summary>Whether an OPTIMIZE FOR hint in the statement's text gives a variable UNKNOWN: every one, or
     /// those its list names.</summary>
-    internal static Func<string, bool> GivenUnknownByHint(PlanStatement stmt)
+    internal static Func<string, bool> GivenUnknownByHint(string? text)
     {
-        if (HasStatementWideOptimizeForUnknown(stmt))
+        if (HasStatementWideOptimizeForUnknown(text))
             return _ => true;
 
-        return OptimizeForUnknownVariables(stmt).Contains;
+        return OptimizeForUnknownVariables(text).Contains;
     }
 
-    private static HashSet<string> OptimizeForUnknownVariables(PlanStatement stmt)
+    private static HashSet<string> OptimizeForUnknownVariables(string? text)
     {
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        if (string.IsNullOrEmpty(stmt.StatementText))
+        if (string.IsNullOrEmpty(text))
             return names;
 
-        foreach (Match list in Regex.Matches(MaskCommentsAndLiterals(stmt.StatementText),
+        foreach (Match list in Regex.Matches(MaskCommentsAndLiterals(text),
                      @"OPTIMIZE\s+FOR\s*\(([^)]*)\)", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking))
         {
             foreach (Match variable in Regex.Matches(list.Groups[1].Value,

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -100,7 +101,11 @@ public class PlanStatement
     public string? QueryPlanHash { get; set; }
     public long CachedPlanSizeKB { get; set; }
     public int DegreeOfParallelism { get; set; }
-    public bool RetrievedFromCache { get; set; }
+    /// <summary>
+    /// False when this run compiled the plan and did not cache it. True on a first run too, so it does not
+    /// say whether this run compiled. Null when the plan has no such attribute.
+    /// </summary>
+    public bool? RetrievedFromCache { get; set; }
 
     // Additional StmtSimple attributes
     public string? StatementOptmLevel { get; set; }
@@ -108,7 +113,9 @@ public class PlanStatement
     public int StatementParameterizationType { get; set; }
     public string? StatementSqlHandle { get; set; }
     public long DatabaseContextSettingsId { get; set; }
-    public int ParentObjectId { get; set; }
+    /// <summary>The procedure, function or trigger the statement is in, 0 for the batch itself. Null when
+    /// the plan does not say: it does for a database with Query Store on.</summary>
+    public int? ParentObjectId { get; set; }
     public bool SecurityPolicyApplied { get; set; }
     public bool BatchModeOnRowStoreUsed { get; set; }
 
@@ -200,6 +207,12 @@ public class PlanStatement
     // Dispatcher/PSP
     public DispatcherInfo? Dispatcher { get; set; }
 
+    /// <summary>Whether the statistics the properties list, those of the dispatcher and those used, come from more than
+    /// one database. Names that differ only in case are two databases on a case-sensitive server.</summary>
+    public bool StatisticsSpanDatabases =>
+        StatsUsage.Concat(Dispatcher?.ParameterSensitivePredicates.SelectMany(p => p.Statistics) ?? [])
+            .Select(s => s.DatabaseName ?? "").Distinct(StringComparer.Ordinal).Skip(1).Any();
+
     // UDF/StoredProc sub-plans
     public List<FunctionPlanInfo> UdfPlans { get; set; } = new();
     public FunctionPlanInfo? StoredProcPlan { get; set; }
@@ -234,6 +247,8 @@ public class PlanNode
     public long ActualRowsRead { get; set; }
     /// <summary>True when the plan carries ActualRowsRead on at least one thread; a 0 with this false means the plan never recorded it.</summary>
     public bool HasActualRowsRead { get; set; }
+    /// <summary>The read counters that at least one thread carries. A 0 in one that is not here was never recorded.</summary>
+    public ReadCounters RecordedReads { get; set; }
     public long ActualRebinds { get; set; }
     public long ActualRewinds { get; set; }
     public long ActualElapsedMs { get; set; }
@@ -271,6 +286,10 @@ public class PlanNode
     public string? ObjectName { get; set; }
     public string? FullObjectName { get; set; }
     public string? IndexName { get; set; }
+    /// <summary>The comparisons of the seek, in the order the plan has them.</summary>
+    public List<SeekComparison> SeekComparisons { get; set; } = new();
+    /// <summary><see cref="SeekComparisons"/> as text, joined with commas. A seek of several ranges has one line for
+    /// each, marked "Range 1:" and so on.</summary>
     public string? SeekPredicates { get; set; }
     public string? Predicate { get; set; }
     public string? HashKeysProbe { get; set; }
@@ -525,7 +544,7 @@ public class PlanWarning
     public List<int> OriginNodeIds { get; set; } = [];
 
     /// <summary>
-    /// Maximum percentage of elapsed time that could be saved by addressing this finding.
+    /// Maximum percentage of the time the user waited (BenefitScorer.WaitedMs) that could be saved by addressing this finding.
     /// null = not quantifiable, 0 = calculated as negligible.
     /// </summary>
     public double? MaxBenefitPercent { get; set; }
@@ -587,6 +606,8 @@ public class MemoryGrantInfo
     /// </summary>
     public bool HasMaxUsedMemory { get; set; }
     public long GrantWaitTimeMs { get; set; }
+    /// <summary>True when the plan carried a GrantWaitTime. The last known actual plan of a query does not.</summary>
+    public bool HasGrantWaitTime { get; set; }
     public long LastRequestedMemoryKB { get; set; }
     public string? IsMemoryGrantFeedbackAdjusted { get; set; }
 }
@@ -608,6 +629,25 @@ public class OptimizerStatsUsageItem
     public long ModificationCount { get; set; }
     public double SamplingPercent { get; set; }
     public string? LastUpdate { get; set; }
+
+    /// <summary>
+    /// The statistic's name with its table and schema, and with its database when the statistics of
+    /// <paramref name="statement"/> come from more than one.
+    /// </summary>
+    public string DisplayName(PlanStatement statement) =>
+        string.Join(".", new[] { statement.StatisticsSpanDatabases ? DatabaseName : null, SchemaName, TableName, StatisticsName }
+            .Where(part => !string.IsNullOrEmpty(part)));
+}
+
+/// <summary>One comparison of a seek, such as <c>t.a = (1)</c>. The comparisons of one range hold together, and the
+/// seek returns the rows of any range.</summary>
+/// <param name="Range">The range the comparison belongs to, from 1.</param>
+/// <param name="Column">The column, written <c>table.col</c> or <c>col</c>.</param>
+/// <param name="Operator">=, a less than or greater than sign, or IS NOT NULL.</param>
+/// <param name="Value">The value as the plan writes it. Null for IS NOT NULL.</param>
+public sealed record SeekComparison(int Range, string Column, string Operator, string? Value)
+{
+    public override string ToString() => Value == null ? $"{Column} {Operator}" : $"{Column} {Operator} {Value}";
 }
 
 public class ThreadStatInfo
@@ -634,6 +674,10 @@ public class PlanParameter
     public string DataType { get; set; } = "";
     public string? CompiledValue { get; set; }
     public string? RuntimeValue { get; set; }
+
+    /// <summary>Whether the plan has both values and they differ.</summary>
+    public bool RuntimeDiffers =>
+        !string.IsNullOrEmpty(CompiledValue) && !string.IsNullOrEmpty(RuntimeValue) && CompiledValue != RuntimeValue;
 }
 
 public class WaitBenefit
@@ -692,6 +736,20 @@ public class ParameterSensitivePredicateInfo
     public double HighBoundary { get; set; }
     public string? PredicateText { get; set; }
     public List<OptimizerStatsUsageItem> Statistics { get; set; } = new();
+}
+
+/// <summary>The read counters of an operator.</summary>
+[Flags]
+public enum ReadCounters
+{
+    None = 0,
+    Logical = 1,
+    Physical = 2,
+    ReadAhead = 4,
+    LobLogical = 8,
+    LobPhysical = 16,
+    LobReadAhead = 32,
+    All = Logical | Physical | ReadAhead | LobLogical | LobPhysical | LobReadAhead
 }
 
 public class FunctionPlanInfo

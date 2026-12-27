@@ -617,7 +617,164 @@ public static class ParameterSubstitution
     /// The variables that an <c>OPTIMIZE FOR (…)</c> list gives <c>UNKNOWN</c>, in the order they are named. A plan
     /// has no compiled value for one of them. <c>OPTIMIZE FOR UNKNOWN</c> has no list and names none.
     /// </summary>
-    internal static List<string> OptimizeForUnknownNames(string? text)
+    internal static List<string> OptimizeForUnknownNames(string? text) => OptimizeForNames(text, givenUnknown: true);
+
+    /// <summary>
+    /// The variables that an <c>OPTIMIZE FOR (…)</c> list gives a value of its own, as in <c>(@p = 4)</c>. That value is
+    /// the compiled one because the query asks for it. A list that the plan cut off names none.
+    /// </summary>
+    internal static List<string> OptimizeForValueNames(string? text) => OptimizeForNames(text, givenUnknown: false);
+
+    /// <summary>
+    /// Whether a runtime value that differs from the compiled one can be parameter sniffing, by the parameter's name: not
+    /// for a parameter that <see cref="OptimizeForValueNames"/> gives.
+    /// </summary>
+    internal static Func<string, bool> CanBeSniffed(string? text)
+    {
+        var given = OptimizeForValueNames(text);
+        return name => !given.Contains(name, StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Why the statement's text cannot show whether a hint gave the compiled value of the parameter
+    /// <paramref name="name"/>, or null when it can. A plan guide or a Query Store hint leaves no trace in the text, and
+    /// the plan cuts a long text before its OPTION clause.
+    /// </summary>
+    /// <param name="hasFullText">Whether the hints were read from the whole statement, as <see cref="HintText"/> says.</param>
+    internal static string? SniffingDoubt(PlanStatement statement, string name, bool hasFullText)
+    {
+        if (!string.IsNullOrEmpty(statement.PlanGuideName))
+            return $"The plan guide {statement.PlanGuideName} may have given the compiled value.";
+
+        if (OptimizeForValueNames(statement.QueryStoreStatementHintText).Contains(name, StringComparer.OrdinalIgnoreCase))
+            return $"The Query Store hint {Regex.Replace(statement.QueryStoreStatementHintText!.Trim(), @"\s+", " ")} may have given the compiled value.";
+
+        return statement.IsTextTruncated && !hasFullText
+            ? "The plan has only the start of the query text, so a hint that gave the compiled value may be missing."
+            : null;
+    }
+
+    /// <summary>
+    /// The text to read the statement's hints from, and whether it is the whole statement. A text that the plan cut is
+    /// taken from <paramref name="fullText"/>, the query the plan was captured from, when the statement can be told
+    /// apart there. Otherwise it is the plan's copy.
+    /// </summary>
+    internal static (string Text, bool IsWhole) HintText(PlanStatement statement, string? fullText)
+    {
+        if (!statement.IsTextTruncated)
+            return (statement.StatementText, true);
+
+        return fullText != null && WholeStatement(fullText, statement.StatementText.Trim()) is { } whole
+            ? (whole, true)
+            : (statement.StatementText, false);
+    }
+
+    /// <summary>
+    /// The statement in <paramref name="text"/> that starts with <paramref name="copy"/>, up to its end. Null when the
+    /// copy is not there, is there twice, or is inside a literal or a comment, and when another statement follows with
+    /// no semicolon between them, because a hint behind it can belong to either.
+    /// </summary>
+    private static string? WholeStatement(string text, string copy)
+    {
+        int start = -1, copyEnd = -1;
+        for (var at = text.IndexOf(copy[0]); at >= 0; at = text.IndexOf(copy[0], at + 1))
+        {
+            var end = EndOfCopy(text, at, copy);
+            if (end < 0)
+                continue;
+            if (start >= 0)
+                return null;
+            (start, copyEnd) = (at, end);
+        }
+
+        if (start < 0)
+            return null;
+
+        var tokens = Tokenize(text);
+        var first = tokens.FindIndex(t => t.End > start);
+        if (first < 0 || tokens[first].Start < start || tokens[first].Start >= copyEnd)
+            return null;
+
+        var depth = 0;
+        var inOption = false;
+        // A WITH list and an INSERT have a statement word of their own still to come.
+        var wordAhead = tokens[first].Is("WITH");
+        for (var t = first; t < tokens.Count; t++)
+        {
+            var token = tokens[t];
+            if (token.Text == "(")
+            {
+                depth++;
+            }
+            else if (token.Text == ")")
+            {
+                // The OPTION clause is the last one of a statement.
+                if (--depth == 0 && inOption)
+                    return text[start..token.End];
+            }
+            else if (depth != 0)
+            {
+                continue;
+            }
+            else if (token.Text == ";" && token.Start >= copyEnd)
+            {
+                return text[start..token.Start];
+            }
+            else if (token.Is("OPTION") && t + 1 < tokens.Count && tokens[t + 1].Text == "(")
+            {
+                inOption = true;
+            }
+            else if (token.Is("VALUES"))
+            {
+                wordAhead = false;
+            }
+            else if (StatementWords.Contains(token.Text)
+                     && !(token.Is("MERGE") && t + 1 < tokens.Count && tokens[t + 1].Is("JOIN")))
+            {
+                if (token.Start >= copyEnd && !wordAhead && !BeforeAnotherPart.Contains(tokens[t - 1].Text))
+                    return null;
+                wordAhead = token.Is("INSERT");
+            }
+        }
+
+        return text[start..];
+    }
+
+    /// <summary>The words that start a statement that can have hints.</summary>
+    private static readonly HashSet<string> StatementWords = new(StringComparer.OrdinalIgnoreCase)
+        { "SELECT", "INSERT", "UPDATE", "DELETE", "MERGE" };
+
+    /// <summary>The words after which one of <see cref="StatementWords"/> goes on with the same statement.</summary>
+    private static readonly HashSet<string> BeforeAnotherPart = new(StringComparer.OrdinalIgnoreCase)
+        { "UNION", "ALL", "EXCEPT", "INTERSECT", "THEN" };
+
+    /// <summary>Where <paramref name="copy"/> ends in <paramref name="text"/> when it starts at <paramref name="at"/>,
+    /// any whitespace equal to any other, or -1 when it does not.</summary>
+    private static int EndOfCopy(string text, int at, string copy)
+    {
+        var i = 0;
+        while (i < copy.Length)
+        {
+            if (at >= text.Length)
+                return -1;
+
+            if (char.IsWhiteSpace(copy[i]) && char.IsWhiteSpace(text[at]))
+            {
+                while (i < copy.Length && char.IsWhiteSpace(copy[i]))
+                    i++;
+                while (at < text.Length && char.IsWhiteSpace(text[at]))
+                    at++;
+            }
+            else if (copy[i++] != text[at++])
+            {
+                return -1;
+            }
+        }
+
+        return at;
+    }
+
+    private static List<string> OptimizeForNames(string? text, bool givenUnknown)
     {
         var names = new List<string>();
         if (string.IsNullOrEmpty(text) || !text.Contains("OPTIMIZE", StringComparison.OrdinalIgnoreCase))
@@ -626,12 +783,16 @@ public static class ParameterSubstitution
         var tokens = Tokenize(text);
         foreach (var (first, close, _, _) in FindOptimizeForHints(text, tokens))
         {
-            // An item is "@name UNKNOWN" or "@name = value". A list that never closes is read to where the text ends.
+            // An item is "@name UNKNOWN" or "@name = value". A list that never closes is read to where the text ends
+            // for UNKNOWN; its last value can be cut, so it gives none.
+            if (close < 0 && !givenUnknown)
+                continue;
+
             var end = close < 0 ? tokens.Count : close;
             for (var t = first + 3; t + 1 < end; t++)
             {
                 if (tokens[t].Text.StartsWith('@')
-                    && tokens[t + 1].Text.Equals("UNKNOWN", StringComparison.OrdinalIgnoreCase)
+                    && tokens[t + 1].Text.Equals(givenUnknown ? "UNKNOWN" : "=", StringComparison.OrdinalIgnoreCase)
                     && !names.Contains(tokens[t].Text, StringComparer.OrdinalIgnoreCase))
                     names.Add(tokens[t].Text);
             }

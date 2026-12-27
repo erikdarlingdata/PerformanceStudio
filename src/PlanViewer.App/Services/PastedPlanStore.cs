@@ -84,23 +84,23 @@ internal static class PastedPlanStore
     internal static void Delete(Guid id)
     {
         var path = PathFor(id);
-        Queue(() => File.Delete(path));
+        Queue(() => ScratchBufferStore.DeleteKept(path));
     }
 
     /// <summary>
     /// Waits until every write and delete asked for is done, for <see cref="FlushLimit"/> at the
-    /// most. False when it gave up. The plan still being written is then not on the list, and what
-    /// it leaves behind is swept.
+    /// most. False when it gave up. The plan still being written is then not on the list. If its
+    /// file is complete, the next start opens it, and an unfinished one is swept.
     /// </summary>
     internal static bool Flush() => _pending.Wait(FlushLimit);
 
     /// <summary>Holds the queue until <paramref name="gate"/> completes, so a test can look between a paste and its write.</summary>
     internal static void HoldQueueForTests(Task gate) => Queue(gate.Wait);
 
-    /// <summary>The kept plans on disk, for a start that does not know the saved tab list (#813).</summary>
+    /// <summary>The kept plans on disk, for the ones the saved tab list does not name (#813).</summary>
     internal static List<Guid> List() => ScratchBufferStore.ListIds(AppSettingsService.PastedPlanDirectory, Extension);
 
-    /// <summary>Deletes the plans that no tab has referred to for the whole grace period.</summary>
+    /// <summary>Deletes the plans the user has seen and no tab has referred to for the whole grace period.</summary>
     internal static void SweepAllExcept(IReadOnlyCollection<Guid> referenced) =>
         ScratchBufferStore.Sweep(AppSettingsService.PastedPlanDirectory, Extension, referenced);
 

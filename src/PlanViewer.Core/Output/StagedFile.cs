@@ -64,7 +64,7 @@ internal static partial class StagedFile
             // Atomic on Windows and on Unix, because both names are in one folder.
             File.Move(staged, target, overwrite: true);
         }
-        catch
+        catch (Exception ex)
         {
             if (created)
             {
@@ -72,7 +72,18 @@ internal static partial class StagedFile
                 catch { /* the failure being reported is the useful one */ }
             }
 
-            throw;
+            // The user chose the target and has never heard of the staging file.
+            if (!ex.Message.Contains(staged, StringComparison.Ordinal))
+                throw;
+
+            var message = ex.Message.Replace(staged, Path.GetFullPath(target), StringComparison.Ordinal);
+            throw ex switch
+            {
+                UnauthorizedAccessException => new UnauthorizedAccessException(message, ex),
+                DirectoryNotFoundException => new DirectoryNotFoundException(message, ex),
+                IOException => new IOException(message, ex) { HResult = ex.HResult },
+                _ => ex,
+            };
         }
     }
 
@@ -106,7 +117,8 @@ internal static partial class StagedFile
     /// The file a write to <paramref name="path"/> has to land on: the path itself, or where it
     /// points when it is a symbolic link. Renaming over a link would replace the link and leave
     /// the file behind it unchanged (#813). A link whose target is missing gives the target, so
-    /// the write creates it, or fails when its folder is missing. A link that loops throws.
+    /// the write creates it, or fails when its folder is missing. A link that loops throws. A
+    /// device (<see cref="IsDevice"/>) is where the search ends, also when it is a link itself.
     /// </summary>
     internal static string FinalTarget(string path)
     {
@@ -147,6 +159,12 @@ internal static partial class StagedFile
             }
 
             var here = Path.Combine(real, part);
+
+            // /dev/stdout is a link too, to a pipe or a terminal that has no path to write to.
+            var whole = Path.Combine([here, .. left]);
+            if (!left.Contains("..") && IsDevice(whole))
+                return whole;
+
             if (new FileInfo(here).LinkTarget is not { } target)
             {
                 real = here;
