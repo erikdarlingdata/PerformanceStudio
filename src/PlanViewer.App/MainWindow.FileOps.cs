@@ -906,6 +906,9 @@ public partial class MainWindow : Window
 
         viewer.Clear();
         viewer.LoadPlan(xml, fileName);
+
+        /* Whether the plan loads can change here, and the tabs did not, so nothing else counts again. */
+        RefreshComparePlanAvailability();
     }
 
     /// <summary>

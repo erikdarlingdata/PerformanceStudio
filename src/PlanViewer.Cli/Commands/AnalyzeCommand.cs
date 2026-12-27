@@ -678,12 +678,12 @@ public static class AnalyzeCommand
                 /* No captured text: it is the whole script, and these plans are only part of its run. */
                 var kept = await WriteFilesAsync(ex.PlanXml, capturedQueryText: null);
                 error.WriteLine(TerminalText.Safe(
-                    $"Kept {kept} {(kept == 1 ? "plan" : "plans")} from before the failure: {planPath}"));
+                    $"Kept {kept} {(kept == 1 ? "plan" : "plans")} from the statements that ran: {planPath}"));
             }
             catch (Exception writeError)
             {
                 error.WriteLine(
-                    $"Could not write all the files for the plans from before the failure: {TerminalText.Safe(writeError.Message)}");
+                    $"Could not write all the files for the plans from the statements that ran: {TerminalText.Safe(writeError.Message)}");
                 if (planWritten) error.WriteLine(TerminalText.Safe($"The plans are in {planPath}"));
             }
             return false;

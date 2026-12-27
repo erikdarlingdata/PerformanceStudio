@@ -115,7 +115,7 @@ public class ActualPlanScriptTests
     [Fact]
     public async Task ACaptureReadsNoValueThatCannotBePlanXml()
     {
-        const string plan = "<ShowPlanXML />";
+        const string plan = "<ShowPlanXML><RunTimeInformation /></ShowPlanXML>";
         using var reader = new ResultSets(
             ("decimal", null), ("test.sys.geography", null), ("test.sys.hierarchyid", null),
             ("xml", plan), ("nvarchar", "data"), ("ntext", plan));
@@ -129,7 +129,7 @@ public class ActualPlanScriptTests
     [Fact]
     public async Task ACaptureDoesNotTakeAQuerysOwnShowplanColumnForAPlan()
     {
-        const string plan = "<ShowPlanXML />";
+        const string plan = "<ShowPlanXML><RunTimeInformation /></ShowPlanXML>";
         using var reader = new ResultSets(("xml", "<ShowPlanXML own=\"1\" />"), ("xml", plan))
         {
             names = ["query_plan", ActualPlanExecutor.PlanColumnName]

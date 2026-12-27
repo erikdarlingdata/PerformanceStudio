@@ -1169,7 +1169,7 @@ public partial class MainWindow : Window
             if (tab.Content is DockPanel dock)
             {
                 var viewer = dock.Children.OfType<PlanViewerControl>().FirstOrDefault();
-                if (viewer?.CurrentPlan != null)
+                if (viewer?.LoadedPlan != null)
                 {
                     var label = GetTabLabel(tab);
                     entries.Add((label, viewer));
