@@ -29,7 +29,7 @@ public static partial class DdlScripter
         var sb = new System.Text.StringBuilder();
         sb.AppendLine($"-- Indexes on {commentName}");
         sb.AppendLine(CultureInfo.InvariantCulture, $"-- {indexes.Count} {(indexes.Count == 1 ? "index" : "indexes")}, {indexes[0].RowCount:N0} {(indexes[0].RowCount == 1 ? "row" : "rows")}");
-        if (indexes.Any(ix => ix.UsageNotRead))
+        if (indexes.Any(ix => ix.UsageNotRead && !ix.UsageNotTracked))
             sb.AppendLine("-- Index usage could not be read: it needs VIEW SERVER STATE");
         sb.AppendLine();
 
@@ -45,7 +45,9 @@ public static partial class DdlScripter
                 sb.AppendLine("-- ** DISABLED **");
 
             // Usage stats as a comment
-            sb.AppendLine(ix.UsageNotRead
+            sb.AppendLine(ix.UsageNotTracked
+                ? "-- No size or usage: the views this script reads do not cover this kind of index"
+                : ix.UsageNotRead
                 ? string.Create(CultureInfo.InvariantCulture, $"-- {ix.SizeMB:N1} MB")
                 : string.Create(CultureInfo.InvariantCulture, $"-- {ix.SizeMB:N1} MB | Seeks: {ix.UserSeeks:N0} | Scans: {ix.UserScans:N0} | Lookups: {ix.UserLookups:N0} | Updates: {ix.UserUpdates:N0}"));
 

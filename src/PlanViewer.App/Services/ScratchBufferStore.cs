@@ -306,8 +306,13 @@ internal static class ScratchBufferStore
     /// expected file name (not the GUID stem) is what lets the sweep collect those
     /// <c>.tmp</c> siblings too.
     /// </summary>
-    internal static void SweepAllExcept(IReadOnlyCollection<Guid> referenced) =>
+    internal static void SweepAllExcept(IReadOnlyCollection<Guid> referenced)
+    {
         Sweep(AppSettingsService.ScratchDirectory, BufferExtension, referenced);
+
+        foreach (var file in new[] { AppSettingsService.SettingsFilePath, SettingsFile.Path, ConnectionStore.ConfigFilePath })
+            AtomicFile.DeleteStranded(file);
+    }
 
     /// <summary>
     /// <see cref="SweepAllExcept"/> for any folder of <c>&lt;guid&gt;<paramref name="extension"/></c>

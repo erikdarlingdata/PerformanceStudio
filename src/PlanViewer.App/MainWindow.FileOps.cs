@@ -295,14 +295,9 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>Full paths, compared ignoring case where the file system does (Windows and macOS).</summary>
-    private static bool SamePath(string first, string second) =>
-        string.Equals(
-            Path.GetFullPath(first),
-            Path.GetFullPath(second),
-            OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
-                ? StringComparison.OrdinalIgnoreCase
-                : StringComparison.Ordinal);
+    private static bool SamePath(string first, string second) => FilePaths.Same(first, second);
+
+    private const int BigEndianUtf16CodePage = 1201;
 
     /// <summary>
     /// The half of saving that does not need a human: write the text, remember where it went,
@@ -318,8 +313,8 @@ public partial class MainWindow : Window
         {
             /* Atomic on purpose: on the save-in-place path this file is the user's only copy
                of their query, and a plain truncate-then-write destroys it when the write dies
-               halfway — disk full, crash, yanked share. AtomicFile stages a sibling .tmp and
-               renames it over the top, so a failed save leaves the original bytes on disk and
+               halfway — disk full, crash, yanked share. AtomicFile stages a new file beside it and
+               renames that over the top, so a failed save leaves the original bytes on disk and
                lands in the catch below with the session still dirty. The rename gives the file
                the temp's attributes and inherited ACLs rather than preserving the original's —
                the trade every editor that saves this way makes. */
@@ -341,15 +336,19 @@ public partial class MainWindow : Window
                 encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
                 encodingNotice = "Saved as UTF-8: the text has characters the file's ANSI code page cannot hold.";
             }
+            else if (encoding is UnicodeEncoding { Preamble.Length: 0 }
+                && PlanXml.UnmarkedUtf16(encoding.GetBytes(text))?.CodePage != encoding.CodePage)
+            {
+                // Without a mark the next open would not know this text for UTF-16 any more.
+                encoding = new UnicodeEncoding(encoding.CodePage == BigEndianUtf16CodePage, byteOrderMark: true);
+            }
 
             // What this session now knows the file holds: the hash of the bytes just written.
             session.SourceFileHash = AtomicFile.WriteAllText(path, text, encoding);
+            // What the file is in from here on, so later saves write it that way.
+            session.SourceFileEncoding = encoding;
             if (encodingNotice != null)
-            {
-                // From here on the file is UTF-8 with a BOM, and later saves write it that way.
-                session.SourceFileEncoding = encoding;
                 session.ShowSaveNotice(encodingNotice);
-            }
             /* #924: a name the user gave goes when the content gets its first file or moves to
                another one, and the tab takes the file's name. A save to the same file keeps it. */
             if (previousPath == null || !SamePath(previousPath, path))
@@ -913,18 +912,15 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// True for a plan file that the SSMS extension wrote to hand over one plan: named
-    /// ssms_plan_*.sqlplan, directly in this user's temp folder, on Windows (the only place
-    /// the extension runs). All three must hold, so a file of the user's own that matches
-    /// the name somewhere else is never deleted. The extension sweeps that same pattern
-    /// from the temp folder itself.
+    /// True for a plan file that the SSMS extension wrote to hand over one plan: a name of the
+    /// form it writes (<see cref="PlanViewer.Ssms.HandoffFileName"/>), directly in this
+    /// user's temp folder, on Windows (the only place the extension runs). All three must hold,
+    /// so that a file of the user's own is not deleted.
     /// </summary>
     internal static bool IsSsmsHandoffFile(string fullPath)
     {
-        var name = Path.GetFileName(fullPath);
         return OperatingSystem.IsWindows()
-            && name.StartsWith("ssms_plan_", StringComparison.OrdinalIgnoreCase)
-            && name.EndsWith(".sqlplan", StringComparison.OrdinalIgnoreCase)
+            && PlanViewer.Ssms.HandoffFileName.IsHandoff(fullPath, File.GetLastWriteTimeUtc(fullPath), DateTime.UtcNow)
             && string.Equals(
                 Path.GetDirectoryName(fullPath),
                 Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath())),

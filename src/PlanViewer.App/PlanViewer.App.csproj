@@ -51,6 +51,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The names of the files the SSMS extension hands over. The extension targets .NET Framework
+         and cannot be referenced, so both compile the one file. -->
+    <Compile Include="..\PlanViewer.Ssms\HandoffFileName.cs" Link="Services\HandoffFileName.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="PlanViewer.Core.Tests" />
   </ItemGroup>
 </Project>
