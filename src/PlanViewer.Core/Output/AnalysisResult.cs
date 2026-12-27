@@ -101,6 +101,11 @@ public class StatementResult
     [JsonIgnore]
     public string? ModulePath { get; set; }
 
+    /// <summary>The object id of the procedure or function the statement is in, 0 for the batch
+    /// itself, or null when the plan does not say. An actual plan has this and no path.</summary>
+    [JsonIgnore]
+    public int? ParentObjectId { get; set; }
+
     [JsonPropertyName("estimated_cost")]
     public double EstimatedCost { get; set; }
 

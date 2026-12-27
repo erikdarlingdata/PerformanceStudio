@@ -370,7 +370,7 @@ public class ComparisonIssue1055Tests
     public void FoldersThatDifferInCaseAreTwoWhereTheFileSystemSaysSo() =>
         Assert.Equal(
             OperatingSystem.IsWindows()
-                ? ["x.sqlplan (One, 1)", "x.sqlplan (one, 2)"]
+                ? ["x.sqlplan (One, 1)", "x.sqlplan (One, 2)"]
                 : ["x.sqlplan (One)", "x.sqlplan (one)"],
             Labels(File("x.sqlplan", "/a/One/x.sqlplan"), File("x.sqlplan", "/a/one/x.sqlplan")));
 

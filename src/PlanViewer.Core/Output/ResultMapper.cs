@@ -65,6 +65,7 @@ public static class ResultMapper
             cancellationToken.ThrowIfCancellationRequested();
             var mapped = MapStatement(statements[i], recoveredFullText, cancellationToken);
             mapped.ModulePath = modulePaths[i];
+            mapped.ParentObjectId = statements[i].ParentObjectId;
             result.Statements.Add(mapped);
         }
 
@@ -239,12 +240,15 @@ public static class ResultMapper
 
     /// <summary>
     /// Whether the operator reads or writes a table or index, and so has read counters in every plan
-    /// that records them, run or not. A join or an aggregate has none in any plan.
+    /// that records them, run or not. A join or an aggregate does not always have them.
     /// </summary>
     private static bool ReadsData(PlanNode node) =>
         DataOperators.Contains(node.PhysicalOp)
         || node.PhysicalOp.StartsWith("Key Lookup", StringComparison.OrdinalIgnoreCase)
-        || node.PhysicalOp.StartsWith("RID Lookup", StringComparison.OrdinalIgnoreCase);
+        || node.PhysicalOp.StartsWith("RID Lookup", StringComparison.OrdinalIgnoreCase)
+        // A system function, such as a DMV or OPENJSON, has no counters and names no database.
+        || (node.PhysicalOp.Equals("Table-valued function", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrEmpty(node.DatabaseName));
 
     private static readonly HashSet<string> DataOperators = new(StringComparer.OrdinalIgnoreCase)
     {

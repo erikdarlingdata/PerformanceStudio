@@ -13,6 +13,10 @@ namespace PlanViewer.App.Helpers;
 /// </summary>
 internal static class PlanPickerLabels
 {
+    /// <summary>How the parts of two paths compare. Off Windows, One and one can be two folders.</summary>
+    private static readonly StringComparer PathComparer =
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
     /// <summary>A tab's name and what it knows about where its plan came from.</summary>
     internal sealed record Source(
         string Label, string? Path = null, string? Server = null, string? Database = null, DateTime? Time = null);
@@ -51,7 +55,7 @@ internal static class PlanPickerLabels
             foreach (var index in captured)
                 details[index] = CaptureOf(sources[index], captured.Select(other => sources[other]).ToList());
 
-            foreach (var same in members.GroupBy(index => details[index], StringComparer.OrdinalIgnoreCase))
+            foreach (var same in members.GroupBy(index => details[index], PathComparer))
             {
                 var number = 0;
                 foreach (var index in same)
@@ -87,13 +91,13 @@ internal static class PlanPickerLabels
 
         var own = Parts(path);
         var others = paths.Select(Parts)
-            .Where(other => !other.SequenceEqual(own, StringComparer.OrdinalIgnoreCase))
+            .Where(other => !other.SequenceEqual(own, PathComparer))
             .ToList();
-        var oneName = others.All(other => other[^1].Equals(own[^1], StringComparison.OrdinalIgnoreCase));
+        var oneName = others.All(other => PathComparer.Equals(other[^1], own[^1]));
 
         var shown = oneName ? 2 : 1;
         while (shown < own.Length && others.Any(other =>
-                   other.TakeLast(shown).SequenceEqual(own.TakeLast(shown), StringComparer.OrdinalIgnoreCase)))
+                   other.TakeLast(shown).SequenceEqual(own.TakeLast(shown), PathComparer)))
             shown++;
 
         var parts = own.TakeLast(shown);

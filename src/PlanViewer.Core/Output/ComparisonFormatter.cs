@@ -183,8 +183,8 @@ public static class ComparisonFormatter
             writer.WriteLine("  Wait stats:");
 
             // A side that measured no waits says so. A missing list would read as "it did not wait".
-            var aNotMeasured = statement.Waits.Any(w => w.DisplayA == NotMeasuredValue);
-            var bNotMeasured = statement.Waits.Any(w => w.DisplayB == NotMeasuredValue);
+            var aNotRecorded = statement.Waits.Any(w => w.DisplayA == NotRecordedValue);
+            var bNotRecorded = statement.Waits.Any(w => w.DisplayB == NotRecordedValue);
 
             if (statement.OrderedWaitsA.Count > 0)
             {
@@ -194,12 +194,12 @@ public static class ComparisonFormatter
                 if (statement.WaitsCutNoteA != null)
                     writer.WriteLine($"      {statement.WaitsCutNoteA}");
             }
-            else if (aNotMeasured)
+            else if (aNotRecorded)
             {
-                writer.WriteLine($"    Plan A: {NotMeasuredValue}");
+                writer.WriteLine($"    Plan A: {NotRecordedValue}");
             }
-            if ((statement.OrderedWaitsA.Count > 0 || aNotMeasured) &&
-                (statement.OrderedWaitsB.Count > 0 || bNotMeasured))
+            if ((statement.OrderedWaitsA.Count > 0 || aNotRecorded) &&
+                (statement.OrderedWaitsB.Count > 0 || bNotRecorded))
                 writer.WriteLine();
             if (statement.OrderedWaitsB.Count > 0)
             {
@@ -209,9 +209,9 @@ public static class ComparisonFormatter
                 if (statement.WaitsCutNoteB != null)
                     writer.WriteLine($"      {statement.WaitsCutNoteB}");
             }
-            else if (bNotMeasured)
+            else if (bNotRecorded)
             {
-                writer.WriteLine($"    Plan B: {NotMeasuredValue}");
+                writer.WriteLine($"    Plan B: {NotRecordedValue}");
             }
         }
 
@@ -333,7 +333,7 @@ public static class ComparisonFormatter
         /* The wait for that grant. It is a row of its own because the elapsed time leaves it out. */
         var aGrantWait = GrantWaitOf(a);
         var bGrantWait = GrantWaitOf(b);
-        if (aGrantWait > 0 || bGrantWait > 0)
+        if (aGrantWait != 0 || bGrantWait != 0)
         {
             var aRan = aHasRuntime || a.QueryTime != null;
             var bRan = bHasRuntime || b.QueryTime != null;
@@ -413,9 +413,9 @@ public static class ComparisonFormatter
             Metrics = metrics,
             OrderedWaitsA = orderedWaitsA,
             OrderedWaitsB = orderedWaitsB,
-            WaitsCutNoteA = waits.Any(w => w.WaitTimeMsA == null && w.DisplayA != NotMeasuredValue)
+            WaitsCutNoteA = waits.Any(w => w.WaitTimeMsA == null && w.DisplayA != NotRecordedValue)
                 ? WaitsCutNote(aLimit, provider) : null,
-            WaitsCutNoteB = waits.Any(w => w.WaitTimeMsB == null && w.DisplayB != NotMeasuredValue)
+            WaitsCutNoteB = waits.Any(w => w.WaitTimeMsB == null && w.DisplayB != NotRecordedValue)
                 ? WaitsCutNote(bLimit, provider) : null,
             Waits = waits,
             NetDirection = netDirection,
@@ -450,7 +450,7 @@ public static class ComparisonFormatter
         None,
         Added,
 
-        /// <summary>One waited, and its other plan does not record whether it did.</summary>
+        /// <summary>A plan has a grant and does not record how long the wait for it was.</summary>
         LeftOut
     }
 
@@ -466,17 +466,17 @@ public static class ComparisonFormatter
 
         var waits = timed
             .Select(pair => (A: GrantWaitOf(pair.A), B: GrantWaitOf(pair.B)))
-            .Where(wait => wait.A > 0 || wait.B > 0)
             .ToList();
-        if (waits.Count == 0)
-            return (a, b, GrantWaitUse.None);
         if (waits.Any(wait => wait.A == null || wait.B == null))
             return (a, b, GrantWaitUse.LeftOut);
+        if (waits.All(wait => wait.A == 0 && wait.B == 0))
+            return (a, b, GrantWaitUse.None);
 
         return (a + waits.Sum(wait => (double)wait.A!), b + waits.Sum(wait => (double)wait.B!), GrantWaitUse.Added);
     }
 
-    /// <summary>The wait for a memory grant in ms, or null when the plan does not record it.</summary>
+    /// <summary>The wait for a memory grant in ms, 0 for a statement that has none, or null when the
+    /// plan does not record it.</summary>
     private static long? GrantWaitOf(StatementResult statement) =>
         statement.MemoryGrant is not { } grant ? 0
             : grant.GrantWaitNotRecorded ? null
@@ -632,7 +632,7 @@ public static class ComparisonFormatter
     /// <summary>
     /// Pairs the two plans' waits by type for a side-by-side view. Plan A's waits keep their order,
     /// longest first; types only Plan B waited on follow, in theirs. A side that did not measure a
-    /// type reads "not measured", and nothing is claimed to be new or eliminated against it. Neither
+    /// type reads "not recorded", and nothing is claimed to be new or eliminated against it. Neither
     /// is anything against a full list, where the type can have been cut.
     /// </summary>
     /// <param name="aLimit">The shortest wait of Plan A's list when that list is full, else null.</param>
@@ -736,7 +736,7 @@ public static class ComparisonFormatter
     }
 
     private static string AbsentWait(bool measured, long? limit, IFormatProvider provider) =>
-        !measured ? NotMeasuredValue
+        !measured ? NotRecordedValue
             : limit is { } ms ? $"not in top {WaitListLimit}, max {MetricFormatter.FormatDuration(ms, provider)}"
             : AbsentValue;
 
@@ -869,34 +869,56 @@ public static class ComparisonFormatter
     private record StatementMatch(StatementResult? A, StatementResult? B, StatementMatchBasis? By);
 
     /// <summary>What a statement pairs on. <paramref name="Module"/> is the path of procedures it ran
-    /// in, and <paramref name="ModuleName"/> the last name of the innermost one.</summary>
+    /// in, <paramref name="ModuleInSchema"/> the last two names of the innermost one, and
+    /// <paramref name="ModuleName"/> the last. All three are the object id when that is what the
+    /// plans have.</summary>
     private readonly record struct PairingKeys(
-        string Hash, string Text, string Type, string Module, string ModuleName);
+        string Hash, string Text, string Type, string Module, string ModuleInSchema, string ModuleName);
 
-    private static PairingKeys KeysOf(StatementResult statement) =>
-        new(statement.QueryHash ?? "",
+    /// <param name="paths">Whether both plans name procedures. In a plan that names none, a statement
+    /// without a path can be of any procedure. In the other one it is of the batch.</param>
+    /// <param name="ids">The same for object ids.</param>
+    private static PairingKeys KeysOf(StatementResult statement, bool paths, bool ids)
+    {
+        string module = "", inSchema = "", name = "";
+        if (paths && !string.IsNullOrEmpty(statement.ModulePath))
+        {
+            module = statement.ModulePath;
+            inSchema = ModuleNameOf(module, parts: 2);
+            name = ModuleNameOf(module, parts: 1);
+        }
+        else if (ids && statement.ParentObjectId is { } id)
+        {
+            module = inSchema = name = "#" + id.ToString(CultureInfo.InvariantCulture);
+        }
+
+        return new(statement.QueryHash ?? "",
             NormalizeStatementText(statement.StatementText),
             statement.StatementType.ToUpperInvariant(),
-            statement.ModulePath ?? "",
-            ModuleNameOf(statement.ModulePath));
+            module, inSchema, name);
+    }
 
     /// <summary>
-    /// "P" for "dbo.Outer > tempdb.dbo.[p]". A plan has a procedure's name as the caller typed it, so
-    /// one procedure can be p in one plan and dbo.p in the other.
+    /// "P" for "dbo.Outer > tempdb.dbo.[p]", and "DBO.P" with two parts. A plan has a procedure's name
+    /// as the caller typed it, so one procedure can be p in one plan and dbo.p in the other.
     /// </summary>
-    private static string ModuleNameOf(string? path)
+    private static string ModuleNameOf(string path, int parts)
     {
-        if (string.IsNullOrEmpty(path)) return "";
-
-        var innermost = path[(path.LastIndexOf('>') + 1)..].Trim();
-        return innermost[(innermost.LastIndexOf('.') + 1)..].Trim('[', ']', '"').ToUpperInvariant();
+        var innermost = path[(path.LastIndexOf('>') + 1)..];
+        return string.Join('.', innermost.Split('.')
+            .TakeLast(parts)
+            .Select(part => part.Trim().Trim('[', ']', '"').ToUpperInvariant()));
     }
 
     private static List<StatementMatch> MatchStatements(
         AnalysisResult planA, AnalysisResult planB)
     {
-        var keysA = planA.Statements.Select(KeysOf).ToArray();
-        var keysB = planB.Statements.Select(KeysOf).ToArray();
+        bool InBoth(Func<StatementResult, bool> has) => planA.Statements.Any(has) && planB.Statements.Any(has);
+        var paths = InBoth(statement => !string.IsNullOrEmpty(statement.ModulePath));
+        var ids = InBoth(statement => statement.ParentObjectId != null);
+
+        var keysA = planA.Statements.Select(statement => KeysOf(statement, paths, ids)).ToArray();
+        var keysB = planB.Statements.Select(statement => KeysOf(statement, paths, ids)).ToArray();
         var partners = new (int Index, StatementMatchBasis By)?[keysA.Length];
         var usedB = new bool[keysB.Length];
 
@@ -924,8 +946,9 @@ public static class ComparisonFormatter
             }
         }
 
-        /* Each pass pairs within one procedure first, by its whole path and then by its name, and
-           takes any other statement last, so a renamed procedure still compares. Two procedures can
+        /* Each pass pairs within one procedure first, by its whole path, then by its name with
+           the schema and then without. It takes any other statement last, so a renamed procedure
+           still compares, and so do object ids of two databases. Two procedures can
            hold the same SELECT, and calls in another order would otherwise swap them.
 
            Pass 1: match by QueryHash, equal text first. Statements that differ only in their
@@ -933,6 +956,8 @@ public static class ComparisonFormatter
            while its own copy was listed as only in one plan. */
         Pair(StatementMatchBasis.QueryHash, k => k.Hash == "" ? null : (k.Hash, k.Module, k.Text));
         Pair(StatementMatchBasis.QueryHash, k => k.Hash == "" ? null : (k.Hash, k.Module, ""));
+        Pair(StatementMatchBasis.QueryHash, k => k.Hash == "" ? null : (k.Hash, k.ModuleInSchema, k.Text));
+        Pair(StatementMatchBasis.QueryHash, k => k.Hash == "" ? null : (k.Hash, k.ModuleInSchema, ""));
         Pair(StatementMatchBasis.QueryHash, k => k.Hash == "" ? null : (k.Hash, k.ModuleName, k.Text));
         Pair(StatementMatchBasis.QueryHash, k => k.Hash == "" ? null : (k.Hash, k.ModuleName, ""));
         Pair(StatementMatchBasis.QueryHash, k => k.Hash == "" ? null : (k.Hash, k.Text, ""));
@@ -941,12 +966,14 @@ public static class ComparisonFormatter
         /* Pass 2: statements with no hash match (a statement that carries no QueryHash, such as a
            SET, or one whose hash changed) pair on equal statement text, in order. */
         Pair(StatementMatchBasis.StatementText, k => k.Text == "" ? null : (k.Text, k.Module, ""));
+        Pair(StatementMatchBasis.StatementText, k => k.Text == "" ? null : (k.Text, k.ModuleInSchema, ""));
         Pair(StatementMatchBasis.StatementText, k => k.Text == "" ? null : (k.Text, k.ModuleName, ""));
         Pair(StatementMatchBasis.StatementText, k => k.Text == "" ? null : (k.Text, "", ""));
 
         /* Pass 3: what is left of each list pairs in order. Only statements of one StatementType
            pair: a SELECT against an UPDATE compares nothing. */
         Pair(StatementMatchBasis.Position, k => (k.Type, k.Module, ""));
+        Pair(StatementMatchBasis.Position, k => (k.Type, k.ModuleInSchema, ""));
         Pair(StatementMatchBasis.Position, k => (k.Type, k.ModuleName, ""));
         Pair(StatementMatchBasis.Position, k => (k.Type, "", ""));
 
@@ -1021,12 +1048,11 @@ public static class ComparisonFormatter
     /// for the paired wait rows, which the report does not print.</summary>
     private const string AbsentValue = "—";
 
-    /// <summary>What a wait shows for a side that measured no waits at all, such as an estimated
-    /// plan.</summary>
-    private const string NotMeasuredValue = "not measured";
+    /// <summary>What a metric or a wait shows for a side whose plan does not have the figure.</summary>
+    private const string NotRecordedValue = "not recorded";
 
     /// <summary>What a metric shows for a side without a value: a plan that ran did not record it.</summary>
-    private static string Missing(bool ran) => ran ? "not recorded" : "N/A";
+    private static string Missing(bool ran) => ran ? NotRecordedValue : "N/A";
 
     // The per-metric display shapes. Costs and durations go through the shared
     // MetricFormatter so a number reads the same here as it does in the properties

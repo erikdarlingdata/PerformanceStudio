@@ -88,7 +88,7 @@ public sealed class ComparisonMetric
     /// The change, without the parentheses the text report wraps it in: "99.3% cheaper", "new",
     /// "eliminated", "no change", "3 resolved", "more than 9,999% slower". Null when no change is
     /// printed at all, which is the case for DOP, for any metric present on only one side, and for
-    /// the warning count when only one side has runtime data.
+    /// the warning counts when only one side has runtime data or all of its read counters.
     /// </summary>
     public string? DeltaLabel { get; init; }
 
@@ -107,7 +107,7 @@ public sealed class ComparisonMetric
 /// <summary>
 /// One wait type, paired across the two plans. Waits the plans do not share still get a row, with
 /// the absent side null. A side that measured no waits at all (an estimated plan, or a server
-/// that records none) reads "not measured" and the row claims no change. So does the row of a wait
+/// that records none) reads "not recorded" and the row claims no change. So does the row of a wait
 /// that is missing from a full list: a plan keeps the ten longest waits of a statement.
 /// </summary>
 public sealed class ComparisonWait

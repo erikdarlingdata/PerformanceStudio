@@ -81,7 +81,9 @@ public class PlanStatement
     public int StatementParameterizationType { get; set; }
     public string? StatementSqlHandle { get; set; }
     public long DatabaseContextSettingsId { get; set; }
-    public int ParentObjectId { get; set; }
+    /// <summary>The procedure, function or trigger the statement is in, 0 for the batch itself. Null when
+    /// the plan does not say: it does for a database with Query Store on.</summary>
+    public int? ParentObjectId { get; set; }
     public bool SecurityPolicyApplied { get; set; }
     public bool BatchModeOnRowStoreUsed { get; set; }
 
