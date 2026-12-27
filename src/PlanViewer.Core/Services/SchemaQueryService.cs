@@ -446,13 +446,14 @@ ORDER BY i.index_id;";
     /// by splitting on a dot, because either part can contain one.
     /// </summary>
     public static string LookupNameFromPlan(string? schemaName, string planObjectName) =>
-        LookupName(schemaName, TableNameFromPlan(schemaName, planObjectName).Name);
+        LookupName(schemaName, ShowPlanParser.BareTableName(schemaName, planObjectName));
 
     /// <summary>
-    /// The same object's name for the scripts, cut the same way.
+    /// The same object's name for the scripts, cut the same way. It has the database, because the
+    /// script can be run from another one that has a table of the same name.
     /// </summary>
-    public static TableName TableNameFromPlan(string? schemaName, string planObjectName) =>
-        new(null, schemaName, ShowPlanParser.BareTableName(schemaName, planObjectName));
+    public static TableName TableNameFromPlan(string? databaseName, string? schemaName, string planObjectName) =>
+        new(databaseName, schemaName, ShowPlanParser.BareTableName(schemaName, planObjectName));
 
     /// <summary>
     /// Why the schema lookups are off for an object on a linked server. They run on a connection to

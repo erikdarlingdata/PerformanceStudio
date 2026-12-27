@@ -452,6 +452,19 @@ public class SchemaDefinitionScriptTests
         Assert.Contains("CREATE TABLE " + expected, script);
     }
 
+    /// <summary>With no schema, the table would go to the default schema of whoever runs the script.</summary>
+    [Theory]
+    [InlineData(null, "CREATE TABLE [dbo].[t]")]
+    [InlineData("sales", "CREATE TABLE [sales].[dbo].[t]")]
+    public async Task ANameWithNoSchemaIsScriptedInTheSchemaItWasFoundIn(string? database, string expected)
+    {
+        var catalog = new FakeCatalog(Found("U"), TableSets(CatalogColumn("id")));
+
+        var script = await catalog.ScriptAsync(new TableName(database, null, "t"));
+
+        Assert.Contains(expected, script);
+    }
+
     [Fact]
     public async Task ASynonymForAnObjectThatIsNotThereSaysSo()
     {
