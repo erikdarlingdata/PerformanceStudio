@@ -463,6 +463,50 @@ public class ReproSourceTests
         Assert.DoesNotContain("UPDATE", Read(Captured("trigupd")).Text);
     }
 
+    /* Query Store is on, and dynamic SQL still has the object id of the batch. A trigger that has only dynamic SQL, one
+       that reads with it before its UPDATE, and one that calls the procedure that the batch called before. Then the
+       INSERT ... EXECUTE of a procedure that returns its rows with dynamic SQL, and of a text. */
+    [Theory]
+    [InlineData("trigdyn", 2, new[] { 2 })]
+    [InlineData("trigdynread", 3, new[] { 3 })]
+    [InlineData("trigcallagain", 3, new[] { 2, 3 })]
+    [InlineData("insexecdyn", 3, new[] { 1 })]
+    [InlineData("insexectext", 3, new[] { 1 })]
+    public void AWriteThatDynamicSqlHidesIsNamed(string name, int count, int[] unsure)
+    {
+        var plan = Captured(name);
+        var places = TriggerStatements.Find(ShowPlanParser.Parse(plan).BatchTexts.SelectMany(b => b).ToList());
+
+        Assert.Equal(count, places.Length);
+        Assert.Equal(unsure, Enumerable.Range(1, count).Where(i => places[i - 1] == TriggerStatements.Place.Unsure));
+        Assert.Matches(@"UPDATE \[?dbo", Read(plan).Note);
+        Assert.Contains(ReproStatements.RanInAnother, Script(plan, unsure[^1]));
+    }
+
+    /* INSERT #ids, then EXECUTE dbo.orp, which updates a table. */
+    [Fact]
+    public void AProcedureAfterAWriteToATemporaryTableStays()
+    {
+        var plan = Captured("tempcall");
+        var query = Read(plan);
+
+        Assert.Contains("UPDATE dbo.orc", query.Text);
+        Assert.DoesNotContain("UPDATE", query.Note ?? "");
+        Assert.DoesNotContain(ReproStatements.RanInAnother, Script(plan, 2));
+    }
+
+    [Theory]
+    [InlineData("INSERT #ids (id) SELECT id FROM dbo.t", true)]
+    [InlineData("INSERT INTO @ids (id) SELECT id FROM dbo.t", true)]
+    [InlineData("BEGIN\r\n    DELETE TOP (5) FROM [#ids] WHERE id > 1", true)]
+    [InlineData("WITH c AS (SELECT id FROM dbo.t) MERGE TOP (5) PERCENT INTO #ids AS i USING c ON c.id = i.id WHEN MATCHED THEN DELETE;", true)]
+    [InlineData("INSERT dbo.t (id) SELECT id FROM #ids", false)]
+    [InlineData("UPDATE t SET a = 1 FROM #ids AS i JOIN dbo.t AS t ON t.id = i.id", false)]
+    [InlineData("INSERT #ids (id) SELECT d.id FROM (DELETE dbo.t OUTPUT deleted.id) AS d", false)]
+    [InlineData("SELECT id FROM #ids", false)]
+    public void OnlyAWriteToATemporaryTableFiresNoTrigger(string text, bool temporary) =>
+        Assert.Equal(temporary, TriggerStatements.WritesOnlyTemporary(text));
+
     /* Without Query Store nothing shows where a trigger ends. */
     [Theory]
     [InlineData("triginsnoid")]
@@ -726,6 +770,23 @@ public class ReproSourceTests
 
             reload(Plan(OpenBlock));
             Assert.False(Button(content, "Run Repro").IsEnabled);
+        });
+    }
+
+    /* IF EXISTS (...) INSERT, then EXECUTE dbo.orp. The condition is not whole, and the procedure is left out. */
+    [Fact]
+    public void ACopiedScriptGivesTheProblemAndWhatIsLeftOut()
+    {
+        WithPlanFile(Captured("condcall"), (window, content, viewer, _) =>
+        {
+            var query = MainWindow.ReproSource.Of(viewer).Query;
+            Assert.DoesNotContain("UPDATE", query.Text);
+            Assert.False(Button(content, "Run Repro").IsEnabled);
+
+            var copied = CopyRepro(window, content);
+            Assert.Contains(PlanQueryText.BrokenBlock, copied);
+            Assert.Contains("1 statement", query.Note);
+            Assert.Contains(query.Note!, copied);
         });
     }
 

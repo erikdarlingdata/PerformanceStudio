@@ -25,7 +25,7 @@ internal static class TriggerStatements
         OnItsOwn,
         /// <summary>The object id shows a module that ran as part of a statement that writes, or right after it.</summary>
         InAnother,
-        /// <summary>It writes, and nothing shows whether a trigger ran it.</summary>
+        /// <summary>It writes, and nothing shows whether a trigger or an INSERT ... EXECUTE ran it.</summary>
         Unsure,
         /// <summary>It reads inserted or deleted, and nothing shows where its trigger starts and ends.</summary>
         ReadsTriggerTable,
@@ -34,7 +34,8 @@ internal static class TriggerStatements
     /// <summary>
     /// The place of each statement, in the order they ran. A trigger's statements come after the one that fired it,
     /// and a procedure's come before their INSERT ... EXECUTE. StatementCompId does not help: a module keeps the numbers
-    /// of the batch that first compiled it. Without Query Store there are no object ids either.
+    /// of the batch that first compiled it. Without Query Store there are no object ids either, and dynamic SQL has 0,
+    /// the same as the batch. So every write that comes after one that can fire a trigger is at least not sure.
     /// </summary>
     public static Place[] Find(IReadOnlyList<PlanStatementText> statements)
     {
@@ -63,7 +64,7 @@ internal static class TriggerStatements
 
             var isModule = statement.Module is not (null or "0");
             if (isModule && !ran.Contains(statement.Module!)
-                && (inside || leftOut.Contains(statement.Module!) || (before != null && Writes(before))))
+                && (inside || leftOut.Contains(statement.Module!) || (before != null && CanFire(before))))
             {
                 places[i] = Place.InAnother;
                 leftOut.Add(statement.Module!);
@@ -73,12 +74,12 @@ internal static class TriggerStatements
 
             if (ReadsTriggerTable(statement.Text))
                 places[i] = Place.ReadsTriggerTable;
-            else if (Writes(statement) && (statement.Module == null ? wrote : !isModule && leftOut.Count > 0))
+            else if (wrote && Writes(statement))
                 places[i] = Place.Unsure;
 
             if (statement.Module != null)
                 ran.Add(statement.Module);
-            wrote |= Writes(statement);
+            wrote |= CanFire(statement);
             before = statement;
             inside = false;
         }
@@ -91,22 +92,57 @@ internal static class TriggerStatements
     private static bool Writes(PlanStatementText statement) =>
         statement.Type is "INSERT" or "UPDATE" or "DELETE" or "MERGE" or InsertExec;
 
-    /* The procedure of an INSERT ... EXECUTE has its statements in front of it. */
+    /* A temporary table or a table variable has no trigger. */
+    private static bool CanFire(PlanStatementText statement) =>
+        Writes(statement) && !WritesOnlyTemporary(statement.Text);
+
+    /// <summary>
+    /// Whether the text names a temporary table or a table variable as what it writes to. An alias does not show it,
+    /// and a second write in parentheses can have another target, so both give false.
+    /// </summary>
+    internal static bool WritesOnlyTemporary(string text)
+    {
+        var words = ExternalVariables.Words(text);
+        var (depth, target) = (0, -1);
+        for (var i = 0; i < words.Count; i++)
+        {
+            var word = words[i].ToUpperInvariant();
+            if (word is "(" or ")")
+                depth += word == "(" ? 1 : -1;
+            else if (word is "INSERT" or "UPDATE" or "DELETE" or "MERGE")
+            {
+                if (depth > 0)
+                    return false;
+                if (target < 0)
+                    target = i + 1;
+            }
+        }
+        if (target < 0)
+            return false;
+
+        for (; target < words.Count; target++)
+        {
+            var word = words[target].ToUpperInvariant();
+            if (word is "(" or ")")
+                depth += word == "(" ? 1 : -1;
+            else if (depth == 0 && word is not ("TOP" or "PERCENT" or "INTO" or "FROM"))
+                return word.TrimStart('[', '"') is ['#' or '@', ..];
+        }
+
+        return false;
+    }
+
+    /* The procedure of an INSERT ... EXECUTE has its statements in front of it. Those that ran as dynamic SQL have the
+       object id of the batch, so from there on nothing shows where the procedure starts. */
     private static void MarkExecuted(IReadOnlyList<PlanStatementText> statements, Place[] places, int first, int insert)
     {
         var module = statements[insert].Module;
+        var known = module != null;
         for (var i = insert - 1; i >= first; i--)
         {
             var statement = statements[i];
-            if (module != null && (statement.Module is null or "0" || statement.Module == module))
-            {
-                // It can also be the text of an EXECUTE (N'...').
-                if (i == insert - 1 && places[i] == Place.OnItsOwn && Writes(statement))
-                    places[i] = Place.Unsure;
-                return;
-            }
-
-            if (module != null)
+            known = known && statement.Module is not (null or "0") && statement.Module != module;
+            if (known)
                 places[i] = Place.InAnother;
             else if (places[i] == Place.OnItsOwn && Writes(statement))
                 places[i] = Place.Unsure;

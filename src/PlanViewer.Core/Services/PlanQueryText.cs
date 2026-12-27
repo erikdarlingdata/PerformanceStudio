@@ -33,7 +33,10 @@ public sealed record PlanQueryText(string Text, string? Problem, string? Note,
         "The plan may not hold every statement that came before this query. An IF, WHILE or SET that is not in the plan can change what the query does.";
 
     internal const string TriggerUnknown =
-        "The plan holds statements of a trigger and does not show which ones they are. A run would do their work twice.";
+        "The plan holds statements of a trigger and does not show which ones they are. A run could do their work twice or fail.";
+
+    /// <summary>What a script says about its text: the problem and the note, or null when there is neither.</summary>
+    public string? Warnings => Problem == null || Note == null ? Problem ?? Note : $"{Problem} {Note}";
 
     /// <summary>What a viewer's script or run uses: the text it was given, else the plan's own statements.</summary>
     public static PlanQueryText For(string? queryText, ParsedPlan? plan) =>
@@ -153,8 +156,8 @@ public sealed record PlanQueryText(string Text, string? Problem, string? Note,
     /// that has no plan, a plain IF among them. Every later statement of a client batch can miss one: with the next
     /// number it can also be from a procedure or an sp_executesql that the batch calls, which counts on its own.
     /// The first statement misses none when its number is the first. An IF around an sp_executesql call that comes
-    /// first is not seen: the call's own statement has the first number, and nothing in the plan shows the IF. A batch that has parameters counts its first statement as 2. A
-    /// module's first statement carries the module's header.
+    /// first is not seen: the call's own statement has the first number, and nothing in the plan shows the IF. A batch
+    /// that has parameters counts its first statement as 2. A module's first statement carries the module's header.
     /// </summary>
     /// <param name="continues">Whether the statement follows another one of its client batch.</param>
     internal static bool MissesStatements(PlanStatementText statement, bool continues = false)

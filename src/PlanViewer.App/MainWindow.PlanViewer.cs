@@ -216,7 +216,7 @@ public partial class MainWindow : Window
                 repro.Query.Text, repro.Database.Name, repro.PlanXml,
                 isolationLevel: null, source: "Performance Studio",
                 isAzureSqlDb: viewer.CapturedOnAzureSqlDatabase, databaseNote: repro.Database.Note,
-                textNote: repro.Query.Problem ?? repro.Query.Note, batchValues: repro.Query.Values);
+                textNote: repro.Query.Warnings, batchValues: repro.Query.Values);
 
             var said = await ClipboardHelper.TrySetTextAsync(this, reproScript)
                 ? "Copied!"

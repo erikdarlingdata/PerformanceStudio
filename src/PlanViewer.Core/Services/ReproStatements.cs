@@ -71,7 +71,7 @@ public static class ReproStatements
         "In its batch this statement runs only when an IF or WHILE allows it, and this script does not hold that condition.";
 
     internal const string RanInAnother =
-        "A trigger or an INSERT ... EXECUTE can have run this statement as part of another one in this plan. Run only one of the two, or its work is done twice.";
+        "A trigger or an INSERT ... EXECUTE can have run this statement as part of another one in this plan. Run only one of the two, or its work can be done twice.";
 
     internal const string OnlyCondition =
         "This is the condition of an IF or WHILE. The script does not hold the statements it controls, and it does not run without one.";
