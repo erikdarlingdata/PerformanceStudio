@@ -409,7 +409,7 @@ public class QueryStoreSearchServerTests
             grid.FindControl<Button>("FetchButton")!.Focus();
             Dispatcher.UIThread.RunJobs();
             Assert.Null(box.Value);
-            Assert.True(box.IsSet(NumericUpDown.BorderBrushProperty));
+            Assert.Same(box.FindResource("ErrorBrush"), box.BorderBrush);
 
             if (by == "clear")
                 Invoke(grid, "ResetServerFilterPanelInputs");
@@ -419,7 +419,7 @@ public class QueryStoreSearchServerTests
                 box.GetVisualDescendants().OfType<TextBox>().Single().Focus();
             Dispatcher.UIThread.RunJobs();
 
-            Assert.False(box.IsSet(NumericUpDown.BorderBrushProperty));
+            Assert.NotSame(box.FindResource("ErrorBrush"), box.BorderBrush);
             Assert.Null(ToolTip.GetTip(box));
             Assert.False(ToolTip.GetIsOpen(box));
         });

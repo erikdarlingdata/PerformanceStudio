@@ -418,6 +418,27 @@ internal sealed class AppSettingsService
     internal static void SaveAtExit(AppSettings settings) =>
         TrySave(settings, out _, TimeSpan.FromSeconds(10));
 
+    /// <summary>Whether a setting other than the open tabs was changed and is not in the file yet.</summary>
+    internal static bool HasUnsavedChanges(AppSettings settings)
+    {
+        if (settings.UnreadDefaults != null)
+            Load(); // the file may be free by now
+        if (_saveBlocked)
+            return false;
+        if (_baseline == null || settings.RecentPlanChanges.Opened.Count > 0)
+            return true;
+
+        return !JsonNode.DeepEquals(WithoutTabs(JsonSerializer.Serialize(settings, JsonOptions)), WithoutTabs(_baseline));
+
+        static JsonObject WithoutTabs(string json)
+        {
+            var values = JsonNode.Parse(json)!.AsObject();
+            values.Remove("open_tabs");
+            values.Remove("open_tab_names");
+            return values;
+        }
+    }
+
     /// <summary>
     /// <see cref="Save"/> for a caller that tells the user. False when nothing was written, with
     /// the text to show in <paramref name="error"/>.

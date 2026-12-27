@@ -536,7 +536,7 @@ public class SettingsIssue928Tests
             Assert.NotNull(ToolTip.GetTip(box));
             revert.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Assert.Null(ToolTip.GetTip(box));
-            Assert.False(box.IsSet(NumericUpDown.BorderBrushProperty));
+            Assert.NotSame(box.FindResource("ErrorBrush"), box.BorderBrush);
 
             Press(window, "SaveButton");
             Assert.Equal(4, (int)OnDisk()["format_options"]!["IndentationSize"]!);

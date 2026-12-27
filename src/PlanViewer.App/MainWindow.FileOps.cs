@@ -1053,8 +1053,8 @@ public partial class MainWindow : Window
     /// Saves the restore entries of all currently open tabs — file paths, and since #496
     /// scratch buffer entries — docked and detached alike (#490).
     ///
-    /// <para>A secondary instance (<see cref="SingleInstance.IsSecondaryInstance"/>) saves only its
-    /// other settings, and only at exit:
+    /// <para>A secondary instance (<see cref="SingleInstance.IsSecondaryInstance"/>) writes only its
+    /// other settings here, and only at exit when a save of them has failed:
     /// the list on disk is the owner's, and this is the one writer that would replace it
     /// with the secondary's own tabs. Every write of the list comes through here — the
     /// debounce, the final write in <see cref="OnClosed"/>, and the update restart — so the
@@ -1066,8 +1066,8 @@ public partial class MainWindow : Window
     {
         if (SingleInstance.IsSecondaryInstance)
         {
-            // Such as a recent plan that an earlier save could not write. The list is left out of it.
-            if (atExit)
+            // Such as a recent plan that an earlier save could not write.
+            if (atExit && AppSettingsService.HasUnsavedChanges(_appSettings))
                 AppSettingsService.SaveAtExit(_appSettings);
             return true;
         }
