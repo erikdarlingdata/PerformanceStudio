@@ -694,7 +694,7 @@ public sealed class PlanOperations
     {
         ArgumentNullException.ThrowIfNull(session);
         return session.Analysis ?? ResultMapper.Map(
-            session.Plan, session.Source, capturedQueryText: session.QueryText);
+            session.Plan, session.Source, session.ServerFacts?.Invoke(), session.QueryText);
     }
 
     private sealed class NoopDisposable : IDisposable
@@ -710,7 +710,7 @@ public sealed class PlanOperations
         PlanSession session,
         CancellationToken cancellationToken) =>
         session.Analysis ?? ResultMapper.MapCancellable(
-            session.Plan, session.Source, metadata: null, session.QueryText, cancellationToken);
+            session.Plan, session.Source, session.ServerFacts?.Invoke(), session.QueryText, cancellationToken);
 
     private static void ValidateComplexity(ParsedPlan plan, CancellationToken cancellationToken)
     {

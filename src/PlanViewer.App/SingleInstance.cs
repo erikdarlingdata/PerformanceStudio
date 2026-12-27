@@ -41,9 +41,9 @@ namespace PlanViewer.App;
 internal static class SingleInstance
 {
     /// <summary>
-    /// The pipe every Studio sender and receiver has always shared — also written by the
-    /// SSMS extension's AppLauncher, which is why the name can never change casually. It is
-    /// the whole address on Windows. Elsewhere the pipe is a socket file, see
+    /// The pipe's name, which the SSMS extension's AppLauncher also has. On Windows the address is
+    /// this name and the desktop session's id, and this name alone is the address of v1.35.0 and
+    /// older. Elsewhere the pipe is a socket file, see
     /// <see cref="PipeAddress"/>, and this name alone is the address of v1.34.0 and older,
     /// see <see cref="CreateReleasedBuildClient"/>. That means the released builds: nightly builds
     /// from dev between #836 and #851 used another address there and are not covered. Off Windows,
@@ -361,7 +361,8 @@ internal static class SingleInstance
     /// <summary>
     /// Where both ends of the pipe meet, scoped like the slot.
     ///
-    /// <para>Windows takes <paramref name="pipeName"/> as it is. Elsewhere the pipe is a socket
+    /// <para>Windows pipe names are shared by the whole machine, so there the address is
+    /// <paramref name="pipeName"/> and this desktop session's id. Elsewhere the pipe is a socket
     /// file in <paramref name="folder"/> (<see cref="UserFolder"/> when null), so there the folder
     /// and not the name tells two pipes apart. A socket path has little room, so when it does not
     /// fit there, both ends use <see cref="ShortSocketFolder"/> instead. This is the one place
@@ -374,7 +375,7 @@ internal static class SingleInstance
     internal static string PipeAddress(string pipeName, string? folder = null)
     {
         if (OperatingSystem.IsWindows())
-            return pipeName;
+            return WindowsPipeName(pipeName, WindowsSessionId);
 
         folder ??= UserFolder();
         RequirePrivateFolder(folder);
@@ -391,6 +392,29 @@ internal static class SingleInstance
         RequirePrivateFolder(shortFolder);
         return Path.Combine(shortFolder, SocketFileName);
     }
+
+    internal static string WindowsPipeName(string pipeName, int sessionId) => $"{pipeName}_{sessionId}";
+
+    /// <summary>The Windows desktop session this process runs in.</summary>
+    internal static int WindowsSessionId => SessionId.Value;
+
+    // Lazy, so that macOS and Linux never read it.
+    private static readonly Lazy<int> SessionId = new(() =>
+    {
+        using var process = System.Diagnostics.Process.GetCurrentProcess();
+        return process.SessionId;
+    });
+
+    /// <summary>
+    /// Whether the server that <paramref name="client"/> reached runs in the Windows desktop
+    /// session <paramref name="sessionId"/>. The name of a released build's pipe does not say.
+    /// </summary>
+    internal static bool ServerIsInSession(NamedPipeClientStream client, int sessionId) =>
+        GetNamedPipeServerSessionId(client.SafePipeHandle, out var server) && server == (uint)sessionId;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetNamedPipeServerSessionId(SafePipeHandle pipe, out uint sessionId);
 
     /// <summary>
     /// Why <see cref="PipeAddress"/> fails, null when it does not. Asked twice: an owner that is
@@ -482,8 +506,9 @@ internal static class SingleInstance
         new(".", PipeAddress(pipeName, folder), PipeDirection.Out, PipeOptions.CurrentUserOnly);
 
     /// <summary>
-    /// A sender's end of the pipe of v1.34.0 and older, which serve the bare name off Windows too:
-    /// .NET then puts the socket under <c>TMPDIR</c>. CurrentUserOnly as for
+    /// A sender's end of the pipe of a released build that serves the bare name: v1.35.0 and older
+    /// on Windows, v1.34.0 and older elsewhere, where .NET puts the socket under <c>TMPDIR</c>.
+    /// On Windows, check <see cref="ServerIsInSession"/> before a send. CurrentUserOnly as for
     /// <see cref="CreatePipeClient"/>. Needed only while one of those builds can still be running.
     /// </summary>
     internal static NamedPipeClientStream CreateReleasedBuildClient(string pipeName = PipeName) =>

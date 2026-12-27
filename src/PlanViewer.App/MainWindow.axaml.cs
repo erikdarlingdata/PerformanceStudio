@@ -523,7 +523,7 @@ public partial class MainWindow : Window
             PastedPlanStore.Flush();
 
             // Save the list of currently open tabs (paths, scratch and plan entries) for session restore
-            SaveOpenPlans();
+            SaveOpenPlans(atExit: true);
 
             StopPipeServer();
 
@@ -1169,7 +1169,7 @@ public partial class MainWindow : Window
             if (tab.Content is DockPanel dock)
             {
                 var viewer = dock.Children.OfType<PlanViewerControl>().FirstOrDefault();
-                if (viewer?.CurrentPlan != null)
+                if (viewer?.LoadedPlan != null)
                 {
                     var label = GetTabLabel(tab);
                     entries.Add((label, viewer));
@@ -1204,8 +1204,9 @@ public partial class MainWindow : Window
     /// is anything to be modal over, and ShowDialog against a window that has not been shown
     /// throws rather than reporting the problem it was called about.</para>
     /// </summary>
-    private void ShowError(string message)
+    private void ShowError(string message, Window? owner = null)
     {
+        var over = owner is { IsVisible: true } ? owner : this;
         var dialog = new Window
         {
             Title = "Performance Studio",
@@ -1218,15 +1219,15 @@ public partial class MainWindow : Window
 
         /* Enter and Esc both dismiss it. It used to have no way out but the titlebar X, and Alt+Tab
            could park it over the app indefinitely. */
-        Helpers.DialogKeys.SetMessage(dialog, this, new TextBlock
+        Helpers.DialogKeys.SetMessage(dialog, over, new TextBlock
         {
             Text = message,
             TextWrapping = TextWrapping.Wrap,
             FontSize = 13
         });
 
-        if (IsVisible)
-            dialog.ShowDialog(this);
+        if (over.IsVisible)
+            dialog.ShowDialog(over);
         else
             dialog.Show();
     }

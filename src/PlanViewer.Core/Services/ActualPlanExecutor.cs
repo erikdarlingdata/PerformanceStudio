@@ -55,8 +55,8 @@ public static class ActualPlanExecutor
     /// <returns>The actual execution plan XML, or null if no plan was captured.</returns>
     /// <exception cref="InvalidOperationException">No plan was captured, and a result shaped like
     /// one was skipped because of its column name. The message gives the name.</exception>
-    /// <exception cref="CaptureFailedException">A batch failed. It carries the plans captured
-    /// before the failure.</exception>
+    /// <exception cref="CaptureFailedException">A batch failed, or the server answered a batch with
+    /// an estimated plan. It carries the actual plans captured.</exception>
     public static Task<string?> ExecuteForActualPlanAsync(
         string connectionString,
         string? databaseName,
@@ -100,6 +100,7 @@ public static class ActualPlanExecutor
 
         /* Column names of results that held showplan XML and were not taken for plans. */
         var otherNames = new List<string>();
+        var estimatedPlans = 0;
         var leftOpen = false;
         var captured = await CaptureAsync(
             sessionSettings,
@@ -109,20 +110,35 @@ public static class ActualPlanExecutor
                 using var command = Command(connection, text, timeoutSeconds);
                 await command.ExecuteNonQueryAsync(cancellationToken);
             },
-            (script, plans) => RunBatchAsync(connection, script, timeoutSeconds, plans, otherNames, cancellationToken),
+            (script, plans) => RunBatchAsync(connection, script, timeoutSeconds, plans, otherNames,
+                () => estimatedPlans++, cancellationToken),
             () => CountOpenTransactionsAsync(connection, cancellationToken),
             () =>
             {
                 leftOpen = true;
                 transactionLeftOpen?.Invoke();
             },
-            cancellationToken);
+            cancellationToken,
+            () => estimatedPlans);
+
+        if (estimatedPlans > 0)
+        {
+            var message = StatementsDidNotRun(estimatedPlans, leftOpen);
+            throw new CaptureFailedException(message, captured, new InvalidOperationException(message));
+        }
 
         if (captured == null && otherNames.Count > 0)
             throw new InvalidOperationException(NotTakenForAPlan(otherNames[0], leftOpen));
 
         return captured;
     }
+
+    /* SHOWPLAN is on for some or all of the script, so the server answered without running it. */
+    private static string StatementsDidNotRun(int estimatedPlans, bool leftOpen) =>
+        $"The server returned {estimatedPlans} estimated {(estimatedPlans == 1 ? "plan" : "plans")}, so not every "
+            + "statement ran. A SHOWPLAN setting in the script, such as SET SHOWPLAN_XML ON, does this. "
+            + "Take it out to get the actual plan."
+            + (leftOpen ? " " + OpenTransactionRollsBack : "");
 
     /* Why there is no plan, when a result looked like one. A server that names the column of its
        plans differently would otherwise give "no plan" with no reason. */
@@ -200,7 +216,8 @@ public static class ActualPlanExecutor
     /// A capture run on an open session: sends the scripts, then asks how many transactions are
     /// still open. <paramref name="run"/> sends a batch and adds its plans to the list it is given,
     /// if it is given one. Separate from the connection for the same reason as
-    /// <see cref="SendScriptsAsync"/>.
+    /// <see cref="SendScriptsAsync"/>. <paramref name="countEstimatedPlans"/> says how many estimated
+    /// plans the server has answered with so far.
     /// </summary>
     internal static async Task<string?> CaptureAsync(
         string sessionSettings,
@@ -209,7 +226,8 @@ public static class ActualPlanExecutor
         Func<string, List<string>?, Task> run,
         Func<Task<int?>> countOpenTransactions,
         Action? transactionLeftOpen,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<int>? countEstimatedPlans = null)
     {
         var plans = new List<string>();
         var runs = 0;
@@ -247,7 +265,9 @@ public static class ActualPlanExecutor
             && !cancellationToken.IsCancellationRequested)
         {
             var leftOpen = await LeftATransactionOpenAsync();
-            throw new CaptureFailedException(FailureMessage(ex, batches, runs, plans.Count > 0, leftOpen), Merged(), ex);
+            throw new CaptureFailedException(
+                FailureMessage(ex, batches, runs, plans.Count > 0, leftOpen, countEstimatedPlans?.Invoke() ?? 0),
+                Merged(), ex);
         }
 
         if (await LeftATransactionOpenAsync())
@@ -256,9 +276,11 @@ public static class ActualPlanExecutor
         return Merged();
     }
 
-    /* The server's message, then what ran before the failure and what became of it. */
+    /* The server's message, then what ran before the failure and what became of it. With an
+       estimated plan among the answers, a batch that was sent did not always run, so none is counted. */
     private static string FailureMessage(
-        Exception error, IReadOnlyList<(SqlBatch Batch, string Script)> batches, int runs, bool hasPlans, bool leftOpen)
+        Exception error, IReadOnlyList<(SqlBatch Batch, string Script)> batches, int runs, bool hasPlans, bool leftOpen,
+        int estimatedPlans)
     {
         /* A script of one batch fails with the server's own exception. */
         var failed = error is BatchExecutionException batchError ? batchError.BatchNumber - 1 : 0;
@@ -270,10 +292,17 @@ public static class ActualPlanExecutor
         if (message.Length > 0 && message[^1] is not ('.' or '!' or '?'))
             message.Append('.');
 
-        if (batchesBefore > 0)
-            message.Append(batchesBefore == 1 ? " 1 batch ran before it." : $" {batchesBefore} batches ran before it.");
-        if (timesBefore > 0)
-            message.Append($" This batch ran {timesBefore} {(timesBefore == 1 ? "time" : "times")} before it failed.");
+        if (estimatedPlans > 0)
+        {
+            message.Append(' ').Append(StatementsDidNotRun(estimatedPlans, leftOpen: false));
+        }
+        else
+        {
+            if (batchesBefore > 0)
+                message.Append(batchesBefore == 1 ? " 1 batch ran before it." : $" {batchesBefore} batches ran before it.");
+            if (timesBefore > 0)
+                message.Append($" This batch ran {timesBefore} {(timesBefore == 1 ? "time" : "times")} before it failed.");
+        }
 
         /* "Committed": XACT_ABORT and a deadlock roll back by themselves. Nothing is said when no
            statement is known to have run, as with a misspelled name in a one-statement script. */
@@ -347,6 +376,9 @@ public static class ActualPlanExecutor
         string queryText, string? databaseName, string? planXml, string? isolationLevel, bool isAzureSqlDb,
         out string sessionSettings)
     {
+        if (RunValues(queryText, planXml).Problem is { } problem)
+            throw new InvalidOperationException(problem);
+
         sessionSettings = "";
         var result = new List<(SqlBatch, string)>();
         foreach (var batch in SqlBatchSplitter.Split(queryText))
@@ -354,8 +386,9 @@ public static class ActualPlanExecutor
             string script;
             if (result.Count == 0)
             {
-                (sessionSettings, script) = ReproScriptBuilder.BuildExecutionScripts(
+                var scripts = ReproScriptBuilder.BuildExecutionScripts(
                     batch.Text, databaseName, planXml, isolationLevel, isAzureSqlDb);
+                (sessionSettings, script) = (scripts.SessionSettings, scripts.Query);
             }
             else
             {
@@ -366,9 +399,30 @@ public static class ActualPlanExecutor
         return result;
     }
 
+    /// <summary>
+    /// Why a run of the text with the plan's values would be wrong, and which values it uses that the plan
+    /// was not compiled with. Both null when there is nothing to say.
+    /// </summary>
+    internal static (string? Problem, string? Note) RunValues(string queryText, string? planXml)
+    {
+        /* Only the first batch gets values from the plan. */
+        var batches = SqlBatchSplitter.Split(queryText);
+        if (batches.Count == 0 || string.IsNullOrEmpty(planXml))
+            return (null, null);
+
+        var scripts = ReproScriptBuilder.BuildExecutionScripts(batches[0].Text, null, planXml, null, false);
+        var names = scripts.DifferingValueNames;
+        return names.Count > 0
+            ? ("The statements in this plan have different values for "
+                + string.Join(", ", names.Take(10)) + (names.Count > 10 ? $" and {names.Count - 10} more" : "")
+                + ". One run gives each name one value, so it would run a statement with the wrong one. Copy the repro script and set the values there.", null)
+            : (null, ReproScriptBuilder.ValuesThatDifferFromCompiled(scripts.Declared));
+    }
+
     private static async Task RunBatchAsync(
         DbConnection connection, string script, int timeoutSeconds,
-        List<string>? capturedPlanXmls, List<string> otherNames, CancellationToken cancellationToken)
+        List<string>? capturedPlanXmls, List<string> otherNames, Action estimatedPlan,
+        CancellationToken cancellationToken)
     {
         using var command = Command(connection, script, timeoutSeconds);
 
@@ -379,7 +433,9 @@ public static class ActualPlanExecutor
         });
 
         using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        await ReadResultSetsAsync(reader, capturedPlanXmls, cancellationToken, otherNames);
+        /* A repeat has no plan list, and its estimated plan is the first run's again. */
+        await ReadResultSetsAsync(reader, capturedPlanXmls, cancellationToken, otherNames,
+            capturedPlanXmls == null ? null : estimatedPlan);
     }
 
     /* The names SqlClient gives the columns whose values are not text. Reading one of these can
@@ -401,20 +457,42 @@ public static class ActualPlanExecutor
     /// </summary>
     internal const string PlanColumnName = "Microsoft SQL Server 2005 XML Showplan";
 
+    /* STATISTICS XML sends one plan for each statement that ran and had a plan, and its operators
+       always have runtime counters, at zero rows too. A DECLARE, a constant SELECT or a branch that
+       did not run sends no plan. So a plan without counters came from SHOWPLAN_XML. Either of the
+       two elements that PlanStatements.HasActualStats reads will do. An attribute value holds no
+       bare "<", so query text cannot match. */
+    private static bool HasRuntimeData(string planXml) =>
+        planXml.Contains("<RunTimeInformation", StringComparison.Ordinal)
+        || planXml.Contains("<QueryTimeStats", StringComparison.Ordinal);
+
+    /* SHOWPLAN_TEXT answers with one column named StmtText, SHOWPLAN_ALL with that and 17 more. */
+    private static bool IsTextPlan(DbDataReader reader) =>
+        reader.FieldCount > 0 && reader.GetName(0) == "StmtText"
+        && (reader.FieldCount == 1 || reader.GetName(1) == "StmtId");
+
     /// <summary>
     /// Reads every result set of a batch, keeping the plan XML ones and discarding the data.
     /// <paramref name="otherNames"/> gets the column name of each result that is shaped like a plan,
-    /// one row of showplan XML in one column, and has another name.
+    /// one row of showplan XML in one column, and has another name. <paramref name="estimatedPlan"/>
+    /// is called for each plan without runtime data, which is not kept, and once for a batch that
+    /// SHOWPLAN_ALL or SHOWPLAN_TEXT answered.
     /// </summary>
     internal static async Task ReadResultSetsAsync(
         DbDataReader reader, List<string>? capturedPlanXmls, CancellationToken cancellationToken,
-        List<string>? otherNames = null)
+        List<string>? otherNames = null, Action? estimatedPlan = null)
     {
+        /* A query of the user's own can have a column of that name, but its plan comes after it. */
+        var textPlan = false;
+        var xmlPlan = false;
+
         /* Iterate all result sets. SET STATISTICS XML ON causes SQL Server to
            append a plan XML result set after each statement's data result set.
            The plan result set has a single row with a single XML column. */
         do
         {
+            textPlan |= IsTextPlan(reader);
+
             /* Only a text column can hold plan XML. Reading any other value converts it,
                and a CLR type or a decimal beyond .NET's range throws (#829). */
             if (reader.FieldCount == 1 && CanHoldPlanXml(reader.GetDataTypeName(0))
@@ -425,8 +503,12 @@ public static class ActualPlanExecutor
                 var isShowPlan = value != null && value.TrimStart().StartsWith("<ShowPlanXML", StringComparison.Ordinal);
                 if (isShowPlan && name == PlanColumnName)
                 {
-                    /* This is a plan XML result set — capture it */
-                    capturedPlanXmls?.Add(value!);
+                    /* This is a plan XML result set: capture it */
+                    xmlPlan = true;
+                    if (HasRuntimeData(value!))
+                        capturedPlanXmls?.Add(value!);
+                    else
+                        estimatedPlan?.Invoke();
                 }
                 else
                 {
@@ -444,6 +526,9 @@ public static class ActualPlanExecutor
             }
         }
         while (await reader.NextResultAsync(cancellationToken));
+
+        if (textPlan && !xmlPlan)
+            estimatedPlan?.Invoke();
     }
 }
 

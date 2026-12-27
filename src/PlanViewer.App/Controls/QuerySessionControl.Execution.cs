@@ -439,7 +439,11 @@ public partial class QuerySessionControl : UserControl
             return;
         }
 
-        SetStatus($"{planType} plan captured ({elapsed.TotalSeconds:F1}s)");
+        /* The tab gives the reason and keeps the XML. */
+        if (shown.LastLoadError != null)
+            SetErrorStatus($"{planType} plan could not be loaded ({elapsed.TotalSeconds:F1}s)");
+        else
+            SetStatus($"{planType} plan captured ({elapsed.TotalSeconds:F1}s)");
         if (_openTransactionRuns.Remove(run))
             shown.ShowRunMessage(ActualPlanExecutor.OpenTransactionRollsBack, isError: false);
     }

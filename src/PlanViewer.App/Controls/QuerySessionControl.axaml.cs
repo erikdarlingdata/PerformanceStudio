@@ -422,17 +422,19 @@ public partial class QuerySessionControl : UserControl
         // Find the currently selected plan tab's PlanViewerControl
         if (SelectedDocument is { Content: PlanViewerControl viewer } && viewer.CurrentPlan != null)
         {
-            return (ResultMapper.Map(viewer.CurrentPlan, "query editor", MetadataFor(viewer), viewer.QueryText), viewer);
+            // A plan that did not load has no advice, and another tab's must not stand in for it.
+            if (viewer.LoadedPlan == null) return (null, null);
+            return (ResultMapper.Map(viewer.LoadedPlan, "query editor", MetadataFor(viewer), viewer.QueryText), viewer);
         }
 
         // Fallback: find the most recent plan tab
         foreach (var planTab in DocumentTabs.Reverse())
         {
-            if (planTab.Content is PlanViewerControl v && v.CurrentPlan != null)
+            if (planTab.Content is PlanViewerControl v && v.LoadedPlan != null)
             {
                 /* The fallback tab's advice gets the Server Context section the selected-tab
                    path above already had, from the tab's own metadata, not the toolbar's. */
-                return (ResultMapper.Map(v.CurrentPlan, "query editor", MetadataFor(v), v.QueryText), v);
+                return (ResultMapper.Map(v.LoadedPlan, "query editor", MetadataFor(v), v.QueryText), v);
             }
         }
 
@@ -517,7 +519,7 @@ public partial class QuerySessionControl : UserControl
     {
         foreach (var tab in DocumentTabs)
         {
-            if (tab.Content is PlanViewerControl viewer && viewer.CurrentPlan != null)
+            if (tab.Content is PlanViewerControl viewer && viewer.LoadedPlan != null)
             {
                 yield return (GetTabLabel(tab), viewer);
             }

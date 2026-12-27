@@ -83,7 +83,7 @@ public class QueryStoreNoPlanTests
             var log = new StringWriter();
 
             var failed = await QueryStoreCommand.AnalyzePlansAsync(
-                [NoPlan("dbo.usp_orders")], "TestDb", "cpu", hoursBack: 24, directory.FullName, outputFormat: "both",
+                [NoPlan("dbo.usp_orders")], "TestServer", "TestDb", "cpu", hoursBack: 24, directory.FullName, outputFormat: "both",
                 compact: false, warningsOnly: false, AnalyzerConfig.Default, serverMetadata: null, log);
 
             Assert.Equal(0, failed);
@@ -119,6 +119,7 @@ public class QueryStoreNoPlanTests
             var asked = false;
             history.PlanLoadRequested += (_, _) => asked = true;
 
+            grid.RaiseEvent(new Avalonia.Input.ContextRequestedEventArgs());
             grid.ContextMenu!.Items.OfType<MenuItem>().First()
                 .RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
 

@@ -17,7 +17,15 @@ namespace PlanViewer.App.Controls;
 public partial class WaitStatsRibbonControl : UserControl
 {
     private List<WaitCategoryTimeSlice> _data = new();
+    private IReadOnlyList<(DateTime Start, TimeSpan Length)> _buckets = [];
+
+    /// <summary>The time the average is over, or null for that of the whole axis.</summary>
+    private (DateTime Start, DateTime End)? _covered;
+
     private string? _highlightCategory;
+
+    /// <summary>The categories with the most wait over the whole ribbon, largest first. The rest are its "Others".</summary>
+    internal IReadOnlyList<string> TopCategories { get; private set; } = [];
 
     /// <summary>
     /// The offset holder of the connection whose data this ribbon shows (E5). Assigned by the
@@ -38,9 +46,23 @@ public partial class WaitStatsRibbonControl : UserControl
         RibbonBorder.SizeChanged += (_, _) => Redraw();
     }
 
-    public void SetData(List<WaitCategoryTimeSlice> data)
+    /// <param name="buckets">The buckets of the selected range, the quiet ones too. Without them the
+    /// axis runs from the first bucket with waits to the last.</param>
+    /// <param name="covered">The time the average is over, the same as the bar's: see
+    /// <see cref="WaitRate.TimeCovered"/>. Without it that is the whole axis.</param>
+    public void SetData(List<WaitCategoryTimeSlice> data,
+        IReadOnlyList<(DateTime Start, TimeSpan Length)>? buckets = null, (DateTime Start, DateTime End)? covered = null)
     {
         _data = data;
+        _buckets = buckets ?? [];
+        _covered = covered;
+        TopCategories = data
+            .GroupBy(d => d.WaitCategoryDesc)
+            .Select(g => (Cat: g.Key, Total: g.Sum(SecondsOf)))
+            .OrderByDescending(x => x.Total)
+            .Take(3)
+            .Select(x => x.Cat)
+            .ToList();
         Redraw();
     }
 
@@ -48,6 +70,36 @@ public partial class WaitStatsRibbonControl : UserControl
     {
         _highlightCategory = category;
         Redraw();
+    }
+
+    /// <summary>The buckets on the axis, in time order: those of the range, and any other with waits.</summary>
+    private List<(DateTime Start, TimeSpan Length)> Timeline(
+        Dictionary<DateTime, List<WaitCategoryTimeSlice>> bucketLookup)
+    {
+        int? MinutesOf(DateTime start) =>
+            bucketLookup.TryGetValue(start, out var items) ? items.Max(s => s.BucketMinutes) : null;
+
+        // The quiet buckets between two with data are on it too
+        var stepAt = QueryStoreTimeline.StepAt([bucketLookup.Keys.Select(t => (t, MinutesOf(t)))]);
+        var starts = QueryStoreTimeline.FillGaps(bucketLookup.Keys, t => t, t => t, stepAt, MinutesOf);
+        var filled = starts.Select((start, i) => (Start: start, Length: QueryStoreTimeline.BucketLength(
+            start, i + 1 < starts.Count ? starts[i + 1] : null, stepAt, MinutesOf(start))));
+
+        return _buckets.Count == 0
+            ? filled.ToList()
+            : _buckets.UnionBy(filled.Where(b => bucketLookup.ContainsKey(b.Start)), b => b.Start)
+                .OrderBy(b => b.Start).ToList();
+    }
+
+    /// <summary>The wait time behind a slice: its rate over the length of its bucket.</summary>
+    private static double SecondsOf(WaitCategoryTimeSlice slice) =>
+        slice.WaitRatio * QueryStoreTimeline.Coverage(slice.BucketMinutes).TotalSeconds;
+
+    /// <summary>The average over the time covered.</summary>
+    private double AverageRate(List<(DateTime Start, TimeSpan Length)> timeline)
+    {
+        var (start, end) = _covered ?? (timeline[0].Start, timeline[^1].Start + timeline[^1].Length);
+        return WaitRate.Average(_data.Sum(SecondsOf), start, end);
     }
 
     internal void Redraw()
@@ -62,14 +114,7 @@ public partial class WaitStatsRibbonControl : UserControl
         var chartH = h - PaddingTop - PaddingBottom;
         if (chartH <= 0) return;
 
-        // Determine top-3 categories globally
-        var globalTotals = _data
-            .GroupBy(d => d.WaitCategoryDesc)
-            .Select(g => (Cat: g.Key, Total: g.Sum(x => x.WaitRatio)))
-            .OrderByDescending(x => x.Total)
-            .ToList();
-
-        var top3 = new HashSet<string>(globalTotals.Take(3).Select(x => x.Cat));
+        var top3 = new HashSet<string>(TopCategories);
 
         // Group by bucket into a lookup
         var bucketLookup = _data
@@ -78,10 +123,8 @@ public partial class WaitStatsRibbonControl : UserControl
 
         if (bucketLookup.Count == 0) return;
 
-        // The complete timeline: the quiet buckets between two with data are on it too
-        var stepAt = QueryStoreTimeline.StepAt([bucketLookup.Select(b => (b.Key, b.Value.Max(s => s.BucketMinutes)))]);
-        var allStarts = QueryStoreTimeline.FillGaps(bucketLookup.Keys, t => t, t => t, stepAt,
-            t => bucketLookup.TryGetValue(t, out var items) ? items.Max(s => s.BucketMinutes) : null);
+        var timeline = Timeline(bucketLookup);
+        var allStarts = timeline.Select(b => b.Start).ToList();
 
         var n = allStarts.Count;
         if (n == 0) return;
@@ -89,15 +132,13 @@ public partial class WaitStatsRibbonControl : UserControl
         var stepX = w / n;
 
         // Compute max total per bucket for Y scaling (only buckets with data)
-        var maxTotal = bucketLookup.Values.Max(b => b.Sum(x => x.WaitRatio));
+        var avgWait = AverageRate(timeline);
+        /* The average can be above every bar: an open bucket's bar is over its full length. */
+        var maxTotal = Math.Max(avgWait, bucketLookup.Values.Max(b => b.Sum(x => x.WaitRatio)));
         if (maxTotal <= 0) maxTotal = 1;
 
         // Build ordered category list: top3 first, then "Others"
-        var orderedCats = globalTotals
-            .Where(x => top3.Contains(x.Cat))
-            .Select(x => x.Cat)
-            .ToList();
-        orderedCats.Add("Others");
+        var orderedCats = new List<string>(TopCategories) { "Others" };
 
         // ── Vertical dashed lines at day boundaries (midnight in the display mode) ──
         // Collected once and shared with the labels below, so a line and its date cannot disagree.
@@ -119,9 +160,6 @@ public partial class WaitStatsRibbonControl : UserControl
         }
 
         // ── Stacked bars ───────────────────────────────────────────────────
-        double totalWaitSum = 0;
-        int bucketsWithData = 0;
-
         for (int i = 0; i < n; i++)
         {
             var start = allStarts[i];
@@ -131,8 +169,7 @@ public partial class WaitStatsRibbonControl : UserControl
             if (!bucketLookup.TryGetValue(start, out var bucketItems))
                 continue;
 
-            var length = QueryStoreTimeline.BucketLength(
-                start, i + 1 < n ? allStarts[i + 1] : null, stepAt, bucketItems.Max(s => s.BucketMinutes));
+            var length = timeline[i].Length;
 
             double y = PaddingTop + chartH; // bottom
 
@@ -148,10 +185,6 @@ public partial class WaitStatsRibbonControl : UserControl
                 else
                     catValues["Others"] += s.WaitRatio;
             }
-
-            var bucketTotal = catValues.Values.Sum();
-            totalWaitSum += bucketTotal;
-            bucketsWithData++;
 
             // Draw stacked from bottom
             foreach (var cat in orderedCats)
@@ -199,41 +232,35 @@ public partial class WaitStatsRibbonControl : UserControl
         }
 
         // ── Horizontal dashed average line ─────────────────────────────────
-        if (bucketsWithData > 0)
+        if (avgWait > 0)
         {
-            /* Held to the largest bucket: the two are summed in different orders, so the average of one
-               bucket, or of equal ones, can be a rounding step above it. */
-            var avgWait = Math.Min(totalWaitSum / bucketsWithData, maxTotal);
-            if (avgWait > 0)
+            var avgY = PaddingTop + chartH - (avgWait / maxTotal) * chartH;
+            var avgLine = new Line
             {
-                var avgY = PaddingTop + chartH - (avgWait / maxTotal) * chartH;
-                var avgLine = new Line
-                {
-                    StartPoint = new Point(0, avgY),
-                    EndPoint = new Point(w, avgY),
-                    Stroke = dashBrush,
-                    StrokeThickness = 1,
-                    StrokeDashArray = [6, 3],
-                    Opacity = 0.7,
-                };
-                RibbonCanvas.Children.Add(avgLine);
+                StartPoint = new Point(0, avgY),
+                EndPoint = new Point(w, avgY),
+                Stroke = dashBrush,
+                StrokeThickness = 1,
+                StrokeDashArray = [6, 3],
+                Opacity = 0.7,
+            };
+            RibbonCanvas.Children.Add(avgLine);
 
-                var avgLabel = new Border
+            var avgLabel = new Border
+            {
+                Background = new SolidColorBrush(Color.Parse("#B0D0D0D0")),
+                CornerRadius = new CornerRadius(3),
+                Padding = new Thickness(4, 1),
+                Child = new TextBlock
                 {
-                    Background = new SolidColorBrush(Color.Parse("#B0D0D0D0")),
-                    CornerRadius = new CornerRadius(3),
-                    Padding = new Thickness(4, 1),
-                    Child = new TextBlock
-                    {
-                        Text = $"avg: {WaitRatioFormatter.Format(avgWait)}",
-                        FontSize = 10,
-                        Foreground = Brushes.Black,
-                    },
-                };
-                Canvas.SetLeft(avgLabel, 2);
-                Canvas.SetTop(avgLabel, Math.Max(0, avgY - 16));
-                RibbonCanvas.Children.Add(avgLabel);
-            }
+                    Text = $"avg: {WaitRatioFormatter.Format(avgWait)}",
+                    FontSize = 10,
+                    Foreground = Brushes.Black,
+                },
+            };
+            Canvas.SetLeft(avgLabel, 2);
+            Canvas.SetTop(avgLabel, Math.Max(0, avgY - 16));
+            RibbonCanvas.Children.Add(avgLabel);
         }
 
         // ── X-axis labels aligned to day boundaries (midnight in the display mode) ──
