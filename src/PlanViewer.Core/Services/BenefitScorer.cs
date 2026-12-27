@@ -272,7 +272,7 @@ public static class BenefitScorer
 
     /// <summary>
     /// Rule 1: Filter Operator — benefit is child subtree elapsed / statement elapsed.
-    /// The filter discards rows late, so the child subtree work for the rows it drops was unnecessary.
+    /// The filter discards rows late; eliminating it means the child subtree work was unnecessary.
     /// </summary>
     private static void ScoreFilterWarning(PlanWarning warning, PlanNode node, PlanStatement stmt)
     {
@@ -280,6 +280,7 @@ public static class BenefitScorer
 
         if (node.HasActualStats && stmtMs > 0 && node.Children.Count > 0)
         {
+            // Only the work for the rows that the Filter drops was unnecessary.
             var childElapsed = node.Children.Max(PlanAnalyzer.GetEffectiveChildElapsedMs);
             var benefit = (double)childElapsed / stmtMs * 100 * (PlanAnalyzer.FilterDroppedShare(node) ?? 1);
             warning.MaxBenefitPercent = Math.Round(Math.Min(100, benefit), 1);

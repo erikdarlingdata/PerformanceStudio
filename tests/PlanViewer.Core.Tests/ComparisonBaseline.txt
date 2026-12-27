@@ -338,7 +338,6 @@ SELECT COUNT_BIG(*) FROM dbo.Orders WHERE Code = N'123'
 
   Estimated cost:     1.589 -> 1.589  (no change)
   Estimated rows:     10 -> 10  (no change)
-  Warnings:           1 -> 1  (no change)
 
 --- Statement 3 ---
 ;      /* a table variable, which the analyzer flags */     DECLARE @t table (Id int);     INSERT @t (Id) SELECT TOP (100) Id FROM dbo.Orders
