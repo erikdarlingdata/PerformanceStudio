@@ -51,7 +51,7 @@ public partial class ColumnFilterPopup : UserControl
             OperatorComboBox.Items.Add(display);
         OperatorComboBox.SelectedIndex = 0;
         ToolTip.SetTip(ValueTextBox, kind == ColumnFilterKind.Number
-            ? "Equals and Not Equals compare the number as the cell shows it."
+            ? "Equals, Not Equals and the text matches use the number as the cell shows it."
             : null);
     }
 
