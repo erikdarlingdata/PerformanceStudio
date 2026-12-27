@@ -1177,9 +1177,9 @@ public partial class PlanViewerControl : UserControl
     /// <summary>The narrowest the value column of a property row gets, in px.</summary>
     private const double PropertyValueMinWidth = 100;
 
-    /// <summary>What a property row's width holds besides its label and value, in px: the section's side margins and
-    /// the drag handle.</summary>
-    private const double PropertyRowChrome = 16;
+    /// <summary>What a property row's width holds besides its label and value, in px: the section's border and side
+    /// margins, and the drag handle.</summary>
+    private const double PropertyRowChrome = 18;
 
     /// <summary>The label width the user chose, or less while the panel is too narrow to give the values room beside it.</summary>
     private double FittedLabelWidth()
