@@ -877,7 +877,7 @@ public static class ComparisonFormatter
 
     /// <param name="paths">Whether both plans name procedures. In a plan that names none, a statement
     /// without a path can be of any procedure. In the other one it is of the batch.</param>
-    /// <param name="ids">The same for object ids.</param>
+    /// <param name="ids">Whether an equal object id is one procedure (<see cref="IdsMatch"/>).</param>
     private static PairingKeys KeysOf(StatementResult statement, bool paths, bool ids)
     {
         string module = "", inSchema = "", name = "";
@@ -910,12 +910,54 @@ public static class ComparisonFormatter
             .Select(part => part.Trim().Trim('[', ']', '"').ToUpperInvariant()));
     }
 
+    /// <summary>
+    /// Whether the object ids of the two plans can be compared. Every database hands out ids in the
+    /// same steps from the same start, so an equal id in two databases is often another procedure.
+    /// The ids count only when both plans have the same set, and nothing says that the plans come
+    /// from two databases. Two databases with equal sets that nothing tells apart still pass.
+    /// </summary>
+    private static bool IdsMatch(AnalysisResult planA, AnalysisResult planB)
+    {
+        static HashSet<int> IdsOf(AnalysisResult plan) =>
+            plan.Statements.Select(statement => statement.ParentObjectId ?? 0).Where(id => id != 0).ToHashSet();
+
+        return IdsOf(planA).SetEquals(IdsOf(planB)) && !FromTwoDatabases(planA, planB);
+    }
+
+    private static bool FromTwoDatabases(AnalysisResult planA, AnalysisResult planB)
+    {
+        static bool Differ(string? a, string? b, StringComparison comparison) =>
+            !string.IsNullOrEmpty(a) && !string.IsNullOrEmpty(b) && !string.Equals(a, b, comparison);
+
+        // A case-sensitive server can hold both Sales and sales.
+        if (Differ(planA.ServerContext?.ServerName, planB.ServerContext?.ServerName, StringComparison.OrdinalIgnoreCase)
+            || Differ(planA.ServerContext?.Database?.Name, planB.ServerContext?.Database?.Name, StringComparison.Ordinal))
+            return true;
+
+        /* One plan can leave out a database that the other reads, so only a name on each side that the
+           other does not have tells them apart. */
+        var namesA = DatabasesOf(planA);
+        var namesB = DatabasesOf(planB);
+        return !namesA.IsSubsetOf(namesB) && !namesB.IsSubsetOf(namesA);
+    }
+
+    /// <summary>The databases of the objects the plan reads, without tempdb and the resource
+    /// database, which say nothing about where it ran.</summary>
+    private static HashSet<string> DatabasesOf(AnalysisResult plan) =>
+        plan.Statements
+            .SelectMany(statement => Operators(statement.OperatorTree))
+            .Select(node => node.DatabaseName ?? "")
+            .Where(name => name.Length > 0
+                && !name.Equals("tempdb", StringComparison.OrdinalIgnoreCase)
+                && !name.Equals("mssqlsystemresource", StringComparison.OrdinalIgnoreCase))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
     private static List<StatementMatch> MatchStatements(
         AnalysisResult planA, AnalysisResult planB)
     {
         bool InBoth(Func<StatementResult, bool> has) => planA.Statements.Any(has) && planB.Statements.Any(has);
         var paths = InBoth(statement => !string.IsNullOrEmpty(statement.ModulePath));
-        var ids = InBoth(statement => statement.ParentObjectId != null);
+        var ids = InBoth(statement => statement.ParentObjectId != null) && IdsMatch(planA, planB);
 
         var keysA = planA.Statements.Select(statement => KeysOf(statement, paths, ids)).ToArray();
         var keysB = planB.Statements.Select(statement => KeysOf(statement, paths, ids)).ToArray();
@@ -948,7 +990,7 @@ public static class ComparisonFormatter
 
         /* Each pass pairs within one procedure first, by its whole path, then by its name with
            the schema and then without. It takes any other statement last, so a renamed procedure
-           still compares, and so do object ids of two databases. Two procedures can
+           still compares. Two procedures can
            hold the same SELECT, and calls in another order would otherwise swap them.
 
            Pass 1: match by QueryHash, equal text first. Statements that differ only in their

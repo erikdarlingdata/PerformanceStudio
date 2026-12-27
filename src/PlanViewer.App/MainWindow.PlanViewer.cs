@@ -481,8 +481,8 @@ public partial class MainWindow : Window
             var (labelA, viewerA) = planTabs[idxA];
             var (labelB, viewerB) = planTabs[idxB];
 
-            var analysisA = ResultMapper.Map(viewerA.CurrentPlan!, "file", capturedQueryText: viewerA.QueryText);
-            var analysisB = ResultMapper.Map(viewerB.CurrentPlan!, "file", capturedQueryText: viewerB.QueryText);
+            var analysisA = ResultMapper.Map(viewerA.CurrentPlan!, "file", viewerA.Metadata, viewerA.QueryText);
+            var analysisB = ResultMapper.Map(viewerB.CurrentPlan!, "file", viewerB.Metadata, viewerB.QueryText);
 
             dialog.Close();
             Dialogs.ComparisonWindow.Show(this, analysisA, analysisB, labelA, labelB);
