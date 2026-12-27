@@ -551,7 +551,7 @@ public class SecondaryInstanceTests
     }
 
     /// <summary>Clicks Don't Save on the one prompt the window is asking.</summary>
-    private static void AnswerDontSave(MainWindow window)
+    private static void AnswerDontSave(Window window)
     {
         PromptButton(Assert.Single(window.OwnedWindows), "Don't Save")
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
