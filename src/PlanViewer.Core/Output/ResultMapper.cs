@@ -135,8 +135,13 @@ public static class ResultMapper
             && statements[0].IsTextTruncated
             && !string.IsNullOrEmpty(capturedQueryText)
             && HoldsStatement(capturedQueryText, statements[0])
-                ? SqlBatchSplitter.Split(capturedQueryText) is [var batch] ? batch.Text : capturedQueryText
+                ? WithoutGoLine(capturedQueryText)
                 : null;
+
+    private static string WithoutGoLine(string captured) =>
+        SqlBatchSplitter.GoLines(captured).Count > 0 && SqlBatchSplitter.Split(captured) is [var batch]
+            ? batch.Text
+            : captured;
 
     /// <summary>
     /// <paramref name="sourceText"/> with the parameter values put back, except for a name the text
