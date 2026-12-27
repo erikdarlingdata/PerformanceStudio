@@ -317,7 +317,8 @@ public sealed class McpQueryStoreTools
                 parsed,
                 qsPlan.QueryText,
                 serverName, database,
-                AzureSql.IsAzureSqlDatabase(serverMetadata?.EngineEdition, serverName));
+                AzureSql.IsAzureSqlDatabase(serverMetadata?.EngineEdition, serverName),
+                serverMetadata);
             AdmitMcpSession(
                 sessionManager,
                 operations,
@@ -542,11 +543,12 @@ public sealed class McpQueryStoreTools
         string? queryText,
         string connectionInfo,
         string? database,
-        bool isAzureSqlDb)
+        bool isAzureSqlDb,
+        ServerMetadata? serverMetadata = null)
     {
         /* Query Store keeps the full query_sql_text, so a statement past the showplan cap gets its
            complete text in the analysis the same way a session-captured plan does (#502). */
-        var analysis = ResultMapper.Map(parsed, "query-store", capturedQueryText: queryText);
+        var analysis = ResultMapper.Map(parsed, "query-store", serverMetadata, queryText);
 
         /* #456 follow-up: the counts used to come from a second walk over batch.Statements while
            the Analysis stored on this very session is mapped from PlanStatements.EnumerateAll —

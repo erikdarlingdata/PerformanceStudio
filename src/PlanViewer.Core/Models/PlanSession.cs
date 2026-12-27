@@ -62,6 +62,13 @@ public sealed class PlanSession
     public Func<bool>? CapturedOnAzureSqlDatabase { get; init; }
 
     /// <summary>
+    /// Reads the facts of the server the plan came from, for a session without an
+    /// <see cref="Analysis"/>. It is read when a report is asked for, on whatever thread asks,
+    /// because the facts can arrive after the plan.
+    /// </summary>
+    public Func<ServerMetadata?>? ServerFacts { get; init; }
+
+    /// <summary>
     /// The database the plan list names, for the whole plan: <see cref="DatabaseName"/>, else
     /// <see cref="OriginDatabase"/>, else the one its statements' object references name, those inside
     /// a function included. Null when those name none or several. The repro script reads them for each
