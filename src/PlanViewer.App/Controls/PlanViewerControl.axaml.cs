@@ -533,6 +533,9 @@ public partial class PlanViewerControl : UserControl
     /// </summary>
     public string? LastLoadError { get; private set; }
 
+    /// <summary>What a request for advice on a plan that did not load is told.</summary>
+    internal const string NoAdviceText = "This plan could not be loaded, so there is no advice for it.";
+
     /// <summary>
     /// <see cref="CurrentPlan"/> when the last load succeeded. A failed load keeps its XML in
     /// <see cref="RawXml"/>, but its empty plan is nothing to advise on or compare.
@@ -950,7 +953,7 @@ public partial class PlanViewerControl : UserControl
         if (allStatements.Count == 0)
         {
             LastLoadError = "The plan parsed but contains no statements to display.";
-            ShowEmptyState("No Plan Loaded", null);
+            ShowEmptyState("Couldn't Load Plan", LastLoadError);
             return false;
         }
 

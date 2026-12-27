@@ -207,7 +207,8 @@ public partial class QuerySessionControl : UserControl
         // Resolve what object is under the cursor
         var sqlText = QueryEditor.Text;
         var offset = QueryEditor.CaretOffset;
-        _contextMenuObject = SqlObjectResolver.Resolve(sqlText, offset, out var refused);
+        _contextMenuObject = SqlObjectResolver.Resolve(sqlText, offset, out var refused,
+            followUse: !AzureSql.IsAzureSqlDatabase(_serverMetadata?.EngineEdition, _serverConnection?.ServerName));
 
         var hasConnection = _connectionString != null;
         var hasObject = _contextMenuObject != null && hasConnection;

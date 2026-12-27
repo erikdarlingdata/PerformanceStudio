@@ -81,7 +81,7 @@ public partial class MainWindow : Window
         {
             if (viewer.LoadedPlan == null)
             {
-                if (viewer.LastLoadError != null) ShowError("This plan could not be loaded, so there is no advice for it.");
+                if (viewer.LastLoadError != null) ShowError(PlanViewerControl.NoAdviceText);
                 return;
             }
             var analysis = ResultMapper.Map(viewer.LoadedPlan, "file", viewer.Metadata, viewer.QueryText);
@@ -92,7 +92,7 @@ public partial class MainWindow : Window
         {
             if (viewer.LoadedPlan == null)
             {
-                if (viewer.LastLoadError != null) ShowError("This plan could not be loaded, so there is no advice for it.");
+                if (viewer.LastLoadError != null) ShowError(PlanViewerControl.NoAdviceText);
                 return;
             }
             var analysis = ResultMapper.Map(viewer.LoadedPlan, "file", viewer.Metadata, viewer.QueryText);

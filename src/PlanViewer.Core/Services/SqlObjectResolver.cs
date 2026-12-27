@@ -75,18 +75,19 @@ public static class SqlObjectResolver
     public static ResolvedSqlObject? Resolve(string sqlText, int offset) => Resolve(sqlText, offset, out _);
 
     /// <param name="refused">True when the text was too long or too deeply nested to look in.</param>
-    internal static ResolvedSqlObject? Resolve(string sqlText, int offset, out bool refused)
+    /// <param name="followUse">False on Azure SQL Database, which refuses a USE of another database.</param>
+    internal static ResolvedSqlObject? Resolve(string sqlText, int offset, out bool refused, bool followUse = true)
     {
         refused = false;
         if (string.IsNullOrWhiteSpace(sqlText) || offset < 0 || offset >= sqlText.Length)
             return null;
 
-        refused = !ScriptDomStack.TryRun(sqlText, () => ResolveParsed(sqlText, offset), out var found,
+        refused = !ScriptDomStack.TryRun(sqlText, () => ResolveParsed(sqlText, offset, followUse), out var found,
             ScriptDomStack.MaxNestingOnUiThread);
         return found;
     }
 
-    private static ResolvedSqlObject? ResolveParsed(string sqlText, int offset)
+    private static ResolvedSqlObject? ResolveParsed(string sqlText, int offset, bool followUse)
     {
         var parser = new TSql170Parser(initialQuotedIdentifiers: true);
 
@@ -101,7 +102,7 @@ public static class SqlObjectResolver
 
         /* A name with a database or a server of its own does not follow USE, and a temp table is in
            tempdb whatever the database is. */
-        if (visitor.Result is not { DatabaseName: "", ServerName: "" } found || found.ObjectName.StartsWith('#')
+        if (!followUse || visitor.Result is not { DatabaseName: "", ServerName: "" } found || found.ObjectName.StartsWith('#')
             || SqlBatchSplitter.DatabaseInUseAt(sqlText, offset) is not { } database)
             return visitor.Result;
 
