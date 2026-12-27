@@ -161,7 +161,10 @@ public class PlanAnalysisIssue917Tests
         first.Warnings.Add(Finding("Warning", "B"));
         first.Warnings.Add(Finding("Info", "C"));
         first.Warnings.Add(Finding("Warning", "Excessive Memory Grant"));
-        first.Warnings.Add(Finding("Warning", "Memory Grant"));
+        first.Warnings.Add(new WarningResult
+        {
+            Severity = "Warning", Type = "Memory Grant", Message = "Excessive Grant: Granted 2,048 MB, Used 10 MB"
+        });
 
         var second = new StatementResult { StatementText = "SELECT 2;", OperatorTree = new OperatorResult { PhysicalOp = "Sort" } };
         second.OperatorTree.Warnings.Add(Finding("Info", "D"));

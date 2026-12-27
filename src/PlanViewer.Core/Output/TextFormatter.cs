@@ -190,7 +190,7 @@ public static class TextFormatter
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var sniff = p.SniffingIssue ? " [SNIFFING]" : "";
-                    writer.WriteLine($"  {p.Name} {p.DataType} = {ParameterValue(p)}{sniff}");
+                    writer.WriteLine($"  {p.Name} {p.DataType} = {p.ValueText}{sniff}");
                 }
             }
 
@@ -198,10 +198,7 @@ public static class TextFormatter
             {
                 writer.WriteLine();
                 writer.WriteLine("Plan warnings:");
-                var hasDetailedMemoryGrant = stmt.Warnings.Any(w =>
-                    w.Type == "Excessive Memory Grant" || w.Type == "Large Memory Grant");
-                var sortedWarnings = stmt.Warnings
-                    .Where(w => !(w.Type == "Memory Grant" && hasDetailedMemoryGrant))
+                var sortedWarnings = stmt.WarningsToList()
                     .OrderByDescending(w => w.MaxBenefitPercent ?? -1)
                     .ThenBy(w => w.Severity switch { "Critical" => 0, "Warning" => 1, _ => 2 })
                     .ThenBy(w => w.Type);
@@ -245,20 +242,6 @@ public static class TextFormatter
 
             writer.WriteLine();
         }
-    }
-
-    /// <summary>
-    /// Both values when the plan has both and they differ, otherwise the one it has. A local variable
-    /// has no compiled value, so an actual plan shows its runtime value. With neither it is "UNKNOWN" when
-    /// an OPTIMIZE FOR hint says so, else "?".
-    /// </summary>
-    private static string ParameterValue(ParameterResult p)
-    {
-        var compiled = string.IsNullOrEmpty(p.CompiledValue) ? null : p.CompiledValue;
-        var runtime = string.IsNullOrEmpty(p.RuntimeValue) ? null : p.RuntimeValue;
-        if (compiled != null && runtime != null && compiled != runtime)
-            return $"compiled {compiled}, runtime {runtime}";
-        return compiled ?? runtime ?? p.CompiledText;
     }
 
     private static void WriteServerContext(

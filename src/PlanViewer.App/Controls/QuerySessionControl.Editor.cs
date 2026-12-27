@@ -97,6 +97,26 @@ public partial class QuerySessionControl : UserControl
         return text.IndexOf('\n', first + 1) >= 0 || !string.IsNullOrWhiteSpace(text);
     }
 
+    /// <summary>How the editor's menu writes to the clipboard. A test replaces it to make it wait.</summary>
+    internal Func<Avalonia.Visual, string, Task<bool>> WriteClipboard { get; set; } = ClipboardHelper.TrySetTextAsync;
+
+    /// <summary>How the editor's menu reads the clipboard. A test replaces it to make it wait.</summary>
+    internal Func<Avalonia.Visual, Task<string?>> ReadClipboard { get; set; } = ClipboardHelper.TryGetTextAsync;
+
+    /// <summary>
+    /// Remembers the editor's text, selection and caret. The result says whether all three are still
+    /// the same: a busy clipboard can make Cut and Paste wait while the editor stays live.
+    /// </summary>
+    private Func<bool> WatchEditor()
+    {
+        var version = QueryEditor.Document.Version;
+        var selection = QueryEditor.TextArea.Selection;
+        var caret = QueryEditor.CaretOffset;
+        return () => ReferenceEquals(QueryEditor.Document.Version, version)
+            && QueryEditor.TextArea.Selection.Equals(selection)
+            && QueryEditor.CaretOffset == caret;
+    }
+
     private void SetupEditorContextMenu()
     {
         var cutItem = new MenuItem { Header = "Cut" };
@@ -105,9 +125,10 @@ public partial class QuerySessionControl : UserControl
             var selection = QueryEditor.TextArea.Selection;
             if (selection.IsEmpty) return;
             var text = selection.GetText();
+            var unchanged = WatchEditor();
             // Only remove the selection once the text has actually reached the
             // clipboard; a failed copy must not destroy the user's text.
-            if (await ClipboardHelper.TrySetTextAsync(this, text))
+            if (await WriteClipboard(this, text) && unchanged())
                 selection.ReplaceSelectionWithText("");
         };
 
@@ -122,8 +143,9 @@ public partial class QuerySessionControl : UserControl
         var pasteItem = new MenuItem { Header = "Paste" };
         pasteItem.Click += async (_, _) =>
         {
-            var text = await ClipboardHelper.TryGetTextAsync(this);
-            if (string.IsNullOrEmpty(text)) return;
+            var unchanged = WatchEditor();
+            var text = await ReadClipboard(this);
+            if (string.IsNullOrEmpty(text) || !unchanged()) return;
             QueryEditor.TextArea.PerformTextInput(text);
         };
 

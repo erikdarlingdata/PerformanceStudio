@@ -148,6 +148,19 @@ public class StatementResult
     [JsonPropertyName("warnings")]
     public List<WarningResult> Warnings { get; set; } = new();
 
+    /// <summary>
+    /// <see cref="Warnings"/> as the text report and the advice cards list them: without SQL Server's
+    /// "Excessive Grant" warning when an "Excessive Memory Grant" finding gives the same grant and use.
+    /// Neither one of the two may be suppressed. The other kinds of grant warning say something no
+    /// finding of ours does, and "Large Memory Grant" does not say how much was used.
+    /// </summary>
+    public IEnumerable<WarningResult> WarningsToList()
+    {
+        var saysExcessive = Warnings.Any(w => w.Type == "Excessive Memory Grant" && !w.IsSuppressed);
+        return Warnings.Where(w => !(saysExcessive && !w.IsSuppressed && w.Type == "Memory Grant"
+            && w.Message.StartsWith("Excessive Grant:", StringComparison.Ordinal)));
+    }
+
     [JsonPropertyName("missing_indexes")]
     public List<MissingIndexResult> MissingIndexes { get; set; } = new();
 
@@ -349,6 +362,24 @@ public class ParameterResult
     /// <summary>The compiled value as the reports print it: "?" when the plan has none and no hint says why.</summary>
     [JsonIgnore]
     public string CompiledText => CompiledValue ?? (OptimizeForUnknown ? "UNKNOWN" : "?");
+
+    /// <summary>
+    /// Both values when the plan has both and they differ, otherwise the one it has. A local variable
+    /// has no compiled value, so an actual plan shows its runtime value. With neither it is "UNKNOWN" when
+    /// an OPTIMIZE FOR hint says so, else "?".
+    /// </summary>
+    [JsonIgnore]
+    public string ValueText
+    {
+        get
+        {
+            var compiled = string.IsNullOrEmpty(CompiledValue) ? null : CompiledValue;
+            var runtime = string.IsNullOrEmpty(RuntimeValue) ? null : RuntimeValue;
+            if (compiled != null && runtime != null && compiled != runtime)
+                return $"compiled {compiled}, runtime {runtime}";
+            return compiled ?? runtime ?? CompiledText;
+        }
+    }
 }
 
 public class WarningResult

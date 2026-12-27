@@ -211,6 +211,53 @@ public class AdviceWindowIssue932Tests
         }));
     }
 
+    /// <summary>#1059: the viewer keeps its tab and gets another plan, so the old links must not reach it.</summary>
+    [Fact]
+    public void TheAdviceWindowSaysWhenItsFileWasReloadedAndItsLinksStop()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"ps-1059-{Guid.NewGuid():N}.sqlplan");
+        File.Copy(PlanPath(WidePlan), path);
+        try
+        {
+            HeadlessUi.Run(() => WithWindow(window =>
+            {
+                window.LoadPlanFile(path);
+                var viewer = ViewerIn(SelectedTab(window));
+                var advice = OpenFileAdvice(window, viewer);
+                var block = advice.GetLogicalDescendants().OfType<SelectableTextBlock>()
+                    .First(b => b.Inlines?.OfType<Run>().Any(r => r.TextDecorations == TextDecorations.Underline) == true);
+                var link = block.Inlines!.OfType<Run>().First(r => r.TextDecorations == TextDecorations.Underline).Text!;
+
+                // The same content again is no reload.
+                window.LoadPlanFile(path);
+                Dispatcher.UIThread.RunJobs();
+                Assert.NotEmpty(Links(advice));
+                Assert.False(SaysReloaded(advice));
+
+                File.Copy(PlanPath(OtherPlan), path, overwrite: true);
+                window.LoadPlanFile(path);
+                Dispatcher.UIThread.RunJobs();
+
+                Assert.Same(viewer, ViewerIn(SelectedTab(window)));
+                Assert.True(advice.IsVisible);
+                Assert.True(SaysReloaded(advice));
+                Assert.False(SaysClosed(advice));
+                Assert.Empty(Links(advice));
+                Assert.False(AdviceContentBuilder.TryActivateNodeLink(
+                    block, block.Inlines!.Text!.IndexOf(link, StringComparison.Ordinal)));
+
+                // Advice opened now is for the plan on screen, and its links work.
+                advice.Close();
+                var nodeId = FollowFirstLink(OpenFileAdvice(window, viewer));
+                AssertSelectedAndOnScreen(window, viewer, nodeId);
+            }));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     // ── A closed plan's viewer (#938) ─────────────────────────────────────
 
     /* The viewers of these two are in no window. One that has been in a window can still be reached
@@ -915,6 +962,10 @@ public class AdviceWindowIssue932Tests
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Dispatcher.UIThread.RunJobs();
     }
+
+    private static bool SaysReloaded(Window advice) =>
+        advice.GetLogicalDescendants().OfType<TextBlock>()
+            .Any(t => t.IsVisible && t.Text?.Contains("reloaded", StringComparison.Ordinal) == true);
 
     private static bool SaysClosed(Window advice) =>
         advice.GetLogicalDescendants().OfType<TextBlock>().Any(t => t.Text == ClosedNote && t.IsVisible);

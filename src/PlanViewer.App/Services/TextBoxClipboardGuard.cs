@@ -1,3 +1,6 @@
+using System;
+using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 
@@ -68,10 +71,7 @@ internal static class TextBoxClipboardGuard
             return;
 
         e.Handled = true;
-        // Handling the event suppresses the built-in DeleteSelection, so clear the
-        // selection here - and only once the text actually reached the clipboard.
-        if (await ClipboardHelper.TrySetTextAsync(textBox, textBox.SelectedText))
-            textBox.SelectedText = "";
+        await CutAsync(textBox, ClipboardHelper.TrySetTextAsync);
     }
 
     private static async void OnPasting(TextBox textBox, RoutedEventArgs e)
@@ -80,8 +80,29 @@ internal static class TextBoxClipboardGuard
             return;
 
         e.Handled = true;
-        var text = await ClipboardHelper.TryGetTextAsync(textBox);
-        if (string.IsNullOrEmpty(text))
+        await PasteAsync(textBox, ClipboardHelper.TryGetTextAsync);
+    }
+
+    /* A busy clipboard can keep either of these waiting for a while, and the box stays live. Both
+       change it only when its text and selection are still the ones the command was given on. */
+
+    private static (string? Text, int Start, int End) StateOf(TextBox textBox) =>
+        (textBox.Text, textBox.SelectionStart, textBox.SelectionEnd);
+
+    /// <summary>Handling the event suppresses the built-in DeleteSelection, so the selection is
+    /// cleared here, and only once its text has reached the clipboard.</summary>
+    internal static async Task CutAsync(TextBox textBox, Func<Visual, string, Task<bool>> write)
+    {
+        var before = StateOf(textBox);
+        if (await write(textBox, textBox.SelectedText) && StateOf(textBox) == before)
+            textBox.SelectedText = "";
+    }
+
+    internal static async Task PasteAsync(TextBox textBox, Func<Visual, Task<string?>> read)
+    {
+        var before = StateOf(textBox);
+        var text = await read(textBox);
+        if (string.IsNullOrEmpty(text) || StateOf(textBox) != before)
             return;
 
         if (!textBox.AcceptsReturn)
