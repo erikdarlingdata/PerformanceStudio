@@ -172,7 +172,8 @@ public static partial class PlanAnalyzer
     /// </summary>
     private static bool TestsColumnForNull(PlanNode node, PlanNode owner, string column)
     {
-        if (node.SeekPredicates?.Split(", ").Contains(column + " = NULL", StringComparer.OrdinalIgnoreCase) == true)
+        if (node.SeekComparisons.Any(c => c is { Operator: "=", Value: "NULL" }
+            && c.Column.Equals(column, StringComparison.OrdinalIgnoreCase)))
             return true;
 
         if (string.IsNullOrEmpty(node.Predicate))
@@ -477,7 +478,14 @@ public static partial class PlanAnalyzer
     /// own bare columns apart from a bare outer reference off a different one (#564); see
     /// <see cref="IsColumnReference"/> (#561).</para>
     /// </summary>
-    internal static bool ConvertImplicitWrapsColumn(string predicate, ScanIdentity? identity = null)
+    internal static bool ConvertImplicitWrapsColumn(string predicate, ScanIdentity? identity = null) =>
+        ColumnConversions(predicate, identity).Any();
+
+    /// <summary>
+    /// The argument list of each CONVERT_IMPLICIT around a column, as in <c>int,[t].[a],0</c>, or null for one that
+    /// never closes: see <see cref="ConvertImplicitWrapsColumn"/>.
+    /// </summary>
+    private static IEnumerable<string?> ColumnConversions(string predicate, ScanIdentity? identity)
     {
         // Where the argument list of the last conversion read ends.
         var readUpTo = 0;
@@ -501,12 +509,58 @@ public static partial class PlanAnalyzer
             // Unparseable means we cannot tell what is being converted. Assume the worst, matching
             // IsFunctionOnColumnSide, rather than silently dropping a real conversion.
             if (arguments == null || IsColumnReference(arguments, identity))
-                return true;
+                yield return arguments;
+
+            if (arguments == null)
+                yield break;
 
             readUpTo = openParenIndex + arguments.Length + 1;
         }
+    }
 
-        return false;
+    /// <summary>
+    /// The scan's own columns that its predicate compares with <c>=</c> and requires: a comparison under an OR, or one
+    /// with an expression around the column, gives none. The names keep their brackets.
+    /// </summary>
+    private static List<string> EqualityColumns(PlanNode scan)
+    {
+        var predicate = scan.Predicate ?? "";
+        var code = MaskQuotedText(predicate);
+        var identity = BuildScanIdentity(scan);
+        var columns = new List<string>();
+        var start = 0;
+        foreach (Match match in LogicalOperatorRegex.Matches(predicate))
+        {
+            if (!match.Groups[1].Success || Depth(code, match.Index) > 0)
+                continue;
+            if (match.Groups[1].Value.Equals("OR", StringComparison.OrdinalIgnoreCase))
+                return [];
+            Add(start, match.Index);
+            start = match.Index + match.Length;
+        }
+
+        Add(start, predicate.Length);
+        return columns;
+
+        void Add(int from, int to)
+        {
+            var operators = ComparisonOperatorRegex.Matches(code[from..to]);
+            if (operators.Count != 1 || operators[0].Groups[1].Value != "=" || Depth(code[from..to], operators[0].Index) != 0)
+                return;
+
+            var at = from + operators[0].Index;
+            string[] sides = [predicate[from..at].Trim(), predicate[(at + 1)..to].Trim()];
+            var own = sides.Where(side => IsColumnReference(side, identity)).ToList();
+            if (own.Count != 1 || !BareNameRegex.IsMatch(own[0]))
+                return;
+
+            var name = NamePartRegex.Matches(own[0])[^1].Value;
+            if (!columns.Contains(name, StringComparer.OrdinalIgnoreCase))
+                columns.Add(name);
+        }
+
+        static int Depth(string text, int index) =>
+            text.AsSpan(0, index).Count('(') - text.AsSpan(0, index).Count(')');
     }
 
     /// <summary>

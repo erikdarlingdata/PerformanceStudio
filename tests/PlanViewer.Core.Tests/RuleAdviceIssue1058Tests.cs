@@ -34,6 +34,7 @@ public class RuleAdviceIssue1058Tests
     [Theory]
     [InlineData("not_in_not_null_outer")]
     [InlineData("not_in_seek_to_null")]
+    [InlineData("not_in_two_ranges")] // (NULL, 1) and (NULL, 2) on an index of two columns
     [InlineData("not_in_expression")]
     [InlineData("not_in_with_filter")]
     [InlineData("not_in_parallel")]
@@ -60,6 +61,7 @@ public class RuleAdviceIssue1058Tests
         Assert.Contains("NOT EXISTS", message);
         Assert.Contains("IS NOT NULL", message);
         Assert.Contains("can change the result", message);
+        Assert.DoesNotContain("making it NOT NULL", message); // false when the outer column is nullable, or under an outer join
     }
 
     // ---- rule 12 ---------------------------------------------------------------------------------
@@ -82,14 +84,34 @@ public class RuleAdviceIssue1058Tests
     }
 
     [Theory]
-    [InlineData("CONVERT_IMPLICIT(int,[db].[dbo].[t].[a],0)=[@p]", true)]
-    [InlineData("CONVERT_IMPLICIT(nvarchar(20),[db].[dbo].[t].[a],0)=[@p]", false)]
-    public void ConvertedColumn_ComparedAsANumber_WarnsAboutOtherSpellings(string predicate, bool expected)
+    [InlineData("CONVERT_IMPLICIT(int,[db].[dbo].[t].[a],0)=[@p]", "'01'")]
+    [InlineData("CONVERT_IMPLICIT(decimal(9,2),[db].[dbo].[t].[a],0)=[@p]", "'01'")]
+    [InlineData("CONVERT_IMPLICIT(datetime2(7),[db].[dbo].[t].[a],0)=[@p]", "'2024-01-01'")]
+    [InlineData("CONVERT_IMPLICIT(nvarchar(20),[db].[dbo].[t].[a],0)=[@p]", null)]
+    [InlineData("CONVERT_IMPLICIT(nvarchar(20),[db].[dbo].[t].[a],0)=[@p] AND [db].[dbo].[t].[b]=CONVERT_IMPLICIT(int,[@q],0)", null)]
+    public void ConvertedColumn_ComparedAsANumberOrDate_WarnsAboutOtherSpellings(string predicate, string? spelling)
     {
         var finding = Finding(Scan(predicate), "Non-SARGable Predicate");
 
         Assert.NotNull(finding);
-        Assert.Equal(expected, finding.Message.Contains("'01'"));
+        AssertSpelling(spelling, finding.Message);
+
+        // The same conversion as the plan's own warning (rule 29).
+        var scan = Scan(null);
+        scan.Warnings.Add(new PlanWarning { WarningType = "Implicit Conversion", Message = "Seek Plan: " + predicate });
+        AssertSpelling(spelling, Finding(scan, "Implicit Conversion")!.Message);
+    }
+
+    [Theory]
+    [InlineData("convert_text_and_other_column_estimated", null)]
+    [InlineData("convert_text_to_date_estimated", "'2024-01-01'")]
+    public void ConvertedColumn_InACapturedPlan_WarnsAboutItsOwnConversion(string fixture, string? spelling) =>
+        AssertSpelling(spelling, Message(fixture, "Non-SARGable Predicate")!);
+
+    private static void AssertSpelling(string? expected, string message)
+    {
+        Assert.Equal(expected == "'01'", message.Contains("'01'"));
+        Assert.Equal(expected == "'2024-01-01'", message.Contains("'2024-01-01'"));
     }
 
     // ---- rule 24 ---------------------------------------------------------------------------------
@@ -98,6 +120,9 @@ public class RuleAdviceIssue1058Tests
     [InlineData("top_rare_match", "499,961")]
     [InlineData("top_no_match_estimated", "500,000")]
     [InlineData("top_twenty_of_fifty_estimated", "200,088")]
+    [InlineData("top_twenty_of_fifty_estimated_2025", "200,0")]
+    [InlineData("top_twenty_partitioned_estimated", "200,")]
+    [InlineData("top_twenty_partitioned_estimated_2025", "200,000")]
     public void Top_OverOrderedScanThatReadsFar_Warns(string fixture, string rowsRead) =>
         Assert.Contains(rowsRead, Message(fixture, TopScan));
 
@@ -109,6 +134,7 @@ public class RuleAdviceIssue1058Tests
 
     [Theory]
     [InlineData(500_000, 5, false)] // stops after 5 rows every time, however often it repeats
+    [InlineData(0, 5, false)]       // a table variable records 0 rows before compatibility level 150
     [InlineData(10, 10, true)]      // reads the whole small table every time
     public void Top_OnARepeatedOrderedScan_IsJudgedPerExecution(long tableRows, long readPerExecution, bool expected)
     {
@@ -126,7 +152,52 @@ public class RuleAdviceIssue1058Tests
         var top = new PlanNode { NodeId = 0, PhysicalOp = "Top", LogicalOp = "Top", Children = { scan } };
         scan.Parent = top;
 
-        Assert.Equal(expected, Finding(top, TopScan, statementMs: 100) != null);
+        var finding = Finding(top, TopScan, statementMs: 100);
+        Assert.Equal(expected, finding != null);
+        Assert.True(finding == null || finding.Message.Contains("in total"));
+    }
+
+    [Theory]
+    [InlineData("[db].[dbo].[t].[a]=(1)", "[a]")]
+    [InlineData("[@p]=[db].[dbo].[t].[a] as [x].[a] AND [db].[dbo].[t].[b] as [x].[b]=(2) AND [db].[dbo].[t].[c] as [x].[c]>(3)", "[a], [b]")]
+    [InlineData("[db].[dbo].[t].[a]>(1)", null)]
+    [InlineData("[db].[dbo].[t].[a]=(1) OR [db].[dbo].[t].[a]=(2)", null)]
+    [InlineData("([db].[dbo].[t].[a]=(1) OR [db].[dbo].[t].[b]=(2)) AND [db].[dbo].[t].[c]=N'x AND [y]=1'", "[c]")]
+    [InlineData("[db].[dbo].[t].[a]=[db].[dbo].[t].[b]", null)]
+    [InlineData("[db].[dbo].[t].[a]%(10)=(1)", null)]
+    [InlineData("[db].[dbo].[t].[a] like N'%x%'", null)]
+    [InlineData("datepart(year,[db].[dbo].[t].[d])=(2024)", null)]
+    public void Top_OverOrderedScan_NamesOnlyTheColumnsAnIndexCanSeekInOrder(string predicate, string? columns)
+    {
+        var message = TopOverScanMessage(predicate, ordered: true);
+
+        Assert.Equal(columns != null, message.Contains("An index on"));
+        if (columns != null)
+            Assert.Contains($"An index on {columns}, followed", message);
+    }
+
+    [Theory]
+    [InlineData("[db].[dbo].[t].[a]>(1)", true)]
+    [InlineData("[db].[dbo].[t].[a] like N'%x%'", false)]
+    public void Top_OverUnorderedScan_AsksForAnIndexOnlyWhenOneCanSeek(string predicate, bool expected) =>
+        Assert.Equal(expected, TopOverScanMessage(predicate, ordered: false).Contains("An index on"));
+
+    private static string TopOverScanMessage(string predicate, bool ordered)
+    {
+        var scan = Scan(predicate);
+        scan.ObjectAlias = predicate.Contains("[x].") ? "x" : null;
+        scan.Ordered = ordered;
+        scan.HasActualStats = scan.HasActualRowsRead = true;
+        scan.ActualExecutions = 1;
+        scan.ActualRows = 1;
+        scan.ActualRowsRead = 500_000;
+        scan.ActualElapsedMs = 100;
+        var top = new PlanNode { NodeId = 0, PhysicalOp = "Top", LogicalOp = "Top", Children = { scan } };
+        scan.Parent = top;
+
+        var finding = Finding(top, TopScan, statementMs: 100);
+        Assert.NotNull(finding);
+        return finding.Message;
     }
 
     // ---- rule 34 ---------------------------------------------------------------------------------
@@ -154,23 +225,56 @@ public class RuleAdviceIssue1058Tests
         Assert.DoesNotContain("full table", message);
     }
 
+    [Fact]
+    public void BareScan_OfATableVariableWithoutACardinality_SaysTheRowsItRead()
+    {
+        // SELECT TOP (10000) Id FROM @t, a million rows, at compatibility level 140.
+        var scan = Load("bare_top_table_variable").Batches.SelectMany(b => b.Statements).Last().RootNode!;
+        while (scan.Children.Count > 0)
+            scan = scan.Children[0];
+        Assert.True(scan is { HasTableCardinality: true, TableCardinality: 0, ActualRowsRead: >= 10_000 and < 1_000_000 });
+
+        var message = BareScanOf(tableRows: 0, rowsRead: 10_000);
+        Assert.Contains("10,000 rows", message);
+        Assert.DoesNotContain("full table", message);
+    }
+
+    [Theory]
+    [InlineData(20_000, "20,000 of")]
+    [InlineData(500_000, "reads the full table")]
+    public void BareScan_WithACappedCost_IsJudgedOnTheRowsItReturns(double estimateRows, string expected)
+    {
+        var scan = Scan(null);
+        scan.OutputColumns = "t.a";
+        scan.CostCapped = true;
+        scan.HasTableCardinality = true;
+        scan.TableCardinality = 500_000;
+        scan.EstimatedRowsRead = 500_000;
+        scan.EstimateRows = estimateRows;
+
+        Assert.Contains(expected, Finding(scan, BareScan)!.Message);
+    }
+
     [Theory]
     [InlineData(480_000, true)] // the cardinality is from compile time, and a little stale
     [InlineData(300_000, false)]
     public void BareScan_AllowsForAStaleCardinality(long rowsRead, bool full)
+        => Assert.Equal(full, BareScanOf(500_000, rowsRead).Contains("full table"));
+
+    private static string BareScanOf(double tableRows, long rowsRead)
     {
         var scan = Scan(null);
         scan.OutputColumns = "t.a";
         scan.HasActualStats = true;
         scan.HasActualRowsRead = true;
         scan.HasTableCardinality = true;
-        scan.TableCardinality = 500_000;
+        scan.TableCardinality = tableRows;
         scan.ActualExecutions = 1;
         scan.ActualRows = scan.ActualRowsRead = rowsRead;
         scan.ActualElapsedMs = 100;
         var finding = Finding(scan, BareScan, statementMs: 100);
 
         Assert.NotNull(finding);
-        Assert.Equal(full, finding.Message.Contains("full table"));
+        return finding.Message;
     }
 }

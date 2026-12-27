@@ -483,13 +483,19 @@ public static partial class PlanAnalyzer
         cfg.IsRuleDisabled(12) || (node.HasActualStats && node.ActualExecutions == 0)
             ? null : DetectNonSargablePredicate(node);
 
-    /* A text column read as a number matches every spelling of that number, so a text parameter can
-       return fewer rows. The plan does not carry the column's type, so the note says "if". */
-    private const string TextComparedAsNumberNote =
-        "If the column holds text, check its values first: '1' and '01' are the same number but not the same text.";
+    /* A text column read as a number or a date matches every spelling of it, so a text parameter can
+       return fewer rows. The plan does not carry the column's type, so the note says "if". Only a
+       conversion around the column counts, not one around a parameter beside it. */
+    private static string TextSpellingNote(string? expression, ScanIdentity? identity)
+    {
+        var conversions = ColumnConversions(expression ?? "", identity).OfType<string>().ToList();
+        if (conversions.Any(NumberTypeRegex.IsMatch))
+            return " If the column holds text, check its values first: '1' and '01' are the same number but not the same text.";
 
-    private static bool ConvertsToNumber(string? expression) =>
-        expression != null && ConvertImplicitToNumberRegex.IsMatch(expression);
+        return conversions.Any(DateTypeRegex.IsMatch)
+            ? " If the column holds text, check its values first: '20240101' and '2024-01-01' are the same date but not the same text."
+            : "";
+    }
 
     private static void Rule12_NonSargablePredicate(PlanNode node, PlanStatement stmt, AnalyzerConfig cfg)
     {
@@ -502,7 +508,7 @@ public static partial class PlanAnalyzer
             {
                 "Implicit conversion (CONVERT_IMPLICIT)" =>
                     "Implicit conversion (CONVERT_IMPLICIT) prevents an index seek. Match the parameter or variable data type to the column data type."
-                    + (ConvertsToNumber(node.Predicate) ? " " + TextComparedAsNumberNote : ""),
+                    + TextSpellingNote(node.Predicate, BuildScanIdentity(node)),
                 /* #811: "OR col IS NULL" returns every NULL row, so it matches the ISNULL predicate only
                    when the compared value is the replacement value. */
                 "ISNULL/COALESCE wrapping column" =>
@@ -510,9 +516,9 @@ public static partial class PlanAnalyzer
                 "Leading wildcard LIKE pattern" =>
                     "Leading wildcard LIKE prevents an index seek: SQL Server must scan every row. If substring search performance is critical, consider a full-text index or a trigram-based approach.",
                 "CASE expression in predicate" =>
-                    "CASE expression in a predicate prevents an index seek. Rewrite using separate WHERE clauses combined with OR, or split into multiple queries.",
+                    "CASE expression in a predicate prevents an index seek. Rewrite as separate conditions combined with OR. CASE takes only the first branch that a row meets, so each condition must also leave out the rows of the branches before it.",
                 _ when nonSargableReason.StartsWith("Function call") =>
-                    $"{nonSargableReason} prevents an index seek. Compare the bare column instead, with a predicate that returns the same rows: for \"YEAR(col) = 2024\" that is \"col >= '20240101' AND col < '20250101'\". Or create a computed column with the expression and index that. Moving the function to the other side is right only when it returns the same rows: \"ABS(col) = @val\" also finds negative values, and \"col = ABS(@val)\" does not.",
+                    $"{nonSargableReason} prevents an index seek. Compare the bare column instead, with a predicate that returns the same rows: for \"YEAR(col) = 2024\" on a date or datetime column that is \"col >= '20240101' AND col < '20250101'\". Or create a computed column with the expression and index that. Moving the function to the other side is right only when it returns the same rows: \"ABS(col) = @val\" also finds negative values, and \"col = ABS(@val)\" does not.",
                 _ =>
                     $"{nonSargableReason} prevents an index seek, forcing a scan."
             };
@@ -664,8 +670,8 @@ public static partial class PlanAnalyzer
     /// <summary>
     /// The share of a full scan that an estimated plan expects one execution to do, or null when the
     /// plan has no usable cost. A row goal lowers the scan's subtree cost to the part it expects to
-    /// read, and leaves EstimateIO, EstimateCPU and EstimatedRowsRead at the full scan. When the scan
-    /// repeats, its I/O is counted once, because later passes find the pages in memory.
+    /// read, and leaves EstimateIO and EstimateCPU at the full scan. When the scan repeats, its I/O is
+    /// counted once, because later passes find the pages in memory.
     /// </summary>
     private static double? EstimatedShareOfFullScan(PlanNode scan)
     {
@@ -674,6 +680,27 @@ public static partial class PlanAnalyzer
             ? null
             : Math.Min(1, scan.EstimatedTotalSubtreeCost / fullCost);
     }
+
+    // What the optimizer charges a rowstore scan for each row.
+    private const double ScanCpuCostPerRow = 0.0000011;
+
+    /// <summary>
+    /// The rows that an estimated plan expects one execution to read, given the <paramref name="share"/>
+    /// of a full scan. EstimatedRowsRead is the full scan on SQL Server 2022 and already carries the row
+    /// goal on 2025, so the share is taken of the table's cardinality. A partitioned scan can read less
+    /// than the table: there EstimateCPU, always the full scan, says which of the two the plan has.
+    /// </summary>
+    private static double EstimatedRowsReadPerExecution(PlanNode scan, double share)
+    {
+        if (HasKnownCardinality(scan) && !scan.Partitioned)
+            return scan.TableCardinality * share;
+
+        var carriesRowGoal = scan.EstimatedRowsRead * ScanCpuCostPerRow < scan.EstimateCPU * FullTableReadShare;
+        return carriesRowGoal ? scan.EstimatedRowsRead : scan.EstimatedRowsRead * share;
+    }
+
+    // A table variable before compatibility level 150 records 0, whatever it holds.
+    private static bool HasKnownCardinality(PlanNode node) => node.HasTableCardinality && node.TableCardinality > 0;
 
     /// <summary>
     /// What a scan with no predicate reads, as the words that follow the scan's name, and the rows it
@@ -696,20 +723,21 @@ public static partial class PlanAnalyzer
             verb = "is estimated to read";
             executions = RowEstimateHelper.GetEstimatedExecutions(node);
             var share = EstimatedShareOfFullScan(node);
-            if (share < FullTableReadShare)
+            if (share < FullTableReadShare
+                || (share == null && node.EstimateRows < node.EstimatedRowsRead * FullTableReadShare))
                 rows = node.EstimateRows; // no predicate, so every row read is returned
             else if (node.Partitioned && node.EstimatedRowsRead > 0)
                 rows = node.EstimatedRowsRead;
-            else if (node.HasTableCardinality && node.EstimatedRowsRead >= fullRows)
+            else if (HasKnownCardinality(node) && node.EstimatedRowsRead >= fullRows)
                 rows = node.TableCardinality;
             else
                 return ("reads the table with no predicate", null);
         }
 
-        if (node.HasTableCardinality && rows >= fullRows)
+        if (HasKnownCardinality(node) && rows >= fullRows)
             return ("reads the full table with no predicate", rows * executions);
 
-        var ofTable = node.HasTableCardinality
+        var ofTable = HasKnownCardinality(node)
             ? string.Create(CultureInfo.InvariantCulture, $" of the table's {node.TableCardinality:N0}")
             : "";
         var each = executions > 1 ? " per execution" : "";
@@ -1046,8 +1074,10 @@ public static partial class PlanAnalyzer
             if (!scan.HasActualRowsRead || !ScanPredicateIsWorthReporting(scan, stmt, out _))
                 return false;
 
-            readPerExecution = (double)scan.ActualRowsRead / Math.Max(1, RowEstimateHelper.GetActualExecutions(scan));
-            details = string.Create(CultureInfo.InvariantCulture, $" The scan has a residual predicate, and read {scan.ActualRowsRead:N0} rows to return {scan.ActualRows:N0}.");
+            var executions = Math.Max(1, RowEstimateHelper.GetActualExecutions(scan));
+            readPerExecution = (double)scan.ActualRowsRead / executions;
+            var inTotal = executions > 1 ? " in total" : "";
+            details = string.Create(CultureInfo.InvariantCulture, $" The scan has a residual predicate, and read {scan.ActualRowsRead:N0} rows{inTotal} to return {scan.ActualRows:N0}.");
         }
         else
         {
@@ -1055,7 +1085,7 @@ public static partial class PlanAnalyzer
                 return false;
 
             var executions = RowEstimateHelper.GetEstimatedExecutions(scan);
-            readPerExecution = scan.EstimatedRowsRead * share;
+            readPerExecution = EstimatedRowsReadPerExecution(scan, share);
             if (readPerExecution * executions < ScanRuleMinRows
                 || scan.EstimateRows > readPerExecution * ScanPredicateMaxSelectivity)
                 return false;
@@ -1065,7 +1095,25 @@ public static partial class PlanAnalyzer
         }
 
         return readPerExecution >= ScanRuleMinRows
-            || (scan.HasTableCardinality && readPerExecution >= scan.TableCardinality * TopScanMinTableShare);
+            || (HasKnownCardinality(scan) && readPerExecution >= scan.TableCardinality * TopScanMinTableShare);
+    }
+
+    /// <summary>
+    /// The index that a Top over a scan with a predicate asks for, or nothing when no index does what it says. An
+    /// index keeps the order only among rows that are equal on its leading columns, so a range gives none for an
+    /// ordered scan, and a predicate that cannot seek gives none at all.
+    /// </summary>
+    private static string TopScanIndexAdvice(PlanNode scan, bool ordered)
+    {
+        if (DetectNonSargablePredicate(scan) != null)
+            return "";
+        if (!ordered)
+            return " An index on the columns in that predicate could let SQL Server seek to the matching rows.";
+
+        var columns = EqualityColumns(scan);
+        return columns.Count == 0
+            ? ""
+            : $" An index on {string.Join(", ", columns)}, followed by the columns that order this scan, could let SQL Server seek to the rows with {(columns.Count == 1 ? "that value" : "those values")} and read them in order.";
     }
 
     // A Top that let its scan read less than this share of the table did stop it early.
@@ -1118,15 +1166,13 @@ public static partial class PlanAnalyzer
                         ? " The scan has a residual predicate, so it may read many rows before the Top is satisfied."
                         : "";
                     var advice = isTopNSort
-                        ? "An index on the ORDER BY columns could eliminate the scan and sort entirely."
-                        : topOverOrderedScan
-                        ? "An index on the columns in that predicate, followed by the columns that order this scan, could let SQL Server read only the matching rows, in order."
-                        : "An index on the columns in that predicate could let SQL Server seek to the matching rows.";
+                        ? " An index on the ORDER BY columns could eliminate the scan and sort entirely."
+                        : TopScanIndexAdvice(scanCandidate, topOverOrderedScan);
                     node.Warnings.Add(new PlanWarning
                     {
                         RuleNumber = 24,
                         WarningType = "Top Above Scan",
-                        Message = $"{topLabel} reads from {FormatNodeRef(scanCandidate)}.{innerNote}{predInfo} {advice}",
+                        Message = $"{topLabel} reads from {FormatNodeRef(scanCandidate)}.{innerNote}{predInfo}{advice}",
                         Severity = onInner ? PlanWarningSeverity.Critical : PlanWarningSeverity.Warning
                     });
                 }
@@ -1194,7 +1240,7 @@ public static partial class PlanAnalyzer
                 {
                     RuleNumber = 28,
                     WarningType = "NOT IN with Nullable Column",
-                    Message = string.Create(CultureInfo.InvariantCulture, $"Row Count Spool with {rewinds:N0} rewinds. This pattern occurs when NOT IN is used with a nullable column: SQL Server cannot use an efficient Anti Semi Join because it must check for NULL values on every outer row. NOT EXISTS, or WHERE column IS NOT NULL in the subquery, avoids that check but can change the result: when the subquery returns a NULL, NOT IN returns no rows, and both rewrites return the rows without a match. NOT EXISTS also returns rows whose own outer column is NULL. Check which result you want. If the subquery's column should never hold a NULL, making it NOT NULL also removes the check."),
+                    Message = string.Create(CultureInfo.InvariantCulture, $"Row Count Spool with {rewinds:N0} rewinds. This pattern occurs when NOT IN is used with a nullable column: SQL Server cannot use an efficient Anti Semi Join because it must check for NULL values on every outer row. NOT EXISTS avoids that check but can change the result: when the subquery returns a NULL, NOT IN returns no rows, and NOT EXISTS returns the rows without a match. It also returns rows whose own outer column is NULL. WHERE column IS NOT NULL in the subquery removes only the check on that column, and changes the result in the same way when the subquery returns a NULL. Check which result you want."),
                     Severity = rewinds > 1_000_000 ? PlanWarningSeverity.Critical : PlanWarningSeverity.Warning
                 });
             }
@@ -1212,7 +1258,7 @@ public static partial class PlanAnalyzer
                 if (w.WarningType == "Implicit Conversion" && w.Message.StartsWith("Seek Plan"))
                 {
                     w.Severity = PlanWarningSeverity.Critical;
-                    w.Message = $"Implicit conversion prevented an index seek, forcing a scan instead. Fix the data type mismatch: ensure the parameter or variable type matches the column type exactly. {(ConvertsToNumber(w.Message) ? TextComparedAsNumberNote + " " : "")}{w.Message}";
+                    w.Message = $"Implicit conversion prevented an index seek, forcing a scan instead. Fix the data type mismatch: ensure the parameter or variable type matches the column type exactly.{TextSpellingNote(w.Message, null)} {w.Message}";
                 }
             }
 

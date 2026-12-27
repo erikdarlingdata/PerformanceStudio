@@ -101,9 +101,18 @@ public static partial class PlanAnalyzer
         @"'(?:[^']|'')*'|\[(?:[^\]]|\]\])*\]|\s(AND|OR)\s",
         RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
-    // An implicit conversion to a number type.
-    private static readonly Regex ConvertImplicitToNumberRegex = new(
-        @"\bCONVERT_IMPLICIT\s*\(\s*(tinyint|smallint|int|bigint|decimal|numeric|smallmoney|money|real|float)\b",
+    // The target type that opens the arguments of a conversion.
+    private static readonly Regex NumberTypeRegex = new(
+        @"^\s*(tinyint|smallint|int|bigint|decimal|numeric|smallmoney|money|real|float)\b",
+        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+
+    private static readonly Regex DateTypeRegex = new(
+        @"^\s*(date|datetime|datetime2|smalldatetime|datetimeoffset)\b",
+        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+
+    // One side of a comparison that is a name and nothing else, with or without its alias.
+    private static readonly Regex BareNameRegex = new(
+        @"^(@[\w@#$]+\.)?\[([^\]]|\]\])*\](\.\[([^\]]|\]\])*\])*(\s+as\s+\[([^\]]|\]\])*\](\.\[([^\]]|\]\])*\])*)?$",
         RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
     // NOT IN with a subquery, not with a list of values.
