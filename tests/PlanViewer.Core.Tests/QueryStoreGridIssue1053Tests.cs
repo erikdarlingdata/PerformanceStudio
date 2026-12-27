@@ -424,7 +424,8 @@ public class QueryStoreGridIssue1053Tests
     private static WaitCategoryTotal Total(string category, double ratio) =>
         new() { WaitCategoryDesc = category, WaitRatio = ratio };
 
-    private static List<WaitCategoryTotal> Bar(string category) => [Total(category, 1)];
+    private static List<WaitCategoryTotal> Bar(string category) =>
+        [new() { WaitCategoryDesc = category, WaitSeconds = 1 }];
 
     /// <summary>One bucket, the categories from the longest wait to the shortest.</summary>
     private static List<WaitCategoryTimeSlice> Ribbon(params string[] categories) => categories

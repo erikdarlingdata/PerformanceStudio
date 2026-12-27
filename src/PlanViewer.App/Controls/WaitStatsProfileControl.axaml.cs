@@ -93,9 +93,10 @@ public partial class WaitStatsProfileControl : UserControl
         GlobalBar.SetProfile(profile);
     }
 
-    public void SetRibbonData(List<WaitCategoryTimeSlice> data)
+    public void SetRibbonData(List<WaitCategoryTimeSlice> data,
+        IReadOnlyList<(DateTime Start, TimeSpan Length)>? buckets = null, (DateTime Start, DateTime End)? covered = null)
     {
-        GlobalRibbon.SetData(data);
+        GlobalRibbon.SetData(data, buckets, covered);
     }
 
     /// <summary>Redraws the ribbon with the data it has, after the time display mode changes.</summary>
