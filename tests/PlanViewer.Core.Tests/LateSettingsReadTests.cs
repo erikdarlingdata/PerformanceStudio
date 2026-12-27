@@ -70,6 +70,7 @@ public class LateSettingsReadTests
             window.Show();
             Dispatcher.UIThread.RunJobs();
             ColorBox(window, 1).Text = "#ABCDEF";
+            Dispatcher.UIThread.RunJobs(); // TextChanged is raised later
             Show(window, 2);
             Indentation(window).CurrentValue = "2";
             Dispatcher.UIThread.RunJobs();
@@ -80,7 +81,7 @@ public class LateSettingsReadTests
                 AppSettingsService.Load(); // as the main window's retry does
                 Dispatcher.UIThread.RunJobs();
                 Assert.Equal("2", Indentation(window).CurrentValue);
-                Assert.True(Rows(window).Single(r => r.PropertyInfo.Name == "IncludeSemicolons").BoolValue);
+                Assert.Equal("Lowercase", Rows(window).Single(r => r.PropertyInfo.Name == "KeywordCasing").CurrentValue);
                 Show(window, 0);
                 Assert.Equal("#ABCDEF", ColorBox(window, 1).Text);
                 Assert.Equal("#123456", ColorBox(window, 2).Text);
