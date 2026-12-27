@@ -167,6 +167,9 @@ public class RuleAdviceIssue1058Tests
     [InlineData("[db].[dbo].[t].[a]%(10)=(1)", null)]
     [InlineData("[db].[dbo].[t].[a] like N'%x%'", null)]
     [InlineData("datepart(year,[db].[dbo].[t].[d])=(2024)", null)]
+    [InlineData("[db].[dbo].[t].[a] IS NULL", "[a]")]
+    [InlineData("abs([db].[dbo].[t].[a])=(1) AND [db].[dbo].[t].[b]=(2)", "[b]")]
+    [InlineData("CASE WHEN [db].[dbo].[t].[a]=(1) AND [db].[dbo].[t].[b]=(2) AND [db].[dbo].[t].[c]=(3) THEN (1) ELSE (0) END=(1)", null)]
     public void Top_OverOrderedScan_NamesOnlyTheColumnsAnIndexCanSeekInOrder(string predicate, string? columns)
     {
         var message = TopOverScanMessage(predicate, ordered: true);
@@ -178,13 +181,72 @@ public class RuleAdviceIssue1058Tests
 
     [Theory]
     [InlineData("[db].[dbo].[t].[a]>(1)", true)]
+    [InlineData("[db].[dbo].[t].[a]>=(1) AND [db].[dbo].[t].[a]<=(9)", true)]
+    [InlineData("[db].[dbo].[t].[a] like N'a%'", true)]
+    [InlineData("[db].[dbo].[t].[a] like [@p]", true)]
+    [InlineData("[db].[dbo].[t].[a] IS NULL", true)]
+    [InlineData("[db].[dbo].[t].[a]=(1) OR [db].[dbo].[t].[a]=(2)", true)] // IN (1, 2)
+    [InlineData("([db].[dbo].[t].[a]=(1) OR [db].[dbo].[t].[b]=(2)) AND [db].[dbo].[t].[c]>(3)", true)]
+    [InlineData("[db].[dbo].[t].[a]=[@p] OR [@p] IS NULL", false)]
+    [InlineData("[db].[dbo].[t].[a]=(1) OR [db].[dbo].[t].[b]=(2)", false)]
+    [InlineData("[db].[dbo].[t].[a]=(1) AND [db].[dbo].[t].[c]=(3) OR [db].[dbo].[t].[b]=(2)", false)]
+    [InlineData("[db].[dbo].[t].[a]%(10)=(1)", false)]
+    [InlineData("[db].[dbo].[t].[a]=[db].[dbo].[t].[b]", false)]
     [InlineData("[db].[dbo].[t].[a] like N'%x%'", false)]
+    [InlineData("[db].[dbo].[t].[a] like N'_x%'", false)]
     public void Top_OverUnorderedScan_AsksForAnIndexOnlyWhenOneCanSeek(string predicate, bool expected) =>
         Assert.Equal(expected, TopOverScanMessage(predicate, ordered: false).Contains("An index on"));
 
-    private static string TopOverScanMessage(string predicate, bool ordered)
+    [Theory]
+    [InlineData("[db].[dbo].[t].[a]>(1)", true)]
+    [InlineData("abs([db].[dbo].[t].[a])=(1)", false)]
+    [InlineData("CONVERT_IMPLICIT(int,[db].[dbo].[t].[a],0)=[@p]", false)]
+    [InlineData("isnull([db].[dbo].[t].[a],(0))=(1)", false)]
+    [InlineData("CASE WHEN [db].[dbo].[t].[a]=(1) AND [db].[dbo].[t].[b]=(2) AND [db].[dbo].[t].[c]=(3) THEN (1) ELSE (0) END=(1)", false)]
+    [InlineData("[db].[dbo].[t].[a] like N'%x%'", false)]
+    public void Top_OverColumnstoreScan_AsksForAnIndexOnlyWhenOneCanSeek(string predicate, bool expected) =>
+        Assert.Equal(expected, TopOverScanMessage(predicate, ordered: false, columnstore: true).Contains("An index on"));
+
+    [Fact]
+    public void Top_OverAScanWithALongOrList_IsReadInOnePass()
+    {
+        var list = string.Join(" OR ", Enumerable.Range(0, 200_000).Select(i => $"[db].[dbo].[t].[a]=({i})"));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
+        var message = TopOverScanMessage($"({list}) AND [db].[dbo].[t].[b]=(1)", ordered: true);
+
+        Assert.Contains("An index on [b], followed", message);
+        Assert.True(clock.Elapsed.TotalSeconds < 20, $"took {clock.Elapsed.TotalSeconds:F1} s");
+    }
+
+    [Theory]
+    [InlineData(1_000, null)] // the whole index is under the rows floor, whatever the table holds
+    [InlineData(50_000, "about 50,000 rows")]
+    public void Top_OverAFilteredIndex_IsJudgedOnTheRowsOfTheIndex(double indexRows, string? rowsRead)
+    {
+        var scan = Scan("[db].[dbo].[t].[Code]=(7)");
+        scan.PhysicalOp = scan.LogicalOp = "Index Scan";
+        scan.Ordered = scan.FilteredIndex = scan.HasTableCardinality = true;
+        scan.TableCardinality = 10_000_000;
+        scan.EstimatedRowsRead = indexRows;
+        scan.EstimateRows = 1;
+        scan.EstimateIO = indexRows / 200 * 0.00074;
+        scan.EstimateCPU = 0.0001581 + indexRows * 0.0000011;
+        scan.EstimatedTotalSubtreeCost = scan.EstimateIO + scan.EstimateCPU;
+        var top = new PlanNode { NodeId = 0, PhysicalOp = "Top", LogicalOp = "Top", Children = { scan } };
+        scan.Parent = top;
+
+        var finding = Finding(top, TopScan);
+        Assert.Equal(rowsRead != null, finding != null);
+        if (rowsRead != null)
+            Assert.Contains(rowsRead, finding!.Message);
+    }
+
+    private static string TopOverScanMessage(string predicate, bool ordered, bool columnstore = false)
     {
         var scan = Scan(predicate);
+        if (columnstore)
+            scan.StorageType = "ColumnStore";
         scan.ObjectAlias = predicate.Contains("[x].") ? "x" : null;
         scan.Ordered = ordered;
         scan.HasActualStats = scan.HasActualRowsRead = true;
@@ -253,6 +315,24 @@ public class RuleAdviceIssue1058Tests
         scan.EstimateRows = estimateRows;
 
         Assert.Contains(expected, Finding(scan, BareScan)!.Message);
+    }
+
+    [Theory]
+    [InlineData(20_000, "20,000 of")]
+    [InlineData(100, null)]
+    public void BareScan_WithACappedCostAndARowGoalInItsRowsRead_IsAPartialRead(double rows, string? expected)
+    {
+        // SQL Server 2025 writes the row goal into EstimatedRowsRead.
+        var scan = Scan(null);
+        scan.OutputColumns = "t.a";
+        scan.CostCapped = scan.HasTableCardinality = true;
+        scan.TableCardinality = 500_000;
+        scan.EstimateRows = scan.EstimatedRowsRead = rows;
+
+        var finding = Finding(scan, BareScan);
+        Assert.Equal(expected != null, finding != null);
+        if (expected != null)
+            Assert.Contains(expected, finding!.Message);
     }
 
     [Theory]

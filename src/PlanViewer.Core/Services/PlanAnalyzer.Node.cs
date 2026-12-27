@@ -687,12 +687,12 @@ public static partial class PlanAnalyzer
     /// <summary>
     /// The rows that an estimated plan expects one execution to read, given the <paramref name="share"/>
     /// of a full scan. EstimatedRowsRead is the full scan on SQL Server 2022 and already carries the row
-    /// goal on 2025, so the share is taken of the table's cardinality. A partitioned scan can read less
-    /// than the table: there EstimateCPU, always the full scan, says which of the two the plan has.
+    /// goal on 2025, so the share is taken of the table's cardinality. A scan of partitions or of a filtered
+    /// index can read less than the table: there EstimateCPU, always the full scan, says which of the two the plan has.
     /// </summary>
     private static double EstimatedRowsReadPerExecution(PlanNode scan, double share)
     {
-        if (HasKnownCardinality(scan) && !scan.Partitioned)
+        if (HasKnownCardinality(scan) && !scan.Partitioned && !scan.FilteredIndex)
             return scan.TableCardinality * share;
 
         var carriesRowGoal = scan.EstimatedRowsRead * ScanCpuCostPerRow < scan.EstimateCPU * FullTableReadShare;
@@ -723,8 +723,10 @@ public static partial class PlanAnalyzer
             verb = "is estimated to read";
             executions = RowEstimateHelper.GetEstimatedExecutions(node);
             var share = EstimatedShareOfFullScan(node);
+            // EstimatedRowsRead can carry the row goal, so the cardinality comes first.
+            var fullScanRows = HasKnownCardinality(node) && !node.Partitioned ? node.TableCardinality : node.EstimatedRowsRead;
             if (share < FullTableReadShare
-                || (share == null && node.EstimateRows < node.EstimatedRowsRead * FullTableReadShare))
+                || (share == null && node.EstimateRows < fullScanRows * FullTableReadShare))
                 rows = node.EstimateRows; // no predicate, so every row read is returned
             else if (node.Partitioned && node.EstimatedRowsRead > 0)
                 rows = node.EstimatedRowsRead;
@@ -1103,16 +1105,17 @@ public static partial class PlanAnalyzer
     /// <summary>
     /// The index that a Top over a scan with a predicate asks for, or nothing when no index does what it says. An
     /// index keeps the order only among rows that are equal on its leading columns, so a range gives none for an
-    /// ordered scan, and a predicate that cannot seek gives none at all.
+    /// ordered scan, and a predicate with no column to seek on gives none at all.
     /// </summary>
     private static string TopScanIndexAdvice(PlanNode scan, bool ordered)
     {
-        if (DetectNonSargablePredicate(scan) != null)
-            return "";
+        var seekable = SeekableColumns(scan);
         if (!ordered)
-            return " An index on the columns in that predicate could let SQL Server seek to the matching rows.";
+            return seekable.Count == 0
+                ? ""
+                : " An index on the columns in that predicate could let SQL Server seek to the matching rows.";
 
-        var columns = EqualityColumns(scan);
+        var columns = seekable.Where(c => c.OneValue).Select(c => c.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         return columns.Count == 0
             ? ""
             : $" An index on {string.Join(", ", columns)}, followed by the columns that order this scan, could let SQL Server seek to the rows with {(columns.Count == 1 ? "that value" : "those values")} and read them in order.";

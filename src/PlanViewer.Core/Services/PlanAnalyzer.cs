@@ -101,6 +101,21 @@ public static partial class PlanAnalyzer
         @"'(?:[^']|'')*'|\[(?:[^\]]|\]\])*\]|\s(AND|OR)\s",
         RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
+    /* What nests and what joins the conditions of a predicate. Only for text with its literals and
+       names masked. */
+    private static readonly Regex PredicateStructureRegex = new(
+        @"(?<open>\(|\bCASE\b)|(?<close>\)|\bEND\b)|\sAND\s|(?<or>\sOR\s)",
+        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+
+    private static readonly Regex NullTestRegex = new(
+        @"\sIS\s+(?<not>NOT\s+)?NULL\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+
+    // A LIKE pattern whose first character is the wildcard _ or a [set].
+    private static readonly Regex WildcardFirstRegex = new(
+        @"^[\s(]*N?'[_\[]",
+        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+
     // The target type that opens the arguments of a conversion.
     private static readonly Regex NumberTypeRegex = new(
         @"^\s*(tinyint|smallint|int|bigint|decimal|numeric|smallmoney|money|real|float)\b",

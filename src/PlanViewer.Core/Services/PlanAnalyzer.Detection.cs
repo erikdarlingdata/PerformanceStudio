@@ -519,48 +519,114 @@ public static partial class PlanAnalyzer
     }
 
     /// <summary>
-    /// The scan's own columns that its predicate compares with <c>=</c> and requires: a comparison under an OR, or one
-    /// with an expression around the column, gives none. The names keep their brackets.
+    /// The scan's own columns that an index could seek on for this predicate, and whether the predicate requires one
+    /// value of the column. Each is compared bare, with nothing of the scan on the other side, in a condition that every
+    /// row must meet. An OR counts when all its branches compare the same column. The names keep their brackets.
     /// </summary>
-    private static List<string> EqualityColumns(PlanNode scan)
+    private static List<(string Name, bool OneValue)> SeekableColumns(PlanNode scan)
     {
         var predicate = scan.Predicate ?? "";
         var code = MaskQuotedText(predicate);
         var identity = BuildScanIdentity(scan);
-        var columns = new List<string>();
-        var start = 0;
-        foreach (Match match in LogicalOperatorRegex.Matches(predicate))
+        var columns = new List<(string Name, bool OneValue)>();
+
+        var (conditions, _, isOr) = Split(0, code.Length);
+        if (isOr)
+            conditions = [(0, code.Length)];
+        foreach (var (from, to) in conditions)
         {
-            if (!match.Groups[1].Success || Depth(code, match.Index) > 0)
+            var inside = Unwrap(from, to);
+            var (branches, hasAnd, _) = Split(inside.From, inside.To);
+            if (hasAnd)
                 continue;
-            if (match.Groups[1].Value.Equals("OR", StringComparison.OrdinalIgnoreCase))
-                return [];
-            Add(start, match.Index);
-            start = match.Index + match.Length;
+
+            var compared = branches.Select(branch => ComparedColumn(branch.From, branch.To)).ToList();
+            if (compared[0] is { } first
+                && compared.All(c => string.Equals(c?.Name, first.Name, StringComparison.OrdinalIgnoreCase)))
+                columns.Add((first.Name, first.OneValue && compared.Count == 1));
         }
 
-        Add(start, predicate.Length);
         return columns;
 
-        void Add(int from, int to)
+        // The parts between the ANDs and ORs that are outside every parenthesis and CASE.
+        (List<(int From, int To)> Parts, bool HasAnd, bool HasOr) Split(int from, int to)
         {
-            var operators = ComparisonOperatorRegex.Matches(code[from..to]);
-            if (operators.Count != 1 || operators[0].Groups[1].Value != "=" || Depth(code[from..to], operators[0].Index) != 0)
-                return;
+            var parts = new List<(int From, int To)>();
+            var depth = 0;
+            var start = from;
+            var hasAnd = false;
+            var hasOr = false;
+            foreach (Match token in PredicateStructureRegex.Matches(code[from..to]))
+            {
+                if (token.Groups["open"].Success)
+                    depth++;
+                else if (token.Groups["close"].Success)
+                    depth--;
+                else if (depth == 0)
+                {
+                    if (token.Groups["or"].Success)
+                        hasOr = true;
+                    else
+                        hasAnd = true;
+                    parts.Add((start, from + token.Index));
+                    start = from + token.Index + token.Length;
+                }
+            }
 
-            var at = from + operators[0].Index;
-            string[] sides = [predicate[from..at].Trim(), predicate[(at + 1)..to].Trim()];
-            var own = sides.Where(side => IsColumnReference(side, identity)).ToList();
-            if (own.Count != 1 || !BareNameRegex.IsMatch(own[0]))
-                return;
-
-            var name = NamePartRegex.Matches(own[0])[^1].Value;
-            if (!columns.Contains(name, StringComparer.OrdinalIgnoreCase))
-                columns.Add(name);
+            parts.Add((start, to));
+            return (parts, hasAnd, hasOr);
         }
 
-        static int Depth(string text, int index) =>
-            text.AsSpan(0, index).Count('(') - text.AsSpan(0, index).Count(')');
+        // Without the parentheses around the whole condition.
+        (int From, int To) Unwrap(int from, int to)
+        {
+            while (from < to && char.IsWhiteSpace(code[from]))
+                from++;
+            while (to > from && char.IsWhiteSpace(code[to - 1]))
+                to--;
+            return from < to && code[from] == '(' && ClosingParenthesis(code, from) == to - 1 ? (from + 1, to - 1) : (from, to);
+        }
+
+        (string Name, bool OneValue)? ComparedColumn(int from, int to)
+        {
+            var text = predicate[from..to];
+            var nullTest = NullTestRegex.Match(code[from..to]);
+            if (nullTest.Success)
+            {
+                var tested = OwnColumn(text[..nullTest.Index]);
+                return tested == null ? null : (tested, !nullTest.Groups["not"].Success);
+            }
+
+            var operators = ComparisonOperatorRegex.Matches(code[from..to]);
+            if (operators.Count != 1)
+                return null;
+
+            var left = text[..operators[0].Index];
+            var right = text[(operators[0].Index + operators[0].Length)..];
+            if (IsColumnReference(left, identity) == IsColumnReference(right, identity))
+                return null;
+
+            if (operators[0].Groups[2].Success)
+            {
+                var matched = OwnColumn(left);
+                return matched == null || LeadingWildcardLikeRegex.IsMatch(text) || WildcardFirstRegex.IsMatch(right)
+                    ? null
+                    : (matched, false);
+            }
+
+            var sign = operators[0].Groups[1].Value;
+            var column = OwnColumn(left) ?? OwnColumn(right);
+            return column == null || sign is not ("=" or "<" or ">" or "<=" or ">=") ? null : (column, sign == "=");
+        }
+
+        // The column when the text is one of the scan's columns and nothing else.
+        string? OwnColumn(string text)
+        {
+            text = text.Trim();
+            return BareNameRegex.IsMatch(text) && IsColumnReference(text, identity)
+                ? NamePartRegex.Matches(text)[^1].Value
+                : null;
+        }
     }
 
     /// <summary>
