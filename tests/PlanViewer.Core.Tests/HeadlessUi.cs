@@ -218,12 +218,33 @@ internal static class HeadlessUi
                 || typeof(IPen).IsAssignableFrom(field.FieldType));
 
     /// <summary>
+    /// Deletes the scratch buffers and pasted plans an earlier test left behind. A new window opens
+    /// the ones no list names (#1048), so they would be extra tabs in this test.
+    /// </summary>
+    private static void DeleteKeptContent()
+    {
+        PastedPlanStore.Flush();
+        foreach (var folder in new[] { "scratch", "pasted" }.Select(f => Path.Combine(SettingsRedirectRoot, f)))
+        {
+            if (!Directory.Exists(folder))
+                continue;
+
+            foreach (var file in Directory.GetFiles(folder))
+                File.Delete(file);
+        }
+    }
+
+    /// <summary>
     /// Runs <paramref name="body"/> on the Avalonia UI thread and rethrows anything it threw, so an
     /// assertion failure inside surfaces as a test failure rather than a swallowed task.
     /// </summary>
     internal static void Run(Action body)
     {
-        var failure = Dispatch(body);
+        var failure = Dispatch(() =>
+        {
+            DeleteKeptContent();
+            body();
+        });
         var sessionBroken = Dispatch(EnsureSessionSurvived);
 
         /* The body's own failure wins. A test that both failed its assertion and left the session

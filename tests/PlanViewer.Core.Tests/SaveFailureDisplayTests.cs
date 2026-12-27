@@ -133,11 +133,9 @@ public class SaveFailureDisplayTests
 
         try
         {
-            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
-                AppSettingsService.Load(); // unreadable: blocks saves for the rest of the process
-
             HeadlessUi.Run(() =>
             {
+                using var held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
                 var window = new SettingsWindow(new AppSettings());
                 window.Show();
                 Dispatcher.UIThread.RunJobs();
@@ -160,14 +158,20 @@ public class SaveFailureDisplayTests
                 Assert.True(window.IsVisible, "the window must stay open when nothing was saved");
                 Assert.True(IsDirty(window), "a skipped save has not saved anything");
 
-                CloseWithoutPrompting(window);
+                // Once the file can be read, the same button saves, and the user's values stay (#1048).
+                held.Dispose();
+                Assert.Equal(original, File.ReadAllText(path));
+                window.FindControl<Button>("SaveButton")!
+                      .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+                Assert.False(window.IsVisible);
+                AppSettingsService.Invalidate();
+                Assert.Equal(12, AppSettingsService.Load().QueryStoreSlicerDays);
             });
-
-            Assert.Equal(original, File.ReadAllText(path));
         }
         finally
         {
-            // The block lasts for the process on purpose; the tests after this one need it gone.
+            // A failed test leaves the block set, and the tests after this one need it gone.
             AppSettingsService.RedirectStorageForTestHost(HeadlessUi.SettingsRedirectRoot);
         }
     }
