@@ -9,6 +9,7 @@ using Avalonia.Threading;
 using PlanViewer.App;
 using PlanViewer.App.Helpers;
 using PlanViewer.App.Mcp;
+using PlanViewer.Core.Models;
 using PlanViewer.Core.Output;
 using PlanViewer.Core.Services;
 
