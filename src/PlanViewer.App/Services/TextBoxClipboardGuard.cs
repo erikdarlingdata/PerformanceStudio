@@ -84,7 +84,8 @@ internal static class TextBoxClipboardGuard
     }
 
     /* A busy clipboard can keep either of these waiting for a while, and the box stays live. Both
-       change it only when its text and selection are still the ones the command was given on. */
+       change it only when its text and selection are still the ones the command was given on. A paste
+       at a caret overwrites nothing, so it goes in wherever the caret is by then. */
 
     private static (string? Text, int Start, int End) StateOf(TextBox textBox) =>
         (textBox.Text, textBox.SelectionStart, textBox.SelectionEnd);
@@ -102,7 +103,8 @@ internal static class TextBoxClipboardGuard
     {
         var before = StateOf(textBox);
         var text = await read(textBox);
-        if (string.IsNullOrEmpty(text) || StateOf(textBox) != before)
+        var atCaret = before.Start == before.End && textBox.SelectionStart == textBox.SelectionEnd;
+        if (string.IsNullOrEmpty(text) || (!atCaret && StateOf(textBox) != before))
             return;
 
         if (!textBox.AcceptsReturn)

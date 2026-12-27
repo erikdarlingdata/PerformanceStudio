@@ -364,20 +364,20 @@ public class ParameterResult
     public string CompiledText => CompiledValue ?? (OptimizeForUnknown ? "UNKNOWN" : "?");
 
     /// <summary>
-    /// Both values when the plan has both and they differ, otherwise the one it has. A local variable
-    /// has no compiled value, so an actual plan shows its runtime value. With neither it is "UNKNOWN" when
-    /// an OPTIMIZE FOR hint says so, else "?".
+    /// The one value when the plan was compiled and run with it, or has only the compiled one. Otherwise
+    /// each value with its name: a local variable has only a runtime value, and a parameter that an
+    /// OPTIMIZE FOR hint gives UNKNOWN was compiled for that. "?" when the plan says nothing.
     /// </summary>
     [JsonIgnore]
     public string ValueText
     {
         get
         {
-            var compiled = string.IsNullOrEmpty(CompiledValue) ? null : CompiledValue;
+            var compiled = !string.IsNullOrEmpty(CompiledValue) ? CompiledValue : OptimizeForUnknown ? "UNKNOWN" : null;
             var runtime = string.IsNullOrEmpty(RuntimeValue) ? null : RuntimeValue;
-            if (compiled != null && runtime != null && compiled != runtime)
-                return $"compiled {compiled}, runtime {runtime}";
-            return compiled ?? runtime ?? CompiledText;
+            if (runtime == null || runtime == compiled)
+                return compiled ?? "?";
+            return compiled == null ? $"runtime {runtime}" : $"compiled {compiled}, runtime {runtime}";
         }
     }
 }

@@ -879,6 +879,8 @@ public partial class PlanViewerControl : UserControl
         _queryText = queryText;
         LastLoadError = null;
         RunMessageBanner.IsVisible = false;
+        // Before the plan is read: one that turns out empty has replaced the old one as well.
+        PlanLoaded?.Invoke();
 
         // Query text stored for copy/repro but no longer shown in a
         // separate expander — it's already visible in the Statements grid.
@@ -893,7 +895,6 @@ public partial class PlanViewerControl : UserControl
         }
 
         _currentPlan = ShowPlanParser.Parse(planXml);
-        PlanLoaded?.Invoke();
 
         // ShowPlanParser never throws; it records failures in ParseError and returns an
         // empty plan. Surface that instead of rendering a blank "No Plan Loaded" panel.

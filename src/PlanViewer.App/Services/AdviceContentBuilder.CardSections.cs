@@ -364,7 +364,7 @@ internal static partial class AdviceContentBuilder
             tb.Inlines.Add(new Run(" " + p.DataType) { Foreground = QuietTextBrush });
             tb.Inlines.Add(new Run(" = " + p.ValueText) { Foreground = CodeBrush });
             if (p.SniffingIssue)
-                tb.Inlines.Add(new Run("  runtime value differs") { Foreground = CriticalBrush, FontWeight = FontWeight.SemiBold });
+                tb.Inlines.Add(new Run("  possible sniffing") { Foreground = CriticalBrush, FontWeight = FontWeight.SemiBold });
             body.Children.Add(tb);
         }
     }

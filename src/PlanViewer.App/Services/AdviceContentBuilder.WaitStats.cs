@@ -151,6 +151,37 @@ internal static partial class AdviceContentBuilder
         return large.OrderByDescending(c => c.Ms).Select(c => c.Word).ToList();
     }
 
+    /// <summary>
+    /// The least percentage of the run that the waits must be to be named as its cause: below it,
+    /// a query with no waits at all would hardly be faster.
+    /// </summary>
+    private const int MinWaitPercentOfRun = 10;
+
+    /// <summary>
+    /// The line that names the large waits, or null when there is none or the run hardly waited. Each
+    /// thread of a parallel plan adds its own waits, so the run is elapsed time times DOP. A plan
+    /// with no run time cannot say whether the waits were the cause, so there they are only the largest.
+    /// </summary>
+    private static string? WaitHeadline(StatementResult stmt)
+    {
+        var totalMs = stmt.WaitStats.Sum(w => w.WaitTimeMs);
+        if (totalMs <= 0)
+            return null;
+
+        var causes = WaitCauses(stmt.WaitStats, totalMs);
+        if (causes.Count == 0)
+            return null;
+
+        var names = string.Join(" + ", causes);
+        var runMs = (double)(stmt.QueryTime?.ElapsedTimeMs ?? 0) * Math.Max(1, stmt.DegreeOfParallelism);
+        if (runMs <= 0)
+            return $"Largest wait{(causes.Count == 1 ? "" : "s")}: {names} ({totalMs:N0}ms total wait time)";
+
+        return totalMs * 100.0 / runMs >= MinWaitPercentOfRun
+            ? $"{names} bound ({totalMs:N0}ms total wait time)"
+            : null;
+    }
+
     private const string DataIo = "I/O";
     private const string LogIo = "log I/O";
 
@@ -187,16 +218,8 @@ internal static partial class AdviceContentBuilder
         }
 
         // Wait profile classification
-        if (stmt.WaitStats.Count > 0)
-        {
-            var totalMs = stmt.WaitStats.Sum(w => w.WaitTimeMs);
-            if (totalMs > 0)
-            {
-                var causes = WaitCauses(stmt.WaitStats, totalMs);
-                if (causes.Count > 0)
-                    items.Add(($"{string.Join(" + ", causes)} bound ({totalMs:N0}ms total wait time)", InfoBrush));
-            }
-        }
+        if (WaitHeadline(stmt) is { } waitHeadline)
+            items.Add((waitHeadline, InfoBrush));
 
         if (items.Count == 0)
             return null;
