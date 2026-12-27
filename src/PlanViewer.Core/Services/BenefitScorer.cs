@@ -9,7 +9,8 @@ namespace PlanViewer.Core.Services;
 /// <summary>
 /// Second-pass analysis that calculates MaxBenefitPercent for each PlanWarning.
 /// Runs after PlanAnalyzer.Analyze() — the analyzer creates findings, the scorer quantifies them.
-/// Benefit = maximum % of elapsed time that could be saved by addressing the finding.
+/// Benefit = maximum % of the time the user waited (<see cref="WaitedMs"/>) that could be saved by
+/// addressing the finding.
 /// </summary>
 public static class BenefitScorer
 {
@@ -127,14 +128,30 @@ public static class BenefitScorer
     private static bool IsStatementStartWait(string waitType) =>
         waitType.StartsWith("RESOURCE_SEMAPHORE", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>The share of the time the user waited, wait and run together, that a wait before the
-    /// run took.</summary>
-    private static double WaitedBeforeStartPercent(long waitMs, long elapsedMs) =>
-        (double)waitMs / (elapsedMs + waitMs) * 100;
+    /// <summary>
+    /// The time the user waited for a statement: its elapsed time plus its memory grant wait, which
+    /// elapsed leaves out. Every benefit percent is a share of it. The RESOURCE_SEMAPHORE wait stands in
+    /// when the plan has no grant figure. 0 when the plan has no run time.
+    /// </summary>
+    internal static long WaitedMs(PlanStatement stmt) =>
+        stmt.QueryTimeStats is { } time ? time.ElapsedTimeMs + GrantWaitMs(stmt) : 0;
+
+    private static long GrantWaitMs(PlanStatement stmt) =>
+        stmt.MemoryGrant?.GrantWaitTimeMs is > 0 and var grantWaitMs
+            ? grantWaitMs
+            : stmt.WaitStats.Where(w => IsGrantWait(w.WaitType)).Sum(w => w.WaitTimeMs);
+
+    private static bool IsGrantWait(string waitType) =>
+        waitType.Equals("RESOURCE_SEMAPHORE", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The share a compile, or a wait to compile, took of itself and the time waited after it.
+    /// <see cref="WaitedMs"/> holds neither.</summary>
+    private static double CompilePercent(long compileMs, long waitedMs) =>
+        (double)compileMs / (waitedMs + compileMs) * 100;
 
     private static void ScoreStatementWarnings(PlanStatement stmt)
     {
-        var elapsedMs = stmt.QueryTimeStats?.ElapsedTimeMs ?? 0;
+        var waitedMs = WaitedMs(stmt);
 
         foreach (var warning in stmt.PlanWarnings)
         {
@@ -144,13 +161,13 @@ public static class BenefitScorer
                     // Per Joe's formula: (cpu * (DOP - 1) / DOP) / elapsed * 100
                     // Assumes DOP 4 when the plan doesn't tell us. No benefit when cost < 1
                     // (trivial plans don't gain from parallelism).
-                    if (elapsedMs > 0 && stmt.QueryTimeStats != null && stmt.StatementSubTreeCost >= 1.0)
+                    if (waitedMs > 0 && stmt.QueryTimeStats != null && stmt.StatementSubTreeCost >= 1.0)
                     {
                         var cpu = stmt.QueryTimeStats.CpuTimeMs;
                         var potentialDop = 4;
                         if (cpu > 0)
                         {
-                            var benefit = ((double)cpu * (potentialDop - 1) / potentialDop) / elapsedMs * 100;
+                            var benefit = ((double)cpu * (potentialDop - 1) / potentialDop) / waitedMs * 100;
                             warning.MaxBenefitPercent = Math.Round(Math.Min(100, benefit), 1);
                         }
                     }
@@ -159,33 +176,27 @@ public static class BenefitScorer
                 case "Memory Grant Wait": // Rule 9
                     // The plan's QueryTimeStats ElapsedTime does NOT include the memory grant wait:
                     // measured on SQL Server 2016, 2019, 2022 and 2025, grant wait plus elapsed
-                    // equals the wall clock to within about 20 ms. So the time the user waited is
-                    // elapsed + wait, and the wait's share of it is wait / (elapsed + wait). Dividing
-                    // by elapsed alone overstated every wait and pinned at 100% whenever the wait
-                    // was longer than the run. The parser's separate "Memory Grant" warning is the
-                    // engine's own grant note and says nothing about time waited, so it gets no
-                    // benefit.
-                    // Needs QueryTimeStats (an actual plan with runtime data): without it the
-                    // elapsed time is unknown, and a zero default would score every wait 100%. With
-                    // QueryTimeStats present, an elapsed of 0 is a real measurement (the statement
-                    // ran for under a millisecond after waiting), so the score is a valid 100%.
+                    // equals the wall clock to within about 20 ms. The parser's separate "Memory
+                    // Grant" warning is the engine's own grant note and says nothing about time
+                    // waited, so it gets no benefit.
+                    // Needs QueryTimeStats (an actual plan with runtime data). With it, an elapsed
+                    // of 0 is a real measurement (the statement ran for under a millisecond after
+                    // waiting), so the score is a valid 100%.
                     if (stmt.QueryTimeStats != null && stmt.MemoryGrant?.GrantWaitTimeMs > 0)
                     {
-                        var benefit = WaitedBeforeStartPercent(stmt.MemoryGrant.GrantWaitTimeMs, elapsedMs);
+                        var benefit = (double)stmt.MemoryGrant.GrantWaitTimeMs / waitedMs * 100;
                         warning.MaxBenefitPercent = Math.Round(Math.Min(100, benefit), 1);
                     }
                     break;
 
                 case "High Compile CPU": // Rule 19
-                    if (elapsedMs > 0 && stmt.CompileCPUMs > 0)
-                    {
-                        var benefit = (double)stmt.CompileCPUMs / elapsedMs * 100;
-                        warning.MaxBenefitPercent = Math.Round(Math.Min(100, benefit), 1);
-                    }
+                    // A plan from the cache does not say that this run compiled it: no figure.
+                    if (stmt.QueryTimeStats != null && !stmt.RetrievedFromCache && stmt.CompileTimeMs > 0)
+                        warning.MaxBenefitPercent = Math.Round(CompilePercent(stmt.CompileTimeMs, waitedMs), 1);
                     break;
 
                 case "UDF Execution": // Rule 4, timing recorded on the statement only
-                    ScoreUdfWarning(warning, stmt.QueryUdfElapsedTimeMs, elapsedMs);
+                    ScoreUdfWarning(warning, stmt.QueryUdfElapsedTimeMs, waitedMs);
                     break;
 
                     // Rules that cannot be quantified: leave MaxBenefitPercent as null
@@ -209,7 +220,7 @@ public static class BenefitScorer
 
     private static void ScoreNodeWarnings(PlanNode node, PlanStatement stmt)
     {
-        var elapsedMs = stmt.QueryTimeStats?.ElapsedTimeMs ?? 0;
+        var waitedMs = WaitedMs(stmt);
 
         foreach (var warning in node.Warnings)
         {
@@ -219,7 +230,7 @@ public static class BenefitScorer
 
             if (warning.WarningType == "UDF Execution") // Rule 4
             {
-                ScoreUdfWarning(warning, node.UdfElapsedTimeMs, elapsedMs);
+                ScoreUdfWarning(warning, node.UdfElapsedTimeMs, waitedMs);
             }
             else if (warning.WarningType == "Filter Operator") // Rule 1
             {
@@ -259,24 +270,24 @@ public static class BenefitScorer
     }
 
     /// <summary>
-    /// Rule 4: UDF Execution — benefit is UDF elapsed time / statement elapsed.
+    /// Rule 4: UDF Execution — benefit is UDF elapsed time / time waited.
     /// </summary>
-    private static void ScoreUdfWarning(PlanWarning warning, long udfElapsedMs, long stmtElapsedMs)
+    private static void ScoreUdfWarning(PlanWarning warning, long udfElapsedMs, long waitedMs)
     {
-        if (stmtElapsedMs > 0 && udfElapsedMs > 0)
+        if (waitedMs > 0 && udfElapsedMs > 0)
         {
-            var benefit = (double)udfElapsedMs / stmtElapsedMs * 100;
+            var benefit = (double)udfElapsedMs / waitedMs * 100;
             warning.MaxBenefitPercent = Math.Round(Math.Min(100, benefit), 1);
         }
     }
 
     /// <summary>
-    /// Rule 1: Filter Operator — benefit is child subtree elapsed / statement elapsed.
+    /// Rule 1: Filter Operator — benefit is child subtree elapsed / time waited.
     /// The filter discards rows late; eliminating it means the child subtree work was unnecessary.
     /// </summary>
     private static void ScoreFilterWarning(PlanWarning warning, PlanNode node, PlanStatement stmt)
     {
-        var stmtMs = stmt.QueryTimeStats?.ElapsedTimeMs ?? 0;
+        var stmtMs = WaitedMs(stmt);
 
         if (node.HasActualStats && stmtMs > 0 && node.Children.Count > 0)
         {
@@ -296,11 +307,11 @@ public static class BenefitScorer
     }
 
     /// <summary>
-    /// Rule 16: Nested Loops High Executions — benefit is inner-side elapsed / statement elapsed.
+    /// Rule 16: Nested Loops High Executions — benefit is inner-side elapsed / time waited.
     /// </summary>
     private static void ScoreNestedLoopsWarning(PlanWarning warning, PlanNode node, PlanStatement stmt)
     {
-        var stmtMs = stmt.QueryTimeStats?.ElapsedTimeMs ?? 0;
+        var stmtMs = WaitedMs(stmt);
 
         if (node.Children.Count >= 2)
         {
@@ -324,12 +335,12 @@ public static class BenefitScorer
     }
 
     /// <summary>
-    /// Rule 7: Spill — benefit is the spilling operator's self-time / statement elapsed.
+    /// Rule 7: Spill — benefit is the spilling operator's self-time / time waited.
     /// Exchange spills use the parallelism operator time (unreliable but best we have).
     /// </summary>
     private static void ScoreSpillWarning(PlanWarning warning, PlanNode node, PlanStatement stmt)
     {
-        var stmtMs = stmt.QueryTimeStats?.ElapsedTimeMs ?? 0;
+        var stmtMs = WaitedMs(stmt);
         if (stmtMs <= 0) return;
 
         long operatorMs;
@@ -353,7 +364,7 @@ public static class BenefitScorer
     /// </summary>
     private static void ScoreByOperatorTime(PlanWarning warning, PlanNode node, PlanStatement stmt)
     {
-        var stmtMs = stmt.QueryTimeStats?.ElapsedTimeMs ?? 0;
+        var stmtMs = WaitedMs(stmt);
 
         if (node.HasActualStats && stmtMs > 0)
         {
@@ -385,7 +396,7 @@ public static class BenefitScorer
     /// </summary>
     private static void ScoreKeyLookupWarning(PlanWarning warning, PlanNode node, PlanStatement stmt)
     {
-        var stmtMs = stmt.QueryTimeStats?.ElapsedTimeMs ?? 0;
+        var stmtMs = WaitedMs(stmt);
 
         if (node.HasActualStats && stmtMs > 0)
         {
@@ -443,7 +454,7 @@ public static class BenefitScorer
     /// </summary>
     private static void ScoreEstimateMismatchWarning(PlanWarning warning, PlanNode node, PlanStatement stmt)
     {
-        var stmtMs = stmt.QueryTimeStats?.ElapsedTimeMs ?? 0;
+        var stmtMs = WaitedMs(stmt);
         if (stmtMs <= 0 || !node.HasActualStats) return;
 
         // Walk up to find the harmed operator (same logic as AssessEstimateHarm)
@@ -539,12 +550,13 @@ public static class BenefitScorer
 
     /// <summary>
     /// Calculates MaxBenefitPercent for each wait type in the statement's wait stats.
-    /// Serial plans: simple ratio of wait time to elapsed time.
+    /// Serial plans: simple ratio of wait time to the time the user waited.
     /// Parallel plans: proportional allocation across relevant operators (Joe's formula).
     /// </summary>
     private static void ScoreWaitStats(PlanStatement stmt)
     {
         var elapsedMs = stmt.QueryTimeStats!.ElapsedTimeMs;
+        var waitedMs = WaitedMs(stmt);
 
         var isParallel = stmt.DegreeOfParallelism > 1 && stmt.RootNode != null;
 
@@ -553,7 +565,7 @@ public static class BenefitScorer
         // uses sum-of-max-thread-cpu across operators and works for both.
         var operatorProfiles = new List<OperatorWaitProfile>();
         if (stmt.RootNode != null)
-            CollectOperatorWaitProfiles(stmt.RootNode, isParallel, operatorProfiles);
+            CollectOperatorWaitProfiles(stmt.RootNode, operatorProfiles);
 
         foreach (var wait in stmt.WaitStats)
         {
@@ -565,13 +577,12 @@ public static class BenefitScorer
             if (IsStatementStartWait(wait.WaitType))
             {
                 /* A wait for a memory grant, or for memory to compile with, holds up the statement and
-                   no operator, and the elapsed time leaves it out, as under the Memory Grant Wait
-                   warning. The grant's own GrantWaitTime is used when the plan has it, so that the two
+                   no operator, and the elapsed time leaves it out. The grant's own GrantWaitTime is
+                   used when the plan has it, as under the Memory Grant Wait warning, so that the two
                    findings give one figure. An elapsed time of 0 is a real one here. */
-                var grantWaitMs = stmt.MemoryGrant?.GrantWaitTimeMs ?? 0;
-                var waitMs = wait.WaitType.Equals("RESOURCE_SEMAPHORE", StringComparison.OrdinalIgnoreCase)
-                    && grantWaitMs > 0 ? grantWaitMs : wait.WaitTimeMs;
-                benefitPct = WaitedBeforeStartPercent(waitMs, elapsedMs);
+                benefitPct = IsGrantWait(wait.WaitType)
+                    ? (double)GrantWaitMs(stmt) / waitedMs * 100
+                    : CompilePercent(wait.WaitTimeMs, waitedMs);
             }
             else if (elapsedMs <= 0)
             {
@@ -582,25 +593,25 @@ public static class BenefitScorer
                 // External / preemptive waits (MEMORY_ALLOCATION_*, PREEMPTIVE_*): the worker
                 // is CPU-busy in kernel, so operator elapsed ≈ operator cpu and the wait
                 // barely shows in the per-thread (elapsed - cpu) calculation. Joe's formula:
-                //   benefit = (wait_ms / total_cpu_ms) * Σ max_thread_cpu_per_operator / elapsed
-                benefitPct = CalculateExternalWaitBenefit(wait, operatorProfiles, stmt.QueryTimeStats!.CpuTimeMs, elapsedMs);
+                //   benefit = (wait_ms / total_cpu_ms) * Σ max_thread_cpu_per_operator / time waited
+                benefitPct = CalculateExternalWaitBenefit(wait, operatorProfiles, stmt.QueryTimeStats!.CpuTimeMs, waitedMs);
             }
             else if (category == "Parallelism" && isParallel)
             {
                 // CXPACKET/CXCONSUMER/CXSYNC: benefit is the parallelism efficiency gap,
                 // not the raw wait time. Threads waiting for other threads is a symptom
                 // of imperfect parallelism, not directly addressable time.
-                // The gap is bounded by the wait's own share of elapsed time (#680). Wait
+                // The gap is bounded by the wait's own share of the time waited (#680). Wait
                 // time is summed across threads, so the share is a loose ceiling, but it
                 // keeps a few milliseconds of CXCONSUMER on an I/O-bound plan from scoring
                 // as the whole gap.
-                var ownSharePct = (double)wait.WaitTimeMs / elapsedMs * 100;
+                var ownSharePct = (double)wait.WaitTimeMs / waitedMs * 100;
                 var cpu = stmt.QueryTimeStats!.CpuTimeMs;
                 var dop = stmt.DegreeOfParallelism;
                 if (cpu > 0 && dop > 1)
                 {
                     var idealElapsed = (double)cpu / dop;
-                    var gapPct = Math.Max(0, (elapsedMs - idealElapsed) / elapsedMs * 100);
+                    var gapPct = Math.Max(0, (elapsedMs - idealElapsed) / waitedMs * 100);
                     benefitPct = Math.Min(gapPct, ownSharePct);
                 }
                 else
@@ -611,12 +622,12 @@ public static class BenefitScorer
             else if (!isParallel || operatorProfiles.Count == 0)
             {
                 // Serial plan or no operator data: simple ratio
-                benefitPct = (double)wait.WaitTimeMs / elapsedMs * 100;
+                benefitPct = (double)wait.WaitTimeMs / waitedMs * 100;
             }
             else
             {
                 // Parallel plan: proportional allocation across relevant operators
-                benefitPct = CalculateParallelWaitBenefit(wait, category, operatorProfiles, elapsedMs);
+                benefitPct = CalculateParallelWaitBenefit(wait, category, operatorProfiles, waitedMs);
             }
 
             stmt.WaitBenefits.Add(new WaitBenefit
@@ -632,8 +643,8 @@ public static class BenefitScorer
        from the parallelism gap and external waits from CPU, both above. For the rest:
 
        Threads: an operator that ran on worker threads counts those threads only, because thread 0 is
-       the coordinator. An operator on thread 0 alone (a serial zone) counts only its own wait, own
-       elapsed less own CPU, because its counters also cover the parallel branch below it.
+       the coordinator. On each thread an operator counts only its own wait, own elapsed less own CPU,
+       because a row-mode operator's counters also cover the operators below it.
 
        Operators, by category:
          I/O              read a table from disk (physical, read-ahead, LOB), or spilled for IO_COMPLETION
@@ -647,18 +658,17 @@ public static class BenefitScorer
 
        When no operator of the category measured a wait, the split is over every operator that is not
        an exchange. A client wait (network) or a statement-level wait (memory) belongs to no operator,
-       so it is the wait over elapsed, as is every wait when no operator measured one. The
-       RESOURCE_SEMAPHORE waits are scored above: elapsed leaves them out, so they are the wait over
-       elapsed plus the wait, in serial plans too. */
+       so it is the wait over the time waited, as is every wait when no operator measured
+       one. The RESOURCE_SEMAPHORE waits are scored above. */
 
     /// <summary>
     /// Parallel wait benefit using Joe's formula:
     /// benefit = (SUM relevant operator max waits) * (total_wait_for_type) / (SUM relevant operator total waits)
-    /// Then convert to % of statement elapsed time.
+    /// Then convert to % of the time the user waited.
     /// </summary>
     private static double CalculateParallelWaitBenefit(
         WaitStatInfo wait, string category,
-        List<OperatorWaitProfile> profiles, long stmtElapsedMs)
+        List<OperatorWaitProfile> profiles, long waitedMs)
     {
         var relevant = new List<OperatorWaitProfile>();
         if (category is not ("Network" or "Memory"))
@@ -669,7 +679,7 @@ public static class BenefitScorer
         }
 
         if (relevant.Count == 0)
-            return (double)wait.WaitTimeMs / stmtElapsedMs * 100;
+            return (double)wait.WaitTimeMs / waitedMs * 100;
 
         // Joe's formula:
         // sum_max = SUM of each relevant operator's max per-thread wait time
@@ -684,7 +694,7 @@ public static class BenefitScorer
         }
 
         var benefitMs = sumMax * wait.WaitTimeMs / sumTotal;
-        return benefitMs / stmtElapsedMs * 100;
+        return benefitMs / waitedMs * 100;
     }
 
     /// <summary>
@@ -695,25 +705,25 @@ public static class BenefitScorer
     ///   wait_cpu_share = wait_ms / total_cpu_ms
     ///   sum_max_cpu = Σ max_thread_cpu across operators
     ///   benefit_ms  = wait_cpu_share * sum_max_cpu
-    /// Then convert to % of statement elapsed.
+    /// Then convert to % of the time the user waited.
     /// </summary>
     private static double CalculateExternalWaitBenefit(
         WaitStatInfo wait, List<OperatorWaitProfile> profiles,
-        long stmtCpuMs, long stmtElapsedMs)
+        long stmtCpuMs, long waitedMs)
     {
-        if (stmtCpuMs <= 0 || stmtElapsedMs <= 0)
-            return (double)wait.WaitTimeMs / Math.Max(1, stmtElapsedMs) * 100;
+        if (stmtCpuMs <= 0 || waitedMs <= 0)
+            return (double)wait.WaitTimeMs / Math.Max(1, waitedMs) * 100;
 
         long sumMaxCpu = 0;
         foreach (var p in profiles)
             sumMaxCpu += p.MaxThreadCpuMs;
 
         if (sumMaxCpu <= 0)
-            return (double)wait.WaitTimeMs / stmtElapsedMs * 100;
+            return (double)wait.WaitTimeMs / waitedMs * 100;
 
         var waitCpuShare = (double)wait.WaitTimeMs / stmtCpuMs;
         var benefitMs = waitCpuShare * sumMaxCpu;
-        return benefitMs / stmtElapsedMs * 100;
+        return benefitMs / waitedMs * 100;
     }
 
     /// <summary>
@@ -770,34 +780,15 @@ public static class BenefitScorer
 
     /// <summary>
     /// Walks the operator tree and collects wait time profiles for each operator.
-    /// Wait time per thread = max(0, elapsed - cpu) for that thread.
+    /// Wait time per thread = max(0, own elapsed - own cpu) for that thread.
     /// </summary>
-    private static void CollectOperatorWaitProfiles(PlanNode node, bool isParallel, List<OperatorWaitProfile> profiles)
+    private static void CollectOperatorWaitProfiles(PlanNode node, List<OperatorWaitProfile> profiles)
     {
         if (node.HasActualStats && node.PerThreadStats.Count > 0)
         {
-            long maxThreadWait = 0;
-            long totalWait = 0;
-
-            var hasWorkers = node.PerThreadStats.Any(t => t.ThreadId > 0);
-            if (isParallel && !hasWorkers)
-            {
-                totalWait = maxThreadWait = Math.Max(0,
-                    PlanAnalyzer.GetOperatorOwnElapsedMs(node) - PlanAnalyzer.GetOperatorOwnCpuMs(node));
-            }
-            else
-            {
-                foreach (var ts in node.PerThreadStats)
-                {
-                    if (hasWorkers && ts.ThreadId == 0)
-                        continue;
-
-                    var threadWait = Math.Max(0, ts.ActualElapsedMs - ts.ActualCPUMs);
-                    totalWait += threadWait;
-                    if (threadWait > maxThreadWait)
-                        maxThreadWait = threadWait;
-                }
-            }
+            var waits = PlanAnalyzer.GetOwnWaitByThreadMs(node);
+            var maxThreadWait = waits.Max();
+            var totalWait = waits.Sum();
 
             // Max per-thread SELF CPU (non-cumulative) — critical-path CPU contribution
             // from this operator. Used by the external-wait formula.
@@ -836,7 +827,7 @@ public static class BenefitScorer
         }
 
         foreach (var child in node.Children)
-            CollectOperatorWaitProfiles(child, isParallel, profiles);
+            CollectOperatorWaitProfiles(child, profiles);
     }
 
     /// <summary>

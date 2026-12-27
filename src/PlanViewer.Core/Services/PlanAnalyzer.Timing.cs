@@ -32,20 +32,21 @@ public static partial class PlanAnalyzer
         {
             /* What the memory holds is not always what the operator returns (#1003). A join holds its
                build input, the first child. A sort holds its input, except a Top N Sort of 100 rows
-               or fewer, which keeps only the rows it will return. A hash aggregate holds its groups,
+               or fewer, which keeps only its N rows on each thread. A hash aggregate holds its groups,
                which are its output. */
             var isJoin = isAdaptiveJoin || (isHash && node.LogicalOp.Contains("Join", StringComparison.OrdinalIgnoreCase));
-            var isSmallTopSort = node.LogicalOp == "TopN Sort" && node.EstimateRows <= 100;
-            var held = (isJoin || (isSort && !isSmallTopSort)) && node.Children.Count > 0
-                ? node.Children[0]
-                : node;
-            var kind = held == node ? "" : isJoin ? "build " : "input ";
+            // The plan spells it "TopN Sort", and the parser "Top N Sort".
+            var isSmallTopSort = isSort && node.LogicalOp is "Top N Sort" or "TopN Sort" && node.TopRows is > 0 and <= 100;
+            var held = (isJoin || isSort) && node.Children.Count > 0 ? node.Children[0] : node;
+            var kind = held == node || isSmallTopSort ? "" : isJoin ? "build " : "input ";
+            var threadLimit = isSmallTopSort ? node.TopRows : double.MaxValue;
 
             // A Compute Scalar has no counters of its own, and returns as many rows as it reads.
             var measured = node.HasActualStats ? FindFirstNodeWithStats(held) : null;
-            var rowCount = measured?.ActualRows ?? held.EstimateRows;
+            var rowCount = measured != null ? RowsHeldAtOnce(measured, threadLimit) : Math.Min(threadLimit, held.EstimateRows);
+            var perRun = measured != null && RanMoreThanOnce(measured) ? " per execution" : "";
             var rows = string.Create(CultureInfo.InvariantCulture,
-                $"{rowCount:N0} {(measured != null ? "actual" : "estimated")} {kind}rows");
+                $"{rowCount:N0} {(measured != null ? "actual" : "estimated")} {kind}rows{perRun}");
 
             consumers.Add(($"{node.PhysicalOp} (Node {node.NodeId}, {rows})",
                 rowCount * Math.Max(1, held.EstimatedRowSize)));
@@ -54,6 +55,24 @@ public static partial class PlanAnalyzer
         foreach (var child in node.Children)
             FindMemoryConsumersRecursive(child, consumers);
     }
+
+    /// <summary>
+    /// The rows an operator hands over in one execution, on average, summed over its threads: they work
+    /// at the same time, and what they hold is held together. No thread counts for more than the limit.
+    /// </summary>
+    private static double RowsHeldAtOnce(PlanNode node, double threadLimit)
+    {
+        double PerRun(long rows, long executions) => Math.Min(threadLimit, (double)rows / Math.Max(1, executions));
+
+        return node.PerThreadStats.Count > 0
+            ? WorkThreads(node).Sum(t => PerRun(t.ActualRows, t.ActualExecutions))
+            : PerRun(node.ActualRows, node.ActualExecutions);
+    }
+
+    private static bool RanMoreThanOnce(PlanNode node) =>
+        node.PerThreadStats.Count > 0
+            ? WorkThreads(node).Any(t => t.ActualExecutions > 1)
+            : node.ActualExecutions > 1;
 
     /// <summary>
     /// Calculates an operator's own elapsed time by subtracting child time.
@@ -175,7 +194,7 @@ public static partial class PlanAnalyzer
             // An exchange's own children run on the other side of it, on other threads.
             if (node.PhysicalOp == "Parallelism" && metric.IsElapsed)
                 everyThreadMs += SlowestThread(child, ThreadMetric.ElapsedSlowestProducer);
-            else
+            else if (!CrossesThreads(node))
                 AddEffectiveChildByThread(child, metric, childSumByThread, ref everyThreadMs);
         }
 
@@ -312,11 +331,7 @@ public static partial class PlanAnalyzer
         if (node.PerThreadStats.Count > 1)
             return GetPerThreadOwn(node, ThreadMetric.Cpu);
 
-        // Serial: operator_cpu - Σ effective child cpu
-        var totalChildCpu = 0L;
-        foreach (var child in node.Children)
-            totalChildCpu += GetEffectiveChildCpuMs(child);
-        return Math.Max(0, node.ActualCPUMs - totalChildCpu);
+        return GetSerialOwnCpu(node);
     }
 
     /// <summary>
@@ -337,10 +352,39 @@ public static partial class PlanAnalyzer
         if (node.PerThreadStats.Count > 1)
             return GetPerThreadOwnByThread(node, ThreadMetric.Cpu).Values.Sum();
 
-        var totalChildCpu = 0L;
-        foreach (var child in node.Children)
-            totalChildCpu += GetEffectiveChildCpuMs(child);
-        return Math.Max(0, node.ActualCPUMs - totalChildCpu);
+        return GetSerialOwnCpu(node);
+    }
+
+    /// <summary>Own CPU of an operator with one thread's counters: its CPU less its children's.</summary>
+    private static long GetSerialOwnCpu(PlanNode node) =>
+        CrossesThreads(node)
+            ? node.ActualCPUMs
+            : Math.Max(0, node.ActualCPUMs - node.Children.Sum(GetEffectiveChildCpuMs));
+
+    /// <summary>
+    /// True for an exchange with worker threads on either side of it. Its CPU counters hold what the
+    /// threads that read it burned in it, and nothing of its producers', whatever numbers those have.
+    /// </summary>
+    private static bool CrossesThreads(PlanNode node) =>
+        node.PhysicalOp == "Parallelism" && node.Children.Count > 0
+        && (RanOnWorkers(node) || node.Children.Any(RanOnWorkers));
+
+    /// <summary>
+    /// The time each thread waited in the operator itself: own elapsed less own CPU, with the children
+    /// taken off both. Thread 0 counts only when no worker ran the operator.
+    /// </summary>
+    internal static List<long> GetOwnWaitByThreadMs(PlanNode node)
+    {
+        // Batch counters are the operator's own already.
+        if ((node.ActualExecutionMode ?? node.ExecutionMode) == "Batch")
+            return WorkThreads(node).Select(t => Math.Max(0, t.ActualElapsedMs - t.ActualCPUMs)).ToList();
+
+        if (!RanOnWorkers(node))
+            return [Math.Max(0, GetOperatorOwnElapsedMs(node) - GetOperatorOwnCpuMs(node))];
+
+        var cpu = GetPerThreadOwnByThread(node, ThreadMetric.Cpu);
+        return GetPerThreadOwnByThread(node, ThreadMetric.Elapsed)
+            .Select(e => Math.Max(0, e.Value - cpu[e.Key])).ToList();
     }
 
     /// <summary>
@@ -348,12 +392,13 @@ public static partial class PlanAnalyzer
     /// </summary>
     private static long GetEffectiveChildCpuMs(PlanNode child)
     {
-        /* A serial operator above an exchange has thread 0's CPU. What ran on worker threads below the
-           exchange was never in it, and summed across them it is usually more than thread 0 has, which
-           left the operator no CPU at all. Only a parallel plan that ran with no workers has the work
-           below the exchange on the parent's own thread, and there it does come off. */
+        /* A serial operator above an exchange has thread 0's CPU, which includes what thread 0 burned in
+           the exchange and nothing of the workers below it. Only a parallel plan that ran with no
+           workers has the work below the exchange on the parent's own thread, and there it comes off. */
         if (child.PhysicalOp == "Parallelism" && child.Children.Count > 0)
-            return child.Children.Any(RanOnWorkers) ? 0 : child.Children.Max(GetEffectiveChildCpuMs);
+            return CrossesThreads(child)
+                ? child.PerThreadStats.Where(t => t.ThreadId == 0).Sum(t => t.ActualCPUMs)
+                : child.Children.Max(GetEffectiveChildCpuMs);
 
         // Batch CPU is standalone, exactly like batch elapsed, so subtract the whole
         // zone. Taking only the child's own value left the rest of the zone in a

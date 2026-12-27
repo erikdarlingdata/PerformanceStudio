@@ -1126,7 +1126,7 @@ public static partial class PlanAnalyzer
                     WarningType = "Expensive Operator",
                     Message = string.Create(CultureInfo.InvariantCulture, $"{node.PhysicalOp} took {selfMs:N0}ms ({pct:N1}% of statement elapsed) but no specific rule identified a fix. Worth investigating: is the row volume necessary? Are upstream estimates driving this operator harder than it should be?"),
                     Severity = pct >= 50 ? PlanWarningSeverity.Critical : PlanWarningSeverity.Warning,
-                    MaxBenefitPercent = Math.Round(Math.Min(100.0, pct), 1)
+                    MaxBenefitPercent = Math.Round(Math.Min(100.0, (double)selfMs / BenefitScorer.WaitedMs(stmt) * 100), 1)
                 });
             }
         }

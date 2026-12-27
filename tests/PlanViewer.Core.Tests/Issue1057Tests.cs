@@ -105,7 +105,7 @@ public class Issue1057Tests
     /// operator's counters are its own already: (1000 + 1000) / 3200.</summary>
     [Theory]
     [InlineData("Row", 45.0)]
-    [InlineData("Batch", 31.3)]
+    [InlineData("Batch", 31.2)]
     public void ParallelWait_IsCountedInTheOperatorThatWaited(string mode, double expected)
     {
         var scan = Op(2, "Table Scan", Thread(1, 1000, 0) + Thread(2, 200, 0));
