@@ -158,6 +158,41 @@ public class IndexQueryTests
         Assert.Contains("CREATE NONCLUSTERED INDEX [IX_T_A]", script);
     }
 
+    /// <summary>The fake's one index holds 10 rows of a table of 1000, as a filtered index can.</summary>
+    [Fact]
+    public async Task TheRowCountIsTheTablesAndNotTheFirstIndexs()
+    {
+        var index = Assert.Single(await Read(new FakeSqlServer("16.00.4000")));
+
+        Assert.Contains("1,000 rows", Script(index));
+    }
+
+    /// <summary>The usage view had no row for any of these on SQL Server 2016, 2022 or 2025.</summary>
+    [Theory]
+    [InlineData("NONCLUSTERED HASH", "SCHEMA_AND_DATA", false)]
+    [InlineData("NONCLUSTERED", "SCHEMA_ONLY", false)]
+    [InlineData("CLUSTERED COLUMNSTORE", "SCHEMA_AND_DATA", false)]
+    [InlineData("XML", null, false)]
+    [InlineData("SPATIAL", null, false)]
+    [InlineData("VECTOR", null, false)]
+    [InlineData("JSON", null, false)]
+    [InlineData("NONCLUSTERED", null, true)]
+    [InlineData("CLUSTERED", null, true)]
+    [InlineData("NONCLUSTERED COLUMNSTORE", null, true)]
+    public void OnlyAnIndexTheUsageViewCoversHasUsageNumbers(string type, string? durability, bool covered)
+    {
+        IndexInfo Index(bool notRead) => new()
+        {
+            IndexName = "ix", IndexType = type, IsUnique = false, IsPrimaryKey = false,
+            KeyColumns = "[a]", IncludeColumns = "", FilterDefinition = null, RowCount = 5, SizeMB = 0,
+            MemoryOptimizedDurability = durability, UsageNotRead = notRead
+        };
+
+        Assert.Equal(covered, Script(Index(notRead: false)).Contains("Seeks: 0 | Scans: 0"));
+        // The permission would not help an index that the view leaves out.
+        Assert.Equal(covered, Script(Index(notRead: true)).Contains("VIEW SERVER STATE"));
+    }
+
     [Fact]
     public async Task AnotherErrorIsNotAnsweredWithTheShorterQuery()
     {
@@ -182,8 +217,8 @@ public class IndexQueryTests
         Assert.Equal(2, server.Queries.Count);
     }
 
-    private static Task<IReadOnlyList<IndexInfo>> Read(FakeSqlServer server) =>
-        SchemaQueryService.ReadIndexesAsync(Command(server), TestContext.Current.CancellationToken);
+    private static async Task<IReadOnlyList<IndexInfo>> Read(FakeSqlServer server) =>
+        (await SchemaQueryService.ReadIndexesAsync(Command(server), TestContext.Current.CancellationToken)).Indexes;
 
     private static Func<string, System.Data.Common.DbCommand> Command(FakeSqlServer server) => query =>
     {
