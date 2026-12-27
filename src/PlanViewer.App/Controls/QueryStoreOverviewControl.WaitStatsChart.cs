@@ -107,14 +107,16 @@ public partial class QueryStoreOverviewControl : UserControl
             allHours[i], i + 1 < n ? allHours[i + 1] : null, stepAt, OverviewTimeSlicer.BucketMinutesAt(allHours[i]));
 
         /* The largest stacked total, for the Y scale, and the average: the waits over the part of the
-           selected range that the axis covers, quiet hours included, up to when they were read. */
+           selected range that the axis covers, quiet hours included, up to when they were read. A
+           clock that reads earlier than the last bucket's start says nothing about it. */
+        var readAt = _waitsReadAt > allHours[^1] ? _waitsReadAt : DateTime.MaxValue;
         double maxTotal = 0;
         double waitSeconds = 0;
         double seconds = 0;
         for (var i = 0; i < n; i++)
         {
             var from = Later(allHours[i], _waitRange.Start);
-            var to = Earlier(Earlier(allHours[i] + LengthAt(i), _waitRange.End), _waitsReadAt);
+            var to = Earlier(Earlier(allHours[i] + LengthAt(i), _waitRange.End), readAt);
             if (to > from) seconds += (to - from).TotalSeconds;
 
             if (!hourLookup.TryGetValue(allHours[i], out var items)) continue;
@@ -124,7 +126,7 @@ public partial class QueryStoreOverviewControl : UserControl
                 /* The rate is over the bucket's full length. The waits of one that is still running
                    all belong to the time that has passed. */
                 var full = QueryStoreTimeline.Coverage(item.Minutes);
-                var end = Earlier(item.Hour + full, _waitsReadAt);
+                var end = Earlier(item.Hour + full, readAt);
                 var shared = Earlier(to, end) - Later(from, item.Hour);
                 if (shared > TimeSpan.Zero)
                     waitSeconds += item.Total * full.TotalSeconds * (shared / (end - item.Hour));

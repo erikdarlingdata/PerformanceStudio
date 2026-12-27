@@ -204,19 +204,10 @@ public partial class TimeRangeSlicerControl : UserControl
         if (selectionStart.HasValue && selectionEnd.HasValue && _data.Count >= 2 && !_selectionIsPreset)
         {
             // Restore a previous selection
-            _rangeStart = GetNormFromDateTime(selectionStart.Value);
-            _rangeEnd = GetNormFromDateTime(selectionEnd.Value);
-
-            /* A range shorter than a bucket, as a few hours from the Overview are on a daily axis,
-               becomes one whole bucket: the queries take every interval that the range overlaps, so
-               a bucket's width from inside a day would fetch the next day too. A range that lies
-               outside the data has no width here and gets the first or the last bucket. */
-            if ((_rangeEnd - _rangeStart) * _data.Count < 1 - BucketEdgeSlack)
-            {
-                var bucket = BucketOverlappedMost(selectionStart.Value, selectionEnd.Value);
-                _rangeStart = (double)bucket / _data.Count;
-                _rangeEnd = (double)(bucket + 1) / _data.Count;
-            }
+            /* Whole buckets, as for a range that is typed or dragged: the queries take every
+               interval that the range overlaps. */
+            (_rangeStart, _rangeEnd) = SnapToBuckets(
+                GetNormFromDateTime(selectionStart.Value), GetNormFromDateTime(selectionEnd.Value), _data.Count);
 
             // A restored range is a custom one, whatever tag the settings default left lit.
             _activeFilterTag = "0";
@@ -316,25 +307,6 @@ public partial class TimeRangeSlicerControl : UserControl
             return (double)idx / n;
         var frac = (double)(dt.Ticks - _data[idx].IntervalStartUtc.Ticks) / LengthAt(idx).Ticks;
         return Math.Clamp((idx + Math.Clamp(frac, 0, 1)) / n, 0, 1);
-    }
-
-    /// <summary>
-    /// The place of the bucket that has the most of a range's time, the earlier one of two that have
-    /// the same. For a range that no bucket overlaps, the nearest place its start maps to.
-    /// </summary>
-    private int BucketOverlappedMost(DateTime startUtc, DateTime endUtc)
-    {
-        var most = Math.Clamp((int)(GetNormFromDateTime(startUtc) * _data.Count + BucketEdgeSlack), 0, _data.Count - 1);
-        var longest = TimeSpan.Zero;
-        for (var i = 0; i < _data.Count; i++)
-        {
-            var from = _data[i].IntervalStartUtc > startUtc ? _data[i].IntervalStartUtc : startUtc;
-            var to = EndOf(i) < endUtc ? EndOf(i) : endUtc;
-            if (to - from <= longest) continue;
-            longest = to - from;
-            most = i;
-        }
-        return most;
     }
 
     /// <summary>
@@ -1305,8 +1277,8 @@ public partial class TimeRangeSlicerControl : UserControl
             e.Handled = true;
             return;
         }
-        _rangeStart = newStart;
-        _rangeEnd = newStart + span;
+        // On whole buckets, so that many steps do not add up to a rounding error.
+        (_rangeStart, _rangeEnd) = SnapMovedRange(newStart, newStart + span, n);
 
         MarkSelectionCustom();
         UpdateRangeLabel();
