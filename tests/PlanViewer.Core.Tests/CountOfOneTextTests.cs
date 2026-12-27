@@ -374,7 +374,8 @@ public class CountOfOneTextTests
         ActualExecutions = actual ? (long)(rebinds + rewinds) : 0,
         ActualRows = actual ? (long)(rebinds + rewinds) : 0,
         EstimateRebinds = actual ? 0 : rebinds,
-        EstimateRewinds = actual ? 0 : rewinds
+        EstimateRewinds = actual ? 0 : rewinds,
+        Children = [new PlanNode { NodeId = 1, PhysicalOp = "Table Scan", LogicalOp = "Table Scan" }]
     };
 
     /// <summary>

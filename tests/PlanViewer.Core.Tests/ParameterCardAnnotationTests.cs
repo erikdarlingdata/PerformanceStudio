@@ -9,8 +9,8 @@ namespace PlanViewer.Core.Tests;
 /// <summary>
 /// The parameters card's all-compiled-null annotation (#679). Compiled values are absent under
 /// OPTIMIZE FOR UNKNOWN, under OPTION (RECOMPILE), and when the plan was captured without them. The
-/// card names a hint only when the statement carries it; otherwise it says the values were not
-/// captured. local_variable_plan has one parameter with a runtime value and no compiled value, and
+/// card names a hint only when the statement carries it; otherwise it says what the names
+/// are. local_variable_plan has one parameter with a runtime value and no compiled value, and
 /// its statement has no hint.
 /// </summary>
 public class ParameterCardAnnotationTests
@@ -19,13 +19,13 @@ public class ParameterCardAnnotationTests
     private const string WithRecompile = "WHERE CreationDate &gt;= @date OPTION (RECOMPILE)\" StatementId";
 
     [Fact]
-    public void AllCompiledNull_WithoutRecompileOrHint_SaysTheValuesWereNotCaptured()
+    public void AllCompiledNull_InABatch_SaysItIsALocalVariable()
     {
         HeadlessUi.Run(() =>
         {
             var texts = Annotations(LocalVariablePlanXml());
 
-            Assert.Contains(texts, t => t.StartsWith("Parameter values not captured in the plan"));
+            Assert.Contains(texts, t => t.StartsWith("Local variables detected (@date)"));
             Assert.DoesNotContain(texts, t => t.Contains("OPTION(RECOMPILE)"));
         });
     }

@@ -63,12 +63,7 @@ public class ModuleHeaderTests
         "OPTIMIZE FOR UNKNOWN on @a: optimizer used average density estimates instead of a sniffed value")]
     public void TheCardWithNoParameterList_IsHiddenWhenTheHeaderDeclaresEveryName(string text, string? expected) => HeadlessUi.Run(() =>
     {
-        var xml = PlanXml(text);
-        var start = xml.IndexOf("<ParameterList>", StringComparison.Ordinal);
-        const string End = "</ParameterList>";
-        xml = xml.Remove(start, xml.IndexOf(End, StringComparison.Ordinal) + End.Length - start);
-
-        var (shown, notes) = Card(xml);
+        var (shown, notes) = Card(WithoutParameterList(PlanXml(text)));
 
         Assert.Equal(expected != null, shown);
         Assert.Equal(expected, notes.SingleOrDefault());
@@ -80,21 +75,56 @@ public class ModuleHeaderTests
     [InlineData(false)]
     public void TheCardOfAStatementWithSniffingOff_NamesTheHint(bool withList) => HeadlessUi.Run(() =>
     {
-        var xml = PlanXml("SELECT @date OPTION (USE HINT('DISABLE_PARAMETER_SNIFFING'))");
-        if (!withList)
-        {
-            var start = xml.IndexOf("<ParameterList>", StringComparison.Ordinal);
-            const string End = "</ParameterList>";
-            xml = xml.Remove(start, xml.IndexOf(End, StringComparison.Ordinal) + End.Length - start);
-        }
+        // The statement of a procedure: the plan does not say what @date is.
+        var xml = PlanXml("SELECT @date OPTION (USE HINT('DISABLE_PARAMETER_SNIFFING'))")
+            .Replace("ParentObjectId=\"0\"", "ParentObjectId=\"8\"", StringComparison.Ordinal);
 
-        var (shown, notes) = Card(xml);
+        var (shown, notes) = Card(withList ? xml : WithoutParameterList(xml));
 
         Assert.True(shown);
         var note = Assert.Single(notes);
         Assert.Contains("DISABLE_PARAMETER_SNIFFING", note, StringComparison.Ordinal);
         Assert.False(note.StartsWith("Local variables detected", StringComparison.Ordinal));
     });
+
+    /// <summary>The card calls a name a local variable where rule 20 does, and nowhere else.</summary>
+    [Theory]
+    [InlineData("ParentObjectId=\"0\"", "", true, true)]
+    [InlineData("ParentObjectId=\"0\"", "", false, true)]
+    [InlineData("ParentObjectId=\"8\"", "", true, false)]
+    [InlineData("ParentObjectId=\"8\"", "", false, false)]
+    [InlineData("", "", true, false)]
+    [InlineData("", "", false, false)]
+    [InlineData("ParentObjectId=\"0\"", " OPTION (USE HINT('DISABLE_PARAMETER_SNIFFING'))", true, true)]
+    [InlineData("ParentObjectId=\"0\"", " OPTION (USE HINT('DISABLE_PARAMETER_SNIFFING'))", false, true)]
+    public void TheCard_CallsANameALocalVariableOnlyWhenThePlanShowsIt(string parent, string option, bool withList, bool local) => HeadlessUi.Run(() =>
+    {
+        var xml = PlanXml("SELECT @date" + option).Replace("ParentObjectId=\"0\"", parent, StringComparison.Ordinal);
+
+        var (_, notes) = Card(withList ? xml : WithoutParameterList(xml));
+
+        Assert.Equal(local, Assert.Single(notes).StartsWith("Local variables detected (@date)", StringComparison.Ordinal));
+    });
+
+    [Theory]
+    [InlineData("OPTION(OPTIMIZE FOR UNKNOWN)", true)]
+    [InlineData("OPTION(OPTIMIZE FOR UNKNOWN)", false)]
+    [InlineData("OPTION(OPTIMIZE FOR (@date UNKNOWN))", true)]
+    public void TheCard_ReadsTheHintOfQueryStore(string hint, bool withList) => HeadlessUi.Run(() =>
+    {
+        var xml = PlanXml("SELECT @date").Replace("ParentObjectId=\"0\"", $"ParentObjectId=\"8\" QueryStoreStatementHintText=\"{hint}\"", StringComparison.Ordinal);
+
+        var (_, notes) = Card(withList ? xml : WithoutParameterList(xml));
+
+        Assert.StartsWith("OPTIMIZE FOR UNKNOWN", Assert.Single(notes), StringComparison.Ordinal);
+    });
+
+    private static string WithoutParameterList(string xml)
+    {
+        var start = xml.IndexOf("<ParameterList>", StringComparison.Ordinal);
+        const string End = "</ParameterList>";
+        return xml.Remove(start, xml.IndexOf(End, StringComparison.Ordinal) + End.Length - start);
+    }
 
     [Theory]
     [InlineData("CREATE PROCEDURE dbo.p @a int, @b int AS SELECT @a, @b, @local", "remove the header and declare @a, @b with values.")]
