@@ -347,6 +347,9 @@ public static class ActualPlanExecutor
         string queryText, string? databaseName, string? planXml, string? isolationLevel, bool isAzureSqlDb,
         out string sessionSettings)
     {
+        if (RunValues(queryText, planXml).Problem is { } problem)
+            throw new InvalidOperationException(problem);
+
         sessionSettings = "";
         var result = new List<(SqlBatch, string)>();
         foreach (var batch in SqlBatchSplitter.Split(queryText))
@@ -354,8 +357,9 @@ public static class ActualPlanExecutor
             string script;
             if (result.Count == 0)
             {
-                (sessionSettings, script) = ReproScriptBuilder.BuildExecutionScripts(
+                var scripts = ReproScriptBuilder.BuildExecutionScripts(
                     batch.Text, databaseName, planXml, isolationLevel, isAzureSqlDb);
+                (sessionSettings, script) = (scripts.SessionSettings, scripts.Query);
             }
             else
             {
@@ -364,6 +368,26 @@ public static class ActualPlanExecutor
             result.Add((batch, script));
         }
         return result;
+    }
+
+    /// <summary>
+    /// Why a run of the text with the plan's values would be wrong, and which values it uses that the plan
+    /// was not compiled with. Both null when there is nothing to say.
+    /// </summary>
+    internal static (string? Problem, string? Note) RunValues(string queryText, string? planXml)
+    {
+        /* Only the first batch gets values from the plan. */
+        var batches = SqlBatchSplitter.Split(queryText);
+        if (batches.Count == 0 || string.IsNullOrEmpty(planXml))
+            return (null, null);
+
+        var scripts = ReproScriptBuilder.BuildExecutionScripts(batches[0].Text, null, planXml, null, false);
+        var names = scripts.DifferingValueNames;
+        return names.Count > 0
+            ? ("The statements in this plan have different values for "
+                + string.Join(", ", names.Take(10)) + (names.Count > 10 ? $" and {names.Count - 10} more" : "")
+                + ". One run gives each name one value, so it would run a statement with the wrong one. Copy the repro script and set the values there.", null)
+            : (null, ReproScriptBuilder.ValuesThatDifferFromCompiled(scripts.Declared));
     }
 
     private static async Task RunBatchAsync(

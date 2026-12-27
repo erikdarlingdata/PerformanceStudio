@@ -530,6 +530,13 @@ public partial class MainWindow : Window
             return;
         }
 
+        var (valuesProblem, valuesNote) = ActualPlanExecutor.RunValues(queryText, viewer.RawXml);
+        if (valuesProblem != null)
+        {
+            ShowError(valuesProblem);
+            return;
+        }
+
         // Show connection dialog
         /* The plan's own database is the dialog's default (#810). The dialog always returns a
            database, so a fallback after it closed never applied and the query ran in master. */
@@ -549,6 +556,8 @@ public partial class MainWindow : Window
            emailed around. Name the target so "which server was that?" is answered
            before the query runs, not after. */
         var target = GetActualPlanTarget(dialog.ResultConnection.ServerName, database, planDatabase);
+        if (valuesNote != null)
+            target += $"\n\n{valuesNote}";
 
         if (!await AskBeforeRunRepro(target, queryText)) return;
 
