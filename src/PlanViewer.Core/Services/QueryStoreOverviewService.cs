@@ -400,8 +400,9 @@ ORDER BY bucket_hour;";
     /// <summary>
     /// Wait amount for one database, by the hour an interval started in. Idle and User Wait are left
     /// out, the same exclusion the per-database wait ribbon uses, so the overview and the ribbon
-    /// count the same waits. The wait_ratio is per hour: <see cref="ReadWaitAmount"/> divides it by
-    /// the hours the bucket covers, which come from all of its intervals, as on the ribbon.
+    /// count the same waits. Every execution type counts, as in the overview's other figures. The
+    /// wait_ratio is per hour: <see cref="ReadWaitAmount"/> divides it by the hours the bucket
+    /// covers, which come from all of its intervals, as on the ribbon.
     /// </summary>
     internal const string DatabaseWaitAmountSql = @"
 SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;
@@ -423,7 +424,6 @@ FROM
     JOIN sys.query_store_runtime_stats_interval AS rsi
         ON ws.runtime_stats_interval_id = rsi.runtime_stats_interval_id
     WHERE rsi.end_time > @start AND rsi.start_time < @end
-    AND   ws.execution_type = 0
     " + QueryStoreService.WaitCategoryExclusion + @"
     GROUP BY
         DATEADD(HOUR, DATEDIFF(HOUR, 0, rsi.start_time), 0)

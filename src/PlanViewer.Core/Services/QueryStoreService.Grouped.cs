@@ -121,7 +121,8 @@ END;";
         }
     }
 
-    /// <summary>Reads the group result set, the third of a grouped batch.</summary>
+    /// <summary>Reads the group result set, the third of a grouped batch. A query hash's has two more
+    /// columns, for the modules it covers.</summary>
     private static async Task ReadGroupRowsAsync(
         SqlDataReader reader, QueryStoreGroupedResult result,
         Action<QueryStoreGroupedPlanRow, string> setKey, CancellationToken ct)
@@ -143,6 +144,11 @@ END;";
                 LastExecutedUtc = ((DateTimeOffset)reader.GetValue(8)).UtcDateTime,
                 ExecutionTypeDesc = reader.IsDBNull(9) ? "" : reader.GetString(9),
             };
+            if (reader.FieldCount > 10)
+            {
+                row.ModuleCount = reader.GetInt32(10);
+                row.CoversAdHoc = reader.GetInt32(11) == 1;
+            }
             setKey(row, reader.IsDBNull(0) ? "" : reader.GetString(0));
             result.GroupRows.Add(row);
         }
@@ -454,6 +460,8 @@ DROP TABLE IF EXISTS #top_hashes;
     SELECT
         q.query_hash,
         {GroupTotalsSql},
+        module_count = COUNT(DISTINCT CASE WHEN {QueryObjectIdSql} <> 0 THEN {QueryObjectIdSql} END),
+        covers_ad_hoc = MAX(CASE WHEN {QueryObjectIdSql} = 0 THEN 1 ELSE 0 END),
         execution_type_desc = {LatestExecutionTypeSql},
         metric_value = {groupRank}
     FROM #plan_stats ps
@@ -580,7 +588,9 @@ SELECT * FROM #plan_hash_rows ORDER BY query_hash, total_executions DESC, plan_h
 /* Return group rows (result set 3) */
 SELECT
     query_hash = CONVERT(varchar(18), g.query_hash, 1),
-    {GroupRowColumnsSql}
+    {GroupRowColumnsSql},
+    g.module_count,
+    g.covers_ad_hoc
 FROM #top_hashes AS g
 ORDER BY g.query_hash;
 ";

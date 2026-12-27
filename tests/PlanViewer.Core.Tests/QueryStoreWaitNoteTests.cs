@@ -31,12 +31,12 @@ public class QueryStoreWaitNoteTests
     [InlineData(QueryStoreGroupBy.Module)]
     public void ALaterReadThatSucceedsTakesTheNoteOut(QueryStoreGroupBy mode) => OnGrid(mode, grid =>
     {
-        grid.PlanWaitsFetcher = (_, _, _) => Failed<PlanWaitList>();
+        grid.PlanWaitsFetcher = (_, _, _, _) => Failed<PlanWaitList>();
         Fetch(grid);
         Assert.EndsWith($". {PlanNote}", Status(grid));
         var found = Status(grid)[..^(PlanNote.Length + 2)];
 
-        grid.PlanWaitsFetcher = (_, _, _) => Task.FromResult(new PlanWaitList());
+        grid.PlanWaitsFetcher = (_, _, _, _) => Task.FromResult(new PlanWaitList());
         ReadWaitsAgain(grid);
 
         Assert.Equal(found, Status(grid));
@@ -48,7 +48,7 @@ public class QueryStoreWaitNoteTests
     public void ALaterReadThatSucceedsTakesTheNoteOfTheGroupWaitsOut(QueryStoreGroupBy mode) => OnGrid(mode, grid =>
     {
         var calls = 0;
-        grid.PlanWaitsFetcher = (_, _, _) =>
+        grid.PlanWaitsFetcher = (_, _, _, _) =>
             ++calls == 2 ? Failed<PlanWaitList>() : Task.FromResult(new PlanWaitList());
         Fetch(grid);
         const string note = ". The waits of the groups could not be read: Timeout expired.";
@@ -66,11 +66,11 @@ public class QueryStoreWaitNoteTests
     [InlineData(QueryStoreGroupBy.Module)]
     public void ALaterFailureTakesThePlaceOfTheEarlierNote(QueryStoreGroupBy mode) => OnGrid(mode, grid =>
     {
-        grid.PlanWaitsFetcher = (_, _, _) => Failed<PlanWaitList>();
+        grid.PlanWaitsFetcher = (_, _, _, _) => Failed<PlanWaitList>();
         Fetch(grid);
         var found = Status(grid)[..^(PlanNote.Length + 2)];
 
-        grid.PlanWaitsFetcher = (_, _, _) => Failed<PlanWaitList>("Connection lost.");
+        grid.PlanWaitsFetcher = (_, _, _, _) => Failed<PlanWaitList>("Connection lost.");
         ReadWaitsAgain(grid);
 
         Assert.Equal($"{found}. Wait stats could not be read: Connection lost.", Status(grid));
@@ -82,15 +82,15 @@ public class QueryStoreWaitNoteTests
     [InlineData(QueryStoreGroupBy.Module)]
     public void ANoteTakenOutAndPutBackReadsAsItDidTheFirstTime(QueryStoreGroupBy mode) => OnGrid(mode, grid =>
     {
-        grid.PlanWaitsFetcher = (_, _, _) => Failed<PlanWaitList>();
+        grid.PlanWaitsFetcher = (_, _, _, _) => Failed<PlanWaitList>();
         Fetch(grid);
         var first = Status(grid);
 
-        grid.PlanWaitsFetcher = (_, _, _) => Task.FromResult(new PlanWaitList());
+        grid.PlanWaitsFetcher = (_, _, _, _) => Task.FromResult(new PlanWaitList());
         ReadWaitsAgain(grid);
         Assert.DoesNotContain(PlanNote, Status(grid));
 
-        grid.PlanWaitsFetcher = (_, _, _) => Failed<PlanWaitList>();
+        grid.PlanWaitsFetcher = (_, _, _, _) => Failed<PlanWaitList>();
         ReadWaitsAgain(grid);
 
         Assert.Equal(first, Status(grid));
@@ -102,13 +102,13 @@ public class QueryStoreWaitNoteTests
     {
         const string reason = "Query Store not enabled on B (OFF)";
         Set(grid, "_refusedPickReason", reason);
-        grid.PlanWaitsFetcher = (_, _, _) => Failed<PlanWaitList>();
+        grid.PlanWaitsFetcher = (_, _, _, _) => Failed<PlanWaitList>();
         Fetch(grid);
         Assert.StartsWith($"{reason}. ", Status(grid));
         Assert.EndsWith($". {PlanNote}", Status(grid));
         var kept = Status(grid)[..^(PlanNote.Length + 1)];
 
-        grid.PlanWaitsFetcher = (_, _, _) => Task.FromResult(new PlanWaitList());
+        grid.PlanWaitsFetcher = (_, _, _, _) => Task.FromResult(new PlanWaitList());
         ReadWaitsAgain(grid);
 
         Assert.Equal(kept, Status(grid));
@@ -120,14 +120,14 @@ public class QueryStoreWaitNoteTests
     public void ANoteTakenOutDuringADatabaseCheckIsNotPutBack() => OnGrid(QueryStoreGroupBy.None, grid =>
     {
         grid.QueryStoreCheck = (_, _) => new TaskCompletionSource<(bool, string?, bool)>().Task;
-        grid.PlanWaitsFetcher = (_, _, _) => Failed<PlanWaitList>();
+        grid.PlanWaitsFetcher = (_, _, _, _) => Failed<PlanWaitList>();
         Fetch(grid);
         var found = Status(grid)[..^(PlanNote.Length + 2)];
 
         var box = grid.FindControl<ComboBox>("QsDatabaseBox")!;
         box.SelectedItem = "B";
         var checking = Status(grid);
-        grid.PlanWaitsFetcher = (_, _, _) => Task.FromResult(new PlanWaitList());
+        grid.PlanWaitsFetcher = (_, _, _, _) => Task.FromResult(new PlanWaitList());
         ReadWaitsAgain(grid);
         Assert.Equal(checking, Status(grid));
 
@@ -146,12 +146,12 @@ public class QueryStoreWaitNoteTests
     public void AReadThatALaterOneReplacedSaysNothing(QueryStoreGroupBy mode, bool earlierFails) => OnGrid(mode, grid =>
     {
         var held = new TaskCompletionSource<PlanWaitList>();
-        grid.PlanWaitsFetcher = (_, _, _) => held.Task;
+        grid.PlanWaitsFetcher = (_, _, _, _) => held.Task;
         Fetch(grid);
         var found = Status(grid);
 
         // The later read ends the other way round, so the earlier one would undo what it said.
-        grid.PlanWaitsFetcher = (_, _, _) =>
+        grid.PlanWaitsFetcher = (_, _, _, _) =>
             earlierFails ? Task.FromResult(new PlanWaitList()) : Failed<PlanWaitList>();
         ReadWaitsAgain(grid);
         var said = Status(grid);
@@ -170,7 +170,7 @@ public class QueryStoreWaitNoteTests
     public void ACalledOffUngroupedReadSaysNothing() => OnGrid(QueryStoreGroupBy.None, grid =>
     {
         var held = new TaskCompletionSource<PlanWaitList>();
-        grid.PlanWaitsFetcher = (_, _, _) => held.Task;
+        grid.PlanWaitsFetcher = (_, _, _, _) => held.Task;
         Fetch(grid);
         var found = Status(grid);
 
@@ -193,7 +193,7 @@ public class QueryStoreWaitNoteTests
         var grouped = new TaskCompletionSource<QueryStoreGroupedResult>();
         grid.TopPlansFetcher = (_, _) => plans.Task;
         grid.GroupedFetcher = (_, _, _) => grouped.Task;
-        grid.GlobalWaitsFetcher = (_, _) => Failed<List<WaitCategoryTotal>>();
+        grid.GlobalWaitsFetcher = (_, _, _) => Failed<List<WaitCategoryTotal>>();
         Fetch(grid);
 
         plans.SetResult(OnePlan());
@@ -204,7 +204,7 @@ public class QueryStoreWaitNoteTests
         Assert.DoesNotContain("Fetching", Status(grid));
         var found = Status(grid)[..^(ChartNote.Length + 2)];
 
-        grid.GlobalWaitsFetcher = (_, _) => Task.FromResult(new List<WaitCategoryTotal>());
+        grid.GlobalWaitsFetcher = (_, _, _) => Task.FromResult(new List<WaitCategoryTotal>());
         ReadWaitsAgain(grid);
 
         Assert.Equal(found, Status(grid));
@@ -213,7 +213,7 @@ public class QueryStoreWaitNoteTests
     [Fact]
     public void AFailedReadOfTheChartOverTimeIsSaidToo() => OnGrid(QueryStoreGroupBy.None, grid =>
     {
-        grid.RibbonFetcher = (_, _) => Failed<List<WaitCategoryTimeSlice>>();
+        grid.RibbonFetcher = (_, _, _) => Failed<List<WaitCategoryTimeSlice>>();
         Fetch(grid);
 
         Assert.EndsWith($". {ChartNote}", Status(grid));
@@ -223,7 +223,7 @@ public class QueryStoreWaitNoteTests
     public void ACalledOffChartReadSaysNothing() => OnGrid(QueryStoreGroupBy.None, grid =>
     {
         var held = new TaskCompletionSource<List<WaitCategoryTotal>>();
-        grid.GlobalWaitsFetcher = (_, _) => held.Task;
+        grid.GlobalWaitsFetcher = (_, _, _) => held.Task;
         Fetch(grid);
         var found = Status(grid);
 
@@ -241,11 +241,11 @@ public class QueryStoreWaitNoteTests
     public void AChartReadThatALaterOneReplacedSaysNothing(bool earlierFails) => OnGrid(QueryStoreGroupBy.None, grid =>
     {
         var held = new TaskCompletionSource<List<WaitCategoryTotal>>();
-        grid.GlobalWaitsFetcher = (_, _) => held.Task;
+        grid.GlobalWaitsFetcher = (_, _, _) => held.Task;
         Fetch(grid);
         var found = Status(grid);
 
-        grid.GlobalWaitsFetcher = (_, _) => earlierFails
+        grid.GlobalWaitsFetcher = (_, _, _) => earlierFails
             ? Task.FromResult(new List<WaitCategoryTotal>())
             : Failed<List<WaitCategoryTotal>>();
         ReadWaitsAgain(grid);
@@ -268,16 +268,16 @@ public class QueryStoreWaitNoteTests
     {
         Fetch(grid);
         grid.FindControl<TextBlock>("StatusText")!.Text = "";
-        grid.GlobalWaitsFetcher = (_, _) => Failed<List<WaitCategoryTotal>>();
-        grid.PlanWaitsFetcher = (_, _, _) => Failed<PlanWaitList>();
+        grid.GlobalWaitsFetcher = (_, _, _) => Failed<List<WaitCategoryTotal>>();
+        grid.PlanWaitsFetcher = (_, _, _, _) => Failed<PlanWaitList>();
         ReadWaitsAgain(grid);
         Assert.Equal($"{ChartNote} {PlanNote}", Status(grid));
 
-        grid.GlobalWaitsFetcher = (_, _) => Task.FromResult(new List<WaitCategoryTotal>());
+        grid.GlobalWaitsFetcher = (_, _, _) => Task.FromResult(new List<WaitCategoryTotal>());
         ReadWaitsAgain(grid);
         Assert.Equal(PlanNote, Status(grid));
 
-        grid.PlanWaitsFetcher = (_, _, _) => Task.FromResult(new PlanWaitList());
+        grid.PlanWaitsFetcher = (_, _, _, _) => Task.FromResult(new PlanWaitList());
         ReadWaitsAgain(grid);
         Assert.Equal("", Status(grid));
     });
@@ -291,7 +291,7 @@ public class QueryStoreWaitNoteTests
     public void AProfileThatCannotBeBuiltIsSaidAsThat(QueryStoreGroupBy mode, int badCall) => OnGrid(mode, grid =>
     {
         var calls = 0;
-        grid.PlanWaitsFetcher = (_, durations, _) =>
+        grid.PlanWaitsFetcher = (_, durations, _, _) =>
         {
             var waits = new PlanWaitList();
             if (++calls == badCall)
@@ -332,9 +332,9 @@ public class QueryStoreWaitNoteTests
             Set(grid, "_slicerEndUtc", Latest);
             grid.TopPlansFetcher = (_, _) => Task.FromResult(OnePlan());
             grid.GroupedFetcher = (_, _, _) => Task.FromResult(OneGroup());
-            grid.GlobalWaitsFetcher = (_, _) => Task.FromResult(new List<WaitCategoryTotal>());
-            grid.RibbonFetcher = (_, _) => Task.FromResult(new List<WaitCategoryTimeSlice>());
-            grid.PlanWaitsFetcher = (_, _, _) => Task.FromResult(new PlanWaitList());
+            grid.GlobalWaitsFetcher = (_, _, _) => Task.FromResult(new List<WaitCategoryTotal>());
+            grid.RibbonFetcher = (_, _, _) => Task.FromResult(new List<WaitCategoryTimeSlice>());
+            grid.PlanWaitsFetcher = (_, _, _, _) => Task.FromResult(new PlanWaitList());
             test(grid);
         }
         finally
