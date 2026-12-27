@@ -365,8 +365,22 @@ internal static partial class AdviceContentBuilder
             tb.Inlines.Add(new Run(" " + p.DataType) { Foreground = QuietTextBrush });
             tb.Inlines.Add(new Run(" = " + p.ValueText) { Foreground = CodeBrush });
             if (p.SniffingIssue)
-                tb.Inlines.Add(new Run("  possible sniffing") { Foreground = CriticalBrush, FontWeight = FontWeight.SemiBold });
+                tb.Inlines.Add(new Run(p.SniffingDoubt == null ? "  parameter sniffing" : "  possible sniffing")
+                {
+                    Foreground = CriticalBrush, FontWeight = FontWeight.SemiBold
+                });
             body.Children.Add(tb);
+
+            if (p.SniffingDoubt != null)
+                body.Children.Add(new SelectableTextBlock
+                {
+                    Text = p.SniffingDoubt,
+                    FontFamily = MonoFont,
+                    FontSize = 12,
+                    Foreground = QuietTextBrush,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Avalonia.Thickness(24, 0, 0, 1)
+                });
         }
     }
 

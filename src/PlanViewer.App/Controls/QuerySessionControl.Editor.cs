@@ -98,7 +98,7 @@ public partial class QuerySessionControl : UserControl
         return text.IndexOf('\n', first + 1) >= 0 || !string.IsNullOrWhiteSpace(text);
     }
 
-    /// <summary>How the editor's Cut writes to the clipboard. A test replaces it to make it wait.</summary>
+    /// <summary>How the editor's Cut and Copy write to the clipboard. A test replaces it to make it wait.</summary>
     internal Func<Avalonia.Visual, string, Task<bool>> WriteClipboard { get; set; } = ClipboardHelper.TrySetTextAsync;
 
     /// <summary>How the editor's Paste reads the clipboard. A test replaces it to make it wait.</summary>
@@ -116,6 +116,19 @@ public partial class QuerySessionControl : UserControl
         return () => ReferenceEquals(QueryEditor.Document.Version, version)
             && QueryEditor.TextArea.Selection.Equals(selection)
             && QueryEditor.CaretOffset == caret;
+    }
+
+    /// <summary>Copies the selection, or the caret's whole line when there is none.</summary>
+    private async Task CopyInEditorAsync()
+    {
+        var area = QueryEditor.TextArea;
+        var document = QueryEditor.Document;
+        var line = document.GetLineByNumber(area.Caret.Line);
+        var text = area.Selection.IsEmpty
+            ? document.GetText(line.Offset, line.TotalLength)
+            : area.Selection.GetText();
+        if (!string.IsNullOrEmpty(text))
+            await WriteClipboard(this, TextUtilities.NormalizeNewLines(text, Environment.NewLine));
     }
 
     /// <summary>
@@ -163,8 +176,8 @@ public partial class QuerySessionControl : UserControl
     }
 
     /// <summary>
-    /// The Cut and Paste keys, ahead of the editor's own handling, which removes the text without
-    /// waiting for the clipboard. Not for the find box, which is inside the editor too.
+    /// The Cut, Copy and Paste keys, ahead of the editor's own handling, which removes the text without
+    /// waiting for the clipboard and has no Ctrl+Insert. Not for the find box, which is inside the editor too.
     /// </summary>
     private void OnEditorClipboardKeyPreview(object? sender, KeyEventArgs e)
     {
@@ -175,6 +188,8 @@ public partial class QuerySessionControl : UserControl
         // Avalonia's list of Cut keys has no Shift+Delete, though its Paste keys have Shift+Insert.
         if (keys.Cut.Any(k => k.Matches(e)) || e is { Key: Key.Delete, KeyModifiers: KeyModifiers.Shift })
             _ = CutInEditorAsync();
+        else if (keys.Copy.Any(k => k.Matches(e)))
+            _ = CopyInEditorAsync();
         else if (keys.Paste.Any(k => k.Matches(e)))
             _ = PasteInEditorAsync();
         else
@@ -195,9 +210,8 @@ public partial class QuerySessionControl : UserControl
         var copyItem = new MenuItem { Header = "Copy" };
         copyItem.Click += async (_, _) =>
         {
-            var selection = QueryEditor.TextArea.Selection;
-            if (selection.IsEmpty) return;
-            await ClipboardHelper.TrySetTextAsync(this, selection.GetText());
+            if (!QueryEditor.TextArea.Selection.IsEmpty)
+                await CopyInEditorAsync();
         };
 
         var pasteItem = new MenuItem { Header = "Paste" };

@@ -134,7 +134,7 @@ internal static partial class AdviceContentBuilder
     /// I/O because the fix differs, unless only the two together reach 30%. A wait type that has no
     /// word here goes by its own name.
     /// </summary>
-    private static List<string> WaitCauses(List<WaitStatResult> waits, long totalMs)
+    private static List<(string Word, long Ms)> WaitCauses(List<WaitStatResult> waits, long totalMs)
     {
         bool IsLarge(long ms) => ms * 100 / totalMs >= 30;
 
@@ -148,7 +148,7 @@ internal static partial class AdviceContentBuilder
         if (IsLarge(allIoMs) && !large.Any(c => c.Word is DataIo or LogIo))
             large.Add((DataIo, allIoMs));
 
-        return large.OrderByDescending(c => c.Ms).Select(c => c.Word).ToList();
+        return large.OrderByDescending(c => c.Ms).ToList();
     }
 
     /// <summary>
@@ -158,13 +158,34 @@ internal static partial class AdviceContentBuilder
     private const int MinWaitPercentOfRun = 10;
 
     /// <summary>
-    /// The line that names the large waits, or null when there is none or the run hardly waited. Each
-    /// thread of a parallel plan adds its own waits, so the run is elapsed time times DOP. A plan
+    /// Waits that add up to this percentage of the elapsed time are named too, whatever the DOP: one
+    /// thread that waits for the whole run is a small part of the run above DOP 10.
+    /// </summary>
+    private const int MinWaitPercentOfElapsed = 90;
+
+    /// <summary>The least percentage of the run that must be CPU time to call the query CPU bound.</summary>
+    private const int MinCpuPercentOfRun = 80;
+
+    /// <summary>
+    /// The line that says what the run spent its time on, or null when the plan does not show it. Each
+    /// thread of a parallel plan adds its own waits and CPU time, so the run is elapsed time times DOP.
+    /// CPU comes from the CPU time when the waits are short, because a query on CPU hardly waits. A plan
     /// with no run time cannot say whether the waits were the cause, so there they are only the largest.
     /// </summary>
     private static string? WaitHeadline(StatementResult stmt)
     {
         var totalMs = stmt.WaitStats.Sum(w => w.WaitTimeMs);
+        var elapsedMs = stmt.QueryTime?.ElapsedTimeMs ?? 0;
+        var runMs = (double)elapsedMs * Math.Max(1, stmt.DegreeOfParallelism);
+
+        if (stmt.QueryTime is { } time && runMs > 0 && totalMs * 100.0 / runMs < MinWaitPercentOfRun)
+        {
+            if ((time.CpuTimeMs - time.ExternalWaitMs) * 100.0 / runMs >= MinCpuPercentOfRun)
+                return $"CPU bound ({time.CpuTimeMs:N0}ms CPU time)";
+            if (totalMs * 100.0 / elapsedMs < MinWaitPercentOfElapsed)
+                return null;
+        }
+
         if (totalMs <= 0)
             return null;
 
@@ -172,14 +193,10 @@ internal static partial class AdviceContentBuilder
         if (causes.Count == 0)
             return null;
 
-        var names = string.Join(" + ", causes);
-        var runMs = (double)(stmt.QueryTime?.ElapsedTimeMs ?? 0) * Math.Max(1, stmt.DegreeOfParallelism);
-        if (runMs <= 0)
-            return $"Largest wait{(causes.Count == 1 ? "" : "s")}: {names} ({totalMs:N0}ms total wait time)";
-
-        return totalMs * 100.0 / runMs >= MinWaitPercentOfRun
+        var names = string.Join(" + ", causes.Select(c => c.Word));
+        return runMs > 0
             ? $"{names} bound ({totalMs:N0}ms total wait time)"
-            : null;
+            : $"Largest wait{(causes.Count == 1 ? "" : "s")}: {names} ({causes.Sum(c => c.Ms):N0}ms of {totalMs:N0}ms)";
     }
 
     private const string DataIo = "I/O";
