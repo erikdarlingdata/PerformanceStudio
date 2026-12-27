@@ -147,6 +147,7 @@ public class ConnectionDialogKeysAndStartTests
             if (connect)
             {
                 dialog.ListDatabasesAsync = _ => Task.FromResult(new List<string> { "master", "Sales" });
+                dialog.OpenDatabaseAsync = _ => Task.CompletedTask;
                 Box(dialog, "ServerNameBox").Text = "tcp:127.0.0.1,1";
                 Press(dialog.FindControl<Button>("ConnectButton")!);
 
@@ -179,6 +180,7 @@ public class ConnectionDialogKeysAndStartTests
             // Holds the plan's database, which the box shows, so that Connect goes straight on.
             dialog.ListDatabasesAsync = _ => Task.FromResult(
                 new List<string> { "master", Box(dialog, "DatabaseInputBox").Text! });
+            dialog.OpenDatabaseAsync = _ => Task.CompletedTask;
             Box(dialog, "ServerNameBox").Text = "tcp:127.0.0.1,1";
             // A connection that wants a login the dialog stored none for.
             dialog.Closing += (_, _) =>
@@ -1031,6 +1033,7 @@ public class ConnectionDialogKeysAndStartTests
             var dialog = new ConnectionDialog(credentials, new ConnectionStore(), currentConnection: current)
             {
                 ListDatabasesAsync = _ => Task.FromResult(new List<string> { "master", "Other" }),
+                OpenDatabaseAsync = _ => Task.CompletedTask,
             };
             dialog.Show();
             Dispatcher.UIThread.RunJobs();

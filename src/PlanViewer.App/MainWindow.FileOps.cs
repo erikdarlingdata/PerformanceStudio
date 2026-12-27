@@ -797,7 +797,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            /* Reopening a plan that is already open selects its tab instead of stacking a
+            /* Reopening a plan that is already open shows its tab, or its own window, instead of stacking a
                duplicate: three tabs all named another-parallel-spill.sqlplan cannot be told
                apart, and the strip starts wrapping rows for no new information. Session
                restore comes through here too, so a restore list that accumulated duplicates
@@ -812,6 +812,21 @@ public partial class MainWindow : Window
                     && SamePath(openPath, fullPath))
                 {
                     MainTabControl.SelectedItem = existing;
+                    ReloadPlanIfChanged(open, filePath);
+                    TrackRecentPlan(filePath);
+                    return null;
+                }
+            }
+
+            foreach (var dock in _detachedTabContents.OfType<DockPanel>())
+            {
+                if (dock.Children.OfType<PlanViewerControl>().FirstOrDefault() is { SourceFilePath: { } openPath } open
+                    && SamePath(openPath, fullPath)
+                    && TopLevel.GetTopLevel(dock) is Window window)
+                {
+                    if (window.WindowState == WindowState.Minimized)
+                        window.WindowState = WindowState.Normal;
+                    window.Activate();
                     ReloadPlanIfChanged(open, filePath);
                     TrackRecentPlan(filePath);
                     return null;

@@ -777,6 +777,147 @@ public class ConnectionDialogStateTests
         });
     }
 
+    /// <summary>#1056: a case-sensitive server can hold two names that differ only in case.</summary>
+    [Theory]
+    [InlineData("Sales")]
+    [InlineData("sales")]
+    public void APickOfTwoNamesThatDifferInCaseIsTheOneThatOpens(string pick)
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
+        {
+            dialog.ListDatabasesAsync = _ => Task.FromResult(new List<string> { "master", "Sales", "sales" });
+            Press(dialog, "TestButton");
+            PickDatabase(dialog, pick);
+
+            // The list opens again on the one that was picked.
+            dialog.FindControl<Button>("DatabaseDropdownButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(pick, Databases(dialog).SelectedItem);
+
+            AssertConnectOpensWhatTheBoxShows(dialog, pick);
+        });
+    }
+
+    /// <summary>The saved name is one of the two and the session is on the other, which opens.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheBoxShowsTheSessionsDatabaseWhenTheSavedNameDiffersInCase(bool testFirst)
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv", "Sales")], dialog =>
+        {
+            dialog.ListDatabasesAsync = _ => Task.FromResult(new List<string> { "master", "Sales", "sales" });
+            if (testFirst)
+                Press(dialog, "TestButton");
+
+            AssertConnectOpensWhatTheBoxShows(dialog, "sales");
+        }, currentDatabase: "sales", currentServer: "srv");
+    }
+
+    [Fact]
+    public void ATypedNameInAnotherCaseStillFindsTheOnlyMatch()
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
+        {
+            Box(dialog, "DatabaseInputBox").Text = "SALES";
+            Press(dialog, "ConnectButton");
+            Assert.Equal("Sales", dialog.ResultDatabase);
+        });
+    }
+
+    /// <summary>#1056: the server lists databases that the login cannot enter.</summary>
+    [Fact]
+    public void ADatabaseTheLoginCannotOpenKeepsTheDialogOpenWithTheFormAsItWas()
+    {
+        var credentials = new InMemoryCredentialService();
+        WithDialog(credentials, [], dialog =>
+        {
+            var tried = new List<string>();
+            dialog.OpenDatabaseAsync = text =>
+            {
+                var opening = new SqlConnectionStringBuilder(text);
+                Assert.Equal("password", opening.Password);
+                tried.Add(opening.InitialCatalog);
+                return tried[^1] == "Sales"
+                    ? Task.FromException(new InvalidOperationException("reason 916"))
+                    : Task.CompletedTask;
+            };
+            Box(dialog, "ServerNameBox").Text = "srv";
+            dialog.FindControl<ComboBox>("AuthTypeBox")!.SelectedIndex = 1;
+            Box(dialog, "LoginBox").Text = "sa";
+            Box(dialog, "PasswordBox").Text = "password";
+            Press(dialog, "TestButton");
+            Assert.Empty(tried);
+            PickDatabase(dialog, "Sales");
+
+            Press(dialog, "ConnectButton");
+
+            Assert.True(dialog.IsVisible);
+            Assert.Null(dialog.ResultConnection);
+            var status = dialog.FindControl<TextBlock>("StatusText")!.Text;
+            Assert.Contains("Sales", status);
+            Assert.Contains("reason 916", status);
+            Assert.Equal("Sales", Box(dialog, "DatabaseInputBox").Text);
+            Assert.Equal("password", Box(dialog, "PasswordBox").Text);
+            Assert.Empty(new ConnectionStore().Load());
+            Assert.Null(credentials.GetCredential("srv"));
+            Assert.True(dialog.FindControl<Button>("ConnectButton")!.IsEnabled);
+            Assert.True(dialog.FindControl<Button>("DatabaseDropdownButton")!.IsEnabled);
+
+            PickDatabase(dialog, "Other");
+            Press(dialog, "ConnectButton");
+
+            Assert.False(dialog.IsVisible);
+            Assert.Equal("Other", dialog.ResultDatabase);
+            Assert.Equal(["Sales", "Other"], tried);
+        });
+    }
+
+    /// <summary>
+    /// A contained user or an Azure SQL Database login enters one database only. It is open
+    /// already, so nothing is opened a second time.
+    /// </summary>
+    [Theory]
+    [InlineData("Mine")]
+    [InlineData("")]
+    public void TheDatabaseTheListWasReadThroughIsNotOpenedTwice(string typed)
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
+        {
+            dialog.OpenDatabaseAsync = _ => Task.FromException(new InvalidOperationException("no"));
+            Box(dialog, "DatabaseInputBox").Text = typed;
+            Press(dialog, "ConnectButton");
+            Assert.Equal(typed.Length > 0 ? typed : "master", dialog.ResultDatabase);
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WhileTheDatabaseOpensNoOtherCanBePickedAndLeavingStopsConnect(bool leave)
+    {
+        WithDialog(new InMemoryCredentialService(), [Windows("srv")], dialog =>
+        {
+            var answer = new TaskCompletionSource();
+            dialog.OpenDatabaseAsync = _ => answer.Task;
+            Press(dialog, "TestButton");
+            PickDatabase(dialog, "Sales");
+            Press(dialog, "ConnectButton");
+            Assert.False(dialog.FindControl<Button>("DatabaseDropdownButton")!.IsEnabled);
+            Assert.False(dialog.FindControl<Button>("ConnectButton")!.IsEnabled);
+
+            if (leave)
+                Box(dialog, "ServerNameBox").Text = "another";
+            answer.SetResult();
+            Dispatcher.UIThread.RunJobs();
+
+            Assert.Equal(leave, dialog.IsVisible);
+            Assert.Equal(leave ? null : "Sales", dialog.ResultDatabase);
+            if (leave)
+                Assert.False(dialog.FindControl<Button>("DatabaseDropdownButton")!.IsEnabled);
+        });
+    }
+
     private static void AssertConnectOpensWhatTheBoxShows(ConnectionDialog dialog, string expected)
     {
         Assert.Equal(expected, Box(dialog, "DatabaseInputBox").Text);
@@ -838,6 +979,7 @@ public class ConnectionDialogStateTests
                 var dialog = new ConnectionDialog(credentials, store, currentDatabase, currentServer)
                 {
                     ListDatabasesAsync = _ => Task.FromResult(new List<string> { "master", "Other", "Sales" }),
+                    OpenDatabaseAsync = _ => Task.CompletedTask,
                 };
                 dialog.Show();
                 Dispatcher.UIThread.RunJobs();

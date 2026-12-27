@@ -987,6 +987,7 @@ public partial class PlanViewerControl : UserControl
             ConnectionInfo = fromServer ? Origin?.Connection.ServerName ?? PlanConnection?.ServerName : null,
             OriginDatabase = fromServer ? Origin?.Database ?? RunDatabase : null,
             CapturedOnAzureSqlDatabase = fromServer ? () => CapturedOnAzureSqlDatabase : null,
+            ServerFacts = () => Metadata,
             Plan = _currentPlan,
             QueryText = queryText,
             DatabaseName = SourceDatabase,

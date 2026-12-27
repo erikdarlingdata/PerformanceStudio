@@ -841,12 +841,63 @@ public class SingleInstanceTests
     }
 
     [Fact]
-    public void OnWindowsThePipeIsTheOneTheReleasedBuildUses()
+    public void OnWindowsEachDesktopSessionHasItsOwnPipe()
     {
-        Assert.SkipUnless(OperatingSystem.IsWindows(), "only Windows keeps the plain name");
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "only Windows has desktop sessions");
+        var own = Process.GetCurrentProcess().SessionId;
 
-        Assert.Equal(SingleInstance.PipeName, SingleInstance.PipeAddress(SingleInstance.PipeName));
+        Assert.Equal(
+            SingleInstance.WindowsPipeName(SingleInstance.PipeName, own),
+            SingleInstance.PipeAddress(SingleInstance.PipeName));
+        Assert.NotEqual(
+            SingleInstance.WindowsPipeName(SingleInstance.PipeName, own + 1),
+            SingleInstance.PipeAddress(SingleInstance.PipeName));
     }
+
+    /// <summary>#1056: a Studio in another desktop session does not get this session's file.</summary>
+    [Fact]
+    public void OnWindowsAFileIsNotSentToTheStudioOfAnotherSession()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "only Windows has desktop sessions");
+        var pipeName = $"{SingleInstance.PipeName}_{Guid.NewGuid().ToString("N")[..8]}";
+        using var other = BareServer(
+            SingleInstance.WindowsPipeName(pipeName, SingleInstance.WindowsSessionId + 1));
+        var connected = other.WaitForConnectionAsync(TestContext.Current.CancellationToken);
+
+        Assert.False(PlanViewer.App.Program.TrySendToRunningInstance(
+            "plan", maxAttempts: 1, slotIsHeld: true, pipeName));
+        Assert.False(connected.IsCompleted);
+    }
+
+    /// <summary>
+    /// The update case: a released build serves the bare name, which every session shares. It gets
+    /// the file when it is in this session, whether or not it holds the slot.
+    /// </summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task OnWindowsAReleasedBuildGetsTheFileOnlyInItsOwnSession(bool sameSession, bool slotIsHeld)
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "only Windows has desktop sessions");
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var pipeName = $"{SingleInstance.PipeName}_{Guid.NewGuid().ToString("N")[..8]}";
+        using var released = BareServer(pipeName);
+        var received = ReceiveOneLineAsync(released, cancellationToken);
+
+        var sent = PlanViewer.App.Program.TrySendToRunningInstance(
+            "plan", maxAttempts: 1, slotIsHeld, pipeName,
+            windowsSession: SingleInstance.WindowsSessionId + (sameSession ? 0 : 1));
+
+        Assert.Equal(sameSession, sent);
+        Assert.Equal(sameSession ? "plan" : null,
+            await received.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken));
+    }
+
+    private static NamedPipeServerStream BareServer(string name) =>
+        new(name, PipeDirection.In, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
     /// <summary>
     /// Beside the settings files, which are what two instances would conflict over. That the

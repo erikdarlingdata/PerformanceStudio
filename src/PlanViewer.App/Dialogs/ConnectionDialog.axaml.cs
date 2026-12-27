@@ -102,6 +102,16 @@ public partial class ConnectionDialog : Window
     /// </summary>
     internal Func<string, Task<List<string>>> ListDatabasesAsync { get; set; } = QueryDatabasesAsync;
 
+    /// <summary>
+    /// Opens a connection to the database Connect is about to hand over, to see that the login can
+    /// enter it. A test replaces it, as it does <see cref="ListDatabasesAsync"/>.
+    /// </summary>
+    internal Func<string, Task> OpenDatabaseAsync { get; set; } = async connectionString =>
+    {
+        await using var conn = new SqlConnection(connectionString);
+        await conn.OpenAsync();
+    };
+
     private static async Task<List<string>> QueryDatabasesAsync(string connectionString)
     {
         await using var conn = new SqlConnection(connectionString);
@@ -250,6 +260,16 @@ public partial class ConnectionDialog : Window
 
     private static bool SameName(string? left, string? right) =>
         string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Where <paramref name="name"/> is in the list, or -1. A case-sensitive server can hold both
+    /// Sales and sales, so the exact name goes before one that differs in case.
+    /// </summary>
+    private static int FindDatabase(List<string> databases, string? name)
+    {
+        var exact = databases.FindIndex(d => d == name);
+        return exact >= 0 ? exact : databases.FindIndex(d => SameName(d, name));
+    }
 
     private ServerConnection? FindSaved(string serverName) =>
         _savedConnections
@@ -524,15 +544,19 @@ public partial class ConnectionDialog : Window
     }
 
     /// <summary>
-    /// Puts the dialog's choice in the box. A choice the box already holds, in any case, leaves
-    /// the box as it is.
+    /// Puts the dialog's choice in the box. A choice the box already holds leaves the box as it
+    /// is. So does one that differs in case, when the list shows that it is the same database.
     /// </summary>
     private void ShowDatabase(string database)
     {
-        if (SameName(DatabaseInputBox.Text?.Trim(), database)) return;
+        var listed = DatabaseList.ItemsSource as IEnumerable<string>;
+        bool Same(string? text) => text == database
+            || (SameName(text, database) && listed != null && !listed.Contains(text));
+
+        if (Same(DatabaseInputBox.Text?.Trim())) return;
 
         var held = _heldDatabase ?? DatabaseInputBox.Text ?? "";
-        var backToIt = SameName(held.Trim(), database);
+        var backToIt = Same(held.Trim());
         _heldDatabase = backToIt ? null : held;
         WriteDatabaseList(() => DatabaseInputBox.Text = backToIt ? held : database);
     }
@@ -577,7 +601,7 @@ public partial class ConnectionDialog : Window
 
         var names = databases.ToList();
         var text = DatabaseInputBox.Text?.Trim() ?? "";
-        var inBox = names.FindIndex(d => SameName(d, text));
+        var inBox = FindDatabase(names, text);
         if (inBox < 0)
             inBox = names.FindIndex(d => d.StartsWith(text, StringComparison.OrdinalIgnoreCase));
         DatabaseList.SelectedIndex = Math.Max(inBox, 0);
@@ -741,7 +765,7 @@ public partial class ConnectionDialog : Window
     {
         // Optional secondary action: validate the settings and fill the database list so the
         // user can browse databases before connecting.
-        await ConnectAndLoadDatabasesAsync();
+        await ConnectAndLoadDatabasesAsync(openSelected: false);
     }
 
     /// <summary>
@@ -750,8 +774,11 @@ public partial class ConnectionDialog : Window
     /// path. Reports progress and failures in StatusText; returns the databases and the one
     /// selected when the connection opened, null when it did not or when another server is in
     /// the box by then. Missing is true when the box showed a database the server did not list.
+    /// With <paramref name="openSelected"/>, the selected database must open too, unless Missing
+    /// keeps the dialog open anyway.
     /// </summary>
-    private async Task<(List<string> Databases, string? Selected, bool Missing)?> ConnectAndLoadDatabasesAsync()
+    private async Task<(List<string> Databases, string? Selected, bool Missing)?> ConnectAndLoadDatabasesAsync(
+        bool openSelected)
     {
         var serverName = ServerNameBox.Text?.Trim();
         if (string.IsNullOrEmpty(serverName))
@@ -775,14 +802,15 @@ public partial class ConnectionDialog : Window
         _usedServer = serverName;
         TestButton.IsEnabled = false;
         UpdateConnectEnabled();
+        string? opening = null;
 
         try
         {
             var connection = BuildServerConnection();
-            var connectionString = connection.GetConnectionString(
-                LoginBox.Text?.Trim(),
-                PasswordBox.Text,
-                connectDatabase);
+            // Read once: the fields stay editable, and both connections use the same login.
+            var login = LoginBox.Text?.Trim();
+            var password = PasswordBox.Text;
+            var connectionString = connection.GetConnectionString(login, password, connectDatabase);
 
             var databases = await ListDatabasesAsync(connectionString);
             if (LeftServer(serverName)) return null;
@@ -798,6 +826,18 @@ public partial class ConnectionDialog : Window
 
             var missing = !_typedWhileConnecting && selected != null && shown.Length > 0
                 && !databases.Contains(shown, StringComparer.OrdinalIgnoreCase);
+
+            /* The server also lists databases this login cannot enter. The string is the one the
+               session uses, so the session takes this connection from the pool. */
+            if (openSelected && !missing && !_closed && selected != null && selected != connectDatabase)
+            {
+                opening = selected;
+                // A pick made now would not be the database that opens.
+                SetDatabaseListAvailable(false);
+                await OpenDatabaseAsync(connection.GetConnectionString(login, password, selected));
+                if (LeftServer(serverName)) return null;
+            }
+
             if (missing)
             {
                 StatusText.Text = $"{shown} is not in this server's database list. Connect will open {selected}.";
@@ -816,12 +856,16 @@ public partial class ConnectionDialog : Window
         {
             if (LeftServer(serverName)) return null;
             // The database list stays: the one in it belongs to the server in the box.
-            ShowError(OpenFailureMessage(ex.Message, (ex as SqlException)?.Number, typedDatabase.Length > 0));
+            ShowError(opening != null
+                ? $"Could not open {opening}. {ex.Message}"
+                : OpenFailureMessage(ex.Message, (ex as SqlException)?.Number, typedDatabase.Length > 0));
             return null;
         }
         finally
         {
             _connecting = false;
+            if (opening != null)
+                SetDatabaseListAvailable(_listedServer != null);
             TestButton.IsEnabled = true;
             UpdateConnectEnabled();
         }
@@ -873,7 +917,7 @@ public partial class ConnectionDialog : Window
         for (var i = 0; i < candidates.Length; i++)
         {
             if (string.IsNullOrEmpty(candidates[i])) continue;
-            var found = databases.FindIndex(d => SameName(d, candidates[i]));
+            var found = FindDatabase(databases, candidates[i]);
             if (found < 0) continue;
             index = found;
             picked = i == 0;
@@ -923,7 +967,7 @@ public partial class ConnectionDialog : Window
 
         // Single step: connect and enumerate databases here, so Test Connection is never a
         // prerequisite. On failure the message stays in StatusText and the dialog stays open.
-        var opened = await ConnectAndLoadDatabasesAsync();
+        var opened = await ConnectAndLoadDatabasesAsync(openSelected: true);
         if (opened is not { } result)
             return;
 

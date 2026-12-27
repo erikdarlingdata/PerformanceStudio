@@ -2,8 +2,10 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
 using Microsoft.Win32;
+using Microsoft.Win32.SafeHandles;
 
 namespace PlanViewer.Ssms
 {
@@ -15,6 +17,7 @@ namespace PlanViewer.Ssms
     internal static class AppLauncher
     {
         private const string ExeName = "PlanViewer.App.exe";
+        // The app's pipe has this name and the desktop session's id. v1.35.0 and older serve the name alone.
         private const string PipeName = "SQLPerformanceStudio_OpenFile";
         private const string RegistryKey = @"SOFTWARE\DarlingData\SQLPerformanceStudio";
         private const string RegistryValue = "InstallPath";
@@ -105,15 +108,32 @@ namespace PlanViewer.Ssms
 
         /// <summary>
         /// Tries to send a file path to an already-running instance via named pipe.
-        /// Returns true if the message was delivered.
+        /// Returns true if the message was delivered. Only an app in this desktop session gets it.
         /// </summary>
-        private static bool TrySendToRunningInstance(string filePath)
+        internal static bool TrySendToRunningInstance(
+            string filePath, string pipeName = PipeName, int? desktopSession = null)
+        {
+            int session;
+            using (var process = Process.GetCurrentProcess())
+                session = desktopSession ?? process.SessionId;
+
+            // The second wait is short, because an app that runs has answered or is there by now.
+            return TrySend(filePath, pipeName + "_" + session, 1000, session)
+                || TrySend(filePath, pipeName, 100, session);
+        }
+
+        private static bool TrySend(string filePath, string pipeName, int timeoutMilliseconds, int session)
         {
             try
             {
-                using (var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out))
+                using (var client = new NamedPipeClientStream(".", pipeName, PipeDirection.Out))
                 {
-                    client.Connect(1000); // 1 second timeout
+                    client.Connect(timeoutMilliseconds);
+
+                    // The older name is shared by every session on the machine.
+                    if (!GetNamedPipeServerSessionId(client.SafePipeHandle, out var serverSession)
+                        || serverSession != (uint)session)
+                        return false;
 
                     // A pipe of this name that another account created first must not get
                     // the path. Returning false launches the app instead.
@@ -134,6 +154,10 @@ namespace PlanViewer.Ssms
                 return false;
             }
         }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetNamedPipeServerSessionId(SafePipeHandle pipe, out uint sessionId);
 
         /// <summary>
         /// True when the pipe's owner is this user. The app creates its pipe with .NET's
