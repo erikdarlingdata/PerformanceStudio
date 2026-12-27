@@ -29,6 +29,8 @@ public static partial class SchemaQueryService
             schema_name = SCHEMA_NAME(o.schema_id),
             synonym_base = sn.base_object_name,
             definition = OBJECT_DEFINITION(o.object_id),
+            uses_ansi_nulls = sm.uses_ansi_nulls,
+            uses_quoted_identifier = sm.uses_quoted_identifier,
             is_encrypted = OBJECTPROPERTY(o.object_id, N'IsEncrypted'),
             can_view_definition = HAS_PERMS_BY_NAME(QUOTENAME(SCHEMA_NAME(o.schema_id)) + N'.' + QUOTENAME(o.name), N'OBJECT', N'VIEW DEFINITION'),
             /* Without it, the catalog views leave out rows about what the login cannot see. */
@@ -47,7 +49,9 @@ public static partial class SchemaQueryService
         LEFT JOIN sys.all_objects AS o
           ON o.object_id = x.object_id
         LEFT JOIN sys.synonyms AS sn
-          ON sn.object_id = o.object_id;
+          ON sn.object_id = o.object_id
+        LEFT JOIN sys.all_sql_modules AS sm
+          ON sm.object_id = o.object_id;
         """;
 
     private const string TableQuery = """
@@ -546,7 +550,7 @@ public static partial class SchemaQueryService
 
     /// <summary>
     /// The reads of <see cref="FetchIndexScriptAsync"/>. What the object is, is read only when no
-    /// index came back or the name has no schema. <paramref name="openBase"/> gives the commands for a synonym's base object,
+    /// index came back. <paramref name="openBase"/> gives the commands for a synonym's base object,
     /// from its database (null for the synonym's own) and the name OBJECT_ID reads there.
     /// </summary>
     internal static async Task<string> ReadIndexScriptAsync(
@@ -556,7 +560,7 @@ public static partial class SchemaQueryService
         if (TempTableAnswer(scriptName) is { } temp)
             return temp;
 
-        var indexes = await ReadIndexesAsync(createCommand, ct);
+        var (indexes, schema) = await ReadIndexesAsync(createCommand, ct);
         if (indexes.Count == 0)
         {
             var found = await ReadObjectAsync(createCommand, ct);
@@ -571,15 +575,9 @@ public static partial class SchemaQueryService
                     (commands, baseName) => ReadIndexScriptAsync(commands, baseName, ct),
                     "Its indexes are", "no indexes are shown", ct);
             }
-
-            scriptName = WithFoundSchema(scriptName, found);
-        }
-        else if (string.IsNullOrEmpty(scriptName.Schema))
-        {
-            scriptName = WithFoundSchema(scriptName, await ReadObjectAsync(createCommand, ct));
         }
 
-        return DdlScripter.FormatIndexes(scriptName, indexes);
+        return DdlScripter.FormatIndexes(scriptName with { Schema = schema ?? scriptName.Schema }, indexes);
     }
 
     private const string SynonymBaseQuery = """
@@ -735,7 +733,9 @@ public static partial class SchemaQueryService
 
             return DdlScripter.FormatModule(
                 scriptName, found.Text("schema_name") ?? "", found.Text("object_name") ?? "", type,
-                found.Text("definition"), found.Flag("is_encrypted"), notScripted, notChecked);
+                found.Text("definition"), found.Flag("is_encrypted"), notScripted, notChecked,
+                found.Value("uses_ansi_nulls") == null ? null : found.Flag("uses_ansi_nulls"),
+                found.Value("uses_quoted_identifier") == null ? null : found.Flag("uses_quoted_identifier"));
         }
 
         if (type != "U")

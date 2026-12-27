@@ -127,17 +127,16 @@ public static partial class ShowPlanParser
     /// <summary>
     /// The table a suggested index goes on, with its database: the statement can be run from another
     /// one that has a table of the same name. A temp table gets no database. It keeps its schema, which
-    /// SQL Server ignores there (checked on SQL Server 2016 and 2022).
+    /// SQL Server ignores there (checked on SQL Server 2016 and 2022). A database with no schema keeps
+    /// the empty part, [db]..[t]: without it the database would be read as the schema.
     /// </summary>
     private static string IndexTarget(string database, string schema, string table)
     {
-        if (string.IsNullOrEmpty(schema))
-            return BracketName(table);
+        var schemaPart = string.IsNullOrEmpty(schema) ? "" : BracketName(schema);
+        if (!string.IsNullOrEmpty(database) && !table.StartsWith('#'))
+            return $"{BracketName(database)}.{schemaPart}.{BracketName(table)}";
 
-        var name = $"{BracketName(schema)}.{BracketName(table)}";
-        return string.IsNullOrEmpty(database) || table.StartsWith('#')
-            ? name
-            : $"{BracketName(database)}.{name}";
+        return schemaPart.Length == 0 ? BracketName(table) : $"{schemaPart}.{BracketName(table)}";
     }
 
     /// <summary>
