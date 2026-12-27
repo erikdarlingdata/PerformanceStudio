@@ -434,9 +434,15 @@ public class MissingIndex
     public string Database { get; set; } = "";
     public string Schema { get; set; } = "";
     public string Table { get; set; } = "";
-    /// <summary>The table with its database and schema, as plain text.</summary>
+    /// <summary>
+    /// The table with its database and schema, as plain text. It has the parts that
+    /// <see cref="CreateStatement"/> names it with: no database for a temp table, and db..t when
+    /// only the schema is missing.
+    /// </summary>
     public string FullTableName =>
-        string.Join(".", new[] { Database, Schema, Table }.Where(part => !string.IsNullOrEmpty(part)));
+        !string.IsNullOrEmpty(Database) && !Table.StartsWith('#') ? $"{Database}.{Schema}.{Table}"
+        : string.IsNullOrEmpty(Schema) ? Table
+        : $"{Schema}.{Table}";
     public double Impact { get; set; }
     public List<string> EqualityColumns { get; set; } = new();
     public List<string> InequalityColumns { get; set; } = new();

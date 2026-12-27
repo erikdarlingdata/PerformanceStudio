@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -386,14 +387,27 @@ public partial class PlanViewerControl : UserControl
         ToolTip.SetTip(CostText, detail);
     }
 
+    /// <summary>What the save picker chose: a path, or only a stream when the storage has no local path.</summary>
+    internal sealed record SaveTarget(string? LocalPath, Func<Task<Stream>> OpenWriteAsync);
+
+    /// <summary>Asks where to save the plan, null for a cancel. Tests put an answer here.</summary>
+    internal Func<IStorageProvider, FilePickerSaveOptions, Task<SaveTarget?>> PickSaveTarget { get; set; } =
+        async (picker, options) => await picker.SaveFilePickerAsync(options) is { } file
+            ? new SaveTarget(file.TryGetLocalPath(), file.OpenWriteAsync)
+            : null;
+
+    /// <summary>Writes the plan to a local file, on a thread of the pool. Tests can put their own here.</summary>
+    internal Action<string, string> WritePlanFile { get; set; } = (path, xml) => AtomicFile.WriteAllText(path, xml);
+
     private async void SavePlan_Click(object? sender, RoutedEventArgs e)
     {
-        if (_currentPlan == null || string.IsNullOrEmpty(_currentPlan.RawXml)) return;
+        // Taken at the click: the tab can load a newer plan while the picker is open.
+        if (_currentPlan?.RawXml is not { Length: > 0 } xml) return;
 
         var topLevel = TopLevel.GetTopLevel(this);
         if (topLevel == null) return;
 
-        var file = await topLevel.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        var target = await PickSaveTarget(topLevel.StorageProvider, new FilePickerSaveOptions
         {
             Title = "Save Plan",
             DefaultExtension = "sqlplan",
@@ -406,13 +420,22 @@ public partial class PlanViewerControl : UserControl
             }
         });
 
-        if (file != null)
+        if (target != null)
         {
             try
             {
-                await using var stream = await file.OpenWriteAsync();
-                await using var writer = new StreamWriter(stream);
-                await writer.WriteAsync(_currentPlan.RawXml);
+                if (target.LocalPath is { } path)
+                {
+                    // A failed write leaves the file that was there as it was. A slow share must
+                    // not freeze the window.
+                    await Task.Run(() => WritePlanFile(path, xml));
+                }
+                else
+                {
+                    await using var stream = await target.OpenWriteAsync();
+                    await using var writer = new StreamWriter(stream);
+                    await writer.WriteAsync(xml);
+                }
             }
             catch (Exception ex)
             {
