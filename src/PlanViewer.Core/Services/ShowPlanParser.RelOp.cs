@@ -840,11 +840,7 @@ public static partial class ShowPlanParser
         // An identifier holds 128 characters.
         var indexName = TextCut.Head(string.Join("_", keyColumns), 128);
 
-        // A temp table keeps its schema: SQL Server ignores the schema name on one, so [dbo].[#t] runs
-        // in the session that owns the table (checked on SQL Server 2016 and 2022).
-        var target = string.IsNullOrEmpty(table.Schema)
-            ? BracketName(table.Table)
-            : $"{BracketName(table.Schema)}.{BracketName(table.Table)}";
+        var target = IndexTarget(table.Database, table.Schema, table.Table);
         var sql = $"CREATE INDEX {BracketName(indexName)} ON {target} ({string.Join(", ", keyColumns.Select(BracketName))})";
         if (includeColumns.Count > 0)
             sql += $" INCLUDE ({string.Join(", ", includeColumns.Select(BracketName))})";

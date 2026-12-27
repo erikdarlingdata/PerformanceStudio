@@ -129,7 +129,7 @@ internal sealed class FakeSqlServer(string version) : DbConnection
 
         /* The object's own row, which names the columns the feature query names too. */
         if (query.Contains("object_type = RTRIM(o.type)"))
-            return new DataTableReader(Named(("database_name", "db"), ("object_type", ObjectType),
+            return new DataTableReader(Named(("database_name", "db"), ("object_type", ObjectType), ("schema_name", "dbo"),
                 ("synonym_base", ObjectType == "SN" ? "[base]" : null)));
 
         if (query.Contains("PARSENAME(sn.base_object_name") && SynonymDropped)

@@ -219,11 +219,11 @@ public class DdlScripterTests
     [Fact]
     public void PlanName_WithADotAndABracketInIt_StaysOnePart()
     {
-        var name = SchemaQueryService.TableNameFromPlan("dbo", "dbo.a.b]c");
+        var name = SchemaQueryService.TableNameFromPlan("d]b", "dbo", "dbo.a.b]c");
 
         var sql = DdlScripter.FormatIndexes(name, new[] { Index("IX", "NONCLUSTERED", "[A]") });
 
-        Assert.Contains("ON [dbo].[a.b]]c]", sql);
+        Assert.Contains("ON [d]]b].[dbo].[a.b]]c]", sql);
     }
 
     private static IndexInfo Special(
