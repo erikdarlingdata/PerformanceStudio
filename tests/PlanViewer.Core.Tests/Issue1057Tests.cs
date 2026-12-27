@@ -163,19 +163,36 @@ public class Issue1057Tests
         AssertOwnCpu(stmt, 0, total: 90, busiest: 90);
     }
 
+    /// <summary>Own CPU over all operators is never more than the statement's, on every committed
+    /// actual plan.</summary>
     [Fact]
-    public void OwnCpuSums_Dump()
+    public void OwnCpu_SumsToNoMoreThanTheStatements()
     {
-        var lines = new List<string>();
-        foreach (var file in Directory.GetFiles("Plans", "*.sqlplan").Select(Path.GetFileName).Order())
-            foreach (var (stmt, i) in PlanStatements.EnumerateAll(PlanTestHelper.LoadAndAnalyze(file!)).Select((s, i) => (s, i)))
-                if (stmt.QueryTimeStats is { } time && stmt.RootNode != null)
-                {
-                    lines.Add($"SUM {file} {i} own={Nodes(stmt).Sum(PlanAnalyzer.GetOperatorOwnCpuMs)} cpu={time.CpuTimeMs}");
-                    foreach (var n in Nodes(stmt)) lines.Add($"SUM NODE {file} {n.NodeId} {n.PhysicalOp} owncpu={PlanAnalyzer.GetOperatorOwnCpuMs(n)}");
-                    foreach (var w in stmt.PlanWarnings.Concat(Nodes(stmt).SelectMany(n => n.Warnings))) lines.Add($"SUM BEN {file} {w.WarningType} {w.Severity} {w.MaxBenefitPercent}");
-                }
-        Assert.Fail("\n" + string.Join("\n", lines));
+        var measured = 0;
+        foreach (var file in Directory.GetFiles("Plans", "*.sqlplan").Select(f => Path.GetFileName(f)))
+        {
+            foreach (var stmt in PlanStatements.EnumerateAll(PlanTestHelper.LoadAndAnalyze(file)))
+            {
+                if (stmt.QueryTimeStats is not { } time || stmt.RootNode == null)
+                    continue;
+
+                measured++;
+                var own = Nodes(stmt).Sum(PlanAnalyzer.GetOperatorOwnCpuMs);
+                Assert.True(own <= time.CpuTimeMs, $"{file}: {own} ms of own CPU, {time.CpuTimeMs} ms in the statement");
+            }
+        }
+
+        Assert.True(measured > 40, $"only {measured} statements had run times");
+    }
+
+    /// <summary>The Repartition at node 2 of a real plan: the threads that read it burned 15,003 ms in
+    /// it. The scan that feeds it has the same thread numbers and 2,942 ms, which is not in there.</summary>
+    [Fact]
+    public void RepartitionCpu_OnARealPlan_IsItsWholeCounter()
+    {
+        var stmt = PlanTestHelper.FirstStatement(PlanTestHelper.LoadAndAnalyze("excellent-parallel-spill.sqlplan"));
+
+        Assert.Equal(15_003, PlanAnalyzer.GetOperatorOwnCpuMs(Nodes(stmt).Single(n => n.NodeId == 2)));
     }
 
     private static void AssertOwnCpu(PlanStatement stmt, int nodeId, long total, long busiest)

@@ -24,7 +24,7 @@ Scan With Predicate | Critical | Scan with residual predicate: SQL Server read 5
 
 ### convert_implicit_plan.sqlplan
 Implicit Conversion | Critical | Seek Plan: CONVERT_IMPLICIT(nvarchar(40),[ub].[DisplayName],0)=[@d]
-High Compile CPU | Warning | Query took 1,000ms of CPU just to compile a plan (before any data was read). Simplify the query by breaking it into smaller steps using #temp tables.
+High Compile CPU | Warning | This plan took 1,000ms of CPU just to compile. It is in the plan cache, so this run may have reused it without paying for that. Simplify the query by breaking it into smaller steps using #temp tables.
 Local Variables | Warning | Local variables detected: @d. SQL Server cannot sniff local variable values at compile time, so it uses average density estimates instead of your actual values. Test with OPTION (RECOMPILE) to see if the plan improves. For a permanent fix, use dynamic SQL or a stored procedure to pass the values as parameters instead of local variables.
 Row Estimate Mismatch | Critical | Estimated 1,570 vs Actual 1: 1570x overestimated. The overestimate may have caused the optimizer to make poor choices.
 Non-SARGable Predicate | Warning | Implicit conversion (CONVERT_IMPLICIT) prevents an index seek. Match the parameter or variable data type to the column data type.\nPredicate: CONVERT_IMPLICIT(nvarchar(40),[StackOverflow2013].[dbo].[UsersBad].[DisplayName] as [ub].[DisplayName],0)=[@d]
