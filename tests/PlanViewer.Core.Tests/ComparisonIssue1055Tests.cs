@@ -124,7 +124,9 @@ public class ComparisonIssue1055Tests
     }
 
     [Theory]
-    [InlineData(15, 16)] // Another database gives its procedures other ids.
+    [InlineData(15, 16)]
+    [InlineData(6, 7)] // Another database can give the id of p2 to its p1.
+    [InlineData(6, 0)]
     [InlineData(null, null)] // Query Store is off there.
     public void ObjectIdsThatSayNothingLeaveTheOrder(int? first, int? second)
     {
@@ -137,6 +139,108 @@ public class ComparisonIssue1055Tests
             Assert.All(result.Statements, s => Assert.Equal(ComparisonDirection.Neutral, s.NetDirection));
         }
     }
+
+    /// <summary>
+    /// The ids are the same two, on the SELECTs in the other order. In one database that is what they
+    /// say. In two databases the ids are equal by chance, and the order of the statements decides.
+    /// </summary>
+    [Theory]
+    [InlineData("dev", "dev", "DEV", "dev", true)]
+    [InlineData("dev", "dev", null, null, true)]
+    [InlineData("dev", "dev", "dev", "shared", true)]
+    [InlineData("dev", "dev", "tempdb", "tempdb", true)]
+    [InlineData("dev", "dev", "prod", "prod", false)]
+    [InlineData("dev", "shared", "prod", "shared", false)]
+    public void EqualObjectIdsCountOnlyWhenThePlansDoNotNameTwoDatabases(
+        string? a1, string? a2, string? b1, string? b2, bool idsCount)
+    {
+        var a = Plan(Ran(5, 1, a1), Ran(6, 100, a2));
+        var b = Plan(Ran(6, 1, b1), Ran(5, 100, b2));
+
+        AssertPairedByIds(idsCount, Compare(a, b));
+        AssertPairedByIds(idsCount, Compare(b, a));
+    }
+
+    [Theory]
+    [InlineData("s1", "dev", "S1", "dev", true)]
+    [InlineData("s1", "dev", "s1", null, true)]
+    [InlineData("s1", "dev", null, null, true)]
+    [InlineData("s1", "dev", "s2", "dev", false)]
+    [InlineData("s1", "dev", "s1", "prod", false)]
+    [InlineData("s1", "Sales", "s1", "sales", false)] // A case-sensitive server can hold both.
+    public void EqualObjectIdsCountOnlyWhenTheServerFactsDoNotNameTwoDatabases(
+        string? serverA, string? databaseA, string? serverB, string? databaseB, bool idsCount)
+    {
+        var a = ResultMapper.Map(ShowPlanParser.Parse(Xml(Ran(5, 1), Ran(6, 100))), "test", Facts(serverA, databaseA));
+        var b = ResultMapper.Map(ShowPlanParser.Parse(Xml(Ran(6, 1), Ran(5, 100))), "test", Facts(serverB, databaseB));
+
+        AssertPairedByIds(idsCount, Compare(a, b));
+        AssertPairedByIds(idsCount, Compare(b, a));
+    }
+
+    /// <summary>The window's own Compare Plans passes on what each tab knows about its server.</summary>
+    [Theory]
+    [InlineData("s1", true)]
+    [InlineData("s2", false)]
+    public void TheWindowComparesWithTheServerFactsOfTheTabs(string serverB, bool idsCount)
+    {
+        HeadlessUi.Run(() =>
+        {
+            var folder = Directory.CreateTempSubdirectory("ps1055");
+            var window = new MainWindow { Width = 1280, Height = 800 };
+            try
+            {
+                window.Show();
+                window.MainTabControl.Items.Clear();
+                foreach (var (name, xml) in new[]
+                         {
+                             ("a.sqlplan", Xml(Ran(5, 1), Ran(6, 100))), ("b.sqlplan", Xml(Ran(6, 1), Ran(5, 100)))
+                         })
+                {
+                    var path = Path.Combine(folder.FullName, name);
+                    System.IO.File.WriteAllText(path, xml);
+                    window.LoadPlanFile(path);
+                }
+                var plans = window.CollectAllPlanTabs();
+                plans[0].viewer.Metadata = Facts("s1", null);
+                plans[1].viewer.Metadata = Facts(serverB, null);
+
+                window.ShowCompareDialog(plans[0].viewer);
+                Dispatcher.UIThread.RunJobs();
+                Assert.Single(window.OwnedWindows).GetLogicalDescendants().OfType<Button>()
+                    .Single(button => Equals(button.Content, "Compare Plans"))
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+
+                var comparison = Assert.Single(window.OwnedWindows);
+                var changes = comparison.GetLogicalDescendants().OfType<TextBlock>()
+                    .Count(block => block.Text?.Contains('%') == true);
+                comparison.Close();
+                Dispatcher.UIThread.RunJobs();
+
+                // Paired by id, each SELECT has a cost that changed. Paired in order, none has.
+                Assert.Equal(idsCount, changes > 0);
+            }
+            finally
+            {
+                ChromeTestCleanup.PutAway(window);
+                folder.Delete(true);
+            }
+        });
+    }
+
+    /// <summary>Paired by id, one SELECT got better and one worse. Paired in order, neither changed.</summary>
+    private static void AssertPairedByIds(bool byIds, ComparisonResult result) =>
+        Assert.Equal(
+            byIds ? [ComparisonDirection.Better, ComparisonDirection.Worse]
+                : [ComparisonDirection.Neutral, ComparisonDirection.Neutral],
+            result.Statements.Select(s => s.NetDirection).OrderBy(d => d.ToString()).ToArray());
+
+    private static ServerMetadata? Facts(string? server, string? database) => server == null ? null : new ServerMetadata
+    {
+        ServerName = server,
+        Database = database == null ? null : new DatabaseMetadata { Name = database }
+    };
 
     /// <summary>
     /// Only the estimated plan names the procedure. A statement without one is of the batch there and
@@ -231,6 +335,10 @@ public class ComparisonIssue1055Tests
         var json = JsonSerializer.Serialize(analysis);
         Assert.DoesNotContain("ModulePath", json);
         Assert.DoesNotContain("NotRecorded", json);
+
+        var ran = Plan(Ran(5, 1));
+        Assert.Equal(5, ran.Statements.Single().ParentObjectId);
+        Assert.DoesNotContain("ParentObjectId", JsonSerializer.Serialize(ran));
     }
 
     // --- Top ten waits -------------------------------------------------------------------------
@@ -506,8 +614,10 @@ public class ComparisonIssue1055Tests
             $"<StmtSimple {attributes} StatementText=\"{text}\" StatementType=\"SELECT\" QueryHash=\"{hash}\" StatementSubTreeCost=\"{cost}\"><QueryPlan>{inQueryPlan}</QueryPlan></StmtSimple>");
 
     /// <summary>The SELECT as an actual plan has it, with the id of its procedure when there is one.</summary>
-    private static string Ran(int? parent, double cost) =>
-        Select("", cost, attributes: parent is { } id ? $"ParentObjectId=\"{id}\"" : "");
+    private static string Ran(int? parent, double cost, string? database = null) =>
+        Select(database == null ? "" : Scan("", inner:
+                $"<IndexScan><Object Database=\"[{database}]\" Schema=\"[dbo]\" Table=\"[t]\" /></IndexScan>"),
+            cost, attributes: parent is { } id ? $"ParentObjectId=\"{id}\"" : "");
 
     /// <summary>A call of a procedure that runs one SELECT, and <paramref name="inner"/> after it.</summary>
     private static string Exec(string name, double cost, string inner = "", string hash = "0xAA", string text = "SELECT x FROM t") =>
