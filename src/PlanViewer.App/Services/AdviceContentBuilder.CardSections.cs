@@ -26,14 +26,8 @@ internal static partial class AdviceContentBuilder
 
     private static List<Finding> CollectFindings(StatementResult stmt)
     {
-        /* Same suppression the report applies: the generic "Memory Grant" warning is noise once a
-           specific one has named the grant, and a card showing it while the pasted text does not
-           would make the two views disagree about how many findings there are. */
-        var hasDetailedMemoryGrant = stmt.Warnings.Any(w =>
-            w.Type == "Excessive Memory Grant" || w.Type == "Large Memory Grant");
-
-        var findings = stmt.Warnings
-            .Where(w => !(w.Type == "Memory Grant" && hasDetailedMemoryGrant))
+        // The text report lists the same ones, so the two views agree on how many findings there are.
+        var findings = stmt.WarningsToList()
             .Select(w => new Finding(w, w.Operator))
             .ToList();
 
@@ -369,10 +363,24 @@ internal static partial class AdviceContentBuilder
             };
             tb.Inlines!.Add(new Run(p.Name) { Foreground = LabelBrush });
             tb.Inlines.Add(new Run(" " + p.DataType) { Foreground = QuietTextBrush });
-            tb.Inlines.Add(new Run(" = " + p.CompiledText) { Foreground = CodeBrush });
+            tb.Inlines.Add(new Run(" = " + p.ValueText) { Foreground = CodeBrush });
             if (p.SniffingIssue)
-                tb.Inlines.Add(new Run("  runtime value differs") { Foreground = CriticalBrush, FontWeight = FontWeight.SemiBold });
+                tb.Inlines.Add(new Run(p.SniffingDoubt == null ? "  parameter sniffing" : "  possible sniffing")
+                {
+                    Foreground = CriticalBrush, FontWeight = FontWeight.SemiBold
+                });
             body.Children.Add(tb);
+
+            if (p.SniffingDoubt != null)
+                body.Children.Add(new SelectableTextBlock
+                {
+                    Text = p.SniffingDoubt,
+                    FontFamily = MonoFont,
+                    FontSize = 12,
+                    Foreground = QuietTextBrush,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Avalonia.Thickness(24, 0, 0, 1)
+                });
         }
     }
 

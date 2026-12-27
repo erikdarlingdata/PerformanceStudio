@@ -14,6 +14,7 @@ using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using AvaloniaEdit;
 using AvaloniaEdit.CodeCompletion;
 using AvaloniaEdit.Document;
@@ -97,35 +98,124 @@ public partial class QuerySessionControl : UserControl
         return text.IndexOf('\n', first + 1) >= 0 || !string.IsNullOrWhiteSpace(text);
     }
 
+    /// <summary>How the editor's Cut and Copy write to the clipboard. A test replaces it to make it wait.</summary>
+    internal Func<Avalonia.Visual, string, Task<bool>> WriteClipboard { get; set; } = ClipboardHelper.TrySetTextAsync;
+
+    /// <summary>How the editor's Paste reads the clipboard. A test replaces it to make it wait.</summary>
+    internal Func<Avalonia.Visual, Task<string?>> ReadClipboard { get; set; } = ClipboardHelper.TryGetTextAsync;
+
+    /// <summary>
+    /// Remembers the editor's text, selection and caret. The result says whether all three are still
+    /// the same: a busy clipboard can make Cut and Paste wait while the editor stays live.
+    /// </summary>
+    private Func<bool> WatchEditor()
+    {
+        var version = QueryEditor.Document.Version;
+        var selection = QueryEditor.TextArea.Selection;
+        var caret = QueryEditor.CaretOffset;
+        return () => ReferenceEquals(QueryEditor.Document.Version, version)
+            && QueryEditor.TextArea.Selection.Equals(selection)
+            && QueryEditor.CaretOffset == caret;
+    }
+
+    /// <summary>Copies the selection, or the caret's whole line when there is none.</summary>
+    private async Task CopyInEditorAsync()
+    {
+        var area = QueryEditor.TextArea;
+        var document = QueryEditor.Document;
+        var line = document.GetLineByNumber(area.Caret.Line);
+        var text = area.Selection.IsEmpty
+            ? document.GetText(line.Offset, line.TotalLength)
+            : area.Selection.GetText();
+        if (!string.IsNullOrEmpty(text))
+            await WriteClipboard(this, TextUtilities.NormalizeNewLines(text, Environment.NewLine));
+    }
+
+    /// <summary>
+    /// Cuts the selection, or the caret's whole line when there is none. The text goes only once it
+    /// has reached the clipboard: a failed copy must not destroy it.
+    /// </summary>
+    private async Task CutInEditorAsync()
+    {
+        var area = QueryEditor.TextArea;
+        var document = QueryEditor.Document;
+        var selection = area.Selection;
+        var line = document.GetLineByNumber(area.Caret.Line);
+        var (lineStart, lineLength) = (line.Offset, line.TotalLength);
+
+        var text = selection.IsEmpty ? document.GetText(lineStart, lineLength) : selection.GetText();
+        if (string.IsNullOrEmpty(text)) return;
+
+        var unchanged = WatchEditor();
+        if (!await WriteClipboard(this, TextUtilities.NormalizeNewLines(text, Environment.NewLine)) || !unchanged())
+            return;
+
+        if (selection.IsEmpty)
+            document.Remove(lineStart, lineLength);
+        else
+            selection.ReplaceSelectionWithText("");
+        area.Caret.BringCaretToView();
+    }
+
+    /// <summary>
+    /// Pastes over the selection the command was given on, if it is still there. A paste at a caret
+    /// overwrites nothing, so it goes in wherever the caret is once the clipboard has answered.
+    /// </summary>
+    private async Task PasteInEditorAsync()
+    {
+        var area = QueryEditor.TextArea;
+        var atCaret = area.Selection.IsEmpty;
+        var unchanged = WatchEditor();
+
+        var text = await ReadClipboard(this);
+        if (string.IsNullOrEmpty(text) || !(atCaret ? area.Selection.IsEmpty : unchanged())) return;
+
+        var newLine = TextUtilities.GetNewLineFromDocument(QueryEditor.Document, area.Caret.Line);
+        area.Selection.ReplaceSelectionWithText(TextUtilities.NormalizeNewLines(text, newLine));
+        area.Caret.BringCaretToView();
+    }
+
+    /// <summary>
+    /// The Cut, Copy and Paste keys, ahead of the editor's own handling, which removes the text without
+    /// waiting for the clipboard and has no Ctrl+Insert. Not for the find box, which is inside the editor too.
+    /// </summary>
+    private void OnEditorClipboardKeyPreview(object? sender, KeyEventArgs e)
+    {
+        if (!ReferenceEquals(e.Source, QueryEditor.TextArea)
+            || this.GetPlatformSettings()?.HotkeyConfiguration is not { } keys)
+            return;
+
+        // Avalonia's list of Cut keys has no Shift+Delete, though its Paste keys have Shift+Insert.
+        if (keys.Cut.Any(k => k.Matches(e)) || e is { Key: Key.Delete, KeyModifiers: KeyModifiers.Shift })
+            _ = CutInEditorAsync();
+        else if (keys.Copy.Any(k => k.Matches(e)))
+            _ = CopyInEditorAsync();
+        else if (keys.Paste.Any(k => k.Matches(e)))
+            _ = PasteInEditorAsync();
+        else
+            return;
+
+        e.Handled = true;
+    }
+
     private void SetupEditorContextMenu()
     {
         var cutItem = new MenuItem { Header = "Cut" };
         cutItem.Click += async (_, _) =>
         {
-            var selection = QueryEditor.TextArea.Selection;
-            if (selection.IsEmpty) return;
-            var text = selection.GetText();
-            // Only remove the selection once the text has actually reached the
-            // clipboard; a failed copy must not destroy the user's text.
-            if (await ClipboardHelper.TrySetTextAsync(this, text))
-                selection.ReplaceSelectionWithText("");
+            if (!QueryEditor.TextArea.Selection.IsEmpty)
+                await CutInEditorAsync();
         };
 
         var copyItem = new MenuItem { Header = "Copy" };
         copyItem.Click += async (_, _) =>
         {
-            var selection = QueryEditor.TextArea.Selection;
-            if (selection.IsEmpty) return;
-            await ClipboardHelper.TrySetTextAsync(this, selection.GetText());
+            if (!QueryEditor.TextArea.Selection.IsEmpty)
+                await CopyInEditorAsync();
         };
 
         var pasteItem = new MenuItem { Header = "Paste" };
-        pasteItem.Click += async (_, _) =>
-        {
-            var text = await ClipboardHelper.TryGetTextAsync(this);
-            if (string.IsNullOrEmpty(text)) return;
-            QueryEditor.TextArea.PerformTextInput(text);
-        };
+        pasteItem.Click += async (_, _) => await PasteInEditorAsync();
 
         var selectAllItem = new MenuItem { Header = "Select All" };
         selectAllItem.Click += (_, _) =>

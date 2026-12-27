@@ -286,6 +286,8 @@ public partial class QuerySessionControl : UserControl
             Avalonia.Interactivity.RoutingStrategies.Tunnel);
         QueryEditor.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, OnEditorEscapePreview,
             Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        QueryEditor.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, OnEditorClipboardKeyPreview,
+            Avalonia.Interactivity.RoutingStrategies.Tunnel);
         RunCancelButton.Content = Helpers.AppIcons.MakeContent(Helpers.AppIcons.Stop, "Cancel");
 
         QueryEditor.Document.Changed += OnEditorDocumentChanged;

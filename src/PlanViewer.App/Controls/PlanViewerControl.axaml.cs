@@ -817,6 +817,9 @@ public partial class PlanViewerControl : UserControl
     /// <summary>Raised when another plan or statement is shown, or none.</summary>
     internal event Action? PlanShown;
 
+    /// <summary>Raised when the viewer is given a plan, so also when a changed file is loaded over the one it had.</summary>
+    internal event Action? PlanLoaded;
+
     /// <summary>
     /// <see cref="Clear"/> for a plan whose tab is closing, and word of it to what is still open
     /// about the plan. Clear alone is also the first half of a reload, where the tab stays.
@@ -893,6 +896,8 @@ public partial class PlanViewerControl : UserControl
         _queryText = queryText;
         LastLoadError = null;
         RunMessageBanner.IsVisible = false;
+        // Before the plan is read: one that turns out empty has replaced the old one as well.
+        PlanLoaded?.Invoke();
 
         // Query text stored for copy/repro but no longer shown in a
         // separate expander — it's already visible in the Statements grid.
