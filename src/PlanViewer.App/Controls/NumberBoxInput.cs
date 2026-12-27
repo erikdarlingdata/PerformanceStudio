@@ -19,7 +19,8 @@ internal static class NumberBoxInput
     /// <summary>
     /// Hands <paramref name="apply"/> the number the box stands for, when that changes: what is
     /// typed, held to the maximum, or what the box had at focus while the text is empty, not a
-    /// number or below the minimum. Leaving the box, or Enter on such a text or one past the
+    /// number or below the minimum. A number that Enter has shown or a spin has set counts as the one
+    /// at focus from then on. Leaving the box, or Enter on such a text or one past the
     /// maximum (which then goes no further), shows that number, one below the minimum now the
     /// minimum, with the note if that is not what was typed or the box was emptied.
     /// <para>An <paramref name="optional"/> box may be left empty, and has no limit worth moving a
@@ -66,6 +67,7 @@ internal static class NumberBoxInput
             var number = refused ? kept : past ?? box.Value ?? (optional ? null : kept);
             refused = false;
             past = null;
+            kept = number;
             box.Value = number;
             box.Text = number?.ToString(box.FormatString, box.NumberFormat) ?? "";
             Note(say);
@@ -110,10 +112,20 @@ internal static class NumberBoxInput
             if (e.Property != InputElement.IsKeyboardFocusWithinProperty) return;
 
             if (box.IsKeyboardFocusWithin)
+            {
+                Note(false); // it is about what was typed before
                 Keep();
+            }
             else
+            {
                 Settle();
+            }
         };
+        // It bubbles from the spinner inside the box, which has changed the number by then.
+        box.AddHandler(Spinner.SpinEvent, (_, _) =>
+        {
+            if (!refused && past == null) Keep();
+        }, handledEventsToo: true);
         // Ahead of the box's own Enter and a window's default button.
         box.AddHandler(InputElement.KeyDownEvent, (_, e) =>
         {
@@ -142,13 +154,16 @@ internal static class NumberBoxInput
         // tooltip, and the number changes after it.
         void Show(string? said)
         {
-            ToolTip.SetTip(box, said != null ? tip : null);
-            ToolTip.SetIsOpen(box, said != null);
+            if (said == null)
+            {
+                TakeDownNote(box);
+                return;
+            }
+
+            ToolTip.SetTip(box, tip);
+            ToolTip.SetIsOpen(box, true);
             AutomationProperties.SetHelpText(box, said);
-            if (said != null)
-                box.BorderBrush = (IBrush)box.FindResource("ErrorBrush")!;
-            else
-                box.ClearValue(NumericUpDown.BorderBrushProperty);
+            box.BorderBrush = (IBrush)box.FindResource("ErrorBrush")!;
         }
 
         // The tooltip floats over the window: a click anywhere, or leaving the window, takes it down.
@@ -168,5 +183,17 @@ internal static class NumberBoxInput
             top?.RemoveHandler(InputElement.PointerPressedEvent, Press);
             if (top is Window window) window.Deactivated -= Deactivate;
         };
+    }
+
+    /// <summary>
+    /// Takes down the note and the border of <see cref="WatchWithTip"/>. For code that sets the box to
+    /// a value it can have already, which raises no ValueChanged.
+    /// </summary>
+    public static void TakeDownNote(NumericUpDown box)
+    {
+        ToolTip.SetTip(box, null);
+        ToolTip.SetIsOpen(box, false);
+        AutomationProperties.SetHelpText(box, null);
+        box.ClearValue(NumericUpDown.BorderBrushProperty);
     }
 }

@@ -121,10 +121,10 @@ END;";
         }
     }
 
-    /// <summary>Reads the group result set, the third of a grouped batch. A query hash's has two more
-    /// columns, for the modules it covers.</summary>
-    private static async Task ReadGroupRowsAsync(
-        SqlDataReader reader, QueryStoreGroupedResult result,
+    /// <summary>Reads the group result set, the third of a grouped batch.</summary>
+    /// <param name="withModules">Two more columns follow, for the modules a query hash covers.</param>
+    internal static async Task ReadGroupRowsAsync(
+        DbDataReader reader, QueryStoreGroupedResult result, bool withModules,
         Action<QueryStoreGroupedPlanRow, string> setKey, CancellationToken ct)
     {
         if (!await reader.NextResultAsync(ct))
@@ -144,7 +144,7 @@ END;";
                 LastExecutedUtc = ((DateTimeOffset)reader.GetValue(8)).UtcDateTime,
                 ExecutionTypeDesc = reader.IsDBNull(9) ? "" : reader.GetString(9),
             };
-            if (reader.FieldCount > 10)
+            if (withModules)
             {
                 row.ModuleCount = reader.GetInt32(10);
                 row.CoversAdHoc = reader.GetInt32(11) == 1;
@@ -228,7 +228,7 @@ END;";
         }
 
         // Result set 3: Group rows (query_hash totals)
-        await ReadGroupRowsAsync(reader, result, (row, key) => row.QueryHash = key, ct);
+        await ReadGroupRowsAsync(reader, result, withModules: true, (row, key) => row.QueryHash = key, ct);
 
         // Result set 4: the plans behind the group rows
         await ReadPlanKeysAsync(reader, result, ct);
@@ -722,7 +722,7 @@ WHERE EXISTS (SELECT 1 FROM #top_hashes AS th WHERE th.query_hash = q.query_hash
         }
 
         // Result set 3: Group rows (module totals)
-        await ReadGroupRowsAsync(reader, result, (row, key) => row.ModuleName = key, ct);
+        await ReadGroupRowsAsync(reader, result, withModules: false, (row, key) => row.ModuleName = key, ct);
 
         // Result set 4: the plans behind the group rows
         await ReadPlanKeysAsync(reader, result, ct);

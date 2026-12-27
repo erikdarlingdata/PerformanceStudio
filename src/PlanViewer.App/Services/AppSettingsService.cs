@@ -369,9 +369,8 @@ internal sealed class AppSettingsService
 
     /// <summary>
     /// True from a <see cref="Load"/> that found the settings file unreadable until one that reads
-    /// it, which blocks every save (see <see cref="_saveBlocked"/>). The Settings window
-    /// checks it after saving, so it can say the save did not happen instead of closing as if
-    /// it had.
+    /// it, which blocks every save (see <see cref="_saveBlocked"/>). The main window checks it
+    /// to read the file again before it uses or writes the open-tab list.
     /// </summary>
     internal static bool SaveBlocked => _saveBlocked;
 

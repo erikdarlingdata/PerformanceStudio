@@ -56,14 +56,20 @@ public class KeychainCredentialService : ICredentialService
     /// Stores the login before any other item of the server is removed, so a refused save leaves
     /// the earlier login as it was. An item for the same account is updated in the keychain it is
     /// in, which need not be the default one.
+    /// <para>One case differs: without the keychain's list, the items are found one at a time. When a
+    /// later one cannot be removed, the save fails and the earlier ones are gone.</para>
     /// </summary>
     public bool SaveCredential(string serverId, string username, string password)
     {
-        var earlier = Items(serverId);
+        var listed = Items(serverId);
+        var earlier = listed ?? FoundItem(serverId);
         var same = earlier.FirstOrDefault(i => i.Account == username);
 
         var line = AddLine(serverId, username, password, same?.Keychain ?? _keychainPath);
         if (line == null || RunSecurity(["-i"], stdin: line).ExitCode != 0) return false;
+
+        if (listed == null)
+            return RemoveUntilRead(serverId, username, password, updated: same != null);
 
         /* Reads search by service alone, so an item for another account has to go. The one that
            reads find goes last: if one stays, the earlier login is still the one in use. */
@@ -80,22 +86,48 @@ public class KeychainCredentialService : ICredentialService
         return GetCredential(serverId) == (username, password);
     }
 
+    /// <summary>
+    /// Removes the item that a read finds until that is the new login. For a save without the list
+    /// of the items, where each one shows only when the one before it is gone.
+    /// </summary>
+    /// <param name="updated">The new login replaced the password of an item that was there.</param>
+    private bool RemoveUntilRead(string serverId, string username, string password, bool updated)
+    {
+        for (var removed = 0; removed <= MaxItemsPerService; removed++)
+        {
+            var read = GetCredential(serverId);
+            if (read == (username, password)) return true;
+
+            // A password that cannot be read does not say that the item is an old one.
+            if (read == null || FoundItem(serverId) is not [var item] || !RemoveItem(serverId, item))
+                break;
+        }
+
+        if (!updated)
+            RemoveItem(serverId, new KeychainItem(_keychainPath, username));
+        return false;
+    }
+
     /// <summary>One item of a server. The keychain is null for the user's default one.</summary>
     private sealed record KeychainItem(string? Keychain, string Account);
 
-    /// <summary>The server's items in every keychain, in the order in which a read finds them.</summary>
-    private List<KeychainItem> Items(string serverId)
+    /// <summary>The server's items in every keychain, in the order in which a read finds them. Null
+    /// when the keychain does not give the list.</summary>
+    private List<KeychainItem>? Items(string serverId)
     {
         var (exitCode, output, _) = RunSecurity(Command("dump-keychain"));
-        // Without the full list, the item that a read finds is the one to take care of.
-        if (exitCode != 0)
-            output = RunSecurity(Command("find-generic-password", "-s", ServiceName(serverId))).StdOut;
+        return exitCode == 0 ? ItemsIn(output, serverId) : null;
+    }
 
-        return Entries(output)
+    /// <summary>The one item that a read finds, or none.</summary>
+    private List<KeychainItem> FoundItem(string serverId) =>
+        ItemsIn(RunSecurity(Command("find-generic-password", "-s", ServiceName(serverId))).StdOut, serverId);
+
+    private static List<KeychainItem> ItemsIn(string output, string serverId) =>
+        Entries(output)
             .Where(e => e.Service == ServiceName(serverId))
             .Select(e => new KeychainItem(e.Keychain, e.Account))
             .ToList();
-    }
 
     private bool RemoveItem(string serverId, KeychainItem item)
     {

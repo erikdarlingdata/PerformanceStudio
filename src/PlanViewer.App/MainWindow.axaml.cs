@@ -515,6 +515,9 @@ public partial class MainWindow : Window
         {
             IsShuttingDown = true;
 
+            // Before the save, which can wait for seconds: a file that comes meanwhile would never open.
+            StopPipeServer();
+
             /* The debounced writer (#490) is finished: stop its timer so a pending tick cannot
                fire into a window being torn down, and let the write below be the last word.
                It stays the authoritative final write — mostly redundant now that membership
@@ -541,8 +544,6 @@ public partial class MainWindow : Window
 
             // Save the list of currently open tabs (paths, scratch and plan entries) for session restore
             SaveOpenPlans(atExit: true);
-
-            StopPipeServer();
 
             /* Close all detached free-floating windows. Before the first await: they close without
                asking now, so nobody may type in one while the MCP server stops (#1048). */
@@ -1069,6 +1070,8 @@ public partial class MainWindow : Window
             return;
         }
 
+        // Fills _appSettings in when the file could not be read before and can be now.
+        AppSettingsService.Load();
         _settingsWindow = new SettingsWindow(_appSettings);
         _settingsWindow.SettingsSaved += settings =>
         {

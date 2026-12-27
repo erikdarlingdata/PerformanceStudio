@@ -173,12 +173,18 @@ public partial class QueryStoreGridControl : UserControl
         AppSettingsService.Save(s);
     }
 
+    private static void SetMinBox(NumericUpDown box, long? value)
+    {
+        box.Value = value;
+        NumberBoxInput.TakeDownNote(box);
+    }
+
     /// <summary>Resets every input in the server-filter panel to its empty state.</summary>
     private void ResetServerFilterPanelInputs()
     {
-        MinExecBox.Value = null;
-        MinCpuBox.Value = null;
-        MinDurBox.Value = null;
+        SetMinBox(MinExecBox, null);
+        SetMinBox(MinCpuBox, null);
+        SetMinBox(MinDurBox, null);
         TextSearchBox.Text = "";
         TextExcludeBox.Text = "";
         EscapeBracketsBox.IsChecked = false;
@@ -193,9 +199,9 @@ public partial class QueryStoreGridControl : UserControl
     {
         switch (kind)
         {
-            case ServerFilterKind.MinExecutions: MinExecBox.Value = null; break;
-            case ServerFilterKind.MinCpuMs: MinCpuBox.Value = null; break;
-            case ServerFilterKind.MinDurationMs: MinDurBox.Value = null; break;
+            case ServerFilterKind.MinExecutions: SetMinBox(MinExecBox, null); break;
+            case ServerFilterKind.MinCpuMs: SetMinBox(MinCpuBox, null); break;
+            case ServerFilterKind.MinDurationMs: SetMinBox(MinDurBox, null); break;
             case ServerFilterKind.QueryTextSearch: TextSearchBox.Text = ""; break;
             case ServerFilterKind.QueryTextSearchNot: TextExcludeBox.Text = ""; break;
             case ServerFilterKind.IncludeQueryIds: IncludeQueryIdsBox.Text = ""; break;
@@ -261,9 +267,9 @@ public partial class QueryStoreGridControl : UserControl
                 var box = BoxValueFor(state.Operator, value);
                 switch (kind)
                 {
-                    case ServerFilterKind.MinExecutions: _serverFilterState.SetExecutions(condition); MinExecBox.Value = box; break;
-                    case ServerFilterKind.MinCpuMs: _serverFilterState.SetAvgCpuMs(condition); MinCpuBox.Value = box; break;
-                    case ServerFilterKind.MinDurationMs: _serverFilterState.SetAvgDurationMs(condition); MinDurBox.Value = box; break;
+                    case ServerFilterKind.MinExecutions: _serverFilterState.SetExecutions(condition); SetMinBox(MinExecBox, box); break;
+                    case ServerFilterKind.MinCpuMs: _serverFilterState.SetAvgCpuMs(condition); SetMinBox(MinCpuBox, box); break;
+                    case ServerFilterKind.MinDurationMs: _serverFilterState.SetAvgDurationMs(condition); SetMinBox(MinDurBox, box); break;
                 }
                 // The filter also stays on the column, whose button shows it. The chip takes both off.
                 _activeFilters[columnId] = state;
