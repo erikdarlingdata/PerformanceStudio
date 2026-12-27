@@ -425,14 +425,7 @@ public static class QueryStoreCommand
     {
         // Before the connection: nothing is read or written for a folder that cannot take this export.
         var outDir = outputDir?.FullName ?? Directory.GetCurrentDirectory();
-        if (QueryStoreExportFolder.OtherExport(outDir, SummaryFileName, server, database) is { } other)
-        {
-            Console.Error.WriteLine(TerminalText.Safe(
-                $"{outDir} holds the Query Store export of {other}. The files of two databases can have the same names, " +
-                "so nothing was written. Use --output-dir to name another folder."));
-            Environment.ExitCode = 1;
-            return;
-        }
+        await QueryStoreExportFolder.CheckAsync(outDir, server, database);
 
         // Verify Query Store is enabled
         Console.Error.Write($"Checking Query Store on {server}/{database}... ");
@@ -467,7 +460,8 @@ public static class QueryStoreCommand
 
     /// <summary>
     /// Writes the files of the fetched plans and says so on <paramref name="log"/>. No plans is a run
-    /// like any other: its summary.txt has no rows. Returns how many plans failed.
+    /// like any other: its summary.txt has no rows. Returns how many plans failed. Throws
+    /// <see cref="ExportRefusedException"/> when the folder holds another export.
     /// </summary>
     internal static async Task<int> ExportAsync(
         IReadOnlyList<QueryStorePlan> plans, string server, string database, string orderBy, int hoursBack,
@@ -488,6 +482,7 @@ public static class QueryStoreCommand
         }
 
         Directory.CreateDirectory(outDir);
+        var earlier = QueryStoreExportFolder.Plans(outDir);
 
         var failed = await AnalyzePlansAsync(
             plans, server, database, orderBy, hoursBack, outDir, outputFormat, compact, warningsOnly,
@@ -498,6 +493,11 @@ public static class QueryStoreCommand
         if (plans.Count > 1)
             log.WriteLine($"Processed {plans.Count} plans: {plans.Count - failed - notStored} succeeded, {failed} failed"
                 + (notStored > 0 ? $", {notStored} with no plan stored" : ""));
+        var left = earlier.Where(f => File.Exists(f.Name) && File.GetLastWriteTimeUtc(f.Name) == f.Written)
+            .Select(f => Path.GetFileName(f.Name))
+            .ToList();
+        if (left.Count > 0)
+            log.WriteLine(TerminalText.Safe($"Left from an earlier run, not replaced: {string.Join(", ", left)}"));
         log.WriteLine($"Output: {outDir}");
         log.WriteLine($"Summary: {Path.Combine(outDir, SummaryFileName)}");
         return failed;
@@ -528,16 +528,16 @@ public static class QueryStoreCommand
             "#", "Query ID", "Plan ID", "Query Hash", "Module", metricHeader, "Executions", "Warns", "Crit", "Info"));
         summaryLines.Add(new string('-', 130));
 
-        Task WriteSummaryAsync(IEnumerable<string> lines) => OutputFile.WriteAsync(
-            Path.Combine(outDir, SummaryFileName),
-            writer =>
-            {
-                foreach (var line in lines.Append("").Concat(QueryStoreExportFolder.Record(server, database)))
-                    writer.WriteLine(line);
-            });
+        IEnumerable<string> WithRecord(IEnumerable<string> lines) =>
+            lines.Append("").Concat(QueryStoreExportFolder.Record(server, database));
 
-        if (plans.Count > 0)
-            await WriteSummaryAsync(summaryLines.Append(" Not finished: the run that writes this summary was stopped or is still running."));
+        if (!await QueryStoreExportFolder.ClaimAsync(
+                outDir, server, database, WithRecord(summaryLines.Append(QueryStoreExportFolder.NotFinished))))
+        {
+            log.WriteLine(TerminalText.Safe(
+                $"The {SummaryFileName} in {outDir} is from an older version and names no server. " +
+                "If its plans are from another server, this run can replace them."));
+        }
 
         var failed = 0;
         for (int i = 0; i < plans.Count; i++)
@@ -598,7 +598,11 @@ public static class QueryStoreCommand
             }
         }
 
-        await WriteSummaryAsync(summaryLines);
+        await OutputFile.WriteAsync(Path.Combine(outDir, SummaryFileName), writer =>
+        {
+            foreach (var line in WithRecord(summaryLines))
+                writer.WriteLine(line);
+        });
 
         return failed;
     }

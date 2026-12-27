@@ -564,9 +564,9 @@ This command analyzes the top queries in Query Store. Run `planview query-store 
 
 It writes `query_<id>_plan_<id>.sqlplan` and the analysis files for each plan, and one `summary.txt`. They go to the folder that `--output-dir` names, or to the current directory.
 
-- The end of `summary.txt` names the server and the database. When you export the same database again, the new files replace the old ones.
-- Use one folder for each database. Two databases can have the same query and plan IDs. If the folder holds the export of another server or database, the command writes nothing, prints a message and exits with code 1. The names are compared as you type them, without case, so `localhost` and the real name of the same server count as two servers.
-- A `summary.txt` from an older version names only the database, so only the database is compared.
+- The end of `summary.txt` names the server and the database. When you export the same database again, a new file replaces the old one of the same name. Plans that the new run does not have stay, and the command names them.
+- Use one folder for each database. Two databases can have the same query and plan IDs. If the folder holds the plans of another server or database, or plans that no `summary.txt` names, the command writes nothing, prints a message and exits with code 1. A folder with no `query_*_plan_*` files is free. The names are compared as you type them, without case, so `localhost` and the real name of the same server count as two servers. On a case-sensitive server, two databases whose names differ only in case count as one, so give each its own folder.
+- A `summary.txt` from an older version names only the database, so only the database is compared, and the command prints a line about it.
 - When no data matches, the exit code is 0 and `summary.txt` has no rows.
 - While the command runs, `summary.txt` says that the run is not finished. It still says so if the run is stopped.
 - The analysis files have the facts of the server, such as its name and version.

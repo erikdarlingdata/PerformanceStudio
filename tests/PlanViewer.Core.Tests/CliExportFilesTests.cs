@@ -102,16 +102,19 @@ public class CliExportFilesTests
     [InlineData("=== Query Store Analysis: Sales (25 queries, top by cpu, last 24h) ===", null)]
     [InlineData("=== Query Store Analysis: Sales (old) (2 plans, top by cpu, last 24h) ===", "Sales (old)")]
     [InlineData("=== Query Store Analysis: Other (25 queries, top by cpu, last 24h) ===", "Other")]
-    [InlineData("Notes of my own", null)]
-    [InlineData("", null)]
     public async Task ASummaryWithNoRecord_IsJudgedByTheDatabaseItNames(string firstLine, string? other)
     {
         await InTempDirectory(async directory =>
         {
+            await Export(directory, "srv", "Sales", [Plan()]);
             await File.WriteAllTextAsync(Summary(directory), firstLine, TestContext.Current.CancellationToken);
 
-            Assert.Equal(other, QueryStoreExportFolder.OtherExport(
-                directory, QueryStoreCommand.SummaryFileName, "srv", "Sales"));
+            var refused = await Record.ExceptionAsync(() => QueryStoreExportFolder.CheckAsync(directory, "srv", "Sales"));
+
+            if (other is null)
+                Assert.Null(refused);
+            else
+                Assert.Contains($" {other}. ", Assert.IsType<ExportRefusedException>(refused).Message);
         });
     }
 
