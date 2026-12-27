@@ -116,8 +116,8 @@ public class SaveFailureDisplayTests
     }
 
     /// <summary>
-    /// Once a read of appsettings.json fails, AppSettingsService.Save skips every write for the
-    /// rest of the process, and it does so quietly. The Settings window is where the user expects
+    /// While appsettings.json cannot be read, AppSettingsService.Save skips every write, and it
+    /// does so quietly. The Settings window is where the user expects
     /// a save, so it has to say the save did not happen instead of closing as if it had.
     /// </summary>
     [Fact]
@@ -136,7 +136,7 @@ public class SaveFailureDisplayTests
             HeadlessUi.Run(() =>
             {
                 using var held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
-                var window = new SettingsWindow(new AppSettings());
+                var window = new SettingsWindow(AppSettingsService.Load());
                 window.Show();
                 Dispatcher.UIThread.RunJobs();
 
