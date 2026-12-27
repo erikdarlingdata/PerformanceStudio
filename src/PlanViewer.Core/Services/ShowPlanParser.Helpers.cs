@@ -125,6 +125,21 @@ public static partial class ShowPlanParser
     private static string BracketName(string name) => "[" + name.Replace("]", "]]") + "]";
 
     /// <summary>
+    /// The table a suggested index goes on, with its database: the statement can be run from another
+    /// one that has a table of the same name. A temp table gets no database. It keeps its schema, which
+    /// SQL Server ignores there (checked on SQL Server 2016 and 2022). A database with no schema keeps
+    /// the empty part, [db]..[t]: without it the database would be read as the schema.
+    /// </summary>
+    private static string IndexTarget(string database, string schema, string table)
+    {
+        var schemaPart = string.IsNullOrEmpty(schema) ? "" : BracketName(schema);
+        if (!string.IsNullOrEmpty(database) && !table.StartsWith('#'))
+            return $"{BracketName(database)}.{schemaPart}.{BracketName(table)}";
+
+        return schemaPart.Length == 0 ? BracketName(table) : $"{schemaPart}.{BracketName(table)}";
+    }
+
+    /// <summary>
     /// A generated name no longer than an identifier may be, 128 characters. A longer one is cut,
     /// never inside a surrogate pair, and ends in a number made from the whole name, so that two long
     /// names which start alike stay two names.
