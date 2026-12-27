@@ -409,6 +409,8 @@ public class ComparisonIssue1055Tests
             try
             {
                 window.Show();
+                // A plan that an earlier test left open is restored here.
+                window.MainTabControl.Items.Clear();
                 foreach (var name in new[] { "one", "two" })
                 {
                     var path = Path.Combine(folder.CreateSubdirectory(name).FullName, "before.sqlplan");
