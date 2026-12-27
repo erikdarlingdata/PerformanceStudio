@@ -21,18 +21,16 @@ namespace PlanViewer.Ssms
 
         /// <summary>
         /// Saves plan XML to a temp .sqlplan file and returns the path.
-        /// Uses a cryptographically-random suffix so the filename can't be predicted
+        /// Uses a cryptographically random name so the filename can't be predicted
         /// or preempted by another local process (e.g. planting a symlink at the
         /// expected path before the write lands). FileMode.CreateNew refuses to
         /// overwrite a pre-existing file, closing the race further.
         /// </summary>
         public static string SavePlanToTemp(string planXml)
         {
-            SweepOldTempPlans();
+            SweepOldTempPlans(Path.GetTempPath());
 
-            var suffix = Path.GetFileNameWithoutExtension(Path.GetRandomFileName());
-            var fileName = "ssms_plan_" + suffix + ".sqlplan";
-            var tempPath = Path.Combine(Path.GetTempPath(), fileName);
+            var tempPath = Path.Combine(Path.GetTempPath(), HandoffFileName.Create());
             using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             using (var writer = new StreamWriter(fs))
             {
@@ -44,7 +42,9 @@ namespace PlanViewer.Ssms
         /// <summary>
         /// Deletes plan files this extension left in %TEMP% on earlier runs. Each
         /// one holds the query text and any literal parameter values from the plan,
-        /// so they should not accumulate at rest indefinitely.
+        /// so they should not accumulate at rest indefinitely. Only a name the extension
+        /// writes now counts: a user can type the names that earlier releases wrote, and a plan
+        /// the user saved there is not ours to delete.
         ///
         /// Swept on the way in rather than deleted after launch: the file is handed
         /// to another process to open, so removing it immediately would race the
@@ -52,16 +52,16 @@ namespace PlanViewer.Ssms
         /// Best-effort throughout - a file we cannot delete (still open, denied)
         /// must never break opening a plan.
         /// </summary>
-        private static void SweepOldTempPlans()
+        internal static void SweepOldTempPlans(string folder)
         {
             try
             {
                 var cutoff = DateTime.UtcNow.AddHours(-1);
-                foreach (var path in Directory.GetFiles(Path.GetTempPath(), "ssms_plan_*.sqlplan"))
+                foreach (var path in Directory.GetFiles(folder, HandoffFileName.SearchPattern))
                 {
                     try
                     {
-                        if (File.GetLastWriteTimeUtc(path) < cutoff)
+                        if (HandoffFileName.IsMatch(path) && File.GetLastWriteTimeUtc(path) < cutoff)
                             File.Delete(path);
                     }
                     catch

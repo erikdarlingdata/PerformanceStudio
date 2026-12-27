@@ -383,7 +383,7 @@ public class CliOutputFaultsTests
         await InTempDirectory(async directory =>
         {
             await QueryStoreCommand.AnalyzePlansAsync(
-                [], "TestDb", orderBy, hoursBack: 24, directory, outputFormat: "text",
+                [], "TestServer", "TestDb", orderBy, hoursBack: 24, directory, outputFormat: "text",
                 compact: false, warningsOnly: false, AnalyzerConfig.Default, serverMetadata: null, new StringWriter());
 
             var summary = await File.ReadAllTextAsync(
@@ -415,7 +415,7 @@ public class CliOutputFaultsTests
         lines.Select(l => ConnectionHelper.ParseEnvLine(l)!.Value)
             .ToDictionary(e => e.Key, e => e.Value, StringComparer.OrdinalIgnoreCase));
 
-    private static readonly ConnectionSettings NoSettings = new(null, null, null, false);
+    private static readonly ConnectionSettings NoSettings = new(null, null, null, null);
 
     [Fact]
     public void EmptyServerLoginAndPassword_CountAsNotSet()
