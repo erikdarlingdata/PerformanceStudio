@@ -10,6 +10,7 @@ using PlanViewer.App.Controls;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Models;
 using PlanViewer.Core.Output;
+using PlanViewer.Core.Services;
 
 namespace PlanViewer.Core.Tests;
 
