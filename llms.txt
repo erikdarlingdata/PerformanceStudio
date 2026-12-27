@@ -7,7 +7,7 @@
 - Query Store browser with search by identifier, multi-plan history charting, and in-line bar charts
 - CLI supports batch processing of .sql file directories with JSON and text output
 - Built-in MCP server with 13 tools for plan analysis and Query Store data
-- SSMS 18-22 extension adds "Open in Performance Studio" context menu
+- SSMS 21 and 22 extension adds "Open in Performance Studio" context menu
 
 ## Documentation
 
