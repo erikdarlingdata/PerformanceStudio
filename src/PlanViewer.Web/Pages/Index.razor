@@ -593,7 +593,9 @@ else
             var rowClass = (ratio < 0.1 || ratio > 10.0) ? " rows-skewed" : "";
             builder.OpenElement(28, "div");
             builder.AddAttribute(29, "class", $"node-rows{rowClass}");
-            builder.AddContent(30, PlanRowAccuracy.FormatActualOfExpected(node.ActualRows, RowEstimateHelper.GetExpectedRows(node)));
+            builder.AddContent(30, RowEstimateHelper.DidNotRun(node)
+                ? PlanRowAccuracy.DidNotRunText
+                : PlanRowAccuracy.FormatActualOfExpected(node.ActualRows, RowEstimateHelper.GetExpectedRows(node)));
             builder.CloseElement();
         }
         else

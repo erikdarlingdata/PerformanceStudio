@@ -229,13 +229,14 @@ internal static partial class AdviceContentBuilder
             }
 
             // SNIFFING marker
-            if (line.Contains("[SNIFFING]"))
+            var marker = line.Contains("[POSSIBLE SNIFFING]") ? "[POSSIBLE SNIFFING]" : "[SNIFFING]";
+            if (line.Contains(marker))
             {
-                var sniffIdx = line.IndexOf("[SNIFFING]");
+                var sniffIdx = line.IndexOf(marker);
                 body.AddLine(
                     12,
                     new Run(line[..sniffIdx].TrimStart()) { Foreground = ValueBrush },
-                    new Run("[SNIFFING]") { Foreground = CriticalBrush, FontWeight = FontWeight.SemiBold });
+                    new Run(marker) { Foreground = CriticalBrush, FontWeight = FontWeight.SemiBold });
                 continue;
             }
 

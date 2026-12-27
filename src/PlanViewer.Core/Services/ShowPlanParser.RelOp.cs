@@ -236,9 +236,12 @@ public static partial class ShowPlanParser
         // Seek predicates — scoped to stop at child RelOps
         var seekPreds = ScopedDescendants(physicalOpEl, Ns + "SeekPredicateNew")
             .Concat(ScopedDescendants(physicalOpEl, Ns + "SeekPredicate"));
-        var seekParts = new List<string>();
+        // Each element is one range: the seek returns the rows of any of them. The comparisons inside one,
+        // also across its SeekKeys, hold together.
+        var seekRange = 0;
         foreach (var sp in seekPreds)
         {
+            var seekParts = new List<SeekComparison>();
             // SQL Server 2005 writes SeekPredicate, which holds the ranges itself. Later versions
             // write SeekPredicateNew, which holds them in SeekKeys elements.
             var keySets = sp.Name == Ns + "SeekPredicate"
@@ -252,7 +255,7 @@ public static partial class ShowPlanParser
                     if (range.Name == Ns + "IsNotNull")
                     {
                         seekParts.AddRange(range.Elements(Ns + "ColumnReference")
-                            .Select(c => $"{FormatColumnRef(c)} IS NOT NULL"));
+                            .Select(c => new SeekComparison(seekRange + 1, FormatColumnRef(c), "IS NOT NULL", null)));
                         continue;
                     }
 
@@ -278,13 +281,17 @@ public static partial class ShowPlanParser
                             _ => scanType ?? "="
                         };
                         for (int ci = 0; ci < cols.Count && ci < exprs.Count; ci++)
-                            seekParts.Add($"{cols[ci]} {op} {exprs[ci]}");
+                            seekParts.Add(new SeekComparison(seekRange + 1, cols[ci], op, exprs[ci]));
                     }
                 }
             }
+            if (seekParts.Count > 0)
+                seekRange++;
+            node.SeekComparisons.AddRange(seekParts);
         }
-        if (seekParts.Count > 0)
-            node.SeekPredicates = string.Join(", ", seekParts);
+        if (seekRange > 0)
+            node.SeekPredicates = string.Join("\n", node.SeekComparisons.GroupBy(c => c.Range)
+                .Select(range => (seekRange > 1 ? $"Range {range.Key}: " : "") + string.Join(", ", range)));
 
         // GuessedSelectivity — check if optimizer guessed selectivity on predicates
         if (ScopedDescendants(physicalOpEl, Ns + "GuessedSelectivity").Any())
@@ -690,6 +697,15 @@ public static partial class ShowPlanParser
             // Whether any thread carries ActualRowsRead: older builds write none, and a sum of 0 cannot
             // say whether the scan read nothing or the plan never recorded it.
             var hasRowsRead = false;
+            // The same for the read counters: the last known actual plan of a query has none of them.
+            var recordedReads = ReadCounters.None;
+            long ParseReads(XElement thread, string name, ReadCounters counter)
+            {
+                var attribute = thread.Attribute(name);
+                if (attribute != null)
+                    recordedReads |= counter;
+                return ParseLong(attribute?.Value);
+            }
 
             foreach (var thread in runtimeEl.Elements(Ns + "RunTimeCountersPerThread"))
             {
@@ -701,13 +717,13 @@ public static partial class ShowPlanParser
                 totalRebinds += ParseLong(thread.Attribute("ActualRebinds")?.Value);
                 totalRewinds += ParseLong(thread.Attribute("ActualRewinds")?.Value);
                 totalCpu += ParseLong(thread.Attribute("ActualCPUms")?.Value);
-                totalLogicalReads += ParseLong(thread.Attribute("ActualLogicalReads")?.Value);
-                totalPhysicalReads += ParseLong(thread.Attribute("ActualPhysicalReads")?.Value);
+                totalLogicalReads += ParseReads(thread, "ActualLogicalReads", ReadCounters.Logical);
+                totalPhysicalReads += ParseReads(thread, "ActualPhysicalReads", ReadCounters.Physical);
                 totalScans += ParseLong(thread.Attribute("ActualScans")?.Value);
-                totalReadAheads += ParseLong(thread.Attribute("ActualReadAheads")?.Value);
-                totalLobLogicalReads += ParseLong(thread.Attribute("ActualLobLogicalReads")?.Value);
-                totalLobPhysicalReads += ParseLong(thread.Attribute("ActualLobPhysicalReads")?.Value);
-                totalLobReadAheads += ParseLong(thread.Attribute("ActualLobReadAheads")?.Value);
+                totalReadAheads += ParseReads(thread, "ActualReadAheads", ReadCounters.ReadAhead);
+                totalLobLogicalReads += ParseReads(thread, "ActualLobLogicalReads", ReadCounters.LobLogical);
+                totalLobPhysicalReads += ParseReads(thread, "ActualLobPhysicalReads", ReadCounters.LobPhysical);
+                totalLobReadAheads += ParseReads(thread, "ActualLobReadAheads", ReadCounters.LobReadAhead);
 
                 // Wave 3.10: Columnstore segment reads/skips
                 totalSegmentReads += ParseLong(thread.Attribute("SegmentReads")?.Value);
@@ -748,6 +764,7 @@ public static partial class ShowPlanParser
             node.ActualExecutions = totalExecutions;
             node.ActualRowsRead = totalRowsRead;
             node.HasActualRowsRead = hasRowsRead;
+            node.RecordedReads = recordedReads;
             node.ActualRebinds = totalRebinds;
             node.ActualRewinds = totalRewinds;
             node.ActualElapsedMs = sawWorkerThread ? maxWorkerElapsed : maxElapsed;

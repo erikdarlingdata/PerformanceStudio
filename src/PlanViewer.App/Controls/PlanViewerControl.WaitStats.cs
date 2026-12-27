@@ -56,6 +56,9 @@ public partial class PlanViewerControl : UserControl
         foreach (var wb in benefits)
             benefitLookup[wb.WaitType] = wb.MaxBenefitPercent;
 
+        // What every benefit percent is a share of
+        var waitedMs = BenefitScorer.WaitedMs(statement);
+
         var sorted = waits.OrderByDescending(w => w.WaitTimeMs).ToList();
         var maxWait = sorted[0].WaitTimeMs;
         var totalWait = sorted.Sum(w => w.WaitTimeMs);
@@ -160,7 +163,7 @@ public partial class PlanViewerControl : UserControl
                     Background = Brushes.Transparent
                 };
                 ToolTip.SetTip(benefitText,
-                    string.Create(CultureInfo.InvariantCulture, $"Up to {benefitPct:N0}% of this statement's runtime could be recovered by removing {w.WaitType} waits"));
+                    string.Create(CultureInfo.InvariantCulture, $"Up to {benefitPct:N0}% of the {waitedMs:N0} ms waited for this statement could be recovered by removing {w.WaitType} waits"));
                 Grid.SetRow(benefitText, i);
                 Grid.SetColumn(benefitText, 3);
                 grid.Children.Add(benefitText);

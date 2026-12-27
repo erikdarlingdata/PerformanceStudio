@@ -664,6 +664,10 @@ public static partial class ShowPlanParser
         if (stmt.StatementSubTreeCost <= 0)
             stmt.StatementSubTreeCost = opNode.EstimatedTotalSubtreeCost;
 
+        // Rows can be estimated at 0, so only a missing attribute takes the operator's estimate
+        if (stmtEl.Attribute("StatementEstRows") == null)
+            stmt.StatementEstRows = opNode.EstimateRows;
+
         var stmtNode = new PlanNode
         {
             NodeId = -1,
@@ -697,7 +701,7 @@ public static partial class ShowPlanParser
         stmt.StatementParameterizationType = (int)ParseDouble(stmtEl.Attribute("StatementParameterizationType")?.Value);
         stmt.StatementSqlHandle = stmtEl.Attribute("StatementSqlHandle")?.Value;
         stmt.DatabaseContextSettingsId = ParseLong(stmtEl.Attribute("DatabaseContextSettingsId")?.Value);
-        stmt.ParentObjectId = (int)ParseDouble(stmtEl.Attribute("ParentObjectId")?.Value);
+        stmt.ParentObjectId = stmtEl.Attribute("ParentObjectId") is { } parent ? (int)ParseDouble(parent.Value) : null;
         stmt.SecurityPolicyApplied = stmtEl.Attribute("SecurityPolicyApplied")?.Value is "true" or "1";
         stmt.BatchModeOnRowStoreUsed = stmtEl.Attribute("BatchModeOnRowStoreUsed")?.Value is "true" or "1";
         stmt.QueryHash = stmtEl.Attribute("QueryHash")?.Value;
@@ -714,6 +718,8 @@ public static partial class ShowPlanParser
         // XSD gap: Statement-level identifiers and handles
         stmt.StatementId = (int)ParseDouble(stmtEl.Attribute("StatementId")?.Value);
         stmt.StatementCompId = (int)ParseDouble(stmtEl.Attribute("StatementCompId")?.Value);
+        stmt.PlanGuideDB = stmtEl.Attribute("PlanGuideDB")?.Value;
+        stmt.PlanGuideName = stmtEl.Attribute("PlanGuideName")?.Value;
         stmt.TemplatePlanGuideDB = stmtEl.Attribute("TemplatePlanGuideDB")?.Value;
         stmt.TemplatePlanGuideName = stmtEl.Attribute("TemplatePlanGuideName")?.Value;
         stmt.ParameterizedPlanHandle = stmtEl.Attribute("ParameterizedPlanHandle")?.Value;
@@ -763,6 +769,7 @@ public static partial class ShowPlanParser
                 // WaitTime="26" (that one is seconds), with a 3.7 second statement elapsed time. The
                 // showplan schema's note on this attribute reads as seconds; do not follow it.
                 GrantWaitTimeMs = ParseLong(memEl.Attribute("GrantWaitTime")?.Value),
+                HasGrantWaitTime = memEl.Attribute("GrantWaitTime") != null,
                 LastRequestedMemoryKB = ParseLong(memEl.Attribute("LastRequestedMemory")?.Value),
                 IsMemoryGrantFeedbackAdjusted = memEl.Attribute("IsMemoryGrantFeedbackAdjusted")?.Value
             };
@@ -772,7 +779,9 @@ public static partial class ShowPlanParser
         stmt.CachedPlanSizeKB = ParseLong(queryPlanEl.Attribute("CachedPlanSize")?.Value);
         stmt.DegreeOfParallelism = (int)ParseDouble(queryPlanEl.Attribute("DegreeOfParallelism")?.Value);
         stmt.NonParallelPlanReason = queryPlanEl.Attribute("NonParallelPlanReason")?.Value;
-        stmt.RetrievedFromCache = stmtEl.Attribute("RetrievedFromCache")?.Value is "true" or "1";
+        stmt.RetrievedFromCache = stmtEl.Attribute("RetrievedFromCache")?.Value is { } fromCache
+            ? fromCache is "true" or "1"
+            : null;
         stmt.CompileTimeMs = ParseLong(queryPlanEl.Attribute("CompileTime")?.Value);
         stmt.CompileMemoryKB = ParseLong(queryPlanEl.Attribute("CompileMemory")?.Value);
         stmt.CompileCPUMs = ParseLong(queryPlanEl.Attribute("CompileCPU")?.Value);
@@ -788,9 +797,6 @@ public static partial class ShowPlanParser
         stmt.EffectiveDOP = (int)ParseDouble(queryPlanEl.Attribute("EffectiveDegreeOfParallelism")?.Value);
         stmt.DOPFeedbackAdjusted = queryPlanEl.Attribute("IsDOPFeedbackAdjusted")?.Value;
 
-        // Wave 3.4: Plan Guide attributes
-        stmt.PlanGuideDB = queryPlanEl.Attribute("PlanGuideDB")?.Value;
-        stmt.PlanGuideName = queryPlanEl.Attribute("PlanGuideName")?.Value;
         stmt.UsePlan = queryPlanEl.Attribute("UsePlan")?.Value is "true" or "1";
 
         // Wave 3.5: ParameterizedText

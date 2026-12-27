@@ -60,6 +60,9 @@ public partial class MainWindow : Window
     /// </summary>
     private static readonly TimeSpan ScratchPersistMaxLatency = TimeSpan.FromSeconds(10);
 
+    /// <summary>How long a write that failed waits for its next try, of a buffer or of the list.</summary>
+    private static readonly TimeSpan PersistRetryDelay = TimeSpan.FromSeconds(10);
+
     /// <summary>When the oldest currently-unflushed content change arrived; null when drained.</summary>
     private DateTime? _scratchPersistOldestPending;
 
@@ -162,6 +165,12 @@ public partial class MainWindow : Window
             return;
         }
 
+        StartScratchPersistTimer(ScratchPersistDebounce);
+    }
+
+    /// <summary>Flushes after <paramref name="delay"/>, counted again from each call.</summary>
+    private void StartScratchPersistTimer(TimeSpan delay)
+    {
         /* No real timer under the test host — read RequestSessionPersist's comment for the
            full #451/#495 story: the suite shares one dispatcher, so a timer armed here would
            tick during some LATER test and write THIS window's scratch buffers over whatever
@@ -172,12 +181,11 @@ public partial class MainWindow : Window
 
         if (_scratchPersistTimer == null)
         {
-            _scratchPersistTimer = new DispatcherTimer { Interval = ScratchPersistDebounce };
+            _scratchPersistTimer = new DispatcherTimer();
             /* The membership flush is chained on so a buffer and its scratch:<guid> entry
                reach disk in the same breath: the first write for a session assigns its id
                and requests a membership persist, and without the chained flush that entry
-               would trail the buffer by a debounce — a crash in that gap would strand a
-               buffer the startup sweep then deletes as unreferenced. */
+               would trail the buffer by a debounce. */
             _scratchPersistTimer.Tick += (_, _) =>
             {
                 FlushScratchBuffers();
@@ -187,6 +195,7 @@ public partial class MainWindow : Window
 
         // Stop-then-start restarts the interval, which is what makes it a debounce.
         _scratchPersistTimer.Stop();
+        _scratchPersistTimer.Interval = delay;
         _scratchPersistTimer.Start();
     }
 
@@ -215,6 +224,10 @@ public partial class MainWindow : Window
 
         foreach (var session in pending)
             PersistScratchBuffer(session);
+
+        // What is queued again now is what could not be written.
+        if (_scratchPersistPending.Count > 0 && !IsShuttingDown)
+            StartScratchPersistTimer(PersistRetryDelay);
     }
 
     /// <summary>
@@ -280,10 +293,11 @@ public partial class MainWindow : Window
         catch
         {
             /* Best-effort, same stance as AppSettingsService.Save: persistence must never
-               crash the editor it exists to protect. A failed write self-heals — either a
-               later flush succeeds, or restore finds no readable buffer and skips the
-               entry. A file tab whose first write failed stays listed by its path instead,
-               so that the file still opens at the next start. */
+               crash the editor it exists to protect. The session is queued again, since the
+               user may not type in it any more (#1048). Closing the tab takes it off the queue
+               (DropScratchBuffer). A file tab whose first write failed stays listed by its path
+               until then, so that the file still opens at the next start. */
+            _scratchPersistPending.Add(session);
             if (firstPersist && session.SourceFilePath != null)
             {
                 ScratchBufferStore.TryDelete(id);
@@ -411,17 +425,13 @@ public partial class MainWindow : Window
     /// Only a read that failed is listed again, never an entry whose tab was being built. Kept
     /// pasted plans follow the same rules.</para>
     /// </summary>
-    /// <param name="listed">
-    /// False for a buffer found on disk with no list to name it (#813). One that cannot be
-    /// read is then left where it is: it may be the only copy of that text.
-    /// </param>
-    /// <param name="names">The saved tab names by list entry, when the buffer is a listed one.</param>
-    private bool TryRestoreScratchTab(Guid id, bool listed = true, Dictionary<string, string>? names = null)
+    /// <param name="names">The saved tab names by list entry, null for a copy that no list names.</param>
+    private bool TryRestoreScratchTab(Guid id, Dictionary<string, string>? names = null)
     {
         var origin = ScratchBufferStore.ReadOrigin(id, out var unreadable);
         var restored = false;
         if (!unreadable)
-            restored = RestoreBuffer(id, origin, listed, out unreadable);
+            restored = RestoreBuffer(id, origin, out unreadable);
 
         /* A file tab with unsaved edits is listed by its buffer, so a name the user gave it (#924)
            is saved under that entry. When the buffer did not go back into the file's tab, the name
@@ -444,7 +454,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>The part of <see cref="TryRestoreScratchTab"/> that reads the buffer and opens a tab on it.</summary>
-    private bool RestoreBuffer(Guid id, FileOrigin? origin, bool listed, out bool unreadable)
+    private bool RestoreBuffer(Guid id, FileOrigin? origin, out bool unreadable)
     {
         unreadable = false;
         string text;
@@ -456,7 +466,7 @@ public partial class MainWindow : Window
         {
             if (ex is IOException or UnauthorizedAccessException)
                 unreadable = File.Exists(ScratchBufferStore.BufferPathFor(id));
-            else if (listed)
+            else
                 ScratchBufferStore.TryDelete(id);
 
             // The edits cannot be read, but the file they were made to can still open.
@@ -626,7 +636,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Recreates one pasted plan tab during restore, by the rules of <see cref="TryRestoreScratchTab"/>.</summary>
-    private bool TryRestorePastedPlan(Guid id, bool listed = true, Dictionary<string, string>? names = null)
+    private bool TryRestorePastedPlan(Guid id, Dictionary<string, string>? names = null)
     {
         string xml;
         try
@@ -641,7 +651,7 @@ public partial class MainWindow : Window
                 if (File.Exists(PastedPlanStore.PathFor(id)))
                     KeepUnreadEntry(PastedPlanStore.EntryFor(id), names);
             }
-            else if (listed)
+            else
             {
                 PastedPlanStore.Delete(id);
             }
@@ -651,8 +661,7 @@ public partial class MainWindow : Window
 
         if (!ValidatePlanXml(xml, "Pasted Plan"))
         {
-            if (listed)
-                PastedPlanStore.Delete(id);
+            PastedPlanStore.Delete(id);
             return false;
         }
 

@@ -41,6 +41,7 @@ jobs:
               - 'src/PlanViewer.Cli/**'
               - 'src/PlanViewer.Core/**'
               - 'src/PlanViewer.Web/**'
+              - 'src/PlanViewer.Ssms/HandoffFileName.cs'
               - 'server/PlanShare/**'
               - 'Directory.Build.props'
               - 'src/Directory.Build.props'

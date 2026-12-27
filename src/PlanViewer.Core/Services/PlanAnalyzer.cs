@@ -101,6 +101,40 @@ public static partial class PlanAnalyzer
         @"'(?:[^']|'')*'|\[(?:[^\]]|\]\])*\]|\s(AND|OR)\s",
         RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
+    /* What nests and what joins the conditions of a predicate. Only for text with its literals and
+       names masked. */
+    private static readonly Regex PredicateStructureRegex = new(
+        @"(?<open>\(|\bCASE\b)|(?<close>\)|\bEND\b)|\sAND\s|(?<or>\sOR\s)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex NullTestRegex = new(
+        @"\sIS\s+(?<not>NOT\s+)?NULL\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+
+    // A LIKE pattern whose first character is the wildcard _ or a [set].
+    private static readonly Regex WildcardFirstRegex = new(
+        @"^[\s(]*N?'[_\[]",
+        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+
+    // The target type that opens the arguments of a conversion.
+    private static readonly Regex NumberTypeRegex = new(
+        @"^\s*(tinyint|smallint|int|bigint|decimal|numeric|smallmoney|money|real|float)\b",
+        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+
+    private static readonly Regex DateTypeRegex = new(
+        @"^\s*(date|datetime|datetime2|smalldatetime|datetimeoffset)\b",
+        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+
+    // One side of a comparison that is a name and nothing else, with or without its alias.
+    private static readonly Regex BareNameRegex = new(
+        @"^(@[\w@#$]+\.)?\[([^\]]|\]\])*\](\.\[([^\]]|\]\])*\])*(\s+as\s+\[([^\]]|\]\])*\](\.\[([^\]]|\]\])*\])*)?$",
+        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+
+    // NOT IN with a subquery, not with a list of values.
+    private static readonly Regex NotInSubqueryRegex = new(
+        @"\bNOT\s+IN\s*\([\s(]*SELECT\b",
+        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+
     private static readonly Regex IsnullCoalesceRegex = new(
         @"\b(isnull|coalesce)\s*\(",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);

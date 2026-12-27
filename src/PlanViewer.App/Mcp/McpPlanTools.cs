@@ -209,7 +209,8 @@ public sealed class McpPlanTools
 
     [McpServerTool(Name = "get_plan_parameters")]
     [Description("Returns parameter details from a loaded plan including names, data types, " +
-        "compiled values, and runtime values. Highlights parameter sniffing when compiled and runtime values differ.")]
+        "compiled values, and runtime values. Highlights parameter sniffing when compiled and runtime values differ, " +
+        "unless an OPTIMIZE FOR hint in the query gave the compiled value.")]
     public static string GetPlanParameters(
         PlanSessionManager sessionManager,
         [Description("The session_id from list_plans.")] string session_id)
@@ -229,8 +230,8 @@ public sealed class McpPlanTools
                     data_type = parameter.DataType,
                     compiled_value = parameter.CompiledValue,
                     runtime_value = parameter.RuntimeValue,
-                    sniffing_mismatch = parameter.CompiledValue != null && parameter.RuntimeValue != null
-                        && parameter.CompiledValue != parameter.RuntimeValue
+                    sniffing_mismatch = parameter.SniffingIssue,
+                    sniffing_doubt = parameter.SniffingDoubt
                 })
             })
             .ToList();
@@ -319,6 +320,9 @@ public sealed class McpPlanTools
             var resultA = GetAnalysisSnapshot(sessionA);
             var resultB = GetAnalysisSnapshot(sessionB);
             var labels = PlanSessionManager.ReadLabels([sessionA, sessionB]);
+            // Two plans can have one name. The session ids are what the caller knows them by.
+            if (labels[0] == labels[1] && session_id_a != session_id_b)
+                labels = [$"{labels[0]} ({session_id_a})", $"{labels[1]} ({session_id_b})"];
             return ComparisonFormatter.Compare(resultA, resultB, labels[0], labels[1]);
         }
         catch (Exception ex)

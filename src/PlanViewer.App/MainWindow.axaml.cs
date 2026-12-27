@@ -89,6 +89,7 @@ public partial class MainWindow : Window
 
         // Build the Recent Plans submenu from saved state
         RebuildRecentPlansMenu();
+        _appSettings.ReadLate += ApplySettingsReadLate;
         // The File menu, not its submenu: the items are then in place before the submenu opens.
         var fileMenu = (MenuItem)RecentPlansMenu.Parent!;
         fileMenu.SubmenuOpened += (_, e) =>
@@ -226,6 +227,22 @@ public partial class MainWindow : Window
         // item needs no fallback write — its XAML default is already "MCP Server: Off".
         if (!AppRuntimeMode.IsTestHost)
             StartMcpServer();
+    }
+
+    /// <summary>
+    /// The settings file could not be read at the start and was read since: does again what the
+    /// constructor did with the defaults.
+    /// </summary>
+    private void ApplySettingsReadLate()
+    {
+        // A Time Display box can have moved the mode since, and that choice stays.
+        if (TimeDisplayHelper.Current.ToString() == new AppSettings().QueryStoreDefaultTimeDisplay
+            && Enum.TryParse<TimeDisplayMode>(_appSettings.QueryStoreDefaultTimeDisplay, true, out var saved))
+        {
+            TimeDisplayHelper.Current = saved;
+        }
+
+        RebuildRecentPlansMenu();
     }
 
     /// <summary>
@@ -525,19 +542,20 @@ public partial class MainWindow : Window
 
             StopPipeServer();
 
-            if (_mcpHost != null && _mcpCts != null)
-            {
-                _mcpCts.Cancel();
-                await _mcpHost.StopAsync(CancellationToken.None);
-                _mcpHost = null;
-            }
-
-            // Close all detached free-floating windows
+            /* Close all detached free-floating windows. Before the first await: they close without
+               asking now, so nobody may type in one while the MCP server stops (#1048). */
             if (Avalonia.Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             {
                 var otherWindows = desktop.Windows.Where(w => w != this).ToList();
                 foreach (var w in otherWindows)
                     w.Close();
+            }
+
+            if (_mcpHost != null && _mcpCts != null)
+            {
+                _mcpCts.Cancel();
+                await _mcpHost.StopAsync(CancellationToken.None);
+                _mcpHost = null;
             }
         }
         catch (Exception)
@@ -738,8 +756,7 @@ public partial class MainWindow : Window
     private async Task<bool> ConfirmDetachedCloseAsync(
         QuerySessionControl session, Window owner, List<(QuerySessionControl Session, string Text)>? discards = null)
     {
-        // The shutdown walk works from a snapshot, and a save taken during it settles more than
-        // its own entry. Same early out ConfirmCloseAsync has, for the same reason.
+        // Same early out ConfirmCloseAsync has.
         if (!session.IsDirty)
             return true;
 
@@ -1017,7 +1034,11 @@ public partial class MainWindow : Window
            open with no crash protection until its next edit. */
         var discards = new List<(QuerySessionControl Session, string Text)>();
 
-        foreach (var work in UnsavedWorkOnClose())
+        /* Looked up again after every answer: a prompt blocks only its own window, so the user can
+           type in another one meanwhile (#1048). A Don't Save holds until that text changes. */
+        while (UnsavedWorkOnClose().FirstOrDefault(w =>
+                   !discards.Any(d => d.Session == w.Session && d.Text == w.Session.QueryEditor.Text))
+               is { Session: not null } work)
         {
             var mayClose = work.Tab != null
                 ? await ConfirmCloseAsync(work.Tab, discards)
@@ -1027,12 +1048,9 @@ public partial class MainWindow : Window
                 return false;
         }
 
-        foreach (var (session, text) in discards)
-        {
-            // Text typed after the answer (another window's prompt does not block this one) was not part of it.
-            if (session.QueryEditor.Text == text)
-                DropScratchBuffer(session);
-        }
+        // Whatever is still unsaved here was answered Don't Save as it stands now.
+        foreach (var (session, _) in discards)
+            DropScratchBuffer(session);
 
         return true;
     }

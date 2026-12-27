@@ -105,6 +105,9 @@ public partial class QueryStoreGridControl : UserControl
         System.Threading.Tasks.Task<List<(long PlanId, WaitCategoryTotal Wait)>>>? PlanWaitsFetcher { get; set; }
     internal Func<string, string[]?, CancellationToken, System.Threading.Tasks.Task<List<WaitCategoryTimeSlice>>>? RibbonFetcher { get; set; }
 
+    /// <summary>What Top N stands for, also while its box is empty or holds a text it refuses.</summary>
+    private int _topN;
+
     public QueryStoreGridControl(ServerConnection serverConnection, ICredentialService credentialService,
         ServerUtcOffset serverOffset, string initialDatabase, List<string> databases, bool supportsWaitStats = false)
     {
@@ -127,6 +130,10 @@ public partial class QueryStoreGridControl : UserControl
 
         // Apply user defaults to UI controls
         TopNBox.Value = userSettings.QueryStoreTopLimit;
+        _topN = userSettings.QueryStoreTopLimit;
+        NumberBoxInput.WatchWithTip(TopNBox, value => _topN = value);
+        foreach (var box in new[] { MinExecBox, MinCpuBox, MinDurBox })
+            NumberBoxInput.WatchWithTip(box, apply: null, optional: true, says: "Type a number, 0 or more.");
         SelectComboByTag(OrderByBox, userSettings.QueryStoreDefaultMetric);
         SelectComboByTag(GroupByBox, userSettings.QueryStoreDefaultGroupBy switch
         {

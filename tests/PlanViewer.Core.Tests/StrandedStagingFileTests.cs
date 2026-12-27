@@ -38,6 +38,44 @@ public class StrandedStagingFileTests
         });
     }
 
+    /// <summary>An earlier release wrote its <c>.tmp</c> beside the file that a link leads to.</summary>
+    [Fact]
+    public void TheTmpOfAnEarlierReleaseIsFoundBesideTheLinkTarget()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "a link needs a privilege on Windows");
+
+        var root = Directory.CreateTempSubdirectory("planview-link-");
+        try
+        {
+            var target = Path.Combine(root.CreateSubdirectory("dotfiles").FullName, "real.json");
+            File.WriteAllText(target, "{}");
+            var link = Path.Combine(root.FullName, "appsettings.json");
+            File.CreateSymbolicLink(link, target);
+            var stranded = Old(target + ".tmp");
+
+            AtomicFile.DeleteStranded(link);
+
+            Assert.False(File.Exists(stranded));
+            Assert.True(File.Exists(target));
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>The user chose the file and has never heard of the staging file.</summary>
+    [Fact]
+    public void AFolderThatTakesNoNewFileIsReportedWithTheNameOfTheTarget()
+    {
+        var target = Path.Combine(Path.GetTempPath(), $"planview-missing-{Guid.NewGuid():N}", "mine.sql");
+
+        var error = Assert.Throws<DirectoryNotFoundException>(() => AtomicFile.WriteAllText(target, "x"));
+
+        Assert.Contains(target, error.Message);
+        Assert.DoesNotContain("performancestudio-save-", error.Message);
+    }
+
     private static string StagingName() => $"performancestudio-save-{Guid.NewGuid():N}.tmp";
 
     private static string Old(string path)
