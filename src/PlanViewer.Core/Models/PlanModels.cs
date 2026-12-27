@@ -79,6 +79,17 @@ public class PlanStatement
     public string? StatementOptmEarlyAbortReason { get; set; }
     /// <summary>0 for a statement that was not parameterized. Null when the plan does not say.</summary>
     public int? StatementParameterizationType { get; set; }
+    /// <summary>The word sys.query_store_query uses for <see cref="StatementParameterizationType"/>.</summary>
+    public string? ParameterizationTypeName => StatementParameterizationType switch
+    {
+        0 => "None",
+        1 => "User",
+        2 => "Simple",
+        3 => "Forced",
+        var other => other?.ToString(System.Globalization.CultureInfo.InvariantCulture),
+    };
+    /// <summary>Whether SQL Server made the parameters from literals, by simple or forced parameterization.</summary>
+    public bool HasServerMadeParameters => StatementParameterizationType is 2 or 3;
     public string? StatementSqlHandle { get; set; }
     public long DatabaseContextSettingsId { get; set; }
     /// <summary>The module the statement belongs to, 0 for none. Null when the plan does not say.</summary>

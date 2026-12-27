@@ -215,11 +215,14 @@ public static class ParameterSubstitution
         if (!isProcedure && !kind.Is("FUNCTION") && !kind.Is("TRIGGER"))
             return null;
 
+        // "@d int = @@DATEFIRST" declares @d only: what follows the = is its default.
+        bool IsDeclaredName(int at) => tokens[at].Text.StartsWith('@') && tokens[at - 1].Text != "=";
+
         var names = new List<string>();
         var depth = 0;
         for (var t = 2; t < tokens.Count; t++)
         {
-            if (tokens[t].Text.StartsWith('@'))
+            if (IsDeclaredName(t))
                 names.Add(tokens[t].Text);
             else if (tokens[t].Text == "(")
                 depth++;
@@ -231,7 +234,7 @@ public static class ParameterSubstitution
                 return new ModuleHeader(isProcedure, tokens[t].Start, names);
             else if (tokens[t].Is("AS")
                 // Not "@a AS int" or "WITH EXECUTE AS OWNER".
-                && !tokens[t - 1].Text.StartsWith('@') && !tokens[t - 1].Is("EXECUTE") && !tokens[t - 1].Is("EXEC"))
+                && !IsDeclaredName(t - 1) && !tokens[t - 1].Is("EXECUTE") && !tokens[t - 1].Is("EXEC"))
             {
                 return new ModuleHeader(isProcedure, tokens[StatementStart(tokens, t + 1) - 1].End, names);
             }

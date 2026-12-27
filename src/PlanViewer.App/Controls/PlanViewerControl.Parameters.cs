@@ -36,31 +36,15 @@ public partial class PlanViewerControl : UserControl
             var (names, localVars) = UnresolvedVariables(statement);
             // A cached or an estimated plan writes no parameter list at all when every value is UNKNOWN.
             var givenUnknown = names.Where(GivenUnknown).ToList();
-            var unexplained = localVars.Where(n => !GivenUnknown(n)).ToList();
+            // A header can declare a parameter that the statement does not read. SQL Server makes only names that it reads.
+            var unexplained = (statement.HasServerMadeParameters ? names : localVars).Where(n => !GivenUnknown(n)).ToList();
             // With no parameters, these names are the only thing the card has to say.
             ParametersCard.IsVisible = givenUnknown.Count > 0 || unexplained.Count > 0;
             if (ParametersCard.IsVisible)
             {
                 if (givenUnknown.Count > 0)
                     AddOptimizeForUnknownNote(allUnknown, givenUnknown);
-                var kindOf = PlanAnalyzer.VariableKinds(statement);
-                var certain = unexplained.Where(n => kindOf(n) == PlanAnalyzer.VariableKind.LocalVariable).ToList();
-                var notKnown = unexplained.Except(certain).ToList();
-                if (certain.Count > 0)
-                {
-                    AddParameterAnnotation(
-                        $"Local variables detected ({string.Join(", ", certain)}): values not captured in plan XML",
-                        "WarningBrush");
-                }
-                if (notKnown.Count > 0)
-                {
-                    var why = PlanAnalyzer.ParameterSniffingTurnedOffBy(statement) is { } sniffingOff
-                        ? $"{sniffingOff} turns parameter sniffing off, so the plan has"
-                        : "The plan has";
-                    AddParameterAnnotation(
-                        $"{why} no values for these parameters or local variables: {string.Join(", ", notKnown)}",
-                        "WarningBrush");
-                }
+                AddUncompiledNotes(statement, unexplained);
             }
             return;
         }
@@ -172,49 +156,23 @@ public partial class PlanViewerControl : UserControl
             AddOptimizeForUnknownNote(allUnknown, namedUnknown);
 
         // A parameter the hint names has no compiled value for that reason, so only the others are left to explain.
-        if (allCompiledNull && parameters.Any(p => !namedUnknown.Contains(p.Name, StringComparer.OrdinalIgnoreCase)))
+        var unexplainedParameters = parameters.Select(p => p.Name)
+            .Where(n => !namedUnknown.Contains(n, StringComparer.OrdinalIgnoreCase)).ToList();
+        if (allCompiledNull && unexplainedParameters.Count > 0)
         {
-            // RECOMPILE is named only when the statement carries it. Compiled values are also absent
-            // when the plan was captured without them, and the card says so rather than naming a
-            // hint the statement does not have.
-            var hasRecompile = PlanAnalyzer.HasRecompile(statement);
-            var kindOf = PlanAnalyzer.VariableKinds(statement);
-            var unexplained = parameters.Select(p => p.Name).Where(n => !GivenUnknown(n)).ToList();
-            var locals = unexplained.Where(n => kindOf(n) == PlanAnalyzer.VariableKind.LocalVariable).ToList();
-
             if (allUnknown)
             {
                 AddOptimizeForUnknownNote(allUnknown, []);
             }
-            else if (hasRecompile)
+            else if (PlanAnalyzer.HasRecompile(statement))
             {
                 AddParameterAnnotation(
                     "OPTION(RECOMPILE): parameter values embedded as literals, not sniffed",
                     "WarningBrush");
             }
-            else if (locals.Count > 0)
-            {
-                // Every name is one, or the text's header or list declares the others.
-                AddParameterAnnotation(
-                    $"Local variables detected ({string.Join(", ", locals)}): never sniffed, so the plan has no compiled value for them",
-                    "WarningBrush");
-            }
-
-            if (allUnknown || hasRecompile || locals.Count == unexplained.Count)
-            {
-                // Said above.
-            }
-            else if (PlanAnalyzer.ParameterSniffingTurnedOffBy(statement) is { } sniffingOff)
-            {
-                AddParameterAnnotation(
-                    $"{sniffingOff} turns parameter sniffing off: optimizer used average density estimates instead of sniffed values",
-                    "WarningBrush");
-            }
             else
             {
-                AddParameterAnnotation(
-                    "Parameter values not captured in the plan: no compiled values, so the values the optimizer sniffed are not known",
-                    "WarningBrush");
+                AddUncompiledNotes(statement, unexplainedParameters);
             }
         }
 
@@ -224,6 +182,26 @@ public partial class PlanViewerControl : UserControl
             AddParameterAnnotation(
                 $"Unresolved variables: {string.Join(", ", unresolved)}, not in parameter list",
                 "WarningBrush");
+        }
+    }
+
+    /// <summary>Says what the plan shows about <paramref name="names"/>, which have no compiled value: which are local
+    /// variables, which are parameters, and which can be either.</summary>
+    private void AddUncompiledNotes(PlanStatement statement, IEnumerable<string> names)
+    {
+        var byKind = names.ToLookup(PlanAnalyzer.VariableKinds(statement));
+        var planHas = PlanAnalyzer.ParameterSniffingTurnedOffBy(statement) is { } sniffingOff
+            ? $"{sniffingOff} turns parameter sniffing off, so the plan has"
+            : "The plan has";
+
+        Add(PlanAnalyzer.VariableKind.LocalVariable, n => $"Local variables detected ({n}): the plan has no compiled values for them");
+        Add(PlanAnalyzer.VariableKind.Parameter, n => $"{planHas} no compiled values for these parameters: {n}");
+        Add(PlanAnalyzer.VariableKind.NotKnown, n => $"{planHas} no compiled values for these parameters or local variables: {n}");
+
+        void Add(PlanAnalyzer.VariableKind kind, Func<string, string> note)
+        {
+            if (byKind.Contains(kind))
+                AddParameterAnnotation(note(string.Join(", ", byKind[kind])), "WarningBrush");
         }
     }
 

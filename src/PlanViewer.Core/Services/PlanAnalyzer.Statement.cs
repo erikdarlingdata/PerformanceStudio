@@ -349,9 +349,10 @@ public static partial class PlanAnalyzer
 
         if (byKind.Contains(VariableKind.LocalVariable))
         {
-            var permanentFix = stmt.ParentObjectId is null or 0 && ParameterSubstitution.FindModuleHeader(stmt.StatementText) == null
+            // A statement of a module, or one that can be: the sentence for it is true in a batch too.
+            var permanentFix = stmt.ParentObjectId == 0 && ParameterSubstitution.FindModuleHeader(stmt.StatementText) == null
                 ? "For a permanent fix, use dynamic SQL or a stored procedure to pass the values as parameters instead of local variables."
-                : "For a permanent fix, pass the values as parameters to dynamic SQL with sp_executesql, or to a second stored procedure that runs this statement.";
+                : "For a permanent fix, pass the values as parameters to dynamic SQL with sp_executesql, or to a separate stored procedure that runs this statement.";
             stmt.PlanWarnings.Add(new PlanWarning
             {
                 RuleNumber = 20,
@@ -404,10 +405,15 @@ public static partial class PlanAnalyzer
     /// </summary>
     internal static Func<string, VariableKind> VariableKinds(PlanStatement stmt)
     {
+        // Simple and forced parameterization leave a statement that uses a variable alone.
+        if (stmt.HasServerMadeParameters)
+            return _ => VariableKind.Parameter;
+
         /* A compiled value shows that sniffing was on, unless OPTIMIZE FOR gave it. A plan guide can add
-           that hint, and the plan does not hold the guide's text. */
+           that hint, and the plan does not hold the guide's text. Text that was cut can have lost it. */
         var sniffingWasOn = stmt.Parameters.Any(p => !string.IsNullOrEmpty(p.CompiledValue))
             && string.IsNullOrEmpty(stmt.PlanGuideName)
+            && !stmt.IsTextTruncated
             && !HintTexts(stmt).Any(t => Regex.IsMatch(MaskCommentsAndLiterals(t), @"OPTIMIZE\s+FOR", RegexOptions.IgnoreCase));
 
         // A module's header, or the list in front of a cached sp_executesql statement, names the parameters.

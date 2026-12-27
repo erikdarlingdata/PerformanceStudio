@@ -169,10 +169,7 @@ public static partial class PlanAnalyzer
     private static string? AssessEstimateHarm(PlanNode node, double ratio)
     {
         // The node itself has a spill — an underestimate caused a small memory grant.
-        // An exchange spills from its own buffers, not from the memory grant. A join's grant holds its
-        // build input, and the ratio is about the join's output.
-        if (ratio >= 10.0 && HasGrantSpill(node)
-            && !node.LogicalOp.Contains("Join", StringComparison.OrdinalIgnoreCase))
+        if (IsSpillFromUnderestimate(node, ratio))
         {
             return "The underestimate likely caused an insufficient memory grant, leading to a spill to TempDB.";
         }
@@ -228,14 +225,10 @@ public static partial class PlanAnalyzer
             }
 
             // Parent Sort/Hash that spilled — downstream bad estimate caused the spill
-            if (HasSpillWarning(ancestor))
-            {
-                return ratio >= 10.0
-                    ? $"The underestimate contributed to {ancestor.PhysicalOp} (Node {ancestor.NodeId}) spilling to TempDB."
-                    : $"The overestimate contributed to {ancestor.PhysicalOp} (Node {ancestor.NodeId}) receiving an excessive memory grant.";
-            }
+            if (IsSpillFromUnderestimate(ancestor, ratio))
+                return $"The underestimate contributed to {ancestor.PhysicalOp} (Node {ancestor.NodeId}) spilling to TempDB.";
 
-            // Parent Sort/Hash with no spill — benign
+            // Parent Sort/Hash with no spill, or one that an overestimate does not explain — benign
             if (ancestor.PhysicalOp.Contains("Sort", StringComparison.OrdinalIgnoreCase) ||
                 ancestor.PhysicalOp.Contains("Hash", StringComparison.OrdinalIgnoreCase))
             {
@@ -267,6 +260,15 @@ public static partial class PlanAnalyzer
     /// <summary>True when the node spilled because its memory grant was too small, which an exchange never does.</summary>
     internal static bool HasGrantSpill(PlanNode node) =>
         node.Warnings.Any(w => IsSpillWarning(w) && !IsExchangeSpill(w, node));
+
+    /// <summary>
+    /// True when <paramref name="spilled"/> spilled because its grant was sized for too few rows.
+    /// <paramref name="ratio"/> is actual to estimated rows, of the operator itself or of its input.
+    /// A join is left out: its grant holds its build input, which neither its output nor its other input sizes.
+    /// </summary>
+    internal static bool IsSpillFromUnderestimate(PlanNode spilled, double ratio) =>
+        ratio >= 10.0 && HasGrantSpill(spilled)
+        && !spilled.LogicalOp.Contains("Join", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// True when a spill warning is an exchange's spill. A bare SpillToTempDb on a Parallelism

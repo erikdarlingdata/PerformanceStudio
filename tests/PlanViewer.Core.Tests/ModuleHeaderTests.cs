@@ -58,7 +58,7 @@ public class ModuleHeaderTests
     [Theory]
     [InlineData("CREATE PROCEDURE dbo.p @a int AS SELECT @a", null)]
     [InlineData("CREATE PROCEDURE dbo.p @a int AS SELECT @a, @local",
-        "Local variables detected (@local): values not captured in plan XML")]
+        "Local variables detected (@local): the plan has no compiled values for them")]
     [InlineData("CREATE PROCEDURE dbo.p @a int AS SELECT @a OPTION (OPTIMIZE FOR (@a UNKNOWN))",
         "OPTIMIZE FOR UNKNOWN on @a: optimizer used average density estimates instead of a sniffed value")]
     public void TheCardWithNoParameterList_IsHiddenWhenTheHeaderDeclaresEveryName(string text, string? expected) => HeadlessUi.Run(() =>
@@ -118,6 +118,51 @@ public class ModuleHeaderTests
 
         Assert.StartsWith("OPTIMIZE FOR UNKNOWN", Assert.Single(notes), StringComparison.Ordinal);
     });
+
+    /// <summary>What each note says about each name, from the header, the hint, the plan guide and the kind of
+    /// parameterization. None says that a value was sniffed.</summary>
+    [Theory]
+    // Sniffing off.
+    [InlineData("SELECT @date OPTION (USE HINT('DISABLE_PARAMETER_SNIFFING'))", "ParentObjectId=\"8\"", true, "parameters or local variables: @date", null)]
+    [InlineData("SELECT @date OPTION (USE HINT('DISABLE_PARAMETER_SNIFFING'))", "ParentObjectId=\"8\"", false, "parameters or local variables: @date", null)]
+    // Off by the database option, which leaves no mark, or by a plan guide.
+    [InlineData("SELECT @date", "ParentObjectId=\"8\"", true, "parameters or local variables: @date", null)]
+    [InlineData("SELECT @date", "ParentObjectId=\"8\" PlanGuideName=\"guide_7\"", true, "parameters or local variables: @date", null)]
+    [InlineData("SELECT @date", "ParentObjectId=\"8\" PlanGuideName=\"guide_7\"", false, "parameters or local variables: @date", null)]
+    // A header that declares only one of the two names.
+    [InlineData("CREATE PROCEDURE dbo.p @date datetime AS SELECT @date, @local", "ParentObjectId=\"8\"", true, "these parameters: @date", "(@local)")]
+    [InlineData("CREATE PROCEDURE dbo.p @local int AS SELECT @date, @local", "ParentObjectId=\"8\"", true, "these parameters: @local", "(@date)")]
+    // Forced parameterization made the name from a literal.
+    [InlineData("SELECT @date", "ParentObjectId=\"0\" StatementParameterizationType=\"3\"", true, "these parameters: @date", null)]
+    [InlineData("SELECT @date", "ParentObjectId=\"0\" StatementParameterizationType=\"3\"", false, "these parameters: @date", null)]
+    public void TheCard_SaysWhatIsKnownOfEachName(string text, string attributes, bool withList, string rest, string? local) => HeadlessUi.Run(() =>
+    {
+        var xml = PlanXml(text)
+            .Replace("StatementParameterizationType=\"0\"", "", StringComparison.Ordinal)
+            .Replace("ParentObjectId=\"0\"", attributes, StringComparison.Ordinal);
+        if (local != null)
+            xml = xml.Replace("<ParameterList>", "<ParameterList><ColumnReference Column=\"@local\" ParameterDataType=\"int\" ParameterRuntimeValue=\"(1)\" />", StringComparison.Ordinal);
+
+        var (_, notes) = Card(withList ? xml : WithoutParameterList(xml));
+
+        Assert.EndsWith(rest, Assert.Single(notes, n => n.Contains("no compiled values for these", StringComparison.Ordinal)), StringComparison.Ordinal);
+        Assert.Equal(local != null ? 2 : 1, notes.Length);
+        if (local != null)
+            Assert.Contains(local, Assert.Single(notes, n => n.StartsWith("Local variables", StringComparison.Ordinal)), StringComparison.Ordinal);
+        Assert.DoesNotContain(notes, n => n.Contains("sniffed", StringComparison.Ordinal));
+    });
+
+    /// <summary>A default can be a system function, and a parameter's own name can start with @@.</summary>
+    [Theory]
+    [InlineData("CREATE PROCEDURE dbo.p @d int = @@DATEFIRST AS SELECT @d, @local", "@d")]
+    [InlineData("CREATE PROCEDURE dbo.p @d int = @@DATEFIRST, @@e int = 3 AS SELECT @d, @local", "@d,@@e")]
+    public void ASystemFunctionInADefaultIsNotADeclaredName(string text, string expected)
+    {
+        var header = ParameterSubstitution.FindModuleHeader(text)!;
+
+        Assert.Equal(expected, string.Join(",", header.Names));
+        Assert.StartsWith("SELECT", text[header.End..].TrimStart(), StringComparison.Ordinal);
+    }
 
     private static string WithoutParameterList(string xml)
     {

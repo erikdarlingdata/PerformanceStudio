@@ -40,7 +40,7 @@ public class ParameterCardAnnotationTests
             var texts = Annotations(xml.Replace(RecompileFree, WithRecompile));
 
             Assert.Contains(texts, t => t.StartsWith("OPTION(RECOMPILE)"));
-            Assert.DoesNotContain(texts, t => t.StartsWith("Parameter values not captured"));
+            Assert.DoesNotContain(texts, t => t.Contains("no compiled values"));
         });
     }
 

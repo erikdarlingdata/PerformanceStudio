@@ -119,16 +119,15 @@ public static partial class PlanAnalyzer
 
     }
 
-    /// <summary>The least share of its rows that an actual plan's Filter drops for rule 1 to report it.</summary>
+    /// <summary>The least share of its rows that a Filter drops for rule 1 to report it.</summary>
     private const double FilterMinDroppedShare = 0.1;
 
     /// <summary>
-    /// Whether rule 1 reports the Filter: it dropped FilterMinDroppedShare of its rows, or it is
-    /// estimated to drop some. With no counters below the Filter there is nothing to compare.
+    /// Whether rule 1 reports the Filter: it dropped, or is estimated to drop, FilterMinDroppedShare of
+    /// its rows. With no counters below the Filter of an actual plan there is nothing to compare.
     /// </summary>
     private static bool FilterDiscardsEnough(PlanNode filter) =>
-        FilterDroppedShare(filter) is not { } dropped
-        || (filter.HasActualStats ? dropped >= FilterMinDroppedShare : dropped > 0);
+        FilterDroppedShare(filter) is not { } dropped || dropped >= FilterMinDroppedShare;
 
     /// <summary>
     /// The share of its input rows that a Filter drops, 0 to 1, from the counters of an actual plan or the

@@ -99,6 +99,68 @@ public class AnalysisRulesIssue1058Tests
         Assert.Equal(60, Assert.Single(exchange.Warnings, w => w.WarningType == "Row Estimate Mismatch").MaxBenefitPercent);
     }
 
+    private static PlanWarning SortSpill() =>
+        new() { WarningType = "Sort Spill", Message = "", SpillDetails = new SpillDetail { SpillType = "Sort", WritesToTempDb = 10 } };
+
+    [Theory]
+    [InlineData(100_000, 10, true)]
+    // The scan returned fewer rows than the Sort's grant was sized for.
+    [InlineData(8_000_000, 100_000_000, false)]
+    public void Rule5_AScanBelowASortThatSpilled_IsReportedForAnUnderestimateOnly(long actual, double estimate, bool fires)
+    {
+        var scan = Node(1, "Clustered Index Scan", "Clustered Index Scan", actual, 1);
+        scan.EstimateRows = estimate;
+        var sort = Node(0, "Sort", "Sort", actual, 1, scan);
+        sort.EstimateRows = actual;
+        sort.ActualElapsedMs = 900;
+        sort.Warnings.Add(SortSpill());
+
+        AnalyzeRoot(sort);
+        BenefitScorer.Score(PlanOf(scan));
+
+        var warning = scan.Warnings.SingleOrDefault(w => w.WarningType == "Row Estimate Mismatch");
+        Assert.Equal(fires, warning != null);
+        if (warning != null)
+            Assert.Equal(40, warning.MaxBenefitPercent); // the Sort's own 900 - 500 of 1,000 ms
+    }
+
+    [Theory]
+    // The finding is about the join: its own 900 - 300 of 1,000 ms.
+    [InlineData(10_000, 100_000, 60)]
+    // The finding is about the Sort's own spill, which took 300 ms.
+    [InlineData(100_000, 10, 30)]
+    public void Rule5_ASortThatSpilledBelowAJoin_GivesTheBenefitOfTheOperatorTheTextNames(long actual, double estimate, double expected)
+    {
+        var sort = Node(1, "Sort", "Sort", actual, 1);
+        sort.EstimateRows = estimate;
+        sort.ActualElapsedMs = 300;
+        sort.Warnings.Add(SortSpill());
+        var join = Node(0, "Merge Join", "Inner Join", 10, 1, sort);
+        join.ActualElapsedMs = 900;
+
+        AnalyzeRoot(join);
+        BenefitScorer.Score(PlanOf(sort));
+
+        var warning = Assert.Single(sort.Warnings, w => w.WarningType == "Row Estimate Mismatch");
+        Assert.Equal(expected, warning.MaxBenefitPercent);
+        Assert.Equal(expected == 30, warning.Message.Contains("spill"));
+    }
+
+    [Fact]
+    public void Rule5_AMisestimatedJoinBelowAJoin_GivesItsOwnBenefit()
+    {
+        var inner = Node(1, "Hash Match", "Inner Join", 100_000, 1);
+        inner.ActualElapsedMs = 300;
+        var outer = Node(0, "Hash Match", "Inner Join", 10, 1, inner);
+        outer.ActualElapsedMs = 900;
+
+        AnalyzeRoot(outer);
+        BenefitScorer.Score(PlanOf(inner));
+
+        // The text is about the join that has the finding.
+        Assert.Equal(30, Assert.Single(inner.Warnings, w => w.WarningType == "Row Estimate Mismatch").MaxBenefitPercent);
+    }
+
     private static ParsedPlan PlanOf(PlanNode node)
     {
         while (node.Parent != null)
@@ -151,7 +213,11 @@ public class AnalysisRulesIssue1058Tests
     // One side only: the counts with the row goal are the pair that can be compared.
     [InlineData(1000, 100, 20000, 0, "100")]
     [InlineData(100, 100, 20000, 0, null)]
-    public void Rule1_AnEstimatedFilterThatKeepsEveryRowIsNotReported(double rowsIn, double rowsOut, double inNoGoal, double outNoGoal, string? shown)
+    // The 10% line of an actual plan holds for estimates too.
+    [InlineData(10, 9.9999, 0, 0, null)]
+    [InlineData(1000, 901, 0, 0, null)]
+    [InlineData(1000, 900, 0, 0, "900")]
+    public void Rule1_AnEstimatedFilterThatKeepsNearlyEveryRowIsNotReported(double rowsIn, double rowsOut, double inNoGoal, double outNoGoal, string? shown)
     {
         var child = new PlanNode { NodeId = 1, PhysicalOp = "Sort", LogicalOp = "Sort", EstimateRows = rowsIn, EstimateRowsWithoutRowGoal = inNoGoal, EstimatedTotalSubtreeCost = 10 };
         var filter = new PlanNode { NodeId = 0, PhysicalOp = "Filter", LogicalOp = "Filter", EstimateRows = rowsOut, EstimateRowsWithoutRowGoal = outNoGoal, Predicate = "[a]>(1)" };
@@ -252,6 +318,11 @@ public class AnalysisRulesIssue1058Tests
     // No mark of what turned sniffing off: the database option leaves none.
     [InlineData(Query, 5, 0, Unsniffed)]
     [InlineData(Query, 0, 1, Unsniffed)]
+    // SQL Server made the names from literals, so none is a local variable.
+    [InlineData(Query, 0, 2, Unsniffed)]
+    [InlineData(Query, 0, 3, Unsniffed)]
+    // The default's system function is not a second name.
+    [InlineData("CREATE PROCEDURE dbo.x @other int = @@DATEFIRST AS " + Query, 5, 0, Local)]
     // The hint's name in a comment or a literal is not the hint.
     [InlineData(Query + " /* USE HINT('DISABLE_PARAMETER_SNIFFING') */", 0, 0, Local)]
     [InlineData(Query + " AND b = 'DISABLE_PARAMETER_SNIFFING'", 0, 0, Local)]
@@ -306,6 +377,49 @@ public class AnalysisRulesIssue1058Tests
         Assert.DoesNotContain("@sniffed", warning.Message);
         Assert.DoesNotContain("or a stored procedure", warning.Message);
     }
+
+    /// <summary>A value shows that sniffing was on, but OPTIMIZE FOR can have given it from behind the cut.</summary>
+    [Theory]
+    [InlineData("", Local)]
+    [InlineData("CUT", Unsniffed)]
+    // A whole header settles it, wherever the text ends.
+    [InlineData("CREATE PROCEDURE dbo.x @sniffed int AS CUT", Local)]
+    public void Rule20_TextThatWasCutLeavesTheNameNotKnown(string start, string expected)
+    {
+        var text = start.Replace("CUT", "") + Query;
+        if (start.Contains("CUT"))
+            text += " AND b = " + new string('1', 4000 - text.Length - 9);
+        var stmt = Analyze(Statement(text, 5, 0,
+            new PlanParameter { Name = "@p" }, new PlanParameter { Name = "@sniffed", CompiledValue = "(7)" }));
+
+        Assert.Equal(start.Contains("CUT"), stmt.IsTextTruncated);
+        Assert.Equal(expected, Assert.Single(stmt.PlanWarnings, w => w.RuleNumber == 20).WarningType);
+    }
+
+    /// <summary>Only a statement that is known to be in a batch is told that a stored procedure is an answer.</summary>
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(5, false)]
+    [InlineData(0, true)]
+    public void Rule20_TheFixFitsAModuleUnlessThePlanSaysBatch(int? parentObjectId, bool batchOnly)
+    {
+        var stmt = Statement(Query, 0, 0, new PlanParameter { Name = "@p" }, new PlanParameter { Name = "@sniffed", CompiledValue = "(7)" });
+        stmt.ParentObjectId = parentObjectId;
+        Analyze(stmt);
+
+        var warning = Assert.Single(stmt.PlanWarnings, w => w.RuleNumber == 20);
+        Assert.Equal(Local, warning.WarningType);
+        Assert.Equal(batchOnly, warning.Message.Contains("or a stored procedure"));
+        Assert.Equal(!batchOnly, warning.Message.Contains("sp_executesql"));
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData(1, "User")]
+    [InlineData(2, "Simple")]
+    [InlineData(3, "Forced")]
+    public void TheParameterizationTypeHasTheWordOfQueryStore(int? type, string? expected) =>
+        Assert.Equal(expected, new PlanStatement { StatementParameterizationType = type }.ParameterizationTypeName);
 
     /// <summary>The statement as the parser reads it: an attribute that is not there is not the value 0.</summary>
     [Theory]

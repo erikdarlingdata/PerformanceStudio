@@ -476,8 +476,14 @@ public static class BenefitScorer
     /// </summary>
     private static PlanNode? FindHarmedOperator(PlanNode node)
     {
-        // The node itself has a spill — it harmed itself. An exchange's spill comes from its own buffers.
-        if (PlanAnalyzer.HasGrantSpill(node))
+        var ratio = RowEstimateHelper.GetRowAccuracyRatio(node);
+
+        // The node itself has a spill — it harmed itself.
+        if (PlanAnalyzer.IsSpillFromUnderestimate(node, ratio))
+            return node;
+
+        // Rule 5 reports a join for its own choice, not for the operator above it.
+        if (node.LogicalOp.Contains("Join", StringComparison.OrdinalIgnoreCase) && !node.IsAdaptive)
             return node;
 
         // Walk up through transparent operators
@@ -504,7 +510,7 @@ public static class BenefitScorer
             }
 
             // Parent Sort/Hash that spilled
-            if (PlanAnalyzer.HasSpillWarning(ancestor))
+            if (PlanAnalyzer.IsSpillFromUnderestimate(ancestor, ratio))
                 return ancestor;
 
             // Parent Sort/Hash with no spill — benign
