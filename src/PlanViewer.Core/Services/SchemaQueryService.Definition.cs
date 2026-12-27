@@ -29,6 +29,8 @@ public static partial class SchemaQueryService
             schema_name = SCHEMA_NAME(o.schema_id),
             synonym_base = sn.base_object_name,
             definition = OBJECT_DEFINITION(o.object_id),
+            uses_ansi_nulls = sm.uses_ansi_nulls,
+            uses_quoted_identifier = sm.uses_quoted_identifier,
             is_encrypted = OBJECTPROPERTY(o.object_id, N'IsEncrypted'),
             can_view_definition = HAS_PERMS_BY_NAME(QUOTENAME(SCHEMA_NAME(o.schema_id)) + N'.' + QUOTENAME(o.name), N'OBJECT', N'VIEW DEFINITION'),
             /* Without it, the catalog views leave out rows about what the login cannot see. */
@@ -47,7 +49,9 @@ public static partial class SchemaQueryService
         LEFT JOIN sys.all_objects AS o
           ON o.object_id = x.object_id
         LEFT JOIN sys.synonyms AS sn
-          ON sn.object_id = o.object_id;
+          ON sn.object_id = o.object_id
+        LEFT JOIN sys.all_sql_modules AS sm
+          ON sm.object_id = o.object_id;
         """;
 
     private const string TableQuery = """
@@ -556,7 +560,7 @@ public static partial class SchemaQueryService
         if (TempTableAnswer(scriptName) is { } temp)
             return temp;
 
-        var indexes = await ReadIndexesAsync(createCommand, ct);
+        var (indexes, schema) = await ReadIndexesAsync(createCommand, ct);
         if (indexes.Count == 0)
         {
             var found = await ReadObjectAsync(createCommand, ct);
@@ -573,7 +577,7 @@ public static partial class SchemaQueryService
             }
         }
 
-        return DdlScripter.FormatIndexes(scriptName, indexes);
+        return DdlScripter.FormatIndexes(scriptName with { Schema = schema ?? scriptName.Schema }, indexes);
     }
 
     private const string SynonymBaseQuery = """
@@ -659,6 +663,13 @@ public static partial class SchemaQueryService
         Func<string, DbCommand> createCommand, CancellationToken ct) =>
         (await ReadSetsAsync(createCommand, ObjectQuery, ct))[0][0];
 
+    /// <summary>
+    /// The name with the schema the object was found in. The script of a name with no schema would
+    /// go to the default schema of whoever runs it.
+    /// </summary>
+    private static TableName WithFoundSchema(TableName name, CatalogRow found) =>
+        name with { Schema = found.Text("schema_name") ?? name.Schema };
+
     /// <summary>What a name with no object behind it gets, or null when there is one.</summary>
     private static string? MissingObjectAnswer(TableName name, CatalogRow found) =>
         found.Text("object_type") == null
@@ -722,7 +733,9 @@ public static partial class SchemaQueryService
 
             return DdlScripter.FormatModule(
                 scriptName, found.Text("schema_name") ?? "", found.Text("object_name") ?? "", type,
-                found.Text("definition"), found.Flag("is_encrypted"), notScripted, notChecked);
+                found.Text("definition"), found.Flag("is_encrypted"), notScripted, notChecked,
+                found.Value("uses_ansi_nulls") == null ? null : found.Flag("uses_ansi_nulls"),
+                found.Value("uses_quoted_identifier") == null ? null : found.Flag("uses_quoted_identifier"));
         }
 
         if (type != "U")
@@ -750,7 +763,7 @@ public static partial class SchemaQueryService
             notChecked = [$"triggers, statistics, extended properties, permissions, full-text index, change tracking and security policies. The query for them failed: {ex.Message}"];
         }
 
-        return DdlScripter.FormatTable(scriptName, ToTableDefinition(
+        return DdlScripter.FormatTable(WithFoundSchema(scriptName, found), ToTableDefinition(
             sets, others, found.Value("can_view_definition") == null || found.Flag("can_view_definition"),
             seesAll, notChecked));
     }

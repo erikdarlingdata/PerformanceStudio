@@ -9,7 +9,8 @@ namespace PlanViewer.Core.Services;
 
 public static partial class PlanAnalyzer
 {
-    private static void AnalyzeStatement(PlanStatement stmt, AnalyzerConfig cfg, ServerMetadata? serverMetadata = null)
+    private static void AnalyzeStatement(
+        PlanStatement stmt, AnalyzerConfig cfg, bool suggestionsNameDatabase, ServerMetadata? serverMetadata = null)
     {
         Rule03_SerialPlan(stmt, cfg, serverMetadata);
         Rule09_MemoryGrant(stmt, cfg, serverMetadata);
@@ -21,7 +22,7 @@ public static partial class PlanAnalyzer
         Rule36_DynamicCursor(stmt, cfg, serverMetadata);
         Rule37_CursorWithoutLocal(stmt, cfg, serverMetadata);
         Rule38_StandardEditionDop(stmt, cfg, serverMetadata);
-        Rule30_MissingIndexQuality(stmt, cfg, serverMetadata);
+        Rule30_MissingIndexQuality(stmt, cfg, suggestionsNameDatabase);
         Rule22Stmt_TableVariable(stmt, cfg, serverMetadata);
         Rule39_TruncatedStatementText(stmt, cfg, serverMetadata);
     }
@@ -531,7 +532,20 @@ public static partial class PlanAnalyzer
 
     }
 
-    private static void Rule30_MissingIndexQuality(PlanStatement stmt, AnalyzerConfig cfg, ServerMetadata? serverMetadata)
+    /// <summary>
+    /// Whether the plan's missing index suggestions are for tables in more than one database. Then a
+    /// table name alone can stand for two tables. A temp table is not counted: its name says where it is.
+    /// </summary>
+    private static bool SuggestionsNameSeveralDatabases(ParsedPlan plan) =>
+        PlanStatements.EnumerateAll(plan)
+            .SelectMany(stmt => stmt.MissingIndexes)
+            .Where(mi => !string.IsNullOrEmpty(mi.Database) && !mi.Table.StartsWith('#'))
+            .Select(mi => mi.Database)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Skip(1)
+            .Any();
+
+    private static void Rule30_MissingIndexQuality(PlanStatement stmt, AnalyzerConfig cfg, bool nameDatabase)
     {
         // Rule 30: Missing index quality evaluation
         if (!cfg.IsRuleDisabled(30))
@@ -549,6 +563,7 @@ public static partial class PlanAnalyzer
                 var keyCount = mi.EqualityColumns.Count + mi.InequalityColumns.Count;
                 var includeCount = mi.IncludeColumns.Count;
                 var tableKey = $"{mi.Database}.{mi.Schema}.{mi.Table}";
+                var table = nameDatabase ? mi.FullTableName : mi.Table;
 
                 // Low-impact suggestion (< 25% improvement)
                 if (mi.Impact < 25)
@@ -557,7 +572,7 @@ public static partial class PlanAnalyzer
                     {
                         RuleNumber = 30,
                         WarningType = "Low Impact Index",
-                        Message = string.Create(CultureInfo.InvariantCulture, $"Missing index suggestion for {mi.Table} has only {mi.Impact:F0}% estimated impact. Low-impact indexes add maintenance overhead (insert/update/delete cost) that may not justify the modest query improvement."),
+                        Message = string.Create(CultureInfo.InvariantCulture, $"Missing index suggestion for {table} has only {mi.Impact:F0}% estimated impact. Low-impact indexes add maintenance overhead (insert/update/delete cost) that may not justify the modest query improvement."),
                         Severity = PlanWarningSeverity.Info
                     });
                 }
@@ -569,7 +584,7 @@ public static partial class PlanAnalyzer
                     {
                         RuleNumber = 30,
                         WarningType = "Wide Index Suggestion",
-                        Message = $"Missing index suggestion for {mi.Table} has {includeCount} INCLUDE columns. This is a \"kitchen sink\" index: SQL Server suggests covering every column the query touches, but the resulting index would be very wide and expensive to maintain. Evaluate which columns are actually needed, or consider a narrower index with fewer includes.",
+                        Message = $"Missing index suggestion for {table} has {includeCount} INCLUDE columns. This is a \"kitchen sink\" index: SQL Server suggests covering every column the query touches, but the resulting index would be very wide and expensive to maintain. Evaluate which columns are actually needed, or consider a narrower index with fewer includes.",
                         Severity = PlanWarningSeverity.Warning
                     });
                 }
@@ -580,7 +595,7 @@ public static partial class PlanAnalyzer
                     {
                         RuleNumber = 30,
                         WarningType = "Wide Index Suggestion",
-                        Message = $"Missing index suggestion for {mi.Table} has {keyCount} key columns ({mi.EqualityColumns.Count} equality + {mi.InequalityColumns.Count} inequality). Wide key columns increase index size and maintenance cost. Evaluate whether all key columns are needed for seek predicates.",
+                        Message = $"Missing index suggestion for {table} has {keyCount} key columns ({mi.EqualityColumns.Count} equality + {mi.InequalityColumns.Count} inequality). Wide key columns increase index size and maintenance cost. Evaluate whether all key columns are needed for seek predicates.",
                         Severity = PlanWarningSeverity.Warning
                     });
                 }
@@ -592,7 +607,7 @@ public static partial class PlanAnalyzer
                     {
                         RuleNumber = 30,
                         WarningType = "Duplicate Index Suggestions",
-                        Message = $"{count} missing index suggestions target {mi.Table}. Multiple suggestions for the same table often overlap: consolidate into fewer, broader indexes rather than creating all of them.",
+                        Message = $"{count} missing index suggestions target {table}. Multiple suggestions for the same table often overlap: consolidate into fewer, broader indexes rather than creating all of them.",
                         Severity = PlanWarningSeverity.Warning
                     });
                     // Only warn once per table

@@ -355,11 +355,12 @@ Statements: 1
 
   Missing indexes:
     StackOverflow2013.dbo.Posts (impact: 74%)
-      CREATE NONCLUSTERED INDEX [IX_Posts_PostTypeId]
-      ON dbo.Posts (PostTypeId) INCLUDE (Score, Title)
+      CREATE NONCLUSTERED INDEX [Posts_PostTypeId]
+      ON [StackOverflow2013].[dbo].[Posts] ([PostTypeId])
+      INCLUDE ([Score], [Title]);
     StackOverflow2013.dbo.Comments (impact: 19%)
-      CREATE NONCLUSTERED INDEX [IX_Comments_PostId]
-      ON dbo.Comments (PostId)
+      CREATE NONCLUSTERED INDEX [Comments_PostId]
+      ON [StackOverflow2013].[dbo].[Comments] ([PostId]);
 
 === Summary ===
   Warnings: 8 (4 critical), 2 info

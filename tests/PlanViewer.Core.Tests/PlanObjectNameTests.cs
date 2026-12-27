@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using PlanViewer.App.Controls;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Models;
+using PlanViewer.Core.Output;
 using PlanViewer.Core.Services;
 
 namespace PlanViewer.Core.Tests;
@@ -92,9 +93,53 @@ public class PlanObjectNameTests
         Assert.Equal(new[] { "c.d]" }, index.IncludeColumns);
         Assert.Equal(
             "CREATE NONCLUSTERED INDEX [my ]]table.x's_a]]b_select]\n" +
-            "ON [odd.sch].[my ]]table.x's] ([a]]b], [select])\n" +
+            "ON [odd]]db].[odd.sch].[my ]]table.x's] ([a]]b], [select])\n" +
             "INCLUDE ([c.d]]]);",
             index.CreateStatement);
+    }
+
+    /// <summary>
+    /// A temp table is found in tempdb from any database. A table that was made there is not. The name
+    /// on the card and in the outputs has the same parts as the statement under it.
+    /// </summary>
+    [Theory]
+    [InlineData("[tempdb]", "[dbo]", "#t", "[dbo].[#t]", "dbo.#t")]
+    [InlineData("[tempdb]", "[dbo]", "##t", "[dbo].[##t]", "dbo.##t")]
+    [InlineData("[tempdb]", null, "#t", "[#t]", "#t")]
+    [InlineData("[tempdb]", "[dbo]", "t", "[tempdb].[dbo].[t]", "tempdb.dbo.t")]
+    [InlineData("[db]", null, "t", "[db]..[t]", "db..t")]
+    [InlineData(null, "[dbo]", "t", "[dbo].[t]", "dbo.t")]
+    [InlineData(null, null, "t", "[t]", "t")]
+    public void AMissingIndexNamesTheSamePartsInItsStatementAndItsName(
+        string? database, string? schema, string table, string target, string name)
+    {
+        static string Attribute(string attribute, string? value) => value == null ? "" : $" {attribute}=\"{value}\"";
+        var missing =
+            "<MissingIndexes><MissingIndexGroup Impact=\"90\">" +
+            $"<MissingIndex{Attribute("Database", database)}{Attribute("Schema", schema)} Table=\"[{table}]\">" +
+            "<ColumnGroup Usage=\"EQUALITY\"><Column Name=\"[a]\" ColumnId=\"1\" /></ColumnGroup>" +
+            "</MissingIndex></MissingIndexGroup></MissingIndexes>";
+
+        var stmt = Parse(Scan(OddObject), missing);
+        var index = stmt.MissingIndexes.Single();
+
+        Assert.Contains($"\nON {target} ([a])", index.CreateStatement);
+        Assert.Equal(name, index.FullTableName);
+
+        var plan = new ParsedPlan { Batches = [new PlanBatch { Statements = [stmt] }] };
+        var output = ResultMapper.Map(plan, "test").Statements.Single().MissingIndexes.Single();
+        Assert.Equal(name, output.Table);
+    }
+
+    /// <summary>The scripts of an operator's menu, for an object in another database than the connection's.</summary>
+    [Fact]
+    public void AnOperatorsSchemaScriptNamesTheDatabaseItWasReadFrom()
+    {
+        var name = PlanViewerControl.ScriptName(Node(Parse(Scan(OddObject))));
+
+        Assert.Equal(new TableName("odd]db", "odd.sch", "my ]table.x's"), name);
+        Assert.Contains("CREATE TABLE [odd]]db].[odd.sch].[my ]]table.x's]",
+            DdlScripter.FormatTable(name, new TableDefinition()));
     }
 
     [Fact]
