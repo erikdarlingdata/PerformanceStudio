@@ -248,7 +248,7 @@ planview analyze --query "SELECT * FROM Sales.SalesOrderHeader"
 planview analyze ./queries/ --output-dir ./results/
 ```
 
-CLI arguments override `.env` values when both are provided.
+CLI arguments override `.env` values when both are provided. `--trust-cert false` keeps certificate validation on when the file has `PLANVIEW_TRUST_CERT=true`.
 
 The `.env` file has one `KEY=value` setting on each line. These rules apply:
 
@@ -306,6 +306,10 @@ With `-o both` it writes a third file, `query_name.analysis.txt`, which is the t
 
 When a batch fails or times out after other batches ran, the plans captured before the failure are still written to these files. The file still counts as failed, and the exit code is 1.
 
+The `.json` and `.txt` files have the facts of the server that the plan came from, such as its name, version, CPU count and MAXDOP. Check them before you share a file.
+
+A new file replaces an old one only when it is complete. If the disk fills during a write, the old file stays as it was.
+
 ### Manage credentials
 
 ```bash
@@ -317,7 +321,7 @@ planview credential remove my-server                # delete credential
 
 To pipe the password in, put no space before the pipe: `echo hunter2| planview credential add my-server --user sa`. In cmd.exe, `echo` keeps a space that comes before the pipe, and the space becomes part of the password. The same applies to `--password-stdin`. A piped password is used as it is, and the CLI prints a warning if it ends with a space. A password typed in an `echo` command stays in your shell history. The prompt leaves no copy.
 
-Credentials are stored in the OS credential store: Windows Credential Manager on Windows, Apple Keychain on macOS. Nothing is written to disk in plaintext. Linux has no credential store, so `planview credential` exits with an error there. Pass `--login` and `--password-stdin`, or put `PLANVIEW_LOGIN` and `PLANVIEW_PASSWORD` in a `.env` file.
+Credentials are stored in the OS credential store: Windows Credential Manager on Windows, Apple Keychain on macOS. Nothing is written to disk in plaintext. Linux has no credential store, so `planview credential` exits with an error there. For a SQL login, pass `--login` and `--password-stdin`, or put `PLANVIEW_LOGIN` and `PLANVIEW_PASSWORD` in a `.env` file.
 
 ## Example Output
 
@@ -551,6 +555,23 @@ With `--warnings-only`, JSON has no `operator_tree`. Each statement has `operato
 
 Some options do nothing in some commands, such as `--output-dir` without `--server`. planview prints one line on stderr for each of these, and the exit code does not change.
 
+### `planview query-store`
+
+```
+Usage: planview query-store --server <name> --database <name> [options]
+```
+
+This command analyzes the top queries in Query Store. Run `planview query-store --help` for all options.
+
+It writes `query_<id>_plan_<id>.sqlplan` and the analysis files for each plan, and one `summary.txt`. They go to the folder that `--output-dir` names, or to the current directory.
+
+- The end of `summary.txt` names the server and the database. When you export the same database again, a new file replaces the old one of the same name. Plans that the new run does not have stay, and the command names them.
+- Use one folder for each database. Two databases can have the same query and plan IDs. If the folder holds the plans of another server or database, or plans that no `summary.txt` names, the command writes nothing, prints a message and exits with code 1. A folder with no `query_*_plan_*` files is free. The names are compared as you type them, without case, so `localhost` and the real name of the same server count as two servers. On a case-sensitive server, two databases whose names differ only in case count as one, so give each its own folder.
+- A `summary.txt` from an older version names only the database, so only the database is compared, and the command prints a line about it.
+- When no data matches, the exit code is 0 and `summary.txt` has no rows.
+- While the command runs, `summary.txt` says that the run is not finished. It still says so if the run is stopped.
+- The analysis files have the facts of the server, such as its name and version.
+
 ### `planview credential`
 
 ```
@@ -631,7 +652,7 @@ Override the auto-detection with `--auth windows`, `--auth sql`, or `--auth entr
 - `--auth sql` needs a login: `--login`, `PLANVIEW_LOGIN`, or a stored credential.
 - `--auth entra` uses a login only as the user hint for the sign-in, and no password.
 
-`--auth windows` and `--auth entra` need no credential store, so they also work on Linux.
+`--auth windows` and `--auth entra` need no credential store, so they also work on Linux. Linux has no credential store, so with no login the CLI uses Windows authentication there and prints a note.
 
 **macOS note:** Windows Authentication does not work on macOS (no Kerberos ticket by default). Use `--login`/`--password`, the credential store, or `--auth entra` instead.
 
