@@ -57,10 +57,21 @@ public class KeychainCredentialService : ICredentialService
     /// the earlier login as it was. An item for the same account is updated in the keychain it is
     /// in, which need not be the default one.
     /// </summary>
+    /// <exception cref="InvalidOperationException">The keychain does not give its list, and the item that
+    /// a read finds is for another account. Nothing was changed: the other items show only one at a time,
+    /// so a removal that fails halfway could not leave the login in use as it was.</exception>
     public bool SaveCredential(string serverId, string username, string password)
     {
-        var earlier = Items(serverId);
+        var listed = Items(serverId);
+        var earlier = listed ?? FoundItem(serverId);
         var same = earlier.FirstOrDefault(i => i.Account == username);
+
+        if (listed == null && same == null && earlier.Count > 0)
+        {
+            throw new InvalidOperationException(
+                "The keychain did not list its logins, and this server already has one for another user name. " +
+                $"Nothing was changed. To replace it, first delete \"{ServiceName(serverId)}\" in Keychain Access.");
+        }
 
         var line = AddLine(serverId, username, password, same?.Keychain ?? _keychainPath);
         if (line == null || RunSecurity(["-i"], stdin: line).ExitCode != 0) return false;
@@ -83,19 +94,23 @@ public class KeychainCredentialService : ICredentialService
     /// <summary>One item of a server. The keychain is null for the user's default one.</summary>
     private sealed record KeychainItem(string? Keychain, string Account);
 
-    /// <summary>The server's items in every keychain, in the order in which a read finds them.</summary>
-    private List<KeychainItem> Items(string serverId)
+    /// <summary>The server's items in every keychain, in the order in which a read finds them. Null
+    /// when the keychain does not give the list.</summary>
+    private List<KeychainItem>? Items(string serverId)
     {
         var (exitCode, output, _) = RunSecurity(Command("dump-keychain"));
-        // Without the full list, the item that a read finds is the one to take care of.
-        if (exitCode != 0)
-            output = RunSecurity(Command("find-generic-password", "-s", ServiceName(serverId))).StdOut;
+        return exitCode == 0 ? ItemsIn(output, serverId) : null;
+    }
 
-        return Entries(output)
+    /// <summary>The one item that a read finds, or none.</summary>
+    private List<KeychainItem> FoundItem(string serverId) =>
+        ItemsIn(RunSecurity(Command("find-generic-password", "-s", ServiceName(serverId))).StdOut, serverId);
+
+    private static List<KeychainItem> ItemsIn(string output, string serverId) =>
+        Entries(output)
             .Where(e => e.Service == ServiceName(serverId))
             .Select(e => new KeychainItem(e.Keychain, e.Account))
             .ToList();
-    }
 
     private bool RemoveItem(string serverId, KeychainItem item)
     {

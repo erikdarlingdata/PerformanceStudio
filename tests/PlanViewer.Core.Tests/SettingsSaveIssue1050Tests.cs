@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Text.Json.Nodes;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
@@ -199,30 +200,79 @@ public sealed class SettingsSaveIssue1050Tests : IDisposable
         Assert.Equal(0, probe.UnderTheLock);
     }
 
-    /// <summary>The save at close has no later save to put its change in.</summary>
-    [Fact]
-    public void ClosingTheAppWaitsLongerForTheLock()
+    /// <summary>The save at close has no later save to put its change in, also in a second copy.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ClosingTheAppWaitsLongerForTheLock(bool secondary)
     {
-        using var wait = SaveLockWait.Of(TimeSpan.FromMilliseconds(50));
         HeadlessUi.Run(() =>
         {
-            var window = new MainWindow();
-            window.Show();
-            Dispatcher.UIThread.RunJobs();
+            var window = ShownWindow();
             AppSettingsService.Load().QueryStoreTopLimit = 77;
-
-            var held = new FileStream(
-                AppSettingsService.SaveLockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-            var release = Task.Run(async () =>
+            SingleInstance.IsSecondaryInstance = secondary;
+            try
             {
-                await Task.Delay(700);
-                held.Dispose();
-            });
-            window.Close();
-            release.GetAwaiter().GetResult();
+                CloseWhileAnotherCopySaves(window, () => { });
+            }
+            finally
+            {
+                SingleInstance.IsSecondaryInstance = false;
+            }
         });
 
         Assert.Equal(77, OnDisk(AppSettingsService.SettingsFilePath)["query_store_top_limit"]!.GetValue<int>());
+    }
+
+    /// <summary>A file that a second launch or SSMS sends during that wait would never open.</summary>
+    [Fact]
+    public void NoFileIsTakenWhileTheCloseWaitsForTheLock()
+    {
+        HeadlessUi.Run(() =>
+        {
+            using var own = new OwnFolder();
+            var window = ShownWindow();
+            var listener = window.StartPipeServer($"{SingleInstance.PipeName}_{Guid.NewGuid().ToString("N")[..8]}", own.Path);
+            var stopped = false;
+
+            CloseWhileAnotherCopySaves(window,
+                () => stopped = SpinWait.SpinUntil(() => listener.IsCompleted, TimeSpan.FromSeconds(10)));
+
+            Assert.True(stopped, "the listener still ran during the save");
+        });
+    }
+
+    private static MainWindow ShownWindow()
+    {
+        var window = new MainWindow();
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        return window;
+    }
+
+    /// <summary>Closes the window with the save lock held. The lock goes when the close has found it
+    /// held, after <paramref name="meanwhile"/>. An ordinary save does not wait at all.</summary>
+    private static void CloseWhileAnotherCopySaves(MainWindow window, Action meanwhile)
+    {
+        using var wait = SaveLockWait.Of(TimeSpan.Zero);
+        using var held = new FileStream(
+            AppSettingsService.SaveLockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        SettingsFileStore.LockRefused = () =>
+        {
+            // A save elsewhere in the test run is not this one.
+            if (!Dispatcher.UIThread.CheckAccess())
+                return;
+            meanwhile();
+            held.Dispose();
+        };
+        try
+        {
+            window.Close();
+        }
+        finally
+        {
+            SettingsFileStore.LockRefused = null;
+        }
     }
 
     [Fact]

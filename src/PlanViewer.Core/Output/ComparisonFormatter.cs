@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO;
 using PlanViewer.Core.Models;
+using PlanViewer.Core.Services;
 
 namespace PlanViewer.Core.Output;
 
@@ -475,12 +476,14 @@ public static class ComparisonFormatter
         return (a + waits.Sum(wait => (double)wait.A!), b + waits.Sum(wait => (double)wait.B!), GrantWaitUse.Added);
     }
 
-    /// <summary>The wait for a memory grant in ms, 0 for a statement that has none, or null when the
-    /// plan does not record it.</summary>
-    private static long? GrantWaitOf(StatementResult statement) =>
-        statement.MemoryGrant is not { } grant ? 0
-            : grant.GrantWaitNotRecorded ? null
-            : grant.GrantWaitMs;
+    /// <summary>The wait for a memory grant in ms as <see cref="BenefitScorer"/> reads it, 0 for a
+    /// statement that has none, or null when the plan does not record it.</summary>
+    private static long? GrantWaitOf(StatementResult statement)
+    {
+        var ms = BenefitScorer.MemoryGrantWaitMs(
+            statement.MemoryGrant?.GrantWaitMs, statement.WaitStats.Select(w => (w.WaitType, w.WaitTimeMs)));
+        return ms == 0 && statement.MemoryGrant is { GrantWaitNotRecorded: true } ? null : ms;
+    }
 
     // --- Metric rows ---------------------------------------------------------------------------
 

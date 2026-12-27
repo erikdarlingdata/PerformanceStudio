@@ -369,9 +369,8 @@ internal sealed class AppSettingsService
 
     /// <summary>
     /// True from a <see cref="Load"/> that found the settings file unreadable until one that reads
-    /// it, which blocks every save (see <see cref="_saveBlocked"/>). The Settings window
-    /// checks it after saving, so it can say the save did not happen instead of closing as if
-    /// it had.
+    /// it, which blocks every save (see <see cref="_saveBlocked"/>). The main window checks it
+    /// to read the file again before it uses or writes the open-tab list.
     /// </summary>
     internal static bool SaveBlocked => _saveBlocked;
 
@@ -418,6 +417,28 @@ internal sealed class AppSettingsService
     /// another copy's: no later save would write its changes.</summary>
     internal static void SaveAtExit(AppSettings settings) =>
         TrySave(settings, out _, TimeSpan.FromSeconds(10));
+
+    /// <summary>Whether a setting other than the open tabs was changed and is not in the file yet.</summary>
+    internal static bool HasUnsavedChanges(AppSettings settings)
+    {
+        if (settings.UnreadDefaults != null)
+            Load(); // the file may be free by now
+        if (_saveBlocked)
+            return false;
+        if (_baseline == null || settings.RecentPlanChanges.Opened.Count > 0)
+            return true;
+
+        return !JsonNode.DeepEquals(WithoutTabs(JsonSerializer.Serialize(settings, JsonOptions)), WithoutTabs(_baseline));
+
+        static JsonObject WithoutTabs(string json)
+        {
+            var values = JsonNode.Parse(json)!.AsObject();
+            values.Remove("open_tabs");
+            values.Remove("open_tab_names");
+            values.Remove("open_plans"); // the old key for the tabs, in the baseline of an older file
+            return values;
+        }
+    }
 
     /// <summary>
     /// <see cref="Save"/> for a caller that tells the user. False when nothing was written, with

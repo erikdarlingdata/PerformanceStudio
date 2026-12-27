@@ -19,6 +19,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using PlanViewer.App.Controls;
 using PlanViewer.App.Helpers;
 using PlanViewer.App.Services;
@@ -105,14 +106,8 @@ internal partial class SettingsWindow : Window
 	   would mean editing a text box had already changed the app's settings in memory and Cancel
 	   had nothing left to undo. Clone() round-trips through JSON, so the collections come apart
 	   too, which matters because the colour list is edited in place. */
-	public SettingsWindow()
+	public SettingsWindow() : this(AppSettingsService.Load())
 	{
-		var live = AppSettingsService.Load();
-		_settings = live.Clone();
-		_appliedTimeDisplay = _settings.QueryStoreDefaultTimeDisplay;
-		InitializeComponent();
-		ShowSection(0);
-		live.ReadLate += () => TakeSettingsReadLate(live);
 	}
 
 	internal SettingsWindow(AppSettings settings)
@@ -121,7 +116,12 @@ internal partial class SettingsWindow : Window
 		_appliedTimeDisplay = _settings.QueryStoreDefaultTimeDisplay;
 		InitializeComponent();
 		ShowSection(0);
-		settings.ReadLate += () => TakeSettingsReadLate(settings);
+		if (settings.UnreadDefaults == null)
+			return;
+
+		void Take() => TakeSettingsReadLate(settings);
+		settings.ReadLate += Take;
+		Closed += (_, _) => settings.ReadLate -= Take;
 	}
 
 	/// <summary>
@@ -964,6 +964,10 @@ internal partial class SettingsWindow : Window
 				if (row.IsBool)
 					row.BoolValue = row.DefaultBoolValue;
 			}
+
+			// A box that went back to its default by itself has nothing to follow.
+			foreach (var box in formatGrid.GetVisualDescendants().OfType<NumericUpDown>())
+				NumberBoxInput.TakeDownNote(box);
 		};
 		panel.Children.Add(revertBtn);
 
