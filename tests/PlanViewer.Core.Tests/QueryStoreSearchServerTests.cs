@@ -284,6 +284,8 @@ public class QueryStoreSearchServerTests
             // The box reads its text only once it is in a window.
             var window = new Window { Content = grid, Width = 1200, Height = 800 };
             window.Show();
+            grid.FindControl<Expander>("ServerFilterExpander")!.IsExpanded = true;
+            window.UpdateLayout();
             var box = grid.FindControl<NumericUpDown>(name)!;
             Assert.True(box.IsInitialized);
             box.NumberFormat = CultureInfo.CurrentCulture.NumberFormat;
