@@ -635,6 +635,10 @@ public class PlanParameter
     public string DataType { get; set; } = "";
     public string? CompiledValue { get; set; }
     public string? RuntimeValue { get; set; }
+
+    /// <summary>Whether the plan has both values and they differ.</summary>
+    public bool RuntimeDiffers =>
+        !string.IsNullOrEmpty(CompiledValue) && !string.IsNullOrEmpty(RuntimeValue) && CompiledValue != RuntimeValue;
 }
 
 public class WaitBenefit

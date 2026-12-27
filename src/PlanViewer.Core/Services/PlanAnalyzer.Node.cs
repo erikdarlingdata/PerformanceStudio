@@ -985,15 +985,17 @@ public static partial class PlanAnalyzer
 
                 // Cause/recommendation
                 var canBeSniffed = ParameterSubstitution.CanBeSniffed(stmt.StatementText);
-                var givenUnknown = GivenUnknownByHint(stmt.StatementText);
-                if (stmt.Parameters.Any(p => canBeSniffed(p.Name) && !givenUnknown(p.Name)))
+                var changed = stmt.Parameters.Where(p => p.RuntimeDiffers).ToList();
+                var doubts = changed.Where(p => canBeSniffed(p.Name))
+                    .Select(p => ParameterSubstitution.SniffingDoubt(stmt, p.Name, hasFullText: false)).ToList();
+                if (doubts.Count > 0)
                 {
                     details.Add("This may be caused by parameter sniffing: the optimizer chose Nested Loops based on a sniffed value that produced far fewer outer rows.");
-                    // "May" covers a cut text, so only a hint from outside the text is named.
-                    if (ParameterSubstitution.SniffingDoubt(stmt, hasFullText: true) is { } doubt)
-                        details.Add(doubt);
+                    // One parameter without a doubt is enough for the sentence above.
+                    if (!doubts.Contains(null))
+                        details.Add(doubts[0]!);
                 }
-                else if (stmt.Parameters.Any(p => !canBeSniffed(p.Name)))
+                else if (changed.Count > 0)
                     details.Add("The optimizer chose Nested Loops for the value in the OPTIMIZE FOR hint, which may have given far fewer outer rows than the value this run used.");
                 else
                     details.Add("Consider whether a hash or merge join would be more appropriate for this row count.");
