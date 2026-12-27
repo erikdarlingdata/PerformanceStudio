@@ -204,22 +204,10 @@ public partial class TimeRangeSlicerControl : UserControl
         if (selectionStart.HasValue && selectionEnd.HasValue && _data.Count >= 2 && !_selectionIsPreset)
         {
             // Restore a previous selection
-            _rangeStart = GetNormFromDateTime(selectionStart.Value);
-            _rangeEnd = GetNormFromDateTime(selectionEnd.Value);
-
-            /* Same floor the custom-range popup enforces: each end clamps into [0,1] on its own,
-               so a preserved range lying entirely outside the new data window maps BOTH ends to
-               the same value, a zero-width selection with collapsed handles, refreshing over an
-               empty window. Reachable since the Overview re-applies its remembered range on every
-               reselect: leave a session open long enough and the old range ages off the FRONT of
-               the window (both ends at 0). The floor is two-sided because the other edge, both ends
-               at 1.0, is one where pushing the end out can do nothing. Normal aging never produces
-               it (Query Store ages data off the front, so the window's end only moves forward) but
-               a server-side Query Store purge or reset between reselects does, and so does a range
-               typed in the custom popup that lies after the last bucket. Nothing upstream rejects an
-               out-of-data range: DescribeRangeProblem only checks that both ends exist and are in
-               order. */
-            (_rangeStart, _rangeEnd) = EnforceMinimumInterval(_rangeStart, _rangeEnd, MinNormInterval);
+            /* Whole buckets, as for a range that is typed or dragged: the queries take every
+               interval that the range overlaps. */
+            (_rangeStart, _rangeEnd) = SnapToBuckets(
+                GetNormFromDateTime(selectionStart.Value), GetNormFromDateTime(selectionEnd.Value), _data.Count);
 
             // A restored range is a custom one, whatever tag the settings default left lit.
             _activeFilterTag = "0";
@@ -321,22 +309,6 @@ public partial class TimeRangeSlicerControl : UserControl
             return (double)idx / n;
         var frac = (double)(dt.Ticks - _data[idx].IntervalStartUtc.Ticks) / LengthAt(idx).Ticks;
         return Math.Clamp((idx + Math.Clamp(frac, 0, 1)) / n, 0, 1);
-    }
-
-    /// <summary>
-    /// Widens a range narrower than <paramref name="minInterval"/> (one bucket) to exactly that
-    /// width, inside [0, 1]. Two-sided: pushing the end out does nothing when the start is already
-    /// at 1.0, so the start is pulled back from the end afterwards. Static and internal so the rule
-    /// can be pinned without a popup.
-    /// </summary>
-    internal static (double Start, double End) EnforceMinimumInterval(double start, double end, double minInterval)
-    {
-        if (end - start < minInterval)
-        {
-            end = Math.Min(1, start + minInterval);
-            start = Math.Max(0, end - minInterval);
-        }
-        return (start, end);
     }
 
     /// <summary>
@@ -1056,19 +1028,12 @@ public partial class TimeRangeSlicerControl : UserControl
             return;
         }
 
-        // Check if near left handle
-        if (Math.Abs(pos.X - selLeft) <= HandleGripWidthPx)
+        // Near a handle. On a narrow selection a press is in reach of both: the nearer edge wins.
+        var toLeft = Math.Abs(pos.X - selLeft);
+        var toRight = Math.Abs(pos.X - selRight);
+        if (Math.Min(toLeft, toRight) <= HandleGripWidthPx)
         {
-            _dragMode = DragMode.DragStart;
-            e.Pointer.Capture(SlicerCanvas);
-            e.Handled = true;
-            return;
-        }
-
-        // Check if near right handle
-        if (Math.Abs(pos.X - selRight) <= HandleGripWidthPx)
-        {
-            _dragMode = DragMode.DragEnd;
+            _dragMode = toLeft <= toRight ? DragMode.DragStart : DragMode.DragEnd;
             e.Pointer.Capture(SlicerCanvas);
             e.Handled = true;
             return;
@@ -1314,8 +1279,8 @@ public partial class TimeRangeSlicerControl : UserControl
             e.Handled = true;
             return;
         }
-        _rangeStart = newStart;
-        _rangeEnd = newStart + span;
+        // On whole buckets, so that many steps do not add up to a rounding error.
+        (_rangeStart, _rangeEnd) = SnapMovedRange(newStart, newStart + span, n);
 
         MarkSelectionCustom();
         UpdateRangeLabel();

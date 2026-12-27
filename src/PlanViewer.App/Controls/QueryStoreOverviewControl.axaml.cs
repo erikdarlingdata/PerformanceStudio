@@ -85,6 +85,12 @@ public partial class QueryStoreOverviewControl : UserControl
     private List<DatabaseWaitAmountTimeSlice> _waitSlices = new();
     /// <summary>The time range <see cref="_waitSlices"/> were read for.</summary>
     private (DateTime Start, DateTime End) _waitRange;
+    /// <summary>The time on the server when <see cref="_waitSlices"/> were read, in UTC.</summary>
+    private DateTime _waitsReadAt;
+    /// <summary>The time on the server now, in UTC, here and in the bar above. A test sets a fixed one.</summary>
+    internal Func<DateTime> ServerUtcNow { get; set; }
+    /// <summary>The time range <see cref="_metrics"/> were read for. A drill-down from a bar opens this one.</summary>
+    private (DateTime Start, DateTime End) _metricsRange;
     private List<string> _activeDbs = new();
 
     /* Databases the last fetch could not read, by the phase that could not read them. */
@@ -170,7 +176,8 @@ public partial class QueryStoreOverviewControl : UserControl
         _topN = Math.Min(_topN, _palette.Length);
 
         _supportsWaitStats = supportsWaitStats;
-        _slicerEndUtc = serverOffset.UtcNow;
+        ServerUtcNow = () => serverOffset.UtcNow;
+        _slicerEndUtc = ServerUtcNow();
         _slicerStartUtc = _slicerEndUtc.AddHours(-24);
 
         InitializeComponent();
@@ -180,6 +187,7 @@ public partial class QueryStoreOverviewControl : UserControl
 
         // Declared in XAML, so handed the holder here, before any data reaches it.
         OverviewTimeSlicer.ServerOffset = serverOffset;
+        OverviewTimeSlicer.ServerUtcNow = () => ServerUtcNow();
 
         /* Only the wait stats chart is drawn into a Canvas at absolute coordinates, so it is the
            only thing left that has to be redrawn when its cell resizes. The cell, not the control:
@@ -436,10 +444,12 @@ public partial class QueryStoreOverviewControl : UserControl
 
         if (_supportsWaitStats)
         {
+            var readAt = ServerUtcNow();
             var (slices, errors) = await FetchWaits(_activeDbs, range.Start, range.End, ct);
             ct.ThrowIfCancellationRequested();
             _waitSlices = slices;
             _waitRange = range;
+            _waitsReadAt = readAt;
 
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
@@ -459,6 +469,7 @@ public partial class QueryStoreOverviewControl : UserControl
             ct.ThrowIfCancellationRequested();
             _unreadMetrics = unread;
             UpdateUnreadNotice();
+            _metricsRange = range;
             ApplyMetrics(metrics);
             DrawWaitStatsChart();
         });
