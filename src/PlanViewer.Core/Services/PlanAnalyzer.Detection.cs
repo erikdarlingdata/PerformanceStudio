@@ -89,6 +89,8 @@ public static partial class PlanAnalyzer
     /// and a nearby Nested Loops Anti Semi Join has an IS NULL residual predicate.
     /// Checks ancestors and their children (siblings of ancestors) since the IS NULL
     /// predicate may be on a sibling Anti Semi Join rather than a direct parent.
+    /// When the outer key is NOT NULL there is no such join, and the only IS NULL test is on the
+    /// subquery's column, below the spool: see <see cref="SpoolChecksNotInColumn"/>.
     /// </summary>
     private static bool HasNotInPattern(PlanNode spoolNode, PlanStatement stmt)
     {
@@ -115,7 +117,99 @@ public static partial class PlanAnalyzer
             parent = parent.Parent;
         }
 
+        return SpoolChecksNotInColumn(spoolNode, stmt);
+    }
+
+    /// <summary>
+    /// True when the IS NULL test below the spool is the one NOT IN adds. NOT IN compiles to two anti
+    /// semi joins that read the subquery's column: one looks for the match, and the spool's looks for a
+    /// NULL. NOT EXISTS (... WHERE col IS NULL) has the second alone, so the test counts only when
+    /// another anti semi join reads the same column of the same table as its subquery input.
+    /// </summary>
+    private static bool SpoolChecksNotInColumn(PlanNode spool, PlanStatement stmt)
+    {
+        if (!NotInSubqueryRegex.IsMatch(MaskCommentsAndLiterals(stmt.StatementText)))
+            return false;
+
+        var below = SubtreeNodes(spool).ToList();
+        var root = spool;
+        while (root.Parent != null)
+            root = root.Parent;
+
+        foreach (var join in SubtreeNodes(root))
+        {
+            if (join.Children.Count < 2 || !join.LogicalOp.Contains("Anti Semi", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            // A right anti semi join returns the rows of its second input, so its first is the subquery.
+            var isRight = join.LogicalOp.StartsWith("Right", StringComparison.OrdinalIgnoreCase);
+            var subquery = SubtreeNodes(join.Children[isRight ? 0 : 1]).ToList();
+            if (subquery.Contains(spool))
+                continue; // the spool's own join
+
+            foreach (var access in subquery)
+            {
+                if (string.IsNullOrEmpty(access.ObjectName) || string.IsNullOrEmpty(access.OutputColumns)
+                    || !below.Any(n => IsSameTableReference(n, access)))
+                    continue;
+
+                if (access.OutputColumns.Split(", ").Any(column => below.Any(n => TestsColumnForNull(n, access, column))))
+                    return true;
+            }
+        }
+
         return false;
+    }
+
+    private static bool IsSameTableReference(PlanNode a, PlanNode b) =>
+        string.Equals(a.DatabaseName, b.DatabaseName, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(a.ObjectName, b.ObjectName, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(a.ObjectAlias, b.ObjectAlias, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether <paramref name="node"/> tests a column for NULL, in its predicate or in a seek to NULL.
+    /// <paramref name="column"/> is written as the parser writes it, <c>table.col</c> or <c>col</c>.
+    /// </summary>
+    private static bool TestsColumnForNull(PlanNode node, PlanNode owner, string column)
+    {
+        if (node.SeekPredicates?.Split(", ").Contains(column + " = NULL", StringComparer.OrdinalIgnoreCase) == true)
+            return true;
+
+        if (string.IsNullOrEmpty(node.Predicate))
+            return false;
+
+        var name = "[" + column[(column.LastIndexOf('.') + 1)..] + "]";
+        if (!string.IsNullOrEmpty(owner.ObjectAlias))
+            name = "[" + owner.ObjectAlias + "]." + name;
+
+        var start = 0;
+        foreach (Match match in LogicalOperatorRegex.Matches(node.Predicate))
+        {
+            if (!match.Groups[1].Success)
+                continue;
+            if (IsNullTestOf(node.Predicate[start..match.Index], name))
+                return true;
+            start = match.Index + match.Length;
+        }
+
+        return IsNullTestOf(node.Predicate[start..], name);
+    }
+
+    private static bool IsNullTestOf(string comparison, string name) =>
+        comparison.Contains(name, StringComparison.OrdinalIgnoreCase)
+        && MaskQuotedText(comparison).Contains(" IS NULL", StringComparison.OrdinalIgnoreCase);
+
+    private static IEnumerable<PlanNode> SubtreeNodes(PlanNode root)
+    {
+        var pending = new Stack<PlanNode>();
+        pending.Push(root);
+        while (pending.Count > 0)
+        {
+            var node = pending.Pop();
+            yield return node;
+            foreach (var child in node.Children)
+                pending.Push(child);
+        }
     }
 
     private static bool IsAntiSemiJoinWithIsNull(PlanNode node) =>

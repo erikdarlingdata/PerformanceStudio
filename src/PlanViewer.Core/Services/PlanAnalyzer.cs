@@ -101,6 +101,16 @@ public static partial class PlanAnalyzer
         @"'(?:[^']|'')*'|\[(?:[^\]]|\]\])*\]|\s(AND|OR)\s",
         RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
+    // An implicit conversion to a number type.
+    private static readonly Regex ConvertImplicitToNumberRegex = new(
+        @"\bCONVERT_IMPLICIT\s*\(\s*(tinyint|smallint|int|bigint|decimal|numeric|smallmoney|money|real|float)\b",
+        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+
+    // NOT IN with a subquery, not with a list of values.
+    private static readonly Regex NotInSubqueryRegex = new(
+        @"\bNOT\s+IN\s*\([\s(]*SELECT\b",
+        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+
     private static readonly Regex IsnullCoalesceRegex = new(
         @"\b(isnull|coalesce)\s*\(",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
