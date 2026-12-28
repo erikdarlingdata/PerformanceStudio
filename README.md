@@ -209,6 +209,7 @@ roots, accepts only `.sqlplan` files, and uses the server launch directory only 
 roots are unsupported and no soft roots exist. Advertised empty roots deny access. MCP and
 local mode share the 16 MiB file/2-concurrent-open/32-session resource limits. See
 [`docs/repl-pilot.md`](docs/repl-pilot.md) for architecture, security, and compatibility notes.
+[`docs/trust-boundaries.md`](docs/trust-boundaries.md) names every surface that takes outside input, the check that stands there, and what it does not stop.
 
 ### Capture and analyze plans from a live server
 
