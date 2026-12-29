@@ -38,6 +38,66 @@ public class ReproValuesIssue1044Tests
         return [copied, sent];
     }
 
+    private const string SharedWarning =
+        "A batch reads a name that it does not declare: @id. The plan does not show which batch its value belongs to.";
+
+    /* The plan has the first batch only, or both batches with a value each. Neither says whose value it is. */
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ABatchDoesNotGetTheValueOfAnotherBatch(bool twoValues)
+    {
+        const string text = "DECLARE @id int = 1; DELETE dbo.t WHERE id = @id\nGO\nDELETE dbo.u WHERE id = @id";
+        var plan = Plan(twoValues
+            ? [Column("int", "(8)", "(1)", "@id"), Column("int", "(9)", "(2)", "@id")]
+            : [Column("int", null, "(1)", "@id")]);
+
+        var script = ReproScriptBuilder.BuildReproScript(text, "db", plan, null);
+
+        Assert.Contains("DECLARE @id int = 1; DELETE dbo.t WHERE id = @id", script);
+        Assert.EndsWith("@id = ?;", script.TrimEnd());
+        // The refusal of a run and the warning are one text.
+        var problem = ActualPlanExecutor.RunValues(text, plan).Problem!;
+        Assert.StartsWith(SharedWarning, problem);
+        Assert.Contains(problem, script);
+        // No other warning says that a value was used.
+        Assert.DoesNotContain("first usable one", script);
+        Assert.DoesNotContain("comes from another statement", script);
+    }
+
+    [Fact]
+    public void BatchesThatEachDeclareTheNameRunAsTyped()
+    {
+        const string first = "DECLARE @id int = 1; DELETE dbo.t WHERE id = @id";
+        const string second = "DECLARE @id int = 2; DELETE dbo.u WHERE id = @id";
+        var text = $"{first}\nGO\n{second}";
+        var plan = Plan(Column("int", null, "(1)", "@id"), Column("int", null, "(2)", "@id"));
+
+        Assert.Null(ActualPlanExecutor.RunValues(text, plan).Problem);
+        Assert.Equal([first, second],
+            ActualPlanExecutor.BuildBatchScripts(text, "db", plan, null, false, out _).Select(s => s.Script.Trim()));
+        var script = ReproScriptBuilder.BuildReproScript(text, "db", plan, null);
+        Assert.DoesNotContain(SharedWarning, script);
+        Assert.DoesNotContain("sp_executesql", script);
+    }
+
+    [Fact]
+    public void OneBatchAndBatchesWithTheirOwnValuesKeepThem()
+    {
+        const string query = "DELETE dbo.t WHERE id = @id";
+        var plan = Plan(Column("int", null, "(1)", "@id"));
+        QueryParameter[] Value(string value) => [new() { Name = "@id", DataType = "int", RuntimeValue = value }];
+
+        var one = ReproScriptBuilder.BuildReproScript(query, "db", plan, null);
+        var own = ReproScriptBuilder.BuildReproScript($"{query}\nGO\n{query}", "db", plan, null,
+            batchValues: [Value("1"), Value("2")]);
+
+        Assert.EndsWith("@id = 1;", one.TrimEnd());
+        Assert.Contains("@id = 1;", own);
+        Assert.EndsWith("@id = 2;", own.TrimEnd());
+        Assert.All(new[] { one, own }, s => Assert.DoesNotContain(SharedWarning, s));
+    }
+
     private static string Copy(string text, string type, string value, string name = "@p") =>
         ResultMapper.SubstituteParameters(
             text, [new PlanParameter { Name = name, DataType = type, CompiledValue = value }]).Text;

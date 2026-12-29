@@ -273,10 +273,10 @@ public partial class QuerySessionControl : UserControl
             return;
         }
 
-        var (valuesProblem, valuesNote) = ActualPlanExecutor.RunValues(queryText, planXml);
-        if (valuesProblem != null)
+        var (problem, note) = MainWindow.CheckRepro(new PlanQueryText(queryText, null, null), planXml);
+        if (problem != null)
         {
-            SetErrorStatus(valuesProblem);
+            SetErrorStatus(problem);
             return;
         }
 
@@ -286,7 +286,7 @@ public partial class QuerySessionControl : UserControl
             Dialogs.ConfirmationDialog.RunReproTitle,
             MainWindow.WithNotes(
                 $"The query will execute in [{database}] on {origin.Connection.ServerName} with SET STATISTICS XML ON to capture the actual plan.",
-                valuesNote, RunWarning.For(queryText)));
+                note, RunWarning.For(queryText)));
 
         if (!confirmed) return;
 

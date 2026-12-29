@@ -289,8 +289,7 @@ public partial class MainWindow : Window
             /* The values are checked here only when they are already read. A tab with a text of its own
                gets that check at the click, because it reads the whole plan again. */
             var query = viewer.RunText ?? PlanQueryText.For(viewer.QueryText, readPlan);
-            var problem = query.Problem
-                ?? (query.Values == null ? null : ActualPlanExecutor.RunValues(query.Text, null, query.Values).Problem);
+            var problem = CheckRepro(query, null).Problem;
             getActualPlanBtn.IsEnabled = problem == null;
             ToolTip.SetTip(getActualPlanBtn, problem);
         }
@@ -560,6 +559,23 @@ public partial class MainWindow : Window
     internal static string WithNotes(string text, params string?[] notes) =>
         string.Join("\n\n", notes.Where(note => note != null).Prepend(text));
 
+    /// <summary>
+    /// The check of both Run Repro buttons, before they ask: why the query must not run, or what the
+    /// question has to say about the query and its values.
+    /// </summary>
+    internal static (string? Problem, string? Note) CheckRepro(PlanQueryText query, string? planXml)
+    {
+        if (query.Problem != null)
+            return (query.Problem, null);
+
+        var (problem, note) = ActualPlanExecutor.RunValues(query.Text, planXml, query.Values);
+        if (problem != null)
+            return (problem, null);
+
+        var notes = string.Join("\n\n", new[] { query.Note, note }.Where(n => n != null));
+        return (null, notes.Length == 0 ? null : notes);
+    }
+
     /// <summary>What Run Repro asks before it runs the query of a plan file.</summary>
     internal static string GetActualPlanConfirmation(string target, string queryText) =>
         $"This will execute the query stored in this plan file against:\n\n{target}\n\n" +
@@ -592,10 +608,10 @@ public partial class MainWindow : Window
             return;
         }
 
-        var (valuesProblem, valuesNote) = ActualPlanExecutor.RunValues(repro.Query.Text, repro.PlanXml, repro.Query.Values);
-        if (valuesProblem != null)
+        var (problem, note) = CheckRepro(repro.Query, repro.PlanXml);
+        if (problem != null)
         {
-            ShowError(valuesProblem);
+            ShowError(problem);
             return;
         }
 
@@ -616,8 +632,7 @@ public partial class MainWindow : Window
            the user opened rather than something they typed, and plan files get
            emailed around. Name the target so "which server was that?" is answered
            before the query runs, not after. */
-        var target = WithNotes(GetActualPlanTarget(dialog.ResultConnection.ServerName, database, repro.Database),
-            repro.Query.Note, valuesNote);
+        var target = WithNotes(GetActualPlanTarget(dialog.ResultConnection.ServerName, database, repro.Database), note);
 
         if (!await AskBeforeRunRepro(target, repro.Query.Text)) return;
 
