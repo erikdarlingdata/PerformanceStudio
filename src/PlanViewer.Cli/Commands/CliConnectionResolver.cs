@@ -124,7 +124,7 @@ public static class CliConnectionResolver
     public static string? WindowsFallbackNote(string? auth, string? login, ICredentialService? credentialService) =>
         auth is null && string.IsNullOrEmpty(login) && credentialService is null
             ? "Note: no login was given, so Windows authentication is used. It needs a valid Kerberos ticket. " +
-              "For a SQL login, pass --login and --password-stdin, or put PLANVIEW_LOGIN and PLANVIEW_PASSWORD in a .env file."
+              "For a SQL login, pass --server, --login and --password-stdin, or put PLANVIEW_LOGIN and PLANVIEW_PASSWORD in a .env file."
             : null;
 
     /// <summary>
@@ -183,7 +183,7 @@ public static class CliConnectionResolver
         if (requested is null or AuthenticationTypes.SqlServer)
         {
             const string otherWays =
-                "For a SQL login, pass --login and --password-stdin, or put PLANVIEW_LOGIN and PLANVIEW_PASSWORD in a .env file.";
+                "For a SQL login, pass --server, --login and --password-stdin, or put PLANVIEW_LOGIN and PLANVIEW_PASSWORD in a .env file.";
             try
             {
                 hasSavedLogin = credentialService.CredentialExists(server);
