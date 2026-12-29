@@ -147,6 +147,24 @@ public sealed class CliServerForSignInTests
         Assert.Empty(env.Warnings);
     }
 
+    /// <summary>As in an SSH session: the sign-in is then a Windows one, so the file's setting applies.</summary>
+    [Fact]
+    public void AStoreThatCannotBeRead_IsNotAStoredCredential()
+    {
+        var env = new EnvFile("/work/.env", new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["PLANVIEW_SERVER"] = "srv",
+            ["PLANVIEW_TRUST_CERT"] = "true"
+        });
+
+        Assert.True(CliConnectionResolver.TryFill(
+            env, new ConnectionSettings(null, "d", null, null), null, null, false, UnreadableStore.Create(),
+            out var settings, out _));
+
+        Assert.True(settings.TrustCert);
+        Assert.Empty(env.Warnings);
+    }
+
     [Theory]
     [InlineData("windows", null, true)]
     [InlineData(null, null, false)]
