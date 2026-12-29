@@ -45,6 +45,43 @@ public static class CliConnectionResolver
         auth is null || string.Equals(auth, "sql", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
+    /// The command line's settings with the gaps filled from the .env file, for both live commands.
+    /// False with a line for stderr when the command must stop. Call it before the password is resolved.
+    /// </summary>
+    public static bool TryFill(
+        EnvFile env, ConnectionSettings commandLine, string? auth, string? password, bool passwordStdin,
+        ICredentialService? credentialService, out ConnectionSettings settings, out string? refusal)
+    {
+        settings = commandLine;
+        refusal = env.SignInRefusal(commandLine, password is not null || passwordStdin);
+        if (refusal is not null)
+            return false;
+
+        settings = env.Fill(
+            commandLine, UsesLogin(auth), (server, login) => UsesSavedLogin(server, auth, login, credentialService));
+        return true;
+    }
+
+    /// <summary>
+    /// Whether <see cref="BuildConnectionString"/> signs in with a stored credential. One that cannot
+    /// be read counts, because it exists.
+    /// </summary>
+    private static bool UsesSavedLogin(string server, string? auth, string? login, ICredentialService? credentialService)
+    {
+        if (credentialService is null || !UsesPassword(auth) || !string.IsNullOrEmpty(login))
+            return false;
+
+        try
+        {
+            return credentialService.CredentialExists(server);
+        }
+        catch (CredentialReadException)
+        {
+            return true;
+        }
+    }
+
+    /// <summary>
     /// A line for stderr that names the sign-in options from the command line that the --auth value does
     /// not use, or null when it uses them all.
     /// </summary>

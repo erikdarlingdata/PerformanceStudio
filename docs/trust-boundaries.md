@@ -66,7 +66,9 @@ All of these ways end in the same place. A `.sql` file opens as text in the edit
 
 `planview analyze` and `planview query-store` read `.env` in the working directory without a question. For `analyze`, the file can name the server, the database, the login and the password. For `query-store`, the command line must name the server and the database, so the file can give only the login and the password. The file can also turn off the certificate check, but only for a server that the file itself names. If the file names a server, its login and password go only to that server. The command line wins over the file.
 
-The CLI prints one line that names the file and the settings it used, without their values. That line does not stop the connection. With `analyze`, a `.env` file from someone else can therefore send your query, and your Windows identity, to a server of their choice. `analyze` ignores the file when its input is a saved plan or plan XML, unless you give `--server`.
+A login or password from the command line goes only to a server from the command line. If only the file names a server, `analyze` stops before it connects or reads the password. It then asks for `--server`. The file cannot turn off the certificate check for a stored credential, even when the command line names the same server. `--trust-cert` on the command line still does.
+
+The CLI prints one line that names the file and the settings it used, without their values. That line does not stop the connection. With `analyze`, a `.env` file from someone else can therefore send your query, and your Windows identity, to a server of their choice. It can also cause a sign-in with a stored credential, but only to the server name that you saved it for. Give `--server` to prevent the file from choosing the server. `analyze` ignores the file when its input is a saved plan or plan XML, unless you give `--server`.
 
 `.planview.json` comes from the working directory, or else from your home directory. The app, the CLI, the Repl and its MCP server read it. It can turn off rules, change severities and suppress findings, so a plan can look better than it is. It cannot run anything or pick a server.
 
@@ -133,7 +135,7 @@ The app adds no signature check of its own to an update. You trust this reposito
 ## Known limits
 
 - Run Repro runs the query text of a plan file after one question. Nothing checks that text for you.
-- A `.env` file in the working directory can pick the server that `planview analyze` connects to, and turn off the certificate check for it.
+- A `.env` file in the working directory can pick the server that `planview analyze` connects to. It can also turn off the certificate check for that server, except when the sign-in uses a stored credential. Give `--server` to prevent the file from choosing the server.
 - A `.planview.json` file can hide findings.
 - Any process of the same user can make the app open a file.
 - The desktop MCP server has no token. Loopback and the `Host` and `Origin` checks are its only controls. Any local process can read the open plans, list the saved servers and run the Query Store reads.
