@@ -132,19 +132,20 @@ internal static partial class AdviceContentBuilder
         if (stmt.NonParallelReason != null)
             body.Children.Add(DetailLine("Serial reason: ", stmt.NonParallelReason));
 
-        if (stmt.MemoryGrant is { GrantedKB: > 0 } grant)
+        if (stmt.MemoryGrant is { GrantedKB: > 0 and var grantedKB } grant)
         {
-            var usedPct = (double)grant.MaxUsedKB / grant.GrantedKB * 100;
+            var usedKB = grant.MaxUsedKB ?? 0;
+            var usedPct = (double)usedKB / grantedKB * 100;
             var share = analysis.ServerContext is { } server
                 ? MetricFormatter.FormatGrantShare(
-                    grant.GrantedKB, server.MaxServerMemoryMB ?? 0, server.PhysicalMemoryMB, server.IsAzure)
+                    grantedKB, server.MaxServerMemoryMB ?? 0, server.PhysicalMemoryMB, server.IsAzure)
                 : null;
             var context = share == null ? "" : $", {share}";
             /* The grant in full, coloured by its utilisation. */
             body.Children.Add(DetailLine(
                 "Memory grant: ",
-                $"{TextFormatter.FormatMemoryGrantKB(grant.GrantedKB)} granted, "
-                + $"{TextFormatter.FormatMemoryGrantKB(grant.MaxUsedKB)} used ({usedPct:N0}% utilized{context})",
+                $"{TextFormatter.FormatMemoryGrantKB(grantedKB)} granted, "
+                + $"{TextFormatter.FormatMemoryGrantKB(usedKB)} used ({usedPct:N0}% utilized{context})",
                 MemoryGrantBrush(usedPct)));
         }
     }

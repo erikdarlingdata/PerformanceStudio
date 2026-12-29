@@ -86,17 +86,17 @@ public static class TextFormatter
                 writer.WriteLine($"Serial reason: {stmt.NonParallelReason}");
             if (stmt.QueryTime != null)
                 writer.WriteLine(string.Create(provider, $"Runtime: {stmt.QueryTime.ElapsedTimeMs:N0}ms elapsed, {stmt.QueryTime.CpuTimeMs:N0}ms CPU"));
-            if (stmt.MemoryGrant != null && stmt.MemoryGrant.GrantedKB > 0)
+            if (stmt.MemoryGrant is { GrantedKB: > 0 and var grantedKB })
             {
-                var pctUsed = stmt.MemoryGrant.GrantedKB > 0
-                    ? (double)stmt.MemoryGrant.MaxUsedKB / stmt.MemoryGrant.GrantedKB * 100 : 0;
+                var usedKB = stmt.MemoryGrant.MaxUsedKB ?? 0;
+                var pctUsed = (double)usedKB / grantedKB * 100;
                 var share = result.ServerContext is { } server
                     ? MetricFormatter.FormatGrantShare(
-                        stmt.MemoryGrant.GrantedKB, server.MaxServerMemoryMB ?? 0, server.PhysicalMemoryMB,
+                        grantedKB, server.MaxServerMemoryMB ?? 0, server.PhysicalMemoryMB,
                         server.IsAzure, provider)
                     : null;
                 var pctContext = share == null ? "" : $", {share}";
-                writer.WriteLine(string.Create(provider, $"Memory grant: {FormatMemoryGrantKB(stmt.MemoryGrant.GrantedKB, provider)} granted, {FormatMemoryGrantKB(stmt.MemoryGrant.MaxUsedKB, provider)} used ({pctUsed:N0}% utilized{pctContext})"));
+                writer.WriteLine(string.Create(provider, $"Memory grant: {FormatMemoryGrantKB(grantedKB, provider)} granted, {FormatMemoryGrantKB(usedKB, provider)} used ({pctUsed:N0}% utilized{pctContext})"));
             }
 
             // Expensive operators — promoted to right after memory grant.

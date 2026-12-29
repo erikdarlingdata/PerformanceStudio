@@ -331,13 +331,14 @@ pre.query-text, pre.text-output {
             WriteRow(sb, "CPU", $"{stmt.QueryTime.CpuTimeMs:N0} ms");
         if (stmt.CompileTimeMs > 0)
             WriteRow(sb, "Compile", $"{stmt.CompileTimeMs:N0} ms");
-        if (stmt.MemoryGrant != null && stmt.MemoryGrant.GrantedKB > 0)
+        if (stmt.MemoryGrant is { GrantedKB: > 0 and var grantedKB })
         {
-            var pctUsed = (double)stmt.MemoryGrant.MaxUsedKB / stmt.MemoryGrant.GrantedKB * 100;
+            var usedKB = stmt.MemoryGrant.MaxUsedKB ?? 0;
+            var pctUsed = (double)usedKB / grantedKB * 100;
             var effClass = GetMemoryGrantColorClass(pctUsed, hasSpill);
-            WriteRow(sb, "Memory", FormatKB(stmt.MemoryGrant.GrantedKB) + " granted");
+            WriteRow(sb, "Memory", FormatKB(grantedKB) + " granted");
             var spillTag = hasSpill ? " <span class=\"spill-tag\" title=\"Operators spilled to tempdb\">⚠ spill</span>" : "";
-            sb.AppendLine($"<div class=\"row\"><span class=\"label\">Used</span><span class=\"value {effClass}\">{FormatKB(stmt.MemoryGrant.MaxUsedKB)} ({pctUsed:N0}%){spillTag}</span></div>");
+            sb.AppendLine($"<div class=\"row\"><span class=\"label\">Used</span><span class=\"value {effClass}\">{FormatKB(usedKB)} ({pctUsed:N0}%){spillTag}</span></div>");
         }
         else if (isEstimated && stmt.MemoryGrant != null && stmt.MemoryGrant.DesiredKB > 0)
         {
@@ -346,8 +347,8 @@ pre.query-text, pre.text-output {
             if (stmt.MemoryGrant.SerialRequiredKB > 0 && stmt.MemoryGrant.SerialRequiredKB != stmt.MemoryGrant.DesiredKB)
                 WriteRow(sb, "Serial required", FormatKB(stmt.MemoryGrant.SerialRequiredKB));
         }
-        if (stmt.CardinalityEstimationModel > 0)
-            WriteRow(sb, "CE Model", stmt.CardinalityEstimationModel.ToString());
+        if (stmt.CardinalityEstimationModel is { } ceModel)
+            WriteRow(sb, "CE Model", ceModel.ToString());
         if (stmt.OptimizationLevel != null)
             WriteRow(sb, "Optimization", Encode(stmt.OptimizationLevel));
         WriteRow(sb, "Cost", stmt.EstimatedCost.ToString("N2"));

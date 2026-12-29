@@ -603,7 +603,11 @@ public class MemoryGrantInfo
     public long RequiredMemoryKB { get; set; }
     public long DesiredMemoryKB { get; set; }
     public long RequestedMemoryKB { get; set; }
+    /// <summary>False when the plan has no RequestedMemory, as in a cached plan: its 0 is then unknown.</summary>
+    public bool HasRequestedMemory { get; set; }
     public long GrantedMemoryKB { get; set; }
+    /// <summary>False when the plan has no GrantedMemory, as in a cached plan: its 0 is then unknown.</summary>
+    public bool HasGrantedMemory { get; set; }
     public long MaxUsedMemoryKB { get; set; }
     /// <summary>
     /// The grant the optimizer wants before the query runs: DesiredMemory, or SerialDesiredMemory when

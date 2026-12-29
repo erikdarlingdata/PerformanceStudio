@@ -482,7 +482,7 @@ public static class ComparisonFormatter
     {
         var ms = BenefitScorer.MemoryGrantWaitMs(
             statement.MemoryGrant?.GrantWaitMs, statement.WaitStats.Select(w => (w.WaitType, w.WaitTimeMs)));
-        return ms == 0 && statement.MemoryGrant is { GrantWaitNotRecorded: true } ? null : ms;
+        return ms == 0 && statement.MemoryGrant is { GrantWaitMs: null, GrantedKB: > 0 } ? null : ms;
     }
 
     // --- Metric rows ---------------------------------------------------------------------------

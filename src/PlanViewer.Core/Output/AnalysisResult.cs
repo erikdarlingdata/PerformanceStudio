@@ -120,7 +120,8 @@ public class StatementResult
     public string? EarlyAbortReason { get; set; }
 
     [JsonPropertyName("cardinality_estimation_model")]
-    public int CardinalityEstimationModel { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? CardinalityEstimationModel { get; set; }
 
     [JsonPropertyName("compile_time_ms")]
     public long CompileTimeMs { get; set; }
@@ -296,30 +297,31 @@ public class StatisticLoadedResult
     public double SamplingPercent { get; set; }
 }
 
+/// <summary>A figure the plan does not have is null, so the JSON leaves it out. A cached plan has no run time figures.</summary>
 public class MemoryGrantResult
 {
     [JsonPropertyName("requested_kb")]
-    public long RequestedKB { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? RequestedKB { get; set; }
 
     [JsonPropertyName("granted_kb")]
-    public long GrantedKB { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? GrantedKB { get; set; }
 
     [JsonPropertyName("max_used_kb")]
-    public long MaxUsedKB { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? MaxUsedKB { get; set; }
 
     [JsonPropertyName("grant_wait_ms")]
-    public long GrantWaitMs { get; set; }
-
-    /// <summary>True for a grant whose plan has no wait time, where <see cref="GrantWaitMs"/> is 0
-    /// only because nothing was recorded.</summary>
-    [JsonIgnore]
-    public bool GrantWaitNotRecorded { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? GrantWaitMs { get; set; }
 
     [JsonPropertyName("feedback_adjusted")]
     public string? FeedbackAdjusted { get; set; }
 
     [JsonPropertyName("estimated_available_memory_grant_kb")]
-    public long EstimatedAvailableMemoryGrantKB { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? EstimatedAvailableMemoryGrantKB { get; set; }
 
     /// <summary>
     /// Optimizer's pre-execution "desired" grant (parallel-adjusted).
