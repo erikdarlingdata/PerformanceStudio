@@ -297,7 +297,7 @@ public class StatisticLoadedResult
     public double SamplingPercent { get; set; }
 }
 
-/// <summary>A figure the plan does not have is null, so the JSON leaves it out. A cached plan has no run time figures.</summary>
+/// <summary>A run time figure the plan does not have is null, so the JSON leaves it out. A cached plan has none.</summary>
 public class MemoryGrantResult
 {
     [JsonPropertyName("requested_kb")]
@@ -320,8 +320,7 @@ public class MemoryGrantResult
     public string? FeedbackAdjusted { get; set; }
 
     [JsonPropertyName("estimated_available_memory_grant_kb")]
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public long? EstimatedAvailableMemoryGrantKB { get; set; }
+    public long EstimatedAvailableMemoryGrantKB { get; set; }
 
     /// <summary>
     /// Optimizer's pre-execution "desired" grant (parallel-adjusted).

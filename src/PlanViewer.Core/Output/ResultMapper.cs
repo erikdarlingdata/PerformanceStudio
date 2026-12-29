@@ -330,7 +330,7 @@ public static class ResultMapper
                 MaxUsedKB = Figure(stmt.MemoryGrant.MaxUsedMemoryKB, stmt.MemoryGrant.HasMaxUsedMemory),
                 GrantWaitMs = Figure(stmt.MemoryGrant.GrantWaitTimeMs, stmt.MemoryGrant.HasGrantWaitTime),
                 FeedbackAdjusted = stmt.MemoryGrant.IsMemoryGrantFeedbackAdjusted,
-                EstimatedAvailableMemoryGrantKB = stmt.HardwareProperties?.EstimatedAvailableMemoryGrant,
+                EstimatedAvailableMemoryGrantKB = stmt.HardwareProperties?.EstimatedAvailableMemoryGrant ?? 0,
                 DesiredKB = stmt.MemoryGrant.EstimatedDesiredMemoryKB,
                 SerialRequiredKB = stmt.MemoryGrant.SerialRequiredMemoryKB
             };
