@@ -426,7 +426,7 @@ public static class ActualPlanExecutor
         if (string.IsNullOrEmpty(planXml) && batchValues == null)
             return (null, null);
 
-        var ownValues = batches.Count < 2 || batchValues?.Count == batches.Count;
+        var ownValues = ReproScriptBuilder.HasOwnValues(batches.Count, batchValues);
         var scripts = batches
             .Select(b => ReproScriptBuilder.BuildExecutionScripts(b.Batch.Text, null, null, null, false, b.Values).Parameters)
             .ToList();

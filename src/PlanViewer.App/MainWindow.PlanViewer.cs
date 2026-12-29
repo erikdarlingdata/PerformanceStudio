@@ -289,8 +289,7 @@ public partial class MainWindow : Window
             /* The values are checked here only when they are already read. A tab with a text of its own
                gets that check at the click, because it reads the whole plan again. */
             var query = viewer.RunText ?? PlanQueryText.For(viewer.QueryText, readPlan);
-            var problem = query.Problem
-                ?? (query.Values == null ? null : ActualPlanExecutor.RunValues(query.Text, null, query.Values).Problem);
+            var problem = CheckRepro(query, null).Problem;
             getActualPlanBtn.IsEnabled = problem == null;
             ToolTip.SetTip(getActualPlanBtn, problem);
         }

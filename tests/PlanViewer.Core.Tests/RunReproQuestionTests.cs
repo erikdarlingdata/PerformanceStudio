@@ -12,6 +12,7 @@ using PlanViewer.App.Controls;
 using PlanViewer.App.Dialogs;
 using PlanViewer.App.Services;
 using PlanViewer.Core.Models;
+using PlanViewer.Core.Services;
 
 namespace PlanViewer.Core.Tests;
 
@@ -54,7 +55,8 @@ public class RunReproQuestionTests
             HeadlessUi.WaitUntil(
                 () => (question = window.OwnedWindows.SingleOrDefault(w => w.Title == ConfirmationDialog.RunReproTitle)) != null,
                 "Run Repro did not ask");
-            Assert.Contains(Texts(question!), t => t.Contains("srv") && t.Contains("@p runs with 1234") && t.Contains("4321"));
+            Assert.Contains(Texts(question!), t => t.Contains("srv") && t.Contains("@p runs with 1234") && t.Contains("4321")
+                && t.Contains(PlanQueryText.StatementsBefore));
             Assert.Empty(runs);
 
             Press(question!.GetLogicalDescendants().OfType<Button>()

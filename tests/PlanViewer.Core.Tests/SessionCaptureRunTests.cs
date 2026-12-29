@@ -11,6 +11,7 @@ using Avalonia.VisualTree;
 using AvaloniaEdit;
 using PlanViewer.App.Controls;
 using PlanViewer.App.Dialogs;
+using PlanViewer.App.Mcp;
 using PlanViewer.Core.Services;
 
 namespace PlanViewer.Core.Tests;
@@ -202,6 +203,16 @@ public partial class SessionPlanOriginTests
             Assert.False(asked);
             Assert.Equal(1, runs);
             Assert.Contains("@id", session.FindControl<TextBlock>("StatusText")!.Text);
+
+            var viewer = SelectedViewer(session);
+            foreach (var script in new[]
+                     { CopyRepro(session), McpPlanTools.GetReproScript(PlanSessionManager.Instance, viewer.McpSessionId) })
+            {
+                Assert.Contains("A batch reads a name that it does not declare: @id.", script);
+                Assert.Contains("N'DELETE dbo.u WHERE id = @id'", script);
+                Assert.Contains("@id = ?;", script);
+                Assert.DoesNotContain("@id = 1;", script[script.IndexOf("sp_executesql", StringComparison.Ordinal)..]);
+            }
         });
     }
 
