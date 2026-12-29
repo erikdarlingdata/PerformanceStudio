@@ -63,8 +63,8 @@ public static class CliConnectionResolver
     }
 
     /// <summary>
-    /// Whether <see cref="BuildConnectionString"/> signs in with a stored credential. One that cannot
-    /// be read counts, because it exists.
+    /// Whether <see cref="BuildConnectionString"/> signs in with a stored credential. When the store
+    /// cannot be read, it uses Windows authentication or stops, so the answer is no.
     /// </summary>
     private static bool UsesSavedLogin(string server, string? auth, string? login, ICredentialService? credentialService)
     {
@@ -77,7 +77,7 @@ public static class CliConnectionResolver
         }
         catch (CredentialReadException)
         {
-            return true;
+            return false;
         }
     }
 
