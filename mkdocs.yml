@@ -1,0 +1,56 @@
+site_name: Performance Studio
+site_url: https://plans.erikdarling.com/docs/
+repo_url: https://github.com/erikdarlingdata/PerformanceStudio
+repo_name: erikdarlingdata/PerformanceStudio
+edit_uri: edit/dev/docs/
+docs_dir: docs
+strict: true
+
+theme:
+  name: material
+  features:
+    - toc.integrate
+    - navigation.top
+    - search.suggest
+    - content.code.copy
+    - content.action.edit
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+plugins:
+  - search
+
+# The hook builds the nav and adds the pages that live outside docs/.
+hooks:
+  - docs/hooks/site.py
+
+exclude_docs: |
+  /hooks/
+  /requirements.in
+  /requirements.txt
+
+validation:
+  links:
+    anchors: warn
+
+markdown_extensions:
+  - tables
+  # A numbered list goes on after a code block, as on GitHub. Without it, each step is 1.
+  - sane_lists
+  - toc:
+      permalink: true
+      # Heading ids match GitHub's, so the #anchor links in the pages work in both places.
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  - pymdownx.superfences
+  - pymdownx.highlight

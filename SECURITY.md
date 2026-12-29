@@ -22,7 +22,9 @@ This policy applies to:
 - Desktop application (PlanViewer.App)
 - Core analysis library (PlanViewer.Core)
 - CLI tool (PlanViewer.Cli)
-- SSMS extension (PlanViewer.Ssms)
+- SSMS extension (PlanViewer.Ssms) and its installer (PlanViewer.Ssms.Installer)
+- Web viewer (PlanViewer.Web)
+- PlanShare server (server/PlanShare)
 
 ## Security Best Practices
 
@@ -32,3 +34,4 @@ When using Performance Studio:
 - Use dedicated accounts with minimal required permissions
 - Enable encryption for SQL Server connections
 - Keep your SQL Server instances patched and up to date
+- Read [Trust boundaries](docs/trust-boundaries.md) for each surface that takes outside input, the check that stands there, and what it does not stop

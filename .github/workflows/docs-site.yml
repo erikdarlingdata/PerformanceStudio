@@ -1,0 +1,31 @@
+name: Check documentation site
+
+# deploy-web.yml publishes the site. This check fails a pull request that breaks a docs link.
+# It has no paths filter: the pages link to files all over the repository, and a moved file
+# would otherwise fail first on main, where the same job deploys the web viewer.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-site-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+
+      - name: Install MkDocs Material
+        run: pip install --require-hashes -r docs/requirements.txt
+
+      - name: Build the site
+        run: mkdocs build --strict
