@@ -20,7 +20,7 @@ The facts come from a read of the code on the `dev` branch on 2026-12-29. To rep
 | The Repl MCP server | the client that starts it, over standard input and output | when you start it | none |
 | The web viewer | your browser | always | none |
 | A shared link that the web viewer loads | anyone who gives you a link | when you open it | the link |
-| PlanShare | anyone on the internet | when you share a plan, and a page view on every load | the link |
+| PlanShare | anyone on the internet | when you share a plan, and a page view on every load | none to upload, the link to read, the delete token to delete |
 | The SSMS extension | SSMS | when you install it | none |
 | Updates | the app, outbound to GitHub | at every start | none |
 
@@ -37,6 +37,8 @@ A Query Store read changes no user table and no Query Store data. It sets its is
 A repro script wraps the database name in brackets with `]` doubled. It takes the isolation level and each `SET` option from a fixed list. The query text is the text from the plan.
 
 Saved logins and the proxy password live in Windows Credential Manager on Windows and in the Keychain on macOS. On Linux there is no store: the app keeps a login in memory until it closes, and `planview credential` stops with an error. A password on the command line or in a `.env` file is your choice and stays where you put it. Windows authentication and Entra sign-in need no stored password.
+
+Connections are encrypted by default, and the CLI always asks for encryption. In the app, the connection dialog also offers **Encrypt: Optional**. With that choice, queries and results can cross the network in clear.
 
 `TrustServerCertificate` turns off the check of the server's certificate. In the app you set it for each connection in the connection dialog, with the read-only application intent. In the CLI you set it with `--trust-cert` or with `PLANVIEW_TRUST_CERT` in a [`.env` file](#settings-files-in-the-working-directory).
 
@@ -62,9 +64,9 @@ All of these ways end in the same place. A `.sql` file opens as text in the edit
 
 ## Settings files in the working directory
 
-`planview analyze` and `planview query-store` read `.env` in the working directory without a question. The file can name the server, the database, the login and the password. It can also turn off the certificate check, but only for a server that the file itself names. If the file names a server, its login and password go only to that server. The command line wins over the file.
+`planview analyze` and `planview query-store` read `.env` in the working directory without a question. For `analyze`, the file can name the server, the database, the login and the password. For `query-store`, the command line must name the server and the database, so the file can give only the login and the password. The file can also turn off the certificate check, but only for a server that the file itself names. If the file names a server, its login and password go only to that server. The command line wins over the file.
 
-The CLI prints one line that names the file and the settings it used, without their values. That line does not stop the connection. A `.env` file from someone else can therefore send your query, and your Windows identity, to a server of their choice. `analyze` ignores the file when its input is a saved plan or plan XML, unless you give `--server`.
+The CLI prints one line that names the file and the settings it used, without their values. That line does not stop the connection. With `analyze`, a `.env` file from someone else can therefore send your query, and your Windows identity, to a server of their choice. `analyze` ignores the file when its input is a saved plan or plan XML, unless you give `--server`.
 
 `.planview.json` comes from the working directory, or else from your home directory. The app, the CLI, the Repl and its MCP server read it. It can turn off rules, change severities and suppress findings, so a plan can look better than it is. It cannot run anything or pick a server.
 
@@ -94,9 +96,11 @@ A link with `?share=` makes the page fetch an analysis from PlanShare and draw i
 
 Share sends the analysis result and the advice text to `stats.erikdarling.com`, with the expiry that you chose, from 1 day to 1 year. The analysis holds the query text, the parameter values and the object names. The share dialog lists what the upload includes, and asks you to check it first.
 
-The server keeps the id, the data, the creation time, the expiry and a delete token. The database keeps no account and no address with a plan. The server returns the id and the delete token once. The page builds the link from the id and holds the token until you leave it.
+The server keeps the id, the data, the creation time, the expiry and a delete token. The database keeps no account and no address with a plan. The server returns the id and the delete token once. The page builds the link from the id. It holds the token until you leave the page or select **New Plan**. After that, you cannot delete the share, and it stays until it expires.
 
 The proxy in front of the server keeps an access log for about two weeks. Each line holds the client address, the time, the browser and the request URL. The URL of a read or a delete holds the id, so the log shows which address opened which share.
+
+The id is also in the address of the link itself. GitHub Pages hosts the web viewer, so GitHub receives the id and the client address when someone opens a link.
 
 The link is the only read control. Its id is 8 characters from a cryptographic random generator, about 47 bits. Anyone who has the link can read the plan until it expires. A server name in the plan is read with it.
 
@@ -104,7 +108,7 @@ A delete or an expiry removes the plan from the live database only. The host als
 
 Limits count per client address, and an IPv6 client counts as its /64 network. Reads, deletes and calls to `/api/stats` share a limit of 120 a minute. Shares have a limit of 10 a minute. A body can be 10 MiB. Uploads stop at 12 MiB a day for each client and 36 MiB a day for all clients, and when the store is full. A delete needs the token.
 
-A page view stores the path, the host name of the referrer, the time and a hash for 90 days. The hash covers the address, the browser and the day, with a secret salt. A page view says that a shared plan was opened, but not which one.
+A page view stores the path, the host name of the referrer, the time and a hash for 90 days. The hash covers the address, the browser and the day, with a secret salt. The backup copies hold page views too. A page view says that a shared plan was opened, but not which one.
 
 The `/api/stats` endpoint is public unless the host sets `STATS_TOKEN`. It returns the counts of shares, page views and visitors, the counts for each day, and the top 10 referrer hosts. It returns nothing about who shared.
 
@@ -129,7 +133,7 @@ The app adds no signature check of its own to an update. You trust this reposito
 ## Known limits
 
 - Run Repro runs the query text of a plan file after one question. Nothing checks that text for you.
-- A `.env` file in the working directory can pick the server that the CLI connects to, and turn off the certificate check for it.
+- A `.env` file in the working directory can pick the server that `planview analyze` connects to, and turn off the certificate check for it.
 - A `.planview.json` file can hide findings.
 - Any process of the same user can make the app open a file.
 - The desktop MCP server has no token. Loopback and the `Host` and `Origin` checks are its only controls. Any local process can read the open plans, list the saved servers and run the Query Store reads.
