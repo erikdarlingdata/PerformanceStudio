@@ -22,7 +22,9 @@ This policy applies to:
 - Desktop application (PlanViewer.App)
 - Core analysis library (PlanViewer.Core)
 - CLI tool (PlanViewer.Cli)
-- SSMS extension (PlanViewer.Ssms)
+- SSMS extension (PlanViewer.Ssms) and its installer (PlanViewer.Ssms.Installer)
+- Web viewer (PlanViewer.Web)
+- PlanShare server (server/PlanShare)
 
 ## Security Best Practices
 
