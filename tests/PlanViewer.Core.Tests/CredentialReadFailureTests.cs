@@ -60,7 +60,7 @@ public sealed class CredentialReadFailureTests
         Assert.SkipUnless(OperatingSystem.IsWindows(), "the store is the Windows Credential Manager");
 
 #pragma warning disable CA1416
-        var store = new WindowsCredentialService();
+        ICredentialService store = new WindowsCredentialService();
 #pragma warning restore CA1416
         try
         {
