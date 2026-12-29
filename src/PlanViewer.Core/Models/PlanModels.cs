@@ -603,10 +603,10 @@ public class MemoryGrantInfo
     public long RequiredMemoryKB { get; set; }
     public long DesiredMemoryKB { get; set; }
     public long RequestedMemoryKB { get; set; }
-    /// <summary>False when the plan has no RequestedMemory, as in a cached plan: its 0 is then unknown.</summary>
+    /// <summary>False when the plan has no RequestedMemory or never ran: a 0 is then unknown.</summary>
     public bool HasRequestedMemory { get; set; }
     public long GrantedMemoryKB { get; set; }
-    /// <summary>False when the plan has no GrantedMemory, as in a cached plan: its 0 is then unknown.</summary>
+    /// <summary>False when the plan has no GrantedMemory or never ran: a 0 is then unknown.</summary>
     public bool HasGrantedMemory { get; set; }
     public long MaxUsedMemoryKB { get; set; }
     /// <summary>
@@ -615,14 +615,14 @@ public class MemoryGrantInfo
     /// </summary>
     public long EstimatedDesiredMemoryKB => DesiredMemoryKB > 0 ? DesiredMemoryKB : SerialDesiredMemoryKB;
     /// <summary>
-    /// True when the plan XML carried a MaxUsedMemory attribute. An actual plan does, and there 0
-    /// means the query used none of its grant. An estimated plan, or a plan with no runtime grant
-    /// info, does not, and there <see cref="MaxUsedMemoryKB"/> is 0 only because nothing was
-    /// reported. A rule that acts on "used nothing" must check this first.
+    /// True when the statement ran and its plan has a MaxUsedMemory: a 0 then means the query used
+    /// none of its grant. In a plan that never ran, or that has no MaxUsedMemory,
+    /// <see cref="MaxUsedMemoryKB"/> is 0 only because nothing was measured. A rule that acts on
+    /// "used nothing" must check this first.
     /// </summary>
     public bool HasMaxUsedMemory { get; set; }
     public long GrantWaitTimeMs { get; set; }
-    /// <summary>True when the plan carried a GrantWaitTime. The last known actual plan of a query does not.</summary>
+    /// <summary>True when the statement ran and its plan has a GrantWaitTime. The last known actual plan of a query does not.</summary>
     public bool HasGrantWaitTime { get; set; }
     public long LastRequestedMemoryKB { get; set; }
     public string? IsMemoryGrantFeedbackAdjusted { get; set; }

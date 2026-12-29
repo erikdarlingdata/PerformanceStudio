@@ -320,7 +320,7 @@ public static class ResultMapper
         // Memory grant
         if (stmt.MemoryGrant != null)
         {
-            // A cached plan has no run time figures, and a figure the plan does not have is not a 0.
+            // A figure that the plan did not record is not a 0.
             static long? Figure(long value, bool recorded) => recorded || value != 0 ? value : null;
 
             result.MemoryGrant = new MemoryGrantResult

@@ -134,19 +134,15 @@ internal static partial class AdviceContentBuilder
 
         if (stmt.MemoryGrant is { GrantedKB: > 0 and var grantedKB } grant)
         {
-            var usedKB = grant.MaxUsedKB ?? 0;
-            var usedPct = (double)usedKB / grantedKB * 100;
             var share = analysis.ServerContext is { } server
                 ? MetricFormatter.FormatGrantShare(
                     grantedKB, server.MaxServerMemoryMB ?? 0, server.PhysicalMemoryMB, server.IsAzure)
                 : null;
-            var context = share == null ? "" : $", {share}";
-            /* The grant in full, coloured by its utilisation. */
+            /* The grant in full, coloured by its utilisation when the plan recorded that. */
             body.Children.Add(DetailLine(
                 "Memory grant: ",
-                $"{TextFormatter.FormatMemoryGrantKB(grantedKB)} granted, "
-                + $"{TextFormatter.FormatMemoryGrantKB(usedKB)} used ({usedPct:N0}% utilized{context})",
-                MemoryGrantBrush(usedPct)));
+                TextFormatter.FormatGrantUse(grantedKB, grant.MaxUsedKB, share),
+                grant.MaxUsedKB is { } usedKB ? MemoryGrantBrush((double)usedKB / grantedKB * 100) : null));
         }
     }
 

@@ -188,8 +188,8 @@ public static partial class PlanAnalyzer
             var grant = stmt.MemoryGrant;
 
             // Excessive grant — granted far more than actually used. A grant that used nothing is the
-            // worst case, so MaxUsedMemory="0" counts, but only when the plan reported it: a plan with
-            // no MaxUsedMemory attribute (estimated, or no runtime grant info) says nothing about use.
+            // worst case, so MaxUsedMemory="0" counts, but only when the plan reported it: a plan
+            // that never ran, or that has no MaxUsedMemory attribute, says nothing about use.
             if (grant.GrantedMemoryKB >= 1048576 && grant.HasMaxUsedMemory)
             {
                 var usedNothing = grant.MaxUsedMemoryKB <= 0;

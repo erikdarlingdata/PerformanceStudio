@@ -100,7 +100,7 @@ internal static class McpInstructions
         - Plans can be **estimated** (no runtime stats) or **actual** (with row counts, elapsed time, I/O stats)
         - Estimated plans show expected costs and row estimates only
         - Actual plans additionally show per-thread runtime data, elapsed times, logical/physical reads, wait stats
-        - Memory grant analysis is only meaningful in actual plans (when GrantedKB > 0)
+        - Memory grant analysis is only meaningful in actual plans (when `granted_kb` is above 0). A plan leaves out `granted_kb`, `max_used_kb`, `requested_kb` or `grant_wait_ms` when it did not record that figure
         - Wait stats are only present in actual plans captured with SET STATISTICS XML ON
         - Query Store plans are always estimated (plan cache snapshots)
 

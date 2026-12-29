@@ -56,9 +56,9 @@
                 }
                 @if (Stmt.MemoryGrant is { GrantedKB: > 0 and var grantedKB })
                 {
-                    var usedKB = Stmt.MemoryGrant.MaxUsedKB ?? 0;
-                    var pctUsed = (double)usedKB / grantedKB * 100;
-                    var effClass = GetMemoryGrantColorClass(pctUsed, hasAnySpill);
+                    var pctUsed = (double?)Stmt.MemoryGrant.MaxUsedKB / grantedKB * 100;
+                    var effClass = pctUsed is { } pct ? GetMemoryGrantColorClass(pct, hasAnySpill) : "";
+                    var used = Stmt.MemoryGrant.MaxUsedKB is { } usedKB ? $"{FormatKB(usedKB)} ({pctUsed:N0}%)" : "not recorded";
                     <div class="insight-row">
                         <span class="insight-label">Memory</span>
                         <span class="insight-value">@FormatKB(grantedKB) granted</span>
@@ -66,7 +66,7 @@
                     <div class="insight-row">
                         <span class="insight-label">Used</span>
                         <span class="insight-value @effClass">
-                            @FormatKB(usedKB) (@pctUsed.ToString("N0")%)
+                            @used
                             @if (hasAnySpill)
                             {
                                 <span class="spill-tag" title="Operators spilled to tempdb">⚠ spill</span>
