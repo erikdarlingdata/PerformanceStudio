@@ -94,11 +94,13 @@ A link with `?share=` makes the page fetch an analysis from PlanShare and draw i
 
 Share sends the analysis result and the advice text to `stats.erikdarling.com`, with the expiry that you chose, from 1 day to 1 year. The analysis holds the query text, the parameter values and the object names. The share dialog lists what the upload includes, and asks you to check it first.
 
-The server keeps the id, the data, the creation time, the expiry and a delete token. The database keeps no account and no address with a plan. The proxy in front of the server writes request URLs to its access log, and the URL of a read holds the id. The server returns the id and the delete token once. The page builds the link from the id and holds the token until you leave it.
+The server keeps the id, the data, the creation time, the expiry and a delete token. The database keeps no account and no address with a plan. The server returns the id and the delete token once. The page builds the link from the id and holds the token until you leave it.
+
+The proxy in front of the server keeps an access log for about two weeks. Each line holds the client address, the time, the browser and the request URL. The URL of a read or a delete holds the id, so the log shows which address opened which share.
 
 The link is the only read control. Its id is 8 characters from a cryptographic random generator, about 47 bits. Anyone who has the link can read the plan until it expires. A server name in the plan is read with it.
 
-A delete or an expiry removes the plan from the live database only. The host also keeps 14 nightly dumps and up to 3 copies from deploys. The plan stays in those copies until newer ones replace them.
+A delete or an expiry removes the plan from the live database only. The host also keeps 14 nightly dumps and up to 3 copies from deploys. The hosting provider keeps 7 daily images of the whole server. The plan stays in those copies until newer ones replace them.
 
 Limits count per client address, and an IPv6 client counts as its /64 network. Reads, deletes and calls to `/api/stats` share a limit of 120 a minute. Shares have a limit of 10 a minute. A body can be 10 MiB. Uploads stop at 12 MiB a day for each client and 36 MiB a day for all clients, and when the store is full. A delete needs the token.
 
@@ -133,7 +135,8 @@ The app adds no signature check of its own to an update. You trust this reposito
 - The desktop MCP server has no token. Loopback and the `Host` and `Origin` checks are its only controls. Any local process can read the open plans, list the saved servers and run the Query Store reads.
 - The Repl MCP server uses its start folder as the root when the client does not support roots.
 - A PlanShare link of 8 characters is the only read control on a shared plan. The read rate limit is per address, or per /64 network for IPv6.
-- A deleted or expired share stays in the host's backup copies until they are replaced.
+- A deleted or expired share stays in the backup copies until they are replaced.
+- The access log of the PlanShare proxy links a client address to the shares that it opened.
 - The web viewer does not check that a shared analysis is true.
 - `/api/stats` is public when `STATS_TOKEN` is not set.
 - A plan that the SSMS extension wrote stays in the temp folder if the app does not load it, until a later use deletes it.
