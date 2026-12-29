@@ -455,7 +455,100 @@ public sealed class SettingsSaveIssue1050Tests : IDisposable
             Integrations(window).OfType<TextBlock>().Any(t => t.Name == "ProxyPasswordNote")));
     }
 
+    /// <summary>A password that cannot be read is said, in Settings and where the proxy is used.</summary>
+    [Fact]
+    public void AProxyPasswordThatCannotBeReadIsSaid()
+    {
+        CredentialServiceFactory.UseInMemoryForTestHost(UnreadableStore.Create());
+
+        WithWindow((window, _) => Assert.StartsWith("The saved proxy password could not be read.",
+            Integrations(window).OfType<TextBlock>().Single(t => t.Name == "ProxyPasswordNote").Text));
+
+        var settings = ProxySettings.Load();
+        var ex = Assert.Throws<InvalidOperationException>(() => ProxyHttpHandlerFactory.Create(settings));
+        Assert.StartsWith("The saved proxy password could not be read.", ex.Message);
+        Assert.DoesNotContain(UnreadableStore.Says, ex.Message);
+
+        // Windows credentials need no stored password.
+        settings.Username = "";
+        using var manual = ProxyHttpHandlerFactory.Create(settings);
+        Assert.NotNull(manual.Proxy);
+        settings.Username = "u1";
+        settings.Mode = ProxyMode.System;
+        using var system = ProxyHttpHandlerFactory.Create(settings);
+        Assert.True(system.UseProxy);
+    }
+
+    /// <summary>The store works again at Save: nobody else saved the password that is found then.</summary>
+    [Fact]
+    public void AnAddressIsNotChangedUnderAPasswordThatCouldNotBeRead_AndTheReasonIsTheRead()
+    {
+        _was.SaveCredential(ProxyStore.Id, "u1", "old");
+        CredentialServiceFactory.UseInMemoryForTestHost(UnreadableStore.Create());
+
+        WithWindow((window, _) =>
+        {
+            TypeProxy(window, NewAddress, "");
+            CredentialServiceFactory.UseInMemoryForTestHost(_store);
+
+            Click(window, "SaveButton");
+
+            Assert.True(window.IsVisible);
+            Assert.Contains("could not be read when Settings opened", Error(window));
+            Assert.DoesNotContain("another copy", Error(window));
+            Assert.Equal(OldAddress, ProxySettings.Load().Address);
+        });
+    }
+
+    /// <summary>The store still cannot be read at Save, so nobody knows which password would go to the new address.</summary>
+    [Theory]
+    [InlineData("u1", false)]
+    [InlineData("", true)]
+    public void AnAddressIsNotChangedWhileThePasswordCannotBeRead_UnlessNoLoginIsSent(string username, bool saved)
+    {
+        SettingsFile.Update(o => o["proxy_username"] = username);
+        CredentialServiceFactory.UseInMemoryForTestHost(UnreadableStore.Create());
+
+        WithWindow((window, _) =>
+        {
+            TypeProxy(window, NewAddress, "");
+
+            Click(window, "SaveButton");
+
+            Assert.Equal(!saved, window.IsVisible);
+            Assert.Equal(saved ? NewAddress : OldAddress, ProxySettings.Load().Address);
+            if (!saved)
+                Assert.StartsWith("The proxy address was not saved. The saved proxy password could not be read.", Error(window));
+        });
+    }
+
     // ── resetting ─────────────────────────────────────────────────────────
+
+    /// <summary>A reset asks for the password to go also when it could not be read.</summary>
+    [Fact]
+    public void ResettingRemovesAPasswordThatCouldNotBeRead_OrSaysWhyNot()
+    {
+        _was.SaveCredential(ProxyStore.Id, "u1", "old");
+        CredentialServiceFactory.UseInMemoryForTestHost(UnreadableStore.Create());
+
+        WithWindow((window, _) =>
+        {
+            Integrations(window);
+            Click(window, "ResetButton");
+
+            // UnreadableStore replaces only the reads, so its delete would reach the real store.
+            CredentialServiceFactory.UseInMemoryForTestHost(_store);
+            _store.OnUse = () => throw new CredentialReadException(UnreadableStore.Says, new InvalidOperationException());
+            Click(window, "SaveButton");
+            Assert.True(window.IsVisible);
+            Assert.Contains("The saved proxy password was not removed", Error(window));
+
+            _store.OnUse = null;
+            Click(window, "SaveButton");
+            Assert.False(window.IsVisible);
+            Assert.Null(_was.GetCredential(ProxyStore.Id));
+        });
+    }
 
     [Theory]
     [InlineData(1)]

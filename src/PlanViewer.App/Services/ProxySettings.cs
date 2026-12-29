@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Text.Json.Nodes;
+using PlanViewer.Core.Interfaces;
 using PlanViewer.Core.Services;
 
 namespace PlanViewer.App.Services;
@@ -20,6 +21,9 @@ internal sealed class ProxySettings
     public string Username { get; set; } = "";
     public string Password { get; set; } = "";
 
+    /// <summary>Why <see cref="Load"/> could not read the stored password, or null. <see cref="Password"/> is then empty.</summary>
+    public string? PasswordError { get; set; }
+
     /// <summary>
     /// When false, <see cref="Save"/> writes the JSON fields but leaves the stored
     /// credential untouched. Used by the UI to support "leave blank to keep" — the
@@ -37,7 +41,8 @@ internal sealed class ProxySettings
             s.Mode = mode;
         s.Address = Text("proxy_address");
         s.Username = Text("proxy_username");
-        s.Password = StoredPassword();
+        s.Password = StoredPassword(out var error);
+        s.PasswordError = error;
 
         return s;
 
@@ -46,15 +51,18 @@ internal sealed class ProxySettings
             obj[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : "";
     }
 
-    private static string StoredPassword()
+    private static string StoredPassword(out string? error)
     {
+        error = null;
         try
         {
             return CredentialServiceFactory.Create().GetCredential(CredentialServerId)?.Password ?? "";
         }
-        catch
+        catch (Exception ex)
         {
-            // Credential store unavailable — leave password empty.
+            // The store's own message says the same first, so only its cause is added.
+            var cause = ex is CredentialReadException { InnerException: { } inner } ? inner : ex;
+            error = $"The saved proxy password could not be read. {cause.Message}";
             return "";
         }
     }
@@ -66,7 +74,7 @@ internal sealed class ProxySettings
     /// together. A password is written with all three keys, the ones it was typed beside, and
     /// first: a refused one leaves the file as it was. The save lock and the file are tried before
     /// it, so a file that cannot be written leaves the stored password as it was. An address is not changed under a password
-    /// that was saved after <paramref name="loaded"/> was read. The credential store can wait on
+    /// that was saved after <paramref name="loaded"/> was read, or that could not be read then or now. The credential store can wait on
     /// a prompt, so it is never used under the settings save lock.</para>
     /// </summary>
     /// <param name="loaded">
@@ -82,12 +90,21 @@ internal sealed class ProxySettings
     {
         var from = TouchCredential ? null : loaded;
 
-        if (from != null && Address != from.Address
-            && StoredPassword() is { Length: > 0 } stored && stored != from.Password)
+        if (from != null && Address != from.Address)
         {
-            throw new IOException("The proxy address was not saved, because another copy of " +
-                "Performance Studio saved a new proxy password. Close Settings, open it again " +
-                "and change the address.");
+            var stored = StoredPassword(out var unreadable);
+
+            // With no user name the stored password is never sent, so the address can change.
+            if (unreadable != null && Username.Length > 0)
+                throw new IOException("The proxy address was not saved. " + unreadable);
+
+            if (stored.Length > 0 && stored != from.Password)
+            {
+                throw new IOException("The proxy address was not saved, because " + (from.PasswordError == null
+                        ? "another copy of Performance Studio saved a new proxy password. "
+                        : "the saved proxy password could not be read when Settings opened. ")
+                    + "Close Settings, open it again and change the address.");
+            }
         }
 
         var password = "";

@@ -52,7 +52,7 @@ internal static class ProxyHttpHandlerFactory
                "Correct it in Settings, under Integrations.";
     }
 
-    /// <exception cref="InvalidOperationException">The manual proxy address cannot be used.</exception>
+    /// <exception cref="InvalidOperationException">The manual proxy address cannot be used, or its password cannot be read.</exception>
     public static HttpClientHandler Create(ProxySettings settings)
     {
         var handler = new HttpClientHandler
@@ -70,6 +70,13 @@ internal static class ProxyHttpHandlerFactory
             {
                 handler.Dispose();
                 throw new InvalidOperationException(BadAddressMessage(settings.Address));
+            }
+
+            // Sent without its password, the login would fail with an answer that does not say why.
+            if (settings.PasswordError is { } unreadable && !string.IsNullOrEmpty(settings.Username))
+            {
+                handler.Dispose();
+                throw new InvalidOperationException(unreadable);
             }
 
             proxy.Credentials = string.IsNullOrEmpty(settings.Username)

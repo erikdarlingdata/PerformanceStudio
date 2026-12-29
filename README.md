@@ -645,12 +645,12 @@ There are three ways to authenticate, in order of precedence:
 
 1. **`--login` / `--password`** — passed directly on the command line (or via `.env` file). Simplest for dev/test.
 2. **Credential store** — stored in Windows Credential Manager or Apple Keychain via `planview credential add`. Best for repeated use.
-3. **Windows Authentication** — used automatically when no SQL credentials are found. Requires a valid Kerberos ticket.
+3. **Windows Authentication** — used automatically when no SQL credentials are found, or when the credential store cannot be read. In that case a note on stderr gives the reason. Requires a valid Kerberos ticket.
 
 Override the auto-detection with `--auth windows`, `--auth sql`, or `--auth entra`:
 
 - `--auth windows` uses no login or password, from the command line or from a `.env` file.
-- `--auth sql` needs a login: `--login`, `PLANVIEW_LOGIN`, or a stored credential.
+- `--auth sql` needs a login: `--login`, `PLANVIEW_LOGIN`, or a stored credential. When the credential store cannot be read, it stops with the reason. Use it in a script that must sign in with its stored SQL login.
 - `--auth entra` uses a login only as the user hint for the sign-in, and no password.
 
 `--auth windows` and `--auth entra` need no credential store, so they also work on Linux. Linux has no credential store, so with no login the CLI uses Windows authentication there and prints a note.
