@@ -134,17 +134,37 @@ public static class CliConnectionResolver
     /// <summary>
     /// Builds a ServerConnection from the --auth flag and trust-cert setting,
     /// resolving the auth type and validating that a stored credential exists for
-    /// SQL auth. On a missing credential it prints guidance, sets a failing exit
+    /// SQL auth. When the store cannot be read, --auth sql is refused with the reason, and no
+    /// --auth means Windows authentication with the reason on stderr. On a missing credential it prints guidance, sets a failing exit
     /// code, and throws so the caller can abort.
     /// </summary>
     public static ServerConnection BuildServerConnection(
         string server, string? auth, bool trustCert, ICredentialService credentialService)
     {
-        var authType = ParseAuth(auth) ?? (credentialService.CredentialExists(server)
-            ? AuthenticationTypes.SqlServer
-            : AuthenticationTypes.Windows);
+        var requested = ParseAuth(auth);
+        var hasSavedLogin = false;
+        if (requested is null or AuthenticationTypes.SqlServer)
+        {
+            const string otherWays =
+                "For a SQL login, pass --login and --password-stdin, or put PLANVIEW_LOGIN and PLANVIEW_PASSWORD in a .env file.";
+            try
+            {
+                hasSavedLogin = credentialService.CredentialExists(server);
+            }
+            catch (CredentialReadException ex) when (requested is null)
+            {
+                Console.Error.WriteLine(TerminalText.Safe(
+                    $"Note: {ex.Message} Windows authentication is used instead. {otherWays}"));
+            }
+            catch (CredentialReadException ex)
+            {
+                throw new InvalidOperationException($"{ex.Message} {otherWays}", ex);
+            }
+        }
 
-        if (authType == AuthenticationTypes.SqlServer && !credentialService.CredentialExists(server))
+        var authType = requested ?? (hasSavedLogin ? AuthenticationTypes.SqlServer : AuthenticationTypes.Windows);
+
+        if (authType == AuthenticationTypes.SqlServer && !hasSavedLogin)
         {
             Console.Error.WriteLine($"No credential found for {server}. Run: planview credential add {server} --user <username>");
             Environment.ExitCode = 1;

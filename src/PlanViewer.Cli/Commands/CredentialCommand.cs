@@ -215,7 +215,19 @@ public static class CredentialCommand
             if (RefuseProxyId(server))
                 return;
 
-            if (!credentialService.CredentialExists(server))
+            bool exists;
+            try
+            {
+                exists = credentialService.CredentialExists(server);
+            }
+            catch (CredentialReadException ex)
+            {
+                Console.Error.WriteLine(TerminalText.Safe($"Failed to remove credential for {server}. {ex.Message}"));
+                Environment.ExitCode = 1;
+                return;
+            }
+
+            if (!exists)
             {
                 Console.Error.WriteLine($"No credential found for {server}");
                 Environment.ExitCode = 1;

@@ -318,20 +318,23 @@ public partial class ConnectionDialog : Window
         {
             if (!windowsTabsOwn)
             {
-                credential = _credentialService.GetCredential(saved.Id);
-
                 /* The login the tab opened with, which another tab may since have replaced in the
                    store. When the store has that same login, its password is the newer one. */
-                if (tabsOwn && _callerCredentials.GetCredential(saved.Id) is { } opened
-                    && opened.Username != credential?.Username)
-                {
-                    credential = opened;
-                }
+                if (tabsOwn)
+                    credential = _callerCredentials.GetCredential(saved.Id);
+
+                var stored = _credentialService.GetCredential(saved.Id);
+                if (credential == null || credential.Value.Username == stored?.Username)
+                    credential = stored;
             }
+        }
+        // Windows authentication and a tab that holds its login do without the store.
+        catch (Exception) when (saved.AuthenticationType == AuthenticationTypes.Windows || credential != null)
+        {
         }
         catch (Exception ex)
         {
-            ShowError($"The stored login could not be read: {ex.Message}");
+            ShowError(ex is CredentialReadException ? ex.Message : $"The stored login could not be read: {ex.Message}");
         }
 
         return new ServerFields(

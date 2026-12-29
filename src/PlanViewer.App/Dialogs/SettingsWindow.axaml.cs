@@ -79,6 +79,7 @@ internal partial class SettingsWindow : Window
 	private string _proxyUsername = "";
 	private string _proxyTypedPassword = "";
 	private bool _hasStoredProxyPassword;
+	private string? _proxyPasswordError;
 
 	/// <summary>The stored password as last read, so Save can tell that another copy changed it. Never shown.</summary>
 	private string _storedProxyPasswordRead = "";
@@ -413,6 +414,7 @@ internal partial class SettingsWindow : Window
 		   placeholder says it is saved, and an empty box at save time means "keep what is there". */
 		var proxy = ProxySettings.Load();
 		_hasStoredProxyPassword = !string.IsNullOrEmpty(proxy.Password);
+		_proxyPasswordError = proxy.PasswordError;
 		_proxyMode = proxy.Mode;
 		_proxyAddress = proxy.Address;
 		_proxyUsername = proxy.Username;
@@ -540,12 +542,15 @@ internal partial class SettingsWindow : Window
 		AddProxyRow(_proxyManualPanel, 0, "Address", addressBox);
 		AddProxyRow(_proxyManualPanel, 1, "Username", usernameBox);
 		AddProxyRow(_proxyManualPanel, 2, "Password", passwordBox);
-		if (CredentialServiceFactory.Create() is InMemoryCredentialService)
+		var passwordNote = CredentialServiceFactory.Create() is InMemoryCredentialService
+			? "This system has no password store the app can use. The password is kept until you close Performance Studio."
+			: _proxyPasswordError;
+		if (passwordNote != null)
 		{
 			var note = new TextBlock
 			{
 				Name = "ProxyPasswordNote",
-				Text = "This system has no password store the app can use. The password is kept until you close Performance Studio.",
+				Text = passwordNote,
 				FontSize = 12, Opacity = 0.75, TextWrapping = TextWrapping.Wrap
 			};
 			_proxyManualPanel.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
@@ -730,6 +735,7 @@ internal partial class SettingsWindow : Window
 			{
 				// Now, because the file can still fail and the window then stays open.
 				_hasStoredProxyPassword = _proxyTypedPassword.Length > 0;
+				_proxyPasswordError = null;
 				_storedProxyPasswordRead = _proxyTypedPassword;
 				_clearStoredProxyPassword = false;
 			});

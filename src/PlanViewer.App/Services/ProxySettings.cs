@@ -20,6 +20,9 @@ internal sealed class ProxySettings
     public string Username { get; set; } = "";
     public string Password { get; set; } = "";
 
+    /// <summary>Why <see cref="Load"/> could not read the stored password, or null. <see cref="Password"/> is then empty.</summary>
+    public string? PasswordError { get; private set; }
+
     /// <summary>
     /// When false, <see cref="Save"/> writes the JSON fields but leaves the stored
     /// credential untouched. Used by the UI to support "leave blank to keep" — the
@@ -37,7 +40,8 @@ internal sealed class ProxySettings
             s.Mode = mode;
         s.Address = Text("proxy_address");
         s.Username = Text("proxy_username");
-        s.Password = StoredPassword();
+        s.Password = StoredPassword(out var error);
+        s.PasswordError = error;
 
         return s;
 
@@ -46,15 +50,16 @@ internal sealed class ProxySettings
             obj[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : "";
     }
 
-    private static string StoredPassword()
+    private static string StoredPassword(out string? error)
     {
+        error = null;
         try
         {
             return CredentialServiceFactory.Create().GetCredential(CredentialServerId)?.Password ?? "";
         }
-        catch
+        catch (Exception ex)
         {
-            // Credential store unavailable — leave password empty.
+            error = $"The saved proxy password could not be read. {ex.Message}";
             return "";
         }
     }
@@ -83,7 +88,7 @@ internal sealed class ProxySettings
         var from = TouchCredential ? null : loaded;
 
         if (from != null && Address != from.Address
-            && StoredPassword() is { Length: > 0 } stored && stored != from.Password)
+            && StoredPassword(out _) is { Length: > 0 } stored && stored != from.Password)
         {
             throw new IOException("The proxy address was not saved, because another copy of " +
                 "Performance Studio saved a new proxy password. Close Settings, open it again " +

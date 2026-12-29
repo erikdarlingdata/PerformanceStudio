@@ -45,6 +45,79 @@ public class ConnectionDialogStateTests
     }
 
     [Fact]
+    public void AStoreThatCannotBeRead_IsSaidForASqlLogin()
+    {
+        WithDialog(UnreadableStore.Create(), [Sql("srv")], dialog =>
+        {
+            Assert.StartsWith(UnreadableStore.Says, Status(dialog));
+            Assert.Equal("", Box(dialog, "LoginBox").Text);
+        });
+    }
+
+    [Fact]
+    public void AStoreThatCannotBeRead_DoesNotHoldUpWindowsAuthentication()
+    {
+        WithDialog(UnreadableStore.Create(), [Windows("srv")], dialog =>
+        {
+            Assert.Equal("", Status(dialog));
+
+            Press(dialog, "ConnectButton");
+            Assert.Equal("srv", dialog.ResultConnection?.ServerName);
+        });
+    }
+
+    [Fact]
+    public void AStoreThatCannotBeRead_LeavesATabTheLoginItOpenedWith()
+    {
+        var connection = Sql("srv");
+        HeadlessUi.Run(() =>
+        {
+            var store = new ConnectionStore();
+            store.Load();
+            store.Save([connection]);
+            try
+            {
+                var dialog = new ConnectionDialog(
+                    new SessionCredentialService(UnreadableStore.Create(), connection.Id, ("one", "p1")), store,
+                    currentConnection: connection);
+                dialog.Show();
+                Dispatcher.UIThread.RunJobs();
+
+                Assert.Equal("one", Box(dialog, "LoginBox").Text);
+                Assert.Equal("p1", Box(dialog, "PasswordBox").Text);
+                Assert.Equal("", Status(dialog));
+                dialog.Close();
+            }
+            finally
+            {
+                store.Save([]);
+            }
+        });
+    }
+
+    [Fact]
+    public async Task TheMcpTool_SaysThatTheLoginCouldNotBeRead()
+    {
+        var store = new ConnectionStore();
+        store.Load();
+        store.Save([Sql("srv")]);
+        try
+        {
+            var answer = await PlanViewer.App.Mcp.McpQueryStoreTools.CheckQueryStore(
+                store, UnreadableStore.Create(), "srv", "db", TestContext.Current.CancellationToken);
+
+            Assert.Contains(UnreadableStore.Says, answer);
+        }
+        finally
+        {
+            store.Save([]);
+        }
+    }
+
+    private static string Status(ConnectionDialog dialog) =>
+        dialog.FindControl<TextBlock>("StatusText")!.Text ?? "";
+
+    [Fact]
     public void APickedSavedServersDatabaseOutranksTheDialogsOwnChoice()
     {
         WithDialog(new InMemoryCredentialService(), [Windows("first"), Windows("srv", "Sales")], dialog =>

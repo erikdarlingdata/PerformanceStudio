@@ -455,6 +455,29 @@ public sealed class SettingsSaveIssue1050Tests : IDisposable
             Integrations(window).OfType<TextBlock>().Any(t => t.Name == "ProxyPasswordNote")));
     }
 
+    /// <summary>A password that cannot be read is said, in Settings and where the proxy is used.</summary>
+    [Fact]
+    public void AProxyPasswordThatCannotBeReadIsSaid()
+    {
+        CredentialServiceFactory.UseInMemoryForTestHost(UnreadableStore.Create());
+
+        WithWindow((window, _) => Assert.Contains(UnreadableStore.Says,
+            Integrations(window).OfType<TextBlock>().Single(t => t.Name == "ProxyPasswordNote").Text));
+
+        var settings = ProxySettings.Load();
+        var ex = Assert.Throws<InvalidOperationException>(() => ProxyHttpHandlerFactory.Create(settings));
+        Assert.StartsWith("The saved proxy password could not be read.", ex.Message);
+
+        // Windows credentials need no stored password.
+        settings.Username = "";
+        using var manual = ProxyHttpHandlerFactory.Create(settings);
+        Assert.NotNull(manual.Proxy);
+        settings.Username = "u1";
+        settings.Mode = ProxyMode.System;
+        using var system = ProxyHttpHandlerFactory.Create(settings);
+        Assert.True(system.UseProxy);
+    }
+
     // ── resetting ─────────────────────────────────────────────────────────
 
     [Theory]
