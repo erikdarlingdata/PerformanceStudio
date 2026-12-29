@@ -108,6 +108,7 @@ Rules live in `PlanAnalyzer.cs`. Each rule:
 3. Has a corresponding test in `PlanAnalyzerTests.cs` with a minimal `.sqlplan` fixture
 
 When adding a rule:
+
 - Add the rule logic to `AnalyzeStatement()` or `AnalyzeNode()` in `PlanAnalyzer.cs`
 - Create a minimal `.sqlplan` test fixture in `tests/PlanViewer.Core.Tests/Plans/`
 - Add a test method in `PlanAnalyzerTests.cs`

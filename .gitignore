@@ -422,6 +422,10 @@ FodyWeavers.xsd
 *.msm
 *.msp
 
+# Documentation site build
+site/
+.venv-docs/
+
 # Internal development files (not for public release)
 .internal/
 .claude/*
