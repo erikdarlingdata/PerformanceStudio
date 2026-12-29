@@ -500,6 +500,28 @@ public sealed class SettingsSaveIssue1050Tests : IDisposable
         });
     }
 
+    /// <summary>The store still cannot be read at Save, so nobody knows which password would go to the new address.</summary>
+    [Theory]
+    [InlineData("u1", false)]
+    [InlineData("", true)]
+    public void AnAddressIsNotChangedWhileThePasswordCannotBeRead_UnlessNoLoginIsSent(string username, bool saved)
+    {
+        SettingsFile.Update(o => o["proxy_username"] = username);
+        CredentialServiceFactory.UseInMemoryForTestHost(UnreadableStore.Create());
+
+        WithWindow((window, _) =>
+        {
+            TypeProxy(window, NewAddress, "");
+
+            Click(window, "SaveButton");
+
+            Assert.Equal(!saved, window.IsVisible);
+            Assert.Equal(saved ? NewAddress : OldAddress, ProxySettings.Load().Address);
+            if (!saved)
+                Assert.StartsWith("The proxy address was not saved. The saved proxy password could not be read.", Error(window));
+        });
+    }
+
     // ── resetting ─────────────────────────────────────────────────────────
 
     /// <summary>A reset asks for the password to go also when it could not be read.</summary>
