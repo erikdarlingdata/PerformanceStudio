@@ -13,7 +13,7 @@
 
 - [README](https://github.com/erikdarlingdata/PerformanceStudio/blob/main/README.md): Complete documentation including quick start, CLI reference, analysis rules, MCP server setup, and platform support
 - [Releases](https://github.com/erikdarlingdata/PerformanceStudio/releases): Download pre-built binaries for Windows, macOS, and Linux
-- [Examples](https://github.com/erikdarlingdata/PerformanceStudio/tree/main/examples): Sample queries, plans, and analysis output
+- [Documentation site](https://plans.erikdarling.com/docs/): The README, the trust boundaries page and the security and contributing guides as a searchable website
 - [Trust boundaries](https://github.com/erikdarlingdata/PerformanceStudio/blob/main/docs/trust-boundaries.md): Each surface that takes outside input, who reaches it, the check that stands there, and what it does not stop
 
 ## Optional

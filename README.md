@@ -518,7 +518,7 @@ PerformanceStudio/
 │   ├── PlanViewer.Ssms/       # SSMS extension (.vsix, .NET Framework 4.7.2)
 │   └── PlanViewer.Ssms.Installer/ # SSMS extension installer (auto-detects SSMS 21/22)
 ├── tests/
-│   └── PlanViewer.Core.Tests/ # 37 xUnit tests with real .sqlplan fixtures
+│   └── PlanViewer.Core.Tests/ # xUnit tests with real .sqlplan fixtures
 └── PlanViewer.sln
 ```
 
