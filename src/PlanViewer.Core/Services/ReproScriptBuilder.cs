@@ -294,10 +294,20 @@ public static class ReproScriptBuilder
     /// <param name="ownValues">Whether each batch has only its own values, so that no value can be another batch's.</param>
     internal static string? WhyNotToRun(IReadOnlyList<ParameterSelection> selections, bool ownValues)
     {
+        /* The whole plan's values cannot be told apart by batch. A batch that failed to compile because it
+           reads a variable of the batch before must not run with that variable's value. */
+        var shared = ownValues ? []
+            : selections.SelectMany(s => s.Declared).Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (shared.Count > 0)
+        {
+            return $"A batch reads a name that it does not declare: {Listed(shared)}. The plan does not show which batch its value belongs to. "
+                + "Declare the name in that batch, or run each batch on its own.";
+        }
+
         /* Compiled values of a user's own parameter differ after a recompile, or because the batch called
            sp_executesql more than once. Neither is a run's value, so RunNote names them and the run goes on. */
         var differing = selections
-            .SelectMany(s => s.DifferingValueNames.Where(n => !ownValues || ShowPlanParser.HasServerMadeName(n)
+            .SelectMany(s => s.DifferingValueNames.Where(n => ShowPlanParser.HasServerMadeName(n)
                 || s.Declared.Exists(p => p.Name.Equals(n, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(p.RuntimeValue))))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (differing.Count > 0)

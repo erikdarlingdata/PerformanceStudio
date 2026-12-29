@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -166,6 +167,41 @@ public partial class SessionPlanOriginTests
                 Assert.Null(asked);
                 Assert.Contains("@p", session.FindControl<TextBlock>("StatusText")!.Text);
             }
+        });
+    }
+
+    /* The second batch does not compile, because @id is a variable of the first. The plan has the first
+       batch only, with the value of its variable. */
+    [Fact]
+    public void RunReproDoesNotGiveABatchTheVariableOfTheBatchBefore()
+    {
+        const string plan =
+            "<ShowPlanXML xmlns=\"http://schemas.microsoft.com/sqlserver/2004/07/showplan\"><BatchSequence><Batch><Statements>" +
+            "<StmtSimple StatementText=\"DELETE dbo.t WHERE id = @id\" StatementCompId=\"2\" StatementId=\"1\" StatementType=\"DELETE\"><QueryPlan>" +
+            "<RelOp NodeId=\"0\" PhysicalOp=\"Table Scan\" LogicalOp=\"Table Scan\"><TableScan /></RelOp><ParameterList>" +
+            "<ColumnReference Column=\"@id\" ParameterDataType=\"int\" ParameterRuntimeValue=\"(1)\" />" +
+            "</ParameterList></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>";
+
+        WithSession(session =>
+        {
+            Connect(session, ServerA, "loginA");
+            var runs = 0;
+            session.CapturePlan = (_, _, _, _, _, _, _, _) =>
+            {
+                runs++;
+                throw new CaptureFailedException(Failure, plan, new InvalidOperationException());
+            };
+            session.FindControl<TextEditor>("QueryEditor")!.Text =
+                "DECLARE @id int = 1; DELETE dbo.t WHERE id = @id\nGO\nDELETE dbo.u WHERE id = @id";
+            Click(session, "ExecuteButton");
+            var asked = false;
+            session.ConfirmRun = (_, _) => { asked = true; return Task.FromResult(true); };
+
+            Click(session, "GetActualPlanButton");
+
+            Assert.False(asked);
+            Assert.Equal(1, runs);
+            Assert.Contains("@id", session.FindControl<TextBlock>("StatusText")!.Text);
         });
     }
 
