@@ -59,7 +59,7 @@ jobs:
 
       - name: Add the documentation site under /docs/
         run: |
-          pip install -r docs/requirements.txt
+          pip install --require-hashes -r docs/requirements.txt
           mkdocs build --strict
           cp -r site publish/wwwroot/docs
 
