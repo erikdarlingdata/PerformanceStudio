@@ -259,20 +259,24 @@
     // requested — before any client-side code could strip it — which would
     // leave the secret sitting in plaintext logs forever.
     //
-    // Stored once, then cleared from the address bar so it does not persist in
-    // browser history either. Requests always send it as a header.
+    // Kept in sessionStorage, so it lasts until the tab closes, then cleared from
+    // the address bar so it does not persist in browser history either. Requests
+    // always send it as a header.
+    //
+    // Earlier versions of this page kept it in localStorage. Remove that copy.
+    try { localStorage.removeItem("planshare_stats_token"); } catch (e) { /* storage blocked */ }
     function statsToken() {
         var hash = window.location.hash || "";
         var m = hash.match(/(?:^#|&)token=([^&]+)/);
         if (m) {
             var t = decodeURIComponent(m[1]);
-            try { localStorage.setItem("planshare_stats_token", t); } catch (e) { /* private mode */ }
+            try { sessionStorage.setItem("planshare_stats_token", t); } catch (e) { /* private mode */ }
             // window.history: a bare "history" here is the stats array declared at the top of this
             // script, which has no replaceState, so the call threw and left #token= in the address bar.
             window.history.replaceState(null, "", window.location.pathname + window.location.search);
             return t;
         }
-        try { return localStorage.getItem("planshare_stats_token") || ""; } catch (e) { return ""; }
+        try { return sessionStorage.getItem("planshare_stats_token") || ""; } catch (e) { return ""; }
     }
     var planStatsError = null;
     async function loadPlanStats() {
@@ -284,7 +288,7 @@
                 // Distinct from "no data": the server is fine, we are just not
                 // authorised. Swallowing this as an empty dashboard is how you
                 // spend an afternoon debugging the wrong thing.
-                planStatsError = "Stats require a token. Open this page once with #token=YOUR_TOKEN";
+                planStatsError = "Stats require a token. Open this page with #token=YOUR_TOKEN, once in each tab";
                 planStats = null;
             } else if (!resp.ok) {
                 planStatsError = "Stats unavailable (HTTP " + resp.status + ")";

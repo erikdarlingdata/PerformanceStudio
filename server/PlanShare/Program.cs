@@ -610,11 +610,8 @@ app.MapDelete("/api/plans/{id}", (string id, HttpContext ctx) =>
     if (!readRateLimiter.IsAllowed(ClientKey.From(ctx.Connection.RemoteIpAddress)))
         return Results.StatusCode(429);
 
-    // Header first: a ?token= query string is written to the nginx access log. The query form
-    // stays for clients built before the header existed.
+    // Header only: a query string is written to the nginx access log.
     var token = ctx.Request.Headers["X-Delete-Token"].FirstOrDefault();
-    if (string.IsNullOrEmpty(token))
-        token = ctx.Request.Query["token"].FirstOrDefault();
     if (string.IsNullOrEmpty(token))
     {
         return Error(400, "Missing delete token");

@@ -459,7 +459,8 @@ The extension searches for the app in this order:
 
 1. Registry key (set automatically after first browse)
 2. Common install locations: `%LOCALAPPDATA%\PerformanceStudio\current\` (the release installer's folder), then older install folders under `%LOCALAPPDATA%\Programs\` and `Program Files`
-3. System PATH
+
+If neither has the app, the extension asks you to locate it.
 
 ## MCP Server (LLM Integration)
 
