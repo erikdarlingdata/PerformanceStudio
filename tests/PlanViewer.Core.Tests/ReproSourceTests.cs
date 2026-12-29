@@ -331,7 +331,7 @@ public class ReproSourceTests
 
         Assert.Equal([false, true, true], Sent(query, plan).Select(s => s.Contains("sp_executesql")));
 
-        var copied = Parsed(ReproScriptBuilder.BuildReproScript(text, "db", plan, null));
+        var copied = Parsed(ReproScriptBuilder.BuildReproScript(text, "db", plan, null, batchValues: query.Values));
         Assert.Equal(4, copied.Batches.Count);
         Assert.IsType<SelectStatement>(Assert.Single(copied.Batches[1].Statements));
         Assert.All(copied.Batches.Skip(2), b => Assert.IsType<ExecuteStatement>(Assert.Single(b.Statements)));
