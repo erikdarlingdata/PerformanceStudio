@@ -41,11 +41,13 @@ public sealed class HistoricalCliContractTests
        goes from 1 to 0 here. Verified by removing that key and putting the 1 back, which gives back
        the previous hash, b53c8df89fb9a22d97a1a7b5674bf393e14440742354a3d3e0c4f3f6d11018da.
 
-       Rolled an eighth time for #1096: a plan that names no cardinality model, as this one, no longer
-       has "cardinality_estimation_model". Verified by putting that key back with its 0, which gives
-       back the previous hash, 891c7e7622e6beb5480d92ee18e89baaf5bc74fe6e2f54677f71d213f3c05135. */
+       Rolled an eighth time for #1096: this plan names no cardinality model and never ran, so its
+       output no longer has "cardinality_estimation_model" or the memory grant's "requested_kb",
+       "granted_kb", "max_used_kb" and "grant_wait_ms". Verified by putting those five keys back with
+       their 0, which gives back the previous hash,
+       891c7e7622e6beb5480d92ee18e89baaf5bc74fe6e2f54677f71d213f3c05135. */
     private const string ExpectedCompactOutputSha256 =
-        "b648925a6d05334b9e491773066c3673733b3772ed6e32de231274376b4f9f4c";
+        "3849a08933d6509bc0bbb31531a2efa860d903045c06315080a59ef773fee468";
 
     [Fact]
     public async Task AnalyzeCompact_PreservesHistoricalOutputBytes()
