@@ -449,7 +449,7 @@ A VSIX extension that adds **"Open in Performance Studio"** to the execution pla
 4. The installer auto-detects SSMS 21 and/or SSMS 22 and installs into both. It looks only in the default folders under `C:\Program Files`. If SSMS is installed in another folder, double-click `PlanViewer.Ssms.vsix` instead
 5. Restart SSMS to activate the extension
 
-Release builds are signed. A signed installer installs only a `PlanViewer.Ssms.vsix` that has the same signature, so use the two files from the same release. You can also double-click `PlanViewer.Ssms.vsix` to install the extension without the installer.
+Release builds are normally signed. If signing fails, the release carries both files unsigned. A signed installer installs only a `PlanViewer.Ssms.vsix` that is signed with the same certificate, so use the two files from the same release. You can also double-click `PlanViewer.Ssms.vsix` to install the extension without the installer.
 
 ### First run
 
@@ -659,7 +659,7 @@ Override the auto-detection with `--auth windows`, `--auth sql`, or `--auth entr
 
 ## Security
 
-[Trust boundaries](docs/trust-boundaries.md) names each surface that takes outside input, who reaches it, the check that stands there, and what it does not stop. It covers the server you connect to, plan files, the two MCP servers, the web viewer, PlanShare, the SSMS extension and updates. To report a vulnerability, follow [SECURITY.md](SECURITY.md).
+[Trust boundaries](docs/trust-boundaries.md) names each surface that takes outside input, who reaches it, the check that stands there, and what it does not stop. It covers the server you connect to, plan files, files and text handed to the app, `.env` and `.planview.json`, the two MCP servers, the web viewer, PlanShare, the SSMS extension and updates. To report a vulnerability, follow [SECURITY.md](SECURITY.md).
 
 ## Platform Support
 
