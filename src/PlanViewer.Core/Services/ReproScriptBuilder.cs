@@ -42,7 +42,8 @@ public static class ReproScriptBuilder
     /// <summary>
     /// Builds a complete reproduction script from available query data. The header's Generated: line
     /// reads <paramref name="clock"/>, the system clock when null. <paramref name="batchValues"/> are each
-    /// batch's own values, for a text built from the plan. Without them every batch is given the plan's.
+    /// batch's own values, for a text built from the plan. Without them a text of one batch gets the plan's values,
+    /// and a text of several gets a ? for each name that a batch reads and does not declare.
     /// </summary>
     public static string BuildReproScript(
         string queryText,
@@ -88,6 +89,12 @@ public static class ReproScriptBuilder
         var selections = batches
             .Select((batch, i) => SelectParameters(batch.Text, ownValues?[i] ?? parameters))
             .ToList();
+        var shared = SharedNames(selections, HasOwnValues(batches.Count, batchValues));
+        if (shared.Count > 0)
+        {
+            warnings.Add(SharedProblem(shared));
+            selections = selections.Select(s => WithoutValues(s, shared)).ToList();
+        }
         List<string> Names(Func<ParameterSelection, IEnumerable<string>> of) =>
             selections.SelectMany(of).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var externalNames = Names(s => s.ExternalNames);
@@ -294,10 +301,14 @@ public static class ReproScriptBuilder
     /// <param name="ownValues">Whether each batch has only its own values, so that no value can be another batch's.</param>
     internal static string? WhyNotToRun(IReadOnlyList<ParameterSelection> selections, bool ownValues)
     {
+        var shared = SharedNames(selections, ownValues);
+        if (shared.Count > 0)
+            return SharedProblem(shared);
+
         /* Compiled values of a user's own parameter differ after a recompile, or because the batch called
            sp_executesql more than once. Neither is a run's value, so RunNote names them and the run goes on. */
         var differing = selections
-            .SelectMany(s => s.DifferingValueNames.Where(n => !ownValues || ShowPlanParser.HasServerMadeName(n)
+            .SelectMany(s => s.DifferingValueNames.Where(n => ShowPlanParser.HasServerMadeName(n)
                 || s.Declared.Exists(p => p.Name.Equals(n, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(p.RuntimeValue))))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (differing.Count > 0)
@@ -322,14 +333,43 @@ public static class ReproScriptBuilder
         return missing.Count == 0 ? null
             : $"The plan has no value that can be used for {Listed(missing)}. Copy the repro script and set the values there.";
 
-        static string Listed(List<string> names) =>
-            string.Join(", ", names.Take(10)) + (names.Count > 10 ? $" and {names.Count - 10} more" : "");
-
         static string Instead(List<string> names, string change) =>
             names.Exists(ShowPlanParser.HasServerMadeName)
                 ? "SQL Server made these names from the values in the query, so run each statement on its own."
                 : $"Copy the repro script and {change}.";
     }
+
+    /// <summary>Whether no batch can get another batch's value: there is one batch, or each has its own values.</summary>
+    internal static bool HasOwnValues(int batchCount, IReadOnlyList<IReadOnlyList<QueryParameter>>? batchValues) =>
+        batchCount < 2 || batchValues?.Count == batchCount;
+
+    /// <summary>
+    /// The names whose value can be another batch's. The whole plan's values cannot be told apart by batch, and a
+    /// batch that did not compile, because it reads a variable of the batch before, must not get that variable's value.
+    /// </summary>
+    private static List<string> SharedNames(IReadOnlyList<ParameterSelection> selections, bool ownValues) =>
+        ownValues ? []
+            : selections.SelectMany(s => s.Declared).Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+    private static string SharedProblem(List<string> names) =>
+        $"A batch reads a name that it does not declare: {Listed(names)}. The plan does not show which batch its value belongs to. "
+        + "Declare the name in that batch, or run each batch on its own.";
+
+    /// <summary>The selection with a type and no value for each of the names, so the script has a ? there.</summary>
+    private static ParameterSelection WithoutValues(ParameterSelection selection, List<string> names)
+    {
+        bool Keeps(string name) => !names.Contains(name, StringComparer.OrdinalIgnoreCase);
+        return selection with
+        {
+            Declared = selection.Declared
+                .Select(p => Keeps(p.Name) ? p : new QueryParameter { Name = p.Name, DataType = p.DataType }).ToList(),
+            DifferingValueNames = selection.DifferingValueNames.Where(Keeps).ToList(),
+            UnrecordedNames = selection.UnrecordedNames.Where(Keeps).ToList(),
+        };
+    }
+
+    private static string Listed(List<string> names) =>
+        string.Join(", ", names.Take(10)) + (names.Count > 10 ? $" and {names.Count - 10} more" : "");
 
     /// <summary>What a user should know about the values before the batches run, or null.</summary>
     internal static string? RunNote(IReadOnlyList<ParameterSelection> selections)

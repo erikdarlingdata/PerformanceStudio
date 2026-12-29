@@ -416,7 +416,7 @@ Features:
 - **Human Advice** — one-click text analysis report you can read or share
 - **Robot Advice** — one-click JSON export designed for LLMs and automation
 - **Plan Comparison** — compare two plans side-by-side (cost, runtime, I/O, memory, wait stats)
-- **Copy Repro Script** — extracts parameters, SET options, and query text into a runnable `sp_executesql` script. An actual plan gives the parameters the values its execution used, and a comment names the compiled value where it differs
+- **Copy Repro Script** — extracts parameters, SET options, and query text into a runnable `sp_executesql` script. An actual plan gives the parameters the values its execution used, and a comment names the compiled value where it differs. In a script of several batches, a name that a batch reads and does not declare gets `?`, unless the plan shows the value of that batch
 - **Run Repro** — connect to a server and run the plan's query again to capture runtime stats
 - **Query Store Analysis** — connect to a server and analyze top queries by CPU, duration, or reads
 - **Query History** — view a history of executed queries with their plans along the timeline and metrics from query store
@@ -460,7 +460,8 @@ The extension searches for the app in this order:
 
 1. Registry key (set automatically after first browse)
 2. Common install locations: `%LOCALAPPDATA%\PerformanceStudio\current\` (the release installer's folder), then older install folders under `%LOCALAPPDATA%\Programs\` and `Program Files`
-3. System PATH
+
+If neither has the app, the extension asks you to locate it.
 
 ## MCP Server (LLM Integration)
 
