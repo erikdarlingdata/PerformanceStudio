@@ -258,8 +258,14 @@ public static class QueryStoreCommand
                 Console.Error.WriteLine("Note: --escape-brackets is ignored without --query-text-search or --query-text-search-not.");
 
             // --server and --database are required, so the file only fills the login, and the trust-cert setting when it names this server.
-            var settings = env.Fill(
-                new ConnectionSettings(server, database, login, trustCert), CliConnectionResolver.UsesLogin(auth));
+            if (!CliConnectionResolver.TryFill(
+                    env, new ConnectionSettings(server, database, login, trustCert), auth,
+                    passwordInline, passwordStdin, credentialService, out var settings, out var refusal))
+            {
+                Console.Error.WriteLine(refusal);
+                Environment.ExitCode = 1;
+                return;
+            }
             login = settings.Login;
             trustCert = settings.TrustCert;
 

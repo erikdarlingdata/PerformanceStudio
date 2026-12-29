@@ -13,7 +13,7 @@ public static class CredentialCommand
     /// </summary>
     public const string NoStoreMessage =
         "Credential storage is not available on this operating system. Only Windows and macOS have a credential store. " +
-        "Pass --login and --password-stdin, or put PLANVIEW_LOGIN and PLANVIEW_PASSWORD in a .env file.";
+        "Pass --server, --login and --password-stdin, or put PLANVIEW_LOGIN and PLANVIEW_PASSWORD in a .env file.";
 
     public static Command Create(ICredentialService credentialService)
     {

@@ -273,7 +273,8 @@ The CLI takes a setting from the file only when the setting has an effect:
 - A plan file, or plan XML on stdin, never needs a server. A plan file is any file that does not end in `.sql`. For these inputs `analyze` does not read the `.env` file. Give `--server` on the command line if you want a connection.
 - `PLANVIEW_PASSWORD` is used only with a SQL login, so not with `--auth windows` or `--auth entra`.
 - `PLANVIEW_LOGIN` and `PLANVIEW_PASSWORD` are used only for the server that the file names. If you give a different server with `--server`, the CLI ignores them and prints a line to stderr. Pass `--login` and `--password-stdin` for that server. If the file names no server, they are used for the server you give.
-- `PLANVIEW_TRUST_CERT` in the file turns off certificate validation only for a server that the file names. It also applies when `--server` names that same server. For any other server the CLI ignores it and prints a line to stderr. Pass `--trust-cert` to turn validation off for that server.
+- A login or password from the command line goes only to a server from the command line. If you give `--login`, `--password` or `--password-stdin` and only the file names a server, `analyze` stops with exit code 1 and asks for `--server`. It does not connect or read the password.
+- `PLANVIEW_TRUST_CERT` in the file turns off certificate validation only for a server that the file names. It also applies when `--server` names that same server. For any other server the CLI ignores it and prints a line to stderr. The CLI also ignores it when the sign-in uses a stored credential. Pass `--trust-cert` to turn validation off in these cases.
 
 A `.env` file that holds a password stays out of git. On Linux and macOS, only you can read it (`chmod 600 .env`), and the CLI prints a warning if other users can read it.
 
@@ -644,7 +645,7 @@ To find the `query_hash` of a statement, run `planview analyze` with JSON output
 
 There are three ways to authenticate, in order of precedence:
 
-1. **`--login` / `--password`** — passed directly on the command line (or via `.env` file). Simplest for dev/test.
+1. **`--login` / `--password`** — passed directly on the command line (or via `.env` file). Simplest for dev/test. On the command line, they need `--server` there too.
 2. **Credential store** — stored in Windows Credential Manager or Apple Keychain via `planview credential add`. Best for repeated use.
 3. **Windows Authentication** — used automatically when no SQL credentials are found, or when the credential store cannot be read. In that case a note on stderr gives the reason. Requires a valid Kerberos ticket.
 

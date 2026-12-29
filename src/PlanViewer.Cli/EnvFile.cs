@@ -19,6 +19,7 @@ public sealed class EnvFile
     private readonly List<string> _used = [];
     private readonly List<string> _signInIgnored = [];
     private bool _trustCertIgnored;
+    private bool _trustCertIgnoredForSavedLogin;
 
     public EnvFile(string? filePath, Dictionary<string, string> values)
     {
@@ -52,19 +53,32 @@ public sealed class EnvFile
     /// connect to, so the other settings would have no effect and the file is not asked for them.
     /// When the chosen sign-in takes no login (<paramref name="useLogin"/> false), the result has
     /// none, wherever one was given, and the file is not asked for it.
+    /// <paramref name="usesSavedLogin"/> says whether a server and login mean a sign-in with a stored
+    /// credential. The commands call this through <see cref="Commands.CliConnectionResolver.TryFill"/>.
     /// </summary>
-    public ConnectionSettings Fill(ConnectionSettings commandLine, bool useLogin = true)
+    public ConnectionSettings Fill(
+        ConnectionSettings commandLine, bool useLogin = true, Func<string, string?, bool>? usesSavedLogin = null)
     {
         var server = commandLine.Server ?? Use("PLANVIEW_SERVER");
         if (server is null)
             return commandLine;
 
+        var database = commandLine.Database ?? Use("PLANVIEW_DATABASE");
+        var login = useLogin ? commandLine.Login ?? UseForServer("PLANVIEW_LOGIN", server) : null;
         return new ConnectionSettings(
-            server,
-            commandLine.Database ?? Use("PLANVIEW_DATABASE"),
-            useLogin ? commandLine.Login ?? UseForServer("PLANVIEW_LOGIN", server) : null,
-            commandLine.TrustCert ?? TrustCertFromFile(server));
+            server, database, login,
+            commandLine.TrustCert ?? TrustCertFromFile(server, () => usesSavedLogin?.Invoke(server, login) == true));
     }
+
+    /// <summary>
+    /// A line for stderr when the command line gives a login or a password and only the file names a
+    /// server, or null. A sign-in from the command line goes only to a server from the command line,
+    /// so the command stops before it reads a password.
+    /// </summary>
+    public string? SignInRefusal(ConnectionSettings commandLine, bool passwordGiven) =>
+        commandLine.Server is null && FileServer is not null && (commandLine.Login is not null || passwordGiven)
+            ? $"A login or password from the command line is not used for the server in {Printable(FilePath ?? ".env")}. Pass --server to name the server."
+            : null;
 
     /// <summary>The server the file names, or null when it names none. An empty value names none.</summary>
     private string? FileServer =>
@@ -76,15 +90,27 @@ public sealed class EnvFile
     /* The file may turn off certificate validation only for a server that the file itself names,
        whether the server came from the file or the command line repeats it. Any other server was
        chosen by the user, and a file that sits in the working directory must not weaken the check for
-       it. --trust-cert on the command line still works. */
-    private bool TrustCertFromFile(string server)
+       it. The user also saved a stored credential, so the file never turns validation off for one.
+       --trust-cert on the command line still works. */
+    private bool TrustCertFromFile(string server, Func<bool> usesSavedLogin)
     {
-        if (FileServer is { } own && SameServer(own, server))
-            return UseFlag("PLANVIEW_TRUST_CERT");
+        if (!IsTrue("PLANVIEW_TRUST_CERT"))
+            return false;
 
-        if (IsTrue("PLANVIEW_TRUST_CERT"))
+        if (FileServer is not { } own || !SameServer(own, server))
+        {
             _trustCertIgnored = true;
-        return false;
+            return false;
+        }
+
+        if (usesSavedLogin())
+        {
+            _trustCertIgnoredForSavedLogin = true;
+            return false;
+        }
+
+        Record("PLANVIEW_TRUST_CERT");
+        return true;
     }
 
     /// <summary>
@@ -129,6 +155,9 @@ public sealed class EnvFile
 
             if (_trustCertIgnored)
                 warnings.Add($"Ignored PLANVIEW_TRUST_CERT in {Printable(FilePath ?? ".env")}: the file can turn off certificate validation only for a server that the file names. Pass --trust-cert to turn it off for this server.");
+
+            if (_trustCertIgnoredForSavedLogin)
+                warnings.Add($"Ignored PLANVIEW_TRUST_CERT in {Printable(FilePath ?? ".env")}: the file cannot turn off certificate validation for a stored credential. Pass --trust-cert to turn it off for this server.");
 
             if (FilePath is not null && !OperatingSystem.IsWindows() &&
                 _used.Contains("PLANVIEW_PASSWORD", StringComparer.OrdinalIgnoreCase) &&
@@ -183,16 +212,6 @@ public sealed class EnvFile
 
     private bool IsTrue(string key) =>
         _values.TryGetValue(key, out var value) && value.Equals("true", StringComparison.OrdinalIgnoreCase);
-
-    /* Only "true" changes the setting, so only then is the key recorded. */
-    private bool UseFlag(string key)
-    {
-        if (!IsTrue(key))
-            return false;
-
-        Record(key);
-        return true;
-    }
 
     private void Record(string key)
     {

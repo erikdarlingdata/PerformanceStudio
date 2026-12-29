@@ -180,8 +180,14 @@ public static class AnalyzeCommand
             }
 
             var commandLineLogin = login;
-            var settings = env.Fill(
-                new ConnectionSettings(server, database, login, trustCert), CliConnectionResolver.UsesLogin(auth));
+            if (!CliConnectionResolver.TryFill(
+                    env, new ConnectionSettings(server, database, login, trustCert), auth,
+                    passwordInline, passwordStdin, credentialService, out var settings, out var refusal))
+            {
+                Console.Error.WriteLine(refusal);
+                Environment.ExitCode = 1;
+                return;
+            }
             (server, database, login, trustCert) = settings;
 
             // Resolve password from --password-stdin, --password, or PLANVIEW_PASSWORD

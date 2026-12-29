@@ -102,12 +102,4 @@ public class ServerConnection
 
         return builder.ConnectionString;
     }
-
-    public bool HasStoredCredentials(ICredentialService credentialService)
-    {
-        if (AuthenticationType is AuthenticationTypes.Windows or AuthenticationTypes.EntraMFA)
-            return true;
-
-        return credentialService.CredentialExists(Id);
-    }
 }
