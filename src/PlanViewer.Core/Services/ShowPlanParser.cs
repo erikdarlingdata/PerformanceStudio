@@ -311,6 +311,10 @@ public static partial class ShowPlanParser
         return texts;
     }
 
+    /// <summary>True when the plan carries figures of a run, as an actual plan does.</summary>
+    private static bool HasRunTimeFigures(XElement queryPlan) =>
+        queryPlan.Element(Ns + "QueryTimeStats") != null || queryPlan.Descendants(Ns + "RunTimeInformation").Any();
+
     internal static PlanStatementText ToText(XElement statement)
     {
         // Its own plans: not those of its branches or of a module it calls.
@@ -342,7 +346,7 @@ public static partial class ShowPlanParser
             holdsBranches || statement.Attribute("StatementType")?.Value.StartsWith("COND", StringComparison.Ordinal) == true,
             holdsBranches,
             type,
-            plans.Exists(p => p.Element(Ns + "QueryTimeStats") != null || p.Descendants(Ns + "RunTimeInformation").Any()),
+            plans.Exists(HasRunTimeFigures),
             parameters,
             Number("StatementId"),
             statement.Attribute("ParentObjectId")?.Value,
@@ -829,6 +833,12 @@ public static partial class ShowPlanParser
         var memEl = queryPlanEl.Element(Ns + "MemoryGrantInfo");
         if (memEl != null)
         {
+            // SQL Server 2022 writes GrantedMemory="0" MaxUsedMemory="0" into plans that never ran, so a
+            // stated run time figure counts only when the statement ran.
+            var ran = ParseLong(memEl.Attribute("MaxUsedMemory")?.Value) > 0 || HasRunTimeFigures(queryPlanEl);
+            bool Recorded(string name) => ran && long.TryParse(memEl.Attribute(name)?.Value,
+                System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out _);
+
             stmt.MemoryGrant = new MemoryGrantInfo
             {
                 SerialRequiredMemoryKB = ParseLong(memEl.Attribute("SerialRequiredMemory")?.Value),
@@ -836,16 +846,17 @@ public static partial class ShowPlanParser
                 RequiredMemoryKB = ParseLong(memEl.Attribute("RequiredMemory")?.Value),
                 DesiredMemoryKB = ParseLong(memEl.Attribute("DesiredMemory")?.Value),
                 RequestedMemoryKB = ParseLong(memEl.Attribute("RequestedMemory")?.Value),
+                HasRequestedMemory = Recorded("RequestedMemory"),
                 GrantedMemoryKB = ParseLong(memEl.Attribute("GrantedMemory")?.Value),
+                HasGrantedMemory = Recorded("GrantedMemory"),
                 MaxUsedMemoryKB = ParseLong(memEl.Attribute("MaxUsedMemory")?.Value),
-                HasMaxUsedMemory = long.TryParse(memEl.Attribute("MaxUsedMemory")?.Value,
-                    System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out _),
+                HasMaxUsedMemory = Recorded("MaxUsedMemory"),
                 // GrantWaitTime is in milliseconds. Measured on SQL Server 2022 (16.0.4255): an actual plan
                 // with a 26 second grant wait wrote GrantWaitTime="26003" beside Warnings/Wait
                 // WaitTime="26" (that one is seconds), with a 3.7 second statement elapsed time. The
                 // showplan schema's note on this attribute reads as seconds; do not follow it.
                 GrantWaitTimeMs = ParseLong(memEl.Attribute("GrantWaitTime")?.Value),
-                HasGrantWaitTime = memEl.Attribute("GrantWaitTime") != null,
+                HasGrantWaitTime = Recorded("GrantWaitTime"),
                 LastRequestedMemoryKB = ParseLong(memEl.Attribute("LastRequestedMemory")?.Value),
                 IsMemoryGrantFeedbackAdjusted = memEl.Attribute("IsMemoryGrantFeedbackAdjusted")?.Value
             };

@@ -494,6 +494,38 @@ public class AnalyzerRuleGateTests
         return Assert.Single(root.Warnings, w => w.WarningType == "Key Lookup");
     }
 
+    /// <summary>Without runtime figures nobody knows whether the predicate filters, so the advice names it.</summary>
+    [Fact]
+    public void Rule10_NamesThePredicate_WhenThePlanHasNoRuntimeFigures()
+    {
+        const string predicate = "[t].[Flag]=(1)";
+        var estimated = Lookup(actual: false);
+        estimated.Predicate = predicate;
+        var actual = Lookup(actual: true, executions: 12);
+        actual.Predicate = predicate;
+
+        var advice = KeyLookupWarning(estimated, statementMs: null).Message;
+        Assert.Contains($"Predicate checked in the lookup: {predicate}", advice);
+        Assert.Contains("columns in the predicate have to be in the nonclustered index too", advice);
+        Assert.DoesNotContain("Predicate checked", KeyLookupWarning(Lookup(actual: false), statementMs: null).Message);
+
+        // With runtime figures the message names the predicate only when it filtered rows.
+        Assert.DoesNotContain(predicate, KeyLookupWarning(actual, statementMs: 1_000).Message);
+    }
+
+    /// <summary>The advice is to index the predicate's columns, so it says when it does not show all of them.</summary>
+    [Theory]
+    [InlineData(200, false)]
+    [InlineData(201, true)]
+    public void Rule10_SaysWhenThePredicateIsCut(int length, bool cut)
+    {
+        var lookup = Lookup(actual: false);
+        lookup.Predicate = "[t].[Flag]=(1) AND [t].[Other]=(2)".PadRight(length, ' ');
+
+        var advice = KeyLookupWarning(lookup, statementMs: null).Message;
+        Assert.Equal(cut, advice.Contains("The predicate is cut here", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void Rule10_ACheapRareLookup_IsInfo_NotCritical()
     {

@@ -146,7 +146,13 @@ public partial class PlanViewerControl : UserControl
         {
             var mg = statement.MemoryGrant;
             var spillTag = hasSpillInTree ? " ⚠ spill" : "";
-            if (mg.GrantedMemoryKB > 0)
+            if (mg.GrantedMemoryKB > 0 && !mg.HasMaxUsedMemory)
+            {
+                AddRow("Memory grant",
+                    $"{TextFormatter.FormatMemoryGrantKB(mg.GrantedMemoryKB)} granted, use not recorded{spillTag}",
+                    hasSpillInTree ? "WarningBrush" : "ForegroundBrush");
+            }
+            else if (mg.GrantedMemoryKB > 0)
             {
                 var grantPct = (double)mg.MaxUsedMemoryKB / mg.GrantedMemoryKB * 100;
                 var grantBrushKey = MemoryGrantBrushKey(grantPct, hasSpillInTree);

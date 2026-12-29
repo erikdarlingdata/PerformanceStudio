@@ -39,9 +39,15 @@ public sealed class HistoricalCliContractTests
        Rolled a seventh time for #929: info findings are counted apart from critical and warning
        findings. The summary gains "info_findings" and "total_warnings" no longer counts them, so it
        goes from 1 to 0 here. Verified by removing that key and putting the 1 back, which gives back
-       the previous hash, b53c8df89fb9a22d97a1a7b5674bf393e14440742354a3d3e0c4f3f6d11018da. */
+       the previous hash, b53c8df89fb9a22d97a1a7b5674bf393e14440742354a3d3e0c4f3f6d11018da.
+
+       Rolled an eighth time for #1096: this plan names no cardinality model and never ran, so its
+       output no longer has "cardinality_estimation_model" or the memory grant's "requested_kb",
+       "granted_kb", "max_used_kb" and "grant_wait_ms". Verified by putting those five keys back with
+       their 0, which gives back the previous hash,
+       891c7e7622e6beb5480d92ee18e89baaf5bc74fe6e2f54677f71d213f3c05135. */
     private const string ExpectedCompactOutputSha256 =
-        "891c7e7622e6beb5480d92ee18e89baaf5bc74fe6e2f54677f71d213f3c05135";
+        "3849a08933d6509bc0bbb31531a2efa860d903045c06315080a59ef773fee468";
 
     [Fact]
     public async Task AnalyzeCompact_PreservesHistoricalOutputBytes()

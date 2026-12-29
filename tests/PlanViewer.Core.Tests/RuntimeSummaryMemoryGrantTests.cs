@@ -38,6 +38,26 @@ public class RuntimeSummaryMemoryGrantTests
         });
     }
 
+    [Fact]
+    public void AGrantWithNoRecordedUse_ShowsNoPercentage()
+    {
+        HeadlessUi.Run(() =>
+        {
+            var xml = File.ReadAllText(Path.Combine("Plans", "memory_grant_wait_plan.sqlplan"))
+                .Replace("encoding=\"utf-16\"", "encoding=\"utf-8\"")
+                .Replace(" MaxUsedMemory=\"10232840\"", "");
+            var viewer = new PlanViewerControl();
+            Assert.True(viewer.LoadPlan(xml, "plan"), viewer.LastLoadError);
+            var window = new Window { Content = viewer, Width = 1400, Height = 900 };
+            window.Show();
+            window.UpdateLayout();
+
+            var text = Row(SummaryGrid(viewer), "Memory grant").Text;
+            Assert.Contains("granted, use not recorded", text);
+            Assert.DoesNotContain("%", text);
+        });
+    }
+
     /// <summary>
     /// memory_grant_wait_plan.sqlplan already has a real MemoryGrantInfo and a real spill
     /// (SpillToTempDb on a Sort). Zeroing only the grant/used-memory attributes keeps the spill,

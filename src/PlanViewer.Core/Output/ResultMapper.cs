@@ -306,7 +306,7 @@ public static class ResultMapper
             EstimatedRows = stmt.StatementEstRows,
             OptimizationLevel = stmt.StatementOptmLevel,
             EarlyAbortReason = stmt.StatementOptmEarlyAbortReason,
-            CardinalityEstimationModel = stmt.CardinalityEstimationModelVersion,
+            CardinalityEstimationModel = stmt.CardinalityEstimationModelVersion > 0 ? stmt.CardinalityEstimationModelVersion : null,
             CompileTimeMs = stmt.CompileTimeMs,
             CompileMemoryKB = stmt.CompileMemoryKB,
             CachedPlanSizeKB = stmt.CachedPlanSizeKB,
@@ -320,13 +320,15 @@ public static class ResultMapper
         // Memory grant
         if (stmt.MemoryGrant != null)
         {
+            // A figure that the plan did not record is not a 0.
+            static long? Figure(long value, bool recorded) => recorded || value != 0 ? value : null;
+
             result.MemoryGrant = new MemoryGrantResult
             {
-                RequestedKB = stmt.MemoryGrant.RequestedMemoryKB,
-                GrantedKB = stmt.MemoryGrant.GrantedMemoryKB,
-                MaxUsedKB = stmt.MemoryGrant.MaxUsedMemoryKB,
-                GrantWaitMs = stmt.MemoryGrant.GrantWaitTimeMs,
-                GrantWaitNotRecorded = !stmt.MemoryGrant.HasGrantWaitTime && stmt.MemoryGrant.GrantedMemoryKB > 0,
+                RequestedKB = Figure(stmt.MemoryGrant.RequestedMemoryKB, stmt.MemoryGrant.HasRequestedMemory),
+                GrantedKB = Figure(stmt.MemoryGrant.GrantedMemoryKB, stmt.MemoryGrant.HasGrantedMemory),
+                MaxUsedKB = Figure(stmt.MemoryGrant.MaxUsedMemoryKB, stmt.MemoryGrant.HasMaxUsedMemory),
+                GrantWaitMs = Figure(stmt.MemoryGrant.GrantWaitTimeMs, stmt.MemoryGrant.HasGrantWaitTime),
                 FeedbackAdjusted = stmt.MemoryGrant.IsMemoryGrantFeedbackAdjusted,
                 EstimatedAvailableMemoryGrantKB = stmt.HardwareProperties?.EstimatedAvailableMemoryGrant ?? 0,
                 DesiredKB = stmt.MemoryGrant.EstimatedDesiredMemoryKB,

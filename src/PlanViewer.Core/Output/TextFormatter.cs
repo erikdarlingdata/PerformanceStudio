@@ -86,17 +86,14 @@ public static class TextFormatter
                 writer.WriteLine($"Serial reason: {stmt.NonParallelReason}");
             if (stmt.QueryTime != null)
                 writer.WriteLine(string.Create(provider, $"Runtime: {stmt.QueryTime.ElapsedTimeMs:N0}ms elapsed, {stmt.QueryTime.CpuTimeMs:N0}ms CPU"));
-            if (stmt.MemoryGrant != null && stmt.MemoryGrant.GrantedKB > 0)
+            if (stmt.MemoryGrant is { GrantedKB: > 0 and var grantedKB })
             {
-                var pctUsed = stmt.MemoryGrant.GrantedKB > 0
-                    ? (double)stmt.MemoryGrant.MaxUsedKB / stmt.MemoryGrant.GrantedKB * 100 : 0;
                 var share = result.ServerContext is { } server
                     ? MetricFormatter.FormatGrantShare(
-                        stmt.MemoryGrant.GrantedKB, server.MaxServerMemoryMB ?? 0, server.PhysicalMemoryMB,
+                        grantedKB, server.MaxServerMemoryMB ?? 0, server.PhysicalMemoryMB,
                         server.IsAzure, provider)
                     : null;
-                var pctContext = share == null ? "" : $", {share}";
-                writer.WriteLine(string.Create(provider, $"Memory grant: {FormatMemoryGrantKB(stmt.MemoryGrant.GrantedKB, provider)} granted, {FormatMemoryGrantKB(stmt.MemoryGrant.MaxUsedKB, provider)} used ({pctUsed:N0}% utilized{pctContext})"));
+                writer.WriteLine("Memory grant: " + FormatGrantUse(grantedKB, stmt.MemoryGrant.MaxUsedKB, share, provider));
             }
 
             // Expensive operators — promoted to right after memory grant.
@@ -430,6 +427,17 @@ public static class TextFormatter
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// A grant and what the query used of it. <paramref name="usedKB"/> is null when the plan did not record the use.
+    /// </summary>
+    public static string FormatGrantUse(long grantedKB, long? usedKB, string? share, IFormatProvider? provider = null)
+    {
+        var granted = FormatMemoryGrantKB(grantedKB, provider) + " granted, ";
+        return granted + (usedKB is { } used
+            ? string.Create(provider, $"{FormatMemoryGrantKB(used, provider)} used ({(double)used / grantedKB * 100:N0}% utilized{(share == null ? "" : $", {share}")})")
+            : $"use not recorded{(share == null ? "" : $" ({share})")}");
     }
 
     /// <summary>
