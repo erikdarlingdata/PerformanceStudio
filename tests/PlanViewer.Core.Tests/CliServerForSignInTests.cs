@@ -56,7 +56,7 @@ public sealed class CliServerForSignInTests
         Assert.Equal("", run.StandardOutput);
     }
 
-    /* Each of these gets past the settings and fails at the connection. */
+    /* Each of these gets past the sign-in rule and stops at a value that is checked after the password is read. */
     [Theory]
     [InlineData("analyze", FileWithSignIn)]
     [InlineData("analyze", FileWithServer, "--auth", "windows")]
@@ -64,17 +64,18 @@ public sealed class CliServerForSignInTests
     [InlineData("analyze", FileWithServer, "--server", Server, "--login", "u", "--password-stdin")]
     [InlineData("analyze", FileWithServer, "--server", "other.invalid", "--login", "u", "--password-stdin")]
     [InlineData("query-store", FileWithServer, "--server", Server, "--database", "d", "--login", "u", "--password-stdin")]
-    public async Task OtherSignIns_StillReachTheConnection(string command, string envFile, params string[] options)
+    public async Task OtherSignIns_StillPass(string command, string envFile, params string[] options)
     {
-        string[] query = command == "analyze" ? ["--query", "SELECT 1", "--estimated"] : [];
+        string[] query = command == "analyze" ? ["--query", "SELECT 1", "--timeout", "-1"] : ["--top", "0"];
 
         var run = await Run(envFile, "piped \n", [command, .. query, .. options]);
 
-        Assert.NotEqual(0, run.ExitCode);
+        Assert.Equal(1, run.ExitCode);
         Assert.DoesNotContain("Pass --server", run.StandardError);
         if (command == "analyze" && !options.Contains("other.invalid"))
             Assert.Contains("PLANVIEW_TRUST_CERT", run.StandardError);
-        Assert.Contains("error", run.StandardError, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(command == "analyze" ? "--timeout must be" : "--top must be", run.StandardError);
+        Assert.Equal(options.Contains("--password-stdin") && !options.Contains("false"), run.StandardError.Contains("ends with a space"));
     }
 
     [Fact]
