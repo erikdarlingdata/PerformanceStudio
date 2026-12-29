@@ -209,7 +209,6 @@ roots, accepts only `.sqlplan` files, and uses the server launch directory only 
 roots are unsupported and no soft roots exist. Advertised empty roots deny access. MCP and
 local mode share the 16 MiB file/2-concurrent-open/32-session resource limits. See
 [`docs/repl-pilot.md`](docs/repl-pilot.md) for architecture, security, and compatibility notes.
-[`docs/trust-boundaries.md`](docs/trust-boundaries.md) names every surface that takes outside input, the check that stands there, and what it does not stop.
 
 ### Capture and analyze plans from a live server
 
@@ -656,6 +655,10 @@ Override the auto-detection with `--auth windows`, `--auth sql`, or `--auth entr
 `--auth windows` and `--auth entra` need no credential store, so they also work on Linux. Linux has no credential store, so with no login the CLI uses Windows authentication there and prints a note.
 
 **macOS note:** Windows Authentication does not work on macOS (no Kerberos ticket by default). Use `--login`/`--password`, the credential store, or `--auth entra` instead.
+
+## Security
+
+[Trust boundaries](docs/trust-boundaries.md) names each surface that takes outside input, who reaches it, the check that stands there, and what it does not stop. It covers the server you connect to, plan files, the two MCP servers, the web viewer, PlanShare, the SSMS extension and updates. To report a vulnerability, follow [SECURITY.md](SECURITY.md).
 
 ## Platform Support
 
