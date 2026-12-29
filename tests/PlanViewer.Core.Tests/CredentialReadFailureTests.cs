@@ -68,7 +68,8 @@ public sealed class CredentialReadFailureTests
         }
         catch (CredentialReadException ex)
         {
-            Assert.IsType<Win32Exception>(ex.InnerException);
+            // ERROR_NOT_FOUND means that none is saved, and is not a failed read.
+            Assert.NotEqual(1168, Assert.IsType<Win32Exception>(ex.InnerException).NativeErrorCode);
         }
     }
 

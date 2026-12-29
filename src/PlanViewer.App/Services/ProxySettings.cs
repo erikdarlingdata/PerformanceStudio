@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Text.Json.Nodes;
+using PlanViewer.Core.Interfaces;
 using PlanViewer.Core.Services;
 
 namespace PlanViewer.App.Services;
@@ -21,7 +22,7 @@ internal sealed class ProxySettings
     public string Password { get; set; } = "";
 
     /// <summary>Why <see cref="Load"/> could not read the stored password, or null. <see cref="Password"/> is then empty.</summary>
-    public string? PasswordError { get; private set; }
+    public string? PasswordError { get; set; }
 
     /// <summary>
     /// When false, <see cref="Save"/> writes the JSON fields but leaves the stored
@@ -59,7 +60,9 @@ internal sealed class ProxySettings
         }
         catch (Exception ex)
         {
-            error = $"The saved proxy password could not be read. {ex.Message}";
+            // The store's own message says the same first, so only its cause is added.
+            var cause = ex is CredentialReadException { InnerException: { } inner } ? inner : ex;
+            error = $"The saved proxy password could not be read. {cause.Message}";
             return "";
         }
     }
@@ -71,7 +74,7 @@ internal sealed class ProxySettings
     /// together. A password is written with all three keys, the ones it was typed beside, and
     /// first: a refused one leaves the file as it was. The save lock and the file are tried before
     /// it, so a file that cannot be written leaves the stored password as it was. An address is not changed under a password
-    /// that was saved after <paramref name="loaded"/> was read. The credential store can wait on
+    /// that was saved after <paramref name="loaded"/> was read, or that could not be read then. The credential store can wait on
     /// a prompt, so it is never used under the settings save lock.</para>
     /// </summary>
     /// <param name="loaded">
@@ -90,9 +93,10 @@ internal sealed class ProxySettings
         if (from != null && Address != from.Address
             && StoredPassword(out _) is { Length: > 0 } stored && stored != from.Password)
         {
-            throw new IOException("The proxy address was not saved, because another copy of " +
-                "Performance Studio saved a new proxy password. Close Settings, open it again " +
-                "and change the address.");
+            throw new IOException("The proxy address was not saved, because " + (from.PasswordError == null
+                    ? "another copy of Performance Studio saved a new proxy password. "
+                    : "the saved proxy password could not be read when Settings opened. ")
+                + "Close Settings, open it again and change the address.");
         }
 
         var password = "";

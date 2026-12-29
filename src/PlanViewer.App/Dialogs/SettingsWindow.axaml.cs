@@ -659,8 +659,9 @@ internal partial class SettingsWindow : Window
 		   always means "keep what is there" — otherwise anyone who edited the proxy address would
 		   have to retype the password. Clearing the flag too stops the placeholder claiming a
 		   password is saved after the reset has taken it away. A second reset keeps the first
-		   one's request. */
-		_clearStoredProxyPassword |= _hasStoredProxyPassword;
+		   one's request. A password that could not be read can be there too, so the save tries to
+		   delete it, or says why it could not. */
+		_clearStoredProxyPassword |= _hasStoredProxyPassword || _proxyPasswordError != null;
 		_hasStoredProxyPassword = false;
 	}
 
@@ -715,13 +716,8 @@ internal partial class SettingsWindow : Window
 				Password = _proxyTypedPassword,
 
 				/* Touch the credential store only on a positive instruction: a password was
-				   typed, or Reset asked for the stored one to go. Never on an empty box.
-
-				   The old rule ("touch unless the box is empty AND we believe one is stored")
-				   deleted the credential whenever we believed wrongly — and ProxySettings.Load
-				   swallows a credential-store failure and reports no password, so an unreadable
-				   store looked exactly like an empty one. An unreadable store is unknown, not
-				   empty, and the difference was a password nobody asked to delete. */
+				   typed, or Reset asked for the stored one to go. Never on an empty box: when the
+				   store could not be read, a password nobody asked to delete can be in it. */
 				TouchCredential = passwordChanged
 			};
 			// Only what changed here, as for MCP. ProxySettings.Save says when a password changes that.
@@ -730,7 +726,8 @@ internal partial class SettingsWindow : Window
 				Mode = _integrationsOriginal.Mode,
 				Address = _integrationsOriginal.Address,
 				Username = _integrationsOriginal.Username,
-				Password = _storedProxyPasswordRead
+				Password = _storedProxyPasswordRead,
+				PasswordError = _proxyPasswordError
 			}, passwordSaved: () =>
 			{
 				// Now, because the file can still fail and the window then stays open.
