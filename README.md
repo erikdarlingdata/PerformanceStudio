@@ -20,6 +20,8 @@ A cross-platform SQL Server execution plan analyzer with built-in MCP server for
 
 Built for developers and DBAs who want fast, automated plan analysis without clicking through SSMS.
 
+Read this manual as a website at [plans.erikdarling.com/docs](https://plans.erikdarling.com/docs/).
+
 ## Screenshots
 
 ### Query Editor
@@ -299,6 +301,7 @@ planview analyze ./queries/ --server sql2022 --database StackOverflow2013 \
 ```
 
 By default, batch mode writes two files per query:
+
 - `query_name.sqlplan`: the raw execution plan XML. SSMS and the Performance Studio app open it.
 - `query_name.analysis.json`: the analysis, with warnings, missing indexes and the operator tree.
 
@@ -325,7 +328,7 @@ Credentials are stored in the OS credential store: Windows Credential Manager on
 
 ## Example Output
 
-These examples were generated against StackOverflow2013 on SQL Server 2022. Source queries are in [`examples/queries/`](examples/queries/), plans and analysis in [`examples/output/`](examples/output/).
+These examples were generated against StackOverflow2013 on SQL Server 2022.
 
 ### Text output (`--output text`)
 
@@ -374,7 +377,7 @@ When you redirect or pipe text output, it is written in the code page of the con
 
 ### JSON output (default)
 
-The default JSON output includes the full operator tree, making it suitable for CI pipelines, LLM consumption, or further processing. See [`examples/output/`](examples/output/) for complete examples.
+The default JSON output includes the full operator tree, making it suitable for CI pipelines, LLM consumption, or further processing.
 
 ### Batch processing
 
@@ -399,6 +402,7 @@ Output: ./results/
 The Avalonia-based GUI renders execution plans visually with the same operator icons as SSMS. Open `.sqlplan` files via File > Open or drag-and-drop.
 
 Features:
+
 - Graphical plan tree with cost percentages and row counts
 - Warning badge on root node showing total warning count
 - Plan Insights panel — three-column view with runtime summary, missing indexes, and wait stats visualization
@@ -452,6 +456,7 @@ Release builds are signed. A signed installer installs only a `PlanViewer.Ssms.v
 On first use, if Performance Studio isn't found automatically, the extension will prompt you to locate `PlanViewer.App.exe`. The path is saved to the registry (`HKCU\SOFTWARE\DarlingData\SQLPerformanceStudio\InstallPath`) so you only need to do this once.
 
 The extension searches for the app in this order:
+
 1. Registry key (set automatically after first browse)
 2. Common install locations: `%LOCALAPPDATA%\PerformanceStudio\current\` (the release installer's folder), then older install folders under `%LOCALAPPDATA%\Programs\` and `Program Files`
 3. System PATH
@@ -478,11 +483,11 @@ claude mcp add --transport http --scope user performance-studio http://localhost
 ```
 
 3. Open a new Claude Code session and ask questions like:
-   - "What plans are loaded in the application?"
-   - "Analyze the execution plan and tell me what's wrong"
-   - "Are there any missing index suggestions?"
-   - "Compare these two plans — which is better?"
-   - "Fetch the top 10 queries by CPU from Query Store"
+    - "What plans are loaded in the application?"
+    - "Analyze the execution plan and tell me what's wrong"
+    - "Are there any missing index suggestions?"
+    - "Compare these two plans — which is better?"
+    - "Fetch the top 10 queries by CPU from Query Store"
 
 ### Available Tools
 
@@ -514,10 +519,6 @@ PerformanceStudio/
 │   └── PlanViewer.Ssms.Installer/ # SSMS extension installer (auto-detects SSMS 21/22)
 ├── tests/
 │   └── PlanViewer.Core.Tests/ # 37 xUnit tests with real .sqlplan fixtures
-├── examples/
-│   ├── plans/                 # Sample .sqlplan files for testing
-│   ├── queries/               # Sample .sql files
-│   └── output/                # Generated .sqlplan, .analysis.json, .txt
 └── PlanViewer.sln
 ```
 

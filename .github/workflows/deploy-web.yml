@@ -10,6 +10,11 @@ on:
       - 'src/Directory.Build.props'
       - 'Directory.Packages.props'
       - '.github/workflows/deploy-web.yml'
+      - 'README.md'
+      - 'SECURITY.md'
+      - 'CONTRIBUTING.md'
+      - 'docs/**'
+      - 'mkdocs.yml'
   workflow_dispatch:
 
 permissions:
@@ -47,6 +52,16 @@ jobs:
 
       - name: Add 404 fallback
         run: cp publish/wwwroot/index.html publish/wwwroot/404.html
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+
+      - name: Add the documentation site under /docs/
+        run: |
+          pip install -r docs/requirements.txt
+          mkdocs build --strict
+          cp -r site publish/wwwroot/docs
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
