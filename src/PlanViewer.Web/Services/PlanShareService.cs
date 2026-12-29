@@ -173,7 +173,7 @@ public sealed class PlanShareService : IPlanShareService
     public async Task<bool> DeleteAsync(string shareId, string deleteToken)
     {
         /* The token goes in a header, not the query string: the proxy writes every request URL to
-           its access log, and a ?token= there is a working delete link for anyone who reads the log. */
+           its access log, and the server reads the token from this header only. */
         using var request = new HttpRequestMessage(HttpMethod.Delete, $"{ApiBase}/api/plans/{Uri.EscapeDataString(shareId)}");
         request.Headers.Add("X-Delete-Token", deleteToken);
         var response = await ReachAsync(() => _http.SendAsync(request));

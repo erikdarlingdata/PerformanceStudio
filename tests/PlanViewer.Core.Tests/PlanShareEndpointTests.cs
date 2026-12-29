@@ -391,16 +391,17 @@ public class PlanShareEndpointTests
     }
 
     [Fact]
-    public async Task Delete_WithTheTokenInTheQueryString_StillDeletesThePlan_ForOlderClients()
+    public async Task Delete_WithTheTokenOnlyInTheQueryString_Returns400_AndKeepsThePlan()
     {
         using var app = new PlanShareApp();
         var http = app.CreateClient();
         var (id, token) = await ShareOne(http);
 
-        var (status, _) = await Send(http, HttpMethod.Delete, $"/api/plans/{id}?token={token}", Caller);
+        var (status, reply) = await Send(http, HttpMethod.Delete, $"/api/plans/{id}?token={token}", Caller);
 
-        Assert.Equal(HttpStatusCode.OK, status);
-        Assert.Equal(0, app.Count("plans"));
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Equal("Missing delete token", ErrorText(reply));
+        Assert.Equal(1, app.Count("plans"));
     }
 
     [Fact]

@@ -179,28 +179,16 @@ namespace PlanViewer.Ssms
 
         private static string FindApp()
         {
-            // Order matters. PATH is searched last because any writable directory
-            // on it is enough to hijack the launch: drop a PlanViewer.App.exe there
-            // and SSMS runs it instead of the installed app. The registry value is
-            // written by our own installer, and the common locations are the real
-            // install paths, so both are trusted ahead of it.
+            // Only the folder the user chose and the known install folders count. When neither has
+            // the app, the caller asks the user to locate it.
 
-            // 1. Registry (written by the installer)
+            // 1. Registry (written by BrowseForApp)
             string registryPath = GetRegistryPath();
             if (registryPath != null)
                 return registryPath;
 
             // 2. Known install locations
-            string commonPath = FindInCommonLocations();
-            if (commonPath != null)
-                return commonPath;
-
-            // 3. PATH, as a last resort
-            string pathResult = FindOnPath();
-            if (pathResult != null)
-                return pathResult;
-
-            return null;
+            return FindInCommonLocations();
         }
 
         private static string GetRegistryPath()
@@ -224,29 +212,6 @@ namespace PlanViewer.Ssms
             catch
             {
                 // Registry access might fail
-            }
-
-            return null;
-        }
-
-        private static string FindOnPath()
-        {
-            var pathVar = Environment.GetEnvironmentVariable("PATH");
-            if (string.IsNullOrEmpty(pathVar))
-                return null;
-
-            foreach (var dir in pathVar.Split(';'))
-            {
-                try
-                {
-                    var candidate = Path.Combine(dir.Trim(), ExeName);
-                    if (File.Exists(candidate))
-                        return candidate;
-                }
-                catch
-                {
-                    // Invalid path entry
-                }
             }
 
             return null;

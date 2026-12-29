@@ -116,7 +116,7 @@ The `/api/stats` endpoint is public unless the host sets `STATS_TOKEN`. It retur
 
 The extension writes the plan to a file with a random name in your temp folder. The file holds the query text and the parameter values in clear. The app deletes the file after the plan loads. If the plan does not load, the file stays until a later use of the extension, which deletes such files after an hour.
 
-The extension sends the path to an app of the same user that runs in the same session, or it starts the app. It looks for the app in the registry of your user, then in the known install folders, then on `PATH`. It does not check the signature of the app that it starts.
+The extension sends the path to an app of the same user that runs in the same session, or it starts the app. It looks for the app in the folder saved in the registry of your user, then in the known install folders. If it does not find the app, it asks you to locate it and saves that folder. It does not check the signature of the app that it starts.
 
 A signed installer installs only a `PlanViewer.Ssms.vsix` that is signed with the same certificate. An unsigned installer installs without that check and says so. The installer does not check its own signature.
 
